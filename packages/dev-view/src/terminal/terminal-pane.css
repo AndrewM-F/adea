@@ -315,7 +315,7 @@
 }
 
 /* A top row whose chips have nothing to show yet takes no space. */
-.dev-terminal-agent-toolbar[data-placement='top']:has(> .dev-terminal-agent-toolbar-items:empty) {
+.dev-terminal-agent-toolbar[data-placement='top']:has(.dev-terminal-agent-toolbar-items:empty) {
   display: none;
 }
 

@@ -146,11 +146,13 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { Toolbar, ToolbarGroup, ToolbarInput } from '@adea-ai/ui/components/ui/toolbar'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { statusDotVariants } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { dispatchInsertText, findInsertTextReceiver } from '../insert-text'
+import { ToolbarActionButton } from '../toolbar-action-button'
 
 /** A page another surface asks the pane to show; a new `seq` opens it again. */
 export type BrowserOpenRequest = Readonly<{ url: string; seq: number }>
@@ -254,7 +256,7 @@ function BrowserAction(
   props: Omit<ComponentProps<typeof ActionButton>, 'type' | 'variant' | 'size'>
 ) {
   return (
-    <ActionButton
+    <ToolbarActionButton
       type="button"
       variant="outline"
       size="icon-sm"
@@ -1513,240 +1515,241 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   return (
     <section class="dev-browser" aria-label="Browser" data-dev-tool={devTool()}>
-      <div class="dev-browser__chrome" role="toolbar" aria-label="Browser navigation">
-        <div class="dev-browser__nav-group" role="group" aria-label="Navigation">
-          <BrowserAction
-            aria-label="Back"
-            tooltip="Back"
-            disabled={!activeLane() || !canGoBack(activeHistory())}
-            onClick={() => stepHistory(-1)}
+      <div class="dev-browser__chrome">
+        <Toolbar class="min-w-0 flex-1 flex-wrap" aria-label="Browser navigation">
+          <ToolbarGroup aria-label="Navigation">
+            <BrowserAction
+              aria-label="Back"
+              tooltip="Back"
+              disabled={!activeLane() || !canGoBack(activeHistory())}
+              onClick={() => stepHistory(-1)}
+            >
+              <ArrowLeft aria-hidden="true" />
+            </BrowserAction>
+            <BrowserAction
+              aria-label="Forward"
+              tooltip="Forward"
+              disabled={!activeLane() || !canGoForward(activeHistory())}
+              onClick={() => stepHistory(1)}
+            >
+              <ArrowRight aria-hidden="true" />
+            </BrowserAction>
+            <BrowserAction
+              aria-label="Reload"
+              tooltip="Reload"
+              disabled={!activeLane() || !currentUrl()}
+              onClick={reloadCurrentPage}
+            >
+              <RotateCw aria-hidden="true" />
+            </BrowserAction>
+          </ToolbarGroup>
+          <form
+            class="dev-browser__url"
+            onSubmit={(event) => {
+              event.preventDefault()
+              submitUrl()
+            }}
           >
-            <ArrowLeft aria-hidden="true" />
-          </BrowserAction>
-          <BrowserAction
-            aria-label="Forward"
-            tooltip="Forward"
-            disabled={!activeLane() || !canGoForward(activeHistory())}
-            onClick={() => stepHistory(1)}
-          >
-            <ArrowRight aria-hidden="true" />
-          </BrowserAction>
-          <BrowserAction
-            aria-label="Reload"
-            tooltip="Reload"
-            disabled={!activeLane() || !currentUrl()}
-            onClick={reloadCurrentPage}
-          >
-            <RotateCw aria-hidden="true" />
-          </BrowserAction>
-        </div>
-        <form
-          class="dev-browser__url"
-          onSubmit={(event) => {
-            event.preventDefault()
-            submitUrl()
-          }}
-        >
-          <span class="dev-browser__site-menu">
-            <DropdownMenu placement="bottom-start">
+            <span class="dev-browser__site-menu">
+              <DropdownMenu placement="bottom-start">
+                <DropdownMenuTrigger
+                  as={ToolbarActionButton}
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  tooltip="Site settings"
+                  aria-label="Site settings"
+                  disabled={!activeLane()}
+                >
+                  <SlidersHorizontal aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent hideArrow>
+                  <DropdownMenuItem onSelect={() => setCookiesOpen((value) => !value)}>
+                    <Cookie aria-hidden="true" />
+                    {cookiesOpen() ? 'Close cookie import' : 'Import cookies'}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => toggleDevTool('lanes')}>
+                    <Layers aria-hidden="true" />
+                    Lanes and ports
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={!currentUrl()}
+                    onSelect={() => void copyPicked(currentUrl(), 'address')}
+                  >
+                    <Copy aria-hidden="true" />
+                    Copy address
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </span>
+            <ToolbarInput
+              ref={(element: HTMLInputElement) => (urlInput = element)}
+              type="text"
+              inputmode="url"
+              autocapitalize="off"
+              autocomplete="off"
+              size="sm"
+              placeholder="Search or enter URL"
+              spellcheck={false}
+              aria-label="URL"
+              value={urlFocused() ? urlDraft() : currentUrl()}
+              onFocus={() => {
+                setUrlDraft(currentUrl())
+                setUrlFocused(true)
+              }}
+              onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
+                setUrlDraft(event.currentTarget.value)
+              }
+              onBlur={() => setUrlFocused(false)}
+              onKeyDown={handleUrlKeyDown}
+            />
+          </form>
+          <ToolbarGroup aria-label="Page tools">
+            <BrowserAction
+              aria-label="Free size"
+              tooltip={freeViewport() ? 'Back to full size' : 'Set a device size'}
+              aria-pressed={freeViewport() ? 'true' : 'false'}
+              disabled={!activeLane()}
+              onClick={toggleFreeViewport}
+            >
+              <MonitorSmartphone aria-hidden="true" />
+            </BrowserAction>
+            <BrowserAction
+              aria-label="Inspect"
+              tooltip="Select an element on the page"
+              tooltipShortcut={chordTooltip('dev.browser-pick')}
+              aria-pressed={devTool() === 'inspect' ? 'true' : 'false'}
+              onClick={() => toggleDevTool('inspect')}
+            >
+              <MousePointerClick aria-hidden="true" />
+            </BrowserAction>
+            <BrowserCaptureMenu controller={sendToChat} disabled={!currentUrl()} />
+            <DropdownMenu placement="bottom-end">
               <DropdownMenuTrigger
-                as={ActionButton}
+                as={ToolbarActionButton}
                 type="button"
-                variant="ghost"
-                size="icon-xs"
-                tooltip="Site settings"
-                aria-label="Site settings"
-                disabled={!activeLane()}
+                variant="outline"
+                size="icon-sm"
+                tooltip="More"
+                aria-label="More browser actions"
+                ref={(element: HTMLElement) => {
+                  moreButtonRef = element
+                }}
               >
-                <SlidersHorizontal aria-hidden="true" />
+                <Ellipsis aria-hidden="true" />
               </DropdownMenuTrigger>
               <DropdownMenuContent hideArrow>
-                <DropdownMenuItem onSelect={() => setCookiesOpen((value) => !value)}>
-                  <Cookie aria-hidden="true" />
-                  {cookiesOpen() ? 'Close cookie import' : 'Import cookies'}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => toggleDevTool('lanes')}>
-                  <Layers aria-hidden="true" />
-                  Lanes and ports
+                <DropdownMenuItem disabled={!currentUrl()} onSelect={openInDefaultBrowser}>
+                  <ExternalLink aria-hidden="true" />
+                  Open in default browser
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={!currentUrl()} onSelect={() => exportPage('png')}>
+                  <FileImage aria-hidden="true" />
+                  Export PNG
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!currentUrl()} onSelect={() => exportPage('pdf')}>
+                  <FileDown aria-hidden="true" />
+                  Export as PDF
+                </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={!currentUrl()}
-                  onSelect={() => void copyPicked(currentUrl(), 'address')}
+                  disabled={!screenshotContext().canCapture || screenshotBusy()}
+                  onSelect={screenshot}
                 >
-                  <Copy aria-hidden="true" />
-                  Copy address
+                  <Camera aria-hidden="true" />
+                  Screenshot
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={Boolean(annotateReason())}
+                  title={annotateReason()}
+                  onSelect={toggleAnnotateMode}
+                  shortcut={chordText('dev.browser-annotate')}
+                >
+                  <SquarePen aria-hidden="true" />
+                  {annotateMode() ? 'Exit annotate mode' : 'Annotate frame'}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => toggleDevTool('console')}>
+                  <SquareTerminal aria-hidden="true" />
+                  {devTool() === 'console' ? 'Close DevTools' : 'Open DevTools'}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setMiniPreviewOpen((value) => !value)}>
+                  <PictureInPicture2 aria-hidden="true" />
+                  {miniPreviewOpen() ? 'Close floating preview' : 'Float preview'}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </span>
-          <Input
-            ref={(element: HTMLInputElement) => (urlInput = element)}
-            type="text"
-            inputmode="url"
-            autocapitalize="off"
-            autocomplete="off"
-            size="sm"
-            placeholder="Search or enter URL"
-            spellcheck={false}
-            aria-label="URL"
-            value={urlFocused() ? urlDraft() : currentUrl()}
-            onFocus={() => {
-              setUrlDraft(currentUrl())
-              setUrlFocused(true)
-            }}
-            onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
-              setUrlDraft(event.currentTarget.value)
-            }
-            onBlur={() => setUrlFocused(false)}
-            onKeyDown={handleUrlKeyDown}
-          />
-        </form>
-        <div class="dev-browser__nav-group" role="group" aria-label="Page tools">
-          <BrowserAction
-            aria-label="Free size"
-            tooltip={freeViewport() ? 'Back to full size' : 'Set a device size'}
-            aria-pressed={freeViewport() ? 'true' : 'false'}
-            disabled={!activeLane()}
-            onClick={toggleFreeViewport}
-          >
-            <MonitorSmartphone aria-hidden="true" />
-          </BrowserAction>
-          <BrowserAction
-            aria-label="Inspect"
-            tooltip="Select an element on the page"
-            tooltipShortcut={chordTooltip('dev.browser-pick')}
-            aria-pressed={devTool() === 'inspect' ? 'true' : 'false'}
-            onClick={() => toggleDevTool('inspect')}
-          >
-            <MousePointerClick aria-hidden="true" />
-          </BrowserAction>
-          <BrowserCaptureMenu controller={sendToChat} disabled={!currentUrl()} />
-          <DropdownMenu placement="bottom-end">
-            <DropdownMenuTrigger
-              as={ActionButton}
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              tooltip="More"
-              aria-label="More browser actions"
-              ref={(element: HTMLElement) => {
-                moreButtonRef = element
-              }}
-            >
-              <Ellipsis aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent hideArrow>
-              <DropdownMenuItem disabled={!currentUrl()} onSelect={openInDefaultBrowser}>
-                <ExternalLink aria-hidden="true" />
-                Open in default browser
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={!currentUrl()} onSelect={() => exportPage('png')}>
-                <FileImage aria-hidden="true" />
-                Export PNG
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!currentUrl()} onSelect={() => exportPage('pdf')}>
-                <FileDown aria-hidden="true" />
-                Export as PDF
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!screenshotContext().canCapture || screenshotBusy()}
-                onSelect={screenshot}
-              >
-                <Camera aria-hidden="true" />
-                Screenshot
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={Boolean(annotateReason())}
-                title={annotateReason()}
-                onSelect={toggleAnnotateMode}
-                shortcut={chordText('dev.browser-annotate')}
-              >
-                <SquarePen aria-hidden="true" />
-                {annotateMode() ? 'Exit annotate mode' : 'Annotate frame'}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => toggleDevTool('console')}>
-                <SquareTerminal aria-hidden="true" />
-                {devTool() === 'console' ? 'Close DevTools' : 'Open DevTools'}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setMiniPreviewOpen((value) => !value)}>
-                <PictureInPicture2 aria-hidden="true" />
-                {miniPreviewOpen() ? 'Close floating preview' : 'Float preview'}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+          </ToolbarGroup>
+        </Toolbar>
       </div>
 
       <Show when={freeViewport()}>
         {(viewport) => (
-          <div
-            class="dev-browser__tools dev-browser__free-size"
-            role="toolbar"
-            aria-label="Free size"
-          >
-            <NativeSelect
-              size="sm"
-              aria-label="Device"
-              value={viewport().kind}
-              options={FREE_VIEWPORT_KINDS.map((kind) => ({
-                value: kind.id,
-                label: kind.label,
-              }))}
-              onChange={(event) => {
-                const next = freeViewportFor(event.currentTarget.value as FreeViewportKind)
-                updateFreeViewport({
-                  kind: next.kind,
-                  width: next.width,
-                  height: next.height,
-                })
-              }}
-            />
-            <Input
-              type="number"
-              size="sm"
-              aria-label="Width"
-              min={64}
-              max={4096}
-              value={viewport().width}
-              onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
-                const width = clampFreeViewportSide(event.currentTarget.value)
-                if (width === undefined) event.currentTarget.value = String(viewport().width)
-                else updateFreeViewport({ width })
-              }}
-            />
-            <span class="dev-browser__row-meta" aria-hidden="true">
-              ×
-            </span>
-            <Input
-              type="number"
-              size="sm"
-              aria-label="Height"
-              min={64}
-              max={4096}
-              value={viewport().height}
-              onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
-                const height = clampFreeViewportSide(event.currentTarget.value)
-                if (height === undefined) event.currentTarget.value = String(viewport().height)
-                else updateFreeViewport({ height })
-              }}
-            />
-            <NativeSelect
-              size="sm"
-              aria-label="Zoom"
-              value={String(viewport().zoom)}
-              options={FREE_VIEWPORT_ZOOMS.map((zoom) => ({
-                value: String(zoom.value),
-                label: zoom.label,
-              }))}
-              onChange={(event) =>
-                updateFreeViewport({
-                  zoom: parseFreeViewportZoom(event.currentTarget.value),
-                })
-              }
-            />
+          <div class="dev-browser__tools dev-browser__free-size">
+            <Toolbar class="min-w-0 flex-1 flex-wrap" aria-label="Free size">
+              <NativeSelect
+                size="sm"
+                aria-label="Device"
+                value={viewport().kind}
+                options={FREE_VIEWPORT_KINDS.map((kind) => ({
+                  value: kind.id,
+                  label: kind.label,
+                }))}
+                onChange={(event) => {
+                  const next = freeViewportFor(event.currentTarget.value as FreeViewportKind)
+                  updateFreeViewport({
+                    kind: next.kind,
+                    width: next.width,
+                    height: next.height,
+                  })
+                }}
+              />
+              <ToolbarInput
+                type="number"
+                size="sm"
+                aria-label="Width"
+                min={64}
+                max={4096}
+                value={viewport().width}
+                onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
+                  const width = clampFreeViewportSide(event.currentTarget.value)
+                  if (width === undefined) event.currentTarget.value = String(viewport().width)
+                  else updateFreeViewport({ width })
+                }}
+              />
+              <span class="dev-browser__row-meta" aria-hidden="true">
+                ×
+              </span>
+              <ToolbarInput
+                type="number"
+                size="sm"
+                aria-label="Height"
+                min={64}
+                max={4096}
+                value={viewport().height}
+                onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
+                  const height = clampFreeViewportSide(event.currentTarget.value)
+                  if (height === undefined) event.currentTarget.value = String(viewport().height)
+                  else updateFreeViewport({ height })
+                }}
+              />
+              <NativeSelect
+                wrapperClass="ms-auto"
+                size="sm"
+                aria-label="Zoom"
+                value={String(viewport().zoom)}
+                options={FREE_VIEWPORT_ZOOMS.map((zoom) => ({
+                  value: String(zoom.value),
+                  label: zoom.label,
+                }))}
+                onChange={(event) =>
+                  updateFreeViewport({
+                    zoom: parseFreeViewportZoom(event.currentTarget.value),
+                  })
+                }
+              />
+            </Toolbar>
           </div>
         )}
       </Show>

@@ -27,6 +27,7 @@ import { For, Show, createSignal, onCleanup, type Accessor } from 'solid-js'
 import { isTerminalTarget } from '../keyboard'
 import { chordCaps, matchShortcut } from '../shortcuts'
 import { commandError } from '../utility-command'
+import { ToolbarActionButton } from '../toolbar-action-button'
 import { burnMarks, captureBytes, capturePng, copyImageLater } from './capture-image'
 import {
   ANNOTATION_IMAGES_MAX,
@@ -379,12 +380,12 @@ export function createSendToChat(deps: SendToChatDeps) {
 
 export type SendToChat = ReturnType<typeof createSendToChat>
 
-/** The toolbar's capture menu: a screenshot to chat, or to the clipboard. */
+/** The toolbar's capture menu: a screenshot to chat, or to the clipboard. Render it inside a Toolbar. */
 export function BrowserCaptureMenu(props: { controller: SendToChat; disabled?: boolean }) {
   return (
     <DropdownMenu placement="bottom-end">
       <DropdownMenuTrigger
-        as={ActionButton}
+        as={ToolbarActionButton}
         type="button"
         variant="outline"
         size="icon-sm"

@@ -2,7 +2,9 @@
  * PathPicker: the one field the app uses for a folder or file on this device. A text field with
  * the Add project palette's folder typeahead (type `/` or `~/` and the folders in that directory
  * list under it, filtered as you type) and a Browse button that opens the host's native picker.
- * The list is the palette's own Command list; the field drives its highlight.
+ * The field is a ComboboxField (a free-text combobox, so screen readers hear the list open and
+ * close) over a Listbox. The field keeps focus and drives its highlight; the list takes focus too
+ * (a press, or Tab without a Browse button), with its own arrow keys.
  *
  * Keys follow the palette: ↑↓ move, Enter picks the highlighted folder (or the typed path), Tab
  * (or →) opens the highlighted folder or completes the typed name, Esc closes the list.
@@ -13,8 +15,10 @@
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Command, CommandItem, CommandList, CommandStatus } from '@adea-ai/ui/components/ui/command'
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
+import { CommandStatus } from '@adea-ai/ui/components/ui/command'
+import { ComboboxField } from '@adea-ai/ui/components/ui/combobox'
+import { InputGroup, InputGroupAddon } from '@adea-ai/ui/components/ui/input-group'
+import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
 import { ChevronRight, CornerLeftUp, Folder, FolderOpen } from '@lucide/solid'
 import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
 
@@ -31,7 +35,7 @@ export type PathPickerProps = Readonly<{
    * that names a listed folder arrive absolute. With it, Enter never submits a surrounding form.
    */
   onCommit?: (path: string) => void
-  /** The field lost focus (a press in its list keeps it). */
+  /** Focus left the field and its list. */
   onBlur?: () => void
   /** `folder` (the default) picks a folder; `file` picks a file inside one. */
   mode?: PathPickerMode
@@ -58,8 +62,6 @@ export type PathPickerProps = Readonly<{
 type Row = Readonly<{ kind: 'up' }> | Readonly<{ kind: 'entry'; entry: FilesystemBrowseEntry }>
 
 const UP_VALUE = 'path:up'
-/** The highlight before the arrows move it: no row, so Enter names the typed path. */
-const NO_ROW = 'path:none'
 const rowValue = (row: Row) => (row.kind === 'up' ? UP_VALUE : `path:${row.entry.fullPath}`)
 
 /** Keys the field handles stay with it: the list under it never acts on them too. */
@@ -77,6 +79,8 @@ export function PathPicker(props: PathPickerProps) {
   const [highlighted, setHighlighted] = createSignal(-1)
   const [picking, setPicking] = createSignal(false)
   let input: HTMLInputElement | undefined
+  let root: HTMLDivElement | undefined
+  let list: HTMLDivElement | undefined
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -226,28 +230,46 @@ export function PathPicker(props: PathPickerProps) {
 
   const browseLabel = () =>
     props.browseLabel ?? (mode() === 'file' ? 'Browse for a file' : 'Browse for a folder')
-  const highlightedValue = () => {
-    const row = active()
-    return row ? rowValue(row) : NO_ROW
+  /** A row picked in the list: focus returns to the field, where typing carries on. */
+  const pick = (value: string | null) => {
+    const row = rows().find((each) => rowValue(each) === value)
+    if (!row) return
+    input?.focus()
+    run(row)
   }
 
   return (
-    <div class={cn('relative min-w-0', props.class)} data-slot="path-picker">
+    <div
+      ref={(element: HTMLDivElement) => (root = element)}
+      class={cn('relative min-w-0', props.class)}
+      data-slot="path-picker"
+      // The list stays open while focus is in the field or the list.
+      onFocusIn={(event: FocusEvent) => {
+        setFocused(true)
+        if (event.target === input) return
+        // In the list its own highlight leads; the field's comes back with typing or arrows.
+        setHighlighted(-1)
+        // The Browse button is not the list's: focus there closes it.
+        if (!list?.contains(event.target as Node)) setDismissed(true)
+      }}
+      onFocusOut={(event: FocusEvent) => {
+        if (root?.contains(event.relatedTarget as Node | null)) return
+        setFocused(false)
+        setHighlighted(-1)
+        props.onBlur?.()
+      }}
+    >
       <InputGroup size={props.size}>
-        <InputGroupInput
+        <ComboboxField
           ref={(element: HTMLInputElement) => (input = element)}
           id={props.id}
           name={props.name}
           aria-label={props['aria-label']}
           aria-invalid={props['aria-invalid']}
           aria-describedby={props['aria-describedby']}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-controls={listId}
-          aria-activedescendant={active() ? optionId(highlighted()) : undefined}
-          aria-expanded={open() ? 'true' : 'false'}
-          autocomplete="off"
-          spellcheck={false}
+          listId={listId}
+          open={open()}
+          activeId={active() ? optionId(highlighted()) : undefined}
           placeholder={props.placeholder}
           disabled={props.disabled}
           readonly={props.readonly}
@@ -261,12 +283,6 @@ export function PathPicker(props: PathPickerProps) {
             setHighlighted(-1)
             setDismissed(false)
             props.onValueChange(resolved)
-          }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false)
-            setHighlighted(-1)
-            props.onBlur?.()
           }}
           onKeyDown={onKeyDown}
         />
@@ -287,38 +303,50 @@ export function PathPicker(props: PathPickerProps) {
         </Show>
       </InputGroup>
       <Show when={open()}>
-        {/* The palette's list under the field; a press on a row keeps focus in the field, so typing
-            carries on after a click. */}
+        {/* The list under the field. A press on a row picks it and hands focus back to the
+            field, so typing carries on after a click. */}
         <div
+          ref={(element: HTMLDivElement) => (list = element)}
           data-slot="path-picker-list"
-          class="absolute inset-x-0 top-full z-50 mt-1 overflow-hidden rounded-xl border border-border shadow-md"
+          class="absolute inset-x-0 top-full z-50 mt-1 flex flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-md"
+          onKeyDown={(event: KeyboardEvent) => {
+            // Esc in the list closes it and returns to the field.
+            if (event.key !== 'Escape') return
+            handled(event)
+            setDismissed(true)
+            input?.focus()
+          }}
         >
-          <Command
-            label={mode() === 'file' ? 'Folders to look in' : 'Folders'}
-            shouldFilter={false}
-            value={highlightedValue()}
-          >
-            <Show when={listing()?.status === 'loading' && rows().length === 0}>
-              <CommandStatus>
-                <Spinner label="Loading folders" />
+          <Show when={listing()?.status === 'loading' && rows().length === 0}>
+            <CommandStatus>
+              <Spinner label="Loading folders" />
+            </CommandStatus>
+          </Show>
+          <Show when={listing()?.status === 'failed' ? listing() : undefined}>
+            {(failed) => (
+              <CommandStatus role="status">
+                {(failed() as { message: string }).message}
               </CommandStatus>
-            </Show>
-            <Show when={listing()?.status === 'failed' ? listing() : undefined}>
-              {(failed) => (
-                <CommandStatus role="status">
-                  {(failed() as { message: string }).message}
-                </CommandStatus>
-              )}
-            </Show>
-            <CommandList id={listId} class="max-h-60">
+            )}
+          </Show>
+          <div class="max-h-60 scroll-py-1 overflow-x-hidden overflow-y-auto p-1">
+            <Listbox
+              id={listId}
+              aria-label={mode() === 'file' ? 'Folders to look in' : 'Folders'}
+              virtualFocus
+              activation="manual"
+              value={null}
+              onValueChange={pick}
+            >
               <For each={rows()}>
                 {(row, index) => (
-                  <CommandItem
+                  <ListboxItem
                     id={optionId(index())}
                     value={rowValue(row)}
+                    index={index()}
+                    // The field's highlight, drawn as the list's own while focus stays in the field.
+                    data-highlighted={highlighted() === index() ? '' : undefined}
                     onMouseMove={() => setHighlighted(index())}
-                    onMouseDown={(event: MouseEvent) => event.preventDefault()}
-                    onSelect={() => run(row)}
                   >
                     <Show
                       when={row.kind === 'entry' ? row.entry : undefined}
@@ -355,11 +383,11 @@ export function PathPicker(props: PathPickerProps) {
                         </>
                       )}
                     </Show>
-                  </CommandItem>
+                  </ListboxItem>
                 )}
               </For>
-            </CommandList>
-          </Command>
+            </Listbox>
+          </div>
         </div>
       </Show>
     </div>

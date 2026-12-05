@@ -1,5 +1,5 @@
 import './harness.css'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
 import { createSignal, Match, Switch } from 'solid-js'
 import { render } from '@solidjs/web'
 import type { AgentHqApiClient, ApiLeadTurnChild, ApiLeadTurnStatus } from '@adea-ai/api-client'
@@ -255,27 +255,32 @@ render(
         <Match when={view() === 'dev' && devSession()}>
           {(sessionId) => (
             <section aria-label="Dev view" data-runtime-session-id={sessionId()}>
-              <div role="toolbar" aria-label="Session surface">
-                <Button
+              <Toolbar aria-label="Session surface">
+                <ToolbarButton
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => setSurface('chat')}
                 >
                   Chat
-                </Button>
-                <Button
+                </ToolbarButton>
+                <ToolbarButton
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => setSurface('terminal')}
                 >
                   Terminal
-                </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => setView('agent')}>
+                </ToolbarButton>
+                <ToolbarButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setView('agent')}
+                >
                   Back to Agent view
-                </Button>
-              </div>
+                </ToolbarButton>
+              </Toolbar>
               <Switch>
                 <Match when={surface() === 'chat'}>
                   <DevSessionChat

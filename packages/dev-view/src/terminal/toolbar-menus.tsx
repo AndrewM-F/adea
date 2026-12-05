@@ -21,7 +21,7 @@ import {
 import { HarnessInstallDialog } from '../harness-install-picker'
 import { effectiveShortcuts, shortcutRows } from '../shortcuts'
 import { createHarnessList, type LaunchableHarness } from './harness-launch'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { ToolbarActionButton } from '../toolbar-action-button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -89,6 +89,7 @@ export function harnessLaunchTarget(
   return options.onLaunchHarness ?? options.onLaunchHarnessInNewTerminal
 }
 
+/** The agent toolbar's launch menu. Its trigger is a toolbar item: render it inside a Toolbar. */
 export function LaunchMenu(
   props: TerminalLaunchOptions & { shell?: string; running?: LaunchMenuAgent }
 ): JSX.Element {
@@ -142,7 +143,7 @@ export function LaunchMenu(
     <>
       <DropdownMenu open={open()} onOpenChange={setOpen} placement="top-start">
         <DropdownMenuTrigger
-          as={ActionButton}
+          as={ToolbarActionButton}
           type="button"
           // Outlined so it reads as a button, with the terminal icon or the running agent's mark.
           variant="outline"

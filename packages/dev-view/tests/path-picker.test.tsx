@@ -97,6 +97,9 @@ describe('PathPicker', () => {
     expect(listed).toEqual(['~/'])
     expect(input.getAttribute('role')).toBe('combobox')
     expect(input.getAttribute('aria-expanded')).toBe('true')
+    // The field points at the list it drives.
+    const list = document.getElementById(input.getAttribute('aria-controls')!)
+    expect(list?.getAttribute('role')).toBe('listbox')
     expect(options(container)).toEqual(['notes', 'work'])
     type(input, '~/w')
     await settle()
@@ -106,6 +109,8 @@ describe('PathPicker', () => {
     press(input, 'ArrowDown')
     const activeId = input.getAttribute('aria-activedescendant')!
     expect(document.getElementById(activeId)?.textContent?.trim()).toBe('work')
+    // The field's highlight shows on the row while focus stays in the field.
+    expect(document.getElementById(activeId)?.hasAttribute('data-highlighted')).toBe(true)
     const enter = press(input, 'Enter')
     expect(enter.defaultPrevented).toBe(true)
     expect(commits).toEqual([`${HOME}/work`])
@@ -154,6 +159,26 @@ describe('PathPicker', () => {
     expect(container.querySelector('[role="listbox"]')).toBeNull()
     // With the list closed, Esc is left alone.
     expect(press(input, 'Escape').defaultPrevented).toBe(false)
+  })
+
+  test('focus in the list keeps it open, and Esc there returns to the field', async () => {
+    const { container, input } = mount({ browse: fakeBrowse() })
+    input.focus()
+    flush()
+    type(input, '~/')
+    await settle()
+    const list = container.querySelector<HTMLElement>('[role="listbox"]')!
+    list.focus()
+    flush()
+    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+    const escape = list.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    )
+    flush()
+    expect(escape).toBe(false)
+    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(input)
   })
 
   test('Browse runs the native picker and commits what it picked', async () => {

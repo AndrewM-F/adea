@@ -7,7 +7,7 @@
 import '@adea-ai/app-ui/dev-view.css'
 import type { MachineHarness, Scope } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { For, Show, Loading, lazy } from 'solid-js'
 
@@ -94,14 +94,10 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
         />
       </header>
 
-      <div
-        class="flex flex-wrap items-center gap-2 px-3 pb-2"
-        role="toolbar"
-        aria-label="Terminals"
-      >
+      <Toolbar class="mx-3 mb-2 flex-wrap" aria-label="Terminals">
         <For each={controller.terminals()}>
           {(terminal, index) => (
-            <Button
+            <ToolbarButton
               type="button"
               size="sm"
               variant={controller.selectedId() === terminal.id ? 'secondary' : 'outline'}
@@ -112,10 +108,10 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               <Show when={terminalStatusLabel(terminal.agentStatus)}>
                 {(label) => <span class="ms-1 text-xs text-muted-foreground">{label()}</span>}
               </Show>
-            </Button>
+            </ToolbarButton>
           )}
         </For>
-        <Button
+        <ToolbarButton
           type="button"
           size="sm"
           variant="outline"
@@ -123,10 +119,10 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
           onClick={() => void controller.newTerminal()}
         >
           New terminal
-        </Button>
+        </ToolbarButton>
         <For each={installed()}>
           {(harness) => (
-            <Button
+            <ToolbarButton
               type="button"
               size="sm"
               variant="outline"
@@ -135,10 +131,10 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               onClick={() => void controller.launchHarness(harness.family)}
             >
               {FAMILY_LABEL[harness.family]}
-            </Button>
+            </ToolbarButton>
           )}
         </For>
-      </div>
+      </Toolbar>
 
       <Show when={controller.error()}>
         <p role="alert" class="px-3 text-xs">

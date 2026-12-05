@@ -1,7 +1,7 @@
 // Dec 2 feedback: the running agent's mark is an outlined button like the terminal icon, and it
 // opens the same launch menu; a session tab shows the agent running in that session. The DOM is
 // registered before the components load because Solid's browser build decides what it is when it
-// is imported.
+// is imported. The trigger is an item of the agent toolbar, so it mounts inside a Toolbar.
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -11,6 +11,8 @@ const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { LaunchMenu } = await import('../src/terminal/toolbar-menus')
 const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
+const { ToolbarActionButton } = await import('../src/toolbar-action-button')
+const { Toolbar } = await import('@adea-ai/ui/components/ui/toolbar')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -29,7 +31,11 @@ const mount = (view: () => unknown) => {
 }
 
 test('with no agent the trigger is the outlined terminal icon', () => {
-  const { host, done } = mount(() => <LaunchMenu shell="zsh" />)
+  const { host, done } = mount(() => (
+    <Toolbar aria-label="Terminal toolbar">
+      <LaunchMenu shell="zsh" />
+    </Toolbar>
+  ))
   const trigger = host.querySelector('[data-terminal-launch-menu]')!
   expect(trigger.getAttribute('aria-label')).toBe('zsh. Launch an agent')
   expect(trigger.getAttribute('data-agent')).toBeNull()
@@ -39,10 +45,15 @@ test('with no agent the trigger is the outlined terminal icon', () => {
 
 test('a running agent shows its mark in the same outlined trigger, with its state', () => {
   const { host, done } = mount(() => (
-    <LaunchMenu
-      shell="zsh"
-      running={{ agent: { id: 'claude-code', name: 'Claude Code' }, status: { state: 'working' } }}
-    />
+    <Toolbar aria-label="Terminal toolbar">
+      <LaunchMenu
+        shell="zsh"
+        running={{
+          agent: { id: 'claude-code', name: 'Claude Code' },
+          status: { state: 'working' },
+        }}
+      />
+    </Toolbar>
   ))
   const triggers = host.querySelectorAll('[data-terminal-launch-menu]')
   expect(triggers).toHaveLength(1)
@@ -52,6 +63,32 @@ test('a running agent shows its mark in the same outlined trigger, with its stat
   expect(trigger.getAttribute('data-state')).toBe('working')
   expect(trigger.getAttribute('aria-label')).toBe('Claude Code, working. Launch an agent')
   expect(trigger.querySelector('[data-harness-mark="claude-code"]')).not.toBeNull()
+  done()
+})
+
+test('the trigger and the toolbar buttons share one tab stop, and the arrows move between them', async () => {
+  const { host, done } = mount(() => (
+    <Toolbar aria-label="Terminal toolbar">
+      <LaunchMenu shell="zsh" />
+      <ToolbarActionButton type="button" tooltip="Attach files" aria-label="Attach files">
+        +
+      </ToolbarActionButton>
+    </Toolbar>
+  ))
+  // The toolbar settles its tab stop once its items have joined.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const toolbar = host.querySelector('[role="toolbar"]')!
+  expect(toolbar.getAttribute('aria-label')).toBe('Terminal toolbar')
+  const [trigger, attach] = [...toolbar.querySelectorAll<HTMLButtonElement>('button')]
+  expect(trigger!.getAttribute('aria-haspopup')).toBe('menu')
+  expect([trigger!.tabIndex, attach!.tabIndex]).toEqual([0, -1])
+  trigger!.focus()
+  trigger!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+  )
+  flush()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(document.activeElement).toBe(attach!)
   done()
 })
 
