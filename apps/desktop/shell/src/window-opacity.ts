@@ -9,6 +9,10 @@
 // picks a level in Adea; the pick is stored as `windowOpacity` in the workspace preferences, and
 // `system` (the default) means follow. Without a desktop choice, following is Opaque.
 //
+// Transparent has a strength too: `windowTransparency` is the focused window's opacity (0.5 to
+// 1), set with the slider under the row; absent, it is Omarchy's 0.985. The unfocused window keeps
+// Omarchy's step below it (0.025), as Omarchy's 0.985 / 0.96 do.
+//
 // Applying it: on Hyprland the shell sets its own windows' opacity through `hyprctl` (Hyprland
 // fades and blurs them itself, and keeps the values through a reload); on macOS and Windows the
 // native helpers in window-opacity-native.ts fade the window. Elsewhere the row is not offered.
@@ -42,6 +46,26 @@ export const WINDOW_OPACITY_LEVELS: Readonly<Record<WindowOpacity, WindowOpacity
     glassy: Object.freeze({ active: 0.75, inactive: 0.75, blur: true }),
   })
 
+/** The slider's range for Transparent's focused opacity, and Omarchy's step to the unfocused. */
+const WINDOW_TRANSPARENCY_MIN = 0.5
+const WINDOW_TRANSPARENCY_MAX = 1
+const UNFOCUSED_STEP =
+  WINDOW_OPACITY_LEVELS.transparent.active - WINDOW_OPACITY_LEVELS.transparent.inactive
+
+/** A stored Transparent strength, or null (Omarchy's own) when absent or out of range. */
+function normalizeWindowTransparency(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  if (value < WINDOW_TRANSPARENCY_MIN || value > WINDOW_TRANSPARENCY_MAX) return null
+  return Math.round(value * 1000) / 1000
+}
+
+/** Transparent at `active` focused opacity (Omarchy's 0.985 when null). */
+export function transparentLevel(active: number | null): WindowOpacityLevel {
+  if (active === null) return WINDOW_OPACITY_LEVELS.transparent
+  const inactive = Math.round(Math.max(0.1, active - UNFOCUSED_STEP) * 1000) / 1000
+  return Object.freeze({ active, inactive, blur: false })
+}
+
 type WindowOpacitySnapshot = Readonly<{
   /** What the person picked in Adea; `system` follows the desktop. */
   choice: WindowOpacityChoice
@@ -51,6 +75,8 @@ type WindowOpacitySnapshot = Readonly<{
   systemSource: 'omarchy' | null
   /** The level the window shows. */
   effective: WindowOpacity
+  /** Transparent's focused opacity: the stored strength, else Omarchy's 0.985. */
+  transparency: number
   /** False where this shell cannot fade its window: the row is not offered there. */
   available: boolean
 }>
@@ -70,15 +96,24 @@ export function effectiveWindowOpacity(
   return choice === 'system' ? (system ?? 'opaque') : choice
 }
 
-/** The stored pick in the workspace preferences file; anything unreadable follows the desktop. */
-export function readWindowOpacityChoice(preferencesFile: string): WindowOpacityChoice {
+function readPreferences(preferencesFile: string): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(readFileSync(preferencesFile, 'utf8'))
-    const choice = (value as { windowOpacity?: unknown } | null)?.windowOpacity
-    return isWindowOpacityChoice(choice) ? choice : 'system'
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
   } catch {
-    return 'system'
+    return {}
   }
+}
+
+/** The stored pick in the workspace preferences file; anything unreadable follows the desktop. */
+export function readWindowOpacityChoice(preferencesFile: string): WindowOpacityChoice {
+  const choice = readPreferences(preferencesFile).windowOpacity
+  return isWindowOpacityChoice(choice) ? choice : 'system'
+}
+
+/** The stored Transparent strength; null (Omarchy's 0.985) when absent or unreadable. */
+export function readWindowTransparency(preferencesFile: string): number | null {
+  return normalizeWindowTransparency(readPreferences(preferencesFile).windowTransparency)
 }
 
 const xdgDir = (value: string | undefined, fallback: string) =>
@@ -292,6 +327,7 @@ const sameSnapshot = (a: WindowOpacitySnapshot, b: WindowOpacitySnapshot) =>
   a.system === b.system &&
   a.systemSource === b.systemSource &&
   a.effective === b.effective &&
+  a.transparency === b.transparency &&
   a.available === b.available
 
 /**
@@ -307,7 +343,8 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
   const debounceMs = options.debounceMs ?? 150
   const applier = options.applier
   let last: WindowOpacitySnapshot | undefined
-  let applied: WindowOpacity | undefined
+  let applied: string | undefined
+  let transparency: number | null = null
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let queue: Promise<unknown> = Promise.resolve()
@@ -316,11 +353,13 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
   function read(): WindowOpacitySnapshot {
     const choice = readWindowOpacityChoice(options.preferencesFile)
     const system = readSystem()
+    transparency = readWindowTransparency(options.preferencesFile)
     return {
       choice,
       system,
       systemSource: system === null ? null : 'omarchy',
       effective: effectiveWindowOpacity(choice, system),
+      transparency: transparentLevel(transparency).active,
       available: applier !== undefined,
     }
   }
@@ -330,10 +369,13 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
     // A window nobody faded is already opaque: leave it alone until something asks otherwise.
     if (!force && applied === undefined && level === 'opaque' && options.platform !== 'linux')
       return
-    if (!force && applied === level) return
+    const values =
+      level === 'transparent' ? transparentLevel(transparency) : WINDOW_OPACITY_LEVELS[level]
+    const key = `${level}:${values.active}:${values.inactive}`
+    if (!force && applied === key) return
     try {
-      await applier.apply(WINDOW_OPACITY_LEVELS[level])
-      applied = level
+      await applier.apply(values)
+      applied = key
     } catch (error) {
       options.log?.(`window opacity: could not apply ${level}: ${String(error)}`)
     }

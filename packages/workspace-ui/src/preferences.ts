@@ -6,7 +6,7 @@ import {
   type WorkspacePreferences,
   type WorkspaceSettingsProvider,
 } from './platform'
-import { isWindowOpacityChoice } from './window-opacity'
+import { isWindowOpacityChoice, normalizeWindowTransparency } from './window-opacity'
 
 export class PreferenceSaveOutcomeUnknown extends Error {
   constructor(message = 'Preference save outcome is unknown', options?: ErrorOptions) {
@@ -32,6 +32,7 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
     windowOpacity: isWindowOpacityChoice(candidate.windowOpacity)
       ? candidate.windowOpacity
       : 'system',
+    windowTransparency: normalizeWindowTransparency(candidate.windowTransparency),
     worktrees:
       candidate.worktrees === 'on' || candidate.worktrees === 'off' ? candidate.worktrees : 'auto',
     worktreeCopyEnv:

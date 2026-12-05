@@ -13,6 +13,8 @@ import {
   effectiveWindowOpacity,
   readOmarchyWindowOpacity,
   readWindowOpacityChoice,
+  readWindowTransparency,
+  transparentLevel,
   WINDOW_OPACITY_CHANGED_EVENT,
   WINDOW_OPACITY_LEVELS,
   type WindowOpacityLevel,
@@ -206,6 +208,7 @@ describe('window opacity host', () => {
       system: 'glassy',
       systemSource: 'omarchy',
       effective: 'glassy',
+      transparency: 0.985,
       available: true,
     })
     expect(levels).toEqual([WINDOW_OPACITY_LEVELS.glassy])
@@ -223,6 +226,45 @@ describe('window opacity host', () => {
     expect((await host.refresh()).effective).toBe('opaque')
     expect(levels.length).toBe(before)
     host.dispose()
+  })
+
+  test("fades Transparent at the slider's strength, Omarchy's step below when unfocused", async () => {
+    const file = preferencesFile({ windowOpacity: 'transparent' })
+    const published: unknown[] = []
+    const { levels, applier } = recordingApplier()
+    const host = createWindowOpacityHost({
+      platform: 'linux',
+      env: {},
+      home: scratch(),
+      preferencesFile: file,
+      applier,
+      readSystem: () => null,
+      publish: (event, payload) => published.push([event, payload]),
+    })
+    expect((await host.snapshot()).transparency).toBe(0.985)
+    expect(levels).toEqual([WINDOW_OPACITY_LEVELS.transparent])
+
+    writeFileSync(file, JSON.stringify({ windowOpacity: 'transparent', windowTransparency: 0.8 }))
+    expect((await host.refresh()).transparency).toBe(0.8)
+    expect(levels.at(-1)).toEqual({ active: 0.8, inactive: 0.775, blur: false })
+    expect(published).toEqual([
+      [WINDOW_OPACITY_CHANGED_EVENT, expect.objectContaining({ transparency: 0.8 })],
+    ])
+
+    // The strength is Transparent's alone: Glassy keeps Omarchy's 0.75.
+    writeFileSync(file, JSON.stringify({ windowOpacity: 'glassy', windowTransparency: 0.8 }))
+    await host.refresh()
+    expect(levels.at(-1)).toEqual(WINDOW_OPACITY_LEVELS.glassy)
+    host.dispose()
+  })
+
+  test('reads the Transparent strength, ignoring values off the slider', () => {
+    expect(readWindowTransparency(preferencesFile({ windowTransparency: 0.9 }))).toBe(0.9)
+    expect(readWindowTransparency(preferencesFile({}))).toBeNull()
+    expect(readWindowTransparency(preferencesFile({ windowTransparency: 0.2 }))).toBeNull()
+    expect(readWindowTransparency(preferencesFile({ windowTransparency: '0.9' }))).toBeNull()
+    expect(transparentLevel(null)).toEqual(WINDOW_OPACITY_LEVELS.transparent)
+    expect(transparentLevel(0.5)).toEqual({ active: 0.5, inactive: 0.475, blur: false })
   })
 
   test('is not offered where nothing can fade the window', async () => {

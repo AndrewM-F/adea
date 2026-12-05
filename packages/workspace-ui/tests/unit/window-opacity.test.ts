@@ -3,6 +3,7 @@ import { flush } from 'solid-js'
 
 import {
   chooseWindowOpacity,
+  chooseWindowTransparency,
   normalizeWindowOpacitySnapshot,
   registerWindowOpacityService,
   reportWindowOpacity,
@@ -16,6 +17,7 @@ const following = {
   system: 'glassy',
   systemSource: 'omarchy',
   effective: 'glassy',
+  transparency: 0.985,
   available: true,
 } as const
 
@@ -28,6 +30,14 @@ describe('Window Opacity report', () => {
     expect(normalizeWindowOpacitySnapshot({ ...following, available: 'yes' })).toBeUndefined()
     expect(normalizeWindowOpacitySnapshot({ ...following, systemSource: 'kde' })).toBeUndefined()
     expect(normalizeWindowOpacitySnapshot(null)).toBeUndefined()
+  })
+
+  test("a shell without the slider reports Omarchy's Transparent strength", () => {
+    const { transparency: _omitted, ...older } = following
+    expect(normalizeWindowOpacitySnapshot(older)?.transparency).toBe(0.985)
+    expect(normalizeWindowOpacitySnapshot({ ...following, transparency: 0.2 })?.transparency).toBe(
+      0.985
+    )
   })
 
   test('picking the desktop’s own level goes back to following it', () => {
@@ -58,5 +68,23 @@ describe('Window Opacity report', () => {
     chooseWindowOpacity('opaque')
     flush()
     expect(windowOpacitySnapshot()?.effective).toBe('glassy')
+  })
+
+  test('the Transparent slider shows at once and saves; Omarchy’s level is stored as null', () => {
+    const saved: (number | null)[] = []
+    registerWindowOpacityService({
+      save: () => undefined,
+      saveTransparency: (value) => saved.push(value),
+    })
+    reportWindowOpacity({ ...following, effective: 'transparent', system: 'transparent' })
+    flush()
+    chooseWindowTransparency(0.8)
+    flush()
+    expect(windowOpacitySnapshot()?.transparency).toBe(0.8)
+    chooseWindowTransparency(0.985)
+    chooseWindowTransparency(0.3)
+    flush()
+    expect(saved).toEqual([0.8, null])
+    expect(windowOpacitySnapshot()?.transparency).toBe(0.985)
   })
 })

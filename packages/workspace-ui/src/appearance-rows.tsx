@@ -15,10 +15,26 @@ import {
   subscribeEditorPreferences,
 } from '@adea-ai/dev-view/editor-preferences'
 import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
+import { Slider } from '@adea-ai/ui/components/ui/slider'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { Blend, Bot, Highlighter, ListOrdered, PanelsTopLeft, WrapText } from '@lucide/solid'
+import {
+  Blend,
+  Bot,
+  Droplet,
+  Highlighter,
+  ListOrdered,
+  PanelsTopLeft,
+  WrapText,
+} from '@lucide/solid'
 import { createSignal, onCleanup, Show } from 'solid-js'
-import { chooseWindowOpacity, windowOpacitySnapshot, type WindowOpacity } from './window-opacity'
+import {
+  chooseWindowOpacity,
+  chooseWindowTransparency,
+  windowOpacitySnapshot,
+  WINDOW_TRANSPARENCY_MAX,
+  WINDOW_TRANSPARENCY_MIN,
+  type WindowOpacity,
+} from './window-opacity'
 
 export { TerminalAppearanceRows } from './terminal-settings'
 
@@ -69,6 +85,37 @@ export function GlobalAppearanceRows() {
               options={WINDOW_OPACITY_OPTIONS}
               onChange={chooseWindowOpacity}
             />
+          </AppearanceSettingsRow>
+        )}
+      </Show>
+      {/* Transparent's strength, only while the window is Transparent: the focused window's
+          opacity, Omarchy's 98.5% until moved (the unfocused window stays 2.5 points below). */}
+      <Show
+        when={
+          windowOpacitySnapshot()?.available && windowOpacitySnapshot()?.effective === 'transparent'
+            ? windowOpacitySnapshot()
+            : undefined
+        }
+      >
+        {(state) => (
+          <AppearanceSettingsRow title="Opacity" icon={<Droplet />}>
+            <span class="flex w-56 max-w-full min-w-0 items-center gap-3">
+              <Slider
+                class="flex-1"
+                aria-label="Window opacity while transparent"
+                minValue={WINDOW_TRANSPARENCY_MIN * 100}
+                maxValue={WINDOW_TRANSPARENCY_MAX * 100}
+                step={0.5}
+                value={[state().transparency * 100]}
+                onChange={(value: number[]) => {
+                  const next = value[0]
+                  if (next !== undefined) chooseWindowTransparency(next / 100)
+                }}
+              />
+              <span class="w-12 shrink-0 text-end text-sm text-muted-foreground tabular-nums">
+                {Math.round(state().transparency * 1000) / 10}%
+              </span>
+            </span>
           </AppearanceSettingsRow>
         )}
       </Show>
