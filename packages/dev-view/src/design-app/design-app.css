@@ -5,7 +5,7 @@
   height: 100%;
   min-height: 0;
   color: var(--foreground);
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
 }
 .dev-design--center {
   display: flex;

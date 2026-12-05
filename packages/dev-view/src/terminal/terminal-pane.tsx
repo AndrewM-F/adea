@@ -93,7 +93,11 @@ import {
   type TerminalAgentTools,
   CommandInput,
 } from './adea-view'
-import { observeTerminalTheme, createTerminalFontBinding } from './theme-binding'
+import {
+  observeTerminalTheme,
+  createTerminalFontBinding,
+  terminalAllowsTransparency,
+} from './theme-binding'
 import { withTerminalSelectionPreserved } from './selection-preserver'
 import './terminal-pane.css'
 import { AGENT_PATH_DRAG_TYPE, listenInsertText } from '../insert-text'
@@ -327,6 +331,9 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   const terminal = new Terminal({
     allowProposedApi: true,
+    allowTransparency: terminalAllowsTransparency(
+      typeof navigator === 'undefined' ? undefined : navigator.platform
+    ),
     // OSC 8 hyperlinks open only through the consented seam below.
     linkHandler: {
       activate: (_event, text) => {

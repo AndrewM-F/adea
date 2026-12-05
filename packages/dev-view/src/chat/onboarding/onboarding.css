@@ -4,7 +4,7 @@
   padding: 1rem;
   place-items: center;
   color: var(--foreground);
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
 }
 
 .dev-onboarding__panel {

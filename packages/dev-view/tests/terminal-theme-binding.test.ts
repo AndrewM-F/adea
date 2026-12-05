@@ -5,6 +5,8 @@ import {
   createTerminalFontBinding,
   TERMINAL_FONT_SAMPLE,
   observeTerminalTheme,
+  terminalAllowsTransparency,
+  TRANSPARENT_TERMINAL_BACKGROUND,
 } from '../src/terminal/theme-binding'
 
 test('terminal roles map all ANSI slots without retaining an unrelated palette', () => {
@@ -165,6 +167,44 @@ test('an ancestor restyle that leaves the terminal roles and font alone applies 
   flush()
   expect(applied).toHaveLength(3)
   stop()
+})
+
+test('a layered window clears the terminal background but keeps the cursor solid', () => {
+  const layered = new Set<string>(['data-window-layers'])
+  const view = {
+    getComputedStyle: () => ({
+      getPropertyValue: (role: string) => (role === '--terminal-background' ? '#101010' : ''),
+      fontFamily: 'monospace',
+      fontSize: '13px',
+    }),
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => undefined,
+  }
+  const surface = {
+    ownerDocument: {
+      defaultView: view,
+      documentElement: { hasAttribute: (name: string) => layered.has(name) },
+    },
+    parentElement: null,
+  }
+  const applied: { background?: string; cursorAccent?: string }[] = []
+  const stop = observeTerminalTheme(surface as unknown as HTMLElement, (theme) =>
+    applied.push(theme)
+  )
+  expect(applied[0]?.background).toBe(TRANSPARENT_TERMINAL_BACKGROUND)
+  expect(applied[0]?.cursorAccent).toBe('#101010')
+  stop()
+})
+
+test('only macOS terminals can draw a see-through background', () => {
+  expect(terminalAllowsTransparency('MacIntel')).toBe(true)
+  expect(terminalAllowsTransparency('Win32')).toBe(false)
+  expect(terminalAllowsTransparency('Linux x86_64')).toBe(false)
+  expect(terminalAllowsTransparency(undefined)).toBe(false)
 })
 
 test('the font load covers a file-icon glyph, so the bundled symbols face is ready', () => {

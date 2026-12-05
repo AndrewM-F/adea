@@ -32,6 +32,13 @@ export type WindowOpacitySnapshot = Readonly<{
   /** Glass's opacity over the blur (Omarchy's 0.75 until the slider moves). */
   glass: number
   available: boolean
+  /**
+   * True where the page paints the level itself (macOS): the window is see-through and the page's
+   * fills carry the opacity, a step stronger under the focused pane and in menus.
+   */
+  layers: boolean
+  /** The native window's focus (layered pages only; true from shells that predate it). */
+  focused: boolean
 }>
 
 /**
@@ -86,6 +93,38 @@ export function normalizeWindowOpacitySnapshot(value: unknown): WindowOpacitySna
     transparency: normalizeWindowTransparency(record.transparency) ?? OMARCHY_TRANSPARENCY,
     glass: normalizeWindowGlass(record.glass) ?? OMARCHY_GLASS,
     available: record.available,
+    // A shell that predates layers fades the whole window.
+    layers: record.layers === true,
+    focused: record.focused !== false,
+  })
+}
+
+/** Omarchy's step between its focused and unfocused windows (0.985 / 0.96). */
+const FOCUS_STEP = 0.025
+
+const roundLayer = (value: number) => Math.round(value * 1000) / 1000
+
+/**
+ * The page's fills while it is layered: `base` under everything (and every pane while the window
+ * is not focused), `focused` the total under the focused pane and in menus. Glass takes a larger
+ * step than Transparent so it reads over the blur. `lift` is the extra layer over `base` that adds
+ * up to `focused`. Undefined while the window is solid or the shell fades it whole.
+ */
+export function windowLayerValues(
+  current: WindowOpacitySnapshot | undefined
+):
+  | Readonly<{ level: 'transparent' | 'glass'; base: number; focused: number; lift: number }>
+  | undefined {
+  if (!current?.layers || current.effective === 'opaque') return undefined
+  const glass = current.effective === 'glassy'
+  const focused = glass ? current.glass : current.transparency
+  if (focused >= 1) return undefined
+  const base = Math.max(0.1, focused - (glass ? 2 * FOCUS_STEP : FOCUS_STEP))
+  return Object.freeze({
+    level: glass ? 'glass' : 'transparent',
+    base: roundLayer(base),
+    focused: roundLayer(focused),
+    lift: roundLayer(1 - (1 - focused) / (1 - base)),
   })
 }
 

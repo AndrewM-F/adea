@@ -167,6 +167,13 @@ export function registerDesktopWindowOpacity(): () => void {
   })
 
   let disposed = false
+  // Where the shell layers the page (macOS), the page paints the level itself.
+  let stopLayers: (() => void) | undefined
+  void import('./window-layers')
+    .then(({ applyWindowLayers }) => {
+      if (!disposed && typeof document !== 'undefined') stopLayers = applyWindowLayers()
+    })
+    .catch(() => undefined)
   // A change heard first is newer than the snapshot still on its way.
   let heard = false
   let unlisten: (() => void) | undefined
@@ -194,6 +201,7 @@ export function registerDesktopWindowOpacity(): () => void {
     if (transparencyTimer !== undefined) clearTimeout(transparencyTimer)
     if (glassTimer !== undefined) clearTimeout(glassTimer)
     unlisten?.()
+    stopLayers?.()
     registerWindowOpacityService(undefined)
   }
 }

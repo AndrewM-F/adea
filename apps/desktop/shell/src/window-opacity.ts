@@ -1,6 +1,8 @@
-// Appearance › Window Opacity, the shell side. The whole native window fades, panels, cards,
-// terminals and popovers together, the way a compositor fades a window: nothing in the page is
-// drawn see-through on its own.
+// Appearance › Window Opacity, the shell side. On Linux and Windows the whole native window
+// fades, panels, cards, terminals and popovers together, the way a compositor fades a window. On
+// macOS the page is layered instead: the window stays whole and see-through, and the page paints
+// its own fills at the level's opacity, a step stronger under the focused pane and in menus, as
+// Omarchy makes the focused window a step stronger (the snapshot's `layers`).
 //
 // The levels are Omarchy's own (Appearance › Windows › Window Opacity, `omarchy-hyprland-window-
 // transparency`): Transparent is the 0.985 focused / 0.96 unfocused its transparent windows get
@@ -99,6 +101,10 @@ type WindowOpacitySnapshot = Readonly<{
   glass: number
   /** False where this shell cannot fade its window: the row is not offered there. */
   available: boolean
+  /** True where the page paints the level's opacity itself (see `WindowOpacityApplier`). */
+  layers: boolean
+  /** The native window's focus, for a layered page (the web view's own focus lags a click). */
+  focused: boolean
 }>
 
 function isWindowOpacity(value: unknown): value is WindowOpacity {
@@ -192,6 +198,11 @@ export type WindowOpacityApplier = Readonly<{
   setFocused?(focused: boolean): void
   /** Calls `onWindowOpened` when the desktop maps a new window; returns the unsubscribe. */
   watchWindows?(onWindowOpened: () => void): () => void
+  /**
+   * True where the helper makes the window see-through and the page paints the level itself
+   * (macOS): the window is not faded, and the page's fills carry the opacity.
+   */
+  layers?: boolean
 }>
 
 type Exec = (
@@ -354,7 +365,9 @@ const sameSnapshot = (a: WindowOpacitySnapshot, b: WindowOpacitySnapshot) =>
   a.effective === b.effective &&
   a.transparency === b.transparency &&
   a.glass === b.glass &&
-  a.available === b.available
+  a.available === b.available &&
+  a.layers === b.layers &&
+  a.focused === b.focused
 
 /**
  * Keeps the window at the person's level: the stored pick, else the desktop's choice. Watches
@@ -372,6 +385,7 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
   let applied: string | undefined
   let transparency: number | null = null
   let glass: number | null = null
+  let focused = true
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let queue: Promise<unknown> = Promise.resolve()
@@ -390,6 +404,8 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
       transparency: transparentLevel(transparency).active,
       glass: glassLevel(glass).active,
       available: applier !== undefined,
+      layers: applier?.layers === true,
+      focused,
     }
   }
 
@@ -468,8 +484,15 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
       return last
     },
     refresh,
-    setFocused(focused) {
-      applier?.setFocused?.(focused)
+    setFocused(next) {
+      applier?.setFocused?.(next)
+      if (next === focused) return
+      focused = next
+      // A layered page paints the focused pane's lift only while the window has focus.
+      if (last && applier?.layers) {
+        last = { ...last, focused }
+        options.publish(WINDOW_OPACITY_CHANGED_EVENT, last)
+      }
     },
     dispose() {
       disposed = true

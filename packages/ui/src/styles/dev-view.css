@@ -6,7 +6,7 @@
   height: 100%;
   overflow: hidden;
   color: var(--foreground);
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
 }
 
 /* Pane actions can mount into the global top bar, leaving main without its
@@ -137,7 +137,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--dev-pane-radius);
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
 }
 
 .dev-center
@@ -209,7 +209,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
 }
 
 .dev-center-panes {
@@ -897,7 +897,7 @@
   resize: both;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
   box-shadow: var(--shadow-lg);
 }
 

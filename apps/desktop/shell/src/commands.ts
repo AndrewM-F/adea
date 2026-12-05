@@ -1042,6 +1042,8 @@ export function createCommandSurface(
         transparency: 0.985,
         glass: 0.75,
         available: false,
+        layers: false,
+        focused: true,
       },
     login_item_status: () => options?.loginItem?.status() ?? { supported: false, enabled: false },
     login_item_set: (args) => {

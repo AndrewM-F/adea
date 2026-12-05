@@ -31,7 +31,7 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
   color: var(--foreground);
 }
 
