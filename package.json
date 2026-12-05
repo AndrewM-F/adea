@@ -65,7 +65,7 @@
   },
   "devDependencies": {
     "@adea-ai/app-framework": "0.77.0",
-    "@adea-ai/ui": "0.173.0",
+    "@adea-ai/ui": "0.174.0",
     "@babel/core": "^8.1.0",
     "@babel/parser": "^8.1.0",
     "@babel/preset-typescript": "^8.0.7",

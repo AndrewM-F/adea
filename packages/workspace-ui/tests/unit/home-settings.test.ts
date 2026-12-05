@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import {
   homeGaugeColumns,
   homeGaugeArc,
+  HOME_REMINDER_TIMES,
+  homeReminderAt,
   homeReminderDue,
+  homeReminderTime,
   homeReminderDueLabel,
   homeGaugeLabel,
   homeGaugeRows,
@@ -372,5 +375,33 @@ describe('home header', () => {
   test('the clock can be turned off', () => {
     expect(formatHomeClock(new Date(), 'off')).toBe('')
     expect(formatHomeClock(new Date(2026, 0, 1, 14, 5), '24h')).toContain('14')
+  })
+})
+
+describe('reminder picker', () => {
+  const now = new Date(2026, 11, 5, 14, 12)
+
+  test('offers every half hour of the day', () => {
+    expect(HOME_REMINDER_TIMES).toHaveLength(48)
+    expect(HOME_REMINDER_TIMES[0]).toBe('00:00')
+    expect(HOME_REMINDER_TIMES[19]).toBe('09:30')
+    expect(HOME_REMINDER_TIMES[47]).toBe('23:30')
+  })
+
+  test('a picked day keeps the chosen time, else 09:00', () => {
+    const day = new Date(2026, 11, 9)
+    const fresh = new Date(homeReminderAt(undefined, now, { day }))
+    expect([fresh.getDate(), fresh.getHours(), fresh.getMinutes()]).toEqual([9, 9, 0])
+    const current = new Date(2026, 11, 6, 17, 30).toISOString()
+    const moved = new Date(homeReminderAt(current, now, { day }))
+    expect([moved.getDate(), moved.getHours(), moved.getMinutes()]).toEqual([9, 17, 30])
+  })
+
+  test('a picked time keeps the chosen day, else today', () => {
+    const fresh = new Date(homeReminderAt(undefined, now, { time: '18:30' }))
+    expect([fresh.getDate(), fresh.getHours(), fresh.getMinutes()]).toEqual([5, 18, 30])
+    const current = new Date(2026, 11, 8, 9, 0).toISOString()
+    expect(homeReminderTime(homeReminderAt(current, now, { time: '07:00' }))).toBe('07:00')
+    expect(new Date(homeReminderAt(current, now, { time: '07:00' })).getDate()).toBe(8)
   })
 })
