@@ -6,8 +6,11 @@
 //   `setValuesForKeysWithDictionary:` (the shell's code does not run on AppKit's thread, and
 //   `performSelectorOnMainThread:` carries one object), and for Glassy the window server's
 //   backdrop blur, `CGSSetWindowBackgroundBlurRadius`, the call terminals use for the same look.
+//   The blur shows nothing yet: the window stays opaque (`isOpaque`), so the server draws no
+//   backdrop and Glassy is a 0.75 fade alone.
 // - Windows: a layered window with `SetLayeredWindowAttributes(LWA_ALPHA)`, and for Glassy the
-//   DWM blur behind it (`SetWindowCompositionAttribute`, ACCENT_ENABLE_BLURBEHIND).
+//   DWM blur behind it (`SetWindowCompositionAttribute`, ACCENT_ENABLE_BLURBEHIND), which
+//   Windows 11 does not draw behind a layered window, so Glassy there is the fade alone too.
 //
 // Focused and unfocused levels differ (Transparent is 0.985 focused, 0.96 not), so the shell
 // passes the window's focus in and the helper re-fades on each change.
@@ -58,9 +61,10 @@ const FOUNDATION = '/System/Library/Frameworks/Foundation.framework/Foundation'
 const CORE_GRAPHICS = '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics'
 
 function macApplier(): WindowOpacityApplier {
-  // Loading the frameworks registers their classes with the runtime.
-  dlopen(FOUNDATION, {})
-  dlopen(APPKIT, {})
+  // Loading the frameworks registers their classes with the runtime. Bun's dlopen
+  // refuses an empty symbol map, so each load names one symbol it never calls.
+  dlopen(FOUNDATION, { NSLog: { args: [FFIType.ptr], returns: FFIType.void } })
+  dlopen(APPKIT, { NSApplicationMain: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } })
   const base = dlopen(LIBOBJC, {
     objc_getClass: { args: [FFIType.ptr], returns: FFIType.ptr },
     sel_registerName: { args: [FFIType.ptr], returns: FFIType.ptr },
