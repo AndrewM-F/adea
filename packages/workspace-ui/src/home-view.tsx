@@ -5,9 +5,11 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ListRow } from '@adea-ai/ui/components/composites/list-row'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { CalendarSurface } from '@adea-ai/ui/components/ui/calendar'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
@@ -46,7 +48,10 @@ import {
   homeUsageShown,
   HOME_WIDGETS,
   homeGreeting,
+  homeReminderAt,
   homeReminderDue,
+  homeReminderTime,
+  HOME_REMINDER_TIMES,
   homeReminderDueLabel,
   isDarkHomeColor,
   moveHomeWidget,
@@ -65,6 +70,11 @@ import { allocateHomeRows } from './home-allocate'
 const HomeCustomizeSheet = lazy(() =>
   import('./home-customize').then((module) => ({ default: module.HomeCustomizeSheet }))
 )
+
+const HOME_REMINDER_TIME_OPTIONS = [
+  { value: '', label: 'Time', disabled: true },
+  ...HOME_REMINDER_TIMES.map((time) => ({ value: time, label: time })),
+]
 
 /** One pending ask from an agent: a decision, a permission or a question. */
 export type HomeApproval = Readonly<{
@@ -1244,13 +1254,26 @@ export function HomeView(props: HomeViewProps) {
                         </Button>
                       </Show>
                     </div>
-                    <Input
-                      type="datetime-local"
-                      aria-label="Pick date and time"
-                      onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
-                        const picked = new Date(event.currentTarget.value)
-                        if (!Number.isNaN(picked.getTime())) setDraftDue(picked.toISOString())
+                    {/* The kit's calendar and time list, not a datetime-local field:
+                        that one opens a picker the engine and OS draw, so it
+                        looked different on macOS, Windows and Linux. */}
+                    <CalendarSurface
+                      mode="single"
+                      value={draftDue() ? new Date(draftDue()!) : null}
+                      onValueChange={(day: Date | null) => {
+                        if (day) setDraftDue(homeReminderAt(draftDue(), now(), { day }))
                       }}
+                    />
+                    <NativeSelect
+                      size="sm"
+                      aria-label="Time"
+                      value={draftDue() ? homeReminderTime(draftDue()!) : ''}
+                      options={HOME_REMINDER_TIME_OPTIONS}
+                      onChange={(event) =>
+                        setDraftDue(
+                          homeReminderAt(draftDue(), now(), { time: event.currentTarget.value })
+                        )
+                      }
                     />
                   </div>
                 </PopoverContent>

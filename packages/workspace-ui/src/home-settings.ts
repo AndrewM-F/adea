@@ -464,6 +464,41 @@ export function homeReminderDue(choice: 'today' | 'tomorrow', now: Date): string
   return due.toISOString()
 }
 
+/** The times a reminder can be set to from the picker, every half hour, as `HH:MM`. */
+export const HOME_REMINDER_TIMES: readonly string[] = Array.from({ length: 48 }, (_, slot) => {
+  const hours = String(Math.floor(slot / 2)).padStart(2, '0')
+  return `${hours}:${slot % 2 ? '30' : '00'}`
+})
+
+/**
+ * A reminder due on `day` at `time` (`HH:MM`, local), as an ISO string. Either
+ * half may be missing: the day falls back to the current due's day, then today;
+ * the time to the current due's time, then 09:00.
+ */
+export function homeReminderAt(
+  current: string | undefined,
+  now: Date,
+  change: { day?: Date; time?: string }
+): string {
+  const base = current ? new Date(current) : undefined
+  const valid = base && !Number.isNaN(base.getTime()) ? base : undefined
+  const day = change.day ?? valid ?? now
+  const [hours, minutes] = (
+    change.time ?? (valid ? homeReminderTime(valid.toISOString()) : '09:00')
+  )
+    .split(':')
+    .map(Number)
+  const due = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours ?? 9, minutes ?? 0)
+  return due.toISOString()
+}
+
+/** A due's local time of day as `HH:MM`. */
+export function homeReminderTime(due: string): string {
+  const date = new Date(due)
+  if (Number.isNaN(date.getTime())) return '09:00'
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
 
 /**
