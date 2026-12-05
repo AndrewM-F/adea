@@ -1040,6 +1040,7 @@ export function createCommandSurface(
         systemSource: null,
         effective: 'opaque',
         transparency: 0.985,
+        glass: 0.75,
         available: false,
       },
     login_item_status: () => options?.loginItem?.status() ?? { supported: false, enabled: false },

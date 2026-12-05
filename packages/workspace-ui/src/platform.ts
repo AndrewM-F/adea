@@ -222,6 +222,8 @@ export type WorkspacePreferences = Readonly<{
    * below it either way).
    */
   windowTransparency: number | null
+  /** Glass's opacity over the blur, 0.3 to 1, from its slider. Null is Omarchy's own 0.75. */
+  windowGlass: number | null
   /**
    * Settings › Source control › Worktrees. 'auto' follows GitButler: OFF when it is installed (all
    * work stays in the main checkout, on GitButler branches), ON otherwise. The desktop shell reads
@@ -273,6 +275,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   privateNotificationPreviews: false,
   windowOpacity: 'system',
   windowTransparency: null,
+  windowGlass: null,
   worktrees: 'auto',
   worktreeCopyEnv: true,
   worktreeFolder: '',

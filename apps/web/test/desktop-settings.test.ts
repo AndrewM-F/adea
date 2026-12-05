@@ -246,6 +246,7 @@ describe('desktop workspace preferences boundary', () => {
       privateNotificationPreviews: true,
       windowOpacity: 'glassy',
       windowTransparency: null,
+      windowGlass: null,
       worktrees: 'auto',
       worktreeCopyEnv: true,
       worktreeFolder: '',
@@ -278,6 +279,8 @@ describe('desktop workspace preferences boundary', () => {
     expect(service.value()).toMatchObject({ windowTransparency: 0.8, notifyErrors: false })
     await provider.updateWindowTransparency(null)
     expect(service.value()).toMatchObject({ windowTransparency: null })
+    await provider.updateWindowGlass(0.6)
+    expect(service.value()).toMatchObject({ windowTransparency: null, windowGlass: 0.6 })
   })
 
   test('rejects a read failure without claiming a save', async () => {

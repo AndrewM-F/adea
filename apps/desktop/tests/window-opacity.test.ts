@@ -11,8 +11,10 @@ import {
   createHyprlandOpacityApplier,
   createWindowOpacityHost,
   effectiveWindowOpacity,
+  glassLevel,
   readOmarchyWindowOpacity,
   readWindowOpacityChoice,
+  readWindowGlass,
   readWindowTransparency,
   transparentLevel,
   WINDOW_OPACITY_CHANGED_EVENT,
@@ -209,6 +211,7 @@ describe('window opacity host', () => {
       systemSource: 'omarchy',
       effective: 'glassy',
       transparency: 0.985,
+      glass: 0.75,
       available: true,
     })
     expect(levels).toEqual([WINDOW_OPACITY_LEVELS.glassy])
@@ -255,6 +258,25 @@ describe('window opacity host', () => {
     writeFileSync(file, JSON.stringify({ windowOpacity: 'glassy', windowTransparency: 0.8 }))
     await host.refresh()
     expect(levels.at(-1)).toEqual(WINDOW_OPACITY_LEVELS.glassy)
+    host.dispose()
+  })
+
+  test('fades Glass at its own strength over the blur, focused and unfocused alike', async () => {
+    const file = preferencesFile({ windowOpacity: 'glassy', windowGlass: 0.6 })
+    const { levels, applier } = recordingApplier()
+    const host = createWindowOpacityHost({
+      platform: 'linux',
+      env: {},
+      home: scratch(),
+      preferencesFile: file,
+      applier,
+      readSystem: () => null,
+      publish: () => undefined,
+    })
+    expect((await host.snapshot()).glass).toBe(0.6)
+    expect(levels).toEqual([{ active: 0.6, inactive: 0.6, blur: true }])
+    expect(readWindowGlass(preferencesFile({ windowGlass: 0.1 }))).toBeNull()
+    expect(glassLevel(null)).toEqual(WINDOW_OPACITY_LEVELS.glassy)
     host.dispose()
   })
 

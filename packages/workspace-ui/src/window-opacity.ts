@@ -14,6 +14,10 @@ export const WINDOW_OPACITIES = ['opaque', 'transparent', 'glassy'] as const
 export const OMARCHY_TRANSPARENCY = 0.985
 export const WINDOW_TRANSPARENCY_MIN = 0.5
 export const WINDOW_TRANSPARENCY_MAX = 1
+/** Glass's opacity over the blur: Omarchy's Glassy, and the slider's range. */
+export const OMARCHY_GLASS = 0.75
+export const WINDOW_GLASS_MIN = 0.3
+export const WINDOW_GLASS_MAX = 1
 export type WindowOpacity = (typeof WINDOW_OPACITIES)[number]
 export type WindowOpacityChoice = 'system' | WindowOpacity
 
@@ -25,6 +29,8 @@ export type WindowOpacitySnapshot = Readonly<{
   effective: WindowOpacity
   /** Transparent's focused opacity (Omarchy's 0.985 until the slider moves). */
   transparency: number
+  /** Glass's opacity over the blur (Omarchy's 0.75 until the slider moves). */
+  glass: number
   available: boolean
 }>
 
@@ -35,12 +41,20 @@ export type WindowOpacitySnapshot = Readonly<{
 export type WindowOpacityService = Readonly<{
   save(choice: WindowOpacityChoice): void
   saveTransparency?(value: number | null): void
+  saveGlass?(value: number | null): void
 }>
 
 /** A stored Transparent strength, or null (Omarchy's own) when absent or out of range. */
 export function normalizeWindowTransparency(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
   if (value < WINDOW_TRANSPARENCY_MIN || value > WINDOW_TRANSPARENCY_MAX) return null
+  return Math.round(value * 1000) / 1000
+}
+
+/** A stored Glass strength, or null (Omarchy's 0.75) when absent or out of range. */
+export function normalizeWindowGlass(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  if (value < WINDOW_GLASS_MIN || value > WINDOW_GLASS_MAX) return null
   return Math.round(value * 1000) / 1000
 }
 
@@ -70,6 +84,7 @@ export function normalizeWindowOpacitySnapshot(value: unknown): WindowOpacitySna
     effective: record.effective,
     // A shell that predates the slider reports none: it fades Transparent at Omarchy's level.
     transparency: normalizeWindowTransparency(record.transparency) ?? OMARCHY_TRANSPARENCY,
+    glass: normalizeWindowGlass(record.glass) ?? OMARCHY_GLASS,
     available: record.available,
   })
 }
@@ -120,4 +135,13 @@ export function chooseWindowTransparency(value: number): void {
   if (!current || !service?.saveTransparency || normalized === null) return
   setSnapshot(Object.freeze({ ...current, transparency: normalized }))
   service.saveTransparency(normalized === OMARCHY_TRANSPARENCY ? null : normalized)
+}
+
+/** The Glass slider: like Transparent's, stored as `windowGlass` (null: Omarchy's 0.75). */
+export function chooseWindowGlass(value: number): void {
+  const current = snapshot()
+  const normalized = normalizeWindowGlass(value)
+  if (!current || !service?.saveGlass || normalized === null) return
+  setSnapshot(Object.freeze({ ...current, glass: normalized }))
+  service.saveGlass(normalized === OMARCHY_GLASS ? null : normalized)
 }
