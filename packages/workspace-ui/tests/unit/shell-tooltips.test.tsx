@@ -7,6 +7,7 @@ const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { ApplicationShell } = await import('@adea-ai/app-framework/app-shell')
 const { TooltipProvider } = await import('@adea-ai/ui/components/ui/tooltip')
+const { AccountMenu } = await import('@adea-ai/ui/components/composites/account-menu')
 const { resetShortcuts, setShortcutChord } = await import('@adea-ai/dev-view/shortcuts')
 const { shortcutTooltip } = await import('@adea-ai/dev-view/shortcut-tooltip')
 const { globalWorkspaceRailSlots, RailHomeMark } = await import('../../src/global-workspace-rail')
@@ -58,7 +59,20 @@ function mountShell(paneOpen: boolean, sidebarToggleKeys?: () => readonly string
   const [open, setOpen] = createSignal(paneOpen)
   dispose = render(() => {
     const slots = globalWorkspaceRailSlots({
-      accountMenu: <span />,
+      // The account menu as the framework's ApplicationUtilities composes it: a rail-row trigger
+      // that warms Settings on hover and focus (its intent handlers rode over the row's tip).
+      get accountMenu() {
+        return (
+          <AccountMenu
+            items={[]}
+            authenticated={false}
+            label="User settings"
+            railTrigger
+            placement="right-end"
+            onIntent={() => {}}
+          />
+        )
+      },
       activeWorkspace: { id: 'w', name: 'W' } as never,
       views: ['agent', 'dev'],
       view: 'agent',
@@ -93,7 +107,15 @@ function mountShell(paneOpen: boolean, sidebarToggleKeys?: () => readonly string
   }, document.body)
 }
 
-const NAMED_CONTROLS = ['Home', 'Search', 'Agent view', 'Dev view', 'App Library', 'Plugins']
+const NAMED_CONTROLS = [
+  'Home',
+  'Search',
+  'Agent view',
+  'Dev view',
+  'App Library',
+  'Plugins',
+  'User settings',
+]
 
 async function expectEveryButtonExplained() {
   // The sidebar toggle's control loads lazily; wait for it.
@@ -179,4 +201,63 @@ test("the sidebar toggle's tip draws the person's chord for it, and none once it
   flush()
   expect(await tipFor(toggle())).toBe('Expand sidebar')
   expect(toggle().hasAttribute('aria-keyshortcuts')).toBe(false)
+})
+
+// Andrew, Dec 4: the product mark's tip differed from the rows'. It now says what the Home row
+// says, with the Home glyph and the person's chord for it (and from @adea-ai/ui 0.173 it is the
+// same rail tip component; see the post-bump test).
+test("the mark's tip carries the Home row's glyph and chord", async () => {
+  mountShell(false)
+  await wait(20)
+  const keys = shortcutTooltip('app.rail-1')!
+  const mark = document.querySelector<HTMLElement>('[data-slot="rail-home-mark"]')!
+  pointer(mark, 'pointerenter')
+  pointer(mark, 'pointermove')
+  flush()
+  await wait(40)
+  const tip =
+    document.querySelector('[data-slot="side-rail-tip"]') ??
+    document.querySelector('[role="tooltip"]:not([hidden])')
+  expect(tip?.textContent).toBe(`Home${keys.join('')}`)
+  expect(tip?.querySelector('svg')).not.toBeNull()
+  pointer(mark, 'pointerleave')
+  flush()
+  await wait(40)
+  expect(await tipFor(homeRow())).toBe(`Home${keys.join('')}`)
+})
+
+/** The rail tip a control opened, and whether a floating tooltip opened instead or as well. */
+async function railTipFor(control: HTMLElement) {
+  pointer(control, 'pointerenter')
+  pointer(control, 'pointermove')
+  flush()
+  await wait(40)
+  const railTips = [...document.querySelectorAll('[data-slot="side-rail-tip"]')]
+  const floating = document.querySelector('[role="tooltip"]:not([hidden])')
+  const result = { railTips: railTips.map((tip) => tip.textContent), floating: !!floating }
+  pointer(control, 'pointerleave')
+  flush()
+  await wait(40)
+  return result
+}
+
+// Andrew, Dec 4: the rail's Settings row had no tip, and the product mark used a floating tooltip
+// unlike every row under it. Every control in the rail (the mark, Search, the views, App Library,
+// Plugins and the account row that leads to Settings) opens the rail's one tip component.
+test('every rail control, the mark and the Settings row included, opens the same rail tip', async () => {
+  mountShell(false)
+  await wait(20)
+  const rail = document.querySelector('[data-slot="shell-rail"]')!
+  const controls = [...rail.querySelectorAll<HTMLElement>('button')]
+  const names = controls.map((control) => control.getAttribute('aria-label'))
+  expect(names).toEqual(expect.arrayContaining(NAMED_CONTROLS))
+  expect(rail.querySelector('[data-slot="rail-home-mark"]')).not.toBeNull()
+  const wrong: string[] = []
+  for (const control of controls) {
+    const name = control.getAttribute('aria-label') ?? ''
+    const { railTips, floating } = await railTipFor(control)
+    if (railTips.length !== 1 || !railTips[0]?.includes(name) || floating)
+      wrong.push(`${name}: ${JSON.stringify(railTips)}${floating ? ' + floating tooltip' : ''}`)
+  }
+  expect(wrong).toEqual([])
 })

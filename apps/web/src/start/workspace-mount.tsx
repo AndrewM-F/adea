@@ -7,6 +7,8 @@ import {
   isPlausibleCharacterId,
   readSceneStartPosition,
 } from '@adea-ai/spatial'
+import { installTooltipStyle } from '@adea-ai/workspace-ui/tooltip-style'
+import { onCleanup } from 'solid-js'
 import { WorkspaceEntry } from '../components/workspace-entry'
 import { parseWorkspaceSearch } from './search-codec.mjs'
 import { workspaceSelection } from './workspace-selection.mjs'
@@ -18,6 +20,8 @@ import { workspaceSelection } from './workspace-selection.mjs'
  * Auth documents are served by the same Start host at /auth/*.
  */
 export default function WorkspaceMount() {
+  // Appearance › Global › Tooltips: the saved style on this window's root, kept current.
+  onCleanup(installTooltipStyle())
   const params = parseWorkspaceSearch(window.location.search)
   const selection = workspaceSelection(params)
   const initial = {
