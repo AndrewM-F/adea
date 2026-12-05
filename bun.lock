@@ -6,7 +6,7 @@
       "name": "adea",
       "devDependencies": {
         "@adea-ai/app-framework": "0.77.6",
-        "@adea-ai/ui": "0.176.3",
+        "@adea-ai/ui": "0.177.0",
         "@babel/core": "^8.1.0",
         "@babel/parser": "^8.1.0",
         "@babel/preset-typescript": "^8.0.7",
@@ -78,7 +78,7 @@
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.176.3",
+        "@adea-ai/ui": "0.177.0",
         "@adea-ai/voice": "0.8.6",
         "@adea-ai/workspace-nav": "workspace:*",
         "@adea-ai/workspace-ui": "workspace:*",
@@ -130,7 +130,7 @@
       "name": "@adea-ai/audio",
       "version": "0.150.0",
       "dependencies": {
-        "@adea-ai/ui": "0.176.3",
+        "@adea-ai/ui": "0.177.0",
         "@lucide/solid": "1.81.0",
         "@solidjs/web": "2.0.4",
         "solid-js": "2.0.4",
@@ -194,7 +194,7 @@
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.176.3",
+        "@adea-ai/ui": "0.177.0",
         "@adea-ai/workspace-nav": "workspace:*",
         "@codemirror/commands": "^6.11.1",
         "@codemirror/lang-css": "^6.3.1",
@@ -252,7 +252,7 @@
       "name": "@adea-ai/app-ui",
       "version": "0.150.0",
       "dependencies": {
-        "@adea-ai/ui": "0.176.3",
+        "@adea-ai/ui": "0.177.0",
         "@lucide/solid": "1.81.0",
         "@solidjs/web": "2.0.4",
         "solid-js": "2.0.4",
@@ -269,7 +269,7 @@
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.176.3",
+        "@adea-ai/ui": "0.177.0",
         "@lucide/solid": "1.81.0",
         "@solidjs/web": "2.0.4",
         "solid-js": "2.0.4",
@@ -294,7 +294,7 @@
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.176.3",
+        "@adea-ai/ui": "0.177.0",
         "@adea-ai/workspace-nav": "workspace:*",
         "@jsquash/webp": "1.5.0",
         "@lucide/solid": "1.81.0",
@@ -375,7 +375,7 @@
 
     "@adea-ai/types": ["@adea-ai/types@workspace:packages/types"],
 
-    "@adea-ai/ui": ["@adea-ai/ui@0.176.3", "", { "dependencies": { "@adea-ai/themes": "^0.13.12", "@fontsource-variable/geist": "^5.3.0", "@fontsource-variable/geist-mono": "^5.3.0", "@fontsource-variable/jetbrains-mono": "^5.3.0", "@fontsource-variable/space-grotesk": "^5.3.0", "@lucide/solid": "1.82.0", "@ui-sdk/core": "0.1.0-beta.24", "@ui-sdk/solid": "0.1.0-beta.24", "class-variance-authority": "^0.7.1", "cn": "^0.5.2", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@babel/core": "^8.1.4", "@babel/parser": "^8.1.3", "@babel/preset-typescript": "^8.0.7", "@solidjs/web": "^2.0.4", "chart.js": "^4.6.2", "solid-js": "^2.0.4", "vite": "^8.4.0" }, "optionalPeers": ["@babel/core", "@babel/parser", "@babel/preset-typescript", "chart.js", "vite"] }, "sha512-+e1wjOiVxbK7uzoTlhTO0t3Tp+xn3liY/eELmz1o6OZ7QzaVWdnX61DL3z8LC1R0/I+BTMYLUcctuVq+huAZZA=="],
+    "@adea-ai/ui": ["@adea-ai/ui@0.177.0", "", { "dependencies": { "@adea-ai/themes": "^0.13.12", "@fontsource-variable/geist": "^5.3.0", "@fontsource-variable/geist-mono": "^5.3.0", "@fontsource-variable/jetbrains-mono": "^5.3.0", "@fontsource-variable/space-grotesk": "^5.3.0", "@lucide/solid": "1.82.0", "@ui-sdk/core": "0.1.0-beta.24", "@ui-sdk/solid": "0.1.0-beta.24", "class-variance-authority": "^0.7.1", "cn": "^0.5.2", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@babel/core": "^8.1.4", "@babel/parser": "^8.1.3", "@babel/preset-typescript": "^8.0.7", "@solidjs/web": "^2.0.4", "chart.js": "^4.6.2", "solid-js": "^2.0.4", "vite": "^8.4.0" }, "optionalPeers": ["@babel/core", "@babel/parser", "@babel/preset-typescript", "chart.js", "vite"] }, "sha512-TQhhgcHEa5dHVnzCOsLo85wx+tOlkdj7AXKjws6gylX0wjdwIjCauDqvwkIVU5x03YOPOY0tOnyRwVWFZz9+cA=="],
 
     "@adea-ai/voice": ["@adea-ai/voice@0.8.6", "", { "dependencies": { "phonon-tts": "0.7.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-N/TzxPVUJn1lTtX5HNEhmFfKURftETsnCsR7ukXniQTc7ew4Rj6kJjXxjKWe2s2vOpWJ8EO85IllbEHfBibPRg=="],
 

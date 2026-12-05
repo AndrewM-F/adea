@@ -347,7 +347,7 @@ test('Customize offers the light scenes in light theme and keeps the dark pick',
   expect(latest.catalog).toEqual({ dark: 'rainy-studio', light: 'seaside-balcony' })
 })
 
-test('Usage left draws one ring per subscription, switches to bars and remembers it', async () => {
+test('Usage left draws one centered semicircle per subscription, switches to bars and remembers it', async () => {
   const opened: string[] = []
   const usage = ['Claude 5-hour', 'Claude week', 'OpenCode month'].map((label, index) => ({
     id: String(index),
@@ -364,10 +364,17 @@ test('Usage left draws one ring per subscription, switches to bars and remembers
   expect(meters.map((meter) => meter.getAttribute('aria-valuenow'))).toEqual(['60', '35', '10'])
   expect(meters[0]!.getAttribute('title')).toBe('Claude 5-hour · resets soon')
   expect(meters[0]!.closest('.grid')!.className).toContain('grid-cols-3')
+  expect(meters.map((meter) => meter.getAttribute('data-shape'))).toEqual([
+    'semicircle',
+    'semicircle',
+    'semicircle',
+  ])
+  expect(meters[0]!.textContent).toContain('60%')
+  expect(meters[0]!.querySelectorAll('svg circle')).toHaveLength(0)
   // The arc warns as a quota runs low: accent, then warning under a quarter.
-  expect(meters.map((meter) => meter.querySelectorAll('circle')[1]!.getAttribute('class'))).toEqual(
-    ['stroke-primary', 'stroke-primary', 'stroke-warning']
-  )
+  expect(
+    meters.map((meter) => meter.querySelectorAll('svg path')[1]!.getAttribute('class'))
+  ).toEqual(['stroke-primary', 'stroke-primary', 'stroke-warning'])
   meters[0]!.closest('button')!.click()
   expect(opened).toEqual(['providers'])
   // One toggle, like a theme switch: it names the view a click turns to.
