@@ -114,6 +114,7 @@ export function createFencedDesktopSettingsProvider(
 ): WorkspaceSettingsProvider & {
   updateWindowOpacity(choice: WindowOpacityChoice): Promise<void>
   updateWindowTransparency(value: number | null): Promise<void>
+  updateWindowGlass(value: number | null): Promise<void>
   whenSettled(): Promise<void>
 } {
   const timeoutMs = options.timeoutMs ?? 10_000
@@ -122,10 +123,12 @@ export function createFencedDesktopSettingsProvider(
   let pending: Promise<void> = Promise.resolve()
   let latestOpacity: WindowOpacityChoice | undefined
   let latestTransparency: number | null | undefined
+  let latestGlass: number | null | undefined
   // The Window Opacity intents win over an older settings write still carrying the old values.
   const opacityIntents = () => ({
     ...(latestOpacity === undefined ? {} : { windowOpacity: latestOpacity }),
     ...(latestTransparency === undefined ? {} : { windowTransparency: latestTransparency }),
+    ...(latestGlass === undefined ? {} : { windowGlass: latestGlass }),
   })
   let needsFence = false
 
@@ -295,6 +298,13 @@ export function createFencedDesktopSettingsProvider(
       await enqueue(
         (cancellation) =>
           save(cancellation, (current) => ({ ...current, windowTransparency: value })),
+        true
+      )
+    },
+    async updateWindowGlass(value) {
+      latestGlass = value
+      await enqueue(
+        (cancellation) => save(cancellation, (current) => ({ ...current, windowGlass: value })),
         true
       )
     },

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { flush } from 'solid-js'
 
 import {
+  chooseWindowGlass,
   chooseWindowOpacity,
   chooseWindowTransparency,
   normalizeWindowOpacitySnapshot,
@@ -18,6 +19,7 @@ const following = {
   systemSource: 'omarchy',
   effective: 'glassy',
   transparency: 0.985,
+  glass: 0.75,
   available: true,
 } as const
 
@@ -33,8 +35,9 @@ describe('Window Opacity report', () => {
   })
 
   test("a shell without the slider reports Omarchy's Transparent strength", () => {
-    const { transparency: _omitted, ...older } = following
+    const { transparency: _omitted, glass: _omittedGlass, ...older } = following
     expect(normalizeWindowOpacitySnapshot(older)?.transparency).toBe(0.985)
+    expect(normalizeWindowOpacitySnapshot(older)?.glass).toBe(0.75)
     expect(normalizeWindowOpacitySnapshot({ ...following, transparency: 0.2 })?.transparency).toBe(
       0.985
     )
@@ -86,5 +89,19 @@ describe('Window Opacity report', () => {
     flush()
     expect(saved).toEqual([0.8, null])
     expect(windowOpacitySnapshot()?.transparency).toBe(0.985)
+  })
+
+  test('the Glass slider saves its own strength; Omarchy’s 0.75 is stored as null', () => {
+    const saved: (number | null)[] = []
+    registerWindowOpacityService({ save: () => undefined, saveGlass: (value) => saved.push(value) })
+    reportWindowOpacity(following)
+    flush()
+    chooseWindowGlass(0.6)
+    flush()
+    expect(windowOpacitySnapshot()).toMatchObject({ glass: 0.6, transparency: 0.985 })
+    chooseWindowGlass(0.75)
+    chooseWindowGlass(0.1)
+    flush()
+    expect(saved).toEqual([0.6, null])
   })
 })

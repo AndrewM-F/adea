@@ -11,7 +11,9 @@
 //
 // Transparent has a strength too: `windowTransparency` is the focused window's opacity (0.5 to
 // 1), set with the slider under the row; absent, it is Omarchy's 0.985. The unfocused window keeps
-// Omarchy's step below it (0.025), as Omarchy's 0.985 / 0.96 do.
+// Omarchy's step below it (0.025), as Omarchy's 0.985 / 0.96 do. Glass (Omarchy's Glassy) has
+// one as well: `windowGlass`, the opacity over the blur (0.3 to 1, focused and unfocused alike);
+// absent, it is Omarchy's 0.75.
 //
 // Applying it: on Hyprland the shell sets its own windows' opacity through `hyprctl` (Hyprland
 // fades and blurs them itself, and keeps the values through a reload); on macOS and Windows the
@@ -59,6 +61,22 @@ function normalizeWindowTransparency(value: unknown): number | null {
   return Math.round(value * 1000) / 1000
 }
 
+/** The Glass slider's range; Glass fades focused and unfocused windows alike, as Omarchy's does. */
+const WINDOW_GLASS_MIN = 0.3
+
+/** A stored Glass strength, or null (Omarchy's 0.75) when absent or out of range. */
+function normalizeWindowGlass(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  if (value < WINDOW_GLASS_MIN || value > 1) return null
+  return Math.round(value * 1000) / 1000
+}
+
+/** Glass at `alpha` over the blur (Omarchy's 0.75 when null). */
+export function glassLevel(alpha: number | null): WindowOpacityLevel {
+  if (alpha === null) return WINDOW_OPACITY_LEVELS.glassy
+  return Object.freeze({ active: alpha, inactive: alpha, blur: true })
+}
+
 /** Transparent at `active` focused opacity (Omarchy's 0.985 when null). */
 export function transparentLevel(active: number | null): WindowOpacityLevel {
   if (active === null) return WINDOW_OPACITY_LEVELS.transparent
@@ -77,6 +95,8 @@ type WindowOpacitySnapshot = Readonly<{
   effective: WindowOpacity
   /** Transparent's focused opacity: the stored strength, else Omarchy's 0.985. */
   transparency: number
+  /** Glass's opacity over the blur: the stored strength, else Omarchy's 0.75. */
+  glass: number
   /** False where this shell cannot fade its window: the row is not offered there. */
   available: boolean
 }>
@@ -114,6 +134,11 @@ export function readWindowOpacityChoice(preferencesFile: string): WindowOpacityC
 /** The stored Transparent strength; null (Omarchy's 0.985) when absent or unreadable. */
 export function readWindowTransparency(preferencesFile: string): number | null {
   return normalizeWindowTransparency(readPreferences(preferencesFile).windowTransparency)
+}
+
+/** The stored Glass strength; null (Omarchy's 0.75) when absent or unreadable. */
+export function readWindowGlass(preferencesFile: string): number | null {
+  return normalizeWindowGlass(readPreferences(preferencesFile).windowGlass)
 }
 
 const xdgDir = (value: string | undefined, fallback: string) =>
@@ -328,6 +353,7 @@ const sameSnapshot = (a: WindowOpacitySnapshot, b: WindowOpacitySnapshot) =>
   a.systemSource === b.systemSource &&
   a.effective === b.effective &&
   a.transparency === b.transparency &&
+  a.glass === b.glass &&
   a.available === b.available
 
 /**
@@ -345,6 +371,7 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
   let last: WindowOpacitySnapshot | undefined
   let applied: string | undefined
   let transparency: number | null = null
+  let glass: number | null = null
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let queue: Promise<unknown> = Promise.resolve()
@@ -354,12 +381,14 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
     const choice = readWindowOpacityChoice(options.preferencesFile)
     const system = readSystem()
     transparency = readWindowTransparency(options.preferencesFile)
+    glass = readWindowGlass(options.preferencesFile)
     return {
       choice,
       system,
       systemSource: system === null ? null : 'omarchy',
       effective: effectiveWindowOpacity(choice, system),
       transparency: transparentLevel(transparency).active,
+      glass: glassLevel(glass).active,
       available: applier !== undefined,
     }
   }
@@ -370,7 +399,11 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
     if (!force && applied === undefined && level === 'opaque' && options.platform !== 'linux')
       return
     const values =
-      level === 'transparent' ? transparentLevel(transparency) : WINDOW_OPACITY_LEVELS[level]
+      level === 'transparent'
+        ? transparentLevel(transparency)
+        : level === 'glassy'
+          ? glassLevel(glass)
+          : WINDOW_OPACITY_LEVELS[level]
     const key = `${level}:${values.active}:${values.inactive}`
     if (!force && applied === key) return
     try {

@@ -28,12 +28,16 @@ import {
 } from '@lucide/solid'
 import { createSignal, onCleanup, Show } from 'solid-js'
 import {
+  chooseWindowGlass,
   chooseWindowOpacity,
   chooseWindowTransparency,
   windowOpacitySnapshot,
+  WINDOW_GLASS_MAX,
+  WINDOW_GLASS_MIN,
   WINDOW_TRANSPARENCY_MAX,
   WINDOW_TRANSPARENCY_MIN,
   type WindowOpacity,
+  type WindowOpacitySnapshot,
 } from './window-opacity'
 
 export { TerminalAppearanceRows } from './terminal-settings'
@@ -43,12 +47,34 @@ const SESSION_LAYOUT_OPTIONS = [
   { value: 'vertical', label: 'Vertical' },
 ] as const satisfies ReadonlyArray<{ value: DevSessionLayout; label: string }>
 
-// Omarchy's names for the same three levels (Appearance › Windows › Window Opacity).
+// Omarchy's three levels (Appearance › Windows › Window Opacity); its Glassy is called Glass here.
 const WINDOW_OPACITY_OPTIONS = [
   { value: 'opaque', label: 'Opaque' },
   { value: 'transparent', label: 'Transparent' },
-  { value: 'glassy', label: 'Glassy' },
+  { value: 'glassy', label: 'Glass' },
 ] as const satisfies ReadonlyArray<{ value: WindowOpacity; label: string }>
+
+/**
+ * The strength slider under Window Opacity, for the level that has one: Transparent's focused
+ * opacity (Omarchy's 98.5%; the unfocused window stays 2.5 points below) or Glass's opacity over
+ * the blur (Omarchy's 75%). Opaque has none.
+ */
+const STRENGTH_SLIDERS = {
+  transparent: {
+    label: 'Window opacity while transparent',
+    min: WINDOW_TRANSPARENCY_MIN,
+    max: WINDOW_TRANSPARENCY_MAX,
+    value: (state: WindowOpacitySnapshot) => state.transparency,
+    choose: chooseWindowTransparency,
+  },
+  glassy: {
+    label: 'Window opacity while glass',
+    min: WINDOW_GLASS_MIN,
+    max: WINDOW_GLASS_MAX,
+    value: (state: WindowOpacitySnapshot) => state.glass,
+    choose: chooseWindowGlass,
+  },
+} as const
 
 const AGENT_VIEW_OPTIONS = [
   { value: 'terminal', label: 'Agent TUI' },
@@ -73,6 +99,7 @@ export function GlobalAppearanceRows() {
           <AppearanceSettingsRow
             title="Window Opacity"
             icon={<Blend />}
+            compact
             description={
               state().choice === 'system' && state().systemSource === 'omarchy'
                 ? 'Following Omarchy'
@@ -88,36 +115,43 @@ export function GlobalAppearanceRows() {
           </AppearanceSettingsRow>
         )}
       </Show>
-      {/* Transparent's strength, only while the window is Transparent: the focused window's
-          opacity, Omarchy's 98.5% until moved (the unfocused window stays 2.5 points below). */}
+      {/* The level's strength, only while the window is Transparent or Glass. The slider stays
+          mounted while it moves: only a change of level swaps it. */}
       <Show
-        when={
-          windowOpacitySnapshot()?.available && windowOpacitySnapshot()?.effective === 'transparent'
-            ? windowOpacitySnapshot()
-            : undefined
-        }
+        when={(() => {
+          const state = windowOpacitySnapshot()
+          return state?.available && state.effective !== 'opaque' ? state.effective : undefined
+        })()}
+        keyed
       >
-        {(state) => (
-          <AppearanceSettingsRow title="Opacity" icon={<Droplet />}>
-            <span class="flex w-56 max-w-full min-w-0 items-center gap-3">
-              <Slider
-                class="flex-1"
-                aria-label="Window opacity while transparent"
-                minValue={WINDOW_TRANSPARENCY_MIN * 100}
-                maxValue={WINDOW_TRANSPARENCY_MAX * 100}
-                step={0.5}
-                value={[state().transparency * 100]}
-                onChange={(value: number[]) => {
-                  const next = value[0]
-                  if (next !== undefined) chooseWindowTransparency(next / 100)
-                }}
-              />
-              <span class="w-12 shrink-0 text-end text-sm text-muted-foreground tabular-nums">
-                {Math.round(state().transparency * 1000) / 10}%
+        {(level) => {
+          const slider = STRENGTH_SLIDERS[level]
+          const value = () => {
+            const state = windowOpacitySnapshot()
+            return state ? slider.value(state) : slider.max
+          }
+          return (
+            <AppearanceSettingsRow title="Opacity" icon={<Droplet />}>
+              <span class="flex w-56 max-w-full min-w-0 items-center gap-3">
+                <Slider
+                  class="flex-1"
+                  aria-label={slider.label}
+                  minValue={slider.min * 100}
+                  maxValue={slider.max * 100}
+                  step={0.5}
+                  value={[value() * 100]}
+                  onChange={(next: number[]) => {
+                    const percent = next[0]
+                    if (percent !== undefined) slider.choose(percent / 100)
+                  }}
+                />
+                <span class="w-12 shrink-0 text-end text-sm text-muted-foreground tabular-nums">
+                  {Math.round(value() * 1000) / 10}%
+                </span>
               </span>
-            </span>
-          </AppearanceSettingsRow>
-        )}
+            </AppearanceSettingsRow>
+          )
+        }}
       </Show>
       <AppearanceSettingsRow title="Tabs" icon={<PanelsTopLeft />}>
         <ChoiceGroup

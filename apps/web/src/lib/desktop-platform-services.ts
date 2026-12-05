@@ -144,6 +144,7 @@ export function registerDesktopWindowOpacity(): () => void {
   )
   // The Transparent slider saves once it rests (each save re-fades the window), not on every step.
   let transparencyTimer: ReturnType<typeof setTimeout> | undefined
+  let glassTimer: ReturnType<typeof setTimeout> | undefined
   registerWindowOpacityService({
     save(choice) {
       clearNotice()
@@ -154,6 +155,13 @@ export function registerDesktopWindowOpacity(): () => void {
       transparencyTimer = setTimeout(() => {
         transparencyTimer = undefined
         void desktopSettingsProvider.updateWindowTransparency(value).catch(() => undefined)
+      }, 120)
+    },
+    saveGlass(value) {
+      if (glassTimer !== undefined) clearTimeout(glassTimer)
+      glassTimer = setTimeout(() => {
+        glassTimer = undefined
+        void desktopSettingsProvider.updateWindowGlass(value).catch(() => undefined)
       }, 120)
     },
   })
@@ -184,6 +192,7 @@ export function registerDesktopWindowOpacity(): () => void {
   return () => {
     disposed = true
     if (transparencyTimer !== undefined) clearTimeout(transparencyTimer)
+    if (glassTimer !== undefined) clearTimeout(glassTimer)
     unlisten?.()
     registerWindowOpacityService(undefined)
   }
