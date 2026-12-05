@@ -113,6 +113,7 @@ export function createFencedDesktopSettingsProvider(
   options: { timeoutMs?: number } = {}
 ): WorkspaceSettingsProvider & {
   updateWindowOpacity(choice: WindowOpacityChoice): Promise<void>
+  updateWindowTransparency(value: number | null): Promise<void>
   whenSettled(): Promise<void>
 } {
   const timeoutMs = options.timeoutMs ?? 10_000
@@ -120,6 +121,12 @@ export function createFencedDesktopSettingsProvider(
     throw new Error('Invalid preferences timeout')
   let pending: Promise<void> = Promise.resolve()
   let latestOpacity: WindowOpacityChoice | undefined
+  let latestTransparency: number | null | undefined
+  // The Window Opacity intents win over an older settings write still carrying the old values.
+  const opacityIntents = () => ({
+    ...(latestOpacity === undefined ? {} : { windowOpacity: latestOpacity }),
+    ...(latestTransparency === undefined ? {} : { windowTransparency: latestTransparency }),
+  })
   let needsFence = false
 
   const fence = async (cancellation: Cancellation) => {
@@ -259,7 +266,7 @@ export function createFencedDesktopSettingsProvider(
         (cancellation) =>
           save(cancellation, () => ({
             ...input,
-            ...(latestOpacity === undefined ? {} : { windowOpacity: latestOpacity }),
+            ...opacityIntents(),
           })),
         true
       )
@@ -271,7 +278,7 @@ export function createFencedDesktopSettingsProvider(
           save(cancellation, (current) => ({
             ...current,
             ...changes,
-            ...(latestOpacity === undefined ? {} : { windowOpacity: latestOpacity }),
+            ...opacityIntents(),
           })),
         true
       )
@@ -280,6 +287,14 @@ export function createFencedDesktopSettingsProvider(
       latestOpacity = choice
       await enqueue(
         (cancellation) => save(cancellation, (current) => ({ ...current, windowOpacity: choice })),
+        true
+      )
+    },
+    async updateWindowTransparency(value) {
+      latestTransparency = value
+      await enqueue(
+        (cancellation) =>
+          save(cancellation, (current) => ({ ...current, windowTransparency: value })),
         true
       )
     },

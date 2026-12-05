@@ -245,6 +245,7 @@ describe('desktop workspace preferences boundary', () => {
       completionSound: 'chime',
       privateNotificationPreviews: true,
       windowOpacity: 'glassy',
+      windowTransparency: null,
       worktrees: 'auto',
       worktreeCopyEnv: true,
       worktreeFolder: '',
@@ -265,6 +266,18 @@ describe('desktop workspace preferences boundary', () => {
       dictationLocale: 'es-PR',
       notifyErrors: false,
     })
+  })
+
+  test('keeps the newest Transparent strength across a stale settings save', async () => {
+    const service = shell()
+    const provider = createDesktopSettingsProvider(service.request)
+    const stale = await provider.load()
+    const strength = provider.updateWindowTransparency(0.8)
+    const settings = provider.save({ ...stale, notifyErrors: false })
+    await Promise.all([strength, settings])
+    expect(service.value()).toMatchObject({ windowTransparency: 0.8, notifyErrors: false })
+    await provider.updateWindowTransparency(null)
+    expect(service.value()).toMatchObject({ windowTransparency: null })
   })
 
   test('rejects a read failure without claiming a save', async () => {

@@ -9,6 +9,11 @@
 import { createSignal } from 'solid-js'
 
 export const WINDOW_OPACITIES = ['opaque', 'transparent', 'glassy'] as const
+
+/** Transparent's focused opacity: Omarchy's own, and the slider's range. */
+export const OMARCHY_TRANSPARENCY = 0.985
+export const WINDOW_TRANSPARENCY_MIN = 0.5
+export const WINDOW_TRANSPARENCY_MAX = 1
 export type WindowOpacity = (typeof WINDOW_OPACITIES)[number]
 export type WindowOpacityChoice = 'system' | WindowOpacity
 
@@ -18,11 +23,26 @@ export type WindowOpacitySnapshot = Readonly<{
   system: WindowOpacity | null
   systemSource: 'omarchy' | null
   effective: WindowOpacity
+  /** Transparent's focused opacity (Omarchy's 0.985 until the slider moves). */
+  transparency: number
   available: boolean
 }>
 
-/** Persists a pick as the `windowOpacity` preference; the shell applies it once saved. */
-export type WindowOpacityService = Readonly<{ save(choice: WindowOpacityChoice): void }>
+/**
+ * Persists a pick as the `windowOpacity` preference, and the Transparent slider as
+ * `windowTransparency` (null: Omarchy's own); the shell applies each once saved.
+ */
+export type WindowOpacityService = Readonly<{
+  save(choice: WindowOpacityChoice): void
+  saveTransparency?(value: number | null): void
+}>
+
+/** A stored Transparent strength, or null (Omarchy's own) when absent or out of range. */
+export function normalizeWindowTransparency(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  if (value < WINDOW_TRANSPARENCY_MIN || value > WINDOW_TRANSPARENCY_MAX) return null
+  return Math.round(value * 1000) / 1000
+}
 
 export function isWindowOpacity(value: unknown): value is WindowOpacity {
   return (WINDOW_OPACITIES as readonly unknown[]).includes(value)
@@ -48,6 +68,8 @@ export function normalizeWindowOpacitySnapshot(value: unknown): WindowOpacitySna
     system: record.system,
     systemSource: record.systemSource,
     effective: record.effective,
+    // A shell that predates the slider reports none: it fades Transparent at Omarchy's level.
+    transparency: normalizeWindowTransparency(record.transparency) ?? OMARCHY_TRANSPARENCY,
     available: record.available,
   })
 }
@@ -86,4 +108,16 @@ export function chooseWindowOpacity(level: WindowOpacity): void {
   const choice = windowOpacityChoiceFor(level, current)
   setSnapshot(Object.freeze({ ...current, choice, effective: level }))
   service.save(choice)
+}
+
+/**
+ * The Transparent slider: the focused window's opacity, shown at once and saved (the shell fades
+ * the window as each save lands). Omarchy's own level is stored as null, so it stays the default.
+ */
+export function chooseWindowTransparency(value: number): void {
+  const current = snapshot()
+  const normalized = normalizeWindowTransparency(value)
+  if (!current || !service?.saveTransparency || normalized === null) return
+  setSnapshot(Object.freeze({ ...current, transparency: normalized }))
+  service.saveTransparency(normalized === OMARCHY_TRANSPARENCY ? null : normalized)
 }

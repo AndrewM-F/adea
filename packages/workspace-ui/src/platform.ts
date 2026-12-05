@@ -217,6 +217,12 @@ export type WorkspacePreferences = Readonly<{
    */
   windowOpacity: WindowOpacityChoice
   /**
+   * Appearance › Window Opacity › Transparent's strength: the focused window's opacity, 0.5 to 1,
+   * from the slider under the row. Null is Omarchy's own 0.985 (the unfocused window stays 0.025
+   * below it either way).
+   */
+  windowTransparency: number | null
+  /**
    * Settings › Source control › Worktrees. 'auto' follows GitButler: OFF when it is installed (all
    * work stays in the main checkout, on GitButler branches), ON otherwise. The desktop shell reads
    * it; Windows always keeps worktrees on.
@@ -266,6 +272,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   ...defaultNotificationPreferences,
   privateNotificationPreviews: false,
   windowOpacity: 'system',
+  windowTransparency: null,
   worktrees: 'auto',
   worktreeCopyEnv: true,
   worktreeFolder: '',
