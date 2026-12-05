@@ -9,6 +9,7 @@ import { CalendarSurface } from '@adea-ai/ui/components/ui/calendar'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
+import { Meter } from '@adea-ai/ui/components/ui/meter'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
@@ -42,7 +43,6 @@ import { Dynamic, type JSX } from '@solidjs/web'
 import {
   formatHomeClock,
   homeGaugeColumns,
-  homeGaugeArc,
   homeGaugeLabel,
   homeGaugeRows,
   homeUsageShown,
@@ -265,14 +265,6 @@ const TONE_FILL: Record<HomeTone, string> = {
   info: 'bg-info',
   neutral: 'bg-muted-foreground',
 }
-const TONE_STROKE: Record<HomeTone, string> = {
-  accent: 'stroke-primary',
-  success: 'stroke-success',
-  warning: 'stroke-warning',
-  danger: 'stroke-destructive',
-  info: 'stroke-info',
-  neutral: 'stroke-muted-foreground',
-}
 /** Bar segments run good to bad, so the bar reads left to right like a grade. */
 const TONE_ORDER: readonly HomeTone[] = [
   'success',
@@ -282,10 +274,6 @@ const TONE_ORDER: readonly HomeTone[] = [
   'danger',
   'neutral',
 ]
-
-/** What is left of a quota, as a color: accent, then warning under a quarter, danger under a tenth. */
-export const homeUsageTone = (percentLeft: number): HomeTone =>
-  percentLeft < 10 ? 'danger' : percentLeft < 25 ? 'warning' : 'accent'
 
 /** A row's state as a dot; a live one pulses. */
 function Dot(props: { tone?: HomeTone; live?: boolean }) {
@@ -337,54 +325,20 @@ const toneSummary = (rows: readonly HomeRow[]) => {
  */
 function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
   const value = () => Math.round(Math.max(0, Math.min(100, props.usage.percentLeft)))
+  // Accent while a quarter is left, warning under it, danger under a tenth.
   return (
     <Button variant="ghost" size="sm" class="h-auto min-w-0 flex-col" onClick={props.onOpen}>
-      <div
-        role="meter"
-        aria-label={`${props.usage.label} left`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={value()}
+      <Meter
+        shape="ring"
+        value={value()}
+        low={10}
+        high={24}
+        optimum={100}
+        label={homeGaugeLabel(props.usage.label)}
         aria-valuetext={`${value()}% left`}
         title={[props.usage.label, props.usage.resets].filter(Boolean).join(' · ')}
-        class="flex w-full min-w-0 flex-col items-center gap-1 py-1.5"
-      >
-        <svg viewBox="0 0 60 60" class="size-14!" aria-hidden="true">
-          <circle
-            cx="30"
-            cy="30"
-            r="24"
-            fill="none"
-            stroke-width="6"
-            class="stroke-foreground/10"
-          />
-          <circle
-            cx="30"
-            cy="30"
-            r="24"
-            fill="none"
-            stroke-width="6"
-            stroke-linecap="round"
-            pathLength="100"
-            stroke-dasharray={`${homeGaugeArc(props.usage.percentLeft)} 100`}
-            transform="rotate(-90 30 30)"
-            class={cn(TONE_STROKE[homeUsageTone(props.usage.percentLeft)], {
-              invisible: value() === 0,
-            })}
-          />
-          <text
-            x="30"
-            y="36"
-            text-anchor="middle"
-            class="fill-current text-base font-semibold tabular-nums"
-          >
-            {value()}
-          </text>
-        </svg>
-        <span class="w-full truncate text-center text-xs font-normal text-muted-foreground">
-          {homeGaugeLabel(props.usage.label)}
-        </span>
-      </div>
+        class="my-1.5 w-full"
+      />
     </Button>
   )
 }

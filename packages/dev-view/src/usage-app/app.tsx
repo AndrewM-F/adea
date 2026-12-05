@@ -9,6 +9,7 @@ import type { UsageAppState, UsageReport } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Stat } from '@adea-ai/ui/components/composites/stat'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Meter } from '@adea-ai/ui/components/ui/meter'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
 import {
@@ -1082,15 +1083,7 @@ function BlocksList(props: { report: UsageReport; showCost: boolean }) {
                   </span>
                 </Show>
               </p>
-              <div
-                role="meter"
-                aria-label="Time used in this window"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={elapsed()}
-              >
-                <Bar class="dev-usage__meter" percent={elapsed()} color="var(--chart-1)" />
-              </div>
+              <Meter value={elapsed()} aria-label="Time used in this window" hideValue />
               <Show when={block().projection}>
                 <p class="dev-usage__muted dev-usage__small">
                   {block().projection!.remainingMinutes} min left

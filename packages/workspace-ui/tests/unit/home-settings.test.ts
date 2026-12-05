@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
   homeGaugeColumns,
-  homeGaugeArc,
   HOME_REMINDER_TIMES,
   homeReminderAt,
   homeReminderDue,
@@ -219,10 +218,6 @@ describe('usage gauges', () => {
     expect(homeGaugeLabel('Codex · weekly')).toBe('Codex week')
     expect(homeGaugeLabel('Pi credits')).toBe('Pi')
     expect(homeGaugeLabel('Supercalifragilistic')).toHaveLength(10)
-  })
-
-  test('a low value keeps a visible arc and zero draws none', () => {
-    expect([0, 1, 2, 5, 64, 140].map(homeGaugeArc)).toEqual([0, 3, 3, 5, 64, 100])
   })
 
   test('the view defaults to rings and a stored bars choice survives', () => {

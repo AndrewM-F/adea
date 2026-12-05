@@ -445,12 +445,6 @@ export function homeGaugeLabel(label: string): string {
   return fits(name) ? name : name.slice(0, GAUGE_LABEL_MAX)
 }
 
-/** A gauge arc's filled length, in percent: at least 3% so a sliver never reads as a dot. */
-export function homeGaugeArc(percentLeft: number): number {
-  const value = Math.max(0, Math.min(100, percentLeft))
-  return value === 0 ? 0 : Math.max(3, value)
-}
-
 /** Quick due times for a reminder: later today (17:00, or in an hour once that has passed) or tomorrow 09:00. */
 export function homeReminderDue(choice: 'today' | 'tomorrow', now: Date): string {
   const due = new Date(now)
