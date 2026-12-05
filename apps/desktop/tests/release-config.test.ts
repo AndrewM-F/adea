@@ -54,15 +54,14 @@ test('promotes stable only after a 96-hour soak, from releases built for every p
 
 test('builds each platform with the renderer installer qualification expects', () => {
   // Installer qualification rejects a package whose build.json default renderer is not the
-  // platform's: the system webview on macOS (no CEF bundled), CEF on Windows and Linux. Windows
-  // stays on CEF until WebView2 keeps the bridges out of cross-site frames: the WebView2 probe on
-  // Nov 29 saw all four bridges in a cross-site iframe.
-  expect(DESKTOP_RENDERERS).toEqual({ mac: 'native', win: 'cef', linux: 'cef' })
+  // platform's: the system webview on macOS and Windows (no CEF bundled), CEF on Linux.
+  expect(DESKTOP_RENDERERS).toEqual({ mac: 'native', win: 'native', linux: 'cef' })
   expect(shellConfig.build.mac.bundleCEF).toBe(false)
   expect(shellConfig.build.mac.defaultRenderer).toBe('native')
   expect('chromiumFlags' in shellConfig.build.mac).toBeFalse()
-  expect(shellConfig.build.win.bundleCEF).toBe(true)
-  expect(shellConfig.build.win.defaultRenderer).toBe('cef')
+  expect(shellConfig.build.win.bundleCEF).toBe(false)
+  expect(shellConfig.build.win.defaultRenderer).toBe('native')
+  expect('chromiumFlags' in shellConfig.build.win).toBeFalse()
   expect(shellConfig.build.linux).toEqual({
     bundleCEF: true,
     defaultRenderer: 'cef',
@@ -81,7 +80,7 @@ test('builds each platform with the renderer installer qualification expects', (
   // The window, its storage carry-over and the updater use the running platform's renderer,
   // never a fixed one.
   expect(desktopRendererFor('darwin')).toBe('native')
-  expect(desktopRendererFor('win32')).toBe('cef')
+  expect(desktopRendererFor('win32')).toBe('native')
   expect(desktopRendererFor('linux')).toBe('cef')
   expect(() => desktopRendererFor('freebsd')).toThrow('Unsupported desktop platform')
   const shell = readFileSync(resolve(root, 'apps/desktop/shell/src/bun/index.ts'), 'utf8')
@@ -91,7 +90,7 @@ test('builds each platform with the renderer installer qualification expects', (
   const release = readFileSync(resolve(root, 'scripts/desktop-release.sh'), 'utf8')
   expect(release).toContain('macos-arm64) renderer=native')
   expect(release).toContain('linux-x64) renderer=cef')
-  expect(release).toContain('windows-x64) renderer=cef')
+  expect(release).toContain('windows-x64) renderer=native')
 })
 
 test('gives the Setup installer a Linux icon and the Windows executables an Adea icon', () => {
@@ -114,8 +113,8 @@ test('runs the framework build hook that ships main-frame-only bridges (#1834)',
   // Stock Electrobun 2.0.5 CEF helpers and its WKWebView wrapper expose the native bridges
   // to every frame, including the cross-origin hosted Agent Sim iframe. The framework's
   // desktop-build-hook swaps the CEF helpers (framework >= 0.23.0) and, from the release
-  // that carries it, the macOS native wrapper for main-frame-only builds before signing;
-  // release:inspect refuses stock Linux helpers and a stock macOS wrapper
+  // that carries it, the macOS and Windows native wrappers for main-frame-only builds before
+  // signing; release:inspect refuses stock Linux helpers and a stock macOS or Windows wrapper
   // (scripts/verify-release-payload.mjs).
   expect(shellConfig.scripts.postBuild).toBe('scripts/secure-windows-build.ts')
   const hook = readFileSync(

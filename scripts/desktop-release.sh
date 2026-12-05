@@ -106,13 +106,13 @@ case "$(uname -s)/$(uname -m)" in
   MINGW64_NT*/x86_64 | MSYS_NT*/x86_64) platform=windows-x64 ;;
   *) say "refusing: no release platform for $(uname -s)/$(uname -m)"; exit 1 ;;
 esac
-# Adea renders with the system webview on macOS and CEF on Windows and Linux
+# Adea renders with the system webview on macOS and Windows and CEF on Linux
 # (shell/src/desktop-renderer.ts); qualification checks the packaged build.json for the renderer
 # named here.
 if [ "$renderer" = per-platform ]; then
   case "$platform" in
     macos-arm64) renderer=native ;;
-    windows-x64) renderer=cef ;;
+    windows-x64) renderer=native ;;
     linux-x64) renderer=cef ;;
   esac
 fi

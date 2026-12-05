@@ -1,7 +1,7 @@
 // Adea's contents gate for the staged app archive (`release:inspect` in the
 // shared release-assets workflow): every bundled component, no Agent Sim
-// payload, a client built for the release cloud origin, no CEF on macOS,
-// no stock CEF helper on Linux or Windows and no stock WKWebView wrapper on macOS (#1834).
+// payload, a client built for the release cloud origin, no CEF on macOS or Windows,
+// no stock CEF helper on Linux and no stock WKWebView or WebView2 wrapper (#1834).
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -22,6 +22,7 @@ import {
   nativeWrapperProvenanceBytes,
   STOCK_CEF_HELPER_SHA256,
   STOCK_NATIVE_WRAPPER_CODE_DIGEST,
+  STOCK_WINDOWS_NATIVE_WRAPPER_SHA256,
   verifyReleasePayload,
 } from '../apps/desktop/scripts/verify-release-payload.mjs'
 import { machoCodeDigest } from '../apps/desktop/scripts/macho-code-digest.mjs'
@@ -48,6 +49,9 @@ const PATCHED_WRAPPER = machO(
   'main-frame-only native wrapper reading ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS'
 )
 const STOCK_WRAPPER = machO('stock native wrapper')
+const PATCHED_WINDOWS_WRAPPER = Buffer.from(
+  'MZ main-frame-only WebView2 wrapper reading ELECTROBUN_WEBVIEW2_DEVELOPER_TOOLS'
+)
 const STOCK_LAUNCHER = 'async function main() {\n  let lib;\n}\nmain();\n'
 const LOCKED_LAUNCHER = `async function main() {\n  ${LINUX_INSTANCE_LOCK_GUARD}30000)) return;\n  let lib;\n}\nmain();\n`
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -99,7 +103,7 @@ const verify = (
   verifyReleasePayload(platform, path, {
     voiceAppRoot: VOICE_APP_ROOT,
     requireLinuxActivation: false,
-    patchedNativeWrapper: PATCHED_WRAPPER,
+    patchedNativeWrapper: platform === 'windows-x64' ? PATCHED_WINDOWS_WRAPPER : PATCHED_WRAPPER,
     ...options,
   })
 
@@ -131,7 +135,7 @@ function archive(
         }
       : {}),
     [`${resources}/app/update-helper.js`]: '//',
-    // Linux and Windows bundle CEF; macOS renders with the system webview.
+    // Linux bundles CEF; macOS and Windows render with the system webview.
     ...(platform.startsWith('linux-')
       ? {
           'bin/libcef.so': 'cef',
@@ -142,9 +146,7 @@ function archive(
       : {}),
     ...(windows
       ? {
-          'bin/libcef.dll': 'cef',
-          'bin/bun Helper.exe': PATCHED_HELPER,
-          'bin/bun Helper (Renderer).exe': PATCHED_HELPER,
+          'bin/libNativeWrapper.dll': PATCHED_WINDOWS_WRAPPER,
         }
       : {}),
     ...(mac
@@ -243,13 +245,22 @@ describe('verifyReleasePayload', () => {
     )
   })
 
-  test("reads the framework's patched wrapper only on macOS, and refuses a machine without it", async () => {
+  test('refuses CEF in a Windows archive, which renders with WebView2', () => {
+    withArchive('windows-x64', { extra: 'bin/libcef.dll' }, (path) =>
+      expect(() => verify('windows-x64', path)).toThrow('bundles CEF')
+    )
+  })
+
+  test("reads the framework's patched wrapper on macOS and Windows, and refuses a machine without it", async () => {
     expect(await nativeWrapperProvenanceBytes('linux-x64')).toBeUndefined()
     const cache = mkdtempSync(join(tmpdir(), 'adea-native-wrapper-provenance-'))
     try {
       await expect(
         nativeWrapperProvenanceBytes('macos-arm64', { ADEA_CEF_HELPER_CACHE: cache })
       ).rejects.toThrow('Native wrapper provenance is missing')
+      await expect(
+        nativeWrapperProvenanceBytes('windows-x64', { ADEA_CEF_HELPER_CACHE: cache })
+      ).rejects.toThrow('Windows native wrapper provenance is missing')
     } finally {
       rmSync(cache, { recursive: true, force: true })
     }
@@ -319,6 +330,51 @@ describe('verifyReleasePayload', () => {
     expect(STOCK_NATIVE_WRAPPER_CODE_DIGEST).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  test('refuses a Windows archive whose WebView2 wrapper is not the patched build', () => {
+    const stockWindowsNativeWrapperSha256 = [sha256('stock wrapper')]
+    const wrapper = 'bin/libNativeWrapper.dll'
+    const result = withArchive('windows-x64', {}, (path) =>
+      verify('windows-x64', path, { stockWindowsNativeWrapperSha256 })
+    )
+    expect(result.nativeWrapper).toBeTrue()
+    expect(result.renderer).toBe('native')
+    expect(result.cefHelpers).toBe(0)
+    withArchive('windows-x64', { replace: { [wrapper]: 'stock wrapper' } }, (path) =>
+      expect(() => verify('windows-x64', path, { stockWindowsNativeWrapperSha256 })).toThrow(
+        'stock Electrobun 2.0.5 WebView2 wrapper'
+      )
+    )
+    withArchive('windows-x64', { replace: { [wrapper]: 'MZ main-frame-only wrapper' } }, (path) =>
+      expect(() => verify('windows-x64', path)).toThrow('offers DevTools in release builds')
+    )
+    withArchive(
+      'windows-x64',
+      { replace: { [wrapper]: 'MZ another wrapper reading ELECTROBUN_WEBVIEW2_DEVELOPER_TOOLS' } },
+      (path) =>
+        expect(() => verify('windows-x64', path)).toThrow("not the framework's patched build")
+    )
+    withArchive('windows-x64', {}, (path) =>
+      expect(() => verify('windows-x64', path, { patchedNativeWrapper: undefined })).toThrow(
+        "needs the framework's patched WebView2 wrapper"
+      )
+    )
+    withArchive('windows-x64', { omitPaths: [wrapper] }, (path) =>
+      expect(() => verify('windows-x64', path)).toThrow('libNativeWrapper.dll')
+    )
+  })
+
+  test('pins the same stock WebView2 wrapper digests as the framework build hook', () => {
+    const buildHook = Bun.resolveSync(
+      '@adea-ai/app-framework/desktop-build-hook',
+      resolve(import.meta.dir, '../apps/desktop')
+    )
+    const patch = readFileSync(join(dirname(buildHook), 'windows-runtime-patch.js'), 'utf8')
+    for (const name of ['WRAPPER_2_0_5_SHA256', 'SECURE_WRAPPER_2_0_5_SHA256']) {
+      const pin = patch.match(new RegExp(`(?:^|[^_])${name} = "([0-9a-f]{64})"`))?.[1]
+      expect(STOCK_WINDOWS_NATIVE_WRAPPER_SHA256).toContain(pin)
+    }
+  })
+
   test('a Linux-layout archive checked as macOS has no Adea.app tree at all', () => {
     withArchive('linux-x64', {}, (path) =>
       expect(() => verify('macos-arm64', path)).toThrow('missing')
@@ -331,8 +387,7 @@ describe('verifyReleasePayload', () => {
     )
   })
 
-  for (const platform of ['linux-x64', 'linux-arm64', 'windows-x64'] as const) {
-    const exe = platform === 'windows-x64' ? '.exe' : ''
+  for (const platform of ['linux-x64', 'linux-arm64'] as const) {
     const stockCefHelperSha256 = sha256(STOCK_HELPER)
 
     test(`passes ${platform} CEF helpers that are not the stock build (#1834)`, () => {
@@ -343,23 +398,20 @@ describe('verifyReleasePayload', () => {
     })
 
     test(`rejects a ${platform} archive that still ships a stock CEF helper (#1834)`, () => {
-      withArchive(
-        platform,
-        { replace: { [`bin/bun Helper (Renderer)${exe}`]: STOCK_HELPER } },
-        (path) =>
-          expect(() => verify(platform, path, { stockCefHelperSha256 })).toThrow(
-            'stock CEF helper Adea/bin/bun Helper (Renderer)'
-          )
+      withArchive(platform, { replace: { 'bin/bun Helper (Renderer)': STOCK_HELPER } }, (path) =>
+        expect(() => verify(platform, path, { stockCefHelperSha256 })).toThrow(
+          'stock CEF helper Adea/bin/bun Helper (Renderer)'
+        )
       )
     })
 
     test(`rejects a ${platform} archive without CEF or its helpers`, () => {
-      withArchive(platform, { omitPaths: [`bin/libcef.${exe ? 'dll' : 'so'}`] }, (path) =>
+      withArchive(platform, { omitPaths: ['bin/libcef.so'] }, (path) =>
         expect(() => verify(platform, path)).toThrow('bundled CEF runtime')
       )
       withArchive(
         platform,
-        { omitPaths: [`bin/bun Helper${exe}`, `bin/bun Helper (Renderer)${exe}`] },
+        { omitPaths: ['bin/bun Helper', 'bin/bun Helper (Renderer)'] },
         (path) => expect(() => verify(platform, path)).toThrow('CEF helpers')
       )
     })
@@ -478,7 +530,6 @@ ${LINUX_ACTIVATION_GUARD}`
     expect(STOCK_CEF_HELPER_SHA256).toEqual({
       'linux-x64': pins['linux-x64'],
       'linux-arm64': pins['linux-arm64'],
-      'windows-x64': pins['win-x64'],
     })
   })
 

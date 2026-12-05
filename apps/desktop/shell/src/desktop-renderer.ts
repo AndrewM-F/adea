@@ -1,8 +1,7 @@
 // Which renderer draws Adea's window on each platform (docs/decisions/0006, "Renderer change
-// (2026-11-25)"): the system webview on macOS (WKWebView), so its bundle carries no Chromium, and
-// the bundled CEF on Linux, where WebKitGTK varies by distro. Windows stays on CEF for now: on
-// WebView2 a cross-site iframe still sees Electrobun's bridges (probe on windows11, Nov 29), while
-// the framework's CEF helpers keep them to the main frame.
+// (2026-11-25)"): the system webview on macOS (WKWebView) and Windows (WebView2), so neither bundle
+// carries Chromium, and the bundled CEF on Linux, where WebKitGTK varies by distro. On both system
+// webviews the framework's patched native wrappers keep Electrobun's bridges to the main frame.
 // The sidebar browser never uses this renderer: its lanes run in a separate headless Chrome.
 //
 // electrobun.config.ts builds each platform with this renderer, and the shell creates its window
@@ -17,7 +16,7 @@ import {
 export type DesktopBuildPlatform = 'mac' | 'win' | 'linux'
 
 export const DESKTOP_RENDERERS: Readonly<Record<DesktopBuildPlatform, DesktopRenderer>> =
-  Object.freeze({ mac: 'native', win: 'cef', linux: 'cef' })
+  Object.freeze({ mac: 'native', win: 'native', linux: 'cef' })
 
 /** The Electrobun build platform for a Node `process.platform`. */
 function desktopBuildPlatform(platform: string): DesktopBuildPlatform {
