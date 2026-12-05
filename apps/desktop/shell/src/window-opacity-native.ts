@@ -7,12 +7,14 @@
 //   `CGSSetWindowBackgroundBlurRadius` blurs nothing on macOS 27). AppKit changes go to the main
 //   thread through `setValuesForKeysWithDictionary:` (the shell's code does not run on AppKit's
 //   thread, and `performSelectorOnMainThread:` carries one object) or an NSInvocation.
-// - Windows fades the whole window, the way Hyprland does on Linux: a layered window with
-//   `SetLayeredWindowAttributes(LWA_ALPHA)`. Its page cannot be see-through (CEF draws an opaque
-//   window), and DWM draws no blur behind a layered window (probes: project library
-//   adea/window-opacity/blur-probe/), so Glass there is the fade alone. Focused and unfocused
-//   levels differ (Transparent is 0.985 focused, 0.96 not), so the shell passes the window's focus
-//   in and the helper re-fades on each change.
+// - Windows layers the page too, now that it renders with WebView2: the web view is created with a
+//   clear default background (`WEBVIEW2_DEFAULT_BACKGROUND_COLOR`, set before the window exists)
+//   and the window composes per-pixel alpha (`DwmEnableBlurBehindWindow` with an empty region:
+//   transparency, no blur), over a host window filled black (Electrobun never paints it, and DWM
+//   keeps it white otherwise). Glass adds the system's acrylic backdrop behind the page
+//   (`DWMWA_SYSTEMBACKDROP_TYPE` = transient window, over a frame extended into the whole client
+//   area; Windows 11 22H2 and later). The whole-window fade (`WS_EX_LAYERED`) is gone: DWM draws no
+//   backdrop behind a layered window.
 import { CString, dlopen, FFIType, JSCallback, ptr, type Pointer } from 'bun:ffi'
 
 import type { WindowOpacityApplier, WindowOpacityLevel } from './window-opacity'
@@ -32,29 +34,6 @@ function pointer(value: Pointer | bigint | number | null): Pointer | null {
 
 /** An object pointer as the bytes of one invocation argument. */
 const objectArgument = (value: Pointer) => new BigUint64Array([BigInt(value)])
-
-function focusedApplier(fade: (alpha: number, blur: boolean) => void): WindowOpacityApplier {
-  let level: WindowOpacityLevel | undefined
-  let focused = true
-  const run = () => {
-    if (level) fade(focused ? level.active : level.inactive, level.blur)
-  }
-  return {
-    async apply(next) {
-      level = next
-      run()
-    },
-    setFocused(next) {
-      if (next === focused) return
-      focused = next
-      try {
-        run()
-      } catch {
-        // A failed re-fade keeps the last level; the next change tries again.
-      }
-    },
-  }
-}
 
 const LIBOBJC = '/usr/lib/libobjc.A.dylib'
 const APPKIT = '/System/Library/Frameworks/AppKit.framework/AppKit'
@@ -405,9 +384,37 @@ const LWA_ALPHA = 0x2
 const GW_OWNER = 4
 const WCA_ACCENT_POLICY = 19
 const ACCENT_DISABLED = 0
-const ACCENT_ENABLE_BLURBEHIND = 3
+const DWM_BB_ENABLE = 0x1
+const DWM_BB_BLURREGION = 0x2
+const DWMWA_SYSTEMBACKDROP_TYPE = 38
+const DWMSBT_NONE = 1
+const DWMSBT_TRANSIENTWINDOW = 3
+const BLACK_BRUSH = 4
 
-function windowsApplier(): WindowOpacityApplier {
+const wide = (text: string) => ptr(Buffer.from(`${text}\0`, 'utf16le'))
+
+/**
+ * Windows: makes the web view WebView2 is about to create draw no background of its own, so a
+ * layered page can let the desktop through. Call before the window is constructed; WebView2 reads
+ * the variable when it creates the view. With the window opaque the page's own fill covers it.
+ */
+export function prepareSeeThroughWebView(platform: string = process.platform): void {
+  if (platform !== 'win32') return
+  try {
+    const kernel32 = dlopen('kernel32.dll', {
+      SetEnvironmentVariableW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    })
+    kernel32.symbols.SetEnvironmentVariableW(
+      wide('WEBVIEW2_DEFAULT_BACKGROUND_COLOR'),
+      wide('00000000')
+    )
+    kernel32.close()
+  } catch {
+    // Without it the page stays opaque under Transparent and Glass; nothing else changes.
+  }
+}
+
+function windowsApplier(log?: (line: string) => void): WindowOpacityApplier {
   const user32 = dlopen('user32.dll', {
     EnumWindows: { args: [FFIType.function, FFIType.i64], returns: FFIType.i32 },
     GetWindowThreadProcessId: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.u32 },
@@ -420,6 +427,30 @@ function windowsApplier(): WindowOpacityApplier {
       returns: FFIType.i32,
     },
     SetWindowCompositionAttribute: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+  })
+  const dwm = dlopen('dwmapi.dll', {
+    DwmEnableBlurBehindWindow: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    DwmExtendFrameIntoClientArea: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    DwmSetWindowAttribute: {
+      args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.u32],
+      returns: FFIType.i32,
+    },
+  })
+  const gdi32 = dlopen('gdi32.dll', {
+    CreateRectRgn: {
+      args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.i32],
+      returns: FFIType.ptr,
+    },
+    DeleteObject: { args: [FFIType.ptr], returns: FFIType.i32 },
+    GetStockObject: { args: [FFIType.i32], returns: FFIType.ptr },
+  })
+  const paint = dlopen('user32.dll', {
+    GetDC: { args: [FFIType.ptr], returns: FFIType.ptr },
+    ReleaseDC: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    GetClientRect: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    FillRect: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    EnumChildWindows: { args: [FFIType.ptr, FFIType.function, FFIType.i64], returns: FFIType.i32 },
+    GetClassNameW: { args: [FFIType.ptr, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
   })
   const own = process.pid
 
@@ -448,36 +479,127 @@ function windowsApplier(): WindowOpacityApplier {
     return found
   }
 
-  const accent = (hwnd: Pointer, state: number) => {
+  /** Undoes the whole-window fade an older Adea left on the window. */
+  const unfade = (hwnd: Pointer) => {
+    const style = Number(user32.symbols.GetWindowLongPtrW(hwnd, GWL_EXSTYLE))
+    if (style & WS_EX_LAYERED) {
+      user32.symbols.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)
+      user32.symbols.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, BigInt(style & ~WS_EX_LAYERED))
+    }
     // ACCENT_POLICY { AccentState, AccentFlags, GradientColor, AnimationId } (four 32-bit fields)
-    const policy = new Uint32Array([state, 0, 0, 0])
+    const policy = new Uint32Array([ACCENT_DISABLED, 0, 0, 0])
     // WINDOWCOMPOSITIONATTRIBDATA { Attrib (u32, padded), pvData (pointer), cbData (size_t) }
-    const data = new BigUint64Array(3)
-    data[0] = BigInt(WCA_ACCENT_POLICY)
-    data[1] = BigInt(ptr(policy))
-    data[2] = BigInt(policy.byteLength)
+    const data = new BigUint64Array([
+      BigInt(WCA_ACCENT_POLICY),
+      BigInt(ptr(policy)),
+      BigInt(policy.byteLength),
+    ])
     user32.symbols.SetWindowCompositionAttribute(hwnd, ptr(data))
   }
 
-  const fade = (alpha: number, blur: boolean) => {
-    for (const hwnd of topWindows()) {
-      const style = Number(user32.symbols.GetWindowLongPtrW(hwnd, GWL_EXSTYLE))
-      if (alpha >= 1) {
-        // Back to a plain window: layered windows cost a redirection surface.
-        if (style & WS_EX_LAYERED) {
-          user32.symbols.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)
-          user32.symbols.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, BigInt(style & ~WS_EX_LAYERED))
-        }
-        accent(hwnd, ACCENT_DISABLED)
-        continue
-      }
-      if (!(style & WS_EX_LAYERED))
-        user32.symbols.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, BigInt(style | WS_EX_LAYERED))
-      user32.symbols.SetLayeredWindowAttributes(hwnd, 0, Math.round(alpha * 255), LWA_ALPHA)
-      accent(hwnd, blur ? ACCENT_ENABLE_BLURBEHIND : ACCENT_DISABLED)
+  /**
+   * Electrobun's host window never paints its client area, and DWM keeps that surface white: under
+   * per-pixel alpha white adds up to white over anything. Black (alpha 0) is clear. The window and
+   * its container are filled once each time the level or the focus changes; nothing else paints
+   * them, and a resize keeps the fill (the page covers any new strip at once).
+   */
+  const clearHost = (hwnd: Pointer) => {
+    const targets: Pointer[] = [hwnd]
+    const name = new Uint16Array(64)
+    const visit = new JSCallback(
+      (child: Pointer) => {
+        const length = paint.symbols.GetClassNameW(child, ptr(name), name.length)
+        if (Buffer.from(name.buffer, 0, length * 2).toString('utf16le') === 'ContainerViewClass')
+          targets.push(child)
+        return 1
+      },
+      { args: [FFIType.ptr, FFIType.i64], returns: FFIType.i32 }
+    )
+    try {
+      if (visit.ptr) paint.symbols.EnumChildWindows(hwnd, visit.ptr, 0)
+    } finally {
+      visit.close()
+    }
+    const black = gdi32.symbols.GetStockObject(BLACK_BRUSH)
+    const rect = new Int32Array(4)
+    for (const target of targets) {
+      const dc = pointer(paint.symbols.GetDC(target))
+      if (!dc) continue
+      if (paint.symbols.GetClientRect(target, ptr(rect)))
+        paint.symbols.FillRect(dc, ptr(rect), black)
+      paint.symbols.ReleaseDC(target, dc)
     }
   }
-  return focusedApplier(fade)
+
+  /** Per-pixel alpha for the window's content: blur-behind over an empty region blurs nothing. */
+  const perPixelAlpha = (hwnd: Pointer, on: boolean) => {
+    const region = on ? gdi32.symbols.CreateRectRgn(0, 0, -1, -1) : null
+    // DWM_BLURBEHIND { DWORD dwFlags; BOOL fEnable; HRGN hRgnBlur; BOOL fTransitionOnMaximized }
+    const blur = new DataView(new ArrayBuffer(24))
+    blur.setUint32(0, on ? DWM_BB_ENABLE | DWM_BB_BLURREGION : DWM_BB_ENABLE, true)
+    blur.setInt32(4, on ? 1 : 0, true)
+    blur.setBigUint64(8, region ? BigInt(region) : 0n, true)
+    const result = dwm.symbols.DwmEnableBlurBehindWindow(hwnd, ptr(blur))
+    if (region) gdi32.symbols.DeleteObject(region)
+    return result
+  }
+
+  const backdrop = (hwnd: Pointer, glass: boolean) => {
+    // MARGINS { left, right, top, bottom }: -1 extends the frame over the whole client area.
+    const margins = new Int32Array(4).fill(glass ? -1 : 0)
+    dwm.symbols.DwmExtendFrameIntoClientArea(hwnd, ptr(margins))
+    const type = new Int32Array([glass ? DWMSBT_TRANSIENTWINDOW : DWMSBT_NONE])
+    return dwm.symbols.DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ptr(type), 4)
+  }
+
+  const applied = new Map<string, string>()
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let retries = 0
+  const layer = (level: WindowOpacityLevel) => {
+    if (retry !== undefined) clearTimeout(retry)
+    retry = undefined
+    const see = level.active < 1
+    const glass = see && level.blur
+    const want = glass ? 'glass' : see ? 'clear' : 'solid'
+    const windows = topWindows()
+    for (const hwnd of windows) {
+      const key = String(hwnd)
+      if (see) clearHost(hwnd)
+      if (applied.get(key) === want) continue
+      unfade(hwnd)
+      const alpha = perPixelAlpha(hwnd, see)
+      const system = backdrop(hwnd, glass)
+      if (alpha !== 0 || (glass && system !== 0))
+        log?.(
+          `window opacity: DWM refused (blur-behind 0x${(alpha >>> 0).toString(16)}, backdrop 0x${(system >>> 0).toString(16)})`
+        )
+      applied.set(key, want)
+    }
+    // The shell applies the level as the window comes up, often before it is shown.
+    if (windows.length > 0 || ++retries > 40) {
+      retries = 0
+      return
+    }
+    retry = setTimeout(() => layer(level), 250)
+  }
+  let current: WindowOpacityLevel | undefined
+  return {
+    layers: true,
+    async apply(level) {
+      current = level
+      retries = 0
+      layer(level)
+    },
+    setFocused() {
+      // Activation repaints the frame; fill the host again so nothing white creeps back.
+      if (!current || current.active >= 1) return
+      try {
+        for (const hwnd of topWindows()) clearHost(hwnd)
+      } catch {
+        // The next change fills it again.
+      }
+    },
+  }
 }
 
 /** The fader for macOS or Windows; undefined elsewhere or when the system libraries do not load. */
@@ -487,7 +609,7 @@ export function createNativeWindowOpacity(
 ): WindowOpacityApplier | undefined {
   try {
     if (platform === 'darwin') return macApplier(log)
-    if (platform === 'win32') return windowsApplier()
+    if (platform === 'win32') return windowsApplier(log)
   } catch (error) {
     log?.(`window opacity: native helper unavailable: ${String(error)}`)
   }

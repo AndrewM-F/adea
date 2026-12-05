@@ -239,7 +239,7 @@ html {
 }
 
 /* ---------------------------------------------------------------------------
- * Window layers: Appearance › Window Opacity where the page is layered (macOS).
+ * Window layers: Appearance › Window Opacity where the page is layered (macOS, Windows).
  *
  * The shell makes the window see-through and the page paints the level itself
  * (lib/window-layers.ts writes the attributes and numbers). `--window-layer-base`
@@ -253,7 +253,7 @@ html {
  * Cost: translucent fills composite like opaque ones. The only blur the page draws
  * is the backdrop blur of menus and popovers, small surfaces, and only in Glass
  * (where text under a 70% menu would otherwise show through). The window's own
- * blur is the system's vibrancy view.
+ * blur is the system's own backdrop (macOS vibrancy, Windows acrylic).
  * ------------------------------------------------------------------------- */
 html[data-window-layers] {
   --pane-fill: transparent;

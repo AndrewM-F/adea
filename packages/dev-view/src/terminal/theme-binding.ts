@@ -7,11 +7,11 @@ export const TRANSPARENT_TERMINAL_BACKGROUND = 'transparent'
 
 /**
  * Whether a terminal is made able to draw a see-through background: only where the window can be
- * layered (macOS). xterm takes `allowTransparency` before `open()` only, and it costs subpixel
- * text smoothing, so other platforms keep it off.
+ * layered (macOS and Windows). xterm takes `allowTransparency` before `open()` only, and it costs
+ * subpixel text smoothing, so Linux keeps it off.
  */
 export function terminalAllowsTransparency(platform: string | undefined): boolean {
-  return typeof platform === 'string' && /^Mac/i.test(platform)
+  return typeof platform === 'string' && /^(Mac|Win)/i.test(platform)
 }
 
 /** Read already-resolved canonical roles; the renderer owns no palette engine. */

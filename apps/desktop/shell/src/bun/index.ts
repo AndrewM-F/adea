@@ -132,7 +132,7 @@ import {
 } from '../url-scheme'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { createWindowOpacityHost, windowOpacityApplierFor } from '../window-opacity'
-import { createNativeWindowOpacity } from '../window-opacity-native'
+import { createNativeWindowOpacity, prepareSeeThroughWebView } from '../window-opacity-native'
 import { desktopRendererFor } from '../desktop-renderer'
 import { rendererStorageCarryOverWindowOptions } from '../renderer-storage-carryover'
 import {
@@ -441,6 +441,8 @@ if (!server) {
 }
 
 startupMark('server-bound')
+// Window Opacity layers the page on Windows: WebView2 must create its view without a background.
+if (desktopRendererFor(process.platform) === 'native') prepareSeeThroughWebView(process.platform)
 // Electrobun registers the window as a constructor side effect. Keep the
 // reference only to observe native focus; this signal suppresses presentation
 // notifications and never grants session input ownership.
@@ -474,9 +476,10 @@ if (nativeAcceptanceProfile) {
   })
   console.info(`adea-installed-acceptance-sdk-partition-evidence ${JSON.stringify(sdkEvidence)}`)
 }
-// Appearance › Window Opacity: the whole window fades, at the person's pick or the desktop's
-// own choice (Omarchy). Hyprland fades focused and unfocused windows itself; the macOS and
-// Windows helpers hear the focus below. A change is published once the gateway exists.
+// Appearance › Window Opacity: the window fades (Linux) or the page is layered (macOS, Windows),
+// at the person's pick or the desktop's own choice (Omarchy). Hyprland fades focused and unfocused
+// windows itself; a layered page hears the window's focus below. A change is published once the
+// gateway exists.
 const windowOpacity = createWindowOpacityHost({
   platform: process.platform,
   env: process.env,
