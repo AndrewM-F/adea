@@ -31,6 +31,7 @@ import {
   basenameOf,
   discoverRepositoryRoots,
   identityMatches,
+  JANITOR_QUICK_CLEAN_SECTIONS,
   janitorExtraRoots,
   janitorItemId,
   janitorPathLabel,
@@ -203,6 +204,8 @@ type PlanEntry = Readonly<{
   generation: number
   items: readonly CachedItem[]
   expiresAt: number
+  /** Removes every item for good instead of moving it to the Trash. */
+  quickClean: boolean
 }>
 
 /** The node filesystem narrowed to the janitor's read/move surface. */
@@ -255,6 +258,8 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     body: Readonly<{
       itemIds: readonly string[]
       expectedGeneration: number
+      /** Remove the items for good; every item must be quick-clean junk. */
+      quickClean?: boolean
     }>
   ): Promise<JanitorPlan>
   commit(
@@ -764,8 +769,9 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
   }
 
   async function plan(
-    body: Readonly<{ itemIds: readonly string[]; expectedGeneration: number }>
+    body: Readonly<{ itemIds: readonly string[]; expectedGeneration: number; quickClean?: boolean }>
   ): Promise<JanitorPlan> {
+    const quickClean = body.quickClean === true
     if (observationGeneration === 0 || items.size === 0) {
       throw janitorError('invalid_state', 'scan before planning a cleanup')
     }
@@ -782,10 +788,23 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     if (planned.length > JANITOR_MAX_PLAN_ITEMS) {
       throw janitorError('invalid_state', `plan at most ${JANITOR_MAX_PLAN_ITEMS} items at once`)
     }
+    if (
+      quickClean &&
+      planned.some(
+        (cached) =>
+          !JANITOR_QUICK_CLEAN_SECTIONS.has(cached.entry.section) ||
+          cached.entry.disposal !== 'trash'
+      )
+    ) {
+      throw janitorError(
+        'invalid_state',
+        'a quick clean only removes caches, logs, temporary files and developer caches'
+      )
+    }
     const digest = janitorPlanDigest(
       planned.map((cached) => ({
         id: cached.entry.id,
-        disposal: cached.entry.disposal,
+        disposal: quickClean ? 'delete' : cached.entry.disposal,
         identity: cached.entry.identity,
       })),
       observationGeneration
@@ -801,7 +820,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         factVersions: { itemsDigest: digest },
         steps: planned.map((cached, index) => ({
           id: `item-${index}`,
-          kind: cached.entry.disposal,
+          kind: quickClean ? 'delete' : cached.entry.disposal,
           targetId: cached.entry.id,
           dependsOn: [],
         })),
@@ -824,6 +843,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       generation: observationGeneration,
       items: planned,
       expiresAt,
+      quickClean,
     })
     return janitorPlan
   }
@@ -851,12 +871,15 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     plans.delete(body.planId) // Single use.
     const outcomes: Array<JanitorCommitResult['outcomes'][number]> = []
     for (const cached of entry.items) {
-      outcomes.push(await commitItem(cached))
+      outcomes.push(await commitItem(cached, entry.quickClean))
     }
     return { outcomes, observedAt: new Date(now()).toISOString() }
   }
 
-  async function commitItem(cached: CachedItem): Promise<JanitorCommitResult['outcomes'][number]> {
+  async function commitItem(
+    cached: CachedItem,
+    quickClean = false
+  ): Promise<JanitorCommitResult['outcomes'][number]> {
     const { entry } = cached
     if (entry.disposal === 'prune') {
       // Git's own prunable reason said the directory is gone at scan time;
@@ -893,12 +916,14 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     if (entry.scanMtimeMs !== undefined && presented.mtimeMs > entry.scanMtimeMs) {
       return { itemId: entry.id, outcome: 'skipped', detail: 'used since the scan' }
     }
-    if (entry.disposal === 'trash_empty') {
-      // Only ever reached for entries discovered inside the Trash: the OS
-      // already classified them deleted, so this is the permanent step.
+    if (entry.disposal === 'trash_empty' || quickClean) {
+      // Reached for entries discovered inside the Trash (the OS already
+      // classified them deleted), or for a quick clean, whose plan proved
+      // every item is a cache, log, temp entry or developer cache that apps
+      // rebuild. Both are the permanent step.
       try {
         await fs.removeRecursive(entry.canonicalPath)
-        return { itemId: entry.id, outcome: 'emptied' }
+        return { itemId: entry.id, outcome: quickClean ? 'deleted' : 'emptied' }
       } catch (error) {
         return {
           itemId: entry.id,

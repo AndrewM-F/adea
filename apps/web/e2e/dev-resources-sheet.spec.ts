@@ -21,6 +21,12 @@ async function mountResourcesPane(page: import('@playwright/test').Page, query =
   return pane
 }
 
+/** Opens Junk & leftovers and its review of everything found (collapsed by default). */
+async function openJunkReview(region: import('@playwright/test').Locator) {
+  await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+  await region.getByRole('button', { name: 'Review everything found' }).click()
+}
+
 test.describe('resources sheet structure', () => {
   test('the title band and the clean-up footer pin the scrolling body', async ({ page }) => {
     await mountResourcesPane(page)
@@ -90,11 +96,38 @@ test.describe('resources sheet structure', () => {
 })
 
 test.describe('machine-wide janitor', () => {
-  test('the janitor tab discovers junk, sizes it async, and collapses big sections', async ({
+  test('one click cleans the rebuildable junk for good; the rest waits in the review', async ({
     page,
   }) => {
     const region = await mountResourcesPane(page, '&janitor=fixture')
     await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+
+    // The headline sums caches, developer caches and Derived Data only.
+    const quick = region.locator('[data-janitor-quick]')
+    await expect(quick).toContainText('junk ready to clean')
+    const parts = quick.getByRole('list', { name: 'Junk ready to clean' })
+    await expect(parts.locator('li').first()).toContainText('Developer tool caches')
+    await expect(parts).toContainText('App caches')
+    await expect(parts).toContainText('Xcode Derived Data')
+    await expect(parts).not.toContainText('worktree')
+
+    // The detailed list stays folded away until asked for.
+    const review = region.getByRole('button', { name: 'Review everything found' })
+    await expect(review).toHaveAttribute('aria-expanded', 'false')
+    await expect(region.locator('section[aria-label="Git worktrees"]')).toBeHidden()
+
+    await quick.getByRole('button', { name: 'Clean' }).click()
+    await expect(region.getByRole('status')).toContainText(/Freed 1\.\d+ GB/)
+    // Worktrees, stale dependencies and the Trash are untouched.
+    await review.click()
+    await expect(region.locator('section[aria-label="Git worktrees"]')).toBeVisible()
+    await expect(region.locator('section[aria-label="Caches"]')).toHaveCount(0)
+  })
+  test('the janitor tab discovers junk, sizes it async, and collapses big sections', async ({
+    page,
+  }) => {
+    const region = await mountResourcesPane(page, '&janitor=fixture')
+    await openJunkReview(region)
 
     // Sections in display order; the ten-entry Caches section collapses to 8.
     const derived = region.locator('section[aria-label="Xcode Derived Data"]')
@@ -112,7 +145,7 @@ test.describe('machine-wide janitor', () => {
     page,
   }) => {
     const region = await mountResourcesPane(page, '&janitor=fixture')
-    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await openJunkReview(region)
     const derived = region.locator('section[aria-label="Xcode Derived Data"]')
 
     // Nothing runs without a selection.
@@ -141,7 +174,7 @@ test.describe('machine-wide janitor', () => {
     page,
   }) => {
     const region = await mountResourcesPane(page, '&janitor=fixture')
-    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await openJunkReview(region)
 
     // Worktrees come first, titled repository · branch, wherever they live.
     const sections = region.locator('section[aria-label]').filter({ has: page.locator('h3') })
@@ -181,7 +214,7 @@ test.describe('machine-wide janitor', () => {
     page,
   }) => {
     const region = await mountResourcesPane(page, '&janitor=fixture')
-    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await openJunkReview(region)
     const worktrees = region.locator('section[aria-label="Git worktrees"]')
     await expect(worktrees.getByText('2 unpushed commits')).toBeVisible()
 
@@ -223,7 +256,7 @@ test.describe('machine-wide janitor', () => {
 
   test('stale dependency and build folders show their size and last-used age', async ({ page }) => {
     const region = await mountResourcesPane(page, '&janitor=fixture')
-    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await openJunkReview(region)
     const stale = region.locator('section[aria-label="Stale dependencies & build output"]')
     await expect(stale).toBeVisible()
     const modules = stale.locator('.dev-resources__check-row', { hasText: 'node_modules' })
@@ -238,7 +271,7 @@ test.describe('machine-wide janitor', () => {
 
   test('flow: clean a stale folder through the same preview and confirmation', async ({ page }) => {
     const region = await mountResourcesPane(page, '&janitor=fixture')
-    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await openJunkReview(region)
     const stale = region.locator('section[aria-label="Stale dependencies & build output"]')
     await stale.getByText('Developer/old-proj · node_modules', { exact: true }).click()
     await region.getByRole('button', { name: 'Clean up 1 item…' }).click()
@@ -258,7 +291,7 @@ test.describe('machine-wide janitor', () => {
     page,
   }) => {
     const region = await mountResourcesPane(page, '&janitor=fixture')
-    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await openJunkReview(region)
     const folders = region.locator('section[aria-label="Folders to search"]')
     const worktrees = region.locator('section[aria-label="Git worktrees"]')
     await expect(worktrees.getByText('proj-c · wip')).toHaveCount(0)
@@ -281,7 +314,7 @@ test.describe('machine-wide janitor', () => {
     page,
   }) => {
     const region = await mountResourcesPane(page, '&janitor=fixture&janitorSearch=slow')
-    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await openJunkReview(region)
 
     // The first phase is usable while worktrees are still being looked for.
     const derived = region.locator('section[aria-label="Xcode Derived Data"]')
@@ -310,7 +343,7 @@ test.describe('machine-wide janitor', () => {
     await expect(plain.getByRole('button', { name: 'Browse for a folder' })).toHaveCount(0)
     await page.reload()
     const region = await mountResourcesPane(page, '&janitor=fixture&pick=1')
-    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await openJunkReview(region)
     await region.getByRole('button', { name: 'Browse for a folder' }).click()
     const folders = region.locator('section[aria-label="Folders to search"]')
     await expect(folders.getByText('/Users/fixture/Documents', { exact: true })).toBeVisible()

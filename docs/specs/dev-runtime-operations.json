@@ -1518,7 +1518,7 @@
     "dev.resources.janitorPlan": {
       "capabilities": ["dev.resources.janitor"],
       "resource": null,
-      "body": "{ itemIds: string[]<=100; expectedGeneration: integer }",
+      "body": "{ itemIds: string[]<=100; expectedGeneration: integer; quickClean?: boolean }",
       "reply": "JanitorPlan"
     },
     "dev.resources.janitorScan": {

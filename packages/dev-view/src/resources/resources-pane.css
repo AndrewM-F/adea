@@ -759,6 +759,24 @@
   gap: 1.25rem;
 }
 
+/* The one-click junk: one line per kind, size at the end edge. */
+.dev-resources__quick-parts {
+  gap: 0.25rem;
+}
+
+.dev-resources__quick-parts .dev-resources__row-title {
+  font-weight: 400;
+}
+
+/* Everything the scan found, behind the review row: the same rhythm as the
+   tab, indented under the row that opens it. */
+.dev-resources__janitor-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding-block-start: 0.75rem;
+}
+
 /* A janitor row: the checkbox with the item's name over its path on the
    start side, the size over the change time on the end side, and only when
    there is something to say (a worktree's state, a disposal other than the

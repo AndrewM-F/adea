@@ -193,3 +193,82 @@ export function janitorMeasureIds(items: readonly JanitorItem[]): readonly strin
     .slice(0, JANITOR_MEASURE_WINDOW)
     .map((item) => item.id)
 }
+
+/**
+ * The junk one click cleans: caches, logs, old temp files and rebuildable
+ * developer-tool caches. Apps and tools recreate all of it on demand. What
+ * needs a person's judgement (worktrees, stale project dependencies, Xcode
+ * archives, the Trash itself) stays in the detailed list.
+ */
+export const JANITOR_QUICK_SECTIONS = [
+  'cache',
+  'dev_cache',
+  'derived_data',
+  'logs',
+  'temp',
+] as const satisfies readonly JanitorSectionId[]
+
+export const JANITOR_QUICK_TITLES: Record<(typeof JANITOR_QUICK_SECTIONS)[number], string> = {
+  cache: 'App caches',
+  dev_cache: 'Developer tool caches',
+  derived_data: 'Xcode Derived Data',
+  logs: 'App logs',
+  temp: 'Old temporary files',
+}
+
+/** Items the one-click clean takes: a quick section, disposed of by a plain
+ * Trash move. */
+export function janitorQuickItems(items: readonly JanitorItem[]): readonly JanitorItem[] {
+  return items.filter(
+    (item) =>
+      (JANITOR_QUICK_SECTIONS as readonly string[]).includes(item.section) &&
+      item.disposal === 'trash'
+  )
+}
+
+export type JanitorQuickSummary = Readonly<{
+  count: number
+  /** Measured bytes so far; the headline while `pending` items are sized. */
+  measuredBytes: number
+  /** Items whose size is not known yet. */
+  pending: number
+  /** One line per quick section that has items, in display order. */
+  parts: readonly Readonly<{ id: string; title: string; bytes: number; pending: boolean }>[]
+}>
+
+export function janitorQuickSummary(items: readonly JanitorItem[]): JanitorQuickSummary {
+  const quick = janitorQuickItems(items)
+  const parts = JANITOR_QUICK_SECTIONS.map((section) => {
+    const list = quick.filter((item) => item.section === section)
+    return {
+      id: section,
+      title: JANITOR_QUICK_TITLES[section],
+      count: list.length,
+      bytes: list.reduce((sum, item) => sum + (bytes(item.bytes) ?? 0), 0),
+      pending: list.some((item) => bytes(item.bytes) === undefined),
+    }
+  })
+    .filter((part) => part.count > 0)
+    .toSorted((left, right) => right.bytes - left.bytes)
+    .map(({ count: _count, ...part }) => part)
+  return {
+    count: quick.length,
+    measuredBytes: parts.reduce((sum, part) => sum + part.bytes, 0),
+    pending: quick.filter((item) => bytes(item.bytes) === undefined).length,
+    parts,
+  }
+}
+
+/** Every quick item still to size, in windows the host accepts. */
+export function janitorQuickMeasureWindows(
+  items: readonly JanitorItem[]
+): readonly (readonly string[])[] {
+  const ids = janitorQuickItems(items)
+    .filter((item) => item.state === 'discovered' || item.state === 'stale')
+    .map((item) => item.id)
+  const windows: string[][] = []
+  for (let start = 0; start < ids.length; start += JANITOR_MEASURE_WINDOW) {
+    windows.push(ids.slice(start, start + JANITOR_MEASURE_WINDOW))
+  }
+  return windows
+}

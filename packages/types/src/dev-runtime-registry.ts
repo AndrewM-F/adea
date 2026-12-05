@@ -1724,7 +1724,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.resources.janitorPlan': {
-    body: '{ itemIds: string[]<=100; expectedGeneration: integer }',
+    body: '{ itemIds: string[]<=100; expectedGeneration: integer; quickClean?: boolean }',
     capabilities: ['dev.resources.janitor'],
     reply: 'JanitorPlan',
     resource: null,

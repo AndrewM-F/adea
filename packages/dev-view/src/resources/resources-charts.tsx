@@ -8,6 +8,7 @@ import { cn } from '@adea-ai/ui/lib/utils'
 
 import {
   barSegments,
+  formatSize,
   sparklinePoints,
   trendGeometry,
   type TrendPoint,
@@ -205,5 +206,22 @@ export function Swatch(props: { tone: BarPart['tone'] }) {
         'dev-resources__bar-part--retained': props.tone === 'retained',
       })}
     />
+  )
+}
+
+/** A headline size with its unit set smaller beside the number (`50.8` `GB`). */
+export function HeroSize(props: { bytes: number | undefined }) {
+  const parts = () => {
+    const text = formatSize(props.bytes)
+    const space = text.lastIndexOf(' ')
+    return space > 0 ? [text.slice(0, space), text.slice(space + 1)] : [text, '']
+  }
+  return (
+    <span class="dev-resources__hero-value">
+      {parts()[0]}
+      <Show when={parts()[1]}>
+        {(unit) => <span class="dev-resources__hero-unit">{unit()}</span>}
+      </Show>
+    </span>
   )
 }
