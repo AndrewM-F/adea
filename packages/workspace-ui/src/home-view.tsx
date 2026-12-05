@@ -320,16 +320,20 @@ const toneSummary = (rows: readonly HomeRow[]) => {
 }
 
 /**
- * One subscription as a ring: the track, the arc filled to what is left in a
- * color that warns as it runs low, the percentage inside and the short name below.
+ * One subscription as a compact semicircle with its remaining percentage and short name.
  */
 function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
   const value = () => Math.round(Math.max(0, Math.min(100, props.usage.percentLeft)))
   // Accent while a quarter is left, warning under it, danger under a tenth.
   return (
-    <Button variant="ghost" size="sm" class="h-auto min-w-0 flex-col" onClick={props.onOpen}>
+    <Button
+      variant="ghost"
+      size="2xs"
+      class="h-auto w-full min-w-0 flex-col"
+      onClick={props.onOpen}
+    >
       <Meter
-        shape="ring"
+        shape="semicircle"
         value={value()}
         low={10}
         high={24}
