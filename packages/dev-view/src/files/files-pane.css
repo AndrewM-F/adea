@@ -344,17 +344,13 @@
   }
 }
 
+/* A count that only sizes a group is plain muted text, never a pill. */
 .dev-sc__count {
   flex: none;
-  min-width: 1rem;
-  padding: 0 0.25rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   line-height: 0.875rem;
-  text-align: center;
 }
 
 .dev-sc__rows {

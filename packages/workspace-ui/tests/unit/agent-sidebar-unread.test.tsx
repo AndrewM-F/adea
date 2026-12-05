@@ -75,10 +75,10 @@ test('a read-state refresh updates unread badges in place and moves the selectio
     ),
     document.body
   )
-  await until(() => badge()?.textContent === '3', 'the unread badge')
+  await until(() => badge()?.textContent === '3 unread', 'the unread badge')
   const first = badge()
   setReadState([unread('c1', 4)])
-  await until(() => first?.textContent === '4', 'the badge updated in place')
+  await until(() => first?.textContent === '4 unread', 'the badge updated in place')
   expect(badge()).toBe(first)
   setReadState([unread('c1', 0)])
   await until(() => badge() === null, 'the badge cleared')
