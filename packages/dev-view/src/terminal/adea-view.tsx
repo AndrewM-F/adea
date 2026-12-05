@@ -5,7 +5,7 @@
 // Clean-room: behavior described from the outside (what other block terminals show), built
 // from Adea's own UI primitives. No donor UI code, names or strings.
 import { matchShortcut } from '../shortcuts'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { ToolbarActionButton } from '../toolbar-action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   Dialog,
@@ -17,6 +17,7 @@ import {
 } from '@adea-ai/ui/components/ui/dialog'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
+import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
   Boxes,
@@ -121,55 +122,47 @@ export function BlockActions(props: {
       ref={(node) => (element = node)}
       onMouseLeave={(event) => props.onLeave?.(event.relatedTarget)}
       class="dev-terminal-block-actions"
-      role="toolbar"
-      aria-label={`Block: ${props.block.command ?? 'command'}`}
       data-terminal-block-actions=""
     >
       <StatusChip tone={exitTone(props.block)} label={exitLabel(props.block)} />
-      <ActionButton
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        tooltip="Copy command"
-        aria-label="Copy command"
-        disabled={!props.block.command}
-        onClick={() => props.onCopyCommand()}
-      >
-        <Copy aria-hidden="true" />
-      </ActionButton>
-      <ActionButton
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        tooltip="Copy output"
-        aria-label="Copy output"
-        disabled={props.block.state === 'prompt'}
-        onClick={() => props.onCopyOutput()}
-      >
-        <FileOutput aria-hidden="true" />
-      </ActionButton>
-      <ActionButton
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        tooltip="Share block (copies Markdown)"
-        aria-label="Share block as Markdown"
-        disabled={!props.block.command}
-        onClick={() => props.onShare()}
-      >
-        <Share2 aria-hidden="true" />
-      </ActionButton>
-      <ActionButton
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        tooltip="Put command in the input"
-        aria-label="Put command in the input"
-        disabled={!props.block.command}
-        onClick={() => props.onReinput()}
-      >
-        <CornerDownLeft aria-hidden="true" />
-      </ActionButton>
+      <Toolbar aria-label={`Block: ${props.block.command ?? 'command'}`}>
+        <ToolbarActionButton
+          type="button"
+          tooltip="Copy command"
+          aria-label="Copy command"
+          disabled={!props.block.command}
+          onClick={() => props.onCopyCommand()}
+        >
+          <Copy aria-hidden="true" />
+        </ToolbarActionButton>
+        <ToolbarActionButton
+          type="button"
+          tooltip="Copy output"
+          aria-label="Copy output"
+          disabled={props.block.state === 'prompt'}
+          onClick={() => props.onCopyOutput()}
+        >
+          <FileOutput aria-hidden="true" />
+        </ToolbarActionButton>
+        <ToolbarActionButton
+          type="button"
+          tooltip="Share block (copies Markdown)"
+          aria-label="Share block as Markdown"
+          disabled={!props.block.command}
+          onClick={() => props.onShare()}
+        >
+          <Share2 aria-hidden="true" />
+        </ToolbarActionButton>
+        <ToolbarActionButton
+          type="button"
+          tooltip="Put command in the input"
+          aria-label="Put command in the input"
+          disabled={!props.block.command}
+          onClick={() => props.onReinput()}
+        >
+          <CornerDownLeft aria-hidden="true" />
+        </ToolbarActionButton>
+      </Toolbar>
     </div>
   )
 }
@@ -522,7 +515,7 @@ function ExpandingChip(props: {
       data-chip={props.chip}
       data-truncated={props.short !== props.full ? '' : undefined}
     >
-      <Button
+      <ToolbarButton
         type="button"
         variant="outline"
         size="sm"
@@ -533,7 +526,7 @@ function ExpandingChip(props: {
         {props.icon}
         <span class="dev-terminal-chip-short">{props.short}</span>
         <span class="dev-terminal-chip-full">{props.full}</span>
-      </Button>
+      </ToolbarButton>
     </span>
   )
 }
@@ -647,7 +640,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
       case 'attach':
         return (
           <Show when={props.tools?.pickFiles}>
-            <ActionButton
+            <ToolbarActionButton
               type="button"
               variant="outline"
               size="icon-sm"
@@ -656,7 +649,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
               onClick={() => void attachFiles()}
             >
               <Plus aria-hidden="true" />
-            </ActionButton>
+            </ToolbarActionButton>
           </Show>
         )
       case 'voice':
@@ -738,7 +731,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
                 `${review().kind === 'pull' ? 'Pull request' : 'Merge request'} ${review().label}`
               return (
                 <span class="dev-terminal-chip-link" data-chip="pr">
-                  <ActionButton
+                  <ToolbarActionButton
                     type="button"
                     variant="outline"
                     size="sm"
@@ -756,7 +749,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
                       <GitMerge aria-hidden="true" />
                     )}
                     {review().label}
-                  </ActionButton>
+                  </ToolbarActionButton>
                 </span>
               )
             }}
@@ -888,7 +881,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
         )
       case 'rich-input':
         return (
-          <ActionButton
+          <ToolbarActionButton
             type="button"
             variant="outline"
             size="icon-sm"
@@ -897,11 +890,11 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             onClick={() => setComposing(true)}
           >
             <MessageSquareText aria-hidden="true" />
-          </ActionButton>
+          </ToolbarActionButton>
         )
       case 'interrupt':
         return (
-          <ActionButton
+          <ToolbarActionButton
             type="button"
             variant="outline"
             size="icon-sm"
@@ -910,7 +903,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             onClick={() => props.onInterrupt()}
           >
             <CircleStop aria-hidden="true" />
-          </ActionButton>
+          </ToolbarActionButton>
         )
     }
   }
@@ -921,28 +914,33 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
   return (
     <div
       class="dev-terminal-agent-toolbar"
-      role="toolbar"
-      aria-label={placement() === 'top' ? `${owner()} chips` : `${owner()} toolbar`}
       data-placement={placement()}
       data-terminal-agent-toolbar={placement()}
     >
-      <div class="dev-terminal-agent-toolbar-items">
-        <For each={agentToolbarSide(toolbarPreferences(), placement())}>
-          {(item) => render(item)}
-        </For>
-      </div>
-      <Show when={placement() === 'bottom'}>
-        <ActionButton
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          tooltip="Toolbar settings"
-          aria-label="Toolbar settings"
-          onClick={openTerminalSettings}
-        >
-          <SlidersHorizontal aria-hidden="true" />
-        </ActionButton>
-      </Show>
+      <Toolbar
+        class="min-w-0 flex-1"
+        aria-label={placement() === 'top' ? `${owner()} chips` : `${owner()} toolbar`}
+      >
+        <div class="dev-terminal-agent-toolbar-items">
+          <For each={agentToolbarSide(toolbarPreferences(), placement())}>
+            {(item) => render(item)}
+          </For>
+        </div>
+        <Show when={placement() === 'bottom'}>
+          <ToolbarActionButton
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            // The settings button keeps its distance from the items.
+            class="ms-2"
+            tooltip="Toolbar settings"
+            aria-label="Toolbar settings"
+            onClick={openTerminalSettings}
+          >
+            <SlidersHorizontal aria-hidden="true" />
+          </ToolbarActionButton>
+        </Show>
+      </Toolbar>
       <Dialog open={composing()} onOpenChange={setComposing}>
         <DialogContent>
           <DialogHeader>

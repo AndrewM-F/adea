@@ -5,7 +5,7 @@
  */
 import '@adea-ai/app-ui/dev-view.css'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
 import { For, Show, Loading, lazy } from 'solid-js'
 
 import { DevEmptyView } from '../dev-empty-view'
@@ -62,14 +62,10 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
         </Show>
       </header>
 
-      <div
-        class="flex flex-wrap items-center gap-2 px-3 pb-2"
-        role="toolbar"
-        aria-label="Terminals"
-      >
+      <Toolbar class="mx-3 mb-2 flex-wrap" aria-label="Terminals">
         <For each={controller.terminals()}>
           {(terminal, index) => (
-            <Button
+            <ToolbarButton
               type="button"
               size="sm"
               variant={controller.selectedId() === terminal.id ? 'secondary' : 'outline'}
@@ -80,10 +76,10 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
               <Show when={terminalStatusLabel(terminal.agentStatus)}>
                 {(label) => <span class="ms-1 text-xs text-muted-foreground">{label()}</span>}
               </Show>
-            </Button>
+            </ToolbarButton>
           )}
         </For>
-        <Button
+        <ToolbarButton
           type="button"
           size="sm"
           variant="outline"
@@ -91,8 +87,8 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
           onClick={() => void controller.newTerminal()}
         >
           New terminal
-        </Button>
-      </div>
+        </ToolbarButton>
+      </Toolbar>
 
       <Show when={controller.error()}>
         <p role="alert" class="px-3 text-xs">

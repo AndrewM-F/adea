@@ -50,6 +50,7 @@ import { Portal } from '@solidjs/web'
 import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
+import { ToolbarActionButton } from './toolbar-action-button'
 import { LAST_TERMINAL_CLOSE_HINT } from './shortcuts'
 import { FilesSectionBar } from './sidebar/files-section-bar'
 import { resolveWorktreeContext } from './files/worktree-context'
@@ -169,6 +170,7 @@ import type { CliAgent } from './terminal/agents'
 import { reportSessionPanes, type SessionPane } from './layout/session-panes'
 import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Toolbar } from '@adea-ai/ui/components/ui/toolbar'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
@@ -2163,12 +2165,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         })
       : empty
   }
-  const sidebarToggleControl = () => {
+  /** In the view's own header it is a toolbar item; mounted in the shell's slot it stands alone. */
+  const sidebarToggleControl = (inToolbar = false) => {
     // Captures visiblePaneOf from the component scope.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
     const open = () => Boolean(visiblePaneOf('right'))
+    const Control = inToolbar ? ToolbarActionButton : ActionButton
     return (
-      <ActionButton
+      <Control
         ref={(element) => {
           rightUtilityOpener = element
         }}
@@ -2184,7 +2188,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         <Show when={open()} fallback={<PanelRightOpen aria-hidden="true" />}>
           <PanelRightClose aria-hidden="true" />
         </Show>
-      </ActionButton>
+      </Control>
     )
   }
 
@@ -2518,12 +2522,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         fallback={
           <Show when={!props.utilityHostOwnedByShell && !props.sidebarActionMount}>
             <header class="dev-toolbar">
-              <div
-                class="dev-toolbar__actions"
-                role="toolbar"
-                aria-label="Developer workspace actions"
-              >
-                {sidebarToggleControl()}
+              <div class="dev-toolbar__actions">
+                <Toolbar aria-label="Developer workspace actions">
+                  {sidebarToggleControl(true)}
+                </Toolbar>
               </div>
             </header>
           </Show>
