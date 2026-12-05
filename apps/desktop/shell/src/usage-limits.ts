@@ -108,6 +108,13 @@ type Reading = Readonly<{
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
+  /**
+   * When the figures were last true, where that is before the read: a Codex session log's line.
+   * Such a reading never replaces a live one taken after it.
+   */
+  observedAt?: number
+  /** Why the live read failed, for a reading taken from a session log instead. */
+  liveFailure?: Readonly<{ state: UsageLimitState; message?: string }>
 }>
 
 export type UsageLimitsFetch = (
@@ -415,6 +422,8 @@ type Stored = {
 }
 
 type Good = { reading: Reading; fetchedAt: number }
+/** The newest rate limits a Codex session log recorded, and when that line was written. */
+type LoggedLimits = { windows: UsageLimitWindow[]; at: number }
 type Cached = {
   reading: Reading
   fetchedAt: number
@@ -433,18 +442,47 @@ function nextReadAt(entry: Readonly<Cached>): number {
 
 /** The reading that comes after `previous`: keeps the last good one and counts failures. */
 function nextCached(previous: Readonly<Cached> | undefined, reading: Reading, at: number): Cached {
-  if (reading.state === 'ok') return { reading, fetchedAt: at }
   const good: Good | undefined =
     previous?.reading.state === 'ok'
-      ? { reading: previous.reading, fetchedAt: previous.fetchedAt }
+      ? { reading: previous.reading, fetchedAt: readingTime(previous.reading, previous.fetchedAt) }
       : previous?.good
-  return {
-    reading,
-    fetchedAt: at,
-    ...(reading.state === 'error' ? { failures: (previous?.failures ?? 0) + 1 } : {}),
-    ...(good ? { good } : {}),
+  // The newest live answer (not a session log's), which a log line older than it never replaces.
+  const live: Good | undefined =
+    previous?.reading.state === 'ok' && previous.reading.observedAt === undefined
+      ? { reading: previous.reading, fetchedAt: previous.fetchedAt }
+      : previous?.good?.reading.observedAt === undefined
+        ? previous?.good
+        : undefined
+  if (reading.state !== 'ok')
+    return {
+      reading,
+      fetchedAt: at,
+      ...(reading.state === 'error' ? { failures: (previous?.failures ?? 0) + 1 } : {}),
+      ...(good ? { good } : {}),
+    }
+  if (reading.observedAt === undefined) return { reading, fetchedAt: at }
+  // An old log line (a week at 99% from before a reset, say) must not stand in for a newer live
+  // answer: keep showing that answer, with its age, and why the live read failed.
+  if (live && live.fetchedAt >= reading.observedAt) {
+    const failed = reading.liveFailure?.state ?? 'error'
+    const state = failed === 'ok' ? 'error' : failed
+    return {
+      reading: {
+        state,
+        ...(reading.liveFailure?.message ? { message: reading.liveFailure.message } : {}),
+        windows: [],
+      },
+      fetchedAt: at,
+      ...(state === 'error' ? { failures: (previous?.failures ?? 0) + 1 } : {}),
+      good: live,
+    }
   }
+  return { reading, fetchedAt: at, ...(live ? { good: live } : {}) }
 }
+
+/** When a reading's figures were true: its log line's time, else when it was read. */
+const readingTime = (reading: Reading, fetchedAt: number) =>
+  reading.observedAt !== undefined ? Math.min(reading.observedAt, fetchedAt) : fetchedAt
 
 const isReading = (value: unknown): value is Reading =>
   isObject(value) && typeof value.state === 'string' && Array.isArray(value.windows)
@@ -810,7 +848,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   /** The newest Codex session log that recorded rate limits (the offline fallback). */
-  function codexFromLogs(): UsageLimitWindow[] {
+  function codexFromLogs(): LoggedLimits | undefined {
     const root = codexSessions()
     let checked = 0
     for (const year of newest(root))
@@ -822,24 +860,24 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
             .map((name) => join(dir, name))
             .toSorted((a, b) => mtime(b) - mtime(a))
           for (const file of files) {
-            if (++checked > 12) return []
-            const windows = lastRateLimits(file)
-            if (windows.length > 0) return windows
+            if (++checked > 12) return undefined
+            const found = lastRateLimits(file)
+            if (found) return found
           }
         }
-    return []
+    return undefined
   }
   /**
    * The newest rate limits in a Codex rollout file. Read backwards one chunk at a time: the
    * limits sit near the end, and a rollout can be tens of megabytes, which a whole-file read
    * (times up to 12 files per refresh) held in memory as one string and its split lines.
    */
-  function lastRateLimits(file: string): UsageLimitWindow[] {
+  function lastRateLimits(file: string): LoggedLimits | undefined {
     let fd: number
     try {
       fd = openSync(file, 'r')
     } catch {
-      return []
+      return undefined
     }
     try {
       let end = fstatSync(fd).size
@@ -863,32 +901,41 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         } else {
           carry = Buffer.alloc(0)
         }
-        const found = newestRateLimitsIn(bytes.toString('utf8').split('\n'))
+        const found = newestRateLimitsIn(bytes.toString('utf8').split('\n'), mtime(file))
         if (found) return found
         end = start
       }
-      return []
+      return undefined
     } catch {
-      return []
+      return undefined
     } finally {
       closeSync(fd)
     }
   }
-  function newestRateLimitsIn(lines: readonly string[]): UsageLimitWindow[] | undefined {
+  function newestRateLimitsIn(
+    lines: readonly string[],
+    fileTime: number
+  ): LoggedLimits | undefined {
     for (let index = lines.length - 1; index >= 0; index -= 1) {
       const line = lines[index]!
       if (!line.includes('"rate_limits"')) continue
       try {
         const event: unknown = JSON.parse(line)
         const payload = isObject(event) && isObject(event.payload) ? event.payload : undefined
-        const windows = parseCodexRateLimits(payload?.rate_limits, now())
+        // The line's own time: a reset given in seconds counts from it, not from now.
+        const logged = isObject(event) ? Date.parse(String(event.timestamp)) : Number.NaN
+        const at = Number.isFinite(logged) ? Math.min(logged, now()) : Math.min(fileTime, now())
+        const windows = parseCodexRateLimits(payload?.rate_limits, at)
         // A window that already reset says nothing about now.
         if (windows.length > 0)
-          return windows.map((window) =>
-            window.resetsAt && Date.parse(window.resetsAt) < now()
-              ? { ...window, usedPercent: 0 }
-              : window
-          )
+          return {
+            at,
+            windows: windows.map((window) =>
+              window.resetsAt && Date.parse(window.resetsAt) < now()
+                ? { ...window, usedPercent: 0 }
+                : window
+            ),
+          }
       } catch {
         // A torn last line while Codex writes: keep looking.
       }
@@ -905,9 +952,18 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     // The newest session log's limits, else why ChatGPT could not be read. Only a refused token
     // reads as expired: a server or network failure is retried and keeps the last good figures.
     const fromLogs = (otherwise: Reading): Reading => {
-      const windows = codexFromLogs()
-      return windows.length > 0
-        ? { state: 'ok', message: 'From your last Codex session', windows }
+      const logged = codexFromLogs()
+      return logged
+        ? {
+            state: 'ok',
+            message: 'From your last Codex session',
+            windows: logged.windows,
+            observedAt: logged.at,
+            liveFailure: {
+              state: otherwise.state,
+              ...(otherwise.message ? { message: otherwise.message } : {}),
+            },
+          }
         : otherwise
     }
     if (!token)
@@ -1069,8 +1125,11 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           ...(plan ? { plan } : {}),
           ...(reading.message ? { message: reading.message } : {}),
           windows: good ? resetPassed(good.reading.windows, now()) : reading.windows,
-          fetchedAt: new Date((good ?? entry).fetchedAt).toISOString(),
-          ...(good ? { stale: true } : {}),
+          fetchedAt: new Date(
+            good ? good.fetchedAt : readingTime(reading, entry.fetchedAt)
+          ).toISOString(),
+          // Figures from a session log are as old as its line: Home says how old.
+          ...(good || reading.observedAt !== undefined ? { stale: true } : {}),
         }
       })
     )

@@ -375,6 +375,66 @@ describe('the host', () => {
     expect(codex.windows[0]!.usedPercent).toBe(33)
   })
 
+  test('an old Codex session log never replaces a newer live ChatGPT reading', async () => {
+    let at = NOW
+    const ctx = setup({ now: () => at })
+    write(join(ctx.home, '.codex', 'auth.json'), { tokens: { access_token: 't' } })
+    const logLine = (time: number, used: number) =>
+      write(
+        join(ctx.home, '.codex', 'sessions', '2026', '11', '17', 'rollout.jsonl'),
+        JSON.stringify({
+          timestamp: new Date(time).toISOString(),
+          type: 'event_msg',
+          payload: {
+            type: 'token_count',
+            rate_limits: {
+              limit_id: 'codex',
+              primary: {
+                used_percent: used,
+                window_minutes: 10_080,
+                resets_at: Math.round((NOW + 3 * 86_400_000) / 1000),
+              },
+            },
+          },
+        }) + '\n'
+      )
+    // Codex logged the week at 99% before the limit was reset; ChatGPT now says 52%.
+    logLine(NOW - 3_600_000, 99)
+    ctx.replies.set('chatgpt.com', {
+      status: 200,
+      body: {
+        plan_type: 'prolite',
+        rate_limit: { primary_window: { used_percent: 52, limit_window_seconds: 604_800 } },
+      },
+    })
+    const limits = ctx.host()
+    const live = (await limits.read()).find((a) => a.provider === 'codex')!
+    expect(live.windows.map((w) => [w.label, w.usedPercent])).toEqual([['Week', 52]])
+
+    // ChatGPT stops answering: the live 52% stays (marked old), not the log's 99%.
+    at = NOW + 10 * 60_000
+    ctx.replies.set('chatgpt.com', { status: 503 })
+    const failing = (await limits.read({ refresh: true })).find((a) => a.provider === 'codex')!
+    expect(failing).toMatchObject({
+      state: 'error',
+      stale: true,
+      fetchedAt: new Date(NOW).toISOString(),
+    })
+    expect(failing.windows.map((w) => w.usedPercent)).toEqual([52])
+
+    // A Codex session after the live read is newer: its figures show, dated by its line.
+    logLine(NOW + 5 * 60_000, 60)
+    at = NOW + 60 * 60_000
+    const logged = (await limits.read({ refresh: true })).find((a) => a.provider === 'codex')!
+    expect(logged).toMatchObject({
+      state: 'ok',
+      stale: true,
+      message: 'From your last Codex session',
+      fetchedAt: new Date(NOW + 5 * 60_000).toISOString(),
+    })
+    expect(logged.windows.map((w) => w.usedPercent)).toEqual([60])
+  })
+
   test('Codex reads a large session log from its end, across chunk boundaries', async () => {
     const { home, host, replies } = setup()
     write(join(home, '.codex', 'auth.json'), {
