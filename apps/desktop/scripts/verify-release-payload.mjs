@@ -25,10 +25,11 @@ import { assertReleaseTarget } from './verify-release-target.mjs'
 const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64', 'linux-arm64']
 
 // The window renderer each platform ships (shell/src/desktop-renderer.ts): the system webview on
-// macOS, so its archive must not carry CEF at all, and CEF on Windows and Linux.
+// macOS (WKWebView) and Windows (WebView2), so their archives must not carry CEF at all, and CEF
+// on Linux.
 export const PLATFORM_RENDERER = Object.freeze({
   'macos-arm64': 'native',
-  'windows-x64': 'cef',
+  'windows-x64': 'native',
   'linux-x64': 'cef',
   'linux-arm64': 'cef',
 })
@@ -43,14 +44,12 @@ export const PLATFORM_RENDERER = Object.freeze({
 export const STOCK_CEF_HELPER_SHA256 = Object.freeze({
   'linux-x64': 'e12d251e2aef2ebc950507075a51239726b4dcd807af4812b4ea762a69ef7ccd',
   'linux-arm64': 'c7c10536a9c23229bd063856acdf64680a726dd307242c1486840a5f1c47c679',
-  'windows-x64': '32e58abf3a83fb09f2d784a69a8aa49907ca19291d204b4cafeb0a01fb61552a',
 })
 /** The framework's helper names: `<name> Helper`, its role variants, `.exe` on Windows. */
 const CEF_HELPER = /(?:^|\/)[^/]+ Helper(?: \((?:GPU|Renderer|Plugin|Alerts)\))?(?:\.exe)?$/
 const CEF_RUNTIME = {
   'linux-x64': '/libcef.so',
   'linux-arm64': '/libcef.so',
-  'windows-x64': '/libcef.dll',
 }
 /** Any bundled CEF runtime, on any platform. */
 const ANY_CEF_RUNTIME =
@@ -65,6 +64,20 @@ const ANY_CEF_RUNTIME =
 export const STOCK_NATIVE_WRAPPER_CODE_DIGEST =
   'daf31d69916da4735742bc5953f4084d88809e58502fd3aee2200692942ff328'
 const NATIVE_WRAPPER = 'Adea.app/Contents/MacOS/libNativeWrapper.dylib'
+
+// The same gap on WebView2: stock Electrobun 2.0.5's Windows native wrapper adds its preload, with
+// the RPC transport key, to every frame, leaves DevTools on and starts WebView2 with web security
+// off. The framework's build hook (0.77.0 and later, src/native/windows-native-wrapper.ts) rebuilds
+// it from the pinned sources with the main-frame-only preload and release settings; this refuses
+// an archive that still ships the stock 2.0.5 DLL or the framework's older binary-patched copy of
+// it (the sha256 pins of windows-runtime-patch.ts; a test keeps them equal).
+export const STOCK_WINDOWS_NATIVE_WRAPPER_SHA256 = Object.freeze([
+  'e162c21696c1676bd4522e0c94d934aa32a6394aea852687d111ab86ed97fe1b',
+  '4806357dc333785ae22cdf3526d623cd56283d9c374ceafbf847c3ba6d5d59c3',
+])
+const WINDOWS_NATIVE_WRAPPER = 'Adea/bin/libNativeWrapper.dll'
+/** The environment variable the framework's patched WebView2 wrapper gates DevTools on. */
+const WEBVIEW2_DEVELOPER_TOOLS_VARIABLE = 'ELECTROBUN_WEBVIEW2_DEVELOPER_TOOLS'
 
 // The single-instance Linux launcher. Stock Electrobun's Resources/main.js starts CEF with no
 // instance check, so a second launch fails CefInitialize on the shared profile and the running
@@ -181,6 +194,35 @@ function assertMainFrameOnlyNativeWrapper(archive, entries, stock, patched) {
   return true
 }
 
+/**
+ * Throws unless the Windows archive's WebView2 wrapper is the framework's patched build from this
+ * machine. Windows releases ship unsigned, so the shipped DLL must be byte-identical to it; signing
+ * them later needs an Authenticode-independent digest here, as macOS has.
+ */
+function assertMainFrameOnlyWindowsWrapper(archive, entries, stock, patched) {
+  const entry = entries.find((path) => path.replace(/^\.\//, '') === WINDOWS_NATIVE_WRAPPER)
+  if (!entry) throw new Error(`The app archive is missing ${WINDOWS_NATIVE_WRAPPER}`)
+  const bytes = tar(['-xOf', archive, entry], 'buffer')
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  if (stock.includes(digest))
+    throw new Error(
+      'The app archive ships the stock Electrobun 2.0.5 WebView2 wrapper, which exposes the native bridges to every frame'
+    )
+  if (!bytes.includes(Buffer.from(WEBVIEW2_DEVELOPER_TOOLS_VARIABLE)))
+    throw new Error(
+      'The app archive ships a WebView2 wrapper that offers DevTools in release builds'
+    )
+  if (!patched)
+    throw new Error(
+      "The Windows release check needs the framework's patched WebView2 wrapper to compare against"
+    )
+  if (digest !== createHash('sha256').update(patched).digest('hex'))
+    throw new Error(
+      "The app archive's WebView2 wrapper is not the framework's patched build for this release"
+    )
+  return true
+}
+
 /** Throws unless the Linux archive's launcher takes the single-instance lock before it starts. */
 function assertSingleInstanceLauncher(platform, archive, resources, entries, options) {
   if (!platform.startsWith('linux-')) return false
@@ -229,9 +271,10 @@ function assertPinnedVoiceHelpers(archive, entries, resources, options) {
 
 /**
  * Throws unless `archive` is a release-built Adea app with every bundled component.
- * `stockCefHelperSha256` and `stockNativeWrapperDigest` replace the pinned stock digests
- * (tests only). `patchedNativeWrapper` (macOS, required) holds the bytes of the framework's patched
- * WKWebView wrapper from this machine's build (nativeWrapperProvenanceBytes below).
+ * `stockCefHelperSha256`, `stockNativeWrapperDigest` and `stockWindowsNativeWrapperSha256` replace
+ * the pinned stock digests (tests only). `patchedNativeWrapper` (macOS and Windows, required) holds
+ * the bytes of the framework's patched WKWebView or WebView2 wrapper from this machine's build
+ * (nativeWrapperProvenanceBytes below).
  */
 export function verifyReleasePayload(platform, archive, options = {}) {
   if (!PLATFORMS.includes(platform)) throw new Error('Unsupported release platform')
@@ -273,7 +316,14 @@ export function verifyReleasePayload(platform, archive, options = {}) {
         options.stockNativeWrapperDigest ?? STOCK_NATIVE_WRAPPER_CODE_DIGEST,
         options.patchedNativeWrapper
       )
-    : false
+    : platform === 'windows-x64'
+      ? assertMainFrameOnlyWindowsWrapper(
+          archive,
+          entries,
+          options.stockWindowsNativeWrapperSha256 ?? STOCK_WINDOWS_NATIVE_WRAPPER_SHA256,
+          options.patchedNativeWrapper
+        )
+      : false
   const cefHelpers = assertMainFrameOnlyHelpers(
     platform,
     archive,
@@ -306,17 +356,21 @@ export function verifyReleasePayload(platform, archive, options = {}) {
 }
 
 /**
- * The bytes of the patched WKWebView wrapper the framework's build hook built on this machine for
- * the current pinned recipe, or undefined off macOS. Throws when the build has not produced it.
+ * The bytes of the patched native wrapper (WKWebView on macOS, WebView2 on Windows) the framework's
+ * build hook built on this machine for the current pinned recipe, or undefined on Linux. Throws
+ * when the build has not produced it.
  */
 export async function nativeWrapperProvenanceBytes(platform, env = process.env) {
-  if (platform !== 'macos-arm64') return undefined
-  const { patchedNativeWrapperProvenance } =
-    await import('@adea-ai/app-framework/desktop-build-hook')
-  const { path, sha256 } = await patchedNativeWrapperProvenance(env)
+  if (platform !== 'macos-arm64' && platform !== 'windows-x64') return undefined
+  const hook = await import('@adea-ai/app-framework/desktop-build-hook')
+  const provenance =
+    platform === 'macos-arm64'
+      ? hook.patchedNativeWrapperProvenance
+      : hook.patchedWindowsNativeWrapperProvenance
+  const { path, sha256 } = await provenance(env)
   const bytes = await readFile(path)
   if (createHash('sha256').update(bytes).digest('hex') !== sha256)
-    throw new Error('The framework changed its patched WKWebView wrapper while it was read')
+    throw new Error('The framework changed its patched native wrapper while it was read')
   return bytes
 }
 

@@ -4,7 +4,7 @@
   Bun 1.4 + bundled CEF**, measured in M5.2 and locked here; see "Final
   selection" below. Amended 2026-11-25: the window renderer is now the
   system webview on macOS and CEF on Windows and Linux; see "Renderer
-  change (2026-11-25)".
+  change (2026-11-25)". Amended 2026-12-05: Windows moves to WebView2 too.
 - Date: 2026-09-12
 - Tracks: #368 (this decision), #369 (shell benchmark), #370 (implementation),
   #371 (cleanup): milestone M5, Desktop Shell Re-evaluation. The M5.2
@@ -195,12 +195,8 @@ the M5.2 scores and the final selection, and no harness or migration leftovers
 
 The shell keeps Electrobun and Bun, but the window renderer is now chosen per
 platform: the system webview on macOS (WKWebView), and the bundled CEF on
-Linux, where WebKitGTK varies by distro. Windows was planned for WebView2 but
-stays on CEF for now: a real WebView2 probe on Windows 11 (runtime 158, Nov 29)
-showed a cross-site iframe seeing all four Electrobun bridges, while the
-framework's patched CEF helpers keep them to the main frame. Windows moves to
-WebView2 once the framework enforces main-frame-only bridges and turns DevTools
-off there, and the probe enforces `isolated` for system webviews. `apps/desktop/shell/src/desktop-renderer.ts` holds the
+Linux, where WebKitGTK varies by distro. Windows moved to WebView2 on
+2026-12-05 (see "Windows on WebView2 (2026-12-05)" below). `apps/desktop/shell/src/desktop-renderer.ts` holds the
 map; `electrobun.config.ts` builds each platform from it and the shell creates
 its window and updater with the running platform's renderer, so a window never
 runs a renderer its build.json does not bundle.
@@ -240,3 +236,24 @@ What changes:
 
 The measurements in "Final selection" describe the CEF build and stay as the
 record of that selection.
+
+## Windows on WebView2 (2026-12-05)
+
+A WebView2 probe on Windows 11 (runtime 158, Nov 29) showed a cross-site iframe
+seeing all four Electrobun bridges: WebView2 runs the preload, with the RPC key,
+in every frame, and the framework's main-frame guard for it was never built into
+a Windows app. app-framework !559 now rebuilds Electrobun 2.0.5's Windows native
+wrapper for WebView2 bundles with that guard and with release settings (DevTools
+only in Adea (Dev), no browser-only context menu commands, web security on), and
+its window probe requires `isolated` for WKWebView and WebView2. On windows11
+the probe reports `isolated` and Adea's UI loads normally.
+
+Measured on windows11 with Adea 0.144.1: Setup.zip 334.7 MB with CEF, 72.3 MB
+with WebView2; the unpacked app 888 MB and 175 MB. Warm start to the UI
+connecting to the shell: median 4.4 s with CEF, 3.5 s with WebView2 (the first
+WebView2 launch after boot is slower while its runtime starts).
+
+No Windows release was published on CEF, so no updater bridge release is
+needed. The storage carry-over above also covers Windows. WebView2 lets a
+window's background be fully transparent (alpha 0), so per-pane glass can work
+on Windows the way it does on macOS.
