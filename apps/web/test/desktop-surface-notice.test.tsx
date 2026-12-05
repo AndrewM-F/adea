@@ -5,11 +5,12 @@ import { toast } from '@adea-ai/ui/components/ui/toast'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
 const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 const { showDesktopSurfaceMirrorFailure } = await import('../src/components/desktop-surface-notice')
-const { registerDesktopWindowSurfaceMirror } = await import('../src/lib/desktop-platform-services')
-const { mirrorWindowSurface, registerWindowSurfaceMirror } =
-  await import('@adea-ai/app-framework/window-surface')
+const { registerDesktopWindowOpacity } = await import('../src/lib/desktop-platform-services')
+const { chooseWindowOpacity, registerWindowOpacityService, reportWindowOpacity } =
+  await import('@adea-ai/workspace-ui/window-opacity')
 
 let dispose: (() => void) | undefined
 let restoreError: (() => void) | undefined
@@ -31,7 +32,7 @@ afterEach(() => {
   restoreDismiss?.()
   restoreDismiss = undefined
   delete window.__adeaDesktop
-  registerWindowSurfaceMirror(() => {})
+  registerWindowOpacityService(undefined)
   document.body.innerHTML = ''
 })
 
@@ -52,7 +53,7 @@ test('shows a persistent shared error toast with a retry action and dismiss call
   let retries = 0
   const hide = showDesktopSurfaceMirrorFailure(() => retries++)
 
-  expect(options!.title).toBe("Couldn't confirm window appearance for next launch")
+  expect(options!.title).toBe("Couldn't save window opacity")
   expect(options!.tone).toBe('destructive')
   expect(options!.persistent).toBe(true)
   expect(options!.description).toContain('Change it in Appearance settings.')
@@ -80,7 +81,7 @@ test('renders the retry notice in the shared toaster', async () => {
   let retries = 0
   const hide = showDesktopSurfaceMirrorFailure(() => retries++)
   await waitFor(
-    () => document.body.textContent?.includes("Couldn't confirm window appearance") === true,
+    () => document.body.textContent?.includes("Couldn't save window opacity") === true,
     'The surface notice did not render'
   )
   const retry = [...document.querySelectorAll('button')].find(
@@ -114,10 +115,18 @@ test('an exhausted mirror exposes a working retry through the desktop adapter', 
       return () => {}
     },
   }
-  registerDesktopWindowSurfaceMirror()
-  mirrorWindowSurface('frosted')
+  registerDesktopWindowOpacity()
+  reportWindowOpacity({
+    choice: 'system',
+    system: null,
+    systemSource: null,
+    effective: 'opaque',
+    available: true,
+  })
+  flush()
+  chooseWindowOpacity('glassy')
   await waitFor(
-    () => document.body.textContent?.includes("Couldn't confirm window appearance") === true,
+    () => document.body.textContent?.includes("Couldn't save window opacity") === true,
     'The failed mirror did not show a notice'
   )
   online = true
@@ -127,8 +136,8 @@ test('an exhausted mirror exposes a working retry through the desktop adapter', 
   expect(retry).toBeDefined()
   retry!.click()
   await waitFor(
-    () => (saved as Record<string, unknown> | null)?.windowSurface === 'frosted',
-    'Retry did not save the window surface'
+    () => (saved as Record<string, unknown> | null)?.windowOpacity === 'glassy',
+    'Retry did not save the window opacity'
   )
-  expect(saved).toMatchObject({ windowSurface: 'frosted' })
+  expect(saved).toMatchObject({ windowOpacity: 'glassy' })
 })

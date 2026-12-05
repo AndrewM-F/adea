@@ -1,0 +1,89 @@
+/**
+ * Appearance › Window Opacity, the renderer's half. The desktop shell fades the whole window
+ * (`window_opacity_snapshot`, `window-opacity-changed`, apps/desktop/shell/src/window-opacity.ts)
+ * and reports the desktop's own choice where it keeps one (Omarchy's Window Opacity). This module
+ * keeps that report for the Appearance row and turns a pick into the stored `windowOpacity`
+ * preference: picking the level the desktop already has goes back to following it, so there is
+ * no separate "System" option and a later change in Omarchy's menu reaches Adea again.
+ */
+import { createSignal } from 'solid-js'
+
+export const WINDOW_OPACITIES = ['opaque', 'transparent', 'glassy'] as const
+export type WindowOpacity = (typeof WINDOW_OPACITIES)[number]
+export type WindowOpacityChoice = 'system' | WindowOpacity
+
+/** The shell's report, as `apps/desktop/shell/src/window-opacity.ts` sends it. */
+export type WindowOpacitySnapshot = Readonly<{
+  choice: WindowOpacityChoice
+  system: WindowOpacity | null
+  systemSource: 'omarchy' | null
+  effective: WindowOpacity
+  available: boolean
+}>
+
+/** Persists a pick as the `windowOpacity` preference; the shell applies it once saved. */
+export type WindowOpacityService = Readonly<{ save(choice: WindowOpacityChoice): void }>
+
+export function isWindowOpacity(value: unknown): value is WindowOpacity {
+  return (WINDOW_OPACITIES as readonly unknown[]).includes(value)
+}
+
+export function isWindowOpacityChoice(value: unknown): value is WindowOpacityChoice {
+  return value === 'system' || isWindowOpacity(value)
+}
+
+export function normalizeWindowOpacitySnapshot(value: unknown): WindowOpacitySnapshot | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const record = value as Record<string, unknown>
+  if (
+    !isWindowOpacityChoice(record.choice) ||
+    !(record.system === null || isWindowOpacity(record.system)) ||
+    !(record.systemSource === null || record.systemSource === 'omarchy') ||
+    !isWindowOpacity(record.effective) ||
+    typeof record.available !== 'boolean'
+  )
+    return undefined
+  return Object.freeze({
+    choice: record.choice,
+    system: record.system,
+    systemSource: record.systemSource,
+    effective: record.effective,
+    available: record.available,
+  })
+}
+
+const [snapshot, setSnapshot] = createSignal<WindowOpacitySnapshot | undefined>()
+let service: WindowOpacityService | undefined
+
+/** The latest report; undefined until the shell answers, and on the web lane. */
+export function windowOpacitySnapshot(): WindowOpacitySnapshot | undefined {
+  return snapshot()
+}
+
+/** Takes the shell's snapshot or change event; anything malformed is ignored. */
+export function reportWindowOpacity(value: unknown): void {
+  const next = normalizeWindowOpacitySnapshot(value)
+  if (next) setSnapshot(next)
+}
+
+/** The desktop registers how a pick is saved; elsewhere the row is never offered. */
+export function registerWindowOpacityService(next: WindowOpacityService | undefined): void {
+  service = next
+}
+
+/** What storing `level` means: the desktop's own level goes back to following it. */
+export function windowOpacityChoiceFor(
+  level: WindowOpacity,
+  current: WindowOpacitySnapshot | undefined
+): WindowOpacityChoice {
+  return current?.system === level ? 'system' : level
+}
+
+/** The Appearance row's pick: shown at once, saved, then confirmed by the shell's next report. */
+export function chooseWindowOpacity(level: WindowOpacity): void {
+  const current = snapshot()
+  if (!current || !service) return
+  const choice = windowOpacityChoiceFor(level, current)
+  setSnapshot(Object.freeze({ ...current, choice, effective: level }))
+  service.save(choice)
+}

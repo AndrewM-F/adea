@@ -16,8 +16,9 @@ import {
 } from '@adea-ai/dev-view/editor-preferences'
 import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { Bot, Highlighter, ListOrdered, PanelsTopLeft, WrapText } from '@lucide/solid'
-import { createSignal, onCleanup } from 'solid-js'
+import { Blend, Bot, Highlighter, ListOrdered, PanelsTopLeft, WrapText } from '@lucide/solid'
+import { createSignal, onCleanup, Show } from 'solid-js'
+import { chooseWindowOpacity, windowOpacitySnapshot, type WindowOpacity } from './window-opacity'
 
 export { TerminalAppearanceRows } from './terminal-settings'
 
@@ -25,6 +26,13 @@ const SESSION_LAYOUT_OPTIONS = [
   { value: 'horizontal', label: 'Horizontal' },
   { value: 'vertical', label: 'Vertical' },
 ] as const satisfies ReadonlyArray<{ value: DevSessionLayout; label: string }>
+
+// Omarchy's names for the same three levels (Appearance › Windows › Window Opacity).
+const WINDOW_OPACITY_OPTIONS = [
+  { value: 'opaque', label: 'Opaque' },
+  { value: 'transparent', label: 'Transparent' },
+  { value: 'glassy', label: 'Glassy' },
+] as const satisfies ReadonlyArray<{ value: WindowOpacity; label: string }>
 
 const AGENT_VIEW_OPTIONS = [
   { value: 'terminal', label: 'Agent TUI' },
@@ -38,10 +46,32 @@ const AGENT_VIEW_OPTIONS = [
  * project's sessions under it. Agent view: how every agent session's pane shows its agent, as
  * the harness's own TUI (the default) or as Adea's chat over the same session. It is its own
  * choice, apart from Appearance › Terminal's Terminal view, and the panes carry no switch.
+ * Window Opacity fades the whole desktop window (only where the shell can, so never on the web):
+ * it shows the desktop's own level until the person picks one, and says when it follows Omarchy.
  */
 export function GlobalAppearanceRows() {
   return (
     <>
+      <Show when={windowOpacitySnapshot()?.available ? windowOpacitySnapshot() : undefined}>
+        {(state) => (
+          <AppearanceSettingsRow
+            title="Window Opacity"
+            icon={<Blend />}
+            description={
+              state().choice === 'system' && state().systemSource === 'omarchy'
+                ? 'Following Omarchy'
+                : undefined
+            }
+          >
+            <ChoiceGroup
+              aria-label="Window Opacity"
+              value={state().effective}
+              options={WINDOW_OPACITY_OPTIONS}
+              onChange={chooseWindowOpacity}
+            />
+          </AppearanceSettingsRow>
+        )}
+      </Show>
       <AppearanceSettingsRow title="Tabs" icon={<PanelsTopLeft />}>
         <ChoiceGroup
           aria-label="Tabs"

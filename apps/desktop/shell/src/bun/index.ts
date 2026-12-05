@@ -131,7 +131,8 @@ import {
   withOpenUrlSource,
 } from '../url-scheme'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
-import { windowTransparentFor } from '../window-surface'
+import { createWindowOpacityHost, windowOpacityApplierFor } from '../window-opacity'
+import { createNativeWindowOpacity } from '../window-opacity-native'
 import { desktopRendererFor } from '../desktop-renderer'
 import { rendererStorageCarryOverWindowOptions } from '../renderer-storage-carryover'
 import {
@@ -454,7 +455,6 @@ const nativeWindow = constructPartitionedWindow({
         title: 'ADEA',
         url: `http://127.0.0.1:${PORT}/`,
         platform: process.platform,
-        transparent: windowTransparentFor(DATA_DIR, process.platform),
         renderer: desktopRendererFor(process.platform),
       }),
       ...nativeWindowProfileOptions(nativeAcceptanceProfile),
@@ -474,13 +474,39 @@ if (nativeAcceptanceProfile) {
   })
   console.info(`adea-installed-acceptance-sdk-partition-evidence ${JSON.stringify(sdkEvidence)}`)
 }
+// Appearance › Window Opacity: the whole window fades, at the person's pick or the desktop's
+// own choice (Omarchy). Hyprland fades focused and unfocused windows itself; the macOS and
+// Windows helpers hear the focus below. A change is published once the gateway exists.
+const windowOpacity = createWindowOpacityHost({
+  platform: process.platform,
+  env: process.env,
+  home: homedir(),
+  preferencesFile: join(DATA_DIR, 'desktop-state', 'preferences.json'),
+  applier: windowOpacityApplierFor({
+    platform: process.platform,
+    env: process.env,
+    pids: [process.pid],
+    native:
+      process.platform === 'linux'
+        ? undefined
+        : createNativeWindowOpacity(process.platform, (line) =>
+            console.error(`desktop shell: ${line}`)
+          ),
+    log: (line) => console.error(`desktop shell: ${line}`),
+  }),
+  publish: (event, payload) => gateway.publish(event, payload),
+  log: (line) => console.error(`desktop shell: ${line}`),
+})
+void windowOpacity.refresh()
 nativeWindow.on('focus', () => {
   desktopWindowFocused = true
+  windowOpacity.setFocused(true)
   // A session waiting on this machine's approval shows as soon as the person is back (adea#292).
   wakeRelayApprovals()
 })
 nativeWindow.on('blur', () => {
   desktopWindowFocused = false
+  windowOpacity.setFocused(false)
 })
 // Expose the window to the deep-link receiver so a callback surfaces it.
 desktopShellWindow = nativeWindow
@@ -928,6 +954,8 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   setAppIcon: applyAppIcon,
   // Appearance › Follow system theme: the Omarchy theme or the GNOME dark/light key, on Linux. A
   // change is published once the gateway exists; nothing listens before the window loads.
+  // Appearance › Window Opacity: the snapshot for the row, and a re-read after each save.
+  windowOpacity,
   systemTheme: createSystemThemeHost({
     platform: process.platform,
     env: process.env,

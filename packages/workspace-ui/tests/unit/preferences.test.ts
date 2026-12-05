@@ -11,7 +11,7 @@ describe('workspace preferences boundary', () => {
         notifyApprovals: false,
         notifyFinished: 'yes',
         privateNotificationPreviews: true,
-        windowSurface: 'frosted',
+        windowOpacity: 'glassy',
         secret: 'must-not-survive',
       })
     ).toEqual({
@@ -24,7 +24,7 @@ describe('workspace preferences boundary', () => {
       notificationSound: true,
       completionSound: 'chime',
       privateNotificationPreviews: true,
-      windowSurface: 'frosted',
+      windowOpacity: 'glassy',
       worktrees: 'auto',
       worktreeCopyEnv: true,
       worktreeFolder: '',
@@ -48,7 +48,7 @@ describe('workspace preferences boundary', () => {
       notificationSound: false,
       completionSound: 'bell',
       privateNotificationPreviews: false,
-      windowSurface: 'opaque',
+      windowOpacity: 'opaque',
       worktrees: 'off',
       worktreeCopyEnv: false,
       worktreeFolder: '/Users/x/Worktrees',

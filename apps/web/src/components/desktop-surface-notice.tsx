@@ -1,10 +1,10 @@
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 
-/** Show a retryable notice when the desktop surface could not be confirmed for next launch. */
+/** Show a retryable notice when a Window Opacity pick could not be saved. */
 export function showDesktopSurfaceMirrorFailure(retry: () => void): () => void {
   const toastId = toast.show({
-    title: "Couldn't confirm window appearance for next launch",
+    title: "Couldn't save window opacity",
     description: 'Change it in Appearance settings.',
     tone: 'destructive',
     persistent: true,

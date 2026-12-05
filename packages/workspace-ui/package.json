@@ -186,6 +186,13 @@
       "import": "./dist/system-theme.js",
       "default": "./dist/system-theme.js"
     },
+    "./window-opacity": {
+      "types": "./dist/window-opacity.d.ts",
+      "solid": "./src/window-opacity.ts",
+      "development": "./src/window-opacity.ts",
+      "import": "./dist/window-opacity.js",
+      "default": "./dist/window-opacity.js"
+    },
     "./appearance-rows": {
       "types": "./dist/appearance-rows.d.ts",
       "solid": "./src/appearance-rows.tsx",
@@ -386,7 +393,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "0.76.0",
+    "@adea-ai/app-framework": "0.76.1",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/data": "workspace:*",
@@ -394,7 +401,7 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.172.1",
+    "@adea-ai/ui": "0.172.2",
     "@adea-ai/workspace-nav": "workspace:*",
     "@jsquash/webp": "1.5.0",
     "@lucide/solid": "1.81.0",

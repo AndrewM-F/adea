@@ -65,13 +65,12 @@ import {
   desktopCapabilityProvider,
   desktopDeviceSyncService,
   desktopSettingsProvider,
-  registerDesktopWindowSurfaceMirror,
+  registerDesktopWindowOpacity,
 } from '../lib/desktop-platform-services'
 
-// The glass appearance setting drives the native window's transparency
-// (applied at window creation, so a change lands on relaunch); this module is
-// desktop-only, so registering here never arms the mirror on the web lane.
-registerDesktopWindowSurfaceMirror()
+// Appearance › Window Opacity fades the whole native window; this module is desktop-only, so
+// registering here never offers the row on the web lane.
+registerDesktopWindowOpacity()
 import { desktopRuntime } from '../lib/desktop-runtime'
 import { createDesktopSignInWait } from '../lib/desktop-sign-in-wait'
 import { startDesktopBrowserSignIn } from '../lib/desktop-sign-in-start'

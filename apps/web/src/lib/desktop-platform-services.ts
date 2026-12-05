@@ -19,11 +19,14 @@ import type {
   SyncedBridgeContent,
 } from '@adea-ai/workspace-ui/platform'
 
-import { registerWindowSurfaceMirror } from '@adea-ai/app-framework/window-surface'
-import { invoke } from './desktop-bridge'
+import {
+  registerWindowOpacityService,
+  reportWindowOpacity,
+} from '@adea-ai/workspace-ui/window-opacity'
+import { invoke, listen } from './desktop-bridge'
 import {
   createFencedDesktopSettingsProvider,
-  createWindowSurfaceMirror,
+  createWindowOpacityMirror,
 } from './desktop-preferences-fenced'
 
 /**
@@ -101,14 +104,16 @@ export const desktopSettingsProvider = createDesktopSettingsProvider((command, a
   }
 })
 
+const WINDOW_OPACITY_CHANGED_EVENT = 'window-opacity-changed'
+
 /**
- * Mirror the glass appearance setting into the persisted workspace
- * preferences. The native shell reads `windowSurface` from that file when it
- * creates the window, so 'Frosted' makes the whole desktop window
- * see-through (macOS) — applied at creation, so a change lands on relaunch.
- * A failed mirror is retried once; a persistent notice offers another retry.
+ * Appearance › Window Opacity on the desktop. A pick is saved as `windowOpacity` in the persisted
+ * workspace preferences; the shell re-reads it after the save and fades the whole window at once,
+ * then reports the new state. The row reads the shell's report: one snapshot at start, then every
+ * `window-opacity-changed` (also sent when Omarchy's own Window Opacity changes). A failed save is
+ * retried once; a persistent notice offers another retry. Returns the function that stops it.
  */
-export function registerDesktopWindowSurfaceMirror(): void {
+export function registerDesktopWindowOpacity(): () => void {
   let dismiss: (() => void) | undefined
   // Bumped by every clear, so a notice still loading for an older failure never appears.
   let noticeGeneration = 0
@@ -117,11 +122,11 @@ export function registerDesktopWindowSurfaceMirror(): void {
     dismiss?.()
     dismiss = undefined
   }
-  const mirror = createWindowSurfaceMirror(
-    desktopSettingsProvider.updateWindowSurface,
+  const mirror = createWindowOpacityMirror(
+    desktopSettingsProvider.updateWindowOpacity,
     500,
     desktopSettingsProvider.whenSettled,
-    (_surface, retry) => {
+    (_choice, retry) => {
       clearNotice()
       const generation = noticeGeneration
       // The notice is UI (Solid JSX): loaded only when needed, which keeps this module importable
@@ -137,8 +142,39 @@ export function registerDesktopWindowSurfaceMirror(): void {
       )
     }
   )
-  registerWindowSurfaceMirror((surface) => {
-    clearNotice()
-    mirror(surface)
+  registerWindowOpacityService({
+    save(choice) {
+      clearNotice()
+      mirror(choice)
+    },
   })
+
+  let disposed = false
+  // A change heard first is newer than the snapshot still on its way.
+  let heard = false
+  let unlisten: (() => void) | undefined
+  void Promise.resolve()
+    .then(() =>
+      listen<unknown>(WINDOW_OPACITY_CHANGED_EVENT, (event) => {
+        heard = true
+        reportWindowOpacity(event?.payload)
+      })
+    )
+    .then((stop) => {
+      if (disposed) return stop()
+      unlisten = stop
+    })
+    .catch(() => undefined)
+  // A shell that predates the command answers with an error: the row stays hidden.
+  void Promise.resolve()
+    .then(() => invoke<unknown>('window_opacity_snapshot'))
+    .then((snapshot) => {
+      if (!disposed && !heard) reportWindowOpacity(snapshot)
+    })
+    .catch(() => undefined)
+  return () => {
+    disposed = true
+    unlisten?.()
+    registerWindowOpacityService(undefined)
+  }
 }

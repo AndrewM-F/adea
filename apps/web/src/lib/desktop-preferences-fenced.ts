@@ -1,4 +1,4 @@
-import type { WindowSurface } from '@adea-ai/app-framework/window-surface'
+import type { WindowOpacityChoice } from '@adea-ai/workspace-ui/window-opacity'
 import type {
   WorkspacePreferences,
   WorkspaceSettingsProvider,
@@ -20,18 +20,18 @@ type Snapshot = { revision: string; preferences: WorkspacePreferences }
 type Cancellation = { cancelled: boolean; dispatched: boolean; signal: Promise<void> }
 const cancelled = Symbol('cancelled preference operation')
 
-/** Retry a failed appearance mirror once, without replaying a superseded choice. */
-export function createWindowSurfaceMirror(
-  update: (surface: WindowSurface) => Promise<void>,
+/** Retry a failed Window Opacity save once, without replaying a superseded choice. */
+export function createWindowOpacityMirror(
+  update: (choice: WindowOpacityChoice) => Promise<void>,
   retryDelayMs = 500,
   whenSettled: () => Promise<void> = () => Promise.resolve(),
-  onFailure?: (surface: WindowSurface, retry: () => void) => void
-): (surface: WindowSurface) => void {
+  onFailure?: (choice: WindowOpacityChoice, retry: () => void) => void
+): (choice: WindowOpacityChoice) => void {
   if (!Number.isSafeInteger(retryDelayMs) || retryDelayMs < 0 || retryDelayMs > 2_147_483_647)
-    throw new Error('Invalid window surface retry delay')
+    throw new Error('Invalid window opacity retry delay')
   let generation = 0
   let retryTimer: ReturnType<typeof setTimeout> | undefined
-  return (surface) => {
+  return (choice) => {
     const mine = ++generation
     if (retryTimer !== undefined) clearTimeout(retryTimer)
     retryTimer = undefined
@@ -39,7 +39,7 @@ export function createWindowSurfaceMirror(
       if (mine !== generation) return
       let used = false
       try {
-        onFailure?.(surface, () => {
+        onFailure?.(choice, () => {
           if (used || mine !== generation) return
           used = true
           void Promise.resolve()
@@ -58,7 +58,7 @@ export function createWindowSurfaceMirror(
       try {
         // Invoke immediately so the provider records the latest intent before
         // another settings write can be enqueued.
-        result = update(surface)
+        result = update(choice)
       } catch (error) {
         result = Promise.reject(error)
       }
@@ -112,14 +112,14 @@ export function createFencedDesktopSettingsProvider(
   request: DesktopPreferencesRequest,
   options: { timeoutMs?: number } = {}
 ): WorkspaceSettingsProvider & {
-  updateWindowSurface(surface: WindowSurface): Promise<void>
+  updateWindowOpacity(choice: WindowOpacityChoice): Promise<void>
   whenSettled(): Promise<void>
 } {
   const timeoutMs = options.timeoutMs ?? 10_000
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
     throw new Error('Invalid preferences timeout')
   let pending: Promise<void> = Promise.resolve()
-  let latestSurface: WindowSurface | undefined
+  let latestOpacity: WindowOpacityChoice | undefined
   let needsFence = false
 
   const fence = async (cancellation: Cancellation) => {
@@ -259,7 +259,7 @@ export function createFencedDesktopSettingsProvider(
         (cancellation) =>
           save(cancellation, () => ({
             ...input,
-            ...(latestSurface === undefined ? {} : { windowSurface: latestSurface }),
+            ...(latestOpacity === undefined ? {} : { windowOpacity: latestOpacity }),
           })),
         true
       )
@@ -271,15 +271,15 @@ export function createFencedDesktopSettingsProvider(
           save(cancellation, (current) => ({
             ...current,
             ...changes,
-            ...(latestSurface === undefined ? {} : { windowSurface: latestSurface }),
+            ...(latestOpacity === undefined ? {} : { windowOpacity: latestOpacity }),
           })),
         true
       )
     },
-    async updateWindowSurface(surface) {
-      latestSurface = surface
+    async updateWindowOpacity(choice) {
+      latestOpacity = choice
       await enqueue(
-        (cancellation) => save(cancellation, (current) => ({ ...current, windowSurface: surface })),
+        (cancellation) => save(cancellation, (current) => ({ ...current, windowOpacity: choice })),
         true
       )
     },

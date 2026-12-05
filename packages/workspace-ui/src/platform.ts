@@ -1,3 +1,4 @@
+import type { WindowOpacityChoice } from './window-opacity'
 import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from './cortana-add-on'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
@@ -210,11 +211,11 @@ export type WorkspacePreferences = Readonly<{
   completionSound: CompletionSound
   privateNotificationPreviews: boolean
   /**
-   * The glass appearance setting mirrored for the native window: only
-   * `'frosted'` creates the desktop window see-through (macOS), and the
-   * value applies on relaunch — Electrobun sets transparency at creation.
+   * Appearance › Window Opacity: how see-through the whole desktop window is. `system` follows the
+   * desktop's own choice (Omarchy's Window Opacity), Opaque where the desktop keeps none. The shell
+   * reads it after every save and fades the window at once (window-opacity.ts).
    */
-  windowSurface: 'theme' | 'frosted' | 'opaque'
+  windowOpacity: WindowOpacityChoice
   /**
    * Settings › Source control › Worktrees. 'auto' follows GitButler: OFF when it is installed (all
    * work stays in the main checkout, on GitButler branches), ON otherwise. The desktop shell reads
@@ -264,7 +265,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   dictationLocale: '',
   ...defaultNotificationPreferences,
   privateNotificationPreviews: false,
-  windowSurface: 'theme',
+  windowOpacity: 'system',
   worktrees: 'auto',
   worktreeCopyEnv: true,
   worktreeFolder: '',

@@ -320,13 +320,13 @@ describe('desktop shell command surface', () => {
       expect(secondSnapshot.value.revision).toBe(firstSnapshot.value.revision)
       const saved = second('desktop_preferences_compare_save', {
         revision: secondSnapshot.value.revision,
-        preferences: { windowSurface: 'frosted' },
+        preferences: { windowOpacity: 'glassy' },
       }) as { ok: true; value: { updated: boolean; revision: string } }
       expect(saved.value.updated).toBe(true)
       expect(
         first('desktop_preferences_compare_save', {
           revision: firstSnapshot.value.revision,
-          preferences: { windowSurface: 'opaque' },
+          preferences: { windowOpacity: 'opaque' },
         })
       ).toEqual({ ok: true, value: { updated: false, revision: saved.value.revision } })
       const fenced = first('desktop_preferences_fence') as {
@@ -336,10 +336,10 @@ describe('desktop shell command surface', () => {
       expect(
         second('desktop_preferences_compare_save', {
           revision: saved.value.revision,
-          preferences: { windowSurface: 'opaque' },
+          preferences: { windowOpacity: 'opaque' },
         })
       ).toEqual({ ok: true, value: { updated: false, revision: fenced.value.revision } })
-      expect(storedPreferences(dataDir)).toEqual({ windowSurface: 'frosted' })
+      expect(storedPreferences(dataDir)).toEqual({ windowOpacity: 'glassy' })
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }
@@ -349,7 +349,7 @@ describe('desktop shell command surface', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
       const invoke = createCommandSurface(dataDir)
-      const original = { windowSurface: 'frosted' }
+      const original = { windowOpacity: 'glassy' }
       seedPreferences(dataDir, original)
       const revisionPath = join(dataDir, 'desktop-state', 'preferences-revision.json')
       for (const corrupt of ['null', '{"revision":', '{"revision":"bad","versioned":true}']) {
@@ -369,7 +369,7 @@ describe('desktop shell command surface', () => {
       const invoke = createCommandSurface(dataDir)
       const preferencesPath = join(dataDir, 'desktop-state', 'preferences.json')
       const lockPath = join(dataDir, 'desktop-state', 'preferences-coordination.sqlite')
-      const original = '{"windowSurface":"frosted"}'
+      const original = '{"windowOpacity":"glassy"}'
       writeFileSync(preferencesPath, original)
       writeFileSync(lockPath, 'not a sqlite database')
       expect(invoke('desktop_preferences_snapshot').ok).toBe(false)

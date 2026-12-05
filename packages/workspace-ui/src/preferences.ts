@@ -6,6 +6,7 @@ import {
   type WorkspacePreferences,
   type WorkspaceSettingsProvider,
 } from './platform'
+import { isWindowOpacityChoice } from './window-opacity'
 
 export class PreferenceSaveOutcomeUnknown extends Error {
   constructor(message = 'Preference save outcome is unknown', options?: ErrorOptions) {
@@ -28,10 +29,9 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
       typeof candidate.privateNotificationPreviews === 'boolean'
         ? candidate.privateNotificationPreviews
         : false,
-    windowSurface:
-      candidate.windowSurface === 'frosted' || candidate.windowSurface === 'opaque'
-        ? candidate.windowSurface
-        : 'theme',
+    windowOpacity: isWindowOpacityChoice(candidate.windowOpacity)
+      ? candidate.windowOpacity
+      : 'system',
     worktrees:
       candidate.worktrees === 'on' || candidate.worktrees === 'off' ? candidate.worktrees : 'auto',
     worktreeCopyEnv:

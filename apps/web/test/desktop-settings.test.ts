@@ -3,7 +3,7 @@ import { defaultWorkspacePreferences } from '@adea-ai/workspace-ui/platform'
 import { PreferenceSaveOutcomeUnknown } from '@adea-ai/workspace-ui/preferences'
 import { createDesktopSettingsProvider } from '../src/lib/desktop-platform-services'
 import {
-  createWindowSurfaceMirror,
+  createWindowOpacityMirror,
   type DesktopPreferencesRequest,
 } from '../src/lib/desktop-preferences-fenced'
 import { createDesktopPreferencesBridgeFixture } from './desktop-preferences-bridge-fixture'
@@ -43,10 +43,10 @@ describe('desktop workspace preferences boundary', () => {
       }
       return service.request(command, args)
     })
-    const mirror = createWindowSurfaceMirror(provider.updateWindowSurface, 1, provider.whenSettled)
-    mirror('frosted')
+    const mirror = createWindowOpacityMirror(provider.updateWindowOpacity, 1, provider.whenSettled)
+    mirror('glassy')
     await waitFor(
-      () => (service.value() as { windowSurface?: string } | null)?.windowSurface === 'frosted'
+      () => (service.value() as { windowOpacity?: string } | null)?.windowOpacity === 'glassy'
     )
     expect(failed).toBe(true)
   })
@@ -54,37 +54,37 @@ describe('desktop workspace preferences boundary', () => {
   test('does not retry a surface superseded while its write was in flight', async () => {
     const release = deferred<void>()
     const calls: string[] = []
-    const mirror = createWindowSurfaceMirror(async (surface) => {
+    const mirror = createWindowOpacityMirror(async (surface) => {
       calls.push(surface)
-      if (surface === 'frosted') {
+      if (surface === 'glassy') {
         await release.promise
         throw new Error('offline')
       }
     }, 1)
-    mirror('frosted')
+    mirror('glassy')
     mirror('opaque')
     release.resolve()
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(calls).toEqual(['frosted', 'opaque'])
+    expect(calls).toEqual(['glassy', 'opaque'])
   })
 
   test('cancels a scheduled retry when a newer surface is chosen', async () => {
     const calls: string[] = []
-    const mirror = createWindowSurfaceMirror(async (surface) => {
+    const mirror = createWindowOpacityMirror(async (surface) => {
       calls.push(surface)
-      if (surface === 'frosted') throw new Error('offline')
+      if (surface === 'glassy') throw new Error('offline')
     }, 50)
-    mirror('frosted')
+    mirror('glassy')
     await Promise.resolve()
     mirror('opaque')
     await new Promise((resolve) => setTimeout(resolve, 70))
-    expect(calls).toEqual(['frosted', 'opaque'])
+    expect(calls).toEqual(['glassy', 'opaque'])
   })
 
   test('waits for pending recovery before starting its bounded retry', async () => {
     const recovery = deferred<void>()
     let attempts = 0
-    const mirror = createWindowSurfaceMirror(
+    const mirror = createWindowOpacityMirror(
       async () => {
         attempts++
         if (attempts === 1) throw new Error('unconfirmed')
@@ -92,7 +92,7 @@ describe('desktop workspace preferences boundary', () => {
       1,
       () => recovery.promise
     )
-    mirror('frosted')
+    mirror('glassy')
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(attempts).toBe(1)
     recovery.resolve()
@@ -117,8 +117,8 @@ describe('desktop workspace preferences boundary', () => {
       },
       { timeoutMs: 40 }
     )
-    const mirror = createWindowSurfaceMirror(provider.updateWindowSurface, 1, provider.whenSettled)
-    mirror('frosted')
+    const mirror = createWindowOpacityMirror(provider.updateWindowOpacity, 1, provider.whenSettled)
+    mirror('glassy')
     await waitFor(() => calls.includes('desktop_preferences_fence'))
     // Keep recovery pending past the retry delay. The retry must wait instead
     // of consuming its own request timeout behind the fence.
@@ -126,7 +126,7 @@ describe('desktop workspace preferences boundary', () => {
     expect(calls.filter((call) => call === 'desktop_preferences_compare_save')).toHaveLength(1)
     releaseFence.resolve()
     await waitFor(
-      () => (service.value() as { windowSurface?: string } | null)?.windowSurface === 'frosted'
+      () => (service.value() as { windowOpacity?: string } | null)?.windowOpacity === 'glassy'
     )
     const writes = calls.flatMap((call, index) =>
       call === 'desktop_preferences_compare_save' ? [index] : []
@@ -136,16 +136,16 @@ describe('desktop workspace preferences boundary', () => {
     expect(calls.indexOf('desktop_preferences_fence')).toBeLessThan(writes[1]!)
     release.resolve()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(service.value()).toMatchObject({ windowSurface: 'frosted' })
+    expect(service.value()).toMatchObject({ windowOpacity: 'glassy' })
   })
 
   test('stops after one retry when the surface mirror stays unavailable', async () => {
     let attempts = 0
-    const mirror = createWindowSurfaceMirror(async () => {
+    const mirror = createWindowOpacityMirror(async () => {
       attempts++
       throw new Error('offline')
     }, 1)
-    mirror('frosted')
+    mirror('glassy')
     await waitFor(() => attempts === 2)
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(attempts).toBe(2)
@@ -155,7 +155,7 @@ describe('desktop workspace preferences boundary', () => {
     let online = false
     let attempts = 0
     let retry: (() => void) | undefined
-    const mirror = createWindowSurfaceMirror(
+    const mirror = createWindowOpacityMirror(
       async () => {
         attempts++
         if (!online) throw new Error('offline')
@@ -166,7 +166,7 @@ describe('desktop workspace preferences boundary', () => {
         retry = again
       }
     )
-    mirror('frosted')
+    mirror('glassy')
     await waitFor(() => retry !== undefined)
     expect(attempts).toBe(2)
     online = true
@@ -180,10 +180,10 @@ describe('desktop workspace preferences boundary', () => {
   test('an old failure action cannot replay a newer surface choice', async () => {
     const calls: string[] = []
     let retry: (() => void) | undefined
-    const mirror = createWindowSurfaceMirror(
+    const mirror = createWindowOpacityMirror(
       async (surface) => {
         calls.push(surface)
-        if (surface === 'frosted') throw new Error('offline')
+        if (surface === 'glassy') throw new Error('offline')
       },
       1,
       () => Promise.resolve(),
@@ -191,12 +191,12 @@ describe('desktop workspace preferences boundary', () => {
         retry = again
       }
     )
-    mirror('frosted')
+    mirror('glassy')
     await waitFor(() => retry !== undefined)
     mirror('opaque')
     retry!()
     await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(calls).toEqual(['frosted', 'frosted', 'opaque'])
+    expect(calls).toEqual(['glassy', 'glassy', 'opaque'])
   })
 
   test('a later settings save retains the surface after mirror retries are exhausted', async () => {
@@ -210,12 +210,12 @@ describe('desktop workspace preferences boundary', () => {
       }
       return service.request(command, args)
     })
-    const mirror = createWindowSurfaceMirror(provider.updateWindowSurface, 1, provider.whenSettled)
-    mirror('frosted')
+    const mirror = createWindowOpacityMirror(provider.updateWindowOpacity, 1, provider.whenSettled)
+    mirror('glassy')
     await waitFor(() => attempts === 2)
     online = true
     await provider.update!({ notifyErrors: false })
-    expect(service.value()).toMatchObject({ windowSurface: 'frosted', notifyErrors: false })
+    expect(service.value()).toMatchObject({ windowOpacity: 'glassy', notifyErrors: false })
   })
 
   test('normalizes missing and malformed preferences from valid snapshots', async () => {
@@ -230,7 +230,7 @@ describe('desktop workspace preferences boundary', () => {
         notifyApprovals: false,
         notifyFinished: 'yes',
         privateNotificationPreviews: true,
-        windowSurface: 'frosted',
+        windowOpacity: 'glassy',
         unknown: 'discard',
       }).request
     )
@@ -244,7 +244,7 @@ describe('desktop workspace preferences boundary', () => {
       notificationSound: true,
       completionSound: 'chime',
       privateNotificationPreviews: true,
-      windowSurface: 'frosted',
+      windowOpacity: 'glassy',
       worktrees: 'auto',
       worktreeCopyEnv: true,
       worktreeFolder: '',
@@ -256,12 +256,12 @@ describe('desktop workspace preferences boundary', () => {
     const service = shell()
     const provider = createDesktopSettingsProvider(service.request)
     const stale = await provider.load()
-    const first = provider.updateWindowSurface('frosted')
-    const second = provider.updateWindowSurface('opaque')
+    const first = provider.updateWindowOpacity('glassy')
+    const second = provider.updateWindowOpacity('opaque')
     const settings = provider.save({ ...stale, dictationLocale: ' es-PR ', notifyErrors: false })
     await Promise.all([first, second, settings])
     expect(service.value()).toMatchObject({
-      windowSurface: 'opaque',
+      windowOpacity: 'opaque',
       dictationLocale: 'es-PR',
       notifyErrors: false,
     })
