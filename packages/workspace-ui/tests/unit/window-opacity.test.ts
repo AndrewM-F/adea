@@ -8,6 +8,7 @@ import {
   normalizeWindowOpacitySnapshot,
   registerWindowOpacityService,
   reportWindowOpacity,
+  windowLayerValues,
   windowOpacityChoiceFor,
   windowOpacitySnapshot,
   type WindowOpacityChoice,
@@ -21,6 +22,8 @@ const following = {
   transparency: 0.985,
   glass: 0.75,
   available: true,
+  layers: false,
+  focused: true,
 } as const
 
 afterEach(() => registerWindowOpacityService(undefined))
@@ -41,6 +44,32 @@ describe('Window Opacity report', () => {
     expect(normalizeWindowOpacitySnapshot({ ...following, transparency: 0.2 })?.transparency).toBe(
       0.985
     )
+  })
+
+  test('a shell that predates layers fades the whole window', () => {
+    const { layers: _omitted, ...older } = following
+    expect(normalizeWindowOpacitySnapshot(older)?.layers).toBe(false)
+    const { focused: _focus, ...noFocus } = following
+    expect(normalizeWindowOpacitySnapshot(noFocus)?.focused).toBe(true)
+    expect(normalizeWindowOpacitySnapshot({ ...following, focused: false })?.focused).toBe(false)
+  })
+
+  test('layered fills: the focused pane a step stronger than the base, adding up exactly', () => {
+    const layered = { ...following, layers: true }
+    expect(windowLayerValues({ ...layered, effective: 'opaque' })).toBeUndefined()
+    expect(windowLayerValues({ ...layered, layers: false })).toBeUndefined()
+    expect(windowLayerValues(undefined)).toBeUndefined()
+    const transparent = windowLayerValues({ ...layered, effective: 'transparent' })
+    expect(transparent).toEqual({ level: 'transparent', base: 0.96, focused: 0.985, lift: 0.625 })
+    const glass = windowLayerValues(layered)
+    expect(glass).toEqual({ level: 'glass', base: 0.7, focused: 0.75, lift: 0.167 })
+    // The lift over the base composes to the focused level.
+    for (const values of [transparent!, glass!])
+      expect(1 - (1 - values.base) * (1 - values.lift)).toBeCloseTo(values.focused, 2)
+    // Transparent at full strength is solid: nothing to layer.
+    expect(
+      windowLayerValues({ ...layered, effective: 'transparent', transparency: 1 })
+    ).toBeUndefined()
   })
 
   test('picking the desktop’s own level goes back to following it', () => {

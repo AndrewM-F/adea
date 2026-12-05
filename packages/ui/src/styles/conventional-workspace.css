@@ -10,7 +10,7 @@
   min-width: 0;
   height: 100svh;
   overflow: clip;
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
   color: var(--foreground);
 }
 

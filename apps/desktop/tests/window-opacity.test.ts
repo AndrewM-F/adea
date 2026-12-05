@@ -213,6 +213,8 @@ describe('window opacity host', () => {
       transparency: 0.985,
       glass: 0.75,
       available: true,
+      layers: false,
+      focused: true,
     })
     expect(levels).toEqual([WINDOW_OPACITY_LEVELS.glassy])
 
@@ -229,6 +231,47 @@ describe('window opacity host', () => {
     expect((await host.refresh()).effective).toBe('opaque')
     expect(levels.length).toBe(before)
     host.dispose()
+  })
+
+  test('reports layers when the helper layers the page (macOS)', async () => {
+    const file = preferencesFile({ windowOpacity: 'transparent' })
+    const { levels, applier } = recordingApplier()
+    const host = createWindowOpacityHost({
+      platform: 'darwin',
+      env: {},
+      home: scratch(),
+      preferencesFile: file,
+      applier: { ...applier, layers: true },
+      publish: () => undefined,
+    })
+    expect(await host.snapshot()).toEqual(
+      expect.objectContaining({ effective: 'transparent', available: true, layers: true })
+    )
+    expect(levels).toEqual([WINDOW_OPACITY_LEVELS.transparent])
+    host.dispose()
+  })
+
+  test("tells a layered page about the window's focus, and only a layered one", async () => {
+    for (const layers of [true, false]) {
+      const published: unknown[] = []
+      const { applier } = recordingApplier()
+      const host = createWindowOpacityHost({
+        platform: 'darwin',
+        env: {},
+        home: scratch(),
+        preferencesFile: preferencesFile({ windowOpacity: 'transparent' }),
+        applier: { ...applier, layers },
+        publish: (event, payload) => published.push([event, payload]),
+      })
+      await host.snapshot()
+      host.setFocused(false)
+      host.setFocused(false)
+      expect(published).toEqual(
+        layers ? [[WINDOW_OPACITY_CHANGED_EVENT, expect.objectContaining({ focused: false })]] : []
+      )
+      expect((await host.snapshot()).focused).toBe(!layers)
+      host.dispose()
+    }
   })
 
   test("fades Transparent at the slider's strength, Omarchy's step below when unfocused", async () => {

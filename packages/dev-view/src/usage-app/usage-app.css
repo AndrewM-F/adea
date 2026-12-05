@@ -8,7 +8,7 @@
   overflow: auto;
   padding: 2rem;
   color: var(--foreground);
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
 }
 .dev-usage--center {
   display: flex;

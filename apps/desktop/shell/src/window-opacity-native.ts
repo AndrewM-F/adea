@@ -1,19 +1,19 @@
-// Appearance › Window Opacity on macOS and Windows (window-opacity.ts has the policy). Both fade
-// the whole native window, the way Hyprland does on Linux, so the page needs no see-through
-// drawing of its own:
+// Appearance › Window Opacity on macOS and Windows (window-opacity.ts has the policy).
 //
-// - macOS: `-[NSWindow setAlphaValue:]`, delivered on the main thread through
-//   `setValuesForKeysWithDictionary:` (the shell's code does not run on AppKit's thread, and
-//   `performSelectorOnMainThread:` carries one object). Glass instead puts a behind-window
-//   NSVisualEffectView under the page and fades the page over it, so the blurred desktop shows
-//   through (the window server's `CGSSetWindowBackgroundBlurRadius` blurs nothing on macOS 27).
-// - Windows: a layered window with `SetLayeredWindowAttributes(LWA_ALPHA)`, and for Glassy the
-//   DWM blur behind it (`SetWindowCompositionAttribute`, ACCENT_ENABLE_BLURBEHIND), which
-//   Windows 11 does not draw behind a layered window, so Glassy there is the fade alone too.
-//
-// Focused and unfocused levels differ (Transparent is 0.985 focused, 0.96 not), so the shell
-// passes the window's focus in and the helper re-fades on each change.
-import { dlopen, FFIType, JSCallback, ptr, type Pointer } from 'bun:ffi'
+// - macOS layers the page: the window turns see-through (not opaque, a clear background, and the
+//   web view drawing no background of its own) and the page paints its fills at the level's
+//   opacity, a step stronger under the focused pane (`layers`). Glass also puts a behind-window
+//   NSVisualEffectView under the page, so the blurred desktop shows through (the window server's
+//   `CGSSetWindowBackgroundBlurRadius` blurs nothing on macOS 27). AppKit changes go to the main
+//   thread through `setValuesForKeysWithDictionary:` (the shell's code does not run on AppKit's
+//   thread, and `performSelectorOnMainThread:` carries one object) or an NSInvocation.
+// - Windows fades the whole window, the way Hyprland does on Linux: a layered window with
+//   `SetLayeredWindowAttributes(LWA_ALPHA)`. Its page cannot be see-through (CEF draws an opaque
+//   window), and DWM draws no blur behind a layered window (probes: project library
+//   adea/window-opacity/blur-probe/), so Glass there is the fade alone. Focused and unfocused
+//   levels differ (Transparent is 0.985 focused, 0.96 not), so the shell passes the window's focus
+//   in and the helper re-fades on each change.
+import { CString, dlopen, FFIType, JSCallback, ptr, type Pointer } from 'bun:ffi'
 
 import type { WindowOpacityApplier, WindowOpacityLevel } from './window-opacity'
 
@@ -104,6 +104,9 @@ function macApplier(log?: (line: string) => void): WindowOpacityApplier {
   const integer = dlopen(LIBOBJC, {
     objc_msgSend: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i64 },
   })
+  const withPointerInteger = dlopen(LIBOBJC, {
+    objc_msgSend: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i64 },
+  })
   const perform = dlopen(LIBOBJC, {
     objc_msgSend: {
       args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.bool],
@@ -126,6 +129,13 @@ function macApplier(log?: (line: string) => void): WindowOpacityApplier {
     }
     return found
   }
+  // BOOL comes back in the low byte only.
+  const responds = (target: Pointer, name: string) =>
+    (Number(
+      withPointerInteger.symbols.objc_msgSend(target, sel('respondsToSelector:'), sel(name))
+    ) &
+      0xff) !==
+    0
   const send = (target: Pointer, name: string) =>
     pointer(base.symbols.objc_msgSend(target, sel(name)))
   const number = (value: number) =>
@@ -218,8 +228,6 @@ function macApplier(log?: (line: string) => void): WindowOpacityApplier {
     ])
     if (!insert) return missing('addSubview:positioned:relativeTo: invocation')
     onMain(insert, 'invoke')
-    set(window, 'opaque', number(0))
-    set(window, 'backgroundColor', send(cls('NSColor'), 'clearColor'))
     const rect = new Float64Array(4)
     withArgument.symbols.objc_msgSend(
       frame,
@@ -230,21 +238,112 @@ function macApplier(log?: (line: string) => void): WindowOpacityApplier {
     log?.(`window opacity: glass backdrop under a ${rect[2]}x${rect[3]} page`)
     return backdrop
   }
-  const removeBackdrop = (window: Pointer, backdrop: Pointer) => {
+  const removeBackdrop = (backdrop: Pointer) => {
     onMain(backdrop, 'removeFromSuperview')
     onMain(backdrop, 'release')
-    set(window, 'backgroundColor', send(cls('NSColor'), 'windowBackgroundColor'))
-    set(window, 'opaque', number(1))
   }
 
-  const fade = (alpha: number, blur: boolean) => {
+  // The page's web views (WKWebView, found by class under the content view, a few levels deep).
+  const webViews = (root: Pointer): Pointer[] => {
+    const kind = pointer(base.symbols.objc_getClass(cString('WKWebView')))
+    if (!kind) return []
+    const found: Pointer[] = []
+    const visit = (view: Pointer, depth: number) => {
+      if (
+        (Number(withPointerInteger.symbols.objc_msgSend(view, sel('isKindOfClass:'), kind)) &
+          0xff) !==
+        0
+      ) {
+        found.push(view)
+        return
+      }
+      if (depth >= 6) return
+      const children = send(view, 'subviews')
+      const count = children ? Number(integer.symbols.objc_msgSend(children, sel('count'))) : 0
+      for (let index = 0; index < count; index++) {
+        const child = pointer(
+          withIndex.symbols.objc_msgSend(children as Pointer, sel('objectAtIndex:'), BigInt(index))
+        )
+        if (child) visit(child, depth + 1)
+      }
+    }
+    visit(root, 0)
+    return found
+  }
+
+  /**
+   * See-through (the page paints the level) or solid, for one window and its web views. False
+   * while the window has no web view yet: the caller tries again once the page is attached.
+   */
+  const seeThrough = (window: Pointer, content: Pointer, on: boolean): boolean => {
+    const views = webViews(content)
+    if (views.length === 0) return false
+    set(window, 'opaque', number(on ? 0 : 1))
+    set(
+      window,
+      'backgroundColor',
+      send(cls('NSColor'), on ? 'clearColor' : 'windowBackgroundColor')
+    )
+    for (const view of views) {
+      // KVC reaches WebKit's `_setDrawsBackground:`; an unknown key would throw on AppKit's thread,
+      // so the setter is checked first.
+      if (responds(view, '_setDrawsBackground:') || responds(view, 'setDrawsBackground:'))
+        set(view, 'drawsBackground', number(on ? 0 : 1))
+      else log?.('window opacity: the web view cannot drop its background')
+      // Overscroll past the page edge (macOS 12 and later): clear while see-through.
+      if (on && responds(view, 'setUnderPageBackgroundColor:'))
+        set(view, 'underPageBackgroundColor', send(cls('NSColor'), 'clearColor'))
+    }
+    return true
+  }
+
+  // For the log when no web view turns up: the class names under each window's content view.
+  const describeWindows = () => {
+    const name = (object: Pointer) => {
+      const text = send(object, 'className')
+      const utf8 = text ? send(text, 'UTF8String') : null
+      return utf8 ? new CString(utf8) : '?'
+    }
+    const names: string[] = []
+    const app = send(cls('NSApplication'), 'sharedApplication')
+    const windows = app ? send(app, 'windows') : null
+    const count = windows ? Number(integer.symbols.objc_msgSend(windows, sel('count'))) : 0
+    for (let index = 0; index < count; index++) {
+      const window = pointer(
+        withIndex.symbols.objc_msgSend(windows as Pointer, sel('objectAtIndex:'), BigInt(index))
+      )
+      const content = window ? send(window, 'contentView') : null
+      const children = content ? send(content, 'subviews') : null
+      const total = children ? Number(integer.symbols.objc_msgSend(children, sel('count'))) : 0
+      const kids: string[] = []
+      for (let child = 0; child < Math.min(total, 8); child++) {
+        const view = pointer(
+          withIndex.symbols.objc_msgSend(children as Pointer, sel('objectAtIndex:'), BigInt(child))
+        )
+        if (view) kids.push(name(view))
+      }
+      if (window) names.push(`${name(window)}[${content ? name(content) : '-'}: ${kids.join(',')}]`)
+    }
+    return names.join('; ')
+  }
+
+  const layered = new Map<number, boolean>()
+  // The shell applies the level as the window comes up, often before its web view is attached:
+  // a window still waiting for one is tried again, a few times a second, for up to ten seconds.
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let retries = 0
+  const layer = (level: WindowOpacityLevel) => {
+    if (retry !== undefined) clearTimeout(retry)
+    retry = undefined
+    let waiting = false
+    const see = level.active < 1
+    const glass = see && level.blur
     const pool = base.symbols.objc_autoreleasePoolPush()
     try {
       const app = send(cls('NSApplication'), 'sharedApplication')
       const windows = app ? send(app, 'windows') : null
       if (!windows) return
       const count = Number(integer.symbols.objc_msgSend(windows, sel('count')))
-      const glass = blur && alpha < 1
       for (let index = 0; index < count; index++) {
         const window = pointer(
           withIndex.symbols.objc_msgSend(windows, sel('objectAtIndex:'), BigInt(index))
@@ -265,20 +364,38 @@ function macApplier(log?: (line: string) => void): WindowOpacityApplier {
           backdrop = addBackdrop(window, content) ?? undefined
           if (backdrop) backdrops.set(id, backdrop)
         } else if (!glass && backdrop) {
-          removeBackdrop(window, backdrop)
+          removeBackdrop(backdrop)
           backdrops.delete(id)
-          backdrop = undefined
         }
-        // With the backdrop the page fades over it and the window stays whole; without, the
-        // whole window fades, as before.
-        set(content, 'alphaValue', number(backdrop ? alpha : 1))
-        set(window, 'alphaValue', number(backdrop ? 1 : alpha))
+        if (layered.get(id) !== see) {
+          if (seeThrough(window, content, see)) layered.set(id, see)
+          else waiting = true
+        }
+        // The page carries the opacity; the window and its content stay whole.
+        set(content, 'alphaValue', number(1))
+        set(window, 'alphaValue', number(1))
       }
     } finally {
       base.symbols.objc_autoreleasePoolPop(pool)
     }
+    if (!waiting) {
+      retries = 0
+      return
+    }
+    if (++retries > 40) {
+      log?.(`window opacity: no web view to make see-through (${describeWindows()})`)
+      retries = 0
+      return
+    }
+    retry = setTimeout(() => layer(level), 250)
   }
-  return focusedApplier(fade)
+  return {
+    layers: true,
+    async apply(level) {
+      retries = 0
+      layer(level)
+    },
+  }
 }
 
 const GWL_EXSTYLE = -20

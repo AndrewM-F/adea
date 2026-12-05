@@ -96,7 +96,7 @@ html {
   width: 100%;
   height: 100svh;
   overflow: hidden;
-  background: var(--background);
+  background: var(--pane-fill, var(--background));
   color: var(--foreground);
   --workspace-bottom-controls: 1rem;
   --workspace-topbar-height: 0rem;
@@ -236,4 +236,88 @@ html {
   src: url('/fonts/symbols-nerd-font-mono.ttf') format('truetype');
   font-display: swap;
   unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+
+/* ---------------------------------------------------------------------------
+ * Window layers: Appearance › Window Opacity where the page is layered (macOS).
+ *
+ * The shell makes the window see-through and the page paints the level itself
+ * (lib/window-layers.ts writes the attributes and numbers). `--window-layer-base`
+ * fills the whole page; full-bleed pane and view fills read `--pane-fill`, which
+ * is clear here, so nothing stacks on the base. The focused pane, a floating pane
+ * and menus add `--window-layer-lift` over it, which adds up to the focused level:
+ * a step stronger, as Omarchy's focused window is. While the window is not focused
+ * everything stays at the base. Cards, chips and the browser's page keep their own
+ * solid fills.
+ *
+ * Cost: translucent fills composite like opaque ones. The only blur the page draws
+ * is the backdrop blur of menus and popovers, small surfaces, and only in Glass
+ * (where text under a 70% menu would otherwise show through). The window's own
+ * blur is the system's vibrancy view.
+ * ------------------------------------------------------------------------- */
+html[data-window-layers] {
+  --pane-fill: transparent;
+  background: transparent;
+}
+
+html[data-window-layers] body {
+  background: color-mix(
+    in srgb,
+    var(--background) calc(var(--window-layer-base) * 100%),
+    transparent
+  );
+}
+
+/* The views' own chrome (bars, sidebars, the pane area) shows the base: their solid card and
+   sidebar fills would cover it. Borders keep the regions apart. */
+html[data-window-layers]
+  :is(
+    .dev-toolbar,
+    .dev-utility,
+    .dev-sidebar,
+    .dev-center,
+    .dev-center-column,
+    .workspace-threads,
+    .conventional-workspace,
+    .conventional-main,
+    [data-slot='app-shell'],
+    [data-slot='shell-top-bar'],
+    :is(nav, aside, header):is(.bg-sidebar, .bg-card)
+  ) {
+  background: transparent;
+}
+
+/* Split panes paint their own solid card; while layered they show the base, and the focused one
+   takes the lift below. */
+html[data-window-layers] .dev-center [data-slot='split-layout'] > section[data-pane-id] {
+  background-color: transparent;
+}
+
+html[data-window-layers]:not([data-window-inactive])
+  .dev-center
+  [data-slot='split-layout']
+  > section[data-pane-id][data-focused],
+html[data-window-layers]:not([data-window-inactive])
+  .dev-center
+  > :is(.dev-location, [data-slot='empty'], [data-slot='empty-state'], .workspace-runtime-chat),
+html[data-window-layers] .dev-floating-pane {
+  background-color: color-mix(
+    in srgb,
+    var(--background) calc(var(--window-layer-lift) * 100%),
+    transparent
+  );
+}
+
+/* Menus, popovers, selects and toasts (`bg-popover`, ui's overlay surface) float above the
+   panes at the focused level, and in Glass blur the page under them. */
+html[data-window-layers] .bg-popover {
+  background-color: color-mix(
+    in srgb,
+    var(--popover) calc(var(--window-layer-focused) * 100%),
+    transparent
+  );
+}
+
+html[data-window-layers='glass'] .bg-popover {
+  backdrop-filter: blur(1rem) saturate(140%);
 }
