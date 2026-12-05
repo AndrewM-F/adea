@@ -315,7 +315,9 @@ export function globalWorkspaceRailSlots(props: {
 /**
  * The product mark at the top of the rail, which opens Home when clicked. It stays out of the tab
  * order and the accessibility tree (the shell marks it decorative): the Home row just below is the
- * keyboard and screen-reader way to the same place.
+ * keyboard and screen-reader way to the same place. Its tip is the Home row's: the same glyph and
+ * the person's chord for it. From @adea-ai/ui 0.173 an ActionButton in the collapsed rail draws
+ * the rail's own tip, so the mark explains itself exactly as the rows under it do.
  */
 export function RailHomeMark(props: { children: JSX.Element; onOpenHome?: () => void }) {
   return (
@@ -325,6 +327,8 @@ export function RailHomeMark(props: { children: JSX.Element; onOpenHome?: () => 
           type="button"
           variant="ghost"
           tooltip="Home"
+          tooltipIcon={<Home aria-hidden="true" />}
+          tooltipShortcut={shortcutTooltip('app.rail-1')}
           aria-label="Home"
           tabindex={-1}
           aria-hidden="true"

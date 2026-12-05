@@ -254,6 +254,7 @@
         "./harness-mark": "client",
         "./device-local-workspace": "client",
         "./system-theme": "client",
+        "./tooltip-style": "client",
         "./window-opacity": "client",
         "./appearance-rows": "client",
         "./workspace-settings-sections": "client",

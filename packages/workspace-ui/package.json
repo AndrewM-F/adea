@@ -186,6 +186,13 @@
       "import": "./dist/system-theme.js",
       "default": "./dist/system-theme.js"
     },
+    "./tooltip-style": {
+      "types": "./dist/tooltip-style.d.ts",
+      "solid": "./src/tooltip-style.ts",
+      "development": "./src/tooltip-style.ts",
+      "import": "./dist/tooltip-style.js",
+      "default": "./dist/tooltip-style.js"
+    },
     "./window-opacity": {
       "types": "./dist/window-opacity.d.ts",
       "solid": "./src/window-opacity.ts",

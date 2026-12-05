@@ -23,10 +23,12 @@ import {
   Droplet,
   Highlighter,
   ListOrdered,
+  MessageSquare,
   PanelsTopLeft,
   WrapText,
 } from '@lucide/solid'
 import { createSignal, onCleanup, Show } from 'solid-js'
+import { setTooltipStyle, tooltipStyle, type TooltipStyle } from './tooltip-style'
 import {
   chooseWindowGlass,
   chooseWindowOpacity,
@@ -47,6 +49,10 @@ const SESSION_LAYOUT_OPTIONS = [
   { value: 'vertical', label: 'Vertical' },
 ] as const satisfies ReadonlyArray<{ value: DevSessionLayout; label: string }>
 
+const TOOLTIP_OPTIONS = [
+  { value: 'theme', label: 'Theme' },
+  { value: 'inverted', label: 'Inverted' },
+] as const satisfies ReadonlyArray<{ value: TooltipStyle; label: string }>
 // Omarchy's three levels (Appearance › Windows › Window Opacity); its Glassy is called Glass here.
 const WINDOW_OPACITY_OPTIONS = [
   { value: 'opaque', label: 'Opaque' },
@@ -90,6 +96,8 @@ const AGENT_VIEW_OPTIONS = [
  * choice, apart from Appearance › Terminal's Terminal view, and the panes carry no switch.
  * Window Opacity fades the whole desktop window (only where the shell can, so never on the web):
  * it shows the desktop's own level until the person picks one, and says when it follows Omarchy.
+ * Tooltips: every tip on the theme's overlay surface (the default) or as the inverted,
+ * high-contrast chip (tooltip-style.ts).
  */
 export function GlobalAppearanceRows() {
   return (
@@ -167,6 +175,14 @@ export function GlobalAppearanceRows() {
           value={sessionSurfacePreferences().defaultSurface}
           options={AGENT_VIEW_OPTIONS}
           onChange={setDefaultSessionSurface}
+        />
+      </AppearanceSettingsRow>
+      <AppearanceSettingsRow title="Tooltips" icon={<MessageSquare />}>
+        <ChoiceGroup
+          aria-label="Tooltips"
+          value={tooltipStyle()}
+          options={TOOLTIP_OPTIONS}
+          onChange={setTooltipStyle}
         />
       </AppearanceSettingsRow>
     </>
