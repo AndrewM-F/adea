@@ -399,7 +399,12 @@ export async function measureBytes(
 /** Canonical plan digest (registry `sha256`): key order sorted so the same
  * facts always produce the same digest across plan and commit. */
 export function janitorPlanDigest(
-  facts: readonly Readonly<{ id: string; disposal: JanitorDisposal; identity: JanitorIdentity }>[],
+  facts: readonly Readonly<{
+    id: string
+    /** `delete`: a quick clean removes the item for good instead of its usual disposal. */
+    disposal: JanitorDisposal | 'delete'
+    identity: JanitorIdentity
+  }>[],
   generation: number
 ): string {
   const sorted = facts.toSorted((left, right) =>
@@ -728,3 +733,15 @@ export function expandSearchFolders(stored: readonly string[], home: string): re
     entry === '~' ? home : entry.startsWith('~/') ? `${home}${entry.slice(1)}` : entry
   )
 }
+
+/** Sections a one-click quick clean removes for good: caches, logs, stale
+ * temp entries and rebuildable developer caches, all recreated on demand.
+ * Worktrees, stale project dependencies, Xcode archives and the Trash keep
+ * their own, reviewable disposal. */
+export const JANITOR_QUICK_CLEAN_SECTIONS: ReadonlySet<JanitorSectionKind> = new Set([
+  'cache',
+  'dev_cache',
+  'derived_data',
+  'logs',
+  'temp',
+])

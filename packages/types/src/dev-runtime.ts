@@ -2584,7 +2584,8 @@ export type JanitorPlan = Readonly<{
 
 export type JanitorCommitOutcome = Readonly<{
   itemId: string
-  outcome: 'trashed' | 'emptied' | 'pruned' | 'skipped' | 'failed'
+  /** `deleted`: removed for good by a quick clean (caches, logs, temp). */
+  outcome: 'trashed' | 'emptied' | 'deleted' | 'pruned' | 'skipped' | 'failed'
   /** The trash display path, or the reason the item was skipped or failed. */
   detail?: string
 }>
@@ -4004,7 +4005,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
       stringValue(outcome.itemId, `${path}.outcomes[${index}].itemId`, 1, 128)
       literal(
         outcome.outcome,
-        ['trashed', 'emptied', 'pruned', 'skipped', 'failed'],
+        ['trashed', 'emptied', 'deleted', 'pruned', 'skipped', 'failed'],
         `${path}.outcomes[${index}].outcome`
       )
       if (outcome.detail !== undefined)

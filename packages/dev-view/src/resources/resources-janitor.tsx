@@ -19,7 +19,7 @@ import type {
   JanitorPlan,
   JanitorScanReport,
 } from '@adea-ai/types/dev-runtime'
-import { Trash2, X } from '@lucide/solid'
+import { ChevronDown, Sparkles, Trash2, X } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import {
   AlertDialog,
@@ -36,12 +36,18 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@adea-ai/ui/components/ui/collapsible'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
 import { PathPicker } from '../path-picker/path-picker'
 import type { PathBrowse } from '../path-picker/path-browser'
+import { HeroSize } from './resources-charts'
 import { commandError } from './resources-stop-dialog'
 import { sectionExpanded, toggleSection } from './resources-preview'
 import { formatAge, formatSize, listPreview } from './resources-view-model'
@@ -52,6 +58,9 @@ import {
   JANITOR_DISPOSAL_LABELS,
   janitorItemTitle,
   janitorMeasureIds,
+  janitorQuickItems,
+  janitorQuickMeasureWindows,
+  janitorQuickSummary,
   janitorSections,
   janitorSelectionSummary,
   janitorWorktreeIsClean,
@@ -252,7 +261,8 @@ export function JanitorTab(props: {
   /** The repository search is still running (or being stopped). */
   searching?: 'repositories' | 'stopping' | undefined
   onStopSearch?(): void
-  onMeasure(ids: readonly string[]): void
+  /** Sizes the items; resolves when the host answered (or failed). */
+  onMeasure(ids: readonly string[]): void | Promise<void>
   onRefresh(): void
   onDone(message: string): void
   /** Extra folders the search looks through, as stored (`~/Work`). */
@@ -285,11 +295,76 @@ export function JanitorTab(props: {
   // A memo, so a phase-two report on the same generation neither clears the
   // selection nor re-asks for sizes.
   const generation = createMemo(() => props.report.observationGeneration)
-  createEffect(generation, () => {
+  createEffect(generation, (current) => {
     setSelected(new Set<string>())
     // Sizes are asked for once per generation (main's `on`), for the items listed now.
-    untrack(() => props.onMeasure(janitorMeasureIds(props.items)))
+    const first = untrack(() => janitorMeasureIds(props.items))
+    void untrack(() => props.onMeasure(first))
+    // The one-click headline needs every quick item sized: one window at a
+    // time, so a large cache folder never floods the host. A rescan stops it.
+    const windows = untrack(() =>
+      janitorQuickMeasureWindows(props.items.filter((item) => !first.includes(item.id)))
+    )
+    void (async () => {
+      for (const window of windows) {
+        if (untrack(generation) !== current) return
+        await props.onMeasure(window)
+      }
+    })()
   })
+
+  const quick = createMemo(() => janitorQuickSummary(props.items))
+  const [cleaning, setCleaning] = createSignal(false)
+
+  /** The one-click clean: every quick item, in plans of at most 100, each
+   * removed for good. The host re-proves each item before it goes. */
+  async function quickClean(): Promise<void> {
+    const ids = janitorQuickItems(props.items).map((item) => item.id)
+    if (ids.length === 0) return
+    setError(undefined)
+    setCleaning(true)
+    setBusy(true)
+    let deleted = 0
+    let freed = 0
+    let missed = 0
+    try {
+      for (let start = 0; start < ids.length; start += JANITOR_MAX_SELECTION) {
+        const planned = await props.run<JanitorPlan>('dev.resources.janitorPlan', {
+          itemIds: ids.slice(start, start + JANITOR_MAX_SELECTION),
+          expectedGeneration: props.report.observationGeneration,
+          quickClean: true,
+        })
+        const sizes = new Map(planned.items.map((item) => [item.id, itemBytes(item) ?? 0]))
+        const result = await props.run<JanitorCommitResult>(
+          'dev.resources.janitorCommit',
+          { planId: planned.plan.id, planDigest: planned.plan.digest },
+          planned.plan.resource
+        )
+        for (const outcome of result.outcomes) {
+          if (outcome.outcome === 'deleted') {
+            deleted += 1
+            freed += sizes.get(outcome.itemId) ?? 0
+          } else {
+            missed += 1
+          }
+        }
+      }
+      props.onDone(
+        `Freed ${formatSize(freed)}${
+          missed > 0
+            ? ` · ${missed} ${missed === 1 ? 'item was' : 'items were'} in use or gone`
+            : ''
+        }.`
+      )
+    } catch (failure) {
+      setError(commandError(failure))
+      if (deleted > 0) props.onDone(`Freed ${formatSize(freed)} before the clean stopped.`)
+    } finally {
+      setCleaning(false)
+      setBusy(false)
+      props.onRefresh()
+    }
+  }
 
   const chosen = createMemo(() => props.items.filter((item) => selected().has(item.id)))
   const summary = createMemo(() => janitorSelectionSummary(chosen()))
@@ -368,6 +443,7 @@ export function JanitorTab(props: {
         (outcome) =>
           outcome.outcome === 'trashed' ||
           outcome.outcome === 'emptied' ||
+          outcome.outcome === 'deleted' ||
           outcome.outcome === 'pruned'
       )
       const skipped = result.outcomes.filter(
@@ -394,65 +470,53 @@ export function JanitorTab(props: {
 
   return (
     <div class="dev-resources__tab dev-resources__tab--janitor">
-      <p class="dev-resources__note">Select items to move to the Trash.</p>
-
-      <Show
-        when={sections().length > 0}
-        fallback={<p class="dev-resources__note">Nothing found in the usual places.</p>}
-      >
-        <For each={sections()}>
-          {(section) => (
-            <SectionRows
-              section={section}
-              selected={selected()}
-              full={full()}
-              busy={busy()}
-              onToggle={toggle}
-              onSelectAll={selectAll}
-              onClear={clear}
-              onExpand={(ids) =>
-                props.onMeasure(
-                  janitorMeasureIds(props.items.filter((item) => ids.includes(item.id)))
-                )
-              }
-            />
-          )}
-        </For>
-      </Show>
-
-      <Show when={props.searching}>
-        {(searching) => (
-          <p class="dev-resources__note" data-janitor-searching={searching()} role="status">
-            <Spinner
-              size="sm"
-              label={searching() === 'stopping' ? 'Stopping the search' : 'Still scanning'}
-            />{' '}
-            <Show when={searching() === 'repositories'}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => props.onStopSearch?.()}
-              >
-                Stop the search
-              </Button>
+      {/* One click for the junk anyone can clear: caches, logs and temporary
+          files apps rebuild. Everything else waits in the review below. */}
+      <div class="dev-resources__hero" data-janitor-quick>
+        <div class="dev-resources__hero-line">
+          <HeroSize bytes={quick().measuredBytes} />
+          <span class="dev-resources__row-detail">
+            <Show when={quick().pending > 0} fallback="junk ready to clean">
+              <Spinner size="xs" label="Measuring" />
             </Show>
-          </p>
-        )}
-      </Show>
-
-      <Show when={!props.searching && props.report.discovery}>
-        {(discovery) => (
-          <p class="dev-resources__note" data-janitor-discovery>
-            Looked through {discovery().repositoriesChecked}{' '}
-            {discovery().repositoriesChecked === 1 ? 'Git repository' : 'Git repositories'} for
-            worktrees (your home folder, skipping Library, Desktop, Documents and Downloads).
-            {discovery().truncated
-              ? ' The search stopped early, so some items may be missing.'
-              : ''}
-          </p>
-        )}
-      </Show>
+          </span>
+          <span class="dev-resources__spacer" />
+          <ActionButton
+            type="button"
+            variant="outline"
+            size="sm"
+            busy={cleaning()}
+            busyLabel="Cleaning"
+            tooltip="Removes caches, logs and old temporary files for good"
+            disabled={quick().count === 0 || busy()}
+            onClick={() => void quickClean()}
+          >
+            <Sparkles aria-hidden="true" />
+            Clean
+          </ActionButton>
+        </div>
+        <Show when={quick().parts.length > 0}>
+          <ul
+            class="dev-resources__list dev-resources__quick-parts"
+            aria-label="Junk ready to clean"
+          >
+            <For each={quick().parts}>
+              {(part) => (
+                <li class="dev-resources__memory-row">
+                  <span class="dev-resources__row-title">{part.title}</span>
+                  <span class="dev-resources__spacer" />
+                  <span class="dev-resources__server-memory">
+                    {part.pending && part.bytes === 0 ? '—' : formatSize(part.bytes)}
+                  </span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <p class="dev-resources__note">
+          Apps rebuild these on their own. Nothing personal and no project files are touched.
+        </p>
+      </div>
 
       <Show when={error()}>
         {(failure) => (
@@ -464,98 +528,177 @@ export function JanitorTab(props: {
         )}
       </Show>
 
-      <section class="dev-resources__settings-group" aria-label="Folders to search">
-        <Text as="h3" variant="overline">
-          Folders to search
-        </Text>
-        <span class="dev-resources__row-detail">
-          Home and ADEA projects are always searched. Add folders to search more.
-        </span>
-        <Show when={props.searchFolders.length > 0}>
-          <ul class="dev-resources__chips">
-            <For each={props.searchFolders}>
-              {(folder) => (
-                <li class="dev-resources__chip">
-                  <span class="dev-resources__code">{folder}</span>
-                  <ActionButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    tooltip={`Stop searching ${folder}`}
-                    aria-label={`Stop searching ${folder}`}
-                    disabled={!props.canEditFolders || busy()}
-                    onClick={() =>
-                      props.onChangeFolders(props.searchFolders.filter((entry) => entry !== folder))
-                    }
-                  >
-                    <X aria-hidden="true" />
-                  </ActionButton>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-        <div class="dev-resources__add-row">
-          <FormField
-            label="Add a folder"
-            hint="An absolute path, or one starting with ~/"
-            controlId="dev-resources-janitor-folder"
-          >
-            {/* The shared path field: folder typeahead, and Browse for the native panel. A
-                picked or entered folder is added at once. */}
-            <PathPicker
-              id="dev-resources-janitor-folder"
-              size="sm"
-              value={typedFolder()}
-              disabled={!props.canEditFolders || busy()}
-              onValueChange={setTypedFolder}
-              onCommit={addFolder}
-              {...(props.browse ? { browse: props.browse } : {})}
-              {...(props.pickFolder ? { pick: props.pickFolder } : {})}
-            />
-          </FormField>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!props.canEditFolders || busy()}
-            onClick={() => addFolder(typedFolder())}
-          >
-            Add
-          </Button>
-        </div>
-      </section>
+      <div class="dev-resources__adea-usage dev-resources__janitor-review">
+        <Collapsible>
+          <CollapsibleTrigger aria-label="Review everything found">
+            <span class="dev-resources__adea-name">Review everything found</span>
+            <span class="dev-resources__row-detail">
+              {props.items.length} {props.items.length === 1 ? 'item' : 'items'}
+            </span>
+            <span class="dev-resources__spacer" />
+            <ChevronDown class="dev-resources__chevron" aria-hidden="true" />
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div class="dev-resources__janitor-detail">
+              <p class="dev-resources__note">Select items to move to the Trash.</p>
 
-      <div class="dev-resources__footer">
-        <span class="dev-resources__row-main">
-          <span class="dev-resources__row-title">
-            <Show
-              when={summary().totalBytes !== undefined}
-              fallback={`${summary().count} selected`}
-            >
-              Frees about {formatSize(summary().totalBytes)}
-            </Show>
-          </span>
-          <span class="dev-resources__row-detail">
-            {summary().permanent
-              ? 'Includes steps that can’t be undone.'
-              : 'Moves to the Trash — recoverable until the Trash is emptied.'}
-            {full() ? ` Up to ${JANITOR_MAX_SELECTION} items per cleanup.` : ''}
-          </span>
-        </span>
-        <ActionButton
-          type="button"
-          variant="destructive"
-          size="sm"
-          busy={busy()}
-          busyLabel="Planning"
-          tooltip="Review before anything is removed"
-          disabled={summary().count === 0 || busy()}
-          onClick={() => void requestPlan()}
-        >
-          <Trash2 aria-hidden="true" />
-          Clean up {summary().count} {summary().count === 1 ? 'item' : 'items'}…
-        </ActionButton>
+              <Show
+                when={sections().length > 0}
+                fallback={<p class="dev-resources__note">Nothing found in the usual places.</p>}
+              >
+                <For each={sections()}>
+                  {(section) => (
+                    <SectionRows
+                      section={section}
+                      selected={selected()}
+                      full={full()}
+                      busy={busy()}
+                      onToggle={toggle}
+                      onSelectAll={selectAll}
+                      onClear={clear}
+                      onExpand={(ids) =>
+                        props.onMeasure(
+                          janitorMeasureIds(props.items.filter((item) => ids.includes(item.id)))
+                        )
+                      }
+                    />
+                  )}
+                </For>
+              </Show>
+
+              <Show when={props.searching}>
+                {(searching) => (
+                  <p class="dev-resources__note" data-janitor-searching={searching()} role="status">
+                    <Spinner
+                      size="sm"
+                      label={searching() === 'stopping' ? 'Stopping the search' : 'Still scanning'}
+                    />{' '}
+                    <Show when={searching() === 'repositories'}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => props.onStopSearch?.()}
+                      >
+                        Stop the search
+                      </Button>
+                    </Show>
+                  </p>
+                )}
+              </Show>
+
+              <Show when={!props.searching && props.report.discovery}>
+                {(discovery) => (
+                  <p class="dev-resources__note" data-janitor-discovery>
+                    Looked through {discovery().repositoriesChecked}{' '}
+                    {discovery().repositoriesChecked === 1 ? 'Git repository' : 'Git repositories'}{' '}
+                    for worktrees (your home folder, skipping Library, Desktop, Documents and
+                    Downloads).
+                    {discovery().truncated
+                      ? ' The search stopped early, so some items may be missing.'
+                      : ''}
+                  </p>
+                )}
+              </Show>
+
+              <section class="dev-resources__settings-group" aria-label="Folders to search">
+                <Text as="h3" variant="overline">
+                  Folders to search
+                </Text>
+                <span class="dev-resources__row-detail">
+                  Home and ADEA projects are always searched. Add folders to search more.
+                </span>
+                <Show when={props.searchFolders.length > 0}>
+                  <ul class="dev-resources__chips">
+                    <For each={props.searchFolders}>
+                      {(folder) => (
+                        <li class="dev-resources__chip">
+                          <span class="dev-resources__code">{folder}</span>
+                          <ActionButton
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            tooltip={`Stop searching ${folder}`}
+                            aria-label={`Stop searching ${folder}`}
+                            disabled={!props.canEditFolders || busy()}
+                            onClick={() =>
+                              props.onChangeFolders(
+                                props.searchFolders.filter((entry) => entry !== folder)
+                              )
+                            }
+                          >
+                            <X aria-hidden="true" />
+                          </ActionButton>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+                <div class="dev-resources__add-row">
+                  <FormField
+                    label="Add a folder"
+                    hint="An absolute path, or one starting with ~/"
+                    controlId="dev-resources-janitor-folder"
+                  >
+                    {/* The shared path field: folder typeahead, and Browse for the native panel. A
+                picked or entered folder is added at once. */}
+                    <PathPicker
+                      id="dev-resources-janitor-folder"
+                      size="sm"
+                      value={typedFolder()}
+                      disabled={!props.canEditFolders || busy()}
+                      onValueChange={setTypedFolder}
+                      onCommit={addFolder}
+                      {...(props.browse ? { browse: props.browse } : {})}
+                      {...(props.pickFolder ? { pick: props.pickFolder } : {})}
+                    />
+                  </FormField>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!props.canEditFolders || busy()}
+                    onClick={() => addFolder(typedFolder())}
+                  >
+                    Add
+                  </Button>
+                </div>
+              </section>
+
+              <div class="dev-resources__footer">
+                <span class="dev-resources__row-main">
+                  <span class="dev-resources__row-title">
+                    <Show
+                      when={summary().totalBytes !== undefined}
+                      fallback={`${summary().count} selected`}
+                    >
+                      Frees about {formatSize(summary().totalBytes)}
+                    </Show>
+                  </span>
+                  <span class="dev-resources__row-detail">
+                    {summary().permanent
+                      ? 'Includes steps that can’t be undone.'
+                      : 'Moves to the Trash — recoverable until the Trash is emptied.'}
+                    {full() ? ` Up to ${JANITOR_MAX_SELECTION} items per cleanup.` : ''}
+                  </span>
+                </span>
+                <ActionButton
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  busy={busy()}
+                  busyLabel="Planning"
+                  tooltip="Review before anything is removed"
+                  disabled={summary().count === 0 || busy()}
+                  onClick={() => void requestPlan()}
+                >
+                  <Trash2 aria-hidden="true" />
+                  Clean up {summary().count} {summary().count === 1 ? 'item' : 'items'}…
+                </ActionButton>
+              </div>
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
       </div>
 
       <AlertDialog

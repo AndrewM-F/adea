@@ -74,7 +74,7 @@ import type { DevRuntimeService } from '../platform'
 import { createLatest, createPoll } from '../polling'
 import { buildDevCommand } from '../browser/command'
 import { pathBrowseFor } from '../path-picker/path-browser'
-import { SegmentBar, Sparkline, Swatch } from './resources-charts'
+import { HeroSize, SegmentBar, Sparkline, Swatch } from './resources-charts'
 import { CleanupReview } from './resources-cleanup'
 import { ServerDetail } from './resources-detail'
 import { usageCards } from './resources-model'
@@ -150,23 +150,6 @@ type View =
 type Page<T> = { items?: readonly T[] }
 
 const MAX_CPU_POINTS = 30
-
-/** A headline size with its unit set smaller beside the number (`50.8` `GB`). */
-function HeroSize(props: { bytes: number | undefined }) {
-  const parts = () => {
-    const text = formatSize(props.bytes)
-    const space = text.lastIndexOf(' ')
-    return space > 0 ? [text.slice(0, space), text.slice(space + 1)] : [text, '']
-  }
-  return (
-    <span class="dev-resources__hero-value">
-      {parts()[0]}
-      <Show when={parts()[1]}>
-        {(unit) => <span class="dev-resources__hero-unit">{unit()}</span>}
-      </Show>
-    </span>
-  )
-}
 
 /** One line per part of ADEA's memory: its name, how many processes (muted),
  * and its size at the end. */
@@ -1011,7 +994,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                               searching={janitorSearching()}
                               onStopSearch={() => void stopJanitorSearch()}
                               run={execute}
-                              onMeasure={(ids) => void measureJanitor(ids)}
+                              onMeasure={(ids) => measureJanitor(ids)}
                               onRefresh={() => {
                                 setJanitorMeasured(new Map())
                                 void refetchJanitor()

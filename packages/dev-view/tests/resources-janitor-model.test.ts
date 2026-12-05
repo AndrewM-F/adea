@@ -8,6 +8,9 @@ import {
   janitorFolderDraft,
   janitorItemTitle,
   janitorMeasureIds,
+  janitorQuickItems,
+  janitorQuickMeasureWindows,
+  janitorQuickSummary,
   janitorSections,
   janitorSelectionSummary,
   JANITOR_DISPOSAL_LABELS,
@@ -174,5 +177,47 @@ describe('janitor view model', () => {
         '~/more'
       )
     ).toBeUndefined()
+  })
+})
+
+describe('one-click junk clean', () => {
+  const found = [
+    item({ id: 'cache-a', section: 'cache', bytes: '700' }),
+    item({ id: 'cache-b', section: 'cache', state: 'discovered' }),
+    item({ id: 'log', section: 'logs', bytes: '120' }),
+    item({ id: 'npm', section: 'dev_cache', bytes: '9000' }),
+    item({ id: 'tree', section: 'worktree', bytes: '50000' }),
+    item({ id: 'deps', section: 'build_artifacts', bytes: '40000' }),
+    item({ id: 'archive', section: 'xcode', bytes: '30000' }),
+    item({ id: 'old.zip', section: 'trash', bytes: '90000', disposal: 'trash_empty' }),
+  ]
+
+  test('takes only caches, logs, temp and developer caches', () => {
+    expect(janitorQuickItems(found).map((entry) => entry.id)).toEqual([
+      'cache-a',
+      'cache-b',
+      'log',
+      'npm',
+    ])
+  })
+
+  test('sums what is measured, counts what is not, and lists the largest kind first', () => {
+    const summary = janitorQuickSummary(found)
+    expect(summary).toMatchObject({ count: 4, measuredBytes: 9820, pending: 1 })
+    expect(summary.parts).toEqual([
+      { id: 'dev_cache', title: 'Developer tool caches', bytes: 9000, pending: false },
+      { id: 'cache', title: 'App caches', bytes: 700, pending: true },
+      { id: 'logs', title: 'App logs', bytes: 120, pending: false },
+    ])
+  })
+
+  test('sizes every unmeasured quick item in host-sized windows', () => {
+    const many = Array.from({ length: JANITOR_MEASURE_WINDOW + 3 }, (_, index) =>
+      item({ id: `c${index}`, section: 'cache', state: 'discovered' })
+    )
+    const windows = janitorQuickMeasureWindows([...many, ...found])
+    expect(windows.map((window) => window.length)).toEqual([JANITOR_MEASURE_WINDOW, 4])
+    expect(windows.flat()).toContain('cache-b')
+    expect(windows.flat()).not.toContain('tree')
   })
 })

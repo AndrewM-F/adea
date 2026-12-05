@@ -860,6 +860,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
       return input.janitor.plan({
         itemIds: body.itemIds as readonly string[],
         expectedGeneration: body.expectedGeneration as number,
+        ...(body.quickClean === true ? { quickClean: true } : {}),
       })
     },
 

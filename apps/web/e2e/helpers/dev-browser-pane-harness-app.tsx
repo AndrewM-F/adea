@@ -167,6 +167,8 @@ const janitorFixtureFacts: Record<string, { changes: string; unpushedCommits: nu
 /** Ids a committed plan moved to the Trash; the next scan no longer lists them. */
 const janitorFixtureCleaned = new Set<string>()
 let janitorFixtureLastPlan: readonly string[] = []
+/** The last plan was a one-click quick clean: its items are removed for good. */
+let janitorFixtureLastQuick = false
 
 function janitorFixtureWithFacts<T extends { id: string; worktree?: object }>(item: T) {
   const facts = janitorFixtureFacts[item.id]
@@ -250,8 +252,9 @@ function janitorFixtureReport(phase: 'junk' | 'full' | 'partial' = 'full') {
  * stops it, so the "still looking" note and the Stop control can be asserted. */
 let janitorFixtureStop: (() => void) | undefined
 
-function janitorFixturePlan(itemIds: readonly string[]) {
+function janitorFixturePlan(itemIds: readonly string[], quickClean = false) {
   janitorFixtureLastPlan = itemIds
+  janitorFixtureLastQuick = quickClean
   const items = janitorFixtureAllItems()
     .filter((item) => itemIds.includes(item.id))
     .map((item) => ({
@@ -272,7 +275,7 @@ function janitorFixturePlan(itemIds: readonly string[]) {
       factVersions: { itemsDigest: 'f'.repeat(64) },
       steps: items.map((item, index) => ({
         id: `item-${index}`,
-        kind: item.disposal,
+        kind: quickClean ? 'delete' : item.disposal,
         targetId: item.id,
         dependsOn: [],
       })),
@@ -693,7 +696,10 @@ const runtime = {
       case 'dev.resources.janitorPlan':
         return reply(
           command,
-          janitorFixturePlan((command.body as { itemIds?: string[] }).itemIds ?? [])
+          janitorFixturePlan(
+            (command.body as { itemIds?: string[] }).itemIds ?? [],
+            (command.body as { quickClean?: boolean }).quickClean === true
+          )
         )
       case 'dev.resources.janitorCommit':
         return reply(command, {
@@ -701,6 +707,7 @@ const runtime = {
             .filter((item) => janitorFixtureLastPlan.includes(item.id))
             .map((item) => {
               janitorFixtureCleaned.add(item.id)
+              if (janitorFixtureLastQuick) return { itemId: item.id, outcome: 'deleted' }
               return {
                 itemId: item.id,
                 outcome: item.disposal === 'prune' ? 'pruned' : 'trashed',

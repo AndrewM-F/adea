@@ -576,6 +576,62 @@ describe('janitor plan/commit: explicit, proven, recoverable', () => {
     expect(trash.has('old-download.zip')).toBe(false)
   })
 
+  test('a quick clean removes caches and logs for good, and nothing else', async () => {
+    const machine = junkMachine()
+    const { janitor, report } = await scanned(machine)
+    const cache = report.items.find((item) => item.label === 'com.apple.Safari')!
+    const log = report.items.find((item) => item.section === 'logs')!
+    const plan = await janitor.plan({
+      itemIds: [cache.id, log.id],
+      expectedGeneration: report.observationGeneration,
+      quickClean: true,
+    })
+    expect(plan.plan.steps.map((step) => step.kind)).toEqual(['delete', 'delete'])
+    const result = await janitor.commit(
+      { planId: plan.plan.id, planDigest: plan.plan.digest },
+      plan.plan.resource
+    )
+    expect(result.outcomes).toEqual([
+      { itemId: cache.id, outcome: 'deleted' },
+      { itemId: log.id, outcome: 'deleted' },
+    ])
+    const home = ((machine.get('Users') as FsNode).children as Map<string, FsNode>).get('dev')!
+    const library = home.children!.get('Library')!.children as Map<string, FsNode>
+    expect(library.get('Caches')!.children!.has('com.apple.Safari')).toBe(false)
+    // Removed for good: nothing landed in the Trash.
+    expect([...(home.children!.get('.Trash')!.children as Map<string, FsNode>).keys()]).toEqual([
+      'old-download.zip',
+      'moved-project',
+    ])
+  })
+
+  test('a quick clean refuses anything that is not rebuildable junk', async () => {
+    const { janitor, report } = await scanned(junkMachine())
+    const trashEntry = report.items.find((item) => item.label === 'old-download.zip')!
+    await expect(
+      janitor.plan({
+        itemIds: [trashEntry.id],
+        expectedGeneration: report.observationGeneration,
+        quickClean: true,
+      })
+    ).rejects.toMatchObject({ code: 'invalid_state' })
+  })
+
+  test('a quick clean plan binds its mode in the digest', async () => {
+    const { janitor, report } = await scanned(junkMachine())
+    const cache = report.items.find((item) => item.label === 'com.apple.Safari')!
+    const quick = await janitor.plan({
+      itemIds: [cache.id],
+      expectedGeneration: report.observationGeneration,
+      quickClean: true,
+    })
+    const trash = await janitor.plan({
+      itemIds: [cache.id],
+      expectedGeneration: report.observationGeneration,
+    })
+    expect(quick.plan.digest).not.toBe(trash.plan.digest)
+  })
+
   test('a Trash removal that fails after it starts reports failed, not emptied', async () => {
     const machine = junkMachine()
     // The real removal runs off the event loop and settles later.
