@@ -6,6 +6,7 @@ import type {
 } from '@adea-ai/types'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   ContextMenu,
@@ -427,13 +428,13 @@ function ConversationsSection(props: {
     (channel) => channel.id,
     (previous, next) => previous.version === next.version && previous.updatedAt === next.updatedAt
   )
-  // What a row's badge says, or nothing. Text, not an element: a read-state
-  // refresh changes the words in a badge that is already there.
+  // What a row's unread mark announces, or nothing. Text, not an element: a
+  // read-state refresh changes the words beside a dot that is already there.
   const unreadLabel = (channelId: string) => {
     const state = readStateByChannel().get(channelId)
     const count = (state?.topLevelUnreadCount ?? 0) + (state?.threadUnreadCount ?? 0)
     if (!count && !state?.manuallyUnread) return undefined
-    return count > 99 ? '99+' : count ? String(count) : '•'
+    return count ? `${count} unread` : 'Marked unread'
   }
   // One entry per selected id, so a selection change re-runs only the two rows it touches.
   const selection = createProjection<Record<string, true>>((draft) => {
@@ -465,14 +466,14 @@ function ConversationsSection(props: {
     label: Accessor<string>
   ) => {
     const unread = createMemo(() => unreadLabel(channel().id))
-    // Made once per row; only its text follows the read state.
-    // aria-hidden: the row button's accessible name stays the channel name;
-    // unread counts are surfaced by the row's own unread state.
+    // Made once per row; only its words follow the read state. No numbered
+    // badges: the accent dot marks unread and the count is announced as words.
     const badge = (
       <Show when={unread()}>
         {(text) => (
-          <span class="conventional-unread-badge" aria-hidden="true">
-            {text()}
+          <span class="conventional-unread-badge">
+            <DotBadge />
+            <span class="visually-hidden">{text()}</span>
           </span>
         )}
       </Show>
