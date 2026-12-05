@@ -1,8 +1,8 @@
-// Appearance › Window Opacity, the shell side. On Linux and Windows the whole native window
-// fades, panels, cards, terminals and popovers together, the way a compositor fades a window. On
-// macOS the page is layered instead: the window stays whole and see-through, and the page paints
-// its own fills at the level's opacity, a step stronger under the focused pane and in menus, as
-// Omarchy makes the focused window a step stronger (the snapshot's `layers`).
+// Appearance › Window Opacity, the shell side. On Linux the whole native window fades,
+// panels, cards, terminals and popovers together, the way a compositor fades a window. On macOS
+// and Windows the page is layered instead: the window stays whole and see-through, and the page
+// paints its own fills at the level's opacity, a step stronger under the focused pane and in
+// menus, as Omarchy makes the focused window a step stronger (the snapshot's `layers`).
 //
 // The levels are Omarchy's own (Appearance › Windows › Window Opacity, `omarchy-hyprland-window-
 // transparency`): Transparent is the 0.985 focused / 0.96 unfocused its transparent windows get
@@ -19,7 +19,8 @@
 //
 // Applying it: on Hyprland the shell sets its own windows' opacity through `hyprctl` (Hyprland
 // fades and blurs them itself, and keeps the values through a reload); on macOS and Windows the
-// native helpers in window-opacity-native.ts fade the window. Elsewhere the row is not offered.
+// native helpers in window-opacity-native.ts make the window see-through for the page. Elsewhere
+// the row is not offered.
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
@@ -200,7 +201,7 @@ export type WindowOpacityApplier = Readonly<{
   watchWindows?(onWindowOpened: () => void): () => void
   /**
    * True where the helper makes the window see-through and the page paints the level itself
-   * (macOS): the window is not faded, and the page's fills carry the opacity.
+   * (macOS, Windows): the window is not faded, and the page's fills carry the opacity.
    */
   layers?: boolean
 }>

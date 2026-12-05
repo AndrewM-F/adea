@@ -33,8 +33,8 @@ export type WindowOpacitySnapshot = Readonly<{
   glass: number
   available: boolean
   /**
-   * True where the page paints the level itself (macOS): the window is see-through and the page's
-   * fills carry the opacity, a step stronger under the focused pane and in menus.
+   * True where the page paints the level itself (macOS, Windows): the window is see-through and
+   * the page's fills carry the opacity, a step stronger under the focused pane and in menus.
    */
   layers: boolean
   /** The native window's focus (layered pages only; true from shells that predate it). */

@@ -200,9 +200,9 @@ test('a layered window clears the terminal background but keeps the cursor solid
   stop()
 })
 
-test('only macOS terminals can draw a see-through background', () => {
+test('only macOS and Windows terminals can draw a see-through background', () => {
   expect(terminalAllowsTransparency('MacIntel')).toBe(true)
-  expect(terminalAllowsTransparency('Win32')).toBe(false)
+  expect(terminalAllowsTransparency('Win32')).toBe(true)
   expect(terminalAllowsTransparency('Linux x86_64')).toBe(false)
   expect(terminalAllowsTransparency(undefined)).toBe(false)
 })
