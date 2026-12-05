@@ -1,7 +1,7 @@
 // The Dock and desktop icon colourway (https://github.com/adea-ai/brand). The
 // packaged bundle's own icon is the white colourway (`icon.iconset`); the user
 // can pick white, violet or black in Settings, and the pick is persisted in the
-// workspace preferences next to `windowSurface`. The web mirrors the pick here
+// workspace preferences next to `windowOpacity`. The web mirrors the pick here
 // through `desktop_app_icon_apply`, and the shell re-applies it at boot.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

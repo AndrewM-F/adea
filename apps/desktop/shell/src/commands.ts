@@ -24,6 +24,7 @@ import {
 } from './desktop-auth-store'
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
 import { NO_SYSTEM_THEME, type SystemThemeHost } from './system-theme'
+import type { WindowOpacityHost } from './window-opacity'
 import {
   installedExternalEditors,
   MAX_FILE_OPENERS,
@@ -488,6 +489,12 @@ export function createCommandSurface(
      * theme on Linux. Absent, the command answers that there is none to follow.
      */
     systemTheme?: SystemThemeHost
+    /**
+     * Appearance › Window Opacity (`window_opacity_snapshot`, window-opacity.ts): the desktop's
+     * choice, the pick stored as `windowOpacity` in the preferences, and whether this shell can fade
+     * its window. Absent, the row is not offered. Each preferences save re-reads the pick.
+     */
+    windowOpacity?: WindowOpacityHost
     /**
      * Dictation and read aloud (`voice`, voice.ts): the framework voice host over the pinned
      * Voice helpers. Absent, every voice service answers `unavailable`.
@@ -1026,6 +1033,14 @@ export function createCommandSurface(
       return defaultEditorReply()
     },
     system_theme_snapshot: () => options?.systemTheme?.snapshot() ?? NO_SYSTEM_THEME,
+    window_opacity_snapshot: () =>
+      options?.windowOpacity?.snapshot() ?? {
+        choice: 'system',
+        system: null,
+        systemSource: null,
+        effective: 'opaque',
+        available: false,
+      },
     login_item_status: () => options?.loginItem?.status() ?? { supported: false, enabled: false },
     login_item_set: (args) => {
       if (typeof args?.enabled !== 'boolean') throw new Error('invalid login item')
@@ -1049,8 +1064,12 @@ export function createCommandSurface(
       return finishAuth(null)
     },
     desktop_preferences_snapshot: () => desktopPreferences.snapshot(),
-    desktop_preferences_compare_save: (args) =>
-      desktopPreferences.compareSave(args?.revision, args?.preferences),
+    desktop_preferences_compare_save: (args) => {
+      const reply = desktopPreferences.compareSave(args?.revision, args?.preferences)
+      // A saved Window Opacity pick fades the window at once, not on the next launch.
+      if (options?.windowOpacity) void options.windowOpacity.refresh()
+      return reply
+    },
     desktop_preferences_fence: () => desktopPreferences.fence(),
     local_content_authorize_workspace: () => null,
     local_content_create: (args) => {

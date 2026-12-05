@@ -7,7 +7,7 @@ import { createDesktopSettingsProvider } from '../../web/src/lib/desktop-platfor
 import { createCommandSurface } from '../shell/src/commands'
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
-import { windowTransparentFor } from '../shell/src/window-surface'
+import { readWindowOpacityChoice } from '../shell/src/window-opacity'
 
 test('desktop preferences preserve the latest surface and settings through the HTTP bridge', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-preferences-integration-'))
@@ -55,7 +55,7 @@ test('desktop preferences preserve the latest surface and settings through the H
       return bridge.invoke(command, args)
     })
     await provider.load()
-    const first = provider.updateWindowSurface('opaque')
+    const first = provider.updateWindowOpacity('opaque')
     operations.push(first)
     await Promise.race([
       started,
@@ -63,7 +63,7 @@ test('desktop preferences preserve the latest surface and settings through the H
         throw new Error('First write finished without reaching the gate')
       }),
     ])
-    const second = provider.updateWindowSurface('frosted')
+    const second = provider.updateWindowOpacity('glassy')
     const settings = provider.update!({ notifyErrors: false })
     operations.push(second, settings)
     expect(writes).toBe(1)
@@ -71,9 +71,11 @@ test('desktop preferences preserve the latest surface and settings through the H
     await Promise.all([first, second, settings])
 
     const reloaded = await provider.load()
-    expect(reloaded.windowSurface).toBe('frosted')
+    expect(reloaded.windowOpacity).toBe('glassy')
     expect(reloaded.notifyErrors).toBe(false)
-    expect(windowTransparentFor(dataDir, 'darwin')).toBe(true)
+    expect(readWindowOpacityChoice(join(dataDir, 'desktop-state', 'preferences.json'))).toBe(
+      'glassy'
+    )
     expect(writes).toBe(3)
 
     // Delay an older request before it reaches the real bridge. The fence must
@@ -101,7 +103,7 @@ test('desktop preferences preserve the latest surface and settings through the H
       },
       { timeoutMs: 100 }
     )
-    const old = fenced.updateWindowSurface('opaque')
+    const old = fenced.updateWindowOpacity('opaque')
     operations.push(old)
     await Promise.race([
       lateStartedPromise,
@@ -110,17 +112,21 @@ test('desktop preferences preserve the latest surface and settings through the H
       }),
     ])
     await expect(old).rejects.toMatchObject({ name: 'PreferenceSaveOutcomeUnknown' })
-    await fenced.updateWindowSurface('frosted')
+    await fenced.updateWindowOpacity('glassy')
     releaseLate?.()
     await lateFinishedPromise
-    expect((await fenced.load()).windowSurface).toBe('frosted')
-    expect(windowTransparentFor(dataDir, 'darwin')).toBe(true)
+    expect((await fenced.load()).windowOpacity).toBe('glassy')
+    expect(readWindowOpacityChoice(join(dataDir, 'desktop-state', 'preferences.json'))).toBe(
+      'glassy'
+    )
     // The shell offers no unversioned write: the old command is gone.
     await expect(
-      bridge.invoke('desktop_preferences_save', { preferences: { windowSurface: 'opaque' } })
+      bridge.invoke('desktop_preferences_save', { preferences: { windowOpacity: 'opaque' } })
     ).rejects.toThrow('unknown command: desktop_preferences_save')
-    expect((await fenced.load()).windowSurface).toBe('frosted')
-    expect(windowTransparentFor(dataDir, 'darwin')).toBe(true)
+    expect((await fenced.load()).windowOpacity).toBe('glassy')
+    expect(readWindowOpacityChoice(join(dataDir, 'desktop-state', 'preferences.json'))).toBe(
+      'glassy'
+    )
   } finally {
     releaseFirst?.()
     releaseLate?.()
