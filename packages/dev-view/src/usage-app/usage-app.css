@@ -171,11 +171,6 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.dev-usage__meter {
-  display: block;
-  width: 100%;
-  height: 8px;
-}
 .dev-usage__credit {
   display: flex;
   align-items: center;

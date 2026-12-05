@@ -189,12 +189,7 @@ function PickerField(
           </SelectItem>
         )}
       >
-        <SelectTrigger
-          role="button"
-          class="w-full"
-          aria-labelledby={labelId}
-          aria-haspopup="listbox"
-        >
+        <SelectTrigger class="w-full" aria-labelledby={labelId}>
           <span class="conventional-task-panel__option">
             <Show when={selected()}>{(option) => <Dynamic component={option().Icon} />}</Show>
             {selected()?.label}
