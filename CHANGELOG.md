@@ -1,5 +1,58 @@
 # Changelog
 
+## [0.151.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.150.0...v0.151.0) (2026-12-06)
+
+
+### Features
+
+* **desktop:** Glass on macOS blurs the desktop behind the window ([4a2b017](https://gitlab.com/adea-ai/ade/adea/commit/4a2b017063e2d926eeaa8ab3e38aa000a8b614fb))
+* **desktop:** layer the page on macOS so the focused pane and menus read a step stronger ([53a3edd](https://gitlab.com/adea-ai/ade/adea/commit/53a3edde07f0a26a688fe52c3384ad5edbefe17b))
+* **desktop:** per-pane window layers and acrylic Glass on Windows (WebView2) ([e4a43fd](https://gitlab.com/adea-ai/ade/adea/commit/e4a43fda3970589cab5bc5c97bbcd470856586af))
+* **desktop:** render Windows with WebView2 instead of bundled CEF ([74ba455](https://gitlab.com/adea-ai/ade/adea/commit/74ba4555766de6c5abb57641c3aace7cfb8366d6))
+* **desktop:** Window Opacity (Opaque, Transparent, Glassy) fades the whole window ([578d867](https://gitlab.com/adea-ai/ade/adea/commit/578d8670ab6eaa7b8b0414c28fcff562732237bd))
+* **desktop:** Window Opacity Glass (renamed from Glassy), Glass strength slider, options on one row ([3f979ee](https://gitlab.com/adea-ai/ade/adea/commit/3f979ee6f86cddd1f7f379046e89b7be5c5b1143))
+* **desktop:** Window Opacity Transparent strength slider (Omarchy's 98.5% by default) ([911ce55](https://gitlab.com/adea-ai/ade/adea/commit/911ce55c074caf9d6cbce69748a5c61bb68059d9))
+* **dev-view:** adopt ui Toolbar, Listbox and ComboboxField; enable no-component-roles ([673013f](https://gitlab.com/adea-ai/ade/adea/commit/673013f260c23542ce1be01ba9e8fdd428f9af1b))
+* **dev-view:** one-click junk clean in Resources ([b4b9e3e](https://gitlab.com/adea-ai/ade/adea/commit/b4b9e3e6915a1b888657bf9966cc0074ad11fde8))
+* shared dictation mic button in Agent, terminal toolbar and Chat UI (ui 0.172.1) ([ae521c3](https://gitlab.com/adea-ai/ade/adea/commit/ae521c3455b2832f4ffef6dcdae6d6f9eede5b1f))
+* **ui:** draw usage gauges with the design system Meter (ui 0.175.1) ([b55b739](https://gitlab.com/adea-ai/ade/adea/commit/b55b739a91f144c11c3bd8b34d9ebaee6fc07402))
+* **workspace-ui:** Appearance Tooltips setting and one rail tip (ui 0.173.0) ([e933cd3](https://gitlab.com/adea-ai/ade/adea/commit/e933cd3cfd5c7da292bbf924ebc471c4558a60df))
+
+
+### Bug Fixes
+
+* **chat:** drop a CLI's usage tips from Chat UI replies ([02d17fb](https://gitlab.com/adea-ai/ade/adea/commit/02d17fb9b5ab01c20e14e39a36eb5a00d4c2a2d1))
+* **deps:** align App Framework and Voice at 0.77.11 ([150b1b7](https://gitlab.com/adea-ai/ade/adea/commit/150b1b7a2f98b2799c32b12af5d326c4f82fd47e))
+* **deps:** align app-framework and voice at 0.77.8 ([cef17c5](https://gitlab.com/adea-ai/ade/adea/commit/cef17c5f9a6f2a2c21d7a1b114e4807310b30eed))
+* **deps:** align app-framework and voice pins ([520ddb0](https://gitlab.com/adea-ai/ade/adea/commit/520ddb07c545e4fd48929ae902e17658bdcda6e5))
+* **deps:** pin minimatch to patched 11.0.10 ([3437a20](https://gitlab.com/adea-ai/ade/adea/commit/3437a200f3906b8652fad8a4ad82c833ff6e297d))
+* **deps:** pin verified App Framework 0.77.12 ([e87f341](https://gitlab.com/adea-ai/ade/adea/commit/e87f341f8e049104b43adb9b906985980730d025))
+* **deps:** update adea-ai design system ([88765e5](https://gitlab.com/adea-ai/ade/adea/commit/88765e5c47aebbec3a791e9ef71e9c75937813f1))
+* **deps:** update adea-ai design system ([7ba865e](https://gitlab.com/adea-ai/ade/adea/commit/7ba865e7a154cbcea7188fff16b3332fa1662174))
+* **deps:** update adea-ai design system ([751634b](https://gitlab.com/adea-ai/ade/adea/commit/751634b4700eb8cfb269e4631b301749b0dfc695))
+* **deps:** update dependency @adea-ai/ui to v0.175.2 ([3b51257](https://gitlab.com/adea-ai/ade/adea/commit/3b51257f05decf4a33c9f69278f1525bdeb50ff1))
+* **deps:** update dependency @adea-ai/ui to v0.177.11 ([ab1a1b4](https://gitlab.com/adea-ai/ade/adea/commit/ab1a1b4cab6c887fbfce2550e14893d596558d26))
+* **deps:** update dependency @adea-ai/ui to v0.177.5 ([bad96e3](https://gitlab.com/adea-ai/ade/adea/commit/bad96e3757118847ed0be42eb587c212133dfbb6))
+* **deps:** update dependency @adea-ai/ui to v0.177.9 ([0e7edca](https://gitlab.com/adea-ai/ade/adea/commit/0e7edcacdd906c26a4d2ac9c6d125dc931c5fd87))
+* **desktop:** an old Codex session log never replaces a newer live ChatGPT reading ([9bdeef1](https://gitlab.com/adea-ai/ade/adea/commit/9bdeef1337b3aab6dd9992cf631382274e52cddb))
+* **desktop:** give the device-local Pi host its keyring head file ([4afa9f1](https://gitlab.com/adea-ai/ade/adea/commit/4afa9f1d104fff18b1d5b8c4caa209d1d55bd0f6))
+* **desktop:** no blank window on a quick relaunch on Windows ([22902ad](https://gitlab.com/adea-ai/ade/adea/commit/22902adaf92b105b559e7e396e4bf56bd7d55a92))
+* **desktop:** Window Opacity works on macOS (load the native helper) ([927dd09](https://gitlab.com/adea-ai/ade/adea/commit/927dd095720b8e4f9651339b1a6fd20f4a9021d1))
+* **dev-runtime:** end closed panes' terminals for good and show other workspaces' shells ([3cbd66d](https://gitlab.com/adea-ai/ade/adea/commit/3cbd66d4cc50dfd556f4f2c410b984db9fb5e705))
+* **dev-view:** polish the Resources panel and stop counting your checkouts as ADEA's storage ([26a5058](https://gitlab.com/adea-ai/ade/adea/commit/26a5058c024734bc7745f05cb90d5fa875eaf3fb))
+* **home:** use a centered semicircle for usage quotas ([170d0ea](https://gitlab.com/adea-ai/ade/adea/commit/170d0ea27673b8e063cf319983a074ce43079965))
+* same-look dropdowns and pickers on Mac, Windows and Linux (ui 0.174.0) ([18cc104](https://gitlab.com/adea-ai/ade/adea/commit/18cc1043740aa23185115e9417a8fd445253fd60))
+* **ui:** chat unread is the accent dot; Git section counts are muted text ([3f686e9](https://gitlab.com/adea-ai/ade/adea/commit/3f686e9be11f3275763d41ca4a4c08bc29d500c0))
+* **usage-limits:** Settings shows the same limit window Home does ([2afbb8e](https://gitlab.com/adea-ai/ade/adea/commit/2afbb8e5158e9830aa9a97553fc4dde886011c06))
+* **web:** cut Hyperdrive queries per poll so an open client stays inside the free quota ([61ebb9f](https://gitlab.com/adea-ai/ade/adea/commit/61ebb9f93fe429389ccf9abd72b48b385097a988))
+* **web:** log the error behind "Unable to open Adea" ([08fb08a](https://gitlab.com/adea-ai/ade/adea/commit/08fb08abeb5839810a3c7b3a3014af6361fe85b5))
+
+
+### Maintenance
+
+* **deps:** app-framework 0.76.0 + voice 0.8.1; sidebar toggle tip shows the live chord ([2baf8c3](https://gitlab.com/adea-ai/ade/adea/commit/2baf8c315e42a630ea95e419b081413db42da7b2))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.3.26 ([df3b48b](https://gitlab.com/adea-ai/ade/adea/commit/df3b48b7f4aa0f4afbc132e1726caf9f8f0b2d36))
+
 ## [0.150.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.149.0...v0.150.0) (2026-12-04)
 
 
