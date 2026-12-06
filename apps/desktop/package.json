@@ -27,12 +27,12 @@
   },
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
-    "@adea-ai/app-framework": "0.77.8",
+    "@adea-ai/app-framework": "0.77.11",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
     "@adea-ai/runtime-gateway-protocol": "1.19.3",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/voice": "0.8.7",
+    "@adea-ai/voice": "0.8.10",
     "skills": "1.9.0"
   },
   "devDependencies": {
