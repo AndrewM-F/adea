@@ -77,7 +77,7 @@ import { createMergeService, type MergeOutcome, type MergePlan } from './merge'
 import { createTemplateCache, type TemplateCache } from './templates'
 import { createCleanupJournal, runJournaledStep, type CleanupJournal } from './journal'
 import { createTrashSweeper } from './trash'
-import { createPreparedWorktreePool, type PoolRepo } from './prepared-pool'
+import { createPreparedWorktreePool, isPreparedPath, type PoolRepo } from './prepared-pool'
 import {
   quarantineWorktree,
   worktreeTrashRoot,
@@ -198,6 +198,9 @@ export type CreateWorktreeResult = Readonly<{
    *  no working tree to copy `.worktreeinclude` files from. */
   includeCopy?: Readonly<{ copied: ReadonlyArray<string>; skipped?: 'no_primary_working_tree' }>
   bootstrapOutcomes?: ReadonlyArray<StepOutcome>
+  /** The base could not be updated from `remote` (offline, unreachable, refused): the worktree
+   *  started from the base as the repository had it, which may be behind the remote. */
+  baseNotUpdated?: Readonly<{ remote: string }>
 }>
 
 export type CreateWorktreeInput = {
@@ -395,10 +398,13 @@ async function observeGitFacts(input: {
     }
   }
   const entries = await discoverWorktrees(input.repo.canonicalRoot)
+  // ADEA's own prepared checkouts (`.adea-prepared`, locked) are never a person's worktree: a
+  // base directory inside the checkout must not read them as nested work (#348 Q05).
   const nested = entries
     .map((entry) => entry.path)
     .filter(
       (path) =>
+        !isPreparedPath(path) &&
         !samePath(path, input.record.canonicalRoot) &&
         isPathInside(input.record.canonicalRoot, path)
     )
@@ -1049,9 +1055,10 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     // 2. Refresh the worktree-admin fingerprint under the mutation lock.
     await refreshRepo({ scope: input.scope, repoId: repo.id })
 
-    // 3. Update the base from the selected remote (bounded, typed failures).
-    //    Never mutates or resets the primary checkout: `git fetch` writes only
-    //    remote-tracking refs under the common dir.
+    // 3. Update the base from the selected remote (bounded). Never mutates or
+    //    resets the primary checkout: `git fetch` writes only remote-tracking
+    //    refs under the common dir.
+    let baseFetchFailed: string | undefined
     if (input.updateBase !== false && repo.fetchRemote) {
       let fetchEnv: Record<string, string> | undefined
       try {
@@ -1086,28 +1093,33 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
             : {}),
         })
       } catch (error) {
+        // A cancelled create stays cancelled. Any other failure (offline, a dead or unreachable
+        // forge, a timeout, a refused credential) never blocks the worktree: it starts from the
+        // base as this repository already has it, and the result says the base may be behind
+        // (adea#343). Local-first: a remote is an update, not a prerequisite.
+        input.signal?.throwIfAborted()
         const code: WorktreeErrorCode =
-          error instanceof WorktreeError &&
-          (error.code === 'timeout' || error.code === 'auth_required')
-            ? error.code === 'timeout'
-              ? 'remote_unavailable'
-              : 'auth_required'
+          error instanceof WorktreeError && error.code === 'auth_required'
+            ? 'auth_required'
             : 'remote_unavailable'
-        log('worktree.base_fetch', repo.id, 'failed', { code })
-        throw new WorktreeError(
-          code,
-          `updating the base from ${repo.fetchRemote} failed: ${(error as Error).message}`,
-          {
-            action: 'retry_fetch',
-          }
-        )
+        log('worktree.base_fetch', repo.id, 'failed', { code, fallback: 'local_base' })
+        baseFetchFailed = repo.fetchRemote
       }
     }
 
     // 4. Resolve the base; allocate a collision-safe, never-reused name/path.
-    const baseSha = await gitRevParse(repo.canonicalRoot, input.baseRef).catch(() => {
-      throw new WorktreeError('base_not_found', `base ref not found: ${input.baseRef}`)
-    })
+    const baseSha = await gitRevParse(repo.canonicalRoot, input.baseRef)
+      .catch((error: unknown) => {
+        // A remote-tracking base the failed fetch never brought (`origin/main` in a repository
+        // that has not reached origin yet) starts from the local branch of the same name.
+        const prefix = baseFetchFailed ? `${baseFetchFailed}/` : undefined
+        if (prefix && input.baseRef.startsWith(prefix))
+          return gitRevParse(repo.canonicalRoot, input.baseRef.slice(prefix.length))
+        throw error
+      })
+      .catch(() => {
+        throw new WorktreeError('base_not_found', `base ref not found: ${input.baseRef}`)
+      })
 
     const baseDir = authorizedBaseDir(input.scope, repo, input.worktreeBaseDir)
     const retired = retiredRegistryFor(repo.canonicalRoot)
@@ -1305,6 +1317,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       name,
       ...(includeCopy ? { includeCopy } : {}),
       ...(bootstrapOutcomes ? { bootstrapOutcomes } : {}),
+      ...(baseFetchFailed ? { baseNotUpdated: { remote: baseFetchFailed } } : {}),
     }
   }
 

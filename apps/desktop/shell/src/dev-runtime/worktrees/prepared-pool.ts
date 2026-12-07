@@ -71,7 +71,7 @@ type RunGit = (args: readonly string[], options?: GitRunOptions) => Promise<GitR
  * worktrees with `/` on Windows too, so `path.sep` alone missed them there.
  */
 const PREPARED_PATH = /[\\/]\.adea-prepared[\\/]/
-function isPreparedPath(path: string): boolean {
+export function isPreparedPath(path: string): boolean {
   return PREPARED_PATH.test(path)
 }
 

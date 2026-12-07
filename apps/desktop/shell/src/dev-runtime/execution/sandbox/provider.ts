@@ -48,7 +48,8 @@ import type { SessionWorkState } from '../../../../../../../packages/types/src/s
 import type { DevScope } from '../../authority'
 import type { WorktreeService } from '../../worktrees/service'
 import { assertOwnHost, ownHostId, ProviderExecutionError, repoForBase } from '../common'
-import type { SbxResult, SbxRun } from './sbx'
+import { porcelainPaths } from '../worktree-session-environment'
+import { KEYRING_LOCKED_MESSAGE, SBX_KEYRING_LOCKED, type SbxResult, type SbxRun } from './sbx'
 import type { SandboxRecord, SandboxStore } from './store'
 
 /** The oldest `sbx` the provider runs: the release its device runs proved. */
@@ -174,11 +175,13 @@ export type SandboxFailure =
   | 'network_blocked'
   | 'packages_blocked'
   | 'signed_out'
+  | 'keyring_locked'
   | 'not_main_checkout'
   | 'forge_refused'
   | 'sbx_failed'
 
 export function classifySbxFailure(output: string): SandboxFailure {
+  if (SBX_KEYRING_LOCKED.test(output)) return 'keyring_locked'
   if (/not (?:logged|signed) in|sbx login|unauthori[sz]ed|unauthenticated/i.test(output))
     return 'signed_out'
   if (/worktree|bare repo/i.test(output)) return 'not_main_checkout'
@@ -203,6 +206,7 @@ const FAILURE_MESSAGES: Readonly<Record<SandboxFailure, string>> = {
   packages_blocked:
     'tmux is missing in the sandbox and the network policy blocks its package mirrors.',
   signed_out: 'Sign in to Docker with sbx login.',
+  keyring_locked: KEYRING_LOCKED_MESSAGE,
   not_main_checkout: "Sandboxes start from the project's main checkout.",
   forge_refused: 'The forge refused the clone. The sandbox has no forge credentials.',
   sbx_failed: 'Docker Sandboxes could not prepare the sandbox.',
@@ -211,7 +215,7 @@ const FAILURE_MESSAGES: Readonly<Record<SandboxFailure, string>> = {
 function failure(code: SandboxFailure, detail?: string): ProviderExecutionError {
   const tail = detail?.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ')
   return new ProviderExecutionError(
-    code === 'signed_out'
+    code === 'signed_out' || code === 'keyring_locked'
       ? 'prerequisite_missing'
       : code === 'not_main_checkout'
         ? 'unsupported_mode'
@@ -372,6 +376,8 @@ export type SandboxExecutionProviderInput = Readonly<{
   /** A free loopback port on this host. */
   freePort?: () => Promise<number>
   now?: () => Date
+  /** Waits between reads of a restarted sandbox's remote; a timer when absent. */
+  sleep?: (ms: number) => Promise<void>
 }>
 
 export type SandboxExecutionProvider = ExecutionProvider &
@@ -379,6 +385,8 @@ export type SandboxExecutionProvider = ExecutionProvider &
     prepare(request: SandboxPrepareRequest): Promise<SessionExecutionContext>
     /** The stored context of a session's sandbox (state `unknown` until `resume`). */
     storedContext(sessionId: string): SessionExecutionContext | undefined
+    /** The branch the session's sandbox works on in its guest, while ADEA keeps its record. */
+    storedBranch(sessionId: string): string | undefined
     status(context: SessionExecutionContext): Promise<SandboxSessionStatus>
     /** Starts a stopped sandbox again; its panes start fresh. */
     restart(context: SessionExecutionContext): Promise<SessionExecutionContext>
@@ -470,6 +478,10 @@ function isMainCheckout(root: string): boolean {
  * The guest's status script: `git status` with every untracked file listed, then the commits
  * after the session's start (`1` when the start is unknown: assume there are some).
  */
+/** How long Restart waits for a clone sandbox's host remote: 20 reads, half a second apart. */
+const REMOTE_READY_ATTEMPTS = 20
+const REMOTE_READY_INTERVAL_MS = 500
+
 const WORK_STATUS_SCRIPT =
   'cd "$1" && git status --porcelain --untracked-files=all && echo "@@" && if [ -n "$2" ]; then git rev-list --count "$2..HEAD"; else echo 1; fi'
 
@@ -506,6 +518,7 @@ export function parseWorkStatus(stdout: string):
     .filter((line) => line.trim() !== '')
   const untrackedPaths = lines.filter((line) => line.startsWith('?? ')).map((line) => line.slice(3))
   const uncommitted = lines.length - untrackedPaths.length
+  const files = porcelainPaths(lines)
   return {
     dirty: lines.length > 0,
     unpushed: commits > 0,
@@ -513,6 +526,7 @@ export function parseWorkStatus(stdout: string):
     untracked: untrackedPaths.length,
     commits,
     untrackedPaths,
+    ...(files.length ? { files } : {}),
   }
 }
 
@@ -643,6 +657,26 @@ export function createSandboxExecutionProvider(
       gone.push(record.name)
     }
     return gone
+  }
+
+  /**
+   * After `sbx run -d` brings a stopped clone sandbox back, its `sandbox-<name>` remote in the
+   * base repository answers a moment later, and an `sbx exec` before then warns that the host
+   * remote "is not ready" in the pane (#336 Ubuntu run). Restart waits for the remote to answer,
+   * a bounded while, before any pane launches. Best effort: a remote that never answers only
+   * leaves the warning.
+   */
+  async function awaitSandboxRemote(record: SandboxRecord): Promise<void> {
+    if (record.source !== 'clone') return
+    const sleep =
+      input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    for (let attempt = 0; attempt < REMOTE_READY_ATTEMPTS; attempt += 1) {
+      const answered = await input
+        .git(['ls-remote', '--heads', `sandbox-${record.name}`], record.basePath)
+        .catch(() => undefined)
+      if (answered?.exitCode === 0) return
+      await sleep(REMOTE_READY_INTERVAL_MS)
+    }
   }
 
   async function guestTopLevel(name: string, path: string): Promise<string | undefined> {
@@ -1049,6 +1083,11 @@ export function createSandboxExecutionProvider(
 
     resume,
 
+    storedBranch(sessionId) {
+      const record = input.store.get(sessionId)
+      return record && record.state !== 'removed' ? record.branch : undefined
+    },
+
     storedContext(sessionId) {
       const record = input.store.get(sessionId)
       if (!record || record.state === 'removed') return undefined
@@ -1078,6 +1117,7 @@ export function createSandboxExecutionProvider(
       const started = await sbx(['run', '-d', '--name', record.name], 300_000)
       if (started.exitCode !== 0)
         throw failure(classifySbxFailure(outputOf(started)), outputOf(started))
+      await awaitSandboxRemote(record)
       record = save(running(record), { panes: [], generation: record.generation + 1 })
       return resume(contextOf(record, 'unknown'))
     },
@@ -1110,7 +1150,10 @@ export function createSandboxExecutionProvider(
       // sbx 0.55.0): start a stopped sandbox so its branch can be fetched before it goes.
       if (record.state === 'stopped' && record.source === 'clone') {
         const started = await sbx(['run', '-d', '--name', record.name], 300_000)
-        if (started.exitCode === 0) record = save(record, {})
+        if (started.exitCode === 0) {
+          await awaitSandboxRemote(record)
+          record = save(record, {})
+        }
       }
       await exportWork(record)
       const removed = await sbx(['rm', '--force', record.name], 300_000)

@@ -384,7 +384,11 @@ function ArchivedSessionsPanel(props: {
                   <span class="flex min-w-0 flex-1 items-baseline gap-2">
                     <span class="min-w-0 shrink truncate text-sm">{item.title}</span>
                     <ArchivedSessionDetail
-                      branch={item.worktreeId ? branches().get(item.worktreeId) : undefined}
+                      // A Sandbox session names its own branch: its worktree is the main checkout.
+                      branch={
+                        item.branch ??
+                        (item.worktreeId ? branches().get(item.worktreeId) : undefined)
+                      }
                       outcome={archivedSessionOutcome(item.lifecycle)}
                     />
                   </span>

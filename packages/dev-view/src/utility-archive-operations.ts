@@ -87,6 +87,7 @@ function runtimeSessionFromArchiveRow(
     ...(typeof value.lifecycle === 'string' && value.lifecycle
       ? { lifecycle: value.lifecycle }
       : {}),
+    ...(typeof value.branch === 'string' && value.branch ? { branch: value.branch } : {}),
   }
 }
 

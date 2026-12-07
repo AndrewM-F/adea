@@ -9,6 +9,7 @@ import {
 import {
   addProjectFolder,
   archiveWorktree,
+  baseNotUpdatedNote,
   commitWorktreeCleanup,
   createSessionOn,
   createWorktree,
@@ -680,4 +681,14 @@ describe('project folders (adea#316)', () => {
       ['dev.project.folderAdd', { projectId, rootBookmarkId: 'bm-1' }],
     ])
   })
+})
+
+// adea#343: an unreachable origin no longer stops a Worktree session; the new worktree says, in
+// one line, that it started from the local base.
+test('a worktree whose base could not be updated says it may be behind', () => {
+  expect(baseNotUpdatedNote({ worktree: { id: 'w' }, baseNotUpdatedFrom: 'origin' })).toBe(
+    'Started from the local base. It may be behind origin.'
+  )
+  expect(baseNotUpdatedNote({ worktree: { id: 'w' } })).toBeUndefined()
+  expect(baseNotUpdatedNote(undefined)).toBeUndefined()
 })

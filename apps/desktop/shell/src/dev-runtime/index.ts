@@ -783,6 +783,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             : worktreeEnvironment?.owned(session)
               ? readWorktreeWork(session)
               : undefined,
+        // A Sandbox session's own branch: its worktree is the main checkout, on another branch.
+        sessionBranch: (session): string | undefined =>
+          session.executionMode === 'sandbox'
+            ? execution?.sandbox?.storedBranch(session.id)
+            : undefined,
         // A restored Sandbox session's sandbox is no longer archived; it reads stopped, with Restart.
         // A restored Worktree session's worktree is listed again.
         restoreSessionEnvironment: (session) =>
@@ -1118,6 +1123,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       untracked: work.untracked ?? 0,
       commits: work.commits ?? (work.unpushed ? 1 : 0),
       environment: 'sandbox',
+      ...(work.files?.length ? { files: work.files } : {}),
       ...(context?.resource.kind === 'sandbox'
         ? {
             savedTo: join(

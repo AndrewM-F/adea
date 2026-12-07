@@ -294,6 +294,46 @@ describe('panes, survival and a Docker Sandboxes restart', () => {
     expect(await made.status(restarted)).toEqual({ state: 'running', lostPanes: [] })
   })
 
+  // #336 Ubuntu run: right after `sbx run -d` the host's `sandbox-<name>` remote is not ready
+  // yet, and a pane launched then printed sbx's warning. Restart waits for it to answer.
+  test('Restart waits for the clone sandbox remote to answer before panes launch', async () => {
+    const { base } = repo()
+    const sbx = fakeSbx({ guestTop: base })
+    const gitHost = hostGit()
+    let notReady = 2
+    const lsRemote: string[] = []
+    const slept: number[] = []
+    const made = createSandboxExecutionProvider({
+      scope,
+      worktrees: worktrees(base),
+      sbx: sbx.run,
+      docker: async () => ready,
+      store: memorySandboxStore(),
+      handoffDir: join(base, '..', 'handoff'),
+      git: async (args, cwd) => {
+        if (args[0] === 'ls-remote') {
+          lsRemote.push(args.at(-1)!)
+          if (notReady > 0) {
+            notReady -= 1
+            return { exitCode: 128, stdout: '', stderr: 'not ready' }
+          }
+          return { exitCode: 0, stdout: '', stderr: '' }
+        }
+        return gitHost.run(args, cwd)
+      },
+      sleep: async (ms) => {
+        slept.push(ms)
+      },
+    })
+    const context = await made.prepare(request(base))
+    sbx.daemonRestart()
+    const stopped = await made.resume(context)
+    const restarted = await made.restart(stopped)
+    expect(restarted.state).toBe('ready')
+    expect(lsRemote).toEqual(Array(3).fill(`sandbox-${sandboxName('session-1')}`))
+    expect(slept).toHaveLength(2)
+  })
+
   test('a sandbox removed outside ADEA resumes as failed', async () => {
     const { made, sbx, base } = provider()
     const context = await made.prepare(request(base))
@@ -480,13 +520,17 @@ describe('delete keeps every part of the work', () => {
     box.commits = 3
     const archived = await made.archive(context)
     expect(box.state).toBe('stopped')
-    expect(await made.workBeforeDelete(archived)).toEqual({
+    expect(await made.workBeforeDelete(archived)).toMatchObject({
       dirty: true,
       unpushed: true,
       uncommitted: 1,
       untracked: 2,
       commits: 3,
     })
+    // The confirm names the files (#344 Q18): the untracked ones are among them.
+    expect((await made.workBeforeDelete(archived))?.files).toEqual(
+      expect.arrayContaining(['a', 'b'])
+    )
     expect(box.state).toBe('stopped')
     box.failing.add('status')
     expect(await made.workBeforeDelete(archived)).toBeUndefined()
@@ -500,6 +544,7 @@ describe('delete keeps every part of the work', () => {
       untracked: 1,
       commits: 2,
       untrackedPaths: ['b c'],
+      files: ['a', 'b c', 'e'],
     })
     expect(parseWorkStatus('@@\n0\n')).toMatchObject({ dirty: false, unpushed: false })
     expect(parseWorkStatus('garbage')).toBeUndefined()
@@ -554,6 +599,10 @@ describe('sbx output and names', () => {
     ])
     expect(parseSbxList('not json')).toEqual([])
     expect(classifySbxFailure('error: not logged in')).toBe('signed_out')
+    // #348: a locked login keyring after a reboot, with its own message.
+    expect(
+      classifySbxFailure('ERROR: docker login: the OS keychain is locked; unlock it and retry')
+    ).toBe('keyring_locked')
     expect(classifySbxFailure('clone mode is not supported from a Git worktree')).toBe(
       'not_main_checkout'
     )

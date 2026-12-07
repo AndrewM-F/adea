@@ -345,6 +345,19 @@ describe('How do you want to work? (per-machine failures)', () => {
       expect(modeChoices(platform).find((choice) => choice.recommended)?.mode).toBe('local')
   })
 
+  // #348 Q01: with no GitButler installed, Local is plain git in your folder.
+  test('Local pairs with GitButler only where GitButler is installed', () => {
+    for (const platform of ['darwin', 'linux']) {
+      expect(modeChoices(platform, true).find((choice) => choice.mode === 'local')?.pairs).toBe(
+        'With GitButler'
+      )
+      const without = modeChoices(platform, false)
+      expect(without.find((choice) => choice.mode === 'local')?.pairs).toBe('With Git')
+      expect(without.some((choice) => choice.pairs.includes('GitButler'))).toBe(false)
+      expect(without.find((choice) => choice.recommended)?.mode).toBe('local')
+    }
+  })
+
   test('one machine failing its install keeps its retry; setup continues with the other', async () => {
     let localGit: PrerequisiteStatus['state'] = 'missing'
     let localInstalls = 0

@@ -141,3 +141,11 @@ export function createSbxRunner(facts: HostFacts = readHostFacts()): SbxRun {
       child.stdin.end(options.stdin ?? '')
     })
 }
+
+/**
+ * `sbx` keeps its Docker sign-in in the OS keychain: while the login keyring is locked (a Linux
+ * machine after a reboot with no graphical login, #348) every create and list fails with "the OS
+ * keychain is locked".
+ */
+export const SBX_KEYRING_LOCKED = /(?:keychain|keyring)[^\n]{0,40}\blocked\b/i
+export const KEYRING_LOCKED_MESSAGE = 'Unlock your login keyring to use Docker Sandboxes.'

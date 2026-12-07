@@ -85,6 +85,15 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
     archivedAt: '2026-11-10T10:00:00Z',
     generation: 3,
   }
+  // A Sandbox session lists its own guest branch: its worktree is the main checkout (on main).
+  const sandboxRow = {
+    ...row,
+    id: 's2',
+    worktreeId: 'w2',
+    displayName: 'Try sandbox',
+    executionMode: 'sandbox',
+    branch: 'adea/brave-otter',
+  }
   const runtime: DevRuntimeService = {
     state: () => ({ status: 'ready' }),
     preferenceScope: () => scope,
@@ -99,7 +108,7 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
       commands.push(command)
       switch (command.operation) {
         case 'dev.session.list':
-          return { ok: true, value: { items: [row] } } as never
+          return { ok: true, value: { items: [row, sandboxRow] } } as never
         case 'dev.session.delete':
           return { ok: true, value: { ...row, version: 2 } } as never
         case 'dev.session.get':
@@ -141,6 +150,15 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
       archivedAt: '2026-11-10T10:00:00Z',
       generation: 3,
       worktreeId: 'w1',
+    },
+    {
+      id: 's2',
+      projectId: 'p-adea',
+      title: 'Try sandbox',
+      archivedAt: '2026-11-10T10:00:00Z',
+      generation: 3,
+      worktreeId: 'w2',
+      branch: 'adea/brave-otter',
     },
   ])
   expect([...(await client.branches())]).toEqual([
@@ -203,6 +221,39 @@ test('the work line counts uncommitted and untracked files and commits, or says 
     'Removes 1 uncommitted file from the sandbox. ADEA saves them to its handoff folder first.'
   )
   expect(archivedWorkLine([{ state: 'unknown' }])).toContain("can't be counted")
+})
+
+// #344 Q18/Q32: the confirm names the files, up to five, then how many more.
+test('the work line names up to five files, then how many more', () => {
+  expect(
+    archivedWorkLine([
+      {
+        state: 'read',
+        uncommitted: 1,
+        untracked: 1,
+        commits: 0,
+        environment: 'worktree',
+        savedTo: '/data/handoff/wt-1',
+        files: ['src/app.ts', 'notes.txt'],
+      },
+    ])
+  ).toBe(
+    'Removes 1 uncommitted file and 1 untracked file from the worktree: src/app.ts and notes.txt. ADEA saves them to /data/handoff/wt-1 first. The branch and its commits stay.'
+  )
+  expect(
+    archivedWorkLine([
+      {
+        state: 'read',
+        uncommitted: 3,
+        untracked: 9,
+        commits: 0,
+        environment: 'sandbox',
+        files: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      },
+    ])
+  ).toBe(
+    'Removes 3 uncommitted files and 9 untracked files from the sandbox: a, b, c, d, e and 7 more. ADEA saves them to its handoff folder first.'
+  )
 })
 
 // #336 Q18/Q32 recheck: the line names the folder the work is saved to, and a worktree's branch.

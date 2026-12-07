@@ -683,6 +683,8 @@ export type SessionWorkState = Readonly<{
   uncommitted?: number
   untracked?: number
   commits?: number
+  /** The changed and untracked files' paths, the first few, for a delete's confirm. */
+  files?: readonly string[]
 }>
 
 export type SessionLifecyclePlan =

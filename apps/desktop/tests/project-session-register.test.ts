@@ -609,6 +609,8 @@ describe('project/session authority store', () => {
         dataDir,
         scope,
         removeSessionEnvironment: (entry) => Promise.resolve(void removed.push(entry.id)),
+        sessionBranch: (entry) =>
+          entry.executionMode === 'sandbox' ? 'adea/brave-otter' : undefined,
       })
       runtime.upsertProject(project)
       const sandboxed = { ...session, executionMode: 'sandbox' as const, hasActivity: false }
@@ -621,6 +623,9 @@ describe('project/session authority store', () => {
         items: RuntimeSession[]
       }
       expect(listed.items.map((entry) => entry.id)).toEqual([session.id])
+      // Its row names its own guest branch, not the main checkout's (#336 Ubuntu run).
+      expect(listed.items[0]?.branch).toBe('adea/brave-otter')
+      expect(decodeRuntimeSession(listed.items[0])).toBeTruthy()
       expect(runtime.getSession(session.id)?.archived).toBe(true)
       expect(removed).toEqual([])
     } finally {

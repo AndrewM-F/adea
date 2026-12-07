@@ -94,6 +94,8 @@ import {
   createSandboxRestartWatch,
   restartSandbox,
   sandboxGuestPending as sandboxGuestPendingFor,
+  sandboxPaneRuntime,
+  sandboxTerminalEndedOnItsOwn,
 } from './execution/sandbox-session'
 import {
   createSessionContextResolver,
@@ -2357,7 +2359,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 () => (
                   <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
                     <RuntimeTerminalPane
-                      runtime={props.runtime}
+                      // A Sandbox session's pane runs no harnesses: its agent menu says so.
+                      runtime={
+                        sandboxGuestFor(current.runtimeSessionId)
+                          ? sandboxPaneRuntime(props.runtime)
+                          : props.runtime
+                      }
                       scope={current.scope}
                       runtimeSessionId={current.runtimeSessionId}
                       worktreeId={current.worktreeId}
@@ -2642,6 +2649,24 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (selectedSession() !== runtimeSessionId) return false
     const state = selectedSessionRecord()?.state
     if (state !== undefined && sessionOver.has(state)) return false
+    if (!listLeaves(layout().center).some((leaf) => leaf.id === leafId)) return false
+    // A sandbox that stops ends every pane's terminal at once. Those panes stay, ended, so
+    // Restart brings every one of them back; closing all but the last lost them (#336 Ubuntu
+    // run). Only a terminal that ended while its sandbox still runs (`exit`) closes or is
+    // replaced, once the host says so.
+    if (sandboxGuestFor(runtimeSessionId)) {
+      const scope = props.runtime.preferenceScope?.()
+      if (!scope) return false
+      void sandboxTerminalEndedOnItsOwn(props.runtime, scope, runtimeSessionId).then((own) => {
+        if (own) replaceEndedLeaf(leafId, runtimeSessionId)
+      })
+      return false
+    }
+    return replaceEndedLeaf(leafId, runtimeSessionId)
+  }
+  /** `replaceEndedTerminal`'s close or replacement, for a pane whose terminal really ended. */
+  const replaceEndedLeaf = (leafId: string, runtimeSessionId: string): boolean => {
+    if (selectedSession() !== runtimeSessionId) return false
     if (!listLeaves(layout().center).some((leaf) => leaf.id === leafId)) return false
     if (!isLastTerminalPane(leafId)) {
       if (zoomedLeaf()?.id === leafId) setZoomedLeafId(undefined)
