@@ -1,6 +1,6 @@
 // #536 rehearsal of the installed-app optional-view rows against the web build.
 //
-// `scripts/installed-app-optional-view-rows.ts` is written for the installed application's own
+// `scripts/installed-app/installed-app-optional-view-rows.ts` is written for the installed application's own
 // origin. Here the same rows run against the served web client with an empty signed-out
 // workspace API, so a broken row or a product regression shows up before the packaged run.
 // This is not installed-artifact evidence: no native shell, WebView profile or shell network
@@ -13,7 +13,7 @@ import { expect, test } from './support/fixtures'
 import {
   INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS,
   runInstalledAppOptionalViewRows,
-} from '../../../scripts/installed-app-optional-view-rows'
+} from '../../../scripts/installed-app/installed-app-optional-view-rows'
 import { serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
 
 test('the optional-view rows pass against the served web client', async ({ baseURL }) => {

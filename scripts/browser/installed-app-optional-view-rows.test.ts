@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import {
   INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS,
   runInstalledAppOptionalViewRows,
-} from '../installed-app-optional-view-rows'
+} from '../installed-app/installed-app-optional-view-rows'
 
 type Defect = 'none' | 'virtual-default' | 'sim-fetch' | 'no-persist' | 'drop-unknown' | 'erase-bad'
 

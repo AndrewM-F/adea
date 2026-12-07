@@ -9,7 +9,7 @@ import {
   assessRail,
   enabledOptionalViews,
   isAgentSimRequest,
-} from './installed-app-optional-view-verdicts'
+} from './installed-app/installed-app-optional-view-verdicts'
 
 describe('pure verdicts', () => {
   test('an Agent Sim request is Sim payload, a Sim route or another origin', () => {

@@ -352,14 +352,14 @@
             "The stable artifact tag",
             "Root admission of a bounded native run (see the work map)"
           ],
-          "command": "bun run test:packaged:owner-journey, then the installed run in scripts/installed_app_native_runner.py with the reviewed receipt hash and source head, recording screenshots and timings under artifacts/."
+          "command": "bun run test:packaged:owner-journey, then the installed run in scripts/installed-app/installed_app_native_runner.py with the reviewed receipt hash and source head, recording screenshots and timings under artifacts/."
         },
         {
           "id": "A536-L2",
           "requirement": "First-install navigation shows only Chat and Dev; optional views need opt-in; no Agent Sim asset or fetch before opt-in.",
           "lane": "live",
           "needs": ["A536-L1"],
-          "command": "The A536-L1 installed run: its UI rows (scripts/installed-app-ui-rows.ts) and the 12 optional-view rows (scripts/installed-app-optional-view-rows.ts) record first-install defaults, opt-in, disable/re-enable/reload, older-preference migration and every request before opt-in. Rehearsed against the web build by apps/web/e2e/installed-optional-view-rows.spec.ts."
+          "command": "The A536-L1 installed run: its UI rows (scripts/installed-app/installed-app-ui-rows.ts) and the 12 optional-view rows (scripts/installed-app/installed-app-optional-view-rows.ts) record first-install defaults, opt-in, disable/re-enable/reload, older-preference migration and every request before opt-in. Rehearsed against the web build by apps/web/e2e/installed-optional-view-rows.spec.ts."
         },
         {
           "id": "A536-L3",

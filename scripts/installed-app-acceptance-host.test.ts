@@ -39,7 +39,7 @@ import {
   openAcceptanceLog,
   removeOwnedRoot,
   resolveOwnedApplicationSupportPath,
-} from './installed-app-acceptance'
+} from './installed-app/installed-app-acceptance'
 
 const scratch: string[] = []
 function scratchDirectory(prefix = 'adea-acceptance-host-'): string {

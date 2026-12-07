@@ -50,13 +50,13 @@ import {
   runInstalledAppPreflight,
   summarizeAcceptance,
   type AcceptanceCheck,
-} from './installed-app-acceptance'
+} from './installed-app/installed-app-acceptance'
 import {
   assessFolderCommandExposure,
   assessInterruptedNavigation,
   FOLDER_PICK_COMMAND,
   INSTALLED_APP_UI_ROW_IDS,
-} from './installed-app-ui-rows'
+} from './installed-app/installed-app-ui-rows'
 
 /** A process that never exits. */
 function stuckProcess(): ProcessExitProbe {

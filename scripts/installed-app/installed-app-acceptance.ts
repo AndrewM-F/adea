@@ -47,7 +47,7 @@
 //     candidate bundle records.
 //
 // Usage:
-//   bun scripts/installed-app-acceptance.ts --app-bundle <path to Adea-dev.app> \
+//   bun scripts/installed-app/installed-app-acceptance.ts --app-bundle <path to Adea-dev.app> \
 //     [--artifact <path>] [--profile-parent <dir>]
 //
 // `--profile-parent` names the PARENT directory the run creates its unique

@@ -781,8 +781,8 @@ class RunnerRevisionTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            scripts = root / "scripts"
-            scripts.mkdir()
+            scripts = root / "scripts" / "installed-app"
+            scripts.mkdir(parents=True)
             for name in modules:
                 shutil.copyfile(
                     Path(sys.modules[name].__file__), scripts / (name + ".py")
