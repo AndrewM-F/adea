@@ -48,6 +48,7 @@ import {
   type ExecutionMode,
   type ExecutionModeCapability,
 } from '@adea-ai/types/execution-mode'
+import { harnessInstallCommand } from '@adea-ai/types/harness-catalog'
 import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -668,6 +669,8 @@ function RemoteHarnesses(props: {
 }) {
   const [harnesses, setHarnesses] = createSignal<readonly MachineHarness[]>()
   const [failed, setFailed] = createSignal<string>()
+  /** The family whose install command was just copied. */
+  const [copied, setCopied] = createSignal<string>()
   const fence = createMachineFence()
   onSettled(() => {
     const request = fence.begin(props.target.id)
@@ -695,11 +698,30 @@ function RemoteHarnesses(props: {
             {(harness) => (
               <SettingsRow
                 label={harness().family}
-                description={harness().path ?? 'Not installed'}
+                description={remoteHarnessDescription(harness())}
                 data-machine-harness={harness().family}
               >
-                <Badge variant={harness().path ? 'success' : 'secondary'} size="sm">
-                  {harness().path ? 'Installed' : 'Missing'}
+                <Show when={remoteHarnessFix(harness())}>
+                  {(fix) => (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      title={fix().command}
+                      data-machine-harness-fix={harness().family}
+                      onClick={() =>
+                        void navigator.clipboard.writeText(fix().command).then(
+                          () => setCopied(harness().family),
+                          () => setCopied(undefined)
+                        )
+                      }
+                    >
+                      {copied() === harness().family ? 'Copied' : fix().label}
+                    </Button>
+                  )}
+                </Show>
+                <Badge variant={remoteHarnessBadge(harness()).variant} size="sm">
+                  {remoteHarnessBadge(harness()).label}
                 </Badge>
               </SettingsRow>
             )}
@@ -708,6 +730,37 @@ function RemoteHarnesses(props: {
       </Show>
     </SettingsSection>
   )
+}
+
+/**
+ * An SSH machine's harness row (adea#349): found and starting, found but broken (its own version
+ * check failed there, so it would exit at once), or not installed.
+ */
+export function remoteHarnessBadge(harness: MachineHarness): Readonly<{
+  label: string
+  variant: 'success' | 'warning' | 'secondary'
+}> {
+  if (!harness.path) return { label: 'Not installed', variant: 'secondary' }
+  if (harness.problem) return { label: 'Needs repair', variant: 'warning' }
+  return { label: 'Installed', variant: 'success' }
+}
+
+export function remoteHarnessDescription(harness: MachineHarness): string {
+  if (!harness.path) return 'Not installed'
+  return harness.problem ? `${harness.path}: ${harness.problem}` : harness.path
+}
+
+/**
+ * What repairs or installs it there: ADEA does not install on an SSH machine, so the row copies
+ * the harness's own installer command for the person to run on it.
+ */
+export function remoteHarnessFix(
+  harness: MachineHarness
+): Readonly<{ label: string; command: string }> | undefined {
+  if (harness.path && !harness.problem) return undefined
+  const command = harnessInstallCommand(harness.family)
+  if (!command) return undefined
+  return { label: harness.path ? 'Copy repair command' : 'Copy install command', command }
 }
 
 /** Permissions & capabilities on the selected machine. */

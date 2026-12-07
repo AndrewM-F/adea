@@ -653,3 +653,24 @@ describe('ADR 0012 workspace memory wire contract', () => {
     }
   })
 })
+
+const harnessPage = (items: unknown[]) => reply('dev.machine.harnesses', { items, observedAt: now })
+
+describe('an SSH machine harness scan reply (adea#349)', () => {
+  test('a found harness may carry why it does not start; nothing else is accepted', () => {
+    expect(() =>
+      decodeDevReply(
+        harnessPage([
+          { family: 'codex', path: '/home/me/.local/bin/codex', problem: 'no complete package' },
+          { family: 'claude', path: null },
+        ])
+      )
+    ).not.toThrow()
+    expect(() =>
+      decodeDevReply(harnessPage([{ family: 'codex', path: '/x', problem: '' }]))
+    ).toThrow()
+    expect(() =>
+      decodeDevReply(harnessPage([{ family: 'codex', path: '/x', broken: true }]))
+    ).toThrow()
+  })
+})

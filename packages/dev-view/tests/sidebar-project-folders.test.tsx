@@ -16,6 +16,8 @@ const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
 const { createDevPendingStarts } = await import('../src/sidebar/pending-starts')
 const { setDevSessionLayout } = await import('../src/layout/session-layout')
 const { announceGitButlerState } = await import('../src/gitbutler/state-events')
+const { machineSettingsTarget, selectMachineSettingsTarget } =
+  await import('../src/machines/machine-settings-target')
 const { chosenStartFolder, folderName, projectStartFolders } =
   await import('../src/sidebar/start-folders')
 
@@ -63,7 +65,13 @@ const primary = (id: string, repoId: string) => ({
 })
 
 function fakeRuntime(
-  options: { folders?: readonly unknown[]; removeRefusal?: string; machine?: boolean } = {}
+  options: {
+    folders?: readonly unknown[]
+    removeRefusal?: string
+    machine?: boolean
+    /** Live terminals in the machine folder root-1. */
+    machineTerminals?: readonly unknown[]
+  } = {}
 ): {
   bodies: { operation: string; body: Record<string, unknown> }[]
   runtime: { execute(command: DevCommand): Promise<DevReply> }
@@ -125,6 +133,13 @@ function fakeRuntime(
         return ok({ worktree: { id: 'wt-new' } })
       case 'dev.session.create':
         return ok({ id: 'ses-new', generation: 1 })
+      case 'dev.terminal.list':
+        return ok({
+          items:
+            (command.body as { worktreeId?: unknown }).worktreeId === 'root-1'
+              ? (options.machineTerminals ?? [])
+              : [],
+        })
       case 'dev.worktree.prepare':
         return ok({ repoId: 'repo-1', scheduled: true })
       default:
@@ -142,6 +157,7 @@ function renderSidebar(
     executionMode?: 'local' | 'worktree' | 'sandbox'
     iconKey?: string
     onCreateProject?: (name: string) => Promise<string>
+    onDeleteProject?: (projectId: string) => Promise<void>
     registerAddProject?: (open: () => void) => void
   } = {}
 ) {
@@ -181,6 +197,7 @@ function renderSidebar(
             },
           ],
           ...(options.onCreateProject ? { onCreateProject: options.onCreateProject } : {}),
+          ...(options.onDeleteProject ? { onDeleteProject: options.onDeleteProject } : {}),
         }}
         {...(options.registerAddProject ? { registerAddProject: options.registerAddProject } : {})}
         selectedProjectId={PROJECT}
@@ -460,6 +477,14 @@ describe('where New session starts', () => {
   })
 })
 
+/** A row draws its real controls once hovered or focused; focus it so they are there. */
+const mountRowActions = async (rowId: string) => {
+  document
+    .querySelector(`[data-project-id="${rowId}"]`)
+    ?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+  flush()
+  await settle()
+}
 /** An element of one project row, by the row's id. */
 const inRow = (rowId: string, selector: string) =>
   document.querySelector<HTMLElement>(`[data-project-id="${rowId}"] ${selector}`)
@@ -627,6 +652,48 @@ describe('project rows on their machines (adea#326)', () => {
     expect(remote?.textContent).toBe('Devbox · /srv/adea · reachable')
   })
 
+  // adea#347 Q10, Q23: the machine row's chevron offered This computer's modes and reasons, a
+  // Sandbox pick did nothing, and its settings link opened This computer's Execution page.
+  test("the machine row's chevron offers that machine's modes and opens its settings", async () => {
+    const { bodies, runtime } = fakeRuntime({ machine: true, folders: onDevbox })
+    renderSidebar(runtime)
+    await settle()
+    // GitButler on This computer must not decide anything for the machine's folder.
+    announceGitButlerState({ worktrees: false, sessionBranches: [] } as never)
+    flush()
+    await settle()
+    await mountRowActions('instance:f-box')
+    await press(inRow('instance:f-box', '[data-dev-new-session-menu]'))
+    expect(modeItem('local')?.getAttribute('aria-disabled')).not.toBe('true')
+    expect(modeItem('worktree')?.getAttribute('aria-disabled')).toBe('true')
+    expect(modeItem('worktree')?.textContent).toContain(
+      'Worktrees run on this computer only for now.'
+    )
+    expect(modeItem('worktree')?.textContent).not.toContain('GitButler')
+    expect(modeItem('sandbox')?.getAttribute('aria-disabled')).toBe('true')
+    expect(modeItem('sandbox')?.textContent).toContain(
+      'Sandboxes run on this computer only for now.'
+    )
+    await press(document.querySelector('[data-dev-new-session-settings]'))
+    expect(machineSettingsTarget()).toBe('ssh:devbox')
+    expect(window.location.hash).toBe('#settings/machine-execution')
+    expect(created(bodies)).toEqual([])
+  })
+
+  test("the project's own chevron still opens This computer's settings", async () => {
+    const { runtime } = fakeRuntime({ machine: true, folders: onDevbox })
+    renderSidebar(runtime)
+    await settle()
+    selectMachineSettingsTarget('ssh:devbox')
+    await mountRowActions(PROJECT)
+    await press(inRow(PROJECT, '[data-dev-new-session-menu]'))
+    expect(modeItem('sandbox')?.textContent).toContain(
+      'Sandboxes are not available on this machine yet.'
+    )
+    await press(document.querySelector('[data-dev-new-session-settings]'))
+    expect(machineSettingsTarget()).toBe('local')
+  })
+
   test('the other machine row starts there, never on this computer', async () => {
     const { bodies, runtime } = fakeRuntime({ machine: true, folders: onDevbox })
     renderSidebar(runtime)
@@ -634,6 +701,64 @@ describe('project rows on their machines (adea#326)', () => {
     await press(inRow('instance:f-box', '[data-row-action="create"]'))
     expect(created(bodies)).toEqual([])
     expect(bodies.some((entry) => entry.operation === 'dev.session.create')).toBe(false)
+  })
+
+  // adea#347 Q18/Q32: a machine folder keeps no session record, so removing the project left its
+  // terminals running there unseen. The confirm lists them and offers to end them.
+  test('Remove project lists its terminals on the machine and ends them when asked', async () => {
+    const { bodies, runtime } = fakeRuntime({
+      machine: true,
+      folders: onDevbox,
+      machineTerminals: [
+        { id: 'term-1', generation: 3, state: 'running' },
+        { id: 'term-2', generation: 1, state: 'exited' },
+      ],
+    })
+    const removed: string[] = []
+    const said: string[] = []
+    renderSidebar(runtime, {
+      announce: (text) => said.push(text),
+      onDeleteProject: async (projectId) => {
+        removed.push(projectId)
+      },
+    })
+    await settle()
+    await press(inRow(PROJECT, '[aria-label="Project options for App"]'))
+    await press(document.querySelector('[data-menu-item-id="remove"]'))
+    await settle()
+    const dialog = document.querySelector('[role="alertdialog"]')
+    expect(dialog?.textContent).toContain('1 terminal on Devbox still running')
+    expect(dialog?.querySelector('[data-dev-confirm-option]')?.textContent).toContain('End them')
+    expect(bodies.some((entry) => entry.operation === 'dev.terminal.terminate')).toBe(false)
+    await press(
+      [...dialog!.querySelectorAll('button')].find((b) => b.textContent === 'Remove project')
+    )
+    await settle()
+    expect(removed).toEqual([PROJECT])
+    expect(
+      bodies.filter((entry) => entry.operation === 'dev.terminal.terminate').map((e) => e.body)
+    ).toEqual([{ terminalId: 'term-1', expectedGeneration: 3, confirmationId: 'close-term-1-3' }])
+    expect(said).toContain('App removed.')
+  })
+
+  test('Remove project leaves the terminals running when the person unticks it', async () => {
+    const { bodies, runtime } = fakeRuntime({
+      machine: true,
+      folders: onDevbox,
+      machineTerminals: [{ id: 'term-1', generation: 3, state: 'running' }],
+    })
+    renderSidebar(runtime, { onDeleteProject: async () => undefined })
+    await settle()
+    await press(inRow(PROJECT, '[aria-label="Project options for App"]'))
+    await press(document.querySelector('[data-menu-item-id="remove"]'))
+    await settle()
+    const dialog = document.querySelector('[role="alertdialog"]')!
+    await press(dialog.querySelector('[data-dev-confirm-option] input'))
+    await press(
+      [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Remove project')
+    )
+    await settle()
+    expect(bodies.some((entry) => entry.operation === 'dev.terminal.terminate')).toBe(false)
   })
 
   test('Add project lists each machine; a folder there becomes a new project on it', async () => {

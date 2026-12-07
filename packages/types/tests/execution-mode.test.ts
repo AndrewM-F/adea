@@ -138,7 +138,21 @@ describe('capabilities', () => {
   test('an SSH machine runs Local in its roots; an offline machine runs nothing', () => {
     const ssh = executionCapabilities({ hostId: 'ssh:devbox', reachable: true })
     expect(ssh.local.state).toBe('ready')
-    expect(ssh.worktree).toMatchObject({ state: 'unsupported', reason: 'host_kind' })
+    expect(ssh.worktree).toMatchObject({
+      state: 'unsupported',
+      reason: 'host_kind',
+      hint: 'Worktrees run on this computer only for now.',
+    })
+    // adea#347: a Sandbox there is unavailable with its own reason, not This computer's.
+    expect(ssh.sandbox).toMatchObject({
+      state: 'unsupported',
+      reason: 'host_kind',
+      hint: 'Sandboxes run on this computer only for now.',
+    })
+    // GitButler on This computer says nothing about the machine.
+    expect(
+      executionCapabilities({ hostId: 'ssh:devbox', reachable: true, gitButlerMode: true }).worktree
+    ).toEqual(ssh.worktree)
     const offline = executionCapabilities({ hostId: 'ssh:devbox', reachable: false })
     for (const mode of ['local', 'worktree', 'sandbox'] as const)
       expect(offline[mode]).toMatchObject({ state: 'unsupported', reason: 'host_offline' })

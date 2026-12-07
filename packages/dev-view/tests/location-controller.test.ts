@@ -93,7 +93,8 @@ async function withController(
     controller: ReturnType<typeof createLocationController>,
     commands: DevCommand[]
   ) => Promise<void>,
-  ref: () => LocationRef = () => REF
+  ref: () => LocationRef = () => REF,
+  now?: () => number
 ) {
   const { runtime, commands } = fakeRuntime(state)
   await createRoot(async (dispose) => {
@@ -102,6 +103,7 @@ async function withController(
         runtime,
         scope: () => SCOPE,
         location: ref,
+        ...(now ? { now } : {}),
       })
       await settle()
       await run(controller, commands)
@@ -202,6 +204,41 @@ describe('a location', () => {
       expect(controller.terminals()).toHaveLength(2)
       expect(controller.selectedId()).toBe('t2')
     })
+  })
+
+  // adea#349: a stale OpenCode server on the machine made every new OpenCode tab exit at once, and
+  // the tab just vanished. A harness gone right after it started is now said.
+  test('a harness that exits right after it starts says so; a later exit does not', async () => {
+    let clock = 1_000
+    const state = world()
+    await withController(
+      state,
+      async (controller) => {
+        await controller.launchHarness('claude')
+        expect(controller.error()).toBeUndefined()
+        state.terminals = state.terminals.map((terminal) => ({ ...terminal, state: 'exited' }))
+        clock += 2_000
+        await controller.refresh()
+        expect(controller.error()).toBe(
+          'Claude Code exited right after it started. Open a terminal here and run it to see why.'
+        )
+        // A harness that ran a while and then ended was ended on purpose: nothing is said.
+        await controller.launchHarness('claude')
+        expect(controller.error()).toBeUndefined()
+        clock += 60_000
+        await controller.refresh()
+        state.terminals = []
+        await controller.refresh()
+        expect(controller.error()).toBeUndefined()
+        // A plain terminal is never reported.
+        await controller.newTerminal()
+        state.terminals = []
+        await controller.refresh()
+        expect(controller.error()).toBeUndefined()
+      },
+      () => REF,
+      () => clock
+    )
   })
 
   test('a failure is a message beside the pane, not a thrown error', async () => {
