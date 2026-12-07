@@ -77,6 +77,9 @@ test('a month of bars keeps the chart height, and Sources switches take an agent
   page,
 }) => {
   await openHarness(page)
+  // Month grouping is intentionally unavailable until the date range spans multiple months.
+  await expect(page.getByRole('button', { name: 'Month', exact: true })).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Date range' }).selectOption({ label: 'Last 90 days' })
   await page.getByRole('group', { name: 'Group by' }).getByRole('button', { name: 'Month' }).click()
   const chart = page.getByRole('img', { name: /stacked by agent/ })
   await expect(chart).toBeVisible()

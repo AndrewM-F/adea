@@ -52,7 +52,11 @@ function day(offset: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-function report(granularity: UsageReport['granularity']): UsageReport {
+function report(
+  granularity: UsageReport['granularity'],
+  since: string,
+  until: string
+): UsageReport {
   const empty = scenario === 'empty'
   const rows = empty
     ? []
@@ -108,8 +112,8 @@ function report(granularity: UsageReport['granularity']): UsageReport {
     generatedAt: new Date(now.getTime() - 120_000).toISOString(),
     timezone: 'Europe/London',
     offlinePrices: true,
-    since: day(13),
-    until: day(0),
+    since,
+    until,
     agents: empty ? [] : SAMPLE.map(([agent]) => agent),
     rows: granularity === 'blocks' ? [] : (sessionRows ?? monthly ?? rows),
     omittedRows: 0,
@@ -180,7 +184,14 @@ async function execute(command: DevCommand): Promise<DevReply> {
   }
   if (command.operation === 'dev.usage.report')
     return enabled
-      ? ok(command, report(body.granularity as UsageReport['granularity']))
+      ? ok(
+          command,
+          report(
+            body.granularity as UsageReport['granularity'],
+            String(body.since),
+            String(body.until)
+          )
+        )
       : fail(command, 'capability_unavailable', 'Usage is off')
   return fail(command, 'unsupported_capability', `no handler for ${command.operation}`)
 }
