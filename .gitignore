@@ -34,6 +34,10 @@ target/
 dist/
 dist-cli/
 build/
+# Runtime updater locks generated when tests target apps or apps/desktop.
+/.apps.framework-update.lock
+/apps/.desktop.framework-update.lock
+
 # Electrobun build scratch, left behind when a dev run (desktop:live) is restarted mid-build.
 .cottontail-tmp/
 build.noindex/
