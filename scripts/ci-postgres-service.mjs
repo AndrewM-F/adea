@@ -8,7 +8,7 @@
 // identical to a local run.
 //
 // The service answers on another container's address, and the lanes accept a database without TLS
-// only on loopback (scripts/database-config.mjs, packages/db/src/config.ts, the test-target guard).
+// only on loopback (scripts/database/database-config.mjs, packages/db/src/config.ts, the test-target guard).
 // So the job also forwards a loopback port to the service and hands the lanes the usual loopback
 // URLs: nothing in the lanes learns about the service host.
 //

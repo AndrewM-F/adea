@@ -62,7 +62,7 @@ export type ProofStep =
   | { readonly kind: 'assert-url-present'; readonly name: string }
 
 export const PROOF_MIGRATION_STEPS: readonly ProofStep[] = [
-  { kind: 'command', command: 'node', args: ['scripts/database-health.mjs'] },
+  { kind: 'command', command: 'node', args: ['scripts/database/database-health.mjs'] },
   {
     kind: 'command',
     command: 'bun',

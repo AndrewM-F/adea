@@ -299,7 +299,7 @@
     {
       "id": "PERF-04",
       "category": "performance",
-      "source": "ADR-0010 web budgets table: local TTFB p50, LCP, CLS, interaction proxy (scripts/performance/measure-web-performance.mjs)",
+      "source": "ADR-0010 web budgets table: local TTFB p50, LCP, CLS, interaction proxy (scripts/measure-web-performance.mjs)",
       "criterion": "Local TTFB p50 <= 300 ms; LCP <= 4,000 ms; CLS <= 0.15; worst scripted interaction (INP proxy) <= 500 ms.",
       "threshold": "as stated",
       "method": {

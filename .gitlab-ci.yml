@@ -249,7 +249,7 @@ integration:
     - job: unit
       optional: true
   # The template's CI image (.adea-linux) carries the PostgreSQL client that
-  # scripts/database-health.mjs runs (psql).
+  # scripts/database/database-health.mjs runs (psql).
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never

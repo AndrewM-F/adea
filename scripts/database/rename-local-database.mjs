@@ -227,7 +227,7 @@ if (import.meta.main) {
   const port = process.env.ADEA_POSTGRES_PORT || '55432'
   if (!/^\d{2,5}$/.test(port)) throw new Error('ADEA_POSTGRES_PORT must be a port number')
   try {
-    await renameLocalDatabase({ port, root: resolve(import.meta.dirname, '..') })
+    await renameLocalDatabase({ port, root: resolve(import.meta.dirname, '../..') })
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = 1

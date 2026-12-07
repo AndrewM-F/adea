@@ -510,7 +510,7 @@ test('explicit database target never invokes Docker', () => {
   expect(result.failure).toBe('synthetic downstream failure')
 })
 
-for (const failAt of ['scripts/database-health.mjs', 'db:verify', 'test']) {
+for (const failAt of ['scripts/database/database-health.mjs', 'db:verify', 'test']) {
   test(`cleans up after ${failAt} failure and preserves the primary error`, () => {
     const result = exercise({ mode: 'reusable', failAt, stopFails: true, captureStopFails: true })
     expect(stops(result.calls)).toHaveLength(1)

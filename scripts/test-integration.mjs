@@ -569,7 +569,7 @@ try {
     }
   }
 
-  run('node', ['scripts/database-health.mjs'], environment)
+  run('node', ['scripts/database/database-health.mjs'], environment)
   run('bun', ['run', '--cwd', 'packages/db', 'db:verify'], environment)
   // A remote database serves 50-150ms roundtrips (vs sub-millisecond local
   // Postgres) and the heavier integration cases issue hundreds of queries in

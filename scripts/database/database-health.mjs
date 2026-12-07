@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { inspectDatabaseConfiguration } from './database-config.mjs'
-import { assertLocalTestTargets } from './test-target-guard.mjs'
+import { assertLocalTestTargets } from '../test-target-guard.mjs'
 
 class QueryFailure extends Error {}
 
