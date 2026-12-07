@@ -1,9 +1,12 @@
 # Adea docs
 
-Adea's documentation lives at [adea.dev/docs](https://adea.dev/docs/reference/adea/), from
-[adea-ai/misc/docs](https://gitlab.com/adea-ai/misc/docs). Write new guides, specs and decisions
-there, in their own merge request.
+The [central docs repository](https://gitlab.com/adea-ai/misc/docs) owns Adea's guides, specs
+and decisions. Start with the [Adea reference](https://gitlab.com/adea-ai/misc/docs/-/tree/main/src/content/docs/reference/adea).
 
-The files left here are records that tests, scripts and release checks read: the module specs
-that [AGENTS.md](../AGENTS.md) routes, ADRs, milestone plans, evidence and verification
-procedures. Change one only when the code or check that reads it changes.
+This directory still contains module specs, decisions, plans, evidence and runbooks. Some are
+inputs to tests, scripts and release checks. Before removing a page, verify what reads it and
+merge its replacement in the docs repository first. Keep [AGENTS.md](../AGENTS.md) and the
+documentation checks in sync when you move a module spec.
+
+The management operations record now lives in the
+[central management reference](https://gitlab.com/adea-ai/misc/docs/-/blob/main/src/content/docs/reference/adea/management-operations.md).
