@@ -704,7 +704,14 @@ test('leaves show their harness status and the checkout keeps its house row', as
   await checkout.getByRole('button', { name: 'Worktree options for feature/runtime' }).click()
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem', { name: 'Copy path' })).toBeVisible()
-  await expect(menu.getByRole('menuitem', { name: 'Open in Finder' })).toBeVisible()
+  const fileManagerLabel = await page.evaluate(() => {
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } }
+    const platform = nav.userAgentData?.platform || nav.platform
+    if (/mac|iphone|ipad|ipod/i.test(platform)) return 'Open in Finder'
+    if (/win/i.test(platform)) return 'Show in Explorer'
+    return 'Open in file manager'
+  })
+  await expect(menu.getByRole('menuitem', { name: fileManagerLabel, exact: true })).toBeVisible()
   await expect(menu.getByRole('menuitem', { name: 'Archive' })).toHaveCount(0)
   await expect(menu.getByRole('menuitem', { name: 'Delete' })).toHaveCount(0)
   await expect(menu.getByRole('menuitem', { name: /Switch branch/ })).toHaveCount(0)
@@ -716,7 +723,9 @@ test('leaves show their harness status and the checkout keeps its house row', as
     page
       .getByRole('menu')
       .getByRole('menuitem')
-      .filter({ hasText: /^(Rename|Copy link|Open in Finder|Archive|Delete)$/ })
+      .filter({
+        hasText: new RegExp(`^(Rename|Copy link|${fileManagerLabel}|Archive|Delete)$`),
+      })
   ).toHaveCount(5)
   await page.keyboard.press('Escape')
 })
