@@ -15,7 +15,7 @@
 // `vite-plus` package of this checkout, and the project it runs in is a throwaway directory that is removed at the end.
 // Nothing outside the temporary directory is written, and no credential, endpoint or deployment is involved.
 //
-//   node scripts/vp-r2-cache-replay.mjs            (prints the result as JSON)
+//   node scripts/build-cache/vp-r2-cache-replay.mjs            (prints the result as JSON)
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -156,7 +156,7 @@ function runClient({ root, project, runtime, port, cache }) {
  * checkout without dependencies reports that plainly instead of failing.
  */
 export async function replayPinnedClient({
-  root = resolve(fileURLToPath(import.meta.url), '../..'),
+  root = resolve(fileURLToPath(import.meta.url), '../../..'),
 } = {}) {
   const client = pinnedClient(root)
   if (!client)

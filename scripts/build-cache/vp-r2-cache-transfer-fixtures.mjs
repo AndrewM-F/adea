@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 
 import { machine, toolchainId } from './vp-r2-cache-transfer.mjs'
 
-const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
 export const PINNED_BUN = manifest.packageManager.replace(/^bun@/, '')
 export const PINNED_NODE = manifest.engines.node
 

@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
-import { CBOR_LIMITS, CborError, decode, encode, ownField } from './vp-r2-cache.cbor.mjs'
+import {
+  CBOR_LIMITS,
+  CborError,
+  decode,
+  encode,
+  ownField,
+} from './build-cache/vp-r2-cache.cbor.mjs'
 
 describe('the CBOR codec', () => {
   test('reads back every value of the subset', () => {

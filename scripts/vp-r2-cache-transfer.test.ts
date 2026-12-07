@@ -1,4 +1,4 @@
-import { PINNED_BUN, PINNED_NODE } from './vp-r2-cache-transfer-fixtures.mjs'
+import { PINNED_BUN, PINNED_NODE } from './build-cache/vp-r2-cache-transfer-fixtures.mjs'
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -13,7 +13,7 @@ import {
   isEnabled,
   parseEnvelope,
   publishEntry,
-} from './vp-r2-cache.mjs'
+} from './build-cache/vp-r2-cache.mjs'
 import {
   digest,
   listedKeys,
@@ -23,8 +23,8 @@ import {
   readStoredEnvelope,
   toolchainId,
   transferIdentity,
-} from './vp-r2-cache-transfer.mjs'
-import { clientRuntime, pinnedClient } from './vp-r2-cache-replay.mjs'
+} from './build-cache/vp-r2-cache-transfer.mjs'
+import { clientRuntime, pinnedClient } from './build-cache/vp-r2-cache-replay.mjs'
 import {
   NAMESPACE,
   OTHER_CLIENT,
@@ -35,8 +35,8 @@ import {
   boundaryEntry,
   largeEntry,
   machines,
-} from './vp-r2-cache-transfer-fixtures.mjs'
-import { createMemoryStore } from './vp-r2-cache-fixtures.mjs'
+} from './build-cache/vp-r2-cache-transfer-fixtures.mjs'
+import { createMemoryStore } from './build-cache/vp-r2-cache-fixtures.mjs'
 
 const profiles = machines()
 
