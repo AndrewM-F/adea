@@ -580,7 +580,7 @@ describe('test suite boundaries', () => {
     expect(soak).toContain("writeLaneSummary('soak'")
     expect(soak).toContain("if (laneStatus !== 'passed') process.exit(1)")
     // The chat phase (#536) runs beside the terminal phase and can fail the lane.
-    expect(soak).toContain('scripts/chat-multi-conversation-soak.mjs')
+    expect(soak).toContain('scripts/performance/chat-multi-conversation-soak.mjs')
     expect(soak).toContain('chatExitCode !== 0')
     // The #424 scale lane is a named durable harness: it seeds the production
     // registrar seams at 100 sessions / 1,000 processes and pins the issue's

@@ -1,6 +1,6 @@
 // The verdict of the multi-conversation chat soak (#536): bounded memory, disk and descriptors.
 //
-// The driver (scripts/chat-multi-conversation-soak.mjs) samples the process while conversations
+// The driver (scripts/performance/chat-multi-conversation-soak.mjs) samples the process while conversations
 // stream. This module judges the samples, so the rule is pinned by unit tests and cannot drift.
 //
 // The rule: once the event log holds its full retention bound (samples marked `atBound`), and

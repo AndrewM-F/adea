@@ -91,12 +91,12 @@ export const PACKAGE_RULES = {
     uncachedTest: true,
   },
   'apps/web': {
-    // `dist/` is the build output; `public/assets` is staged by `scripts/sync-assets.mjs` on every build;
+    // `dist/` is the build output; `public/assets` is staged by `scripts/assets/sync-assets.mjs` on every build;
     // `cloudflare-env.d.ts` is written by `wrangler types`; `dist-desktop` is the desktop build's output.
     generated: ['dist', 'dist-desktop', 'public/assets', 'cloudflare-env.d.ts', '.assets.*'],
-    // `bun ../../scripts/sync-assets.mjs` copies these into `public/assets`, which `vite build` then reads.
+    // `bun ../../scripts/assets/sync-assets.mjs` copies these into `public/assets`, which `vite build` then reads.
     build: [
-      'scripts/sync-assets.mjs',
+      'scripts/assets/sync-assets.mjs',
       'packages/spatial/data/**',
       // The build creates `.wrangler`, `dist`, `cloudflare-env.d.ts` and `public/assets` itself, so the directory
       // listings of `apps/web` and `apps/web/public` differ between the run that built them and a fresh checkout

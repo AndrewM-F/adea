@@ -1,6 +1,6 @@
 // The verdict of the relay latency half of the #31 soak (box 5, handoff V4 step 2).
 //
-// The probe (scripts/relay-latency-probe.mjs) sends one web turn through octy.ink to the soak
+// The probe (scripts/diagnostics/relay-latency-probe.mjs) sends one web turn through octy.ink to the soak
 // machine every 30 minutes and appends one CSV row per turn. This module judges those rows, so the
 // rule is pinned by unit tests and cannot drift.
 //

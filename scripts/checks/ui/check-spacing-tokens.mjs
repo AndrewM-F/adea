@@ -8,7 +8,7 @@
 // token. Component class names are already held to the Tailwind scale by
 // oxlint's `shadcn(no-arbitrary-values)`; this covers the stylesheets.
 //
-// Existing literals are frozen in `scripts/spacing-token-baseline.json` as a
+// Existing literals are frozen in `scripts/checks/ui/spacing-token-baseline.json` as a
 // per-file ceiling: a file may lose literals but never gain them, and a file
 // not listed may have none. Run with `--write-baseline` to lower the ceilings
 // after converting a file. `scripts/spacing-token-boundary.test.ts` runs this
@@ -26,7 +26,7 @@ export const SCAN_ROOTS = [
   'apps/web/src',
 ]
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'target', '.turbo'])
-export const BASELINE_PATH = 'scripts/spacing-token-baseline.json'
+export const BASELINE_PATH = 'scripts/checks/ui/spacing-token-baseline.json'
 
 /** Spacing properties, plus custom properties that name a gap, padding or inset. */
 const SPACING_DECLARATION =

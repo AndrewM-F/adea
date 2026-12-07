@@ -16,7 +16,7 @@
 //   binary; see that file for its parameters.
 //
 // #536 adds a chat phase beside the terminal phase:
-// scripts/chat-multi-conversation-soak.mjs streams several conversations
+// scripts/performance/chat-multi-conversation-soak.mjs streams several conversations
 // through the durable session event log and the transcript pipeline, and
 // fails unless memory, disk and descriptors stay flat once the log is at its
 // bound. It runs concurrently with the terminal phase for the remaining wall
@@ -39,7 +39,7 @@ import {
 
 // Resolved from this file so the soak runs from any working directory.
 const CHAT_SOAK_SCRIPT = fileURLToPath(
-  new URL('./chat-multi-conversation-soak.mjs', import.meta.url)
+  new URL('./performance/chat-multi-conversation-soak.mjs', import.meta.url)
 )
 
 const startedAt = new Date()

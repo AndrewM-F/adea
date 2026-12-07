@@ -17,7 +17,7 @@ import {
   simTemporaryCredential,
   simWorkspace,
   stubWorkspaceApi,
-} from './hosted-sim-desktop-fixture'
+} from './fixtures/hosted-sim-desktop-fixture'
 
 const client = fileURLToPath(new URL('../apps/web/dist-desktop/client/', import.meta.url))
 if (!process.env.ADEA_SIM_TEST_EXPORT)

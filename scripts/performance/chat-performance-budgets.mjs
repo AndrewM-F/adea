@@ -25,10 +25,10 @@ import { performance } from 'node:perf_hooks'
 import {
   acceptRuntimeEvent,
   createTranscriptAccumulator,
-} from '../packages/dev-view/src/chat/model/transcript.ts'
-import { buildChatTurns } from '../packages/dev-view/src/chat/model/turns.ts'
-import { projectTranscriptEvents } from '../packages/dev-view/src/chat/presentation.ts'
-import { fixtureEvent } from '../packages/dev-view/src/chat/visual-fixture-data.ts'
+} from '../../packages/dev-view/src/chat/model/transcript.ts'
+import { buildChatTurns } from '../../packages/dev-view/src/chat/model/turns.ts'
+import { projectTranscriptEvents } from '../../packages/dev-view/src/chat/presentation.ts'
+import { fixtureEvent } from '../../packages/dev-view/src/chat/visual-fixture-data.ts'
 import { judgeChatBudgets } from './chat-performance-verdict.mjs'
 
 export * from './chat-performance-verdict.mjs'

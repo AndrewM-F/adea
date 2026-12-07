@@ -47,7 +47,7 @@ const redirectBefore = await readIfPresent(redirect)
 await rm(output, { recursive: true, force: true })
 const started = Date.now()
 try {
-  await run('bun', ['../../scripts/sync-assets.mjs'])
+  await run('bun', ['../../scripts/assets/sync-assets.mjs'])
   // `--mode development` alone still builds with NODE_ENV=production, which compiles every
   // `import.meta.env.DEV` to false; NODE_ENV=development keeps them true, as on the dev server.
   await run(

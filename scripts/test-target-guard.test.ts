@@ -448,8 +448,8 @@ describe('lanes that load the guard', () => {
       ['scripts/test-integration.mjs', './test-target-guard.mjs', 'process.env.DATABASE_URL'],
       ['scripts/e2e-setup.mjs', './test-target-guard.mjs', 'process.env.DATABASE_URL'],
       [
-        'scripts/measure-web-performance.mjs',
-        './test-target-guard.mjs',
+        'scripts/performance/measure-web-performance.mjs',
+        '../test-target-guard.mjs',
         'process.env.DATABASE_URL',
       ],
       ...['acceptance-hosted', 'acceptance-gates', 'acceptance-sign-in'].map(

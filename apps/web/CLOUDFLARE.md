@@ -201,7 +201,7 @@ launch, session and private-asset boundaries.
   fetch engine code or require credentials, and Chat and Dev do not depend on
   Sim availability.
 
-`scripts/sync-assets.mjs` stages the tracked protocol manifests
+`scripts/assets/sync-assets.mjs` stages the tracked protocol manifests
 (`packages/spatial/data`) into the app's public assets directory, so
 plain checkouts build and test with zero setup.
 

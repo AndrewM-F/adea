@@ -3,7 +3,7 @@
 import { chromium, expect } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { serveDesktopClient } from '../apps/desktop/shell/src/client-assets'
-import { installDesktopBridgeStub, stubWorkspaceApi } from './hosted-sim-desktop-fixture'
+import { installDesktopBridgeStub, stubWorkspaceApi } from './fixtures/hosted-sim-desktop-fixture'
 
 const client = fileURLToPath(new URL('../apps/web/dist-desktop/client/', import.meta.url))
 let grants = 0
