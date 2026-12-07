@@ -74,6 +74,17 @@ describe('workspace preferences boundary', () => {
       expect(normalizeWorkspacePreferences({ executionMode }).executionMode).toBeNull()
   })
 
+  test('the legacy Worktrees switch keeps auto, on and off and reads anything else as auto (adea#336)', () => {
+    for (const worktrees of ['auto', 'on', 'off'] as const)
+      expect(normalizeWorkspacePreferences({ worktrees }).worktrees).toBe(worktrees)
+    for (const worktrees of [undefined, null, true, false, 'ON', 'yes', 1])
+      expect(normalizeWorkspacePreferences({ worktrees }).worktrees).toBe('auto')
+    // A stored mode never changes the legacy value it is read with; both are kept as stored.
+    expect(
+      normalizeWorkspacePreferences({ worktrees: 'on', executionMode: 'local' })
+    ).toMatchObject({ worktrees: 'on', executionMode: 'local' })
+  })
+
   test('an unknown or missing app icon falls back to the white default', () => {
     for (const appIcon of [undefined, 'green', 'WHITE', 3, null])
       expect(normalizeWorkspacePreferences({ appIcon }).appIcon).toBe('white')

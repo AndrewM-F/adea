@@ -11764,12 +11764,40 @@ versions and installer ids); the controller side is `@adea-ai/dev-view/prerequis
   Linux: the distribution's command (`apt`, `dnf`, `pacman`, `zypper`), shown, never run.
 - **GitButler.** Through the GitButler host above: its detection, minimum, consent-gated official
   installer (macOS) or Flathub app (Linux), progress and cancel. Windows is `unsupported`.
-- **Docker Sandboxes (`sbx`).** Docker supports macOS 14 or later on Apple silicon (Homebrew:
-  `brew trust docker/tap`, `brew install docker/tap/sbx`, analytics off), Windows 11 on x64
-  (`winget install --id Docker.sbx`, current user) and Ubuntu 24.04 or later on x64/arm64 (Docker's
-  apt repository and `apt install docker-sbx`, shown, never run). Linux without `/dev/kvm` is
-  `unsupported`; without read/write access to it, `action_required` with the `kvm` group command.
-  Other Linux distributions are `unsupported` unless an `sbx` is already installed. Minimum 0.45.0.
-  Readiness is `sbx version` then `sbx ls --json --no-input`: a sign-in refusal is
-  `action_required` / `sign_in` (`sbx login`), a hypervisor or KVM refusal is `action_required` /
-  `permission`, and anything else is `failed`.
+- **Docker Sandboxes (`sbx`).** Minimum 0.55.0 (`compat.json`); an older `sbx` is `missing` /
+  `outdated`. Docker supports macOS 14 or later on Apple silicon (Homebrew: `brew trust
+  docker/tap`, `brew install docker/tap/sbx`, analytics off), Windows 11 on x64 with the Windows
+  Hypervisor Platform feature (`winget install --id Docker.sbx`, current user; turning the feature
+  on is an elevated command ADEA shows) and Ubuntu 24.04 or later on x64/arm64 (Docker's apt
+  repository and `apt install docker-sbx`, shown, never run). An Intel Mac, macOS before 14,
+  Windows before 11 or on Arm, and Linux without `/dev/kvm` are `unsupported`; Linux with
+  `/dev/kvm` but no read/write access to it is `action_required` with the `kvm` group command.
+  Other Linux distributions are never `unsupported` for their distribution alone: Docker
+  publishes no package there, but its own binary runs wherever KVM works, so an installed `sbx`
+  is checked like anywhere else and a missing one is `missing` (Arch and distributions built on
+  it get the community AUR `docker-sbx` command, others Docker's install page). Docker Desktop
+  and Docker Engine are not needed; a Docker sign-in is. Readiness is `sbx version` then `sbx ls
+  --json --no-input`: a sign-in refusal is `action_required` / `sign_in` (`sbx login`), a
+  hypervisor or KVM refusal is `action_required` / `permission`, and anything else is `failed`.
+  On Windows the sign-in lives in Windows Credential Manager, which `sbx` reads only from the
+  person's interactive desktop session: an `sbx` started over SSH reads as signed out there. A
+  Docker Sandboxes daemon restart or upgrade stops every sandbox, detached ones included, and
+  their guest processes; ADEA reports each such session as stopped with Restart, never as
+  running.
+
+### Execution support matrix (adea#336)
+
+Which execution mode runs where, as the shipped providers and prerequisite checks decide it. The
+release-gate record of what has been qualified on each platform, and what is still waiting for a
+device run, is [the Dev view execution qualification](../evidence/dev-view-execution-qualification.md).
+
+| Mode     | This computer: macOS          | This computer: Windows 11    | This computer: Linux                                                                    | SSH or paired machine                 |
+| -------- | ----------------------------- | ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
+| Local    | Yes, GitButler recommended    | Yes, without GitButler       | Yes, GitButler recommended                                                              | Yes, in the machine's approved roots  |
+| Worktree | Yes (needs Git 2.23.0+)       | Yes (needs Git 2.23.0+)      | Yes (needs Git 2.23.0+)                                                                 | No: worktrees run on this computer    |
+| Sandbox  | Apple silicon, macOS 14+ only | x64 with Hypervisor Platform | `/dev/kvm`; Ubuntu 24.04+ supported by Docker, other distributions with Docker's binary | No: the provider serves this computer |
+
+- Sandbox always needs `sbx` 0.55.0 or later and a Docker sign-in on the machine that runs it.
+- Local and Worktree run without GitButler everywhere; GitButler has no Windows integration.
+- The legacy Worktrees switch never migrates to Sandbox, and no mode ever falls back to another
+  mode or machine.

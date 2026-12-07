@@ -1,0 +1,141 @@
+# Dev view execution qualification (adea#336)
+
+This is the release-gate record for milestone 4 (execution modes, machines, sandboxes and
+onboarding: adea#325 to adea#338). It is a work map, not a pass report. A platform cell passes
+only when it names a device run; until then it says `pending device run`. Combinations the product
+does not offer say `unsupported:` (or `n/a:`) with the reason, and are never counted as passing.
+`scripts/dev-view-execution-qualification.test.ts` reads this file and fails when a row loses a
+platform cell, a cell claims a result without a run id, or a test it names no longer exists.
+
+- Spec and support matrix: [docs/specs/dev-runtime.md](../specs/dev-runtime.md) ("Execution
+  modes", "Sandbox sessions", "Execution prerequisites", "Execution support matrix").
+- The "Covered by" section lists the deterministic tests (fakes and fixtures, no device) that run
+  in each package's own unit lane: `bun run test` in `apps/desktop`, `packages/dev-view`,
+  `packages/types` and `packages/workspace-ui`, and `bun test scripts/*.test.ts`. They hold on every
+  platform because each one sets the platform facts it needs.
+- Device runs follow the milestone's device runbook (kept with the milestone notes, outside the
+  repository). A completed run replaces `pending device run` with `device run <id>`, where the id
+  names the run's log (for example `device run 336-omarchy-2026-12-08`).
+- Real provider smoke tests and cross-host/session sentinel tests in the test-suite repository
+  and CI are tracked separately; this file does not claim them.
+
+## Cell vocabulary
+
+| Cell                 | Meaning                                                                    |
+| -------------------- | -------------------------------------------------------------------------- |
+| `device run <id>`    | Passed on that platform in the named run.                                  |
+| `pending device run` | Supported there; no device evidence yet.                                   |
+| `unsupported: <why>` | The product refuses this combination, with the reason it shows.            |
+| `n/a: <why>`         | The scenario does not arise on that platform (for example no legacy data). |
+
+## Matrix
+
+Platforms: macOS on Apple silicon (macOS 14+); Windows 11 x64; Ubuntu 24.04+ (VM 103 for
+Sandbox); Arch Linux with the community AUR `docker-sbx` (omarchy); a remote or headless host that
+this computer reaches over SSH (an SSH machine, Herdr Core installed there).
+
+| ID  | Scenario                                                                                                             | macOS (Apple silicon)                     | Windows 11                             | Linux Ubuntu 24.04+      | Linux Arch (community sbx) | Remote/headless SSH host                          |
+| --- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------- | ------------------------ | -------------------------- | ------------------------------------------------- |
+| Q01 | Fresh profile: Dev view setup (welcome, machines, mode, agents, first project)                                       | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q02 | Existing profile: no setup shown, projects and sessions kept, old sessions read their mode from their checkout       | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q03 | One host: This computer only                                                                                         | pending device run                        | pending device run                     | pending device run       | pending device run         | n/a: always a second machine                      |
+| Q04 | Multiple hosts: This computer plus SSH and paired machines, same repository on two hosts                             | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q05 | Local mode: every session and pane in the project folder, never deleted                                              | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q06 | Local with GitButler: a branch per session, turn-end commits                                                         | pending device run                        | unsupported: no GitButler on Windows   | pending device run       | pending device run         | unsupported: GitButler runs on this computer only |
+| Q07 | Worktree mode: one worktree per session from the chosen ref                                                          | pending device run                        | pending device run                     | pending device run       | pending device run         | unsupported: worktrees run on this computer only  |
+| Q08 | Sandbox mode: create from the main checkout, panes in guest tmux, guest reads                                        | pending device run                        | pending device run                     | pending device run       | pending device run         | unsupported: Sandbox runs on this computer only   |
+| Q09 | Sandbox on unsupported hardware or OS                                                                                | unsupported: Intel Mac or macOS before 14 | unsupported: Windows before 11, or Arm | unsupported: no /dev/kvm | unsupported: no /dev/kvm   | unsupported: Sandbox runs on this computer only   |
+| Q10 | Per-machine default and project override, session choice wins                                                        | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q11 | Multiple agents and panes in one session reach only that session's resource                                          | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q12 | Both tab layouts (horizontal tabs, vertical sidebar)                                                                 | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q13 | Migration of the legacy Worktrees switch (`auto`/`on`/`off`, damaged values)                                         | pending device run                        | pending device run                     | pending device run       | pending device run         | n/a: no legacy switch there                       |
+| Q14 | Disconnected host and reconnect: exact session, resource and panes, no fallback                                      | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q15 | Host or daemon lost mid-create: one session per key, no half-made resource, no fallback                              | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q16 | Target-side auth and revoke (pairing grant, SSH key, Docker sign-in) while a session is open                         | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q17 | Install failure, Not now (defer) and resume, per machine                                                             | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q18 | Safe cleanup: dirty, unpushed, leased or adopted work is never deleted silently                                      | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q19 | Sandbox credential isolation: no SSH agent, token or host env in `sbx` children or panes; telemetry off              | pending device run                        | pending device run                     | pending device run       | pending device run         | unsupported: Sandbox runs on this computer only   |
+| Q20 | Sandbox filesystem isolation: base checkout read-only to the guest, nothing reaches the host, refs cleaned on delete | pending device run                        | pending device run                     | pending device run       | pending device run         | unsupported: Sandbox runs on this computer only   |
+| Q21 | Docker Sandboxes daemon restart stops every sandbox: session reads stopped with Restart                              | pending device run                        | pending device run                     | pending device run       | pending device run         | unsupported: Sandbox runs on this computer only   |
+| Q22 | #337 Machines settings group with its four pages                                                                     | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q23 | #337 shared target selector, This computer first (local-first default)                                               | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q24 | #337 independent host settings (each machine's default stored for that machine)                                      | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q25 | #337 stale-response fencing (machine switch, slow replies, settings saves)                                           | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q26 | #337 offline and read-only machines                                                                                  | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q27 | #337 workspace provider and permissions semantics unchanged                                                          | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q28 | #337 navigation, search and deep links (shortcuts open a machine's page)                                             | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q29 | #337 consistency across onboarding, Settings and session or project shortcuts                                        | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q30 | #338 every session tool routes through the session's context                                                         | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q31 | #338 pane detach and reconnect                                                                                       | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q32 | #338 archived and deleted resources                                                                                  | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q33 | #338 permissions: view-only grants read, revoked grants stop every tool                                              | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q34 | #338 isolated file, Git and preview operations; cross-host and cross-session sentinels                               | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+| Q35 | Chat View first run (#189) does not regress                                                                          | pending device run                        | pending device run                     | pending device run       | pending device run         | n/a: Chat View runs in the app                    |
+| Q36 | Existing terminal and remote workflows do not regress                                                                | pending device run                        | pending device run                     | pending device run       | pending device run         | pending device run                                |
+
+The reasons in full: Docker Sandboxes needs Apple silicon and macOS 14 or later, Windows 11 on x64
+with the Windows Hypervisor Platform, and `/dev/kvm` on Linux (nested virtualization in a VM). The
+Sandbox provider, Worktree mode and the GitButler integration serve the computer the app runs on;
+an SSH machine runs Local sessions in its approved roots. GitButler has no Windows integration, so
+Local runs without it there.
+
+## Covered by
+
+Deterministic tests per row (fakes and fixtures, no device):
+
+- Q01: `packages/workspace-ui/tests/unit/dev-onboarding.test.tsx`, `packages/dev-view/tests/center-empty.test.ts`, `apps/desktop/tests/execution-mode-migration.test.ts`
+- Q02: `packages/workspace-ui/tests/unit/dev-onboarding.test.tsx`, `packages/types/tests/execution-mode.test.ts`, `apps/desktop/tests/project-session-register.test.ts`
+- Q03: `packages/dev-view/tests/machine-directory.test.ts`, `packages/dev-view/tests/execution-modes.test.tsx`
+- Q04: `packages/types/tests/project-binding.test.ts`, `packages/dev-view/tests/machine-directory.test.ts`, `packages/types/tests/session-execution-routing.test.ts`, `apps/desktop/tests/peer-dev.test.ts`
+- Q05: `apps/desktop/tests/execution-providers.test.ts`, `packages/types/tests/session-execution-routing.test.ts`
+- Q06: `apps/desktop/tests/gitbutler-host.test.ts`, `apps/desktop/tests/gitbutler-session-branches.test.ts`, `packages/workspace-ui/tests/unit/source-control-settings.test.tsx`
+- Q07: `apps/desktop/tests/execution-providers.test.ts`, `packages/types/tests/session-execution-routing.test.ts`, `packages/dev-view/tests/worktree-follow.test.tsx`
+- Q08: `apps/desktop/tests/sandbox-execution-provider.test.ts`, `apps/desktop/tests/sandbox-sessions.test.ts`, `packages/dev-view/tests/sandbox-sessions.test.ts`, `packages/types/tests/sandbox-session.test.ts`
+- Q09: `apps/desktop/tests/prerequisites-service.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`
+- Q10: `packages/types/tests/execution-mode.test.ts`, `packages/dev-view/tests/execution-modes.test.tsx`, `apps/desktop/tests/project-session-register.test.ts`
+- Q11: `packages/dev-view/tests/session-execution-context.test.ts`, `apps/desktop/tests/execution-providers.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`
+- Q12: `packages/dev-view/tests/session-layout.test.ts`, `packages/dev-view/tests/sidebar-first-render.test.tsx`, `packages/dev-view/tests/execution-modes.test.tsx`
+- Q13: `packages/types/tests/execution-mode.test.ts`, `apps/desktop/tests/execution-mode-migration.test.ts`, `apps/desktop/tests/gitbutler-host.test.ts`, `packages/workspace-ui/tests/unit/preferences.test.ts`, `packages/workspace-ui/tests/unit/source-control-settings.test.tsx`
+- Q14: `packages/dev-view/tests/session-execution-context.test.ts`, `packages/types/tests/session-execution-routing.test.ts`, `apps/desktop/tests/execution-providers.test.ts`, `packages/dev-view/tests/machines-settings.test.tsx`, `apps/desktop/tests/lan-discovery.test.ts`
+- Q15: `packages/dev-view/tests/chat-conversation-model.test.ts`, `apps/desktop/tests/project-session-register.test.ts`, `apps/desktop/tests/sandbox-failure-paths.test.ts`, `apps/desktop/tests/execution-providers.test.ts`
+- Q16: `apps/desktop/tests/direct-pairing.test.ts`, `apps/desktop/tests/peer-dev.test.ts`, `apps/desktop/tests/ssh-config.test.ts`, `packages/types/tests/session-execution-routing.test.ts`, `apps/desktop/tests/sandbox-failure-paths.test.ts`
+- Q17: `apps/desktop/tests/prerequisites-service.test.ts`, `packages/dev-view/tests/prerequisites.test.tsx`, `packages/workspace-ui/tests/unit/dev-onboarding.test.tsx`
+- Q18: `apps/desktop/tests/execution-providers.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`, `packages/types/tests/session-execution-routing.test.ts`, `apps/desktop/tests/project-session-register.test.ts`
+- Q19: `apps/desktop/tests/sandbox-execution-provider.test.ts`, `apps/desktop/tests/sandbox-sessions.test.ts`, `apps/desktop/tests/sandbox-failure-paths.test.ts`, `scripts/check-privacy-children.test.ts`
+- Q20: `packages/dev-view/tests/session-execution-context.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`, `apps/desktop/tests/sandbox-sessions.test.ts`
+- Q21: `apps/desktop/tests/sandbox-sessions.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`, `packages/dev-view/tests/sandbox-sessions.test.ts`
+- Q22: `packages/workspace-ui/tests/unit/settings-section.test.ts`, `packages/dev-view/tests/machines-settings.test.tsx`
+- Q23: `packages/dev-view/tests/execution-modes.test.tsx`, `packages/dev-view/tests/machine-directory.test.ts`
+- Q24: `packages/dev-view/tests/execution-modes.test.tsx`
+- Q25: `packages/dev-view/tests/execution-modes.test.tsx`, `packages/dev-view/tests/prerequisites.test.tsx`, `apps/web/test/desktop-settings.test.ts`
+- Q26: `packages/dev-view/tests/execution-modes.test.tsx`, `packages/dev-view/tests/prerequisites.test.tsx`
+- Q27: `packages/workspace-ui/tests/unit/settings-section.test.ts`, `packages/dev-view/tests/permissions-model.test.ts`
+- Q28: `packages/dev-view/tests/execution-modes.test.tsx`, `packages/workspace-ui/tests/unit/settings-section.test.ts`
+- Q29: `packages/workspace-ui/tests/unit/dev-onboarding.test.tsx`, `packages/dev-view/tests/execution-modes.test.tsx`, `packages/workspace-ui/tests/unit/source-control-settings.test.tsx`, `apps/desktop/tests/execution-mode-migration.test.ts`
+- Q30: `packages/types/tests/session-execution-routing.test.ts`, `packages/dev-view/tests/session-execution-context.test.ts`, `packages/dev-view/tests/sandbox-sessions.test.ts`
+- Q31: `packages/types/tests/session-execution-routing.test.ts`, `packages/dev-view/tests/session-execution-context.test.ts`, `apps/desktop/tests/sandbox-sessions.test.ts`
+- Q32: `apps/desktop/tests/project-session-register.test.ts`, `apps/desktop/tests/execution-providers.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`
+- Q33: `packages/types/tests/session-execution-routing.test.ts`, `apps/desktop/tests/peer-dev.test.ts`, `apps/desktop/tests/dev-runtime-terminal-roots.test.ts`
+- Q34: `packages/dev-view/tests/session-execution-context.test.ts`, `packages/types/tests/session-execution-routing.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`
+- Q35: `packages/dev-view/tests/center-empty.test.ts`, `apps/web/test/desktop-first-run-chat.test.ts`, `apps/web/e2e/desktop-first-run-chat.spec.ts`
+- Q36: `apps/desktop/tests/dev-runtime-terminal-roots.test.ts`, `packages/dev-view/tests/machines-controller.test.ts`, `apps/desktop/tests/cli.test.ts`, `apps/web/e2e/dev-view-runtime-terminal.spec.ts`
+
+## Known gaps found while mapping
+
+These are not failures of a device run; they are open items the matrix makes visible.
+
+- Q12: the session tab shows the mode mark only in the horizontal layout
+  (`packages/dev-view/src/sidebar/session-tabs.tsx`); vertical sidebar session rows have none.
+- Q08, Q11: harnesses, opening a file's bytes, writes, staging, commits, watchers and the port
+  forwarding UI are "Unavailable in Sandbox" (adea#329 scope); a Sandbox session runs shells only.
+- Q15: when Docker Sandboxes stops answering mid-create and the cleanup `sbx rm --force` fails as
+  well, the provider still drops its record, so a half-made `adea-<hash>` sandbox can stay behind
+  with nothing in ADEA naming it (`apps/desktop/shell/src/dev-runtime/execution/sandbox/provider.ts`,
+  `prepare`). Resources does not list sandboxes yet.
+- Q19 on Windows: a pane's host launch has no `env -u` wrapper there; the device run checks that
+  no SSH agent reaches the guest (`sbx` forwards the creating client's agent).
+- Q16 on Windows: `sbx` reads its Docker sign-in only from the interactive desktop session, so a
+  device run drives it through a scheduled task in that session, never over SSH.
+- Q10, Q24: the planner for folding per-workspace legacy choices into project overrides
+  (`planExecutionModeMigration`) is tested but not called by the app yet; the shipped migration is
+  the lazy, per-machine read.
