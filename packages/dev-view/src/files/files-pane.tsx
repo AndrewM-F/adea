@@ -102,6 +102,8 @@ export type FilesPaneProps = Readonly<{
    * whenever a node had more than one.
    */
   worktreeId?: string
+  /** A session is selected: its worktree is the only one to show, none known shows none. */
+  sessionScoped?: boolean
   /**
    * The open file's worktree-relative path, when it belongs to this pane's
    * worktree. The tree marks that row with the shared selected-row
@@ -259,6 +261,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   const { worktree, refresh: reloadContext } = createWorktreePaneContext({
     runtime: props.runtime,
     worktreeId: () => props.worktreeId,
+    strict: () => props.sessionScoped === true,
     reset: resetForWorktree,
     onMissing: () => {
       setShownContext(undefined)

@@ -89,6 +89,19 @@ import type { LayoutStorage } from './layout/storage'
 import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
 import type { CanonicalRuntimeBinding } from './utility-context'
+import {
+  createSessionContextResolver,
+  createSessionRoutedRuntime,
+  readSessionExecutionContext,
+} from './execution/session-execution-context'
+import { deviceFolderHostId } from '@adea-ai/types/machine-host'
+import type { SessionExecutionContext } from '@adea-ai/types/execution-mode'
+import {
+  sessionToolAvailability,
+  type SessionRoutingAuthority,
+  type SessionTool,
+  type SessionToolAvailability,
+} from '@adea-ai/types/session-execution-routing'
 import { createSharedDevUtilityOwner, type SharedDevUtilityOwner } from './utility-owner'
 import { createCurrentSignal } from './current-signal'
 import { utilityPaneById } from './utility-preferences'
@@ -663,14 +676,48 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const newTerminalWith = createExclusiveRunner()
   /** Sessions whose harness launch passed its deadline after dispatch and has not answered yet. */
   const harnessLaunchInFlight = new Set<string>()
+  /**
+   * The selected session's execution context (adea#338), read from its host. Every tool of the
+   * session routes through it: `routedRuntime` refuses a session command the context does not
+   * route (labelled, never redirected to the project checkout or another machine).
+   */
+  const [sessionExecution, setSessionExecution] = createCurrentSignal<
+    SessionExecutionContext | undefined
+  >(undefined)
+  const sessionContexts = createSessionContextResolver(setSessionExecution)
+  onCleanup(() => sessionContexts.dispose())
+  const sessionRoutingAuthority = (): SessionRoutingAuthority => {
+    const scope = props.runtime.preferenceScope?.()
+    const state = props.runtime.state()
+    return {
+      ...(scope ? { runtimeHostId: deviceFolderHostId(scope.runtimeNodeId) } : {}),
+      granted: !(state.status === 'unavailable' && state.reason === 'runtime_node_revoked'),
+    }
+  }
+  const routedRuntime = createSessionRoutedRuntime(props.runtime, {
+    resolver: sessionContexts,
+    authority: sessionRoutingAuthority,
+  })
+  /** A tool's state for the selected session; undefined with none selected or still resolving. */
+  const sessionTool = (tool: SessionTool): SessionToolAvailability | undefined => {
+    const context = sessionExecution()
+    return context ? sessionToolAvailability(context, tool, sessionRoutingAuthority()) : undefined
+  }
+  /** The tool's label when the selected session cannot run it now, after its context settles. */
+  const sessionToolRefusal = async (tool: SessionTool): Promise<string | undefined> => {
+    if (fixtureMode() || !sessionContexts.selectedSessionId()) return undefined
+    const context = await sessionContexts.settled().catch(() => undefined)
+    const result = sessionToolAvailability(context, tool, sessionRoutingAuthority())
+    return result.state === 'unavailable' ? result.label : undefined
+  }
   // Creating and ending terminals loads on first use; the shell owns the guards.
   const openTerminalLazily = (options: Omit<OpenTerminalOptions, 'execute'>) =>
     loadTerminals().then(
       (terminals) =>
         terminals.openTerminal({
           ...options,
-          runtime: props.runtime,
-          execute: (command) => props.runtime.execute(command),
+          runtime: routedRuntime,
+          execute: (command) => routedRuntime.execute(command),
         }),
       (): OpenTerminalResult => ({
         ok: false,
@@ -875,6 +922,46 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   )
   const selectedSessionWorktreeId = createMemo(
     () => selectedSessionRecord()?.worktreeId || undefined
+  )
+  // Re-read the selected session's context whenever its binding, the runtime or the scope
+  // changes; a switch aborts the read in flight and clears the previous session's context first.
+  createEffect(
+    () => {
+      const session = selectedSessionRecord()
+      const scope = activeScope()
+      const projectId = selectedProject()
+      if (fixtureMode() || !session || !scope || !projectId) return undefined
+      const status = props.runtime.state().status
+      return {
+        key: JSON.stringify([
+          scope.accountId,
+          scope.workspaceId,
+          scope.runtimeNodeId,
+          projectId,
+          session.id,
+          session.worktreeId,
+          session.generation,
+          session.state,
+          session.executionMode,
+          status,
+        ]),
+        scope,
+        projectId,
+        session,
+      }
+    },
+    (next) => {
+      if (!next) {
+        sessionContexts.select(undefined)
+        return
+      }
+      sessionContexts.select({
+        key: next.key,
+        sessionId: next.session.id,
+        resolve: () =>
+          readSessionExecutionContext(props.runtime, next.scope, next.projectId, next.session),
+      })
+    }
   )
   // Chat needs a host surface and a selected session; otherwise the session stays a terminal.
   const sessionSurface = () =>
@@ -1210,6 +1297,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       setAnnouncement('A terminal is already starting.')
       return
     }
+    // The session's context decides where its terminals run; a context that cannot run one says
+    // so rather than opening a shell anywhere else.
+    const refused = await sessionToolRefusal('terminal')
+    if (refused) {
+      reportTerminalFailure(refused)
+      return
+    }
     await newTerminalWith.run(async () => {
       setNewTerminalPending(true)
       try {
@@ -1361,6 +1455,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
     if (harnessLaunchInFlight.has(target.runtimeSessionId)) {
       setAnnouncement('The default harness is still starting.')
+      return
+    }
+    const refusedHarness = await sessionToolRefusal('harness_tui')
+    if (refusedHarness) {
+      reportTerminalFailure(refusedHarness)
       return
     }
     let fallback = launch === undefined
@@ -1974,6 +2073,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const filesWorktreeId = () =>
     filesSectionWorktreeId({
       browsedCheckoutId: browseCheckoutId(),
+      sessionSelected: !fixtureMode() && Boolean(selectedSession()),
       sessionWorktreeId: selectedSessionWorktreeId(),
       projectCheckoutId: projectCheckoutId(),
     })
@@ -2635,8 +2735,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               <FileSourceControlSlot
                 panes={panesOfSide('left')}
                 visiblePane={filesPane()}
-                runtime={props.runtime}
+                runtime={routedRuntime}
                 runtimeSessionId={browseCheckoutId() ? undefined : selectedSession() || undefined}
+                sessionToolLabel={(tool) => {
+                  if (browseCheckoutId() || fixtureMode()) return undefined
+                  const result = sessionTool(tool)
+                  return result?.state === 'unavailable' ? result.label : undefined
+                }}
                 sessionWorktreeId={filesWorktreeId()}
                 location={browseCheckoutId() ? undefined : selectedLocation()}
                 scope={activeScope()}
@@ -2998,6 +3103,15 @@ function PaneProviderState(props: {
   )
 }
 
+/** A session tool its context cannot run now, by its label (adea#338). */
+function SessionToolState(props: { label: string }) {
+  return (
+    <div class="dev-pane-state" data-session-tool-state="">
+      <p class="dev-pane-state__line">{props.label}</p>
+    </div>
+  )
+}
+
 function FileSourceControlSlot(props: {
   panes: readonly DevUtilityPreference[]
   visiblePane: DevUtilityPreference | undefined
@@ -3015,6 +3129,12 @@ function FileSourceControlSlot(props: {
    */
   location: DevNavLocationTarget | undefined
   scope: Scope | undefined
+  /**
+   * Why the selected session cannot run a tool now (offline, starting, a sandbox before its
+   * provider), as its label; undefined when it can or no session is selected. The pane shows the
+   * label instead of reading any other folder.
+   */
+  sessionToolLabel?: (tool: SessionTool) => string | undefined
   /**
    * The open editor file's relative path, when it belongs to the session's
    * worktree — the Files tree marks that row as selected.
@@ -3046,13 +3166,18 @@ function FileSourceControlSlot(props: {
   const [branch, setBranch] = createCurrentSignal<string>()
   const [root, setRoot] = createCurrentSignal<string>()
   let branchRead = 0
+  // Memos, so the panes stay mounted while a context resolves: only a new label swaps them.
+  const filesLabel = createMemo(() => props.sessionToolLabel?.('files_read'))
+  const sourceControlLabel = createMemo(() => props.sessionToolLabel?.('source_control'))
+  // A selected session's tools act on its own worktree only: none known is nothing to show.
+  const sessionScoped = () => props.runtimeSessionId !== undefined
   createEffect(
-    () => [props.scope, props.sessionWorktreeId, runtimeReady()] as const,
-    ([scope, worktreeId, ready]) => {
+    () => [props.scope, props.sessionWorktreeId, runtimeReady(), sessionScoped()] as const,
+    ([scope, worktreeId, ready, scoped]) => {
       const read = ++branchRead
       setBranch(undefined)
       setRoot(undefined)
-      if (!scope || !ready) return
+      if (!scope || !ready || (scoped && worktreeId === undefined)) return
       void resolveWorktreeContext(props.runtime, scope, worktreeId)
         .then((context) => {
           // The worktree read names the full ref; the bar names the branch as a person reads it.
@@ -3100,10 +3225,14 @@ function FileSourceControlSlot(props: {
         </Loading>
       )
     }
+    const label = pane === 'files' ? filesLabel() : sourceControlLabel()
+    if (runtimeReady() && label !== undefined && (pane === 'files' || pane === 'source_control'))
+      return <SessionToolState label={label} />
     if (pane === 'files') {
       return runtimeReady() ? (
         <FilesPane
           runtime={props.runtime}
+          sessionScoped={sessionScoped()}
           worktreeId={props.sessionWorktreeId}
           openPath={props.openPath}
           followFolder={props.followFolder}

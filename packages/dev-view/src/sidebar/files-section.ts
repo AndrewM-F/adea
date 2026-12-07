@@ -58,6 +58,8 @@ export function setFilesSection(change: Partial<FilesSectionState>): void {
 export type FilesSectionRootInput = Readonly<{
   /** The checkout of a project row the person just clicked, while that click stands. */
   browsedCheckoutId?: string | undefined
+  /** Whether a session is selected; its worktree, when known, is then the only answer. */
+  sessionSelected?: boolean
   /** The selected session's own worktree, when one is selected and its worktree is known. */
   sessionWorktreeId?: string | undefined
   /** The selected project's main checkout. */
@@ -66,10 +68,14 @@ export type FilesSectionRootInput = Readonly<{
 
 /**
  * The worktree Files and Source control show. A project is a folder, so a clicked project row
- * shows its checkout at once, whatever is selected; else the selected session's worktree; else
- * the selected project's checkout, also while the selected session's worktree is not known, so
- * Files never falls back to whichever worktree on the node is ready first (another project's).
+ * shows its checkout at once, whatever is selected; else the selected session's worktree; else,
+ * with no session selected, the selected project's checkout, so Files never falls back to
+ * whichever worktree on the node is ready first (another project's). A selected session whose
+ * worktree is not known shows nothing yet: its tools run in its own context only, never in the
+ * project's checkout (adea#338).
  */
 export function filesSectionWorktreeId(input: FilesSectionRootInput): string | undefined {
-  return input.browsedCheckoutId ?? input.sessionWorktreeId ?? input.projectCheckoutId
+  if (input.browsedCheckoutId !== undefined) return input.browsedCheckoutId
+  if (input.sessionSelected) return input.sessionWorktreeId
+  return input.sessionWorktreeId ?? input.projectCheckoutId
 }
