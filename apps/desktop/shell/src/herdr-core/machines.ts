@@ -69,6 +69,8 @@ type SshConfigHost = Readonly<{
   source: 'ssh-config' | 'known-hosts' | 'tailscale'
   /** A tailnet machine's short name to show. */
   label?: string
+  /** ssh reaches it through another host (`ProxyJump` / `ProxyCommand`). */
+  proxied?: boolean
 }>
 
 /** The programs that read the person's SSH setup; replaced in tests. */
@@ -603,6 +605,7 @@ export function createMachines(input: {
       known,
       source,
       ...(tailnet ? { label: tailnet.label } : {}),
+      ...(host.proxied ? { proxied: true } : {}),
     }
   }
 

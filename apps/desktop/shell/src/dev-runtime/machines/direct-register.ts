@@ -9,6 +9,7 @@ import type {
   DirectMachine,
   MachineDirection,
   MachineKind,
+  NearbyMachines,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
@@ -18,6 +19,7 @@ import {
   type DirectMachines,
 } from '../../pi-device/direct-machines'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
+import type { LanBrowser } from '../../lan/lan-discovery'
 import type { ChannelAuthority } from '../channel/authority'
 
 const ERROR_CODE: Record<DirectMachineErrorCode, DevError['code']> = {
@@ -55,6 +57,8 @@ export function registerDirectMachinesRuntime(input: {
   direct: DirectMachines
   /** Kinds and directions the person chose; without it machines are listed bare. */
   meta?: MachineMeta
+  /** ADEA machines advertising on the LAN (adea#331); without it nearby reads as unavailable. */
+  lan?: LanBrowser
   now?: () => number
 }): readonly DevOperation[] {
   const now = input.now ?? Date.now
@@ -119,6 +123,32 @@ export function registerDirectMachinesRuntime(input: {
         items: (await input.direct.use(body.id as string | undefined)).map(described),
         observedAt: new Date(now()).toISOString(),
       }))
+    },
+    'dev.machine.nearby': async (command) => {
+      requireScope(command)
+      devOperationDecoders['dev.machine.nearby'].request(command.body)
+      if (!input.lan)
+        return {
+          status: 'unavailable',
+          reason: 'Local discovery is not available here.',
+          items: [],
+          observedAt: new Date(now()).toISOString(),
+        } satisfies NearbyMachines
+      const seen = input.lan.snapshot()
+      // A machine paired already is marked by its code: seeing it again adds no second row.
+      const paired = new Map(
+        input.direct
+          .list()
+          .filter((machine) => machine.state !== 'revoked')
+          .map((machine) => [machine.machineCode, machine.id])
+      )
+      return {
+        ...seen,
+        items: seen.items.map((item) => {
+          const pairedId = paired.get(item.machineCode)
+          return pairedId ? { ...item, pairedId } : item
+        }),
+      } satisfies NearbyMachines
     },
     'dev.machine.directRemove': async (command) => {
       requireScope(command)

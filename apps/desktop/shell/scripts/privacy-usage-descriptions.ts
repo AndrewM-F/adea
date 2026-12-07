@@ -13,6 +13,9 @@ export const PRIVACY_USAGE_DESCRIPTIONS: Readonly<Record<string, string>> = Obje
   NSMicrophoneUsageDescription: 'ADEA uses the microphone for dictation and voice input.',
   NSSpeechRecognitionUsageDescription: 'ADEA turns your speech into text for dictation.',
   NSAppleEventsUsageDescription: 'ADEA scripts apps on this Mac when you ask an agent to.',
+  // Add machine › Nearby asks the LAN for ADEA machines (src/lan/lan-discovery.ts); macOS asks
+  // the person before an app sends anything to its local network.
+  NSLocalNetworkUsageDescription: 'ADEA looks for your other ADEA machines on this network.',
 })
 
 function xmlEscape(value: string): string {

@@ -1359,6 +1359,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.machine.nearby': {
+    body: '{}',
+    capabilities: ['dev.machine.manage'],
+    reply: 'NearbyMachines',
+    resource: null,
+    stream: null,
+  },
   'dev.machine.fileList': {
     body: '{ rootId: string; path?: string(0..4096) }',
     capabilities: ['dev.machine.read'],

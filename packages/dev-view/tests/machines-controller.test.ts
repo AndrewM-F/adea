@@ -11,14 +11,18 @@ import type {
   DirectMachine,
   Machine,
   MachineRoot,
+  NearbyMachine,
+  NearbyMachines,
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '../src/platform'
 import type { DevUtilityContext } from '../src/utility-context'
 import {
   createMachinesController,
+  isPairCode,
   isPairInvite,
   machineNameFor,
+  nearbyInvite,
   pairNameFor,
   parseMachineInput,
 } from '../src/machines/machines-controller'
@@ -46,6 +50,10 @@ type World = {
   /** Questions ssh is waiting on, and what each was answered with (`null` for a cancel). */
   prompts?: AskpassPrompt[]
   answers?: Record<string, string | null>
+  /** The code a pairing takes (`RIGHT-CODE` unless set), and the machine code that answers. */
+  pairCode?: string
+  answeringCode?: string
+  nearby?: NearbyMachines
 }
 
 function fakeRuntime(world: World) {
@@ -154,13 +162,13 @@ function fakeRuntime(world: World) {
         case 'dev.machine.directList':
           return ok({ items: world.direct ?? [], observedAt: '2026-11-01T00:00:00Z' })
         case 'dev.machine.directPair': {
-          if (!String(body.invite).startsWith('adea-pair:RIGHT-CODE@'))
+          if (!String(body.invite).startsWith(`adea-pair:${world.pairCode ?? 'RIGHT-CODE'}@`))
             return refuse('permission_denied', 'the code is wrong or has expired')
           const machine: DirectMachine = {
             id: `direct-${(world.direct ?? []).length + 1}`,
             name: String(body.name),
             addresses: [String(body.invite).split('@')[1]!],
-            machineCode: 'ABCD-EFGH',
+            machineCode: world.answeringCode ?? 'ABCD-EFGH',
             sessionCode: 'IJKL-MNOP',
             pairedAt: '2026-11-01T00:00:00Z',
             state: 'reachable',
@@ -195,6 +203,10 @@ function fakeRuntime(world: World) {
           world.direct = (world.direct ?? []).filter((machine) => machine.id !== body.id)
           return found ? ok(found) : refuse('not_found', 'no paired machine has that id')
         }
+        case 'dev.peer.list':
+          return ok({ items: [], observedAt: '2026-11-01T00:00:00Z' })
+        case 'dev.machine.nearby':
+          return ok(world.nearby ?? { status: 'on', items: [], observedAt: '2026-11-01T00:00:00Z' })
         default:
           throw new Error(`unexpected operation ${command.operation}`)
       }
@@ -566,6 +578,97 @@ describe('pairing a machine directly', () => {
       await controller.removeDirect('direct-1')
       await settle()
       expect(controller.direct()).toEqual([])
+    })
+  })
+})
+
+describe('pairing a machine seen nearby (adea#331)', () => {
+  const STUDIO: NearbyMachine = {
+    id: 'lan:7K2M-9QXA-3HPT-W4DE',
+    label: 'studio',
+    machineCode: '7K2M-9QXA-3HPT-W4DE',
+    addresses: ['192.168.1.20:3290', '192.168.1.21:3290'],
+    seenAt: '2026-12-06T00:00:00.000Z',
+  }
+
+  test('the pairing line is the code typed here and the routes the machine advertised', () => {
+    expect(isPairCode('abcde-fghjk')).toBe(true)
+    expect(isPairCode('ABCDE FGHJK')).toBe(true)
+    expect(isPairCode('ABCD')).toBe(false)
+    expect(nearbyInvite(STUDIO, ' abcde-fghjk ')).toBe(
+      'adea-pair:ABCDE-FGHJK@192.168.1.20:3290,192.168.1.21:3290'
+    )
+  })
+
+  test('seeing a machine trusts nothing: without its code nothing is sent', async () => {
+    await withController(world(), async (controller, commands) => {
+      expect(await controller.pairNearby(STUDIO, '', 'studio')).toBeUndefined()
+      expect(controller.actionError()).toBe('Type the code shown on that machine.')
+      expect(operations(commands)).not.toContain('dev.machine.directPair')
+    })
+  })
+
+  test('a wrong code pairs nothing', async () => {
+    const state = world({ pairCode: 'ABCDE-FGHJK', answeringCode: STUDIO.machineCode })
+    await withController(state, async (controller) => {
+      expect(await controller.pairNearby(STUDIO, 'ZZZZZ-ZZZZZ', 'studio')).toBeUndefined()
+      await settle()
+      expect(controller.direct()).toEqual([])
+    })
+  })
+
+  test('the right code pairs, and the machine must hold the key it advertised', async () => {
+    const state = world({ pairCode: 'ABCDE-FGHJK', answeringCode: STUDIO.machineCode })
+    await withController(state, async (controller, commands) => {
+      const paired = await controller.pairNearby(STUDIO, 'abcde-fghjk', 'studio', {
+        direction: 'both',
+      })
+      await settle()
+      expect(paired?.machineCode).toBe(STUDIO.machineCode)
+      expect(controller.direct().map((machine) => machine.name)).toEqual(['studio'])
+      expect(
+        commands.find((command) => command.operation === 'dev.machine.directPair')?.body
+      ).toEqual({
+        invite: 'adea-pair:ABCDE-FGHJK@192.168.1.20:3290,192.168.1.21:3290',
+        name: 'studio',
+        direction: 'both',
+      })
+    })
+  })
+
+  test('a machine that answers with another key is unpaired at once', async () => {
+    // Someone else on the LAN advertised studio's routes, and knew a code: not the machine picked.
+    const state = world({ pairCode: 'ABCDE-FGHJK', answeringCode: 'AAAA-BBBB-CCCC-DDDD' })
+    await withController(state, async (controller, commands) => {
+      expect(await controller.pairNearby(STUDIO, 'ABCDE-FGHJK', 'studio')).toBeUndefined()
+      await settle()
+      expect(controller.actionError()).toBe(
+        'The machine that answered is not studio. Nothing was added.'
+      )
+      expect(operations(commands)).toContain('dev.machine.directRemove')
+      expect(controller.direct()).toEqual([])
+    })
+  })
+
+  test('nearby machines are read only while something watches, and an unavailable network says so', async () => {
+    const state = world({
+      nearby: {
+        status: 'unavailable',
+        reason: 'This network does not allow local discovery.',
+        items: [],
+        observedAt: '2026-12-06T00:00:00.000Z',
+      },
+    })
+    await withController(state, async (controller, commands) => {
+      expect(operations(commands)).not.toContain('dev.machine.nearby')
+      const stop = controller.watchNearby()
+      await settle()
+      expect(controller.nearby()?.status).toBe('unavailable')
+      expect(controller.nearby()?.reason).toBe('This network does not allow local discovery.')
+      stop()
+      const reads = operations(commands).filter((op) => op === 'dev.machine.nearby').length
+      await new Promise((resolve) => setTimeout(resolve, 3_200))
+      expect(operations(commands).filter((op) => op === 'dev.machine.nearby')).toHaveLength(reads)
     })
   })
 })

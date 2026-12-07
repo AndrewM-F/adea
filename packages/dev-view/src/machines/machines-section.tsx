@@ -9,12 +9,15 @@ import { Show } from 'solid-js'
 import type { DevUtilityContextReader } from '../utility-context'
 import { createMachinesController } from './machines-controller'
 import { MachinesPane } from './machines-pane'
+import type { MachinePage } from './machine-directory'
 import { pathBrowseFor } from '../path-picker/path-browser'
 
 export type MachinesSectionProps = {
   context: DevUtilityContextReader
-  /** `settings` draws it as Settings › Machines › SSH; the Agents pane keeps its own heading. */
+  /** `settings` draws it as Settings › Machines › Your machines; the Agents pane keeps its own heading. */
   variant?: 'pane' | 'settings'
+  /** Opens a machine's Execution or Agents page; Settings passes it, the Agents pane does not. */
+  onOpenMachinePage?: (machineId: string, page: MachinePage) => void
 }
 
 export function MachinesSection(props: MachinesSectionProps) {
@@ -56,6 +59,14 @@ export function MachinesSection(props: MachinesSectionProps) {
         prompts={machines.prompts()}
         onAnswerPrompt={(id, secret) => void machines.answerPrompt(id, secret)}
         browse={browse}
+        peers={machines.peers()}
+        onRefreshPeers={() => void machines.refreshPeers()}
+        nearby={machines.nearby()}
+        watchNearby={machines.watchNearby}
+        onPairNearby={(machine, code, name, options) =>
+          void machines.pairNearby(machine, code, name, options)
+        }
+        {...(props.onOpenMachinePage ? { onOpenMachinePage: props.onOpenMachinePage } : {})}
       />
     </Show>
   )

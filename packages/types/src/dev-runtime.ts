@@ -1879,7 +1879,46 @@ export type SshConfigHost = Readonly<{
   alreadyAdded?: boolean
   /** A machine added from this host was removed: still listed, but Add all skips it. */
   previouslyRemoved?: boolean
+  /** ssh reaches it through another host (`ProxyJump` or `ProxyCommand`), as `ssh -G` resolved it. */
+  proxied?: boolean
 }>
+
+/**
+ * An ADEA machine on the local network that advertises itself for direct pairing over multicast
+ * DNS (`adea serve --listen=lan --advertise`). Seeing one grants nothing: pairing still takes the
+ * one-time code shown on that machine, and the code it advertises is checked against the key it
+ * pairs with.
+ */
+export type NearbyMachine = Readonly<{
+  /** `lan:` and its machine code: the same machine keeps it across addresses and names. */
+  id: string
+  /** The name it advertises; never trusted as the title of a paired machine. */
+  label: string
+  /** The machine code it advertises, as `adea status` prints it there. */
+  machineCode: string
+  /** Its host name on the LAN, without `.local`. */
+  hostname?: string
+  os?: 'macos' | 'linux' | 'windows'
+  /** `ip:port` routes its pairing listener answers on. */
+  addresses: readonly string[]
+  /** The id of the directly paired machine with the same code, when it is paired already. */
+  pairedId?: string
+  seenAt: string
+}>
+
+/**
+ * Local network discovery as this app sees it. `unavailable` when the network or the OS refuses
+ * multicast (a guest network, a VPN, a firewall); the person can still pair by code or SSH.
+ */
+export type NearbyMachines = Readonly<{
+  status: 'starting' | 'on' | 'unavailable'
+  reason?: string
+  items: readonly NearbyMachine[]
+  observedAt: string
+}>
+
+/** The machine code a nearby machine advertises: four groups of four Crockford base32 symbols. */
+const NEARBY_MACHINE_CODE = /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/
 
 /** A question ssh asked while dialing a machine; the person answers it and it is gone. */
 export type AskpassPrompt = Readonly<{
@@ -5156,7 +5195,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['alias', 'hostname', 'port', 'known'],
-      ['user', 'source', 'label', 'alreadyAdded', 'previouslyRemoved'],
+      ['user', 'source', 'label', 'alreadyAdded', 'previouslyRemoved', 'proxied'],
       path
     )
     stringValue(item.alias, `${path}.alias`, 1, 253)
@@ -5170,9 +5209,47 @@ function namedType(name: string, value: unknown, path: string): unknown {
     )
       fail(`${path}.source`, 'expected ssh-config, known-hosts or tailscale')
     if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 253)
-    for (const key of ['alreadyAdded', 'previouslyRemoved'] as const)
+    for (const key of ['alreadyAdded', 'previouslyRemoved', 'proxied'] as const)
       if (item[key] !== undefined && typeof item[key] !== 'boolean')
         fail(`${path}.${key}`, 'expected boolean')
+    return value
+  }
+  if (name === 'NearbyMachine') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      ['id', 'label', 'machineCode', 'addresses', 'seenAt'],
+      ['hostname', 'os', 'pairedId'],
+      path
+    )
+    stringValue(item.id, `${path}.id`, 1, 64)
+    stringValue(item.label, `${path}.label`, 1, 64)
+    if (!NEARBY_MACHINE_CODE.test(stringValue(item.machineCode, `${path}.machineCode`, 19, 19)))
+      fail(`${path}.machineCode`, 'expected a machine code')
+    if (item.hostname !== undefined) stringValue(item.hostname, `${path}.hostname`, 1, 253)
+    if (item.os !== undefined && !['macos', 'linux', 'windows'].includes(item.os as string))
+      fail(`${path}.os`, 'expected macos, linux or windows')
+    if (!Array.isArray(item.addresses) || item.addresses.length < 1 || item.addresses.length > 8)
+      fail(`${path}.addresses`, 'expected 1 to 8 addresses')
+    item.addresses.forEach((address, index) =>
+      stringValue(address, `${path}.addresses[${index}]`, 1, 64)
+    )
+    if (item.pairedId !== undefined) stringValue(item.pairedId, `${path}.pairedId`, 1, 64)
+    timestamp(item.seenAt, `${path}.seenAt`)
+    return value
+  }
+  if (name === 'NearbyMachines') {
+    const item = record(value, path)
+    exactKeys(item, ['status', 'items', 'observedAt'], ['reason'], path)
+    if (!['starting', 'on', 'unavailable'].includes(item.status as string))
+      fail(`${path}.status`, 'expected starting, on or unavailable')
+    if (item.reason !== undefined) stringValue(item.reason, `${path}.reason`, 1, 256)
+    if (!Array.isArray(item.items) || item.items.length > 32)
+      fail(`${path}.items`, 'expected at most 32 machines')
+    item.items.forEach((entry, index) =>
+      namedType('NearbyMachine', entry, `${path}.items[${index}]`)
+    )
+    timestamp(item.observedAt, `${path}.observedAt`)
     return value
   }
   if (name === 'AskpassPrompt') {
@@ -5557,6 +5634,11 @@ export function decodePeerMachine(value: unknown): PeerMachine {
 export function decodeMachineControlLink(value: unknown): MachineControlLink {
   namedType('MachineControlLink', value, 'machineControlLink')
   return value as MachineControlLink
+}
+
+export function decodeNearbyMachines(value: unknown): NearbyMachines {
+  namedType('NearbyMachines', value, 'nearbyMachines')
+  return value as NearbyMachines
 }
 
 export function decodeSshConfigHost(value: unknown): SshConfigHost {
@@ -6139,6 +6221,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.project.folderRemove': (value) => decodeProjectFolder(value),
   'dev.machine.grantList': (value) => decodeDevRuntimePage(decodeMachineControlGrant, value),
   'dev.machine.grantRevoke': (value) => decodeMachineControlGrant(value),
+  'dev.machine.nearby': (value) => decodeNearbyMachines(value),
   'dev.machine.linkList': (value) => decodeDevRuntimePage(decodeMachineControlLink, value),
   'dev.peer.list': (value) => decodeDevRuntimePage(decodePeerMachine, value),
   'dev.machine.trustKnownHost': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),

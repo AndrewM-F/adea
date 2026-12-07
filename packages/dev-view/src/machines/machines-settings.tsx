@@ -11,25 +11,35 @@ import type { DevRuntimeService } from '../platform'
 import type { DevUtilityContext } from '../utility-context'
 import { ControlLinksSection } from './control-links'
 import { MachinesSection } from './machines-section'
+import type { MachinePage } from './machine-directory'
 
 function settingsContext(runtime: DevRuntimeService): DevUtilityContext {
   const scope = runtime.preferenceScope?.()
   return { view: 'workspace', runtime, ...(scope ? { scope } : {}), revision: 0 }
 }
 
-export function MachinesSettings(props: { runtime?: DevRuntimeService | undefined }) {
+export function MachinesSettings(props: {
+  runtime?: DevRuntimeService | undefined
+  /**
+   * Opens the selected machine's Execution or Agents page. The Machines settings group (adea#337)
+   * passes it; the id is the directory's (`local`, `ssh:`, `direct:`, `device:`).
+   */
+  onOpenMachinePage?: ((machineId: string, page: MachinePage) => void) | undefined
+}) {
   const unavailable = (
-    <SettingsSection title="SSH and direct" bodyLayout="content">
-      <EmptyDescription role="status">
-        SSH and direct machines need the local runtime.
-      </EmptyDescription>
+    <SettingsSection title="Your machines" bodyLayout="content">
+      <EmptyDescription role="status">Other machines need the local runtime.</EmptyDescription>
     </SettingsSection>
   )
   return (
     <Show when={props.runtime} fallback={unavailable}>
       {(runtime) => (
         <Show when={runtime().state().status === 'ready'} fallback={unavailable}>
-          <MachinesSection variant="settings" context={() => settingsContext(runtime())} />
+          <MachinesSection
+            variant="settings"
+            context={() => settingsContext(runtime())}
+            {...(props.onOpenMachinePage ? { onOpenMachinePage: props.onOpenMachinePage } : {})}
+          />
           <ControlLinksSection context={() => settingsContext(runtime())} />
         </Show>
       )}

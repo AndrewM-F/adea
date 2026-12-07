@@ -256,6 +256,7 @@ export const devOperationMetadata = {
   'dev.machine.grantList': { capabilities: capabilities24, resource: null },
   'dev.machine.grantRevoke': { capabilities: capabilities23, resource: null },
   'dev.machine.linkList': { capabilities: capabilities24, resource: null },
+  'dev.machine.nearby': { capabilities: capabilities23, resource: null },
   'dev.machine.fileList': { capabilities: capabilities24, resource: null },
   'dev.machine.fileRead': { capabilities: capabilities24, resource: null },
   'dev.machine.fileWrite': { capabilities: capabilities25, resource: null },

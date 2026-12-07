@@ -153,7 +153,8 @@ describe('Dev Runtime operation registry', () => {
     // Harness permission requests add dev.session.answerHarnessApproval.
     // Plain push to any remote (GitLab nested groups included) adds dev.git.pushPlan and pushCommit.
     // Execution prerequisites (adea#330) add dev.prerequisites.status, install, cancel and defer.
-    expect(devOperations).toHaveLength(319)
+    // LAN discovery (adea#331) adds dev.machine.nearby.
+    expect(devOperations).toHaveLength(320)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
@@ -826,6 +827,68 @@ function sshHostsReply(item: Record<string, unknown>) {
     observedAt: '2026-11-26T00:00:00.000Z',
   }
 }
+
+function nearbyReply(value: Record<string, unknown>) {
+  return {
+    schemaVersion: 1,
+    operation: 'dev.machine.nearby',
+    requestId: '00000000-0000-4000-8000-000000000006',
+    ok: true,
+    value,
+    observedAt: '2026-12-06T00:00:00.000Z',
+  }
+}
+
+function nearbyPage(item: Record<string, unknown>) {
+  return nearbyReply({ status: 'on', items: [item], observedAt: '2026-12-06T00:00:00.000Z' })
+}
+
+describe('NearbyMachines (adea#331)', () => {
+  const decode = devOperationDecoders['dev.machine.nearby'].reply
+  const studio = {
+    id: 'lan:7K2M-9QXA-3HPT-W4DE',
+    label: 'studio',
+    machineCode: '7K2M-9QXA-3HPT-W4DE',
+    hostname: 'studio',
+    os: 'linux',
+    addresses: ['192.168.1.20:3290'],
+    seenAt: '2026-12-06T00:00:00.000Z',
+  }
+
+  test('a nearby machine decodes with its advertised code and routes', () => {
+    const value = { status: 'on', items: [studio], observedAt: '2026-12-06T00:00:00.000Z' }
+    expect(decode(nearbyReply(value))).toEqual(nearbyReply(value))
+  })
+
+  test('an unavailable network says why and lists nothing', () => {
+    const value = {
+      status: 'unavailable',
+      reason: 'multicast is blocked on this network',
+      items: [],
+      observedAt: '2026-12-06T00:00:00.000Z',
+    }
+    expect(decode(nearbyReply(value))).toEqual(nearbyReply(value))
+  })
+
+  test('a malformed code, a missing route or an unknown status is refused', () => {
+    expect(() => decode(nearbyPage({ ...studio, machineCode: 'not-a-code-at-all!!' }))).toThrow(
+      'expected a machine code'
+    )
+    expect(() => decode(nearbyPage({ ...studio, addresses: [] }))).toThrow(
+      'expected 1 to 8 addresses'
+    )
+    expect(() =>
+      decode(nearbyReply({ status: 'maybe', items: [], observedAt: '2026-12-06T00:00:00.000Z' }))
+    ).toThrow('expected starting, on or unavailable')
+  })
+
+  test('an SSH host reached through a jump host says so', () => {
+    const jump = { alias: 'inner', hostname: '10.0.0.5', port: 22, known: false, proxied: true }
+    expect(decode).toBeDefined()
+    const sshDecode = devOperationDecoders['dev.machine.sshHosts'].reply
+    expect(sshDecode(sshHostsReply(jump))).toEqual(sshHostsReply(jump))
+  })
+})
 
 describe('SshConfigHost tailnet machines', () => {
   const decode = devOperationDecoders['dev.machine.sshHosts'].reply

@@ -78,6 +78,7 @@ import { registerMachineMetaRuntime } from './machines/meta-register'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
 import { controlGrantSources, registerControlLinksRuntime } from './machines/control-register'
 import { registerDirectMachinesRuntime } from './machines/direct-register'
+import { createLanBrowser, type LanBrowser } from '../lan/lan-discovery'
 import { registerPeerRuntime } from './machines/peer-register'
 import { createPeerDevRuntimeHost } from './peer/peer-host'
 import type { PeerDevHost } from '../pi-device/direct-dev'
@@ -266,6 +267,8 @@ export type CreateDevRuntimeHostInput = {
   credentialStore?: import('./vault').VaultKeyStore
   /** The machines paired directly, shared with the local agent that runs turns on one of them. */
   directMachines?: DirectMachines
+  /** Nearby ADEA machines on the LAN; the system's multicast DNS browser unless a test names one. */
+  lanBrowser?: LanBrowser
   /**
    * The data directory of `adea serve` on this machine, whose control grants Settings › Machines
    * lists beside the app's own. Absent: only the app's own grants.
@@ -892,6 +895,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       scope: input.scope,
       direct: directMachines,
       meta: machineMeta,
+      // Browses only while Add machine asks, and stops a minute after (lan-discovery.ts).
+      lan: input.lanBrowser ?? createLanBrowser(),
     })
   // Dev work on the machines this app controls directly (adea#315).
   if (directMachines && input.scope)

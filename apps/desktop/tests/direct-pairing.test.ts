@@ -927,6 +927,8 @@ describe('machines this app paired directly', () => {
       'dev.machine.directPair',
       'dev.machine.directRemove',
       'dev.machine.directUse',
+      // Nearby machines on the LAN (adea#331) are listed beside the direct pairings.
+      'dev.machine.nearby',
     ])
     const { code } = m.state.issueCode()
     const paired = await a.call('dev.machine.directPair', {
