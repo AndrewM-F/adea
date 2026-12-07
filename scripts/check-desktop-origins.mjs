@@ -95,6 +95,30 @@ export const BASELINED_ORIGINS = [
     files: ['apps/desktop/shell/src/gitbutler/compat.json'],
   },
   {
+    origin: 'https://git-scm.com',
+    reason:
+      "Git's download page, shown to the person as an execution prerequisite's link or command to copy (#330); the shell never fetches it",
+    files: ['apps/desktop/shell/src/prerequisites/compat.json'],
+  },
+  {
+    origin: 'https://docs.docker.com',
+    reason:
+      "Docker Sandboxes' install page, shown to the person as an execution prerequisite's link or command to copy (#330); the shell never fetches it",
+    files: ['apps/desktop/shell/src/prerequisites/compat.json'],
+  },
+  {
+    origin: 'https://get.docker.com',
+    reason:
+      "Docker's apt repository script, inside the Ubuntu install command, shown to the person as an execution prerequisite's link or command to copy (#330); the shell never fetches it",
+    files: ['apps/desktop/shell/src/prerequisites/compat.json'],
+  },
+  {
+    origin: 'https://gitbutler.com',
+    reason:
+      "GitButler's website, shown to the person as an execution prerequisite's link or command to copy (#330); the shell never fetches it",
+    files: ['apps/desktop/shell/src/prerequisites/compat.json'],
+  },
+  {
     origin: 'https://api.anthropic.com',
     reason:
       "the subscription usage the shell process reads with the user's own Claude Code sign-in for Usage limits (never the webview)",

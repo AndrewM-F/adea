@@ -42,6 +42,12 @@
       "development": "./src/source-control-app/index.ts",
       "import": "./dist/source-control-app/index.js"
     },
+    "./prerequisites": {
+      "types": "./dist/prerequisites/index.d.ts",
+      "solid": "./src/prerequisites/index.ts",
+      "development": "./src/prerequisites/index.ts",
+      "import": "./dist/prerequisites/index.js"
+    },
     "./gitbutler": {
       "types": "./dist/gitbutler/index.d.ts",
       "solid": "./src/gitbutler/index.ts",

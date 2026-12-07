@@ -1353,6 +1353,30 @@
       "body": "{ machineId: string(1..64); projectId?: string; cursor?: string; limit?: integer(1..500) }",
       "reply": "Page<Worktree>"
     },
+    "dev.prerequisites.cancel": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ prerequisiteId: 'git'|'gitbutler'|'docker-sandboxes' }",
+      "reply": "HostPrerequisiteReport"
+    },
+    "dev.prerequisites.defer": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ prerequisiteId: 'git'|'gitbutler'|'docker-sandboxes'; deferred: boolean }",
+      "reply": "HostPrerequisiteReport"
+    },
+    "dev.prerequisites.install": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ prerequisiteId: 'git'|'gitbutler'|'docker-sandboxes'; approved: true }",
+      "reply": "HostPrerequisiteReport"
+    },
+    "dev.prerequisites.status": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ refresh?: boolean }",
+      "reply": "HostPrerequisiteReport"
+    },
     "dev.project.archive": {
       "capabilities": ["dev.project.manage"],
       "resource": "project:required",

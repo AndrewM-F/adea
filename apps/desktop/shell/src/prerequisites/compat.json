@@ -1,0 +1,25 @@
+{
+  "git": {
+    "minimum": "2.23.0",
+    "docsUrl": "https://git-scm.com/downloads",
+    "wingetId": "Git.Git"
+  },
+  "dockerSandboxes": {
+    "minimum": "0.45.0",
+    "docsUrl": "https://docs.docker.com/ai/sandboxes/install/",
+    "wingetId": "Docker.sbx",
+    "homebrewTap": "docker/tap",
+    "homebrewFormula": "docker/tap/sbx",
+    "macosMinimumMajor": 14,
+    "windowsMinimumBuild": 22000,
+    "ubuntuMinimumVersion": "24.04",
+    "linuxInstallCommand": "curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh && sudo apt install docker-sbx",
+    "kvmGroupCommand": "sudo usermod -aG kvm $USER",
+    "windowsHypervisorCommand": "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All",
+    "installTimeoutMs": 900000
+  },
+  "gitbutler": {
+    "docsUrl": "https://gitbutler.com"
+  },
+  "probeTimeoutMs": 15000
+}

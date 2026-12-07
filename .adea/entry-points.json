@@ -102,6 +102,7 @@
         "./computeruse": "client",
         "./permissions": "client",
         "./source-control-app": "client",
+        "./prerequisites": "client",
         "./gitbutler": "client",
         "./usage-app": "client",
         "./design-app": "client",
