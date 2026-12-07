@@ -345,6 +345,7 @@ export async function listDevProjectFolders(
         ...text('repoIdentity'),
         ...text('repoId'),
         ...text('rootId'),
+        ...text('instanceId'),
       },
     ]
   })

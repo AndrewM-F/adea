@@ -29,6 +29,11 @@ export function ProjectIdentityFields(props: {
   onIconKeyChange: (iconKey: string) => void
   accent: string | null
   onAccentChange: (accent: string | null) => void
+  /**
+   * The project wears an automatic icon while none is chosen (Dev: where it runs, adea#326): a
+   * chosen icon then offers "Use automatic icon", which sets the default key back.
+   */
+  automaticIcon?: boolean
   /** The name is read-only for a member who cannot rename the project. */
   nameDisabled?: boolean
   disabled?: boolean
@@ -52,7 +57,7 @@ export function ProjectIdentityFields(props: {
         <Text as="span" variant="label">
           Icon
         </Text>
-        <div>
+        <div class="flex items-center gap-2">
           <IconPickerDropdown
             label="Project icon"
             value={props.iconKey}
@@ -63,6 +68,23 @@ export function ProjectIdentityFields(props: {
             }
             onValueChange={props.onIconKeyChange}
           />
+          <Show
+            when={
+              props.automaticIcon &&
+              props.iconKey !== '' &&
+              props.iconKey !== DEFAULT_PROJECT_ICON_KEY
+            }
+          >
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              disabled={props.disabled}
+              onClick={() => props.onIconKeyChange(DEFAULT_PROJECT_ICON_KEY)}
+            >
+              Use automatic icon
+            </Button>
+          </Show>
         </div>
       </div>
       <div class="flex flex-col gap-2">

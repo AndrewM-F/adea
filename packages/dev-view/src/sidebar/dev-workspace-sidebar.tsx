@@ -115,6 +115,9 @@ import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
 import { DevSessionTabs, type DevSessionTab, type DevSessionTabPane } from './session-tabs'
 import { NewSessionMenu, type NewSessionModeMenu } from './new-session-menu'
+import { ProjectLocationIcon } from './project-location-icon'
+import { clampProjectName } from './project-picker-model'
+import { isCustomProjectIcon } from '@adea-ai/types/project-binding'
 import { newSessionExecution, sessionTabMode } from './session-execution'
 import { openMachineSettings } from '../machines/machine-settings-target'
 import {
@@ -436,6 +439,8 @@ type DialogState =
     }>
   | Readonly<{ kind: 'new-project' }>
   | Readonly<{ kind: 'add-folder'; projectId: string; name: string }>
+  /** A new project on another machine, from the Add project palette's machine sources. */
+  | Readonly<{ kind: 'add-project-machine'; machine: string }>
 
 /** What a session action needs from a session row: its id, generation and current title. */
 type DevNavSessionRef = Readonly<{
@@ -691,6 +696,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       projectFolders: props.fixture ? [] : projectFolders(),
       peers: props.fixture ? [] : peers(),
       localHost: LOCAL_HOST,
+      // The OS this computer runs, as its runtime and webview report it: its automatic icon.
+      ...(control?.worktreesLocked ? { localOs: 'win32' } : LOCAL_OS ? { localOs: LOCAL_OS } : {}),
       ...(control
         ? {
             sourceControl: {
@@ -727,6 +734,30 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       tree: stabilizeNavTree(previous?.tree, applyDevNavMarks(next.tree, marks())),
     }
   })
+
+  // ─── One project per machine and folder (adea#326) ───────────────────────
+  /** A row's machine and folder; undefined for machine rows and rows on controlled machines. */
+  const instanceOf = (rowId: string) => source().instanceRows.get(rowId)
+  /** A row of a project's other folder, when `project` is one. */
+  const otherFolderRow = (project: Pick<NavProject, 'id'>) => {
+    const row = instanceOf(project.id)
+    return row && !row.main ? row : undefined
+  }
+  /**
+   * The row a project's sessions, settings and runtime commands belong to: the project's own row.
+   * A row of another of its folders resolves to it (a bare stand-in when the main row is gone).
+   */
+  const ownerRowOf = (project: NavProject): NavProject => {
+    const row = otherFolderRow(project)
+    if (!row) return project
+    return (
+      allProjects().find((candidate) => candidate.id === row.projectId) ?? {
+        ...project,
+        id: row.projectId,
+        leaves: [],
+      }
+    )
+  }
 
   // A binding with no cloud project row is hidden; say so once per binding.
   const reportedHidden = new Set<string>()
@@ -1065,6 +1096,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const projectRowMenu = (project: NavProject): readonly NavMenuItem[] => {
     // A project on a directly controlled machine is that machine's to change.
     if (source().peerProjects.has(project.id)) return []
+    const other = otherFolderRow(project)
+    if (other) return otherFolderRowMenu(project, other)
     const entry = source().projects.get(project.id)
     const hasFolder = project.source !== 'remote_only' && Boolean(primaryCheckout(project.id))
     const sessionCount = liveSessionsOf(project.id).length
@@ -1078,7 +1111,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       pinItem(project.pinned),
       { id: 'settings', label: 'Project settings' },
       ...(production() && !project.machine
-        ? [{ id: 'add-folder' as const, label: 'Add folder' }]
+        ? [{ id: 'add-folder' as const, label: 'Add on another machine' }]
         : []),
       // Every layout reaches it here, whether or not the folder has a row of its own.
       ...(removable.length > 0
@@ -1108,6 +1141,37 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               destructive: true,
             },
           ]
+        : []),
+    ]
+  }
+  /**
+   * The menu of a row for another of a project's folders (adea#326): its settings are the
+   * project's, its checkout actions act on its own folder, and removing it takes only that folder.
+   */
+  const otherFolderRowMenu = (
+    project: NavProject,
+    row: NonNullable<ReturnType<typeof otherFolderRow>>
+  ): readonly NavMenuItem[] => {
+    const checkout =
+      row.hostId === 'local' && row.repoId ? primaryCheckout(row.projectId, row.repoId) : undefined
+    const unreadCount = project.leaves.filter((leaf) => leaf.unread?.marked).length
+    return [
+      pinItem(project.pinned),
+      { id: 'settings', label: 'Project settings' },
+      ...(checkout
+        ? checkoutFolderMenu().map((item) =>
+            item.id === 'open-in-finder' ? { ...item, label: 'Reveal in Finder' } : item
+          )
+        : []),
+      { id: 'mark-all-read', label: 'Mark all as read', disabled: unreadCount === 0 },
+      {
+        id: 'archive-sessions',
+        label: 'Archive sessions',
+        disabled: liveSessionsOf(project.id).length === 0 || !production(),
+        separatorBefore: true,
+      },
+      ...(production()
+        ? [{ id: 'remove-folder' as const, label: 'Remove project', destructive: true }]
         : []),
     ]
   }
@@ -1161,10 +1225,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   /** The project's sessions that are still listed (not archived). */
-  const liveSessionsOf = (projectId: string): readonly DevNavSessionRef[] =>
-    props.bindings
-      .find((binding) => binding.id === projectId)
-      ?.sessions.filter((session) => session.state !== 'archived') ?? []
+  const liveSessionsOf = (projectId: string): readonly DevNavSessionRef[] => {
+    // A row of another of the project's folders holds the sessions its leaves show.
+    if (otherFolderRow({ id: projectId })) {
+      const row = allProjects().find((project) => project.id === projectId)
+      const seen = new Map<string, DevNavSessionRef>()
+      for (const leaf of row?.leaves ?? [])
+        for (const session of source().targets.get(leaf.id)?.sessions ?? [])
+          if (session.state !== 'archived') seen.set(session.id, session)
+      return [...seen.values()]
+    }
+    return (
+      props.bindings
+        .find((binding) => binding.id === projectId)
+        ?.sessions.filter((session) => session.state !== 'archived') ?? []
+    )
+  }
 
   const archiveSessions = async (
     sessions: readonly DevNavSessionRef[],
@@ -1227,7 +1303,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       if (local)
         setDialog({
           kind: 'remove-folder',
-          projectId: project.id,
+          projectId: local.projectId,
           projectName: project.name,
           folderId: local.id,
           folderName: folderName(local),
@@ -1310,6 +1386,66 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return undefined
   }
 
+  /** Lists folders inside a machine's approved folders for the path field's typeahead. */
+  const machineBrowse = (machine: string) => {
+    const scope = props.scope
+    const roots = locations().find((location) => location.machine === machine)?.roots ?? []
+    if (!scope || roots.length === 0) return undefined
+    return async (directoryPath: string) =>
+      (await loadActions()).machineFolderBrowse(props.runtime, scope, roots)(directoryPath)
+  }
+
+  /**
+   * A new project on another machine (adea#326): the folder is approved there first (a typed path)
+   * or already approved (a listed one), then the project is created and bound to that machine and
+   * folder. A failure message, or undefined once the project is listed.
+   */
+  const addProjectOnMachine = async (
+    machine: string,
+    folder: Readonly<{ kind: 'root'; rootId: string } | { kind: 'machine-path'; path: string }>
+  ): Promise<string | undefined> => {
+    const scope = props.scope
+    const create = props.host?.onCreateProject
+    if (!scope) return 'Dev Runtime isn’t ready yet.'
+    if (!create) return 'Projects cannot be added here.'
+    const actions = await loadActions()
+    let host = machine
+    let rootId: string
+    let path: string
+    if (folder.kind === 'root') {
+      rootId = folder.rootId
+      const holder = locations().find((entry) => entry.roots.some((root) => root.id === rootId))
+      host = holder?.machine ?? machine
+      path = holder?.roots.find((root) => root.id === rootId)?.path ?? ''
+    } else {
+      const approved = await actions.approveMachineFolder(props.runtime, scope, {
+        machine: host,
+        path: folder.path,
+      })
+      if (!approved.ok) return approved.message
+      rootId = approved.value
+      path = folder.path
+    }
+    const title = source().machineHosts.get(machineProjectId(host))?.title ?? host
+    const name = clampProjectName(path.split('/').filter(Boolean).at(-1) ?? host)
+    let projectId: string
+    try {
+      projectId = await create(name, { sourceKind: 'repository' })
+    } catch (error) {
+      return message(error, 'The project could not be created.')
+    }
+    const bound = await actions.addProjectFolder(props.runtime, scope, {
+      projectId,
+      kind: 'root',
+      rootId,
+    })
+    if (!bound.ok) return bound.message
+    await refresh()
+    props.announce(`${name} added on ${title}.`)
+    props.onSelectSession(projectId, null)
+    return undefined
+  }
+
   /** A project's folder on another machine: copy its path, or take it out of the project. */
   const projectFolderAction = (id: NavMenuItemId, folder: DevNavLocationTarget) => {
     const owner = folder.project
@@ -1383,6 +1519,29 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   /** The project row's ⋯ and right-click menu. */
   const projectRowAction = (id: NavMenuItemId, project: NavProject, choice?: string) => {
+    const other = otherFolderRow(project)
+    if (other) {
+      const owner = ownerRowOf(project)
+      if (id === 'remove-folder') confirmRemoveFolder(owner, other.folderId)
+      else if (id === 'settings') openProjectSettings(owner)
+      else if (
+        id === 'pin' ||
+        id === 'unpin' ||
+        id === 'mark-all-read' ||
+        id === 'archive-sessions'
+      )
+        projectRowActionOn(id, project)
+      else
+        worktreeAction(
+          id,
+          other.repoId ? primaryCheckout(other.projectId, other.repoId) : undefined,
+          project.name
+        )
+      return
+    }
+    projectRowActionOn(id, project, choice)
+  }
+  const projectRowActionOn = (id: NavMenuItemId, project: NavProject, choice?: string) => {
     if (id === 'new-session-in') {
       if (choice) newSession(project, choice)
       return
@@ -1509,7 +1668,20 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // ─── Where New session starts (adea#316) ──────────────────────────────────
   /** Bumped as a folder is picked, so the check in the pickers follows it. */
   const [folderPicks, setFolderPicks] = createSignal(0)
+  /**
+   * The folder a project row starts in: with one row per folder (adea#326) its own folder only, so
+   * the row never offers to start on another machine.
+   */
   const startFoldersOf = (project: NavProject): readonly DevStartFolder[] => {
+    const all = allStartFoldersOf(project)
+    const row = instanceOf(project.id)
+    const several = [...source().instanceRows.values()].some(
+      (other) => other.projectId === project.id && !other.main
+    )
+    return row && several ? all.filter((folder) => folder.id === row.folderId) : all
+  }
+  /** Every folder of a project, on this computer and on machines. */
+  const allStartFoldersOf = (project: NavProject): readonly DevStartFolder[] => {
     if (project.machine || source().peerProjects.has(project.id)) return []
     const binding = source().projects.get(project.id)?.binding
     return projectStartFolders({
@@ -1549,7 +1721,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   /** Asks before taking one of the project's folders (by its folder id) out of it. */
   const confirmRemoveFolder = (project: NavProject, folderId: string) => {
-    const folder = startFoldersOf(project).find((entry) => entry.id === folderId)
+    const folder = allStartFoldersOf(project).find((entry) => entry.id === folderId)
     if (!folder || folder.main) return
     setDialog({
       kind: 'remove-folder',
@@ -1569,12 +1741,36 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * New session menu's choice for this session only.
    */
   const newSession = (project: NavProject, folderId?: string, mode?: ExecutionMode) => {
+    // A row of another of the project's folders starts there, in the project (adea#326).
+    const row = otherFolderRow(project)
+    if (row) {
+      const owner = ownerRowOf(project)
+      const folder = allStartFoldersOf(owner).find((entry) => entry.id === row.folderId)
+      if (!folder) {
+        fail(`${project.name} on ${row.hostTitle} is not listed yet.`)
+        return
+      }
+      startInFolder(owner, folder, mode)
+      return
+    }
     const folders = startFoldersOf(project)
     if (folderId !== undefined && folders.some((folder) => folder.id === folderId)) {
       writeNewSessionFolder(project.id, folderId)
       setFolderPicks((count) => count + 1)
     }
-    const folder = chosenStartFolder(folders, folderId ?? readNewSessionFolder(project.id))
+    startInFolder(
+      project,
+      chosenStartFolder(folders, folderId ?? readNewSessionFolder(project.id)),
+      mode
+    )
+  }
+
+  /** Starts a session in one of `project`'s folders: its main one when `folder` is absent. */
+  const startInFolder = (
+    project: NavProject,
+    folder: DevStartFolder | undefined,
+    mode?: ExecutionMode
+  ) => {
     if (!folder || folder.main) {
       createLeaf(project, false, undefined, mode)
       return
@@ -1592,6 +1788,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     project: NavProject,
     inRepoId?: string
   ): Extract<DialogState, { kind: 'new-worktree' }> | Readonly<{ error: string }> | undefined => {
+    // A row of another of the project's folders branches from that folder's own checkout.
+    const row = otherFolderRow(project)
+    if (row)
+      return row.hostId === 'local' && row.repoId
+        ? newWorktreeFor(ownerRowOf(project), row.repoId)
+        : undefined
     const binding = source().projects.get(project.id)?.binding
     if (!binding || binding.source === 'none') return undefined
     const checkout = primaryCheckout(project.id, inRepoId)
@@ -1683,6 +1885,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     repoId?: string,
     mode?: ExecutionMode
   ) => {
+    // A row of another of the project's folders starts in that folder, in the project.
+    if (otherFolderRow(project)) {
+      newSession(project, undefined, mode)
+      return
+    }
     if (createPeerLeaf(project)) return
     const next = newWorktreeFor(project, repoId)
     if (!next) {
@@ -2014,15 +2221,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     updateMarks((current) => clearDevNavUnread(current, [leaf.id]))
     const target = source().targets.get(leaf.id)
     if (!target) return
+    // A row of a project's other folder (adea#326) selects in its source project.
+    setPickedRowId(project.id)
     const sessionId = sessionForLeaf(target, props.selectedSessionId)
     if (sessionId) {
       setPendingLeafId(undefined)
-      props.onSelectSession(project.id, sessionId)
+      props.onSelectSession(target.projectId, sessionId)
       closeSheet()
       return
     }
     setPendingLeafId(leaf.id)
-    props.onSelectSession(project.id, null)
+    props.onSelectSession(target.projectId, null)
     closeSheet()
     const record = target.worktree
     if (!production() || !record) return
@@ -2313,8 +2522,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     devSessionTabsOn() && !props.fixture && (props.sessionTabs ?? Boolean(props.sessionTabsMount))
   const allProjects = () =>
     source().tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
+  /** The row of another folder of a project that the person picked last, when they did. */
+  const [pickedRowId, setPickedRowId] = createSignal<string>()
+  /**
+   * The selected row (adea#326): the one listing the selected leaf, else the row last picked while
+   * it is still in the selected project, else the selected project's own row.
+   */
+  const selectedRowId = createMemo(() => {
+    const leafId = selectedLeafId()
+    const projects = allProjects()
+    if (leafId) {
+      const holder = projects.find((project) => project.leaves.some((leaf) => leaf.id === leafId))
+      if (holder) return holder.id
+    }
+    const picked = pickedRowId()
+    if (picked && instanceOf(picked)?.projectId === props.selectedProjectId) return picked
+    return props.selectedProjectId
+  })
   const selectedNavProject = createMemo(() =>
-    allProjects().find((project) => project.id === props.selectedProjectId && !project.machine)
+    allProjects().find((project) => project.id === selectedRowId() && !project.machine)
   )
   /** Sessions being closed: their tabs go at once, before the runtime answers. */
   const [closingSessionIds, setClosingSessionIds] = createSignal<ReadonlySet<string>>(new Set())
@@ -2379,7 +2605,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     setPendingLeafId(undefined)
     props.onSelectLocation?.(undefined)
-    props.onSelectSession(project.id, null)
+    setPickedRowId(project.id)
+    props.onSelectSession(ownerRowOf(project).id, null)
     closeSheet()
     startFirstSessionIfEmpty(project)
   }
@@ -2583,7 +2810,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     onSelectLeaf={(leaf, project) => selectLeaf(leaf, project, closeSheet)}
                     onLeafIntent={(leaf) => prefetchLeaf(leaf.id)}
                     projectsOnly={horizontal()}
-                    selectedProjectId={props.selectedProjectId || null}
+                    selectedProjectId={selectedRowId() || null}
                     onSelectProject={(project) => selectProject(project, closeSheet)}
                     onProjectActivate={(project) => {
                       setBrowsedProjectId(project.id)
@@ -2629,6 +2856,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                       // A machine row is drawn as the kind of machine it is, as its folders' marks are.
                       project.machine || source().peerProjects.has(project.id) ? (
                         <MachineRowIcon host={source().machineHosts.get(project.id)} />
+                      ) : instanceOf(project.id) ? (
+                        // Where it runs (adea#326): the automatic icon unless one was chosen, and
+                        // the machine, OS, folder and reachability on hover either way.
+                        <ProjectLocationIcon
+                          row={instanceOf(project.id)!}
+                          iconKey={
+                            isCustomProjectIcon(project.iconKey) ? project.iconKey : undefined
+                          }
+                          accent={project.accent}
+                          tooltip={!context.mobile}
+                        />
                       ) : // A project is a folder, drawn as Files draws one; a chosen icon stays.
                       !project.iconKey || project.iconKey === DEFAULT_PROJECT_ICON_KEY ? (
                         <FileTypeIcon
@@ -2702,6 +2940,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 <AddFolderDialog
                   projectName={state.name}
                   machines={addFolderMachines()}
+                  browseMachine={machineBrowse}
                   {...(pick
                     ? {
                         addLocal: async () => {
@@ -2722,6 +2961,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 />
               )
             }
+            if (state.kind === 'add-project-machine')
+              return (
+                <AddFolderDialog
+                  machines={addFolderMachines()}
+                  initialMachine={state.machine}
+                  browseMachine={machineBrowse}
+                  addRoot={(rootId) => addProjectOnMachine(state.machine, { kind: 'root', rootId })}
+                  addRemotePath={(machine, path) =>
+                    addProjectOnMachine(machine, { kind: 'machine-path', path })
+                  }
+                  onClose={close}
+                />
+              )
             if (state.kind === 'new-worktree')
               return (
                 <DevNameDialog
@@ -2968,6 +3220,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   : {})}
                 onAddStarted={projectAddStarted}
                 releaseBoundRoot={releaseBoundRoot}
+                {...(state.kind !== 'add-repository' && production() && props.host?.onCreateProject
+                  ? {
+                      machines: addFolderMachines().map(({ machine, title, connected }) => ({
+                        machine,
+                        title,
+                        connected,
+                      })),
+                      onPickMachine: (machine: string) =>
+                        setDialog({ kind: 'add-project-machine', machine }),
+                    }
+                  : {})}
                 onImported={(projectId) => void onRepositoryImported(projectId)}
                 onCreated={() => void props.onBindingsChanged()}
                 onClose={close}

@@ -87,6 +87,7 @@ import { directPairLabel } from '../pi-device/direct-machines'
 import { controlGrantsPath, createControlGrantStore } from '../pi-device/control-grants'
 import { projectFoldersContext, registerProjectFoldersRuntime } from './projects/folders-register'
 import { createProjectFolderStore, projectFoldersPath } from './projects/project-folders'
+import { createProjectInstanceStore, projectInstancesPath } from './projects/project-instances'
 import { createDeviceDirectMachines, type DirectMachines } from '../pi-device/direct-machines'
 import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
@@ -940,6 +941,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           authority: input.authority,
           scope: input.scope,
           store: createProjectFolderStore({ path: projectFoldersPath(input.dataDir, input.scope) }),
+          // Each folder is its own project instance, on one machine (adea#326).
+          instances: createProjectInstanceStore({
+            path: projectInstancesPath(input.dataDir, input.scope),
+          }),
           projects: projectSession,
           // A folder on this computer leaves its project only once no worktree of it is in use;
           // then its repository and checkout records go as a removed project's do (the files and

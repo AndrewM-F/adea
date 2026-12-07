@@ -649,31 +649,144 @@ describe('Dev NavTree builder: project folders on several machines', () => {
       })
     )
 
-  test('a project lists its folder on another machine with that machine mark', () => {
+  test('each folder is a project row of its own, on its machine (adea#326)', () => {
     const source = build()
-    const [app] = activeProjects(source)
+    const projects = activeProjects(source)
+    const [app, remoteApp] = projects
+    expect(projects.map((project) => [project.id, project.name])).toEqual([
+      ['p-a', 'App'],
+      ['instance:f-remote', 'App'],
+      ['p-b', 'Remote only'],
+      ['machine:omarchy', 'Omarchy'],
+    ])
     expect(app!.leaves.map((leaf) => [leaf.id, leaf.host?.kind])).toEqual([
       ['wt-main', 'this-computer'],
+    ])
+    expect(remoteApp!.leaves.map((leaf) => [leaf.id, leaf.host?.kind])).toEqual([
       ['root-app', 'laptop'],
     ])
-    const remote = app!.leaves[1]!
-    expect(remote).toMatchObject({
-      projectId: 'p-a',
+    expect(remoteApp!.leaves[0]).toMatchObject({
+      projectId: 'instance:f-remote',
       machine: 'omarchy',
       title: 'app',
       status: 'running',
     })
+    // The row's folder still belongs to its project: sessions, settings and name are App's.
     expect(source.locationTargets.get('root-app')).toMatchObject({
       machine: 'omarchy',
       root: { path: '/home/me/app' },
       project: { id: 'p-a', name: 'App', folderId: 'f-remote' },
     })
+    expect(source.instanceRows.get('p-a')).toMatchObject({
+      projectId: 'p-a',
+      main: true,
+      hostId: 'local',
+      path: '/work/app',
+      repoId: 'repo-p-a',
+    })
+    expect(source.instanceRows.get('instance:f-remote')).toMatchObject({
+      projectId: 'p-a',
+      main: false,
+      hostId: 'ssh:omarchy',
+      path: '/home/me/app',
+      // A laptop that reported no OS: the generic machine, never a guess from its name.
+      location: { icon: 'machine', label: 'Omarchy · /home/me/app · reachable', off: false },
+    })
   })
 
   test('the same repository on two machines is named on hover', () => {
-    const [app] = activeProjects(build())
+    const [app, remoteApp] = activeProjects(build())
     expect(app!.leaves[0]!.host?.label).toBe('On this computer · Also on Omarchy')
-    expect(app!.leaves[1]!.host?.label).toBe('On Omarchy · reachable · Also on this computer')
+    expect(remoteApp!.leaves[0]!.host?.label).toBe('On Omarchy · reachable · Also on this computer')
+  })
+
+  test('a disconnected machine keeps its rows, marked out of reach', () => {
+    const source = build({ locations: [{ ...omarchy, connection: 'unreachable' }] })
+    expect(activeProjects(source).some((project) => project.id === 'instance:f-remote')).toBe(true)
+    expect(source.instanceRows.get('instance:f-remote')?.location).toMatchObject({
+      off: true,
+      label: 'Omarchy · /home/me/app · unreachable',
+    })
+  })
+
+  test('the automatic icon: cloud first, then the host-reported OS, else generic', () => {
+    const cloudVm = build({
+      locations: [{ ...omarchy, kind: 'cloud' }],
+      localOs: 'darwin',
+    })
+    expect(cloudVm.instanceRows.get('instance:f-remote')?.location.icon).toBe('cloud')
+    expect(cloudVm.instanceRows.get('p-a')?.location).toMatchObject({
+      icon: 'macos',
+      label: 'This computer · macOS · /work/app',
+    })
+    const unknown = build({ localOs: undefined })
+    expect(unknown.instanceRows.get('p-a')?.location.icon).toBe('machine')
+  })
+
+  test('a chosen icon stays on every row of the project', () => {
+    const source = build({
+      cloudProjects: [
+        { id: 'p-a', name: 'App', sortOrder: 0, iconKey: 'rocket' },
+        { id: 'p-b', name: 'Remote only', sortOrder: 1 },
+      ],
+    })
+    const [app, remoteApp] = activeProjects(source)
+    expect([app!.iconKey, remoteApp!.iconKey]).toEqual(['rocket', 'rocket'])
+  })
+
+  test("two folders here: each row lists its own repository's worktrees and sessions", () => {
+    const source = build({
+      bindings: [
+        {
+          ...binding('p-a', [
+            { id: 's-main', title: 'Main work', worktreeId: 'wt-feature', state: 'active' },
+            { id: 's-docs', title: 'Docs work', worktreeId: 'wt-docs-feature', state: 'active' },
+            { id: 's-lost', title: 'Lost', worktreeId: 'wt-unlisted', state: 'active' },
+          ]),
+          repoIds: ['repo-p-a', 'repo-docs'],
+        },
+      ],
+      worktrees: [
+        worktree('wt-main', 'p-a', 'primary', { headRef: 'main' }),
+        worktree('wt-feature', 'p-a', 'managed', { branchRef: 'feature' }),
+        worktree('wt-docs', 'p-a', 'primary', { repoId: 'repo-docs', headRef: 'main' }),
+        worktree('wt-docs-feature', 'p-a', 'managed', { repoId: 'repo-docs', branchRef: 'd' }),
+      ],
+      locations: [],
+      projectFolders: [
+        folders![0]!,
+        {
+          id: 'f-docs',
+          projectId: 'p-a',
+          hostId: 'local',
+          path: '/work/docs',
+          repoId: 'repo-docs',
+        },
+      ],
+    })
+    const [app, docs] = activeProjects(source)
+    expect(docs!.id).toBe('instance:f-docs')
+    // A session on a worktree no list reported stays on the project's own row.
+    expect(app!.leaves.map((leaf) => leaf.id).toSorted()).toEqual(
+      ['wt-feature', 'wt-main', 'wt-unlisted'].toSorted()
+    )
+    expect(docs!.leaves.map((leaf) => leaf.id).toSorted()).toEqual(['wt-docs', 'wt-docs-feature'])
+    // Selecting a docs leaf selects in the project, not in the row.
+    expect(source.targets.get('wt-docs-feature')).toMatchObject({
+      projectId: 'p-a',
+      sessions: [expect.objectContaining({ id: 's-docs' })],
+    })
+    expect(docs!.leaves.every((leaf) => leaf.projectId === 'instance:f-docs')).toBe(true)
+  })
+
+  test('a host-reported instance id is followed', () => {
+    const source = build({
+      projectFolders: [
+        { ...folders![0]!, instanceId: 'p-a' },
+        { ...folders![1]!, instanceId: 'f-remote' },
+      ],
+    })
+    expect([...source.instanceRows.keys()]).toEqual(['p-a', 'instance:f-remote'])
   })
 
   test('the machine row keeps only the folders no project has', () => {

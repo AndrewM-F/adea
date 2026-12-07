@@ -26,6 +26,7 @@ import {
 import type { MachineRoots } from '../../herdr-core/machine-roots'
 import type { ChannelAuthority } from '../channel/authority'
 import { ProjectFolderStoreError, type ProjectFolderStore } from './project-folders'
+import type { ProjectInstanceStore } from './project-instances'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -52,6 +53,11 @@ export function registerProjectFoldersRuntime(input: {
   authority: Pick<ChannelAuthority, 'registerCommandProvider'>
   scope: Scope
   store: ProjectFolderStore
+  /**
+   * Which project instance each folder is (adea#326). Absent, folders carry no instance id and
+   * readers derive it with the same rule.
+   */
+  instances?: ProjectInstanceStore
   projects: Readonly<{
     listProjects(): readonly Project[]
     addLocalRepo(add: { projectId: string; rootBookmarkId: string; canonicalRoot: string }): Project
@@ -114,7 +120,29 @@ export function registerProjectFoldersRuntime(input: {
         ? new Set(input.machineRoots.roots().map((root) => root.id))
         : undefined
       input.store.reconcile(bound, liveRootIds)
-      return input.store.list(projectId)
+      const all = input.store.list()
+      const instanceStore = input.instances
+      if (!instanceStore)
+        return projectId === undefined
+          ? all
+          : all.filter((folder) => folder.projectId === projectId)
+      // Every folder is its own project instance; the split runs from the stored folders alone.
+      const mainRepoIds = new Map(
+        bound.flatMap((project) =>
+          project.repos[0] ? [[project.projectId, project.repos[0].repoId] as const] : []
+        )
+      )
+      const instanceOf = new Map(
+        instanceStore
+          .sync(all, mainRepoIds)
+          .map((instance) => [instance.folderId, instance.instanceId])
+      )
+      return all
+        .filter((folder) => projectId === undefined || folder.projectId === projectId)
+        .map((folder) => {
+          const instanceId = instanceOf.get(folder.id)
+          return instanceId ? { ...folder, instanceId } : folder
+        })
     })
 
   // A folder's remotes are read once per run of the app: a checkout with no remote is not asked
@@ -135,6 +163,10 @@ export function registerProjectFoldersRuntime(input: {
     return undefined
   }
 
+  /** A folder the folders store answered, with the instance id its listing carried. */
+  const withInstance = (stored: ProjectFolder, listed: ProjectFolder): ProjectFolder =>
+    listed.instanceId ? { ...stored, instanceId: listed.instanceId } : stored
+
   const page = (items: readonly ProjectFolder[]): DevRuntimePage<ProjectFolder> => ({
     items: [...items],
     observedAt: new Date(now()).toISOString(),
@@ -153,7 +185,10 @@ export function registerProjectFoldersRuntime(input: {
           continue
         const repoIdentity = await identityOf(folder)
         if (repoIdentity)
-          items[index] = guarded(() => input.store.update(folder.id, { repoIdentity })) ?? folder
+          items[index] = withInstance(
+            guarded(() => input.store.update(folder.id, { repoIdentity })) ?? folder,
+            folder
+          )
       }
       return page(items)
     },
@@ -187,13 +222,14 @@ export function registerProjectFoldersRuntime(input: {
         )
         if (!folder) throw devError('corrupt_state', 'the new folder was not recorded')
         const repoIdentity = await identityOf(folder)
-        return (
+        return withInstance(
           guarded(() =>
             input.store.update(folder.id, {
               ...(label ? { label } : {}),
               ...(repoIdentity ? { repoIdentity } : {}),
             })
-          ) ?? folder
+          ) ?? folder,
+          folder
         )
       }
 
@@ -216,7 +252,7 @@ export function registerProjectFoldersRuntime(input: {
         addedAt: '',
       }
       const repoIdentity = await identityOf(draft)
-      return guarded(() =>
+      const added = guarded(() =>
         input.store.add({
           projectId,
           hostId: draft.hostId,
@@ -226,6 +262,8 @@ export function registerProjectFoldersRuntime(input: {
           ...(repoIdentity ? { repoIdentity } : {}),
         })
       )
+      // The folder is a project instance of its own on that machine (adea#326).
+      return reconciled(projectId).find((entry) => entry.id === added.id) ?? added
     },
 
     'dev.project.folderRemove': async (command) => {
@@ -250,7 +288,9 @@ export function registerProjectFoldersRuntime(input: {
         reconciled(projectId)
         return folder
       }
-      return guarded(() => input.store.remove(folder.id)) ?? folder
+      const removed = guarded(() => input.store.remove(folder.id)) ?? folder
+      reconciled(projectId)
+      return withInstance(removed, folder)
     },
   }
 

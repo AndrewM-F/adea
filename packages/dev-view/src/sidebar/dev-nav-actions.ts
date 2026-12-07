@@ -7,6 +7,7 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_files_openExternal,
+  devOperationMetadataFor_dev_machine_fileList,
   devOperationMetadataFor_dev_machine_rootAdd,
   devOperationMetadataFor_dev_project_folderAdd,
   devOperationMetadataFor_dev_project_folderRemove,
@@ -560,6 +561,70 @@ export async function addProjectFolder(
     body: { projectId: input.projectId, machineRootId: rootId },
     idempotencyKey: crypto.randomUUID(),
   })
+}
+
+/** Approves a folder on a machine (`dev.machine.rootAdd`) and answers its root id. */
+export async function approveMachineFolder(
+  runtime: Execute,
+  scope: Scope,
+  input: Readonly<{ machine: string; path: string }>
+): Promise<DevNavActionResult<string>> {
+  const added = await run<{ id?: unknown }>(runtime, devOperationMetadataFor_dev_machine_rootAdd, {
+    scope,
+    body: { machine: input.machine, path: input.path },
+    idempotencyKey: crypto.randomUUID(),
+  })
+  if (!added.ok) return added
+  return typeof added.value?.id === 'string'
+    ? { ok: true, value: added.value.id }
+    : { ok: false, message: 'The machine did not approve that folder.' }
+}
+
+/**
+ * The folders inside a machine's approved folders, for the shared path field's typeahead
+ * (adea#326). Each listing is a `dev.machine.fileList` under the approved folder that holds the
+ * typed directory, so nothing outside one is ever listed; a directory outside all of them says so.
+ */
+export function machineFolderBrowse(
+  runtime: Execute,
+  scope: Scope,
+  roots: readonly Readonly<{ id: string; path: string }>[]
+): (directoryPath: string) => Promise<{
+  parentPath: string
+  entries: { name: string; fullPath: string }[]
+}> {
+  return async (directoryPath) => {
+    const directory = directoryPath.replace(/\/+$/, '') || '/'
+    const root = roots
+      .map((candidate) => ({ ...candidate, base: candidate.path.replace(/\/+$/, '') || '/' }))
+      .filter(
+        ({ base }) => directory === base || directory.startsWith(base === '/' ? '/' : `${base}/`)
+      )
+      .toSorted((left, right) => right.base.length - left.base.length)[0]
+    if (!root) throw new Error('Only approved folders can be browsed. Type a path to approve it.')
+    const relative =
+      directory === root.base ? '' : directory.slice(root.base.length).replace(/^\//, '')
+    const listed = await run<{ items?: unknown }>(
+      runtime,
+      devOperationMetadataFor_dev_machine_fileList,
+      {
+        scope,
+        body: { rootId: root.id, ...(relative ? { path: relative } : {}) },
+      }
+    )
+    if (!listed.ok) throw new Error(listed.message)
+    const items = Array.isArray(listed.value?.items) ? listed.value.items : []
+    const prefix = directory === '/' ? '/' : `${directory}/`
+    return {
+      parentPath: directory,
+      entries: items.flatMap((item) => {
+        const entry = item as { name?: unknown; kind?: unknown }
+        return entry.kind === 'directory' && typeof entry.name === 'string'
+          ? [{ name: entry.name, fullPath: `${prefix}${entry.name}` }]
+          : []
+      }),
+    }
+  }
 }
 
 /** Takes a folder on another machine out of its project; the machine keeps it approved. */

@@ -138,6 +138,13 @@ export {
   type ProjectFolderTarget,
 } from './project-folders'
 import { PROJECT_FOLDER_LABEL_MAX, type ProjectFolder } from './project-folders'
+export {
+  planProjectInstances,
+  resolveProjectInstance,
+  type ProjectInstance,
+  type ProjectInstanceConflict,
+  type ProjectInstancePlan,
+} from './project-binding'
 import { EXECUTION_MODES, type ExecutionMode } from './execution-mode'
 import { parsePeerResource, PEER_DEV_MAX_BODY_BYTES, peerJsonBytes } from './peer-dev'
 import {
@@ -5142,7 +5149,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['id', 'projectId', 'hostId', 'path', 'addedAt'],
-      ['label', 'repoIdentity', 'repoId', 'rootId'],
+      ['label', 'repoIdentity', 'repoId', 'rootId', 'instanceId'],
       path
     )
     stringValue(item.id, `${path}.id`, 1, 64)
@@ -5157,6 +5164,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
       stringValue(item.repoIdentity, `${path}.repoIdentity`, 1, 2048)
     if (item.repoId !== undefined) stringValue(item.repoId, `${path}.repoId`, 1, 64)
     if (item.rootId !== undefined) stringValue(item.rootId, `${path}.rootId`, 1, 64)
+    if (item.instanceId !== undefined) stringValue(item.instanceId, `${path}.instanceId`, 1, 64)
     // A folder on this computer is a repository binding; one on a machine is an approved root.
     if (item.hostId === 'local' ? item.rootId !== undefined : item.repoId !== undefined)
       fail(path, 'expected a repository on this computer or a root on a machine')

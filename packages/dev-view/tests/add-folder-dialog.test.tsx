@@ -1,4 +1,5 @@
-// Add folder (adea#316): a project gains a folder on this computer or on another machine. The DOM
+// Add on another machine (adea#316, adea#326): a project gets an instance on this computer or on
+// another machine, or a new project is added on a machine. The DOM
 // is registered before Solid loads because its browser build decides what it is when imported.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
@@ -56,7 +57,7 @@ describe('AddFolderDialog', () => {
       />
     ))
     await settle()
-    expect(document.body.textContent).toContain('Add folder to App')
+    expect(document.body.textContent).toContain('Add App on a machine')
     buttonNamed('Choose folder…')!.click()
     await settle()
     expect(calls).toEqual(['local'])
@@ -97,7 +98,7 @@ describe('AddFolderDialog', () => {
     input.value = '/home/me/other'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await settle()
-    buttonNamed('Add folder')!.click()
+    buttonNamed('Add')!.click()
     await settle()
     expect(paths).toEqual(['omarchy:/home/me/other'])
     dispose()
@@ -118,6 +119,30 @@ describe('AddFolderDialog', () => {
     const another = buttonNamed('Another machine')!
     expect(another.hasAttribute('disabled') || another.hasAttribute('data-disabled')).toBe(true)
     expect(document.querySelector('input[placeholder="/Users/me/code/app"]')).not.toBeNull()
+    dispose()
+  })
+
+  test('without a project it adds a new project on the chosen machine', async () => {
+    const roots: string[] = []
+    const dispose = mount(() => (
+      <AddFolderDialog
+        machines={machines}
+        initialMachine="omarchy"
+        addRoot={async (rootId) => {
+          roots.push(rootId)
+          return undefined
+        }}
+        addRemotePath={async () => undefined}
+        onClose={() => {}}
+      />
+    ))
+    await settle()
+    expect(document.body.textContent).toContain('Add project')
+    // No this-computer choice: that is the palette's own folder picker.
+    expect(buttonNamed('This computer')).toBeUndefined()
+    buttonNamed('app  /home/me/app')!.click()
+    await settle()
+    expect(roots).toEqual(['root-1'])
     dispose()
   })
 })

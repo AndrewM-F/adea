@@ -412,6 +412,7 @@ export function DevProjectSettingsDialog(
           onAccentChange={(value) => setAccent(value as WorkspaceAccent | null)}
           nameDisabled={!props.onSaveIdentity}
           disabled={!props.onSaveIdentity}
+          automaticIcon
         />
         <Show when={runtimeReady()}>
           <section class="flex flex-col gap-3" aria-label="Directory">
