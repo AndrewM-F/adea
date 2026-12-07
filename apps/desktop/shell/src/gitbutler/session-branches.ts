@@ -13,8 +13,10 @@
 //   uncommitted are committed to its branch with `but commit -b <branch> -- <paths>`.
 // Files a turn changed without a tool location (a shell command, a hookless harness) are assigned
 // at turn end too, but only when the turn's starting state was read, no other session in the same
-// checkout had a turn open at any point during this one, and no other session claimed them, so
-// one session's work never lands on another's branch.
+// checkout had a turn open at any point during this one, no other session typed into a terminal
+// there during it or shortly before it (a raw shell or a TUI agent that keeps working after its
+// prompt, adea#327), and no other session claimed them, so one session's work never lands on
+// another's branch. When that cannot be told, the change stays uncommitted for the person.
 // Each session also gets a short rule in its prompt: stay on your branch, don't run git commit,
 // checkout, switch, merge or rebase; Adea commits for you.
 import { isAbsolute, normalize, relative, sep } from 'node:path'
@@ -145,7 +147,17 @@ export type SessionBranchCoordinator = Readonly<{
   turnStarted(sessionId: string): Promise<void>
   /** The session closed: it stops claiming files and blocking its peers; its branch is kept. */
   end(sessionId: string): void
+  /**
+   * A line was submitted in one of a session's terminals in `repoRoot` (a raw shell or a TUI
+   * agent): what runs there can change files no tool call reports, so no other session's turn
+   * around it assigns unclaimed changes.
+   */
+  terminalActivity(input: Readonly<{ sessionId: string; repoRoot: string }>): void
 }>
+
+/** How long before a turn starts a peer's terminal input still makes its unclaimed changes
+ *  ambiguous: a command or TUI agent typed into just before can still be writing. */
+const TERMINAL_ACTIVITY_WINDOW_MS = 10 * 60_000
 
 type PendingCall = { kind?: string; writesInput: boolean; paths: Set<string> }
 
@@ -159,6 +171,8 @@ type Live = {
   overlapped: boolean
   /** Uncommitted paths present when the turn started; undefined when they could not be read. */
   before: Set<string> | undefined
+  /** When the current turn started (ms). */
+  startedAt: number
   /** Closed: kept only so its branch name stays reserved and a resumed session reuses it. */
   ended: boolean
 }
@@ -167,6 +181,14 @@ export function createSessionBranchCoordinator(
   input: Readonly<{ cli: () => ButCli | undefined; now?: () => Date }>
 ): SessionBranchCoordinator {
   const live = new Map<string, Live>()
+  const nowMs = () => (input.now ? input.now() : new Date()).getTime()
+  // checkout → session → when it last typed into a terminal there.
+  const terminalInput = new Map<string, Map<string, number>>()
+  /** Another session typed into a terminal in this checkout since `since`. */
+  const peerTyped = (self: Live, since: number) =>
+    [...(terminalInput.get(self.record.repoRoot) ?? new Map<string, number>())].some(
+      ([sessionId, at]) => sessionId !== self.record.sessionId && at >= since
+    )
   // One `but` mutation at a time per checkout: GitButler's workspace is shared.
   const chains = new Map<string, Promise<unknown>>()
   const serial = <T>(repo: string, task: () => Promise<T>): Promise<T> => {
@@ -199,7 +221,8 @@ export function createSessionBranchCoordinator(
     // This turn's baseline and claims, captured now: a close (`end`) or the next turn may replace
     // or clear the live ones while this completion waits for `but status`.
     const before = entry.before
-    const overlapped = entry.overlapped
+    const overlapped =
+      entry.overlapped || peerTyped(entry, entry.startedAt - TERMINAL_ACTIVITY_WINDOW_MS)
     const claimed = new Set(entry.claimed)
     return serial(repo, async () => {
       try {
@@ -263,6 +286,7 @@ export function createSessionBranchCoordinator(
           turnOpen: false,
           overlapped: false,
           before: undefined,
+          startedAt: 0,
           ended: false,
         })
         return record
@@ -274,6 +298,7 @@ export function createSessionBranchCoordinator(
       const entry = live.get(sessionId)
       if (!entry) return
       entry.turnOpen = true
+      entry.startedAt = nowMs()
       entry.calls.clear()
       // Overlap is history, not a snapshot: it stays set for both turns even after one ends.
       entry.overlapped = false
@@ -324,6 +349,11 @@ export function createSessionBranchCoordinator(
       entry.ended = true
       entry.turnOpen = false
       entry.claimed.clear()
+    },
+    terminalActivity({ sessionId, repoRoot }) {
+      const sessions = terminalInput.get(repoRoot) ?? new Map<string, number>()
+      sessions.set(sessionId, nowMs())
+      terminalInput.set(repoRoot, sessions)
     },
   }
 }

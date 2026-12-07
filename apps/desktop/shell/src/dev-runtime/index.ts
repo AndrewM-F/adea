@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path'
 
 import {
   devOperationDefinitions,
+  deviceFolderHostId,
   parseFolderHostId,
   parseGitRemoteConfig,
   type DevError,
@@ -167,6 +168,9 @@ import { createLatestVersionCache, resolveHarnessUpdate, runHarnessUpdate } from
 import { createGitRemoteEnvResolver } from './connections/transport-env'
 import { createPiSessionResolver } from './pi-sessions/resolver'
 import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
+import { createHostExecutionProviders, type HostExecutionProviders } from './execution'
+import { machinePrerequisitesOf } from './execution/prerequisites'
+import type { MachinePrerequisites } from '../../../../../packages/types/src/machine-prerequisites'
 
 type DevProviderKind = 'provider' | 'typed_unavailable'
 
@@ -195,6 +199,9 @@ export type DevRuntimeHost = Readonly<{
   /** Workspace connections (ADR 0012); present with a verified scope. */
   connections?: ConnectionsRuntime
   worktrees: ReturnType<typeof registerWorktreeRuntime>
+  /** The Local (#327) and Worktree (#328) execution providers on this host (adea#325); present
+   *  with a verified scope. */
+  execution?: HostExecutionProviders
   /** The ONE worktree service of this composition (present with a verified
    *  scope): session validation, the worktree register, the terminal/files/
    *  git/github resolvers, and the repo registry's primary-checkout
@@ -299,6 +306,9 @@ export type CreateDevRuntimeHostInput = {
   publish?: (event: string, payload: unknown) => void
   /** Test seams: inject constructed subsystems instead of production ones. */
   worktreeService?: WorktreeService
+  /** Test seam: the prerequisite answers the execution providers read; production adapts this
+   *  host's #330 prerequisite service. */
+  executionPrerequisites?: MachinePrerequisites
   /** Overrides the harness installer runner (tests script it; production runs the official installer). */
   harnessInstallRunner?: HarnessInstallRunner
   /** Overrides the harness attach replay bound (tests only; production replays the newest 500). */
@@ -557,10 +567,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   registerGitButlerRuntime({ authority: input.authority, host: gitButler })
   // Execution prerequisites (#330): Git, GitButler and Docker Sandboxes on this machine, for
   // Settings › Machines › Execution, onboarding and the new-session menu, here or from a peer.
-  registerPrerequisitesRuntime({
-    authority: input.authority,
-    service: createHostPrerequisiteService({ dataDir: input.dataDir, gitButler }),
-  })
+  const prerequisiteService = createHostPrerequisiteService({ dataDir: input.dataDir, gitButler })
+  registerPrerequisitesRuntime({ authority: input.authority, service: prerequisiteService })
   // Plugins › Skills: inventory, search and preview with no account behind them, and plan and
   // apply for installs ADEA records in its own data folder.
   registerSkillsRuntime({ authority: input.authority, dataDir: input.dataDir })
@@ -727,6 +735,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             endSessionTerminals((entry) => entry.runtimeSessionId === runtimeSessionId),
             harness?.endSessionLanes(runtimeSessionId, SESSION_ARCHIVED),
           ])
+          // Then its execution context stops (adea#327, #328): its GitButler claims end or its
+          // worktree leases go. The checkout or worktree itself, and every file in it, stay.
+          await stopSessionExecution(runtimeSessionId)
         },
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
@@ -1005,6 +1016,18 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // the launch transaction can deliver initial prompts through its guarded
   // input-authority seam (PTY-backed launches only; ACP lanes deliver through
   // their own adapter).
+  /** Stops a closed session's execution context; never fails the close. */
+  async function stopSessionExecution(runtimeSessionId: string): Promise<void> {
+    if (!execution) return
+    try {
+      const session = projectSession?.getSession(runtimeSessionId)
+      if (!session || !('worktreeId' in session) || typeof session.worktreeId !== 'string') return
+      await execution.stopSession(session, lookupWorktree(session.worktreeId)?.kind)
+    } catch {
+      // Stopping is bookkeeping: the session's close already ended its processes.
+    }
+  }
+
   /** Ends the terminals `which` picks, their harness runs first as cancelled. */
   async function endSessionTerminals(
     which: (entry: Readonly<{ runtimeSessionId: string; state: string }>) => boolean
@@ -1027,6 +1050,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           onSessionInput: (id, terminalId) => {
             if (terminalHostsAgent(harness?.history.list() ?? [], id, terminalId))
               projectSession?.markSessionActive(id)
+            // A raw shell or TUI agent in a checkout GitButler manages: other sessions' turns there
+            // no longer assign unclaimed changes, since this terminal may have made them (#327).
+            if (gitButler.gitButlerMode()) {
+              const session = projectSession?.getSession(id) as { worktreeId?: unknown } | undefined
+              const root =
+                typeof session?.worktreeId === 'string'
+                  ? lookupWorktree(session.worktreeId)?.canonicalRoot
+                  : undefined
+              if (root) gitButler.sessions.terminalActivity({ sessionId: id, repoRoot: root })
+            }
           },
           assertSessionInputAvailable: (id) => harness?.checkpoints.assertInputAvailable(id),
           authority: input.authority,
@@ -1229,6 +1262,28 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       })
     : undefined
   worktreeRuntime = worktrees
+  // Execution providers (adea#327, #328): Local works in the project's own checkout, Worktree in
+  // one worktree per session, both through the worktree service above and on this host only.
+  const execution =
+    input.scope && worktreeService && worktrees
+      ? createHostExecutionProviders({
+          scope: input.scope,
+          worktrees: worktreeService,
+          baseDirFor: worktrees.baseDirFor,
+          defaultBaseRef: (projectId) =>
+            projectSession?.listProjects().find((project) => project.id === projectId)
+              ?.defaultBaseRef,
+          gitButler,
+          copyEnvFiles: () => readWorktreeCopyEnv(input.dataDir),
+          // The same #330 service Settings › Machines › Execution reads (tests may inject one).
+          prerequisites:
+            input.executionPrerequisites ??
+            machinePrerequisitesOf(
+              prerequisiteService,
+              deviceFolderHostId(input.scope.runtimeNodeId)
+            ),
+        })
+      : undefined
 
   // Files/search + local git (#399): the providers consume the worktree
   // service's canonical roots through the same narrow resolution seam the
@@ -1699,7 +1754,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       registeredCommands: 0,
       prepare: async () => false,
       discardPrepared: async () => undefined,
+      baseDirFor: () => {
+        throw new Error('worktrees need a verified scope')
+      },
     },
+    ...(execution ? { execution } : {}),
     ...(worktreeService ? { worktreeService } : {}),
     ...(files ? { files } : {}),
     ...(git ? { git } : {}),

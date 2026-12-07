@@ -10,6 +10,7 @@ import {
   executionModeOfWorktreeKind,
   isExecutionMode,
   legacyWorktreesExecutionMode,
+  LOCAL_SHARED_FOLDER_NOTE,
   legacyWorktreesFor,
   machineDefaultExecutionMode,
   planExecutionModeMigration,
@@ -174,7 +175,7 @@ describe('capabilities', () => {
 
   test('Local and Worktree run on Windows like on every OS', () => {
     const caps = executionCapabilities({ hostId: 'local', platform: 'win32', reachable: true })
-    expect(caps.local).toEqual({ mode: 'local', state: 'ready' })
+    expect(caps.local).toEqual({ mode: 'local', state: 'ready', note: LOCAL_SHARED_FOLDER_NOTE })
     expect(caps.worktree).toEqual({ mode: 'worktree', state: 'ready' })
   })
 

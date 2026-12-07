@@ -47,6 +47,11 @@ export function modeChoiceDetail(capability: ExecutionModeCapability): string | 
   return undefined
 }
 
+/** What a person should know before starting this mode, such as Local's shared folder (#327). */
+export function modeChoiceNote(capability: ExecutionModeCapability): string | undefined {
+  return capability.state === 'ready' ? capability.note : undefined
+}
+
 export function NewSessionMenu(props: {
   modes?: NewSessionModeMenu | undefined
   /** The project's folders, the one New session starts in checked; two or more are listed. */
@@ -83,6 +88,7 @@ export function NewSessionMenu(props: {
                   <DropdownMenuItem
                     data-dev-new-session-mode={capability().mode}
                     data-state={capability().state}
+                    title={modeChoiceNote(capability())}
                     disabled={
                       capability().state === 'unsupported' ||
                       (capability().state === 'needs_setup' && !menu().onSetup)
