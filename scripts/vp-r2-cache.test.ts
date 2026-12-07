@@ -27,8 +27,12 @@ import {
   readBlob,
   stagingObjectKey,
   trustDomain,
-} from './vp-r2-cache.mjs'
-import { decode as cborDecode, encode as cborEncode, ownField } from './vp-r2-cache.cbor.mjs'
+} from './build-cache/vp-r2-cache.mjs'
+import {
+  decode as cborDecode,
+  encode as cborEncode,
+  ownField,
+} from './build-cache/vp-r2-cache.cbor.mjs'
 import {
   CLIENT_FETCH_REQUEST,
   CLIENT_FETCH_RESPONSE,
@@ -42,7 +46,7 @@ import {
   storeRequestContentType,
   syntheticEntry,
   testScope,
-} from './vp-r2-cache-fixtures.mjs'
+} from './build-cache/vp-r2-cache-fixtures.mjs'
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const bytes = (value: string) => Buffer.from(value, 'utf8')

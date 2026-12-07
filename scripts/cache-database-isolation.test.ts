@@ -10,12 +10,12 @@ const read = (path: string) => readFileSync(join(root, path), 'utf8')
 const scope = [
   'scripts/vp-local-run.mjs',
   'scripts/vp-local-run.test.ts',
-  'scripts/vp-r2-cache.mjs',
-  'scripts/vp-r2-cache.cbor.mjs',
-  'scripts/vp-r2-cache-fixtures.mjs',
-  'scripts/vp-r2-cache-replay.mjs',
-  'scripts/vp-r2-cache-transfer.mjs',
-  'scripts/vp-r2-cache-transfer-fixtures.mjs',
+  'scripts/build-cache/vp-r2-cache.mjs',
+  'scripts/build-cache/vp-r2-cache.cbor.mjs',
+  'scripts/build-cache/vp-r2-cache-fixtures.mjs',
+  'scripts/build-cache/vp-r2-cache-replay.mjs',
+  'scripts/build-cache/vp-r2-cache-transfer.mjs',
+  'scripts/build-cache/vp-r2-cache-transfer-fixtures.mjs',
   'scripts/vite-plus-proof.mjs',
   'scripts/orch-graph.mjs',
   '.github/workflows/task-cache-qualification.yml',
@@ -71,7 +71,7 @@ describe('the shared R2 transport stays off and local', () => {
   })
 
   test("the transport's fallback is the caller's own local cache, not another service", () => {
-    const transport = read('scripts/vp-r2-cache.mjs')
+    const transport = read('scripts/build-cache/vp-r2-cache.mjs')
     // Every refusal is a result with a fallback flag, and the caller keeps what it has locally.
     expect(transport).toContain('fallback: true')
     expect(transport).toContain('keeps its local cache')

@@ -4,7 +4,7 @@
 // build, a workflow or the transport's enable switch. The bucket is injected by the caller: in production it would be
 // the R2 binding of a Worker, in the tests it is a fake that follows the documented binding semantics.
 //
-// The transport (`vp-r2-cache.mjs`) asks its store for `put`, `head`, `get`, `delete` and, when the store can fence
+// The transport (`build-cache/vp-r2-cache.mjs`) asks its store for `put`, `head`, `get`, `delete` and, when the store can fence
 // it, `putIfAbsent` or `copyIfAbsent`. This adapter maps those onto the documented R2 Workers API
 // (https://developers.cloudflare.com/r2/api/workers/workers-api-reference/):
 //

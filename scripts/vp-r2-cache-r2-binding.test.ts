@@ -21,8 +21,8 @@ import {
   lookupEntry,
   publishEntry,
   readBlob,
-} from './vp-r2-cache.mjs'
-import { syntheticEntry, testScope } from './vp-r2-cache-fixtures.mjs'
+} from './build-cache/vp-r2-cache.mjs'
+import { syntheticEntry, testScope } from './build-cache/vp-r2-cache-fixtures.mjs'
 import { createR2BindingStore } from './vp-r2-cache-r2-binding.mjs'
 
 const sha256Hex = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
