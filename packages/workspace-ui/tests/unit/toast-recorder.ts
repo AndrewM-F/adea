@@ -10,15 +10,19 @@ import { mock } from 'bun:test'
 // Copied before the mock goes in, because mocking patches the live module namespace in place.
 const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
 
-export type RecordedToast = { tone: string; title: string }
+export type RecordedToast = { tone: string; title: string; description?: string }
 
 const KEY = Symbol.for('adea.test.recorded-toasts')
 const store = globalThis as { [KEY]?: RecordedToast[] }
 export const recordedToasts: RecordedToast[] = (store[KEY] ??= [])
 
 let nextId = 0
-const record = (tone: string) => (title: string) => {
-  recordedToasts.push({ tone, title })
+const record = (tone: string) => (title: string, options?: { description?: string }) => {
+  recordedToasts.push({
+    tone,
+    title,
+    ...(options?.description ? { description: options.description } : {}),
+  })
   return ++nextId
 }
 

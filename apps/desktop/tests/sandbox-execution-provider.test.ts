@@ -37,6 +37,7 @@ import {
   scratchDir,
   worktrees,
   type FakeOptions,
+  ustarEntries,
 } from './sbx-fake'
 import { scope } from './worktree-fixtures'
 
@@ -408,16 +409,41 @@ describe('delete keeps every part of the work', () => {
     const { made, sbx, handoffDir, base } = provider()
     const context = await made.prepare(request(base))
     const name = sandboxName('session-1')
-    sbx.sandboxes.get(name)!.untracked = ['notes.md', 'img/new.png']
+    const box = sbx.sandboxes.get(name)!
+    box.dirty = true
+    box.untracked = ['notes.md', 'img/new.png']
     await made.remove(await made.archive(context))
-    expect(readFileSync(join(handoffDir, name, 'untracked.tar'), 'utf8')).toBe(
-      'tar:notes.md,img/new.png'
-    )
+    // #336 Q18 recheck: the tar holds the files themselves, not an empty archive.
+    expect(ustarEntries(readFileSync(join(handoffDir, name, 'untracked.tar')))).toEqual([
+      { path: 'notes.md', text: 'content of notes.md\n' },
+      { path: 'img/new.png', text: 'content of img/new.png\n' },
+    ])
     expect(readFileSync(join(handoffDir, name, 'untracked.txt'), 'utf8')).toBe(
       'notes.md\nimg/new.png\n'
     )
-    expect(readFileSync(join(handoffDir, name, 'changes.diff'), 'utf8')).toContain('notes.md')
+    // The diff holds the tracked change alone; the untracked files are the tar's.
+    const diff = readFileSync(join(handoffDir, name, 'changes.diff'), 'utf8')
+    expect(diff).toBe('diff --git a/x b/x\n')
+    // Nothing was staged in the guest: the export only reads.
+    expect(box.staged).toEqual([])
+    expect(sbx.guestScripts.some(({ script }) => script.includes('git add'))).toBe(false)
+    const order = sbx.guestScripts.map(({ script }) =>
+      script.includes('ls-files --others') ? 'tar' : script.includes('git diff') ? 'diff' : ''
+    )
+    expect(order.filter(Boolean)).toEqual(['tar', 'diff'])
     expect(sbx.sandboxes.has(name)).toBe(false)
+  })
+
+  test('untracked files alone write a tar and no diff', async () => {
+    const { made, sbx, handoffDir, base } = provider()
+    const context = await made.prepare(request(base))
+    const name = sandboxName('session-1')
+    sbx.sandboxes.get(name)!.untracked = ['only.txt']
+    await made.remove(await made.archive(context))
+    expect(ustarEntries(readFileSync(join(handoffDir, name, 'untracked.tar')))).toEqual([
+      { path: 'only.txt', text: 'content of only.txt\n' },
+    ])
+    expect(existsSync(join(handoffDir, name, 'changes.diff'))).toBe(false)
   })
 
   test('a fetched branch never stands in for an export that failed: the sandbox is kept', async () => {
@@ -425,6 +451,7 @@ describe('delete keeps every part of the work', () => {
       const { made, sbx, gitHost, base } = provider()
       const context = await made.prepare(request(base))
       const box = sbx.sandboxes.get(sandboxName('session-1'))!
+      box.dirty = true
       box.untracked = ['notes.md']
       box.failing.add(part)
       await expect(made.remove(context)).rejects.toMatchObject({ providerCode: 'export_failed' })

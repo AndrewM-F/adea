@@ -228,11 +228,20 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(terminalKeyEvent({ key: 'ArrowRight', altKey: true }))
     target.dispatchEvent(terminalKeyEvent({ key: 'L', altKey: true, shiftKey: true, code: 'KeyL' }))
     target.dispatchEvent(terminalKeyEvent({ key: 'E', altKey: true, shiftKey: true, code: 'KeyE' }))
+    // Alt+Shift+W closes the session, from the terminal and from the page (#336 Q32).
+    target.dispatchEvent(terminalKeyEvent({ key: 'W', altKey: true, shiftKey: true, code: 'KeyW' }))
+    target.dispatchEvent(keyEvent({ key: 'W', altKey: true, shiftKey: true, code: 'KeyW' }))
     // Plain Alt+B is still the shell's word motion.
     target.dispatchEvent(terminalKeyEvent({ key: 'b', altKey: true, code: 'KeyB' }))
     linux.dispose()
     setShortcutPlatform('mac')
-    expect(actions.calls).toEqual(['focus-pane:right', 'resize:right', 'equalize'])
+    expect(actions.calls).toEqual([
+      'focus-pane:right',
+      'resize:right',
+      'equalize',
+      'close-session',
+      'close-session',
+    ])
   })
 
   test('Cmd/Ctrl+Shift+N opens New worktree; unshifted N is New session; plain N is typing', () => {

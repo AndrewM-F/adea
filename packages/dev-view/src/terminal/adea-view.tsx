@@ -478,9 +478,20 @@ export type TerminalDictation = DictationSource
 export type TerminalAgentTools = Readonly<{
   /** Makes a dictation for one toolbar; called once, inside the toolbar's owner. */
   dictation?: () => TerminalDictation
-  /** Absolute paths the person picked; empty when they cancelled. */
-  pickFiles?: () => Promise<readonly string[]>
+  /**
+   * Absolute paths the person picked, the chooser opened in `startingFolder`; empty when they
+   * cancelled. Rejects with a one-line reason when no chooser can be shown.
+   */
+  pickFiles?: (request?: Readonly<{ startingFolder?: string }>) => Promise<readonly string[]>
 }>
+
+/**
+ * Where Attach files opens: the terminal's folder when it names one (absolute, or under `~`, which
+ * the shell expands), else the shell's default.
+ */
+export function attachStartingFolder(cwd: string | undefined): { startingFolder?: string } {
+  return cwd && /^(?:\/|~(?:$|[\\/])|[A-Za-z]:[\\/])/.test(cwd) ? { startingFolder: cwd } : {}
+}
 
 /** A path as one shell word: plain paths as they are, anything else single-quoted. */
 export function shellQuote(path: string): string {
@@ -604,8 +615,18 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
   const dictation = props.tools?.dictation?.()
 
   async function attachFiles(): Promise<void> {
-    const paths = await props.tools?.pickFiles?.().catch(() => [] as readonly string[])
-    if (paths && paths.length > 0) props.onInsert(`${paths.map(shellQuote).join(' ')} `)
+    const pick = props.tools?.pickFiles
+    if (!pick) return
+    let paths: readonly string[]
+    try {
+      // The chooser opens where the terminal is: the session's folder, not the home folder.
+      paths = await pick(attachStartingFolder(props.cwd))
+    } catch (error) {
+      // No chooser at all: say what to install rather than do nothing.
+      if (error instanceof Error && error.message) toast.error(error.message)
+      return
+    }
+    if (paths.length > 0) props.onInsert(`${paths.map(shellQuote).join(' ')} `)
   }
   const [text, setText] = createSignal('')
 

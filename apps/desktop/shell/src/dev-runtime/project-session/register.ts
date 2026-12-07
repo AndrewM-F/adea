@@ -65,6 +65,8 @@ export type ProjectSessionRuntime = Readonly<{
    * it grants no authority — every gated operation re-checks its own
    * scope/resource/generation bindings after resolving the record. */
   getSession(runtimeSessionId: string): LocalRuntimeSession | undefined
+  /** Every local session, archived ones too (read-only, as `getSession`). */
+  localSessions(): readonly LocalRuntimeSession[]
   /**
    * Records that an agent was prompted in a session (a delivered user prompt, an agent turn, or a
    * line typed to an agent in one of its terminals; archive-policy.ts). Durable and one-way; it
@@ -1746,7 +1748,7 @@ export function registerProjectSessionRuntime(input: {
           const reason = error instanceof Error ? error.message : (error as DevError)?.message
           throw devError(
             'invalid_state',
-            `the session sandbox could not be removed: ${reason ?? 'unknown failure'}`
+            `the session ${session.executionMode === 'sandbox' ? 'sandbox' : 'worktree'} could not be removed: ${reason ?? 'unknown failure'}`
           )
         }
       )
@@ -1935,6 +1937,11 @@ export function registerProjectSessionRuntime(input: {
     getSession(runtimeSessionId) {
       const session = record.sessions.find((entry) => entry.id === runtimeSessionId)
       return session?.kind === 'control_plane_remote' ? undefined : session
+    },
+    localSessions() {
+      return record.sessions.filter(
+        (entry): entry is LocalRuntimeSession => entry.kind !== 'control_plane_remote'
+      )
     },
     markSessionActive(runtimeSessionId) {
       const session = record.sessions.find((entry) => entry.id === runtimeSessionId)

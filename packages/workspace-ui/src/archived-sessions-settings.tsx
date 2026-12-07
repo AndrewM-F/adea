@@ -5,7 +5,9 @@ import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import {
   archivedSessionOutcome,
   archivedSessionProjects,
+  archivedWorkFolders,
   archivedWorkLine,
+  hasArchivedWork,
   archiveTimeLabel,
   createArchivedSessionsClient,
   groupArchivedSessions,
@@ -13,6 +15,7 @@ import {
   type ArchivedSessionSummary,
 } from '@adea-ai/dev-view/archived-sessions'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import type { RuntimeSessionWork } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import {
@@ -153,6 +156,8 @@ function ArchivedSessionsPanel(props: {
   const [pendingWork, setPendingWork] = createSignal<{ reading: boolean; line?: string }>({
     reading: false,
   })
+  /** Each pending session's work as read for the confirmation, so the delete can say where it went. */
+  let readWork = new Map<string, RuntimeSessionWork | undefined>()
 
   const names = createMemo(() => {
     const merged = new Map(localNames())
@@ -245,13 +250,23 @@ function ArchivedSessionsPanel(props: {
     }
     drop(removed)
     markBusy(ids, false)
+    // Where the deleted sessions' work was saved (#336 Q18): the folder, not a vague promise.
+    const saved = archivedWorkFolders(
+      targets
+        .filter((item) => removed.has(item.id))
+        .map((item) => readWork.get(item.id))
+        .filter(hasArchivedWork)
+    )
+    const savedNote = saved.length > 0 ? { description: `Work saved to ${saved.join(', ')}` } : {}
     if (failure) {
       notifyError(
         removed.size ? `Deleted ${removed.size} of ${targets.length}. ${failure}` : failure,
         { key: 'archived-sessions' }
       )
       void load()
-    } else if (targets.length > 1) notifySuccess(`Deleted ${plural(removed.size, 'session')}`)
+    } else if (targets.length > 1)
+      notifySuccess(`Deleted ${plural(removed.size, 'session')}`, savedNote)
+    else if (saved.length > 0 && targets[0]) notifySuccess(`Deleted ${targets[0].title}`, savedNote)
   }
 
   const targetsOf = (target: DeleteTarget): readonly ArchivedSessionSummary[] =>
@@ -271,6 +286,7 @@ function ArchivedSessionsPanel(props: {
       )
     ).then((works) => {
       if (pending() !== target) return
+      readWork = new Map(targetsOf(target).map((item, index) => [item.id, works[index]]))
       const line = archivedWorkLine(works)
       setPendingWork(line ? { reading: false, line } : { reading: false })
     })

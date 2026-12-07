@@ -1109,12 +1109,21 @@ export type RemoteRuntimeSession = Readonly<{
 }>
 /** Existing local operations retain their legacy contract. Remote-aware operations opt in. */
 /**
- * A sandbox's unsaved work as its guest reports it: changed tracked files, untracked files (not
- * ignored) and commits after the session's start. `unknown` when the guest could not be read.
+ * A session's unsaved work in its own environment (a Sandbox session's guest, a Worktree session's
+ * worktree): changed tracked files, untracked files (not ignored) and commits a delete would take.
+ * `environment` names where it is, `savedTo` the folder ADEA saves it to before the delete.
+ * `unknown` when the environment could not be read.
  */
 export type RuntimeSessionWork =
-  | Readonly<{ state: 'read'; uncommitted: number; untracked: number; commits: number }>
-  | Readonly<{ state: 'unknown' }>
+  | Readonly<{
+      state: 'read'
+      uncommitted: number
+      untracked: number
+      commits: number
+      environment?: 'sandbox' | 'worktree'
+      savedTo?: string
+    }>
+  | Readonly<{ state: 'unknown'; environment?: 'sandbox' | 'worktree' }>
 
 export type RuntimeSession = LocalRuntimeSession
 export type AnyRuntimeSession = LocalRuntimeSession | RemoteRuntimeSession
@@ -6011,14 +6020,22 @@ export function decodeRuntimeSession(
 function decodeRuntimeSessionWork(value: unknown, path: string): void {
   const work = record(value, path)
   literal(work.state, ['read', 'unknown'], `${path}.state`)
+  if (work.environment !== undefined)
+    literal(work.environment, ['sandbox', 'worktree'], `${path}.environment`)
   if (work.state === 'unknown') {
-    exactKeys(work, ['state'], [], path)
+    exactKeys(work, ['state'], ['environment'], path)
     return
   }
-  exactKeys(work, ['state', 'uncommitted', 'untracked', 'commits'], [], path)
+  exactKeys(
+    work,
+    ['state', 'uncommitted', 'untracked', 'commits'],
+    ['environment', 'savedTo'],
+    path
+  )
   integerValue(work.uncommitted, `${path}.uncommitted`, 0)
   integerValue(work.untracked, `${path}.untracked`, 0)
   integerValue(work.commits, `${path}.commits`, 0)
+  if (work.savedTo !== undefined) stringValue(work.savedTo, `${path}.savedTo`, 1, 4096)
 }
 
 // Success reply decoders, installed by the slice that owns each operation's

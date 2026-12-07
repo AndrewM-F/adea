@@ -8,7 +8,7 @@ GlobalRegistrator.register()
 
 // Toasts go to the shared recorder: a module mock is process-wide, so a mock of this file's own
 // would take the toasts of every test file that runs after it.
-await import('./toast-recorder')
+const { recordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { ArchivedSessionsSettings } = await import('../../src/archived-sessions-settings')
@@ -207,6 +207,34 @@ test("Delete names a sandbox's unsaved work before it can be confirmed", async (
   button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
   await listed(host, 2)
   expect(commands.filter((command) => command.operation === 'dev.session.delete')).toHaveLength(1)
+})
+
+// #336 Q18/Q32 recheck: the question and the outcome name the folder the work was saved to.
+test("Delete names a worktree's handoff folder, and says where the work went", async () => {
+  const savedTo = '/data/dev-runtime/worktrees/handoff/w-s1'
+  const { runtime } = fakeRuntime({
+    s1: {
+      state: 'read',
+      uncommitted: 1,
+      untracked: 1,
+      commits: 0,
+      environment: 'worktree',
+      savedTo,
+    },
+  })
+  const host = mount(runtime)
+  await listed(host, 3)
+  button(host.querySelector('[data-archived-session="s1"]')!, 'Delete')!.click()
+  await dialogAsks(
+    `Removes 1 uncommitted file and 1 untracked file from the worktree. ADEA saves them to ${savedTo} first. The branch and its commits stay.`
+  )
+  button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
+  await listed(host, 2)
+  await until(
+    () => recordedToasts.some((entry) => entry.description === `Work saved to ${savedTo}`),
+    'the saved folder'
+  )
+  expect(recordedToasts.find((entry) => entry.description)?.title).toBe('Deleted Fix toasts')
 })
 
 test('a project Delete all removes only that group; the top Delete all clears the rest', async () => {

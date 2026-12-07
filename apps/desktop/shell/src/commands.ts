@@ -35,6 +35,7 @@ import { installedServiceClis, type ServiceCli } from './service-clis'
 import { installedExternalTerminals, type ExternalTerminal } from './external-terminals'
 import type { VoiceHost } from '@adea-ai/app-framework/voice-host'
 import { runVoiceCommand } from './voice'
+import { FileChooserMissingError } from './folder-picker'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
@@ -94,6 +95,12 @@ const PACKAGE_VERSION = process.env.ADEA_APP_VERSION ?? packagedVersion
 // first, so a hostile id cannot escape the content directory.
 const CONTENT_ID_PATTERN =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/
+/** A picker that found no chooser answers `chooserMissing`; any other failure stays a failure. */
+function chooserMissing(error: unknown): { paths: readonly string[]; chooserMissing: true } {
+  if (error instanceof FileChooserMissingError) return { paths: [], chooserMissing: true }
+  throw error
+}
+
 function contentId(value: unknown): string {
   const id = String(value ?? '')
   if (!CONTENT_ID_PATTERN.test(id)) throw new Error('invalid content id')
@@ -942,7 +949,10 @@ export function createCommandSurface(
       const startingFolder = args?.startingFolder
       if (typeof startingFolder === 'string' && startingFolder.trim() !== '')
         request.startingFolder = startingFolder
-      return options.pickFolder(request).then((paths) => ({ paths }))
+      return options.pickFolder(request).then(
+        (paths) => ({ paths }),
+        (error: unknown) => chooserMissing(error)
+      )
     },
     // The terminal agent toolbar's file picker. Like the folder picker it only returns the paths
     // the person picked; nothing is read, and the paths are typed into the terminal by the renderer.
@@ -952,7 +962,12 @@ export function createCommandSurface(
       const startingFolder = args?.startingFolder
       if (typeof startingFolder === 'string' && startingFolder.trim() !== '')
         request.startingFolder = startingFolder
-      return options.pickFiles(request).then((paths) => ({ paths }))
+      // No chooser on this Linux desktop is an answer, not a failure: the window says what to
+      // install (#336, omarchy).
+      return options.pickFiles(request).then(
+        (paths) => ({ paths }),
+        (error: unknown) => chooserMissing(error)
+      )
     },
     // The Settings app-icon pick. Preferences are persisted separately; this
     // only asks the native side to act on the chosen icon.

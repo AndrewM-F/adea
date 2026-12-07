@@ -10,13 +10,18 @@
 // Linux has the same trap: Electrobun's dialog there is a GTK dialog run on the main thread, so
 // while it is open every dev request, Settings read and terminal hangs (#336, omarchy). Linux runs
 // the chooser in its own child too: `zenity`, else `kdialog`, else a GTK FileChooserNative through
-// `python3` (PyGObject), which goes through the desktop portal where one runs. With none of them
-// the pick answers nothing (the typed path stays the fallback); the GTK dialog never opens on the
-// main thread. Windows keeps the Electrobun dialog.
+// the system `python3` (PyGObject), which goes through the desktop portal where one runs. The
+// system interpreters are tried by absolute path before the one on PATH: a version manager's
+// python3 (mise, pyenv) usually leads PATH and has no PyGObject, so it would end the search
+// (#336, omarchy). The portal is not driven from a shell `gdbus`/`dbus-send` call: the portal ends
+// a request when the caller that made it disconnects, and those tools exit once they send it. With
+// no chooser the pick fails with `FileChooserMissingError`, which the window says in one line
+// (install zenity); the GTK dialog never opens on the main thread. Windows keeps the Electrobun
+// dialog.
 import { spawn } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join, win32 } from 'node:path'
+import { delimiter, isAbsolute, join, win32 } from 'node:path'
 
 export type FolderPickRequest = Readonly<{ startingFolder?: string }>
 
@@ -128,28 +133,48 @@ function nativeFor(
     })
 }
 
-/** Finds an executable on PATH, or undefined. */
+/**
+ * Finds an executable: a bare name on PATH, an absolute path where it is; undefined when there is
+ * none (or it cannot be run).
+ */
 export type ExecutableFinder = (name: string) => string | undefined
 
+const executable = (candidate: string) => {
+  try {
+    accessSync(candidate, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const pathFinder: ExecutableFinder = (name) => {
+  if (isAbsolute(name)) return executable(name) ? name : undefined
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     if (!dir) continue
     const candidate = join(dir, name)
-    try {
-      accessSync(candidate, constants.X_OK)
-      return candidate
-    } catch {
-      // Not here.
-    }
+    if (executable(candidate)) return candidate
   }
   return undefined
 }
+
+/** No file chooser could be shown on this Linux desktop: the window says what to install. */
+export class FileChooserMissingError extends Error {
+  constructor() {
+    super('file_chooser_missing')
+    this.name = 'FileChooserMissingError'
+  }
+}
+
+/** The system interpreters, which carry the distribution's PyGObject, before PATH's. */
+const SYSTEM_PYTHONS = ['/usr/bin/python3', '/bin/python3', '/usr/local/bin/python3'] as const
 
 /** What a Linux chooser picks: one folder, or files (several at once). */
 type LinuxPickKind = 'folder' | 'files'
 
 // GTK's FileChooserNative: the desktop portal's chooser where one runs, else GTK's own, in this
-// child's main loop, never the app's. Exit 3: PyGObject or GTK is missing.
+// child's main loop, never the app's. Exit 3: PyGObject or GTK is missing, so the next interpreter
+// is tried.
 const GTK_CHOOSER_SCRIPT = [
   'import sys',
   'try:',
@@ -171,16 +196,25 @@ const GTK_CHOOSER_SCRIPT = [
   "    print('\\n'.join(chooser.get_filenames()))",
 ].join('\n')
 
-/** The child that shows a Linux chooser, from the first chooser on PATH; none without one. */
-function linuxChooser(
+/** Exit code of the GTK script when this interpreter has no PyGObject or GTK. */
+const NO_GTK_EXIT = 3
+
+type LinuxChooser = Readonly<{ executable: string; argv: readonly string[]; python?: true }>
+
+/**
+ * The children that can show a Linux chooser, in the order they are tried: `zenity`, `kdialog`,
+ * then the GTK script under each system `python3` and last PATH's. Empty without any of them.
+ */
+export function linuxChoosers(
   kind: LinuxPickKind,
   start: string,
   find: ExecutableFinder
-): Readonly<{ executable: string; argv: readonly string[] }> | undefined {
+): readonly LinuxChooser[] {
   const folder = kind === 'folder'
+  const choosers: LinuxChooser[] = []
   const zenity = find('zenity')
   if (zenity)
-    return {
+    choosers.push({
       executable: zenity,
       argv: [
         '--file-selection',
@@ -188,10 +222,10 @@ function linuxChooser(
         ...(folder ? ['--directory'] : ['--multiple', '--separator=\n']),
         `--filename=${start.endsWith('/') ? start : `${start}/`}`,
       ],
-    }
+    })
   const kdialog = find('kdialog')
   if (kdialog)
-    return {
+    choosers.push({
       executable: kdialog,
       argv: folder
         ? ['--title', 'Choose a folder', '--getexistingdirectory', start]
@@ -203,10 +237,19 @@ function linuxChooser(
             '--multiple',
             '--separate-output',
           ],
-    }
-  const python = find('python3')
-  if (python) return { executable: python, argv: ['-c', GTK_CHOOSER_SCRIPT, kind, start] }
-  return undefined
+    })
+  const pythons: string[] = []
+  for (const name of [...SYSTEM_PYTHONS, 'python3']) {
+    const found = find(name)
+    if (found && !pythons.includes(found)) pythons.push(found)
+  }
+  for (const python of pythons)
+    choosers.push({
+      executable: python,
+      argv: ['-c', GTK_CHOOSER_SCRIPT, kind, start],
+      python: true,
+    })
+  return choosers
 }
 
 /** One Linux chooser at a time, in its own child; a second ask shares the open one. */
@@ -224,24 +267,29 @@ function linuxPicker(
   const timeoutMs = options.timeoutMs ?? FOLDER_PICK_TIMEOUT_MS
   let open: Promise<readonly string[]> | undefined
   let warned = false
+  const missing = () => {
+    if (!warned) console.error('desktop shell: no file chooser (zenity, kdialog or python3 GTK)')
+    warned = true
+    return new FileChooserMissingError()
+  }
+  const pick = async (choosers: readonly LinuxChooser[]): Promise<readonly string[]> => {
+    for (const chooser of choosers) {
+      const result = await run(chooser.executable, chooser.argv, timeoutMs).catch(() => null)
+      // This interpreter has no GTK: the next one may.
+      if (chooser.python && result?.code === NO_GTK_EXIT) continue
+      if (!result || result.code !== 0) return []
+      return kind === 'folder' ? pickedFolders(result.stdout) : pickedFiles(result.stdout)
+    }
+    throw missing()
+  }
   return (request) => {
     if (open) return open
     const home = options.home ?? homedir()
-    const chooser = linuxChooser(kind, expandHome(request.startingFolder ?? '~', home), find)
-    if (!chooser) {
-      if (!warned) console.error('desktop shell: no file chooser (zenity, kdialog or python3)')
-      warned = true
-      return Promise.resolve([])
-    }
-    open = run(chooser.executable, chooser.argv, timeoutMs)
-      .then((result) => {
-        if (!result || result.code !== 0) return []
-        return kind === 'folder' ? pickedFolders(result.stdout) : pickedFiles(result.stdout)
-      })
-      .catch(() => [] as readonly string[])
-      .finally(() => {
-        open = undefined
-      })
+    const choosers = linuxChoosers(kind, expandHome(request.startingFolder ?? '~', home), find)
+    if (choosers.length === 0) return Promise.reject(missing())
+    open = pick(choosers).finally(() => {
+      open = undefined
+    })
     return open
   }
 }

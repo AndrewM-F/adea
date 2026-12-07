@@ -152,6 +152,11 @@ import {
 } from './worktrees/service'
 import { WorktreeError } from './worktrees/errors'
 import { runGit, runGitChecked } from './worktrees/git-run'
+import {
+  createWorktreeSessionEnvironment,
+  type WorktreeEnvironmentSession,
+  type WorktreeSessionEnvironment,
+} from './execution/worktree-session-environment'
 import { registerProjectScanRuntime } from './projects/register'
 import { createManagedCloneAuthority } from './projects/clone'
 import { autoAdoptBindings } from './repos/auto-adopt'
@@ -588,6 +593,18 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       throw error
     }
   }
+  // A Worktree session's own worktree is archived, restored and deleted with it (#336 Q32).
+  const worktreeEnvironment: WorktreeSessionEnvironment | undefined =
+    input.scope && worktreeService
+      ? createWorktreeSessionEnvironment({
+          scope: input.scope,
+          worktrees: worktreeService,
+          sessions: (): readonly WorktreeEnvironmentSession[] =>
+            projectSession?.localSessions() ?? [],
+          handoffDir: join(input.dataDir, 'dev-runtime', 'worktrees', 'handoff'),
+          git: (args, cwd) => runGit(args, { cwd, timeoutMs: 120_000 }),
+        })
+      : undefined
   // Folder authority over a project's lifetime: Remove project revokes the
   // root bookmarks no remaining project uses, and every harness start
   // re-proves the session's root (revoked, missing, symlinked or replaced
@@ -750,15 +767,28 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           await stopSessionExecution(runtimeSessionId, 'archive')
         },
         // A deleted Sandbox session's sandbox goes with it (#336 Q18/Q32): its work exported, then
-        // removed with its remote and refs. Other modes keep their checkout or worktree.
+        // removed with its remote and refs. A Worktree session's own worktree goes the same way:
+        // its uncommitted and untracked files saved, then its folder removed; its branch stays.
+        // Local sessions keep their checkout.
         removeSessionEnvironment: (session) =>
-          session.executionMode === 'sandbox' ? removeSessionExecution(session) : undefined,
-        // What a delete would take out of the sandbox, for its confirmation (#336 Q18).
+          session.executionMode === 'sandbox'
+            ? removeSessionExecution(session)
+            : worktreeEnvironment?.owned(session)
+              ? worktreeEnvironment.remove(session).then(() => undefined)
+              : undefined,
+        // What a delete would take out of the sandbox or worktree, for its confirmation (#336 Q18).
         readSessionWork: (session) =>
-          session.executionMode === 'sandbox' ? readSandboxWork(session) : undefined,
+          session.executionMode === 'sandbox'
+            ? readSandboxWork(session)
+            : worktreeEnvironment?.owned(session)
+              ? readWorktreeWork(session)
+              : undefined,
         // A restored Sandbox session's sandbox is no longer archived; it reads stopped, with Restart.
+        // A restored Worktree session's worktree is listed again.
         restoreSessionEnvironment: (session) =>
-          session.executionMode === 'sandbox' ? restoreSessionExecution(session) : undefined,
+          session.executionMode === 'sandbox'
+            ? restoreSessionExecution(session)
+            : Promise.resolve().then(() => worktreeEnvironment?.restore(session)),
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
         createNewProjectFolder: (name) => createNewProjectFolder(name),
@@ -1052,6 +1082,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       if (reason === 'archive' && session.executionMode === 'sandbox')
         await execution.applySessionLifecycle('archive_session', session, { worktreeKind: kind })
       else await execution.stopSession(session, kind)
+      // A Worktree session's own worktree is archived with it, so neither is left listed alone.
+      if (reason === 'archive' && session.executionMode !== 'sandbox')
+        worktreeEnvironment?.archive(session)
     } catch {
       // Stopping is bookkeeping: the session's close already ended its processes.
     }
@@ -1078,13 +1111,32 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     const sandbox = execution?.sandbox
     const context = sandbox?.storedContext(session.id)
     const work = sandbox && context ? await sandbox.workBeforeDelete(context) : undefined
-    if (!work) return { state: 'unknown' }
+    if (!work) return { state: 'unknown', environment: 'sandbox' }
     return {
       state: 'read',
       uncommitted: work.uncommitted ?? (work.dirty ? 1 : 0),
       untracked: work.untracked ?? 0,
       commits: work.commits ?? (work.unpushed ? 1 : 0),
+      environment: 'sandbox',
+      ...(context?.resource.kind === 'sandbox'
+        ? {
+            savedTo: join(
+              input.dataDir,
+              'dev-runtime',
+              'sandboxes',
+              'handoff',
+              context.resource.name
+            ),
+          }
+        : {}),
     }
+  }
+
+  /** A Worktree session's uncommitted and untracked files; its commits stay on its branch. */
+  async function readWorktreeWork(session: RuntimeSession): Promise<RuntimeSessionWork> {
+    const work = await worktreeEnvironment?.readWork(session).catch(() => undefined)
+    if (!work) return { state: 'unknown', environment: 'worktree' }
+    return { state: 'read', ...work, commits: 0, environment: 'worktree' }
   }
 
   /** Ends the terminals `which` picks, their harness runs first as cancelled. */

@@ -176,6 +176,19 @@ export function cleanupHasDestructiveStep(selectedSteps: readonly CleanupStepKin
 }
 
 /**
+ * A blocker a plan may drop once the worktree's uncommitted and untracked files were saved and the
+ * branch, with every commit on it, stays: dirty and untracked files (saved), and unpushed or unknown
+ * push state (the branch is kept). Never while the plan deletes the branch.
+ */
+function waivedForSavedWork(
+  blocker: Readonly<{ code: string }>,
+  selectedSteps: readonly CleanupStepKind[]
+): boolean {
+  if (selectedSteps.includes('delete_branch')) return false
+  return blocker.code === 'dirty' || blocker.code === 'unpushed' || blocker.code === 'behind'
+}
+
+/**
  * The one destructive-selection gate: a plan whose destructive steps meet a
  * blocker may not run, while a narrower plan (non-destructive steps only)
  * stays allowed. The executor and the preview both call this, so the
@@ -194,10 +207,14 @@ export function buildCleanupPlan(input: {
   facts: CleanupFacts
   selectedSteps: ReadonlyArray<CleanupStepKind>
   selectedResourceIds?: ReadonlyArray<string>
+  /** Uncommitted and untracked work was saved elsewhere first (see `waivedForSavedWork`). */
+  workSaved?: boolean
   clock?: () => Date
 }): CleanupPlan {
-  const blockers = computeCleanupBlockers(input.facts)
   const selected = [...new Set(input.selectedSteps)]
+  const blockers = computeCleanupBlockers(input.facts).filter(
+    (blocker) => !(input.workSaved && waivedForSavedWork(blocker, selected))
+  )
   const fields = {
     planId: input.planId,
     worktreeId: input.facts.worktreeId,

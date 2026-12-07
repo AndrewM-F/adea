@@ -257,8 +257,9 @@ Remote is a location, not a mode. The shared contract is
 - Delete exports every part of the work the guest's `git status
   --untracked-files=all` names into `<data>/dev-runtime/sandboxes/handoff/<name>/`:
   `commits.patch` (`git format-patch` after the session's start),
-  `changes.diff` (tracked and untracked changes, binary), `untracked.tar`
-  with `untracked.txt` (untracked files that are not ignored, byte for byte),
+  `changes.diff` (changes to tracked files, binary), `untracked.tar`
+  with `untracked.txt` (untracked files that are not ignored, byte for byte;
+  read first, and no export step changes the guest's index),
   and the branch under `refs/adea/sandboxes/<name>/*` when the sandbox remote
   answers. A part that cannot be written refuses the delete and keeps the
   sandbox; a fetched branch never stands in for uncommitted or untracked work
@@ -272,6 +273,19 @@ Remote is a location, not a mode. The shared contract is
   `hasActivity`: its worktree keeps every file after the archive, and the
   archived session is the way back to it (#336 Q32). The archive list never
   clears one.
+- A Worktree session's own worktree (an ADEA worktree no other session uses)
+  goes through the archive with it: archiving the session archives the
+  worktree, unless another live session works there; restoring restores it;
+  Delete saves the worktree's uncommitted tracked changes (`changes.diff`) and
+  untracked files (`untracked/` with `untracked.txt`) into
+  `<data>/dev-runtime/worktrees/handoff/<worktree id>/`, then removes the
+  worktree folder through the cleanup plan with `workSaved` (dirty and
+  push-state blockers waived only because the work was saved and the branch,
+  with its commits, stays; never with `delete_branch`). A part that cannot be
+  saved refuses the delete. `RuntimeSession.work` names the `environment` and
+  the `savedTo` folder, which the confirmation and the outcome show. Closing a
+  worktree's row or tab in the Dev view (Archive, Close, ×, Alt+Shift+W)
+  closes its sessions; a row with no session archives the worktree itself.
 - `dev.terminal.create` for a Sandbox session runs the provider's pane launch
   on a host PTY (`sbx exec -it <name> tmux new-session -A -s <pane> -c <guest
   folder>`, the SSH agent dropped, never kept as a host shell). A pane whose

@@ -4,7 +4,9 @@ import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
 import {
   archivedSessionOutcome,
   archivedSessionProjects,
+  archivedWorkFolders,
   archivedWorkLine,
+  hasArchivedWork,
   archivedSessionsRevision,
   createArchivedSessionsClient,
   groupArchivedSessions,
@@ -201,4 +203,64 @@ test('the work line counts uncommitted and untracked files and commits, or says 
     'Removes 1 uncommitted file from the sandbox. ADEA saves them to its handoff folder first.'
   )
   expect(archivedWorkLine([{ state: 'unknown' }])).toContain("can't be counted")
+})
+
+// #336 Q18/Q32 recheck: the line names the folder the work is saved to, and a worktree's branch.
+test('the work line names the handoff folder and keeps a worktree branch', () => {
+  expect(
+    archivedWorkLine([
+      {
+        state: 'read',
+        uncommitted: 1,
+        untracked: 2,
+        commits: 0,
+        environment: 'worktree',
+        savedTo: '/data/dev-runtime/worktrees/handoff/wt-1',
+      },
+    ])
+  ).toBe(
+    'Removes 1 uncommitted file and 2 untracked files from the worktree. ADEA saves them to /data/dev-runtime/worktrees/handoff/wt-1 first. The branch and its commits stay.'
+  )
+  expect(
+    archivedWorkLine([
+      {
+        state: 'read',
+        uncommitted: 0,
+        untracked: 1,
+        commits: 1,
+        environment: 'sandbox',
+        savedTo: '/data/handoff/adea-a',
+      },
+      {
+        state: 'read',
+        uncommitted: 0,
+        untracked: 1,
+        commits: 0,
+        environment: 'sandbox',
+        savedTo: '/data/handoff/adea-b',
+      },
+      // Nothing to save here: its folder is not named.
+      {
+        state: 'read',
+        uncommitted: 0,
+        untracked: 0,
+        commits: 0,
+        environment: 'worktree',
+        savedTo: '/data/elsewhere/wt-2',
+      },
+    ])
+  ).toBe(
+    'Removes 2 untracked files and 1 commit from the sandbox. ADEA saves them first, each to its own folder in /data/handoff.'
+  )
+  expect(archivedWorkLine([{ state: 'unknown', environment: 'worktree' }])).toBe(
+    "Its worktree can't be read, so its work can't be counted. ADEA keeps the worktree until its work is saved."
+  )
+  expect(
+    archivedWorkFolders([
+      { state: 'read', uncommitted: 1, untracked: 0, commits: 0, savedTo: '/a' },
+      { state: 'read', uncommitted: 1, untracked: 0, commits: 0, savedTo: '/a' },
+      { state: 'unknown' },
+    ])
+  ).toEqual(['/a'])
+  expect(hasArchivedWork({ state: 'read', uncommitted: 0, untracked: 0, commits: 0 })).toBe(false)
 })

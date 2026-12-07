@@ -77,11 +77,26 @@ export async function pickDesktopFolder(): Promise<string | null> {
   return typeof path === 'string' && path !== '' ? path : null
 }
 
-/** Files for the terminal's agent toolbar (`desktop_file_pick`); none when the shell cannot pick. */
-export async function pickDesktopFiles(): Promise<readonly string[]> {
+/** What the Attach files button says when this Linux desktop has no file chooser (#336). */
+export const FILE_CHOOSER_MISSING = 'No file chooser found. Install zenity to attach files.'
+
+/**
+ * Files for the terminal's agent toolbar (`desktop_file_pick`), opening in `startingFolder` (the
+ * session's folder); none when the shell cannot pick. Throws `FILE_CHOOSER_MISSING` when the shell
+ * found no chooser to show, so the button can say what to install instead of doing nothing.
+ */
+export async function pickDesktopFiles(
+  request: Readonly<{ startingFolder?: string }> = {}
+): Promise<readonly string[]> {
   const result = await Promise.resolve()
-    .then(() => invoke<{ paths?: readonly string[] } | null>('desktop_file_pick'))
+    .then(() =>
+      invoke<{ paths?: readonly string[]; chooserMissing?: boolean } | null>(
+        'desktop_file_pick',
+        request.startingFolder ? { startingFolder: request.startingFolder } : undefined
+      )
+    )
     .catch(() => null)
+  if (result?.chooserMissing === true) throw new Error(FILE_CHOOSER_MISSING)
   return Array.isArray(result?.paths)
     ? result.paths.filter(
         (path): path is string => typeof path === 'string' && path.startsWith('/')

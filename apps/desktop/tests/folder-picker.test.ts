@@ -3,6 +3,8 @@ import { describe, expect, test } from 'bun:test'
 import {
   createFilePicker,
   createFolderPicker,
+  FileChooserMissingError,
+  linuxChoosers,
   pickedFiles,
   pickedFolders,
   type FolderPickRunner,
@@ -177,8 +179,8 @@ describe('Linux choosers run in a child, never on the main thread', () => {
     expect(seen).toEqual(['/usr/bin/kdialog dir', '/usr/bin/python3 folder'])
   })
 
-  test('a cancel, a missing GTK binding or no chooser at all is no pick, never the GTK dialog', async () => {
-    for (const answer of [{ code: 1, stdout: '' }, { code: 3, stdout: '' }, null] as const) {
+  test('a cancel or a failed chooser is no pick, never the GTK dialog', async () => {
+    for (const answer of [{ code: 1, stdout: '' }, null] as const) {
       const pick = createFilePicker({
         platform: 'linux',
         native: blocking,
@@ -188,6 +190,48 @@ describe('Linux choosers run in a child, never on the main thread', () => {
       })
       expect(await pick({})).toEqual([])
     }
+  })
+
+  // #336 omarchy recheck: mise's python3 led PATH, had no PyGObject, and "+" did nothing.
+  test('the system python3 is tried by absolute path before PATH, and one without GTK is skipped', async () => {
+    const seen: string[] = []
+    const run: FolderPickRunner = async (executable) => {
+      seen.push(executable)
+      // Only the system interpreter has PyGObject.
+      return executable === '/usr/bin/python3'
+        ? { code: 0, stdout: '/srv/app/a.txt\n' }
+        : { code: 3, stdout: '' }
+    }
+    const find = (name: string) =>
+      name === 'python3'
+        ? '/home/me/.local/share/mise/installs/python/3.13/bin/python3'
+        : name === '/usr/bin/python3' || name === '/usr/local/bin/python3'
+          ? name
+          : undefined
+    const pick = createFilePicker({ platform: 'linux', native: blocking, run, find })
+    expect(await pick({ startingFolder: '/srv/app' })).toEqual(['/srv/app/a.txt'])
+    expect(seen).toEqual(['/usr/bin/python3'])
+    expect(linuxChoosers('files', '/srv/app', find).map((chooser) => chooser.executable)).toEqual([
+      '/usr/bin/python3',
+      '/usr/local/bin/python3',
+      '/home/me/.local/share/mise/installs/python/3.13/bin/python3',
+    ])
+    // The GTK script opens in the folder asked for.
+    expect(linuxChoosers('files', '/srv/app', find)[0]?.argv.slice(2)).toEqual([
+      'files',
+      '/srv/app',
+    ])
+  })
+
+  test('with no chooser that can open, the pick says so instead of doing nothing', async () => {
+    const skipped = createFilePicker({
+      platform: 'linux',
+      native: blocking,
+      run: async () => ({ code: 3, stdout: '' }),
+      find: finder('python3'),
+      home: '/home/me',
+    })
+    await expect(skipped({})).rejects.toBeInstanceOf(FileChooserMissingError)
     let ran = false
     const none = createFolderPicker({
       platform: 'linux',
@@ -199,7 +243,7 @@ describe('Linux choosers run in a child, never on the main thread', () => {
       find: finder(),
       home: '/home/me',
     })
-    expect(await none({})).toEqual([])
+    await expect(none({})).rejects.toBeInstanceOf(FileChooserMissingError)
     expect(ran).toBe(false)
   })
 })

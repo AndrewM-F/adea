@@ -277,7 +277,8 @@ export function createCompletionSoundPlayer(input: {
     },
     async chooseCustom() {
       if (!input.pickFile) return { chosen: false, reason: 'cancelled' }
-      const [picked] = await input.pickFile()
+      // A Linux desktop with no chooser rejects the pick: nothing was chosen.
+      const [picked] = await input.pickFile().catch(() => [] as readonly string[])
       if (!picked) return { chosen: false, reason: 'cancelled' }
       const extension = extname(picked).toLowerCase()
       if (!(CUSTOM_SOUND_EXTENSIONS as readonly string[]).includes(extension))

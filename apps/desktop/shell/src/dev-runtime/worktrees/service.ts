@@ -1822,6 +1822,12 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     expectedGeneration: number
     selectedSteps: ReadonlyArray<CleanupStepKind>
     selectedResourceIds?: ReadonlyArray<string>
+    /**
+     * The worktree's uncommitted and untracked files were just saved elsewhere (a deleted Worktree
+     * session's handoff, #336 Q32), and the branch keeps its commits: neither blocks a plan that
+     * leaves the branch alone. Every other blocker stands.
+     */
+    workSaved?: boolean
   }): Promise<CleanupPlan> {
     const record = findWorktree(input.scope, input.worktreeId)
     refusePrimary(record, 'cleaned up')
@@ -1842,6 +1848,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       facts,
       selectedSteps: input.selectedSteps,
       selectedResourceIds: input.selectedResourceIds,
+      ...(input.workSaved ? { workSaved: true } : {}),
       clock,
     })
     const jobs = [...cleanupJobStore.load().records]
