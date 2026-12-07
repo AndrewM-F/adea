@@ -78,7 +78,7 @@ function sbxExtraDirs(facts: HostFacts): string[] {
 }
 
 /** The `sbx` on this machine, or undefined. */
-function findSbx(facts: HostFacts = readHostFacts()): string | undefined {
+export function findSbx(facts: HostFacts = readHostFacts()): string | undefined {
   return findExecutable(facts, ['sbx'], fileProbe, sbxExtraDirs(facts))
 }
 

@@ -1,0 +1,52 @@
+// `dev.sandbox.*` (adea#329): a Sandbox session's state and restart, and the guest bridge's reads
+// (adea#338). Each names its session; the host resolves the sandbox and its guest folder from
+// the session's own record, never from anything the client sends.
+import type { DevOperation } from '../../../../../../../packages/types/src/dev-runtime'
+import { devOperationDecoders } from '../../../../../../../packages/types/src/dev-runtime'
+import type { SandboxGuestOperation } from '../../../../../../../packages/types/src/sandbox-session'
+import type { ChannelAuthority } from '../../channel/authority'
+import { sandboxDevError, type SandboxSessions } from './sessions'
+
+export function registerSandboxRuntime(
+  input: Readonly<{ authority: ChannelAuthority; sessions: SandboxSessions }>
+): readonly DevOperation[] {
+  const handlers: Partial<Record<DevOperation, (body: unknown) => Promise<unknown>>> = {
+    'dev.sandbox.status': async (body) => {
+      const decoded = devOperationDecoders['dev.sandbox.status'].request(body)
+      return input.sessions.status(decoded.runtimeSessionId as string)
+    },
+    'dev.sandbox.restart': async (body) => {
+      const decoded = devOperationDecoders['dev.sandbox.restart'].request(body)
+      return input.sessions.restart(decoded.runtimeSessionId as string)
+    },
+    'dev.sandbox.guest': async (body) => {
+      const decoded = devOperationDecoders['dev.sandbox.guest'].request(body)
+      return input.sessions.guest(decoded.runtimeSessionId as string, {
+        operation: decoded.read as SandboxGuestOperation,
+        worktreeId: decoded.worktreeId as string,
+        ...(decoded.path !== undefined ? { path: decoded.path as string } : {}),
+        ...(decoded.query !== undefined ? { query: decoded.query as string } : {}),
+        ...(decoded.mode !== undefined
+          ? { mode: decoded.mode as 'worktree' | 'staged' | 'commit' }
+          : {}),
+        ...(decoded.ref !== undefined ? { ref: decoded.ref as string } : {}),
+        ...(decoded.includeHidden !== undefined
+          ? { includeHidden: decoded.includeHidden as boolean }
+          : {}),
+        ...(decoded.cursor !== undefined ? { cursor: decoded.cursor as string } : {}),
+        ...(decoded.limit !== undefined ? { limit: decoded.limit as number } : {}),
+      })
+    },
+  }
+  for (const [operation, handler] of Object.entries(handlers)) {
+    if (!handler) continue
+    input.authority.registerCommandProvider(operation as DevOperation, async (command) => {
+      try {
+        return await handler(command.body)
+      } catch (error) {
+        throw sandboxDevError(error)
+      }
+    })
+  }
+  return Object.keys(handlers) as DevOperation[]
+}

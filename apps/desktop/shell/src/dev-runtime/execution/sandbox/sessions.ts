@@ -1,0 +1,283 @@
+// Sandbox sessions in the Dev view (adea#329): what `dev.session.create`, the terminal runtime and
+// `dev.sandbox.*` ask of the Sandbox provider, in one place.
+//
+// - Create checks the provider's capability first and refuses with its state (never a Local
+//   session instead). The sandbox is made in the background; until it is ready the session reads
+//   as starting, and a failure reads as failed with the provider's code and line.
+// - A terminal in a Sandbox session is a host PTY running the provider's `paneLaunch`
+//   (`sbx exec -it <name> tmux new-session -A ...`). A pane whose guest tmux session outlived its
+//   terminal (an app or terminal host restart) is reattached by the next terminal opened.
+// - A sandbox stopped under the session (a Docker Sandboxes restart) reads as stopped with a
+//   `restart` action; restart starts the same sandbox again.
+// - Files, search and Source control reads go to the guest through the guest bridge.
+import type { DevError } from '../../../../../../../packages/types/src/dev-runtime'
+import {
+  ExecutionError,
+  type SessionExecutionContext,
+} from '../../../../../../../packages/types/src/execution-mode'
+import type { FolderHostId } from '../../../../../../../packages/types/src/machine-host'
+import type { SandboxSessionReport } from '../../../../../../../packages/types/src/sandbox-session'
+import { withTelemetryOptOut } from '../../../telemetry-opt-out'
+import { ProviderExecutionError } from '../common'
+import { answerGuestRead, SandboxGuestError, type SandboxGuestRequest } from './guest-bridge'
+import { sandboxName, type SandboxCapabilityState, type SandboxExecutionProvider } from './provider'
+
+/** What the session register knows about a session this service is asked about. */
+type SandboxSessionRecord = Readonly<{
+  id: string
+  projectId: string
+  worktreeId: string
+  executionMode?: string
+  hostId?: string
+}>
+
+export type SandboxSessionsInput = Readonly<{
+  provider: SandboxExecutionProvider
+  hostId: FolderHostId
+  /** The session as the register holds it now. */
+  session: (id: string) => SandboxSessionRecord | undefined
+  /** The project's main checkout for the session's worktree id (the clone source). */
+  basePath: (worktreeId: string) => string | undefined
+  /** The `sbx` executable on this machine, found on each call. */
+  sbxExecutable: () => string | undefined
+  platform?: NodeJS.Platform
+}>
+
+type SandboxTerminalLaunch = Readonly<{
+  argv: readonly string[]
+  env: Readonly<Record<string, string>>
+  tmuxSession: string
+}>
+
+export type SandboxSessions = Readonly<{
+  /** The provider's capability state on this machine, with its one-line hint. */
+  readiness(): Promise<Readonly<{ state: SandboxCapabilityState; hint: string }>>
+  /** Refuses with the capability's state when Sandbox cannot start here. */
+  assertReady(): Promise<void>
+  /** Starts making the session's sandbox; `status` reports it while it runs. */
+  start(session: SandboxSessionRecord): void
+  /** Resolves once the session's sandbox is made or failed (tests, and a terminal asked early). */
+  settled(sessionId: string): Promise<void>
+  status(sessionId: string): Promise<SandboxSessionReport>
+  restart(sessionId: string): Promise<SandboxSessionReport>
+  /** The host PTY a new terminal of the session runs; refuses unless the sandbox is ready. */
+  terminalLaunch(
+    sessionId: string,
+    terminalId: string,
+    liveTerminalIds: readonly string[]
+  ): Promise<SandboxTerminalLaunch>
+  /** One guest read, answered as the read it stands for. */
+  guest(sessionId: string, request: SandboxGuestRequest): Promise<unknown>
+  isSandboxSession(sessionId: string): boolean
+}>
+
+function devError(code: DevError['code'], message: string, retryable = false): DevError {
+  return { code, retryable, message }
+}
+
+/** A provider refusal as the runtime error the client shows. */
+export function sandboxDevError(error: unknown): DevError {
+  if (error instanceof SandboxGuestError)
+    return devError(
+      error.code === 'unavailable' ? 'unavailable' : error.code,
+      error.message,
+      error.code === 'unavailable'
+    )
+  if (error instanceof ProviderExecutionError)
+    return devError(
+      error.code === 'unsupported_mode'
+        ? 'unsupported_capability'
+        : error.code === 'prerequisite_missing'
+          ? 'capability_unavailable'
+          : 'spawn_failed',
+      error.message,
+      error.retryable
+    )
+  if (error instanceof ExecutionError)
+    return devError(
+      error.code === 'host_offline' ? 'runtime_node_unavailable' : 'invalid_state',
+      error.message,
+      error.retryable
+    )
+  if (typeof error === 'object' && error !== null && 'code' in error && 'message' in error)
+    return error as DevError
+  return devError(
+    'unavailable',
+    error instanceof Error ? error.message : 'the sandbox failed',
+    true
+  )
+}
+
+const REPORT_STATES = new Set(['preparing', 'ready', 'stopped', 'failed', 'archived', 'unknown'])
+
+export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessions {
+  const pending = new Map<string, Promise<void>>()
+  const failures = new Map<string, Readonly<{ code: string; message: string }>>()
+
+  function sandboxSession(sessionId: string): SandboxSessionRecord {
+    const session = input.session(sessionId)
+    if (!session || session.executionMode !== 'sandbox')
+      throw devError('not_found', 'the session is not a Sandbox session on this machine')
+    return session
+  }
+
+  async function readiness() {
+    return input.provider.readiness()
+  }
+
+  function report(
+    sessionId: string,
+    context: SessionExecutionContext | undefined,
+    extra: Partial<SandboxSessionReport> = {}
+  ): SandboxSessionReport {
+    const resource = context?.resource.kind === 'sandbox' ? context.resource : undefined
+    const state = context && REPORT_STATES.has(context.state) ? context.state : 'unknown'
+    return {
+      runtimeSessionId: sessionId,
+      state: state as SandboxSessionReport['state'],
+      sandboxId: resource?.sandboxId ?? sandboxName(sessionId),
+      guestPath: resource?.guestPath ?? '',
+      generation: context?.generation ?? 0,
+      ...extra,
+    }
+  }
+
+  /** The session's context, resumed against `sbx`: the exact sandbox, or a non-ready state. */
+  async function resumed(sessionId: string): Promise<SessionExecutionContext | undefined> {
+    const stored = input.provider.storedContext(sessionId)
+    return stored ? input.provider.resume(stored) : undefined
+  }
+
+  async function status(sessionId: string): Promise<SandboxSessionReport> {
+    sandboxSession(sessionId)
+    if (pending.has(sessionId)) return report(sessionId, undefined, { state: 'preparing' })
+    const failure = failures.get(sessionId)
+    if (failure) return report(sessionId, undefined, { state: 'failed', failure })
+    const context = await resumed(sessionId)
+    if (!context)
+      return report(sessionId, undefined, {
+        state: 'failed',
+        failure: { code: 'sandbox_missing', message: 'The session sandbox is gone.' },
+      })
+    if (context.state !== 'stopped') return report(sessionId, context)
+    const detail = await input.provider.status(context).catch(() => undefined)
+    return report(sessionId, context, {
+      ...(detail?.stoppedBy ? { stoppedBy: detail.stoppedBy } : {}),
+      ...(detail && detail.lostPanes.length > 0 ? { lostPanes: [...detail.lostPanes] } : {}),
+      action: 'restart',
+    })
+  }
+
+  return {
+    readiness,
+
+    async assertReady() {
+      const { state, hint } = await readiness()
+      if (state === 'ready') return
+      throw devError(
+        state === 'unsupported' ? 'unsupported_capability' : 'capability_unavailable',
+        hint,
+        state === 'installing' || state === 'check_failed'
+      )
+    },
+
+    start(session) {
+      if (pending.has(session.id)) return
+      failures.delete(session.id)
+      const basePath = input.basePath(session.worktreeId)
+      const run = (async () => {
+        try {
+          if (!basePath) throw devError('not_found', "the project's main checkout is not listed")
+          await input.provider.prepare({
+            sessionId: session.id,
+            projectId: session.projectId,
+            hostId: input.hostId,
+            basePath,
+          })
+        } catch (error) {
+          const refused = sandboxDevError(error)
+          const code =
+            error instanceof ProviderExecutionError && error.providerCode
+              ? error.providerCode
+              : refused.code
+          failures.set(session.id, { code, message: refused.message })
+        } finally {
+          pending.delete(session.id)
+        }
+      })()
+      pending.set(session.id, run)
+    },
+
+    settled: async (sessionId) => pending.get(sessionId),
+
+    status,
+
+    async restart(sessionId) {
+      sandboxSession(sessionId)
+      const context = input.provider.storedContext(sessionId)
+      if (!context) throw devError('not_found', 'the session sandbox is gone')
+      try {
+        await input.provider.restart(context)
+      } catch (error) {
+        throw sandboxDevError(error)
+      }
+      return status(sessionId)
+    },
+
+    async terminalLaunch(sessionId, terminalId, liveTerminalIds) {
+      sandboxSession(sessionId)
+      await pending.get(sessionId)
+      const failure = failures.get(sessionId)
+      if (failure) throw devError('invalid_state', failure.message)
+      const context = await resumed(sessionId)
+      if (!context) throw devError('invalid_state', 'The session sandbox is gone.')
+      if (context.state === 'stopped')
+        throw devError('invalid_state', 'Session stopped. Restart it to open a terminal.')
+      if (context.state !== 'ready')
+        throw devError('invalid_state', `The session sandbox is ${context.state}.`, true)
+      const executable = input.sbxExecutable()
+      if (!executable) throw devError('capability_unavailable', 'Install Docker Sandboxes.')
+      let launch
+      try {
+        launch = await input.provider.claimPane(context, terminalId, liveTerminalIds)
+      } catch (error) {
+        throw sandboxDevError(error)
+      }
+      // The PTY's environment comes from the terminal host; the SSH agent is dropped on the way so
+      // the guest never joins it, and the telemetry opt-outs are set for this child too.
+      const dropAgent =
+        (input.platform ?? process.platform) === 'win32'
+          ? []
+          : ['/usr/bin/env', '-u', 'SSH_AUTH_SOCK', '-u', 'SSH_AGENT_PID']
+      return {
+        argv: [...dropAgent, executable, ...launch.args],
+        env: withTelemetryOptOut({}),
+        tmuxSession: launch.tmuxSession,
+      }
+    },
+
+    async guest(sessionId, request) {
+      sandboxSession(sessionId)
+      if (pending.has(sessionId)) throw devError('invalid_state', 'Session starting', true)
+      const context = await resumed(sessionId)
+      if (!context || context.state !== 'ready')
+        throw devError(
+          'invalid_state',
+          context?.state === 'stopped' ? 'Session stopped' : 'Session unavailable'
+        )
+      try {
+        const value = await answerGuestRead(
+          (script, args, timeoutMs) => input.provider.guestRun(context, script, args, timeoutMs),
+          request
+        )
+        return { operation: request.operation, value }
+      } catch (error) {
+        throw sandboxDevError(error)
+      }
+    },
+
+    isSandboxSession(sessionId) {
+      return input.session(sessionId)?.executionMode === 'sandbox'
+    },
+  }
+}

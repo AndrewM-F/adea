@@ -1944,9 +1944,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const remoteOnly = source().projects.get(project.id)?.binding?.source === 'remote_only'
     const execution = executionFor(project, mode)
     const capability = execution.capabilities[execution.mode]
-    if (execution.mode === 'sandbox' || (!remoteOnly && capability.state !== 'ready')) {
-      const hint = capability.state === 'ready' ? '' : ` ${capability.hint}`
+    if (
+      (execution.mode === 'sandbox' || !remoteOnly) &&
+      (capability.state !== 'ready' || (execution.mode === 'sandbox' && remoteOnly))
+    ) {
+      const hint =
+        capability.state !== 'ready'
+          ? ` ${capability.hint}`
+          : " Sandboxes start from the project's main checkout."
       fail(`${EXECUTION_MODE_LABELS[execution.mode]} can't start in ${project.name}.${hint}`)
+      return
+    }
+    if (execution.mode === 'sandbox') {
+      whileStarting(project.id, () => startSessionInSandbox(project, repoId))
       return
     }
     if (execution.mode === 'local' && !remoteOnly) {
@@ -2029,6 +2039,57 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     mark('session created')
     if (!created.ok) {
       fail(`A session could not start in ${project.name}: ${created.message}`)
+      return
+    }
+    openCreatedSession(project.id, created.value, mark)
+  }
+
+  /**
+   * Sandbox (adea#329): a session whose sandbox is cloned from the project's main checkout. The
+   * session opens once its sandbox is ready; a refusal or a failed sandbox says why, and nothing
+   * starts in another mode instead.
+   */
+  const startSessionInSandbox = async (project: NavProject, repoId?: string): Promise<void> => {
+    const mark = startDevTiming('new session (sandbox)')
+    const scope = props.scope
+    if (!scope) {
+      fail('Dev Runtime isn’t ready yet.')
+      return
+    }
+    const checkout = await awaitPrimaryCheckout(project.id, repoId)
+    if (!checkout) {
+      fail(
+        `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
+      )
+      return
+    }
+    props.announce(`Starting a sandbox for ${project.name}…`)
+    const [actions, sandbox] = await Promise.all([
+      loadActions(),
+      import('../execution/sandbox-session'),
+    ])
+    const created = await actions.startSessionOn(
+      props.runtime,
+      scope,
+      project.id,
+      checkout,
+      'sandbox'
+    )
+    mark('session created')
+    if (!created.ok) {
+      fail(`Sandbox can't start in ${project.name}. ${created.message}`)
+      return
+    }
+    const report = await sandbox
+      .waitForSandbox(props.runtime, scope, created.value.id)
+      .catch(() => undefined)
+    mark('sandbox ready')
+    if (report?.state !== 'ready') {
+      fail(
+        `A sandbox could not start in ${project.name}: ${
+          report ? sandbox.sandboxReportLine(report) : 'Docker Sandboxes did not answer.'
+        }`
+      )
       return
     }
     openCreatedSession(project.id, created.value, mark)

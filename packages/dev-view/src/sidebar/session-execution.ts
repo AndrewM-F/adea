@@ -38,6 +38,35 @@ export function localMachineDefault(
   return gitbutler?.executionMode ?? (worktreesOff ? 'local' : 'worktree')
 }
 
+/**
+ * Sandbox on This computer from its Docker Sandboxes prerequisite (#330), as the host's Sandbox
+ * provider reads the same check (adea#329): ready starts; anything else needs setup with its one
+ * line, or cannot run here at all. No answer leaves Sandbox off rather than guessing.
+ */
+export function sandboxCapabilityOf(
+  snapshot: MachinePrerequisiteSnapshot | undefined
+): ExecutionModeCapability | undefined {
+  const item = snapshot?.items.find((entry) => entry.id === 'docker-sandboxes')
+  if (!item) return undefined
+  if (item.state === 'ready') return { mode: 'sandbox', state: 'ready' }
+  if (item.state === 'unsupported')
+    return {
+      mode: 'sandbox',
+      state: 'unsupported',
+      reason: 'platform',
+      hint: item.detail ?? 'Docker Sandboxes cannot run on this machine.',
+    }
+  const hint =
+    item.state === 'installing'
+      ? 'Docker Sandboxes is installing.'
+      : item.state === 'outdated'
+        ? 'Update Docker Sandboxes.'
+        : item.state === 'missing' && !item.detail
+          ? 'Install Docker Sandboxes.'
+          : (item.detail ?? 'Docker Sandboxes did not answer.')
+  return { mode: 'sandbox', state: 'needs_setup', prerequisites: ['docker-sandboxes'], hint }
+}
+
 export function newSessionExecution(
   input: Readonly<{
     gitbutler: GitButlerState | undefined
@@ -60,6 +89,7 @@ export function newSessionExecution(
     machineDefault,
   }).mode
   const gitbutler = input.gitbutler
+  const sandbox = sandboxCapabilityOf(input.prerequisites)
   return {
     ...resolved,
     machineDefault,
@@ -70,6 +100,7 @@ export function newSessionExecution(
         platform: localPlatform(gitbutler, input.browserPlatform),
         reachable: true,
         gitButlerMode: input.worktreesOff && legacyGitButler(gitbutler) === 'supported',
+        ...(sandbox ? { sandbox } : {}),
       }),
       input.prerequisites
     ),

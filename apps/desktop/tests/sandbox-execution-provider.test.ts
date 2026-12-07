@@ -4,17 +4,7 @@
 // ports, mountless mode, and the environment every `sbx` child gets. Docker never runs here;
 // real-device runs belong to #336.
 import { afterAll, describe, expect, test } from 'bun:test'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { SessionExecutionContext } from '../../../packages/types/src/execution-mode'
@@ -30,184 +20,29 @@ import {
   sandboxCapabilityState,
   sandboxName,
   type DockerSandboxesStatus,
-  type HostGit,
 } from '../shell/src/dev-runtime/execution/sandbox/provider'
-import {
-  createSbxRunner,
-  sbxChildEnv,
-  type SbxRun,
-} from '../shell/src/dev-runtime/execution/sandbox/sbx'
+import { createSbxRunner, sbxChildEnv } from '../shell/src/dev-runtime/execution/sandbox/sbx'
 import {
   fileSandboxStore,
   memorySandboxStore,
 } from '../shell/src/dev-runtime/execution/sandbox/store'
 import type { HostFacts } from '../shell/src/prerequisites/host'
-import type { RepoRecord, WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
-import { git, scope } from './worktree-fixtures'
+import {
+  cleanSbxScratch,
+  fakeSbx,
+  hostGit,
+  projectId,
+  repo,
+  scratchDir,
+  worktrees,
+  type FakeOptions,
+} from './sbx-fake'
+import { scope } from './worktree-fixtures'
 
-const scratch: string[] = []
-afterAll(() => {
-  for (const dir of scratch) rmSync(dir, { recursive: true, force: true })
-})
+afterAll(cleanSbxScratch)
 
 const hostId = deviceFolderHostId(scope.runtimeNodeId)
-const projectId = 'project-sbx'
 const ready: DockerSandboxesStatus = { state: 'ready', version: '0.55.0' }
-
-/** A main checkout with one commit and a linked worktree beside it. */
-function repo(): { base: string; linked: string } {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-sbx-')))
-  scratch.push(dir)
-  const base = join(dir, 'base')
-  mkdirSync(base)
-  git(base, ['init', '-q', '-b', 'main'])
-  writeFileSync(join(base, 'README'), 'base\n')
-  git(base, ['add', 'README'])
-  git(base, ['commit', '-qm', 'base'])
-  const linked = join(dir, 'linked')
-  git(base, ['worktree', 'add', '-q', linked, '-b', 'linked'])
-  return { base, linked }
-}
-
-function worktrees(
-  root: string,
-  layout?: 'bare_managed'
-): Pick<WorktreeService, 'listRepos' | 'ensurePrimaryWorktree'> {
-  const record = {
-    id: 'repo-1',
-    scope,
-    kind: 'git',
-    lifecycle: 'ready',
-    canonicalRoot: root,
-    projectIds: [projectId],
-    remote: 'git@gitlab.example:team/app.git',
-    ...(layout ? { layout } : {}),
-  } as unknown as RepoRecord
-  return {
-    listRepos: () => [record],
-    ensurePrimaryWorktree: async () => ({ canonicalRoot: root }) as never,
-  }
-}
-
-type FakeOptions = {
-  /** What the guest's tmux check answers. */
-  tmux?: 'present' | 'blocked'
-  /** The guest's clone path (G9: the host workspace path on Linux). */
-  guestTop?: string
-  forgeClone?: 'ok' | 'refused' | 'blocked'
-}
-
-/** A scripted `sbx`: sandboxes, their states, guest tmux sessions and published ports. */
-function fakeSbx(options: FakeOptions = {}) {
-  const sandboxes = new Map<
-    string,
-    { state: 'running' | 'stopped'; tmux: Set<string>; ports: Set<string>; dirty: boolean }
-  >()
-  const calls: string[][] = []
-  const guestScripts: { script: string; args: string[] }[] = []
-  const run: SbxRun = async (args) => {
-    calls.push([...args])
-    const ok = (stdout = '') => ({ exitCode: 0, stdout, stderr: '' })
-    const fail = (stderr: string, exitCode = 1) => ({ exitCode, stdout: '', stderr })
-    const [verb, ...rest] = args
-    if (verb === 'ls') {
-      return ok(JSON.stringify([...sandboxes].map(([name, box]) => ({ name, status: box.state }))))
-    }
-    if (verb === 'create') {
-      const name = rest[rest.indexOf('--name') + 1]!
-      sandboxes.set(name, { state: 'stopped', tmux: new Set(), ports: new Set(), dirty: false })
-      return ok(`created ${name}`)
-    }
-    if (verb === 'run') {
-      const box = sandboxes.get(rest.at(-1)!)
-      if (!box) return fail('no such sandbox')
-      box.state = 'running'
-      return ok()
-    }
-    if (verb === 'stop') {
-      const box = sandboxes.get(rest[0]!)
-      if (!box) return fail('no such sandbox')
-      box.state = 'stopped'
-      box.tmux.clear()
-      return ok()
-    }
-    if (verb === 'rm') {
-      sandboxes.delete(rest.at(-1)!)
-      return ok()
-    }
-    if (verb === 'port') {
-      const [action, name, spec] = rest
-      const box = sandboxes.get(name!)!
-      if (action === 'publish') box.ports.add(spec!)
-      else box.ports.delete(spec!)
-      return ok()
-    }
-    if (verb === 'exec') {
-      const name = rest[0] === '-it' ? rest[1]! : rest[0]!
-      const box = sandboxes.get(name)
-      if (!box) return fail('no such sandbox')
-      // Exec starts a stopped sandbox first.
-      box.state = 'running'
-      const command = rest.slice(rest[0] === '-it' ? 2 : 1)
-      const top = options.guestTop ?? '/home/agent/workspace/base'
-      if (command.join(' ') === 'git rev-parse --show-toplevel') return ok(`${top}\n`)
-      if (command[0] === 'tmux') {
-        box.tmux.add(command[command.indexOf('-s') + 1]!)
-        return ok()
-      }
-      const [, , script = '', , ...scriptArgs] = command
-      guestScripts.push({ script, args: scriptArgs })
-      if (script.includes('/run/sandbox/source') || script.includes('git fetch -q "$4"'))
-        return ok(`${'a'.repeat(40)}\n${top}\n`)
-      if (script.includes('git clone')) {
-        if (options.forgeClone === 'refused')
-          return fail('fatal: could not read Username for https://gitlab.example', 128)
-        if (options.forgeClone === 'blocked')
-          return fail('fatal: unable to access: The requested URL returned error: 403', 128)
-        return ok(`${'b'.repeat(40)}\n/home/agent/workspace/workspace\n`)
-      }
-      if (script.includes('command -v tmux'))
-        return options.tmux === 'blocked'
-          ? fail('E: Failed to fetch http://deb.debian.org/debian 403 Forbidden', 1)
-          : ok()
-      if (script.includes('tmux ls')) return ok([...box.tmux].join('\n'))
-      if (script.startsWith('cd "$1" && git rev-parse --show-toplevel')) return ok(`${top}\n`)
-      if (script.includes('format-patch')) return ok('Subject: [PATCH] s1\n')
-      if (script.includes('git diff --cached')) return ok(box.dirty ? 'diff --git a/x b/x\n' : '')
-      if (script.includes('git status --porcelain && echo'))
-        return ok(box.dirty ? ' M x\n@@\n1\n' : '@@\n0\n')
-      if (script.includes('ss -ltnH'))
-        return ok('LISTEN 0 511 0.0.0.0:3000 0.0.0.0:*\nLISTEN 0 5 127.0.0.1:3001 0.0.0.0:*\n')
-      return fail(`unexpected guest script ${script}`)
-    }
-    return fail(`unexpected sbx ${args.join(' ')}`)
-  }
-  return {
-    run,
-    calls,
-    guestScripts,
-    sandboxes,
-    /** `sbx daemon restart`: every sandbox stops, guest tmux state is lost. */
-    daemonRestart() {
-      for (const box of sandboxes.values()) {
-        box.state = 'stopped'
-        box.tmux.clear()
-      }
-    },
-  }
-}
-
-function hostGit() {
-  const calls: string[][] = []
-  const refs = ['refs/sandboxes/adea-other/main']
-  const run: HostGit = async (args, cwd) => {
-    calls.push([cwd, ...args])
-    if (args[0] === 'for-each-ref') return { exitCode: 0, stdout: refs.join('\n'), stderr: '' }
-    if (args[0] === 'fetch') return { exitCode: 0, stdout: '', stderr: '' }
-    return { exitCode: 0, stdout: '', stderr: '' }
-  }
-  return { run, calls, refs }
-}
 
 function provider(
   options: FakeOptions & {
@@ -595,8 +430,7 @@ describe('sbx output and names', () => {
   })
 
   test('the file store survives a restart and keeps the guest path', async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-sbx-store-')))
-    scratch.push(dir)
+    const dir = scratchDir('adea-sbx-store-')
     const path = join(dir, 'sessions.json')
     const { base } = repo()
     const sbx = fakeSbx({ guestTop: base })
@@ -649,8 +483,7 @@ describe('the sbx child environment', () => {
   test.skipIf(process.platform === 'win32')(
     'a real child (a fake sbx binary) gets that environment',
     async () => {
-      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-sbx-bin-')))
-      scratch.push(dir)
+      const dir = scratchDir('adea-sbx-bin-')
       const bin = join(dir, 'sbx')
       writeFileSync(bin, '#!/bin/sh\necho "args=$*"\nenv\n')
       chmodSync(bin, 0o755)
@@ -663,4 +496,83 @@ describe('the sbx child environment', () => {
       expect(result.stdout).not.toContain('glpat-secret')
     }
   )
+})
+
+describe('device answers (sbx 0.55.0) and the Dev view seams', () => {
+  test('sbx ls --json as a device prints it: name, status, and detached only when true', () => {
+    const listing = JSON.stringify([
+      {
+        name: 'adea-a',
+        id: 'x1',
+        agent: 'shell',
+        status: 'running',
+        last_used_at: '2026-12-07T03:00:00Z',
+        mounts: [{ target: '/run/sandbox/source' }],
+        workspaces: ['/base'],
+        created_at: '2026-12-07T02:00:00Z',
+        detached: true,
+      },
+      { name: 'adea-b', id: 'x2', agent: 'shell', status: 'stopped', workspaces: [] },
+    ])
+    expect(parseSbxList(listing)).toEqual([
+      { name: 'adea-a', state: 'running' },
+      { name: 'adea-b', state: 'stopped' },
+    ])
+  })
+
+  test('a pane whose terminal is gone is reattached by the next terminal; a new one otherwise', async () => {
+    const { made, sbx, store, base } = provider()
+    const context = await made.prepare(request(base))
+    const first = await made.claimPane(context, 'terminal-1', [])
+    expect(first.args.slice(0, 5)).toEqual([
+      'exec',
+      '-it',
+      sandboxName('session-1'),
+      'tmux',
+      'new-session',
+    ])
+    // The PTY ran: the guest tmux session exists.
+    sbx.sandboxes.get(sandboxName('session-1'))!.tmux.add(first.tmuxSession)
+    // terminal-1 still runs: a second terminal gets its own pane.
+    const second = await made.claimPane(context, 'terminal-2', ['terminal-1'])
+    expect(second.tmuxSession).not.toBe(first.tmuxSession)
+    sbx.sandboxes.get(sandboxName('session-1'))!.tmux.add(second.tmuxSession)
+    // The app restarted and both terminals are gone: the next terminal reattaches a kept pane.
+    const after = await made.claimPane(context, 'terminal-3', [])
+    expect([first.tmuxSession, second.tmuxSession]).toContain(after.tmuxSession)
+    expect(after.args).toContain('-A')
+    const next = await made.claimPane(context, 'terminal-4', ['terminal-3'])
+    expect([first.tmuxSession, second.tmuxSession]).toContain(next.tmuxSession)
+    expect(next.tmuxSession).not.toBe(after.tmuxSession)
+    expect(store.get('session-1')?.paneTerminals).toEqual({
+      'terminal-3': after.tmuxSession,
+      'terminal-4': next.tmuxSession,
+    })
+  })
+
+  test('a stopped sandbox is never started by a guest read or a pane', async () => {
+    const { made, sbx, base } = provider()
+    const context = await made.prepare(request(base))
+    sbx.daemonRestart()
+    await expect(made.guestRun(context, 'true')).rejects.toMatchObject({
+      code: 'context_unavailable',
+    })
+    expect(sbx.sandboxes.get(sandboxName('session-1'))!.state).toBe('stopped')
+    const resumed = await made.resume(context)
+    expect(resumed.state).toBe('stopped')
+    expect(() => made.paneLaunch(resumed, 'p-1')).toThrow()
+  })
+
+  test('delete of a stopped sandbox starts it first, so its remote is back for the handoff fetch', async () => {
+    const { made, sbx, base } = provider()
+    const context = await made.prepare(request(base))
+    const stopped = await made.stop(context)
+    const before = sbx.calls.length
+    await made.remove(stopped)
+    const after = sbx.calls.slice(before)
+    const runAt = after.findIndex((call) => call[0] === 'run')
+    const rmAt = after.findIndex((call) => call[0] === 'rm')
+    expect(after[runAt]).toEqual(['run', '-d', '--name', sandboxName('session-1')])
+    expect(runAt).toBeLessThan(rmAt)
+  })
 })

@@ -307,7 +307,7 @@ type StatusRecord = { x: string; y: string; path: string; origPath?: string }
 
 /** `git status --porcelain=v1 -z` records: `XY <path>` NUL, plus a trailing
  *  NUL field carrying the ORIGINAL path for renames/copies. */
-function parsePorcelainZ(stdout: string): { branchLine?: string; records: StatusRecord[] } {
+export function parsePorcelainZ(stdout: string): { branchLine?: string; records: StatusRecord[] } {
   const fields = stdout.split(NUL)
   const records: StatusRecord[] = []
   let branchLine: string | undefined
@@ -338,7 +338,7 @@ function parsePorcelainZ(stdout: string): { branchLine?: string; records: Status
   return { branchLine, records }
 }
 
-function parseBranchLine(branchLine: string | undefined): {
+export function parseBranchLine(branchLine: string | undefined): {
   headRef?: string
   detached: boolean
   unborn: boolean
@@ -375,7 +375,7 @@ function stripAB(text: string): string | undefined {
   return text.replace(/^[ab]\//, '')
 }
 
-function parseUnifiedDiff(stdout: string): RawHunk[] {
+export function parseUnifiedDiff(stdout: string): RawHunk[] {
   const hunks: RawHunk[] = []
   const lines = stdout.split('\n')
   let current: RawHunk | undefined

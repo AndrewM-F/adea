@@ -194,8 +194,8 @@ Remote is a location, not a mode. The shared contract is
   mode does not offer, a context that is not ready, a revoked grant, a
   view-only peer grant or a client bound to another machine is refused with a
   short label (`SESSION_TOOL_UNAVAILABLE_LABELS`), never redirected. Sandbox
-  tools reach the guest only through `SandboxGuestBridge`; until #329 registers
-  one, every sandbox tool is "Unavailable in Sandbox". Dev view reads the
+  tools reach the guest only through `SandboxGuestBridge` (see Sandbox sessions
+  below); a tool it does not serve is "Unavailable in Sandbox". Dev view reads the
   context from the session record and the host's worktree list, re-reads it on
   every switch (aborting the read in flight) and refuses, at its command
   boundary, a session command aimed at any other worktree. A reconnect
@@ -208,6 +208,29 @@ Remote is a location, not a mode. The shared contract is
   own Local or Worktree provider: closing a pane and disconnecting never reach
   a provider, stopping releases claims or leases, archiving keeps the resource,
   and deleting calls the provider's `remove` only once the plan allows it.
+
+### Sandbox sessions (adea#329)
+
+- `dev.session.create` with `executionMode: 'sandbox'` asks the host's Sandbox
+  provider first: a capability that is not ready refuses with its one-line
+  state (`capability_unavailable`, or `unsupported_capability`) and nothing is
+  recorded, in Sandbox or any other mode. The session starts from the
+  project's main checkout; its sandbox is made in the background.
+- `dev.sandbox.status` reports the session's sandbox (`preparing`, `ready`
+  with its id and guest folder, `stopped` with `stoppedBy` and the `restart`
+  action, `failed` with the provider's code and line). Dev view reads the
+  session's context from it. `dev.sandbox.restart` starts a stopped sandbox
+  again; its files are kept, its panes start fresh.
+- `dev.terminal.create` for a Sandbox session runs the provider's pane launch
+  on a host PTY (`sbx exec -it <name> tmux new-session -A -s <pane> -c <guest
+  folder>`, the SSH agent dropped, never kept as a host shell). A pane whose
+  guest tmux session outlived its terminal (an app or terminal host restart)
+  is reattached by the next terminal opened. Harness launches are refused.
+- `dev.sandbox.guest` is the guest bridge (adea#338): `dev.files.list`,
+  `stat`, `search`, `find` and `dev.git.status`, `diff`, `history` answered
+  with `sbx exec` in the guest folder the session's record holds, as the reply
+  of the read they stand for. File bytes, writes, staging, commits, watchers,
+  harnesses and port forwarding stay "Unavailable in Sandbox".
 
 ### Local and Worktree providers (adea#327, adea#328)
 

@@ -92,6 +92,19 @@ export type RegisterTerminalRuntimeInput = {
    * A terminal opens in a project folder only under the same check a harness start runs.
    */
   assertWorktreeRoot?: (worktreeId: string) => void
+  /**
+   * Sandbox sessions (adea#329): a terminal of one runs the provider's pane launch on a host PTY
+   * (`sbx exec -it <name> tmux new-session -A ...`), never a host shell. `launch` is told the
+   * session's terminals that are still running, so a pane whose terminal is gone is reattached.
+   */
+  sandbox?: Readonly<{
+    isSandboxSession(runtimeSessionId: string): boolean
+    launch(
+      runtimeSessionId: string,
+      terminalId: string,
+      liveTerminalIds: readonly string[]
+    ): Promise<Readonly<{ argv: readonly string[]; env: Readonly<Record<string, string>> }>>
+  }>
   /** An approved root on an SSH machine, proven on the machine: where a remote terminal may run. */
   resolveMachineRoot?: (
     rootId: string,
@@ -752,6 +765,9 @@ export function registerTerminalRuntime(
       }
       input.assertWorktreeRoot?.(worktreeId)
       if (!folderExists(cwd)) throw missingFolder(cwd)
+      const runtimeSessionId = body.runtimeSessionId as string
+      if (input.sandbox?.isSandboxSession(runtimeSessionId))
+        return createSandboxTerminal(runtimeSessionId, worktreeId, cwd, body)
       const shells = detectShells(shellDetection)
       // An explicit profile id is honoured or refused; it never silently falls
       // back to another shell. Without one the account's login shell runs, and
@@ -1432,6 +1448,41 @@ export function registerTerminalRuntime(
   // workspace harness account's credential reaches the child only through an
   // owner-only pipe (launch-credential.ts), never Core's argv, env or state.
 
+  /**
+   * A Sandbox session's terminal: the provider's pane launch on a host PTY. The host folder is only
+   * where the PTY starts; everything the pane runs is in the guest. Not kept: a lost PTY is never
+   * replaced with a host shell, and the guest pane is reattached by the next terminal instead.
+   */
+  async function createSandboxTerminal(
+    runtimeSessionId: string,
+    worktreeId: string,
+    cwd: string,
+    body: Readonly<Record<string, unknown>>
+  ): Promise<TerminalRecord> {
+    const terminalId = randomUUID()
+    const live = backend
+      .list()
+      .filter((entry) => entry.runtimeSessionId === runtimeSessionId && stateOf(entry) !== 'exited')
+      .map((entry) => entry.terminalId)
+    const launch = await input.sandbox!.launch(runtimeSessionId, terminalId, live)
+    try {
+      const created = await backend.create({
+        terminalId,
+        binding: { runtimeSessionId, worktreeId, processRecordId: randomUUID() },
+        cwd,
+        argv: launch.argv,
+        env: launch.env,
+        cols: body.cols as number,
+        rows: body.rows as number,
+        keep: false,
+      })
+      inputAuthorityFor(terminalId)
+      return recordFor(backend.get(terminalId) ?? created)
+    } catch (error) {
+      throw coreFailure(error)
+    }
+  }
+
   async function spawnHarnessTerminal(request: {
     runtimeSessionId: string
     worktreeId: string
@@ -1448,6 +1499,13 @@ export function registerTerminalRuntime(
     if (request.shell.length === 0 || request.shell.includes('\0')) {
       return { ok: false, code: 'identity_mismatch', message: 'harness executable is unresolved' }
     }
+    // A harness of a Sandbox session would run on the host: it is not offered there (adea#329).
+    if (input.sandbox?.isSandboxSession(request.runtimeSessionId))
+      return {
+        ok: false,
+        code: 'capability_unavailable',
+        message: 'Harnesses do not run in a sandbox yet.',
+      }
     const cwd = input.resolveWorktreeRoot(request.worktreeId)
     if (cwd === null) {
       return {

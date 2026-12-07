@@ -172,6 +172,7 @@
         "./machine-host": "client",
         "./execution-mode": "client",
         "./session-execution-routing": "client",
+        "./sandbox-session": "client",
         "./machine-prerequisites": "client",
         "./project-binding": "client",
         "./project-folders": "client",

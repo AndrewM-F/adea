@@ -22,8 +22,11 @@ import {
   type SessionExecutionResource,
 } from '@adea-ai/types/execution-mode'
 import { deviceFolderHostId, type FolderHostId } from '@adea-ai/types/machine-host'
+import { isSandboxGuestOperation } from '@adea-ai/types/sandbox-session'
 import {
+  SANDBOX_UNAVAILABLE_LABEL,
   refuseOffRouteCommand,
+  sessionToolAvailability,
   sessionToolOfOperation,
   type SessionRoutingAuthority,
   type SessionToolAvailability,
@@ -32,6 +35,7 @@ import {
 
 import type { DevRuntimeService } from '../platform'
 import { readLiveWorktrees } from '../worktree-list'
+import { readSandboxReport, sandboxContextOf } from './sandbox-session'
 
 /** The session record fields the context is read from (`DevNavSession`, `LocalRuntimeSession`). */
 export type SessionExecutionRecord = Readonly<{
@@ -100,8 +104,8 @@ function worktreeState(item: WorktreeItem): ExecutionContextState {
 /**
  * The context for one session from what its host reported: the session record and the host's
  * worktree list (undefined when the list could not be read). Never ready without a listed,
- * ready worktree of the session's own; a sandbox session has no host worktree and waits for its
- * provider (#329), so it is never ready here.
+ * ready worktree of the session's own. A sandbox session has no host worktree: its context is its
+ * host's report (`readSessionExecutionContext`), so from the record alone it is never ready.
  */
 export function sessionExecutionContextOf(input: {
   projectId: string
@@ -175,6 +179,27 @@ export async function readSessionExecutionContext(
   session: SessionExecutionRecord
 ): Promise<SessionExecutionContext> {
   const runtimeReady = runtime.state().status === 'ready'
+  // A Sandbox session's context is its host's report (adea#329): the sandbox and the guest folder
+  // the guest named, or the state it is in. Never a path made up here.
+  if (
+    runtimeReady &&
+    session.executionMode === 'sandbox' &&
+    ENDED_SESSION_STATES[session.state] !== 'archived'
+  ) {
+    const hostId = session.hostId ?? deviceFolderHostId(scope.runtimeNodeId)
+    try {
+      const report = await readSandboxReport(runtime, scope, session.id)
+      return sandboxContextOf(report, { id: session.id, projectId, hostId })
+    } catch {
+      return sessionExecutionContextOf({
+        projectId,
+        session: { ...session, state: 'unknown' },
+        runtimeHostId: deviceFolderHostId(scope.runtimeNodeId),
+        runtimeReady,
+        worktrees: undefined,
+      })
+    }
+  }
   const worktrees =
     runtimeReady && session.executionMode !== 'sandbox'
       ? await readLiveWorktrees(runtime, scope).catch(() => undefined)
@@ -335,6 +360,11 @@ function commandWorktree(command: DevCommand): string | undefined {
   return typeof id === 'string' ? id : undefined
 }
 
+/** A guest bridge that answers a Dev read for a session as that read's own reply. */
+type GuestReplier = Readonly<{
+  reply(command: DevCommand, sessionId: string): Promise<DevReply>
+}>
+
 export type SessionRouting = Readonly<{
   resolver: SessionContextResolver
   authority: () => SessionRoutingAuthority
@@ -375,6 +405,10 @@ export function createSessionRoutedRuntime(
         label: 'Session changed',
         retryable: true,
       })
+    // A Sandbox session (adea#329): its terminals go to the host, which runs them as panes in the
+    // guest; Files, search and Source control reads go to the guest bridge; everything else is
+    // labelled Unavailable in Sandbox. Nothing is sent to the host's own folders.
+    if (context.mode === 'sandbox') return sandboxCommand(command, context, sessionId)
     const refused = refuseOffRouteCommand(
       context,
       {
@@ -386,6 +420,28 @@ export function createSessionRoutedRuntime(
     if (refused?.state === 'unavailable') return refusal(command, refused)
     return runtime.execute(command)
   }
+  async function sandboxCommand(
+    command: DevCommand,
+    context: SessionExecutionContext,
+    sessionId: string
+  ): Promise<DevReply> {
+    const tool = sessionToolOfOperation(command.operation)!
+    const authority = routing.authority()
+    const result = sessionToolAvailability(context, tool, authority)
+    if (result.state === 'unavailable') return refusal(command, result)
+    const guest = authority.guest as Partial<GuestReplier> | undefined
+    if (isSandboxGuestOperation(command.operation) && guest?.reply)
+      return guest.reply(command, sessionId)
+    if (tool === 'terminal' || tool === 'dev_server') return runtime.execute(command)
+    return refusal(command, {
+      state: 'unavailable',
+      tool,
+      reason: 'sandbox_unavailable',
+      label: SANDBOX_UNAVAILABLE_LABEL,
+      retryable: false,
+    })
+  }
+
   return new Proxy(runtime, {
     get(target, property, receiver) {
       if (property === 'execute') return execute

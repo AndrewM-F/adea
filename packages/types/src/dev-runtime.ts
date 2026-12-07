@@ -160,6 +160,7 @@ import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-repo
 export * from './dev-runtime-usage-report'
 import { decodeGitButlerState } from './dev-runtime-gitbutler'
 import { decodeHostPrerequisiteReport } from './dev-runtime-prerequisites'
+import { decodeSandboxSessionReport, isSandboxGuestOperation } from './sandbox-session'
 import { decodeDesignCanvas, decodeDesignConnection, decodeDesignState } from './dev-runtime-design'
 export * from './dev-runtime-design'
 export * from './dev-runtime-gitbutler'
@@ -6401,6 +6402,18 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.prerequisites.install': (value) => decodeHostPrerequisiteReport(value),
   'dev.prerequisites.cancel': (value) => decodeHostPrerequisiteReport(value),
   'dev.prerequisites.defer': (value) => decodeHostPrerequisiteReport(value),
+  // Sandbox sessions (adea#329): the host's report, and guest reads answered as the read they
+  // stand for, decoded by that read's own decoder.
+  'dev.sandbox.status': (value) => decodeSandboxSessionReport(value),
+  'dev.sandbox.restart': (value) => decodeSandboxSessionReport(value),
+  'dev.sandbox.guest': (value) => {
+    const item = record(value, 'reply.value')
+    exactKeys(item, ['operation', 'value'], [], 'reply.value')
+    if (!isSandboxGuestOperation(item.operation))
+      fail('reply.value.operation', 'expected a guest read')
+    devReplyValueDecoders[item.operation]!(item.value)
+    return value
+  },
   // Skills installed on this machine, for Plugins › Skills.
   'dev.skills.installed': (value) => decodeInstalledSkillsSnapshot(value),
   // The skills manager (#273): inventory, search, preview; plan and apply land with #276.

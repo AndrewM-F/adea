@@ -152,6 +152,12 @@ export type ProjectSessionRuntime = Readonly<{
  * coerced into success.
  */
 
+/** What the register asks of the host's Sandbox sessions (adea#329). */
+type SandboxSessionStarter = Readonly<{
+  assertReady(): Promise<void>
+  start(session: Readonly<{ id: string; projectId: string; worktreeId: string }>): void
+}>
+
 /** One local repository binding for a cloud project. */
 type ProjectBinding = Readonly<{
   /** The cloud project id (opaque lowercase UUID supplied by the client). */
@@ -406,14 +412,22 @@ function validateStoredRecord(record: AuthorityRecord): void {
 /**
  * The execution mode a new session records: the one its checkout proves (the project's own
  * checkout is Local, a worktree is Worktree). A requested mode that the checkout does not prove is
- * refused rather than recorded, and Sandbox needs a sandbox provider, which this register has not.
+ * refused rather than recorded. Sandbox needs this host's Sandbox provider and starts from the
+ * project's main checkout (the sandbox is its clone).
  */
 export function sessionCreateExecutionMode(
   requested: ExecutionMode | undefined,
-  worktreeKind: Worktree['kind'] | undefined
+  worktreeKind: Worktree['kind'] | undefined,
+  sandboxProvider = false
 ): ExecutionMode | undefined {
-  if (requested === 'sandbox')
-    throw devError('capability_unavailable', 'sandbox sessions are not available on this machine')
+  if (requested === 'sandbox') {
+    if (!sandboxProvider)
+      throw devError('capability_unavailable', 'sandbox sessions are not available on this machine')
+    // A sandbox is cloned from the project's main checkout, never from a worktree.
+    if (worktreeKind !== undefined && worktreeKind !== 'primary')
+      throw devError('identity_mismatch', 'a sandbox session starts from the main checkout')
+    return 'sandbox'
+  }
   const proven = worktreeKind ? executionModeOfWorktreeKind(worktreeKind) : undefined
   if (requested !== undefined && proven !== undefined && requested !== proven)
     throw devError(
@@ -567,6 +581,12 @@ export function registerProjectSessionRuntime(input: {
     repoId: string
     worktreeId: string
   }) => void | Readonly<{ folderPath?: string; worktreeKind?: Worktree['kind'] }>
+  /**
+   * Sandbox sessions (adea#329), when this host has a Sandbox provider. Create refuses with the
+   * provider's capability state before any record exists, then starts the session's sandbox in
+   * the background. Absent, a Sandbox session is refused.
+   */
+  sandbox?: () => SandboxSessionStarter | undefined
   /**
    * Fail-closed import hook (#398): the composition resolves an authorized
    * root bookmark through the roots authority and returns its canonical
@@ -983,6 +1003,112 @@ export function registerProjectSessionRuntime(input: {
     })
   }
 
+  /** `dev.session.create` once any Sandbox capability check passed. */
+  function createSession(command: DevCommand, sandbox: SandboxSessionStarter | undefined) {
+    const body = command.body as {
+      projectId: string
+      repoId: string
+      worktreeId: string
+      taskId?: string
+      agentProfileId?: string
+      agentProfileVersion?: number
+      harnessInstallationId?: string
+      executionMode?: ExecutionMode
+    }
+    if (body.executionMode !== undefined && !isExecutionMode(body.executionMode))
+      throw devError('invalid_state', 'session create names an unknown execution mode')
+    const key = command.idempotencyKey
+    if (key !== undefined && !/^[\x20-\x7e]{1,128}$/.test(key))
+      throw devError('invalid_state', 'session create idempotency key is invalid')
+    const keyHash = key === undefined ? undefined : sha256Text(key)
+    const bodyHash = sha256Text(
+      JSON.stringify({
+        projectId: body.projectId,
+        repoId: body.repoId,
+        worktreeId: body.worktreeId,
+        taskId: body.taskId,
+        agentProfileId: body.agentProfileId,
+        agentProfileVersion: body.agentProfileVersion,
+        harnessInstallationId: body.harnessInstallationId,
+        executionMode: body.executionMode,
+      })
+    )
+    const retained = (record.sessionCreates ?? []).filter(
+      (entry) => Date.now() - Date.parse(entry.createdAt) <= SESSION_CREATE_RETENTION_MS
+    )
+    const prior = retained.find((entry) => entry.keyHash === keyHash)
+    if (prior) {
+      if (prior.bodyHash !== bodyHash)
+        throw devError('idempotency_conflict', 'session create key was used for another request')
+      return findSession(prior.sessionId)
+    }
+    const project = findBinding(body.projectId)
+    if (!project.repoIds.includes(body.repoId))
+      throw new DevAuthorityError(
+        'identity_mismatch',
+        `repository ${body.repoId} is not bound to project ${project.projectId}`
+      )
+    if (command.resource !== undefined) {
+      throw devError('identity_mismatch', 'dev.session.create carries no resource binding')
+    }
+    // The composition proves the referenced worktree is registered and
+    // live on this node before any session record exists.
+    const proven = input.validateSessionCreation?.({
+      projectId: body.projectId,
+      repoId: body.repoId,
+      worktreeId: body.worktreeId,
+    })
+    // Where the session's folder is, recorded once: this runtime's own device and the worktree's
+    // root. A session continued from another machine still knows where its files are.
+    const folderPath = proven ? proven.folderPath : undefined
+    // How it runs, recorded once and never changed (adea#325): the mode its checkout proves.
+    // A requested mode must match that checkout; nothing is silently swapped for another mode.
+    const executionMode = sessionCreateExecutionMode(
+      body.executionMode,
+      proven?.worktreeKind,
+      sandbox !== undefined
+    )
+    const created: RuntimeSession = {
+      id: randomUUID(),
+      scope: input.scope,
+      projectId: project.projectId,
+      repoId: body.repoId,
+      worktreeId: body.worktreeId,
+      lifecycle: 'preparing',
+      archived: false,
+      // Nothing has happened in it yet; the first submitted line or agent turn sets it.
+      hasActivity: false,
+      projection: 'structured',
+      generation: 1,
+      version: 1,
+      ...(body.taskId ? { taskId: body.taskId } : {}),
+      ...(body.agentProfileId ? { agentProfileId: body.agentProfileId } : {}),
+      ...(body.agentProfileVersion !== undefined
+        ? { agentProfileVersion: body.agentProfileVersion }
+        : {}),
+      ...(body.harnessInstallationId ? { harnessInstallationId: body.harnessInstallationId } : {}),
+      hostId: deviceFolderHostId(input.scope.runtimeNodeId),
+      ...(folderPath ? { folderPath } : {}),
+      ...(executionMode ? { executionMode } : {}),
+    }
+    record = {
+      ...record,
+      sessions: [...record.sessions, created],
+      sessionCreates:
+        keyHash === undefined
+          ? retained
+          : [
+              ...retained,
+              { keyHash, bodyHash, sessionId: created.id, createdAt: new Date().toISOString() },
+            ],
+    }
+    save()
+    publishSession(created, 'session.created')
+    // The sandbox is made in the background; `dev.sandbox.status` follows it.
+    if (created.executionMode === 'sandbox') sandbox?.start(created)
+    return created
+  }
+
   const providers: Partial<Record<DevOperation, DevCommandHandler>> = {
     'dev.project.list': (command) => {
       requireScope(command, input.scope)
@@ -1390,104 +1516,12 @@ export function registerProjectSessionRuntime(input: {
     },
     'dev.session.create': (command) => {
       requireScope(command, input.scope)
-      const body = command.body as {
-        projectId: string
-        repoId: string
-        worktreeId: string
-        taskId?: string
-        agentProfileId?: string
-        agentProfileVersion?: number
-        harnessInstallationId?: string
-        executionMode?: ExecutionMode
-      }
-      if (body.executionMode !== undefined && !isExecutionMode(body.executionMode))
-        throw devError('invalid_state', 'session create names an unknown execution mode')
-      const key = command.idempotencyKey
-      if (key !== undefined && !/^[\x20-\x7e]{1,128}$/.test(key))
-        throw devError('invalid_state', 'session create idempotency key is invalid')
-      const keyHash = key === undefined ? undefined : sha256Text(key)
-      const bodyHash = sha256Text(
-        JSON.stringify({
-          projectId: body.projectId,
-          repoId: body.repoId,
-          worktreeId: body.worktreeId,
-          taskId: body.taskId,
-          agentProfileId: body.agentProfileId,
-          agentProfileVersion: body.agentProfileVersion,
-          harnessInstallationId: body.harnessInstallationId,
-          executionMode: body.executionMode,
-        })
-      )
-      const retained = (record.sessionCreates ?? []).filter(
-        (entry) => Date.now() - Date.parse(entry.createdAt) <= SESSION_CREATE_RETENTION_MS
-      )
-      const prior = retained.find((entry) => entry.keyHash === keyHash)
-      if (prior) {
-        if (prior.bodyHash !== bodyHash)
-          throw devError('idempotency_conflict', 'session create key was used for another request')
-        return findSession(prior.sessionId)
-      }
-      const project = findBinding(body.projectId)
-      if (!project.repoIds.includes(body.repoId))
-        throw new DevAuthorityError(
-          'identity_mismatch',
-          `repository ${body.repoId} is not bound to project ${project.projectId}`
-        )
-      if (command.resource !== undefined) {
-        throw devError('identity_mismatch', 'dev.session.create carries no resource binding')
-      }
-      // The composition proves the referenced worktree is registered and
-      // live on this node before any session record exists.
-      const proven = input.validateSessionCreation?.({
-        projectId: body.projectId,
-        repoId: body.repoId,
-        worktreeId: body.worktreeId,
-      })
-      // Where the session's folder is, recorded once: this runtime's own device and the worktree's
-      // root. A session continued from another machine still knows where its files are.
-      const folderPath = proven ? proven.folderPath : undefined
-      // How it runs, recorded once and never changed (adea#325): the mode its checkout proves.
-      // A requested mode must match that checkout; nothing is silently swapped for another mode.
-      const executionMode = sessionCreateExecutionMode(body.executionMode, proven?.worktreeKind)
-      const created: RuntimeSession = {
-        id: randomUUID(),
-        scope: input.scope,
-        projectId: project.projectId,
-        repoId: body.repoId,
-        worktreeId: body.worktreeId,
-        lifecycle: 'preparing',
-        archived: false,
-        // Nothing has happened in it yet; the first submitted line or agent turn sets it.
-        hasActivity: false,
-        projection: 'structured',
-        generation: 1,
-        version: 1,
-        ...(body.taskId ? { taskId: body.taskId } : {}),
-        ...(body.agentProfileId ? { agentProfileId: body.agentProfileId } : {}),
-        ...(body.agentProfileVersion !== undefined
-          ? { agentProfileVersion: body.agentProfileVersion }
-          : {}),
-        ...(body.harnessInstallationId
-          ? { harnessInstallationId: body.harnessInstallationId }
-          : {}),
-        hostId: deviceFolderHostId(input.scope.runtimeNodeId),
-        ...(folderPath ? { folderPath } : {}),
-        ...(executionMode ? { executionMode } : {}),
-      }
-      record = {
-        ...record,
-        sessions: [...record.sessions, created],
-        sessionCreates:
-          keyHash === undefined
-            ? retained
-            : [
-                ...retained,
-                { keyHash, bodyHash, sessionId: created.id, createdAt: new Date().toISOString() },
-              ],
-      }
-      save()
-      publishSession(created, 'session.created')
-      return created
+      // Sandbox (adea#329): the provider's capability decides before anything is recorded, and a
+      // refusal carries its state; nothing is created in another mode instead.
+      const sandbox = input.sandbox?.()
+      if ((command.body as { executionMode?: unknown }).executionMode === 'sandbox' && sandbox)
+        return sandbox.assertReady().then(() => createSession(command, sandbox))
+      return createSession(command, undefined)
     },
     'dev.session.list': (command) => {
       requireScope(command, input.scope)

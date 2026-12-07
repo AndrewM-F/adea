@@ -1,0 +1,344 @@
+// The sandbox guest bridge on the host (adea#338, adea#329): the Dev reads Files, search and
+// Source control need, answered from inside the session's sandbox through `sbx exec`. The guest's
+// working folder comes from the session's record (the provider asked the guest for it); nothing
+// here reads the base checkout or any other host path, and a sandbox that is not running is
+// refused rather than started. Writes, staging, commits and file bytes are not served: those stay
+// "Unavailable in Sandbox".
+//
+// Every script gets the guest folder as `$1` and its inputs as further arguments, never as shell
+// text. Paths are worktree-relative, normalized and checked before they reach the guest.
+import { createHash } from 'node:crypto'
+
+import type {
+  DiffHunk,
+  FileEntry,
+  GitCommit,
+  GitStatus,
+  SearchMatch,
+  WorkspacePath,
+} from '../../../../../../../packages/types/src/dev-runtime'
+import {
+  SANDBOX_GUEST_ROOT_IDENTITY,
+  type SandboxGuestOperation,
+} from '../../../../../../../packages/types/src/sandbox-session'
+import { parseBranchLine, parsePorcelainZ, parseUnifiedDiff } from '../../git/register'
+import type { SbxResult } from './sbx'
+
+/** One guest read, as `dev.sandbox.guest` carries it. */
+export type SandboxGuestRequest = Readonly<{
+  operation: SandboxGuestOperation
+  /** The worktree id the client's pane names; echoed in every path, never resolved on the host. */
+  worktreeId: string
+  path?: string
+  query?: string
+  mode?: 'worktree' | 'staged' | 'commit'
+  ref?: string
+  includeHidden?: boolean
+  cursor?: string
+  limit?: number
+}>
+
+/** Runs one script in the guest's working folder (`$1`); `args` follow as `$2`, `$3`... */
+export type GuestRun = (
+  script: string,
+  args?: readonly string[],
+  timeoutMs?: number
+) => Promise<SbxResult>
+
+export class SandboxGuestError extends Error {
+  constructor(
+    readonly code: 'invalid_state' | 'not_found' | 'path_escape' | 'unavailable',
+    message: string
+  ) {
+    super(message)
+    this.name = 'SandboxGuestError'
+  }
+}
+
+const SEPARATOR = '\u001eADEA\u001e'
+const LIST_MAX = 500
+const SEARCH_MAX = 2_000
+const FIND_MAX = 200
+const DIFF_MAX = 10_000
+const HISTORY_MAX = 500
+
+/** A normalized worktree-relative path: `.` for the root, never absolute, never `..`. */
+export function guestRelativePath(value: string | undefined): string {
+  const path = (value ?? '.').trim()
+  if (path === '' || path === '.') return '.'
+  if (
+    path.includes('\0') ||
+    path.includes('\\') ||
+    path.startsWith('/') ||
+    path.split('/').some((part) => part === '' || part === '.' || part === '..')
+  )
+    throw new SandboxGuestError('path_escape', 'the path is outside the session folder')
+  return path
+}
+
+/** A ref that is one git name and cannot be read as an option. */
+function guestRef(value: string): string {
+  if (!/^[A-Za-z0-9._/@^~{}-]+$/.test(value) || value.startsWith('-') || value.includes('..'))
+    throw new SandboxGuestError('invalid_state', 'the ref is not a valid git name')
+  return value
+}
+
+/** `find -printf %T@` seconds (with a fraction) as integer nanoseconds. */
+export function secondsToNs(value: string): string {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim())
+  if (!match) return '0'
+  const fraction = (match[2] ?? '').padEnd(9, '0').slice(0, 9)
+  return (BigInt(match[1]!) * 1_000_000_000n + BigInt(fraction)).toString()
+}
+
+function workspacePath(worktreeId: string, relativePath: string): WorkspacePath {
+  return { worktreeId, rootIdentity: { ...SANDBOX_GUEST_ROOT_IDENTITY }, relativePath }
+}
+
+const KINDS: Readonly<Record<string, FileEntry['kind']>> = {
+  d: 'directory',
+  f: 'file',
+  l: 'symlink',
+}
+
+/** `find -printf '%y\t%s\t%T@\t%P\0'` records as entries under `parent`. */
+export function parseFindEntries(
+  stdout: string,
+  worktreeId: string,
+  parent: string,
+  observedAt: string
+): FileEntry[] {
+  const entries: FileEntry[] = []
+  for (const line of stdout.split('\0')) {
+    if (!line) continue
+    const [type = '', size = '0', mtime = '0', ...rest] = line.split('\t')
+    const name = rest.join('\t')
+    if (!name || name.includes('/')) continue
+    const relativePath = parent === '.' ? name : `${parent}/${name}`
+    const bytes = /^\d+$/.test(size) ? size : '0'
+    entries.push({
+      path: workspacePath(worktreeId, relativePath),
+      identity: { mtimeNs: secondsToNs(mtime), size: bytes },
+      kind: KINDS[type] ?? 'special',
+      size: bytes,
+      observedAt,
+    })
+  }
+  return entries.toSorted((left, right) =>
+    left.path.relativePath < right.path.relativePath ? -1 : 1
+  )
+}
+
+/** `git grep -n --column -z` lines: `path\0line\0column\0text`. */
+function parseGrepMatches(stdout: string, worktreeId: string, query: string): SearchMatch[] {
+  const matches: SearchMatch[] = []
+  for (const line of stdout.split('\n')) {
+    const [path, lineNumber, column, ...text] = line.split('\0')
+    if (!path || !lineNumber || !column) continue
+    const start = Math.max(0, Number(column) - 1)
+    matches.push({
+      path: workspacePath(worktreeId, path),
+      identity: { ...SANDBOX_GUEST_ROOT_IDENTITY },
+      line: Number(lineNumber),
+      column: Number(column),
+      preview: text.join('\0').slice(0, 1_000),
+      ranges: [{ start, end: start + query.length }],
+    })
+  }
+  return matches
+}
+
+/** An offset cursor: the pages a guest read answers are slices of one ordered listing. */
+function offsetOf(cursor: string | undefined): number {
+  if (cursor === undefined) return 0
+  const match = /^o(\d{1,9})$/.exec(cursor)
+  if (!match) throw new SandboxGuestError('invalid_state', 'the cursor is not one this bridge made')
+  return Number(match[1])
+}
+
+function page<T>(items: readonly T[], start: number, limit: number, observedAt: string) {
+  const slice = items.slice(start, start + limit)
+  const next = start + limit < items.length ? `o${start + limit}` : undefined
+  return { items: slice, ...(next !== undefined ? { nextCursor: next } : {}), observedAt }
+}
+
+function checked(result: SbxResult, what: string): string {
+  if (result.exitCode !== 0) {
+    const tail = result.stderr.trim().split(/\r?\n/).at(-1)?.slice(0, 300) ?? ''
+    throw new SandboxGuestError(
+      /no such file|not a directory|cannot access/i.test(tail) ? 'not_found' : 'unavailable',
+      tail ? `${what}: ${tail}` : `${what} failed in the sandbox`
+    )
+  }
+  return result.stdout
+}
+
+/** Answers one guest read with the reply value of the read it stands for. */
+export async function answerGuestRead(
+  run: GuestRun,
+  request: SandboxGuestRequest,
+  now: () => Date = () => new Date()
+): Promise<unknown> {
+  const observedAt = now().toISOString()
+  const { worktreeId } = request
+  switch (request.operation) {
+    case 'dev.files.list': {
+      const parent = guestRelativePath(request.path)
+      const stdout = checked(
+        await run(
+          `cd "$1" && cd -- "./$2" && find . -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%T@\\t%P\\0'`,
+          [parent]
+        ),
+        'listing the folder'
+      )
+      let entries = parseFindEntries(stdout, worktreeId, parent, observedAt)
+      if (request.includeHidden === false)
+        entries = entries.filter(
+          (entry) => !entry.path.relativePath.split('/').at(-1)!.startsWith('.')
+        )
+      const limit = Math.min(request.limit ?? LIST_MAX, LIST_MAX)
+      return page(entries, offsetOf(request.cursor), limit, observedAt)
+    }
+    case 'dev.files.stat': {
+      const target = guestRelativePath(request.path)
+      const stdout = checked(
+        await run(`cd "$1" && find "./$2" -maxdepth 0 -printf '%y\\t%s\\t%T@\\t%f\\0'`, [target]),
+        'reading the entry'
+      )
+      const parent = target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : '.'
+      const [entry] = parseFindEntries(stdout, worktreeId, parent, observedAt)
+      if (!entry || (target !== '.' && entry.path.relativePath !== target))
+        throw new SandboxGuestError('not_found', 'the entry is not in the sandbox')
+      return target === '.' ? { ...entry, path: workspacePath(worktreeId, '.') } : entry
+    }
+    case 'dev.files.search': {
+      const query = request.query ?? ''
+      if (!query) throw new SandboxGuestError('invalid_state', 'search needs a query')
+      const limit = Math.min(request.limit ?? SEARCH_MAX, SEARCH_MAX)
+      const start = offsetOf(request.cursor)
+      // Tracked and untracked files git does not ignore, as the Files search reads a worktree.
+      const result = await run(
+        'cd "$1" && git -c core.quotepath=off grep -n -z --column -I -i --fixed-strings --untracked -e "$2" -- . | head -n "$3"',
+        [query, String(start + limit + 1)],
+        60_000
+      )
+      // `git grep` exits 1 when nothing matched.
+      const stdout = result.exitCode === 1 && !result.stderr.trim() ? '' : checked(result, 'search')
+      return page(parseGrepMatches(stdout, worktreeId, query), start, limit, observedAt)
+    }
+    case 'dev.files.find': {
+      const query = (request.query ?? '').toLowerCase()
+      const limit = Math.min(request.limit ?? FIND_MAX, FIND_MAX)
+      const stdout = checked(
+        await run('cd "$1" && git -c core.quotepath=off ls-files -z -co --exclude-standard'),
+        'finding files'
+      )
+      const paths = [...new Set(stdout.split('\0').filter(Boolean))]
+        .filter((path) => path.toLowerCase().includes(query))
+        .toSorted((left, right) => left.length - right.length || (left < right ? -1 : 1))
+      return page(
+        paths.map((path) => workspacePath(worktreeId, path)),
+        0,
+        limit,
+        observedAt
+      )
+    }
+    case 'dev.git.status': {
+      const stdout = checked(
+        await run(
+          [
+            'cd "$1"',
+            'git -c core.quotepath=off status --porcelain=v1 -z --branch --untracked-files=all',
+            `printf '${SEPARATOR}'`,
+            'git rev-parse --verify -q HEAD || true',
+            `printf '${SEPARATOR}'`,
+            'git -c core.quotepath=off ls-files --stage -z',
+          ].join(' && '),
+          [],
+          60_000
+        ),
+        'reading git status'
+      )
+      const [porcelain = '', head = '', stage = ''] = stdout.split(SEPARATOR)
+      const { branchLine, records } = parsePorcelainZ(porcelain)
+      const branch = parseBranchLine(branchLine)
+      const headSha = head.trim()
+      const limit = Math.min(request.limit ?? 500, 500)
+      const start = offsetOf(request.cursor)
+      const status: GitStatus = {
+        worktreeId,
+        ...(branch.headRef !== undefined ? { headRef: branch.headRef } : {}),
+        ...(/^[0-9a-f]{40,64}$/.test(headSha) ? { headSha } : {}),
+        indexSha: createHash('sha256').update(stage).digest('hex'),
+        entries: records.slice(start, start + limit).map((record) => ({
+          path: workspacePath(worktreeId, record.path),
+          staged: record.x === ' ' ? '.' : record.x,
+          unstaged: record.y === ' ' ? '.' : record.y,
+          untracked: record.x === '?',
+        })),
+        observedAt,
+      }
+      return status
+    }
+    case 'dev.git.diff': {
+      const mode = request.mode ?? 'worktree'
+      const target = request.path !== undefined ? guestRelativePath(request.path) : ''
+      const common = '--no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --unified=3'
+      // The path, when there is one, is its own argument (`$2`), never shell text.
+      const paths = target ? '"$2"' : ''
+      const script =
+        mode === 'commit'
+          ? `cd "$1" && git -c core.quotepath=off diff-tree -p --root ${common} "$3" -- ${paths}`
+          : `cd "$1" && git -c core.quotepath=off diff ${mode === 'staged' ? '--cached ' : ''}${common} -- ${paths}`
+      const ref = mode === 'commit' ? guestRef(request.ref ?? '') : ''
+      const stdout = checked(await run(script, [target, ref], 60_000), 'reading the diff')
+      const hunks: DiffHunk[] = parseUnifiedDiff(stdout).map((hunk) => ({
+        path: workspacePath(worktreeId, hunk.newPath),
+        ...(hunk.oldPath !== undefined && hunk.oldPath !== hunk.newPath
+          ? { oldPath: workspacePath(worktreeId, hunk.oldPath) }
+          : {}),
+        oldStart: hunk.oldStart,
+        oldLines: hunk.oldLines,
+        newStart: hunk.newStart,
+        newLines: hunk.newLines,
+        lines: hunk.lines,
+      }))
+      const limit = Math.min(request.limit ?? DIFF_MAX, DIFF_MAX)
+      return page(hunks, offsetOf(request.cursor), limit, observedAt)
+    }
+    case 'dev.git.history': {
+      const limit = Math.min(request.limit ?? HISTORY_MAX, HISTORY_MAX)
+      const skip = offsetOf(request.cursor)
+      const format = `${['%H', '%P', '%an', '%aI', '%s', '%b'].join('%x00')}%x1e`
+      const ref = request.ref !== undefined ? guestRef(request.ref) : 'HEAD'
+      const result = await run(
+        'cd "$1" && git log --max-count="$2" --skip="$3" --format="$4" "$5" --',
+        [String(limit + 1), String(skip), format, ref],
+        60_000
+      )
+      // A guest branch with no commits yet has no history to show.
+      const stdout =
+        result.exitCode !== 0 && /does not have any commits|unknown revision/i.test(result.stderr)
+          ? ''
+          : checked(result, 'reading history')
+      const records = stdout.split('\u001e').filter((record) => record.trim().length > 0)
+      const commits: GitCommit[] = records.slice(0, limit).map((record) => {
+        const fields = record.replace(/^\n/, '').split('\0')
+        const body = (fields[5] ?? '').trim()
+        return {
+          sha: fields[0] ?? '',
+          parents: (fields[1] ?? '').length > 0 ? fields[1]!.split(' ') : [],
+          authorName: fields[2] ?? '',
+          authoredAt: fields[3] ?? '',
+          subject: fields[4] ?? '',
+          ...(body ? { body } : {}),
+        }
+      })
+      return {
+        items: commits,
+        ...(records.length > limit ? { nextCursor: `o${skip + limit}` } : {}),
+        observedAt,
+      }
+    }
+  }
+}

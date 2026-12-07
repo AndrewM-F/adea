@@ -56,6 +56,11 @@
       "development": "./src/session-execution-routing.ts",
       "import": "./dist/session-execution-routing.js"
     },
+    "./sandbox-session": {
+      "types": "./dist/sandbox-session.d.ts",
+      "development": "./src/sandbox-session.ts",
+      "import": "./dist/sandbox-session.js"
+    },
     "./machine-prerequisites": {
       "types": "./dist/machine-prerequisites.d.ts",
       "development": "./src/machine-prerequisites.ts",

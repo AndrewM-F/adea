@@ -403,7 +403,13 @@ describe('sentinel: the base checkout is untouched for a non-local context', () 
         expect(reply.ok).toBe(false)
         if (!reply.ok) expect(reply.error.message).not.toBe('')
       }
-    expect(host.received.filter((command) => command.operation !== 'dev.worktree.list')).toEqual([])
+    // Only reads of the session's state reach the host: no write, commit or terminal.
+    expect(
+      host.received.filter(
+        (command) =>
+          command.operation !== 'dev.worktree.list' && command.operation !== 'dev.sandbox.status'
+      )
+    ).toEqual([])
     expect(host.files.get('wt-primary')).toEqual(new Map([['README.md', 'base']]))
     expect(host.commits.size).toBe(0)
     expect(host.terminals).toEqual([])

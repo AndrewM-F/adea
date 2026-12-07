@@ -1569,6 +1569,27 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.sandbox.status': {
+    body: '{ runtimeSessionId: string(1..256) }',
+    capabilities: ['dev.session.read'],
+    reply: 'SandboxSessionReport',
+    resource: null,
+    stream: null,
+  },
+  'dev.sandbox.restart': {
+    body: '{ runtimeSessionId: string(1..256) }',
+    capabilities: ['dev.session.manage'],
+    reply: 'SandboxSessionReport',
+    resource: null,
+    stream: null,
+  },
+  'dev.sandbox.guest': {
+    body: "{ runtimeSessionId: string(1..256); read: 'dev.files.list'|'dev.files.stat'|'dev.files.search'|'dev.files.find'|'dev.git.status'|'dev.git.diff'|'dev.git.history'; worktreeId: string(1..256); path?: string(1..4096); query?: string(1..4096); mode?: 'worktree'|'staged'|'commit'; ref?: string(1..256); includeHidden?: boolean; cursor?: string(1..512); limit?: integer(1..10000) }",
+    capabilities: ['dev.files.read', 'dev.git.read'],
+    reply: 'SandboxGuestReply',
+    resource: null,
+    stream: null,
+  },
   'dev.project.archive': {
     body: '{ projectId: string; expectedVersion: integer; archived: boolean }',
     capabilities: ['dev.project.manage'],
