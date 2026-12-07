@@ -30,7 +30,7 @@ test('cert scale: the sidebar renders a 2,000-row fixture tree with named rows',
 
   // No generated row mushes its name: role + name stay per-row.
   const first = sidebar.getByRole('treeitem', { name: /Session 3$/ }).first()
-  await expect(first).toHaveAccessibleName(/^Idle Session 3/)
+  await expect(first).toHaveAccessibleName('Idle Worktree on This computer Session 3')
 
   // Keyboard reachability at depth: the tree's roving focus reaches the row.
   await first.focus()

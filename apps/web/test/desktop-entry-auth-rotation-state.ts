@@ -208,6 +208,19 @@ export const rotationBridge: DesktopShell = {
         return '0.0.0-fixture'
       case 'system_theme_snapshot':
         return { source: 'none', name: null, appearance: null, palette: null }
+      case 'window_opacity_snapshot':
+        // This startup read is a host appearance probe, not a workspace operation.
+        return {
+          choice: 'system',
+          system: null,
+          systemSource: null,
+          effective: 'opaque',
+          transparency: 0.985,
+          glass: 0.75,
+          available: false,
+          layers: false,
+          focused: true,
+        }
       case 'desktop_update_status':
         // Production catches an unavailable updater; no updater is constructed.
         throw new Error('fixture updater unavailable')
