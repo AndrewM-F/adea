@@ -204,9 +204,11 @@ test('cert 4.1.2: worktree rows announce status and branch as separated tokens',
   // person also says what it waits for.
   const row = page.getByRole('treeitem', { name: /feature\/example/ })
   await expect(row).toBeVisible()
-  await expect(row).toHaveAccessibleName(/^Running feature\/example$/)
+  await expect(row).toHaveAccessibleName(
+    'Running Worktree on This computer · feature/example feature/example'
+  )
   await expect(page.getByRole('treeitem', { name: /feature\/runtime/ })).toHaveAccessibleName(
-    /^feature\/runtime Needs you: The agent is waiting for your reply$/
+    'Local on This computer · feature/runtime feature/runtime Needs you: The agent is waiting for your reply'
   )
 })
 
@@ -489,10 +491,10 @@ test('cert semantics: surfaces expose structured aria snapshots', async ({ page 
     .toMatchAriaSnapshot(`
     - tree /projects$/:
       - treeitem "Example project" [expanded] [level=1]
-      - treeitem "main" [level=2]
-      - treeitem "Running feature/example" [level=2] [selected]
+      - treeitem "Local on This computer · main main" [level=2]
+      - treeitem "Running Worktree on This computer · feature/example feature/example" [level=2] [selected]
       - treeitem "Runtime tools" [expanded] [level=1]
-      - 'treeitem "feature/runtime Needs you: The agent is waiting for your reply" [level=2]'
+      - 'treeitem "Local on This computer · feature/runtime feature/runtime Needs you: The agent is waiting for your reply" [level=2]'
       - treeitem "Idle docs/runtime-notes" [level=2]
   `)
 

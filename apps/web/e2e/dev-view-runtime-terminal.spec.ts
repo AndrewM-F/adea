@@ -81,7 +81,8 @@ test('production entry binds the selected session terminal and retires a stale l
   // The default horizontal layout represents session-derived leaves as tabs.
   await page
     .locator('[data-dev-session-tabs]')
-    .getByRole('tab', { name: /Other session$/ })
+    .getByRole('tab')
+    .filter({ has: page.getByText('Worktree on This computer · other', { exact: true }) })
     .click()
   const pane = page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane')
   await expect(pane).toHaveAttribute('data-attach-from', '0', { timeout: 30_000 })
@@ -355,7 +356,11 @@ test('in the selected vertical layout there are no session tabs', async ({ page 
   ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
   await expect(page.getByRole('tab')).toHaveCount(0)
   await expect(page.locator('[data-dev-session-tabs]')).toHaveCount(0)
-  await expect(page.getByRole('treeitem', { name: /Other session$/ })).toBeVisible()
+  await expect(
+    page.getByRole('treeitem').filter({
+      has: page.getByText('Worktree on This computer · other', { exact: true }),
+    })
+  ).toBeVisible()
 })
 
 test('a terminal pane fills its pane, and its grid follows the pane across session switches', async ({

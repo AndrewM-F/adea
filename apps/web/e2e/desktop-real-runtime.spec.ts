@@ -199,8 +199,8 @@ for (const window of MAC_WINDOWS) {
       await answerGitButlerOffer(page)
       await expectFirstProjectTerminal(page, true)
 
-      const tree = page.getByRole('tree')
-      await expect(tree.getByText(project())).toBeVisible()
+      const tree = page.getByRole('tree', { name: 'Home projects', exact: true })
+      await expect(tree.getByText(project(), { exact: true })).toBeVisible()
       await expect(tree.getByText('main', { exact: true })).toBeVisible()
       await expect(page.locator('body')).not.toContainText('refs/heads/')
       await expect(page.locator('body')).not.toContainText('runtime is not running yet')
@@ -224,7 +224,11 @@ for (const window of MAC_WINDOWS) {
       await worktree.getByRole('button', { name: 'Create worktree' }).click()
 
       await expect(worktree).toBeHidden()
-      await expect(page.getByRole('tree').getByText('feature/hello')).toBeVisible()
+      await expect(
+        page
+          .getByRole('tree', { name: 'Home projects', exact: true })
+          .getByText('feature/hello', { exact: true })
+      ).toBeVisible()
       await expect.poll(() => worktreeHas('feature/hello', 'README.md')).toBe(true)
     })
 
@@ -425,7 +429,11 @@ for (const window of MAC_WINDOWS) {
       await expectInsideWindow(page, worktree, 8)
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/hello')
       await createWorktree(worktree)
-      await expect(page.getByRole('tree').getByText('feature/hello')).toBeVisible()
+      await expect(
+        page
+          .getByRole('tree', { name: 'Home projects', exact: true })
+          .getByText('feature/hello', { exact: true })
+      ).toBeVisible()
 
       // The first terminal opens on its own: no chooser claiming that nothing has started.
       await expect(page.locator('.xterm-screen')).toBeVisible()
@@ -607,7 +615,11 @@ test.describe('with a supported GitButler on PATH and worktrees on Auto', () => 
     const worktree = page.getByRole('dialog', { name: new RegExp(`New worktree in ${project()}`) })
     await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/back-on')
     await createWorktree(worktree)
-    await expect(page.getByRole('tree').getByText('feature/back-on')).toBeVisible()
+    await expect(
+      page
+        .getByRole('tree', { name: 'Home projects', exact: true })
+        .getByText('feature/back-on', { exact: true })
+    ).toBeVisible()
   })
 })
 

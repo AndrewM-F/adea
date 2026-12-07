@@ -204,6 +204,23 @@ const runtime: DevRuntimeService = {
     })
 
     if (command.operation === 'dev.session.list') return success(command, pageForSession(''))
+    if (command.operation === 'dev.worktree.list') {
+      // Session routing requires the exact live resource. The fake host reports
+      // both sessions' own worktrees, never a fallback to the project checkout.
+      return success(command, {
+        items: [primaryWorktreeId, otherWorktreeId].map((id, index) => ({
+          id,
+          projectId,
+          repoId: 'fixture/repository',
+          kind: 'managed',
+          lifecycle: 'ready',
+          canonicalRoot: index === 0 ? '/fixture/worktrees/primary' : '/fixture/worktrees/other',
+          branchRef: index === 0 ? 'refs/heads/primary' : 'refs/heads/other',
+          rootIdentity: { mtimeNs: '1', size: '1' },
+          generation: 1,
+        })),
+      })
+    }
     if (command.operation === 'dev.terminal.list') {
       const runtimeSessionId = String(body.runtimeSessionId ?? '')
       if (
