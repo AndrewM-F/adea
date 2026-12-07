@@ -11,7 +11,7 @@ import {
   findScanInventoryGaps,
   scanSource,
   scanThemeColors,
-} from './check-theme-colors.mjs'
+} from './checks/ui/check-theme-colors.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 

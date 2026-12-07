@@ -5,7 +5,7 @@
 //   setup   sign in, ask this browser's approval, print its code, wait for `adea sessions
 //           approve <code>` on a manager machine, confirm the workspace code. Once per profile.
 //   probe   send turns and append one CSV row each (--every and --duration to repeat).
-//   judge   the verdict over a CSV (scripts/relay-latency-verdict.mjs). Exit 0 pass, 1 fail,
+//   judge   the verdict over a CSV (scripts/diagnostics/relay-latency-verdict.mjs). Exit 0 pass, 1 fail,
 //           2 inconclusive.
 //
 // The browser profile (--profile) keeps the sign-in and the approved relay session key between

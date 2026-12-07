@@ -109,9 +109,12 @@ describe('build and bundler boundary', () => {
         expect(`${path}#${name}: ${command}`).not.toMatch(/\bbun build\b/)
       }
     }
-    for (const entry of readdirSync(resolve(root, 'scripts'), { withFileTypes: true })) {
+    for (const entry of readdirSync(resolve(root, 'scripts'), {
+      recursive: true,
+      withFileTypes: true,
+    })) {
       if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue
-      const source = readFileSync(resolve(root, 'scripts', entry.name), 'utf8')
+      const source = readFileSync(resolve(entry.parentPath, entry.name), 'utf8')
       expect(source).not.toContain('Bun.build(')
     }
   })

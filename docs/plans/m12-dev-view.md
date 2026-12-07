@@ -621,7 +621,7 @@ Acceptance:
       catalog signature/digest/staleness, approval-required install plan, and
       activation denial behavior from the existing verified marketplace.
 - [ ] Core navigation remains recoverable and resettable.
-- [ ] `scripts/check-theme-colors.mjs` and component accessibility/visual
+- [ ] `scripts/checks/ui/check-theme-colors.mjs` and component accessibility/visual
       regression matrices pass for every bundled theme.
 - [ ] KiroCrew provenance and NOTICE rows are exact; imported theme license is
       never inferred from “User supplied.”

@@ -11,7 +11,7 @@
 //
 // The process is sampled every ADEA_CHAT_SOAK_SAMPLE_MS: heap after a forced collection, resident
 // set, the bytes of the data directory, and open descriptors (/proc/self/fd or /dev/fd). The
-// verdict (scripts/chat-soak-verdict.mjs) requires a flat steady state; a run too short for one
+// verdict (scripts/performance/chat-soak-verdict.mjs) requires a flat steady state; a run too short for one
 // is inconclusive, never a pass.
 //
 //   ADEA_CHAT_SOAK_DURATION_MS     wall clock (default 20000; 86400000 for the 24-hour record)
@@ -34,14 +34,14 @@ import {
   MAX_EVENTS_PER_SESSION,
   MAX_TOTAL_EVENTS,
   createSessionEventLog,
-} from '../apps/desktop/shell/src/dev-runtime/harness/events.ts'
+} from '../../apps/desktop/shell/src/dev-runtime/harness/events.ts'
 import {
   acceptRuntimeEvent,
   createTranscriptAccumulator,
-} from '../packages/dev-view/src/chat/model/transcript.ts'
-import { buildChatTurns } from '../packages/dev-view/src/chat/model/turns.ts'
-import { projectTranscriptEvents } from '../packages/dev-view/src/chat/presentation.ts'
-import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+} from '../../packages/dev-view/src/chat/model/transcript.ts'
+import { buildChatTurns } from '../../packages/dev-view/src/chat/model/turns.ts'
+import { projectTranscriptEvents } from '../../packages/dev-view/src/chat/presentation.ts'
+import { writeLaneSummary } from '../dev-runtime-lane-report.mjs'
 import { judgeChatSoak } from './chat-soak-verdict.mjs'
 
 function envNumber(name, fallback, min, max) {
@@ -217,7 +217,7 @@ if (!windowsBounded) verdict.problems.push('a client window held more than 1,000
 if (!logBounded) verdict.problems.push('the event log held more than its bound')
 const status = failure || !windowsBounded || !logBounded ? 'failed' : verdict.status
 await writeLaneSummary('chat-soak', {
-  command: 'bun scripts/chat-multi-conversation-soak.mjs',
+  command: 'bun scripts/performance/chat-multi-conversation-soak.mjs',
   status: status === 'passed' ? 'passed' : 'failed',
   startedAt,
   details: {

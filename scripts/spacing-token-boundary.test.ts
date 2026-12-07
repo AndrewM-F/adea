@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
@@ -10,7 +10,7 @@ import {
   main,
   scanRepository,
   scanSource,
-} from './check-spacing-tokens.mjs'
+} from './checks/ui/check-spacing-tokens.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -49,7 +49,7 @@ describe('spacing token contract', () => {
       // Only one scan root exists here; the missing roots are skipped, not fatal.
       await mkdir(join(scratch, 'packages/ui/src'), { recursive: true })
       await writeFile(join(scratch, 'packages/ui/src/pane.css'), '.pane { padding: 0.7rem; }\n')
-      await mkdir(join(scratch, 'scripts'))
+      await mkdir(dirname(join(scratch, BASELINE_PATH)), { recursive: true })
       await writeFile(join(scratch, BASELINE_PATH), '{}\n')
 
       expect(await main(scratch, [])).toBe(1)

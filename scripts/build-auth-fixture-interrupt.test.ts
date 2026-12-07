@@ -67,7 +67,7 @@ test('an interrupted fixture build stops its owned group and restores the redire
   let output = ''
   try {
     await mkdir(join(web, 'start'), { recursive: true })
-    await mkdir(join(root, 'scripts'), { recursive: true })
+    await mkdir(join(root, 'scripts/assets'), { recursive: true })
     await mkdir(join(web, 'node_modules/.bin'), { recursive: true })
     await mkdir(join(web, 'dist'), { recursive: true })
     await copyFile(
@@ -78,7 +78,7 @@ test('an interrupted fixture build stops its owned group and restores the redire
       join(webSource, 'start/auth-fixture-markers.mjs'),
       join(web, 'start/auth-fixture-markers.mjs')
     )
-    await writeFile(join(root, 'scripts/sync-assets.mjs'), 'export {}\n')
+    await writeFile(join(root, 'scripts/assets/sync-assets.mjs'), 'export {}\n')
     await writeFile(join(web, 'dist/index.html'), '<!doctype html>\n')
     // \`bun run vite\` resolves the workspace's node_modules/.bin, as the production build does.
     await writeFile(join(web, 'node_modules/.bin/vite'), `#!/usr/bin/env node\n${stubVite}`)

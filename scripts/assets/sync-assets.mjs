@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 // credentials. The entitlement-gated engine remote resolves these same-origin
 // manifest URLs at runtime (see @adea-ai/spatial manifests).
 
-const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const publicAssets = resolve(repoRoot, 'apps/web/public/assets')
 const webRoot = resolve(repoRoot, 'apps/web')
 // Build into a staging directory and swap it over the live tree with one

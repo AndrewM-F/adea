@@ -243,8 +243,8 @@ try {
   // ─── Chat transcript budgets (#536) ───────────────────────────────────────
   // The Agent view / Dev chat transcript pipeline on a full 1,000-event window: the initial
   // graph a conversation opens with, and the cost of each streamed delta. See
-  // scripts/chat-performance-budgets.mjs for the budgets and what they leave to the browser lane.
-  const { measureChatBudgets } = await import('./chat-performance-budgets.mjs')
+  // scripts/performance/chat-performance-budgets.mjs for the budgets and what they leave to the browser lane.
+  const { measureChatBudgets } = await import('./performance/chat-performance-budgets.mjs')
   const chat = measureChatBudgets()
   if (chat.status !== 'passed') throw new Error(`chat budgets failed: ${chat.problems.join('; ')}`)
   console.log(

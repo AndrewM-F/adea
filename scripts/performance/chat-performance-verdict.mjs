@@ -1,6 +1,6 @@
 // The chat transcript budgets of the Dev Runtime performance lane (#536) and their verdict.
 // The measurement, which runs the transcript pipeline from packages/dev-view, is in
-// scripts/chat-performance-budgets.mjs; this half has no product imports, so the unit lane can pin
+// scripts/performance/chat-performance-budgets.mjs; this half has no product imports, so the unit lane can pin
 // it (scripts/chat-performance-verdict.test.ts).
 
 /** The lane's long-task budget, the same one the files/diff budgets gate on. */

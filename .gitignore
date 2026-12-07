@@ -154,9 +154,9 @@ apps/web/.cloudflare/
 *.fbx
 *.obj
 *.blend
-# Generated web assets (rebuilt by scripts/sync-assets.mjs)
+# Generated web assets (rebuilt by scripts/assets/sync-assets.mjs)
 apps/*/public/assets/
-# Transient swap backups from scripts/sync-assets.mjs (removed on success,
+# Transient swap backups from scripts/assets/sync-assets.mjs (removed on success,
 # orphaned only if a run is interrupted); never commit.
 apps/*/public/assets.backup-*/
 # Mobile shell: apps/mobile/www/index.html is a tracked placeholder. Never

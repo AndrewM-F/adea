@@ -343,7 +343,8 @@ describe('orch task graph mirrors the package manifests', () => {
       '!node_modules/.vite-temp',
     ])
     // The files stay inputs: only the exact directory paths are excluded.
-    for (const path of ['scripts/sync-assets.mjs', 'bun.lock']) expect(inputs).toContain(path)
+    for (const path of ['scripts/assets/sync-assets.mjs', 'bun.lock'])
+      expect(inputs).toContain(path)
     expect(inputsOf('orch:ui:build').some((input) => input.startsWith('!apps/web'))).toBe(false)
   })
 
@@ -459,7 +460,7 @@ describe('the web build declares everything it reads that no glob can see', () =
         visit(relative(root, resolve(root, dirname(file), match[1]!)))
       }
     }
-    visit('scripts/sync-assets.mjs')
+    visit('scripts/assets/sync-assets.mjs')
     for (const file of seen) expect(inputs.has(file), file).toBe(true)
   })
 

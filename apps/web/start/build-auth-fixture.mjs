@@ -116,7 +116,7 @@ await mkdir(dirname(fixture), { recursive: true })
 
 let failure
 try {
-  await run('bun', ['../../scripts/sync-assets.mjs'])
+  await run('bun', ['../../scripts/assets/sync-assets.mjs'])
   await run('bun', ['run', 'vite', 'build', '--config', 'vite.auth-fixture.config.ts'])
   controller.signal.throwIfAborted()
   if ((await findFixtureMarkers(fixture)).length === 0)
