@@ -339,6 +339,76 @@ describe('Dev NavTree builder: selection', () => {
   })
 })
 
+// #336 Q11/Q12: a Sandbox session names the checkout it started from. Grouped by worktree, it
+// shared the checkout's row with the Local session there: one tab read "Local" for the sandbox's
+// pane and the other session's tab went missing.
+describe('Dev NavTree builder: one project with a Local, a Worktree and a Sandbox session', () => {
+  const sessions: DevNavBinding['sessions'] = [
+    {
+      id: 's-local',
+      title: 'Local',
+      worktreeId: 'wt-main',
+      state: 'ready',
+      executionMode: 'local',
+    },
+    {
+      id: 's-tree',
+      title: 'Tree',
+      worktreeId: 'wt-feature',
+      state: 'ready',
+      executionMode: 'worktree',
+    },
+    {
+      id: 's-box',
+      title: 'Box',
+      worktreeId: 'wt-main',
+      state: 'preparing',
+      executionMode: 'sandbox',
+    },
+  ]
+  const source = buildDevNavSource(
+    input({
+      bindings: [binding('p', sessions)],
+      worktrees: [
+        worktree('wt-main', 'p', 'primary', { headRef: 'refs/heads/main' }),
+        worktree('wt-feature', 'p', 'managed', { branchRef: 'refs/heads/feature' }),
+      ],
+    })
+  )
+
+  test('every session has a row of its own, and each row holds only its own session', () => {
+    const leaves = activeProjects(source)[0]!.leaves
+    const withSessions = leaves.filter(
+      (leaf) => (source.targets.get(leaf.id)?.sessions.length ?? 0) > 0
+    )
+    expect(withSessions).toHaveLength(3)
+    const sessionsOf = (leafId: string | undefined) =>
+      source.targets.get(leafId ?? '')?.sessions.map((session) => session.id)
+    expect(sessionsOf(leafIdForSession(source, 's-local'))).toEqual(['s-local'])
+    expect(sessionsOf(leafIdForSession(source, 's-tree'))).toEqual(['s-tree'])
+    expect(sessionsOf(leafIdForSession(source, 's-box'))).toEqual(['s-box'])
+  })
+
+  test('the sandbox row is its own session row over the checkout it started from', () => {
+    const leafId = leafIdForSession(source, 's-box')!
+    expect(leafId).toBe(sessionLeafId('s-box'))
+    expect(isSessionLeafId(leafId)).toBe(true)
+    expect(source.targets.get(leafId)?.worktree?.id).toBe('wt-main')
+    expect(source.targets.get(leafId)?.sessions[0]?.executionMode).toBe('sandbox')
+    expect(leafIdForSession(source, 's-local')).toBe('wt-main')
+  })
+
+  // #336 Q11: the Sandbox session was listed under the Worktrees heading.
+  test('only the sandbox row is listed under Sandboxes, after the worktrees', () => {
+    const leaves = activeProjects(source)[0]!.leaves
+    expect(leaves.filter((leaf) => leaf.group !== undefined).map((leaf) => leaf.id)).toEqual([
+      sessionLeafId('s-box'),
+    ])
+    expect(leaves.find((leaf) => leaf.id === sessionLeafId('s-box'))?.group).toBe('Sandboxes')
+    expect(leaves.at(-1)?.id).toBe(sessionLeafId('s-box'))
+  })
+})
+
 describe('Dev NavTree builder: diff batching', () => {
   test('only worktree rows of expanded projects are read, checkout and derived rows never', () => {
     const source = buildDevNavSource(

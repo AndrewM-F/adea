@@ -133,6 +133,13 @@ These are not failures of a device run; they are open items the matrix makes vis
   no SSH agent reaches the guest (`sbx` forwards the creating client's agent).
 - Q16 on Windows: `sbx` reads its Docker sign-in only from the interactive desktop session, so a
   device run drives it through a scheduled task in that session, never over SSH.
+- Q20 (gap G3 of the adea#329 feasibility study, kept on purpose): in clone mode Docker
+  Sandboxes mounts the project's main checkout read-only at `/run/sandbox/source`, and the guest
+  can read every file in it, including untracked and ignored files such as `.env`. The guest
+  cannot write there and nothing it writes reaches the host. The windows11 rerun of ee157494 and
+  05a2b5bd confirmed it (`.env` readable). Mountless mode, where the guest clones from the forge,
+  is the way to keep such files out of a sandbox. A device run records Q20 as passing with this
+  gap noted, not as a failure.
 
 Closed since mapping:
 

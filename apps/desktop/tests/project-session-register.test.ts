@@ -253,6 +253,53 @@ describe('project/session authority store', () => {
     }
   })
 
+  // #336 Q18/Q32: deleting a Sandbox session left its sandbox, remote and refs behind. Delete now
+  // removes the session's own environment first, and keeps the session when that fails.
+  test('delete removes a session environment first and keeps the session when that fails', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const removed: string[] = []
+      const restored: string[] = []
+      let refuse = true
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        removeSessionEnvironment: (entry) =>
+          entry.executionMode === 'sandbox'
+            ? refuse
+              ? Promise.reject(new Error('Docker Sandboxes did not answer'))
+              : Promise.resolve(void removed.push(entry.id))
+            : undefined,
+        restoreSessionEnvironment: (entry) => Promise.resolve(void restored.push(entry.id)),
+      })
+      runtime.upsertProject(project)
+      runtime.upsertSession({ ...session, executionMode: 'sandbox' })
+      const body = { runtimeSessionId: session.id, expectedGeneration: session.generation }
+      provider(runtime, 'dev.session.archive')(command(body))
+      await provider(runtime, 'dev.session.unarchive')(command(body))
+      expect(restored).toEqual([session.id])
+      provider(runtime, 'dev.session.archive')(command(body))
+      const remove = provider(runtime, 'dev.session.delete')
+      await expect(Promise.resolve(remove(command(body)))).rejects.toMatchObject({
+        code: 'invalid_state',
+      })
+      expect(
+        provider(runtime, 'dev.session.get')(command({ runtimeSessionId: session.id }))
+      ).toBeDefined()
+      refuse = false
+      const deleted = (await remove(command(body))) as RuntimeSession
+      expect(deleted.id).toBe(session.id)
+      expect(removed).toEqual([session.id])
+      expectCode(
+        () => provider(runtime, 'dev.session.get')(command({ runtimeSessionId: session.id })),
+        'not_found'
+      )
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('delete removes an archived session and its archive records for good', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {
@@ -548,6 +595,37 @@ describe('project/session authority store', () => {
 
   // Andrew, Dec 4: "Be strict on what we save." The archive list holds only sessions an agent was
   // prompted in; an empty one archived by any path is deleted when the list loads.
+  // #336 Q18: Archive on an empty Sandbox session archived it, then deleted it 12 s later with
+  // its sandbox, remote and refs. Archiving keeps a Sandbox session, and the archive list never
+  // clears one: only Delete on the archive shelf removes its sandbox.
+  test('an archived Sandbox session is kept and its environment is never removed', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const removed: string[] = []
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        removeSessionEnvironment: (entry) => Promise.resolve(void removed.push(entry.id)),
+      })
+      runtime.upsertProject(project)
+      const sandboxed = { ...session, executionMode: 'sandbox' as const, hasActivity: false }
+      runtime.upsertSession(sandboxed)
+      provider(
+        runtime,
+        'dev.session.archive'
+      )(command({ runtimeSessionId: session.id, expectedGeneration: session.generation }))
+      const listed = provider(runtime, 'dev.session.list')(command({ archived: true })) as {
+        items: RuntimeSession[]
+      }
+      expect(listed.items.map((entry) => entry.id)).toEqual([session.id])
+      expect(runtime.getSession(session.id)?.archived).toBe(true)
+      expect(removed).toEqual([])
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('the archive list clears archived sessions no agent was prompted in, for good', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {

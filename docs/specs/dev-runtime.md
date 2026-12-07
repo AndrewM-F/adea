@@ -216,7 +216,10 @@ Remote is a location, not a mode. The shared contract is
   state (`capability_unavailable`, or `unsupported_capability`) and nothing is
   recorded, in Sandbox or any other mode. The session starts from the
   project's main checkout; its sandbox is made in the background.
-- A failed create removes its half-made sandbox (`sbx rm --force`). When that
+- A failed create removes its half-made sandbox (`sbx rm --force`) and the
+  `refs/sandboxes/<name>/*` refs and `sandbox-<name>` remote `sbx create
+  --clone` left in the project; Dev view then removes the session, so no row
+  is left, and says "Session didn't start" with the reason. When that
   removal cannot be proven (Docker Sandboxes gone too), the session's
   `creating` record stays, so ADEA never forgets a sandbox it made: the
   provider's `reconcile`, run when the host starts and before each create,
@@ -226,7 +229,11 @@ Remote is a location, not a mode. The shared contract is
   with its id and guest folder, `stopped` with `stoppedBy` and the `restart`
   action, `failed` with the provider's code and line). Dev view reads the
   session's context from it. `dev.sandbox.restart` starts a stopped sandbox
-  again; its files are kept, its panes start fresh.
+  again; its files are kept, its panes start fresh: Dev view launches each
+  open terminal pane again once the sandbox reads ready.
+- Archiving a Sandbox session stops its sandbox and keeps it, whatever the
+  session's `hasActivity`: closing one never deletes it, and the archive list
+  never clears it. Only Delete on the archive shelf removes the sandbox.
 - `dev.terminal.create` for a Sandbox session runs the provider's pane launch
   on a host PTY (`sbx exec -it <name> tmux new-session -A -s <pane> -c <guest
   folder>`, the SSH agent dropped, never kept as a host shell). A pane whose

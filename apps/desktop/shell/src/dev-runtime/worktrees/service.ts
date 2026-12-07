@@ -23,6 +23,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'nod
 import { createHash } from 'node:crypto'
 import { basename, join, resolve, sep } from 'node:path'
 
+import { isPathInside, samePath } from '../../path-contains'
 import { nowIso, newRecordId, sameScope, type DevScope } from '../authority'
 import { createDurableJsonStore } from '../host-store'
 import type { AuthorityAudit } from '../audit'
@@ -398,7 +399,8 @@ async function observeGitFacts(input: {
     .map((entry) => entry.path)
     .filter(
       (path) =>
-        path !== input.record.canonicalRoot && path.startsWith(input.record.canonicalRoot + sep)
+        !samePath(path, input.record.canonicalRoot) &&
+        isPathInside(input.record.canonicalRoot, path)
     )
   const headBranch = input.record.branchRef?.replace('refs/heads/', '')
   const isDefaultBranch =
@@ -629,10 +631,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
   }): Promise<RepoRecord> {
     const bookmark = options.roots.validate({ scope: input.scope, bookmarkId: input.bookmarkId })
     const canonicalRoot = realpathSync(input.absolutePath)
-    if (
-      canonicalRoot !== bookmark.canonicalRoot &&
-      !canonicalRoot.startsWith(bookmark.canonicalRoot + sep)
-    ) {
+    if (!isPathInside(bookmark.canonicalRoot, canonicalRoot)) {
       throw new WorktreeError(
         'unauthorized_root',
         'repository path is not covered by the authorized root'
@@ -888,9 +887,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     const bookmarks = options.roots.list({ scope })
     const covering = bookmarks.items.find((entry) => {
       if (entry.state !== 'active') return false
-      return (
-        canonicalBase === entry.canonicalRoot || canonicalBase.startsWith(entry.canonicalRoot + sep)
-      )
+      return isPathInside(entry.canonicalRoot, canonicalBase)
     })
     if (!covering) {
       throw new WorktreeError(

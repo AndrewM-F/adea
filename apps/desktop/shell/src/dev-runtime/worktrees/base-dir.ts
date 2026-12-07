@@ -4,7 +4,9 @@
 // that already exists as a real directory, so without this the first session on any project
 // failed with "worktree base directory must be a real directory".
 import { mkdirSync } from 'node:fs'
-import { basename, join, resolve, sep } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+
+import { isPathInside, samePath } from '../../path-contains'
 
 import type { DevError, Scope } from '../../../../../../packages/types/src/dev-runtime'
 import type { RootBookmarkAuthority } from '../roots'
@@ -24,17 +26,14 @@ export function ensureWorktreeBaseDir(
     const authorized = input.roots
       .list({ scope: input.scope })
       .items.some(
-        (entry) =>
-          entry.state === 'active' &&
-          (preferred === entry.canonicalRoot || preferred.startsWith(entry.canonicalRoot + sep))
+        (entry) => entry.state === 'active' && isPathInside(entry.canonicalRoot, preferred)
       )
     // The base actually used is `<folder>/<repo name>`, so check that path, not only the folder:
     // choosing the repository's own parent would make the base the repository itself. A base that
     // is, or is inside, or contains the repository falls back to the default below.
     const repo = resolve(input.repoCanonicalRoot)
     const base = join(preferred, basename(repo))
-    const within = (child: string, parent: string) =>
-      child === parent || child.startsWith(parent + sep)
+    const within = (child: string, parent: string) => isPathInside(parent, child)
     if (authorized && !within(base, repo) && !within(repo, base)) {
       mkdirSync(base, { recursive: true, mode: 0o700 })
       return base
@@ -47,8 +46,8 @@ export function ensureWorktreeBaseDir(
     .items.filter(
       (entry) =>
         entry.state === 'active' &&
-        entry.canonicalRoot !== input.repoCanonicalRoot &&
-        resolve(input.repoCanonicalRoot).startsWith(entry.canonicalRoot + sep)
+        !samePath(entry.canonicalRoot, input.repoCanonicalRoot) &&
+        isPathInside(entry.canonicalRoot, input.repoCanonicalRoot)
     )
     .toSorted((a, b) => b.canonicalRoot.length - a.canonicalRoot.length)
   const host = covering[0]

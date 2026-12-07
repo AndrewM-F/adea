@@ -137,6 +137,7 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       state: state as SandboxSessionReport['state'],
       sandboxId: resource?.sandboxId ?? sandboxName(sessionId),
       guestPath: resource?.guestPath ?? '',
+      ...(resource?.shell ? { guestShell: resource.shell } : {}),
       generation: context?.generation ?? 0,
       ...extra,
     }

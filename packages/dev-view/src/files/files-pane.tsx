@@ -285,6 +285,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         previous?.worktreeId === context.worktreeId ? expanded() : new Set<string>()
       const [tree] = await Promise.all([listTree(context, keep), refreshMarkers(context)])
       if (!isLatest()) return
+      // What this load listed is what Refresh re-lists: the root and every open folder. Before,
+      // only folders opened afterwards counted, so Refresh never re-read the root, and a file
+      // made where no watcher reports it (a sandbox's guest, #336 Q08) never showed up.
+      listed.clear()
+      listed.add('')
+      for (const folder of tree.expanded) listed.add(folder)
       setNodes(tree.nodes)
       setExpanded(tree.expanded)
       setShownContext(context)

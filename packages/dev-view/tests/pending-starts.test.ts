@@ -64,6 +64,15 @@ describe('started sessions', () => {
     expect(withStartedSessions(listed, [started()], () => 'P1')).toBe(listed)
   })
 
+  test('a created Sandbox session keeps its mode, so it never draws as the checkout (#336)', () => {
+    const next = withStartedSessions(
+      [binding('p1')],
+      [started({ executionMode: 'sandbox' })],
+      () => 'P1'
+    )
+    expect(next[0]?.sessions[0]?.executionMode).toBe('sandbox')
+  })
+
   test('a session of a project the projection does not list yet gets a binding of its own', () => {
     const next = withStartedSessions([], [started({ projectId: 'p2' })], () => 'Project two')
     expect(next).toHaveLength(1)
@@ -97,6 +106,20 @@ describe('started sessions', () => {
       endSession()
       flush()
       expect(pending.starting().has('p1')).toBe(false)
+      dispose()
+    })
+  })
+
+  test('a slow start says what it waits on until it ends (#336 Q15)', () => {
+    createRoot((dispose) => {
+      const pending = createDevPendingStarts()
+      const end = pending.beginStart('p1')
+      pending.noteStart('p1', 'Preparing sandbox')
+      flush()
+      expect(pending.progress().get('p1')).toBe('Preparing sandbox')
+      end()
+      flush()
+      expect(pending.progress().has('p1')).toBe(false)
       dispose()
     })
   })

@@ -9,9 +9,12 @@
  * computer is the one that starts sessions there. A project's override is its binding in this
  * computer's register (`dev.project.update`). Nothing here is a global preference.
  */
+import { createSignal } from 'solid-js'
 import type {
+  DevCommand,
   DevError,
   DevOperation,
+  DevReply,
   DirectMachine,
   GitButlerState,
   Machine,
@@ -20,6 +23,7 @@ import type {
   MachineRoot,
   PeerMachine,
   Project,
+  Scope,
 } from '@adea-ai/types/dev-runtime'
 import {
   executionCapabilities,
@@ -341,18 +345,50 @@ export async function listProjectOverrides(
   return (page?.items ?? []).filter((project) => project.lifecycle !== 'archived')
 }
 
+// Settings and the Dev view share one runtime, but the sidebar reads a project's override from
+// its projection: without a reload, New session kept the mode it read before the change (#336 Q10).
+const [overrideRevision, setOverrideRevision] = createSignal(0)
+
+/** Bumps whenever a project's override changes, so Dev reloads its projection. */
+export const projectOverridesRevision = overrideRevision
+
 /** Sets a project's override, or with null goes back to the machine default. */
 export async function setProjectOverride(
   runtime: DevRuntimeService | undefined,
   project: Pick<Project, 'id' | 'version'>,
   mode: ExecutionMode | null
 ): Promise<Project> {
-  return execute<Project>(
-    runtime,
-    'dev.project.update',
-    { projectId: project.id, expectedVersion: project.version, patch: { executionMode: mode } },
-    { kind: 'project', id: project.id, generation: project.version }
+  const scope = runtime?.preferenceScope?.()
+  if (!runtime || !scope || runtime.state().status !== 'ready')
+    throw new MachineSettingsError('unavailable', 'The local runtime is not ready.')
+  return saveProjectExecutionMode((command) => runtime.execute(command), scope, project, mode)
+}
+
+/**
+ * The same write over a bare command channel (the project settings dialog has one): the project's
+ * override, or with null its machine default. Dev reloads its projection after it.
+ */
+export async function saveProjectExecutionMode(
+  run: (command: DevCommand) => Promise<DevReply>,
+  scope: Scope,
+  project: Pick<Project, 'id' | 'version'>,
+  mode: ExecutionMode | null
+): Promise<Project> {
+  const reply = await run(
+    buildDevCommand({
+      operation: 'dev.project.update',
+      scope,
+      body: {
+        projectId: project.id,
+        expectedVersion: project.version,
+        patch: { executionMode: mode },
+      },
+      resource: { kind: 'project', id: project.id, generation: project.version },
+    })
   )
+  if (!reply.ok) throw new MachineSettingsError(reply.error.code, reply.error.message)
+  setOverrideRevision((count) => count + 1)
+  return reply.value as Project
 }
 
 /** The machines this computer lists (SSH, paired and account machines), for the target selector. */

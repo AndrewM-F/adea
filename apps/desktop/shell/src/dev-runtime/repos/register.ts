@@ -16,7 +16,9 @@
 // and containment is re-proven through the roots authority immediately before
 // any git read.
 import { lstatSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
+
+import { isPathInside } from '../../path-contains'
 
 import type {
   DevCommand,
@@ -230,10 +232,7 @@ export function registerRepoRuntime(input: {
     // structurally against the bookmark's canonical root.
     const bookmark = input.validateRootBookmark(proof.rootBookmarkId)
     const { canonicalRoot, identity } = proveCanonicalRoot(proof.canonicalRoot)
-    if (
-      canonicalRoot !== bookmark.canonicalRoot &&
-      !canonicalRoot.startsWith(bookmark.canonicalRoot + sep)
-    ) {
+    if (!isPathInside(bookmark.canonicalRoot, canonicalRoot)) {
       throw new DevAuthorityError(
         'unauthorized_root',
         'repository path is not covered by the authorized root'

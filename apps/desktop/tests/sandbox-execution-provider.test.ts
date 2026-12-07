@@ -145,7 +145,8 @@ describe('create and select the ref', () => {
     expect(context).toMatchObject({
       mode: 'sandbox',
       state: 'ready',
-      resource: { kind: 'sandbox', sandboxId: name, name, guestPath: base },
+      // The guest's login shell names its panes, never the host's shell (#336 Q11).
+      resource: { kind: 'sandbox', sandboxId: name, name, guestPath: base, shell: 'bash' },
     })
     expect(sbx.calls[0]).toEqual(['create', '--clone', '--name', name, 'shell', base])
     expect(sbx.calls[1]).toEqual(['run', '-d', '--name', name])
@@ -215,6 +216,20 @@ describe('create and select the ref', () => {
     expect(sbx.calls.at(-1)).toEqual(['rm', '--force', sandboxName('session-1')])
     expect(sbx.sandboxes.size).toBe(0)
     expect(store.get('session-1')).toBeUndefined()
+  })
+
+  // #336 Q15: a failed create (sbx error "check MCP gateway") left refs/sandboxes/<name>/main and
+  // the sandbox remote in the project. A failed create removes them with the half-made sandbox.
+  test('a failed create removes the refs/sandboxes refs and the remote it left in the project', async () => {
+    const { made, gitHost, base } = provider({ tmux: 'blocked' })
+    const name = sandboxName('session-1')
+    gitHost.refs.push(`refs/sandboxes/${name}/main`)
+    await expect(made.prepare(request(base))).rejects.toMatchObject({
+      providerCode: 'packages_blocked',
+    })
+    const deleted = gitHost.calls.filter((call) => call[1] === 'update-ref').map((call) => call[3])
+    expect(deleted).toEqual([`refs/sandboxes/${name}/main`])
+    expect(gitHost.calls).toContainEqual([base, 'remote', 'remove', `sandbox-${name}`])
   })
 
   test('mountless mode clones from the forge over https; a refusal is a state, not a fallback', async () => {
@@ -326,6 +341,18 @@ describe('lifecycle through applySessionLifecycle', () => {
     const archived = await providers.applySessionLifecycle('archive_session', session)
     expect(archived.context?.state).toBe('archived')
     expect(sbx.sandboxes.has(sandboxName('session-1'))).toBe(true)
+  })
+
+  // #336 Q18: an archived session's sandbox is recorded archived; a restored one is not, and reads
+  // stopped with Restart rather than archived.
+  test('restoring an archived session takes its sandbox out of the archive, still stopped', async () => {
+    const { providers, base, session } = host()
+    await providers.sandbox!.prepare(request(base))
+    const archived = await providers.applySessionLifecycle('archive_session', session)
+    expect(archived.context?.state).toBe('archived')
+    const restored = await providers.sandbox!.unarchive(archived.context!)
+    expect(restored.state).toBe('stopped')
+    expect(providers.sandbox!.storedContext(session.id)?.state).not.toBe('archived')
   })
 
   test('delete is blocked while the guest holds unsaved work, unless the loss was confirmed', async () => {

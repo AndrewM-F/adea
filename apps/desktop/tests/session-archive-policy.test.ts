@@ -30,6 +30,11 @@ describe('worthArchiving', () => {
     expect(worthArchiving({ hasActivity: false })).toBe(false)
     expect(worthArchiving({})).toBe(true)
   })
+
+  test('a Sandbox session is always kept: only Delete removes its sandbox (#336 Q18)', () => {
+    expect(worthArchiving({ hasActivity: false, executionMode: 'sandbox' })).toBe(true)
+    expect(worthArchiving({ hasActivity: false, executionMode: 'worktree' })).toBe(false)
+  })
 })
 
 describe('terminalHostsAgent', () => {

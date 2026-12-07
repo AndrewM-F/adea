@@ -41,6 +41,7 @@ import {
   type DeferralStore,
 } from '../shell/src/prerequisites/service'
 import { registerPrerequisitesRuntime } from '../shell/src/dev-runtime/prerequisites/register'
+import { gitChildEnv, resolveGitExecutable } from '../shell/src/dev-runtime/worktrees/git-run'
 
 const mac: HostFacts = {
   platform: 'darwin',
@@ -236,6 +237,34 @@ describe('Git provider', () => {
       '--accept-package-agreements',
       '--accept-source-agreements',
     ])
+  })
+
+  // #336 Q29: the check found git where the runner never looked, and read Ready while every git
+  // child failed. Both now search the same way and run git with the same environment.
+  test('Windows: the check finds the git the runner runs, and probes it with the runner env', async () => {
+    const facts: HostFacts = {
+      ...windows(),
+      env: {
+        Path: 'C:\\Windows',
+        ProgramFiles: 'C:\\Program Files',
+        SystemRoot: 'C:\\Windows',
+        USERPROFILE: 'C:\\Users\\me',
+      },
+    }
+    const gitExe = 'C:\\Program Files\\Git\\cmd\\git.exe'
+    const calls: Call[] = []
+    const git = createGitProvider({
+      facts,
+      files: files([gitExe]),
+      run: runner(
+        { [`${gitExe} --version`]: { exitCode: 0, output: 'git version 2.47.1.windows.1' } },
+        calls
+      ),
+    })
+    expect((await git.probe(false)).state).toBe('ready')
+    expect(resolveGitExecutable(facts.env, 'win32', (path) => path === gitExe)).toBe(gitExe)
+    expect(calls[0]!.env).toEqual(gitChildEnv(facts.env, 'win32'))
+    expect(calls[0]!.env.PATH).toBe('C:\\Windows')
   })
 
   test('a failing winget is a failed install with its last lines', async () => {

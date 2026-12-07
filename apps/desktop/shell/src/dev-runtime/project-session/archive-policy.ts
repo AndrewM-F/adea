@@ -35,7 +35,13 @@ export function terminalHostsAgent(
   )
 }
 
-/** Whether a session holds an agent prompt, or may (an older record): worth an archive entry. */
-export function worthArchiving(session: Pick<RuntimeSession, 'hasActivity'>): boolean {
-  return session.hasActivity !== false
+/**
+ * Whether a session holds an agent prompt, or may (an older record): worth an archive entry. A
+ * Sandbox session always is: its sandbox holds the work, and only Delete on the archive shelf may
+ * remove it (adea#336 Q18: an empty sandbox session was archived, then deleted with its sandbox).
+ */
+export function worthArchiving(
+  session: Pick<RuntimeSession, 'hasActivity' | 'executionMode'>
+): boolean {
+  return session.executionMode === 'sandbox' || session.hasActivity !== false
 }

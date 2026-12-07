@@ -65,6 +65,8 @@ export type DevSessionTabPane = Readonly<{
   agent?: CliAgent
   /** Where its shell is, as a person reads a path. */
   folder?: string
+  /** The machine (and sandbox) the pane runs on, when that is not the folder's own host. */
+  where?: string
   /** What it is doing, in words: Running, Idle, Needs you. */
   status: string
 }>
@@ -307,6 +309,11 @@ function SessionTabPanes(props: { tab: DevSessionTab }): JSX.Element {
                   <Show when={pane().folder}>
                     {(folder) => (
                       <span class="truncate text-xs text-muted-foreground">{folder()}</span>
+                    )}
+                  </Show>
+                  <Show when={pane().where}>
+                    {(where) => (
+                      <span class="truncate text-xs text-muted-foreground">{where()}</span>
                     )}
                   </Show>
                 </span>

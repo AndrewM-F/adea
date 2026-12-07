@@ -34,6 +34,8 @@ type FakeOptions = {
   hold?: (operation: string, worktreeId: string | undefined) => Promise<void> | undefined
   entries?: (worktreeId: string) => readonly StatusRow[]
   history?: (worktreeId: string) => readonly string[]
+  /** More files in the root listing, read on each listing. */
+  extraRoot?: () => readonly string[]
 }
 
 function worktreeItem(entry: Worktree) {
@@ -80,7 +82,11 @@ function fakeRuntime(
         })
         const items =
           listed === '.'
-            ? [entry(`${worktreeId}.txt`), entry('folder', 'directory')]
+            ? [
+                entry(`${worktreeId}.txt`),
+                entry('folder', 'directory'),
+                ...(options.extraRoot?.() ?? []).map((name) => entry(name)),
+              ]
             : listed === 'folder'
               ? [entry('folder/inner.txt')]
               : []
@@ -189,6 +195,31 @@ describe('panes follow the selected worktree', () => {
     expect(container.textContent).not.toContain('wt-a.txt')
     expect(targets(calls, 'dev.files.list').at(-1)).toBe('wt-b')
     expect(targets(calls, 'dev.git.status').at(-1)).toBe('wt-b')
+  })
+
+  // #336 Q08: a file made in a sandbox's guest showed only after a restart. Refresh re-listed
+  // only folders opened after the first load, never the root, and the guest has no watcher.
+  test('Refresh files re-reads the root listing, so a new file shows', async () => {
+    let extra: readonly string[] = []
+    const { runtime, calls } = fakeRuntime(
+      () => [{ id: 'wt-a', lifecycle: 'ready' }],
+      50,
+      undefined,
+      { extraRoot: () => extra }
+    )
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    await until(() => (container.textContent ?? '').includes('wt-a.txt'), 'the first tree')
+    extra = ['made-in-guest.txt']
+    const before = targets(calls, 'dev.files.list').length
+    const refresh = container.querySelector<HTMLButtonElement>('[aria-label="Refresh files"]')!
+    refresh.click()
+    await until(
+      () => (container.textContent ?? '').includes('made-in-guest.txt'),
+      'the new file after Refresh'
+    )
+    expect(targets(calls, 'dev.files.list').length).toBeGreaterThan(before)
   })
 
   test('Files shows not-ready (not another tree) while the selected worktree prepares', async () => {

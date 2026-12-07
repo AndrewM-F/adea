@@ -35,7 +35,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { runGit, type GitRunOptions, type GitRunResult } from './git-run'
 import { parseWorktreeList } from './discovery'
@@ -65,6 +65,15 @@ export type PoolRepo = Readonly<{
 }>
 
 type RunGit = (args: readonly string[], options?: GitRunOptions) => Promise<GitRunResult>
+
+/**
+ * Whether a path is inside an `.adea-prepared` folder, with either separator: git lists
+ * worktrees with `/` on Windows too, so `path.sep` alone missed them there.
+ */
+const PREPARED_PATH = /[\\/]\.adea-prepared[\\/]/
+function isPreparedPath(path: string): boolean {
+  return PREPARED_PATH.test(path)
+}
 
 type PreparedEntry = Readonly<{ path: string; adminDir: string; readySha?: string }>
 
@@ -190,14 +199,38 @@ export function createPreparedWorktreePool(options: {
     return { entries, orphans }
   }
 
-  /** Remove one prepared checkout and its registration. */
+  /**
+   * Remove one prepared checkout and its registration. The registration never outlives the
+   * folder: a locked one whose folder is gone is skipped by `git worktree prune` for good, and
+   * listed as a stale locked worktree (#336).
+   */
   async function discard(repo: PoolRepo, path: string): Promise<void> {
-    const removed = await gitOk(['worktree', 'remove', '--force', '--force', path], {
-      cwd: repo.canonicalRoot,
-    }).catch(() => false)
-    if (!removed && path.includes(`${sep}${PREPARED_DIR_NAME}${sep}`)) {
-      // Git refused (a half-made entry): the folder is Adea's own, so it goes.
-      rmSync(path, { recursive: true, force: true })
+    const cwd = repo.canonicalRoot
+    const remove = () =>
+      gitOk(['worktree', 'remove', '--force', '--force', path], { cwd }).catch(() => false)
+    if (await remove()) return
+    // Git refused (a half-made entry): the folder is Adea's own, so it goes.
+    if (isPreparedPath(path)) rmSync(path, { recursive: true, force: true })
+    // With the folder gone, the same command drops the registration, lock and all.
+    if (await remove()) return
+    // Still registered: unlocked, so git's own prune can drop it once the folder is gone.
+    await gitOk(['worktree', 'unlock', path], { cwd }).catch(() => false)
+    await gitOk(['worktree', 'prune'], { cwd }).catch(() => false)
+  }
+
+  /**
+   * Registrations the pool locked whose folder is gone (a prepare that failed, was aborted, or
+   * whose folder was deleted by hand). `scan` reads folders, so it never sees them; they are
+   * removed here before every refill, the pool's reconciliation after a start.
+   */
+  async function sweepRegistrations(repo: PoolRepo): Promise<void> {
+    const listed = await git(['worktree', 'list', '--porcelain'], { cwd: repo.canonicalRoot })
+    if (listed.exitCode !== 0) return
+    for (const entry of parseWorktreeList(listed.stdout)) {
+      if (entry.lockReason !== PREPARED_LOCK_REASON || !isPreparedPath(entry.path)) continue
+      const path = resolve(entry.path)
+      if (busy.has(path) || lstatSync(path, { throwIfNoEntry: false }) !== undefined) continue
+      await discard(repo, path)
     }
   }
 
@@ -236,6 +269,7 @@ export function createPreparedWorktreePool(options: {
 
   /** Bring the pool for `repo`/`baseDir` to `size` ready entries at `baseSha`. */
   async function refill(repo: PoolRepo, baseDir: string, baseSha: string): Promise<void> {
+    await sweepRegistrations(repo)
     const { entries, orphans } = scan(repo, baseDir)
     for (const orphan of orphans) rmSync(orphan, { recursive: true, force: true })
     const live: PreparedEntry[] = []
@@ -344,7 +378,11 @@ export function createPreparedWorktreePool(options: {
       report('claim', input.repo.id, error)
       // Nothing of the claim may stay behind at the target: the normal create runs next.
       await discard(repo, moved ? worktreePath : entry.path).catch(() => undefined)
-      if (moved) rmSync(worktreePath, { recursive: true, force: true })
+      if (moved) {
+        rmSync(worktreePath, { recursive: true, force: true })
+        // Unlocked by `discard` when git refused it: its registration goes with its folder.
+        await gitOk(['worktree', 'prune'], { cwd: repo.canonicalRoot }).catch(() => false)
+      }
       return false
     } finally {
       busy.delete(entry.path)
@@ -361,7 +399,7 @@ export function createPreparedWorktreePool(options: {
     const roots = new Set<string>()
     for (const entry of parseWorktreeList(listed.stdout)) {
       if (entry.lockReason !== PREPARED_LOCK_REASON) continue
-      if (!entry.path.includes(`${sep}${PREPARED_DIR_NAME}${sep}`)) continue
+      if (!isPreparedPath(entry.path)) continue
       await discard(repo, entry.path)
       roots.add(dirname(entry.path))
       removed += 1

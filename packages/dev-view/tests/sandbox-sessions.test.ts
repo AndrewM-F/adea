@@ -13,6 +13,9 @@ import type { SessionRoutingAuthority } from '@adea-ai/types/session-execution-r
 import { buildDevCommand } from '../src/browser/command'
 import {
   createRuntimeGuestBridge,
+  createSandboxRestartWatch,
+  SANDBOX_SLOW_MS,
+  sandboxProgressLine,
   sandboxReportLine,
   waitForSandbox,
 } from '../src/execution/sandbox-session'
@@ -190,6 +193,94 @@ describe('the context comes from the host report', () => {
     })
     expect(done.state).toBe('ready')
     expect(sleeps).toHaveLength(2)
+  })
+})
+
+// #336 Q15: a Docker Sandboxes restart mid-create held "preparing" for about a minute over a blank
+// pane. The wait reports each step, and past a few seconds the line says what it waits on.
+describe('a slow sandbox start says what it waits on', () => {
+  test('each report still preparing is heard with the time waited', async () => {
+    const states: SandboxSessionReport['state'][] = ['preparing', 'preparing', 'ready']
+    const host = fakeHost(() => ({ ...readyReport, state: states.shift() ?? 'ready' }))
+    let clock = 0
+    const heard: number[] = []
+    await waitForSandbox(host.runtime, scope, 'session-1', {
+      now: () => clock,
+      sleep: async (ms) => void (clock += ms * 10),
+      onProgress: (_report, elapsed) => void heard.push(elapsed),
+    })
+    expect(heard).toEqual([0, 15_000])
+    expect(sandboxProgressLine(heard[0]!)).toBe('Preparing sandbox')
+    expect(sandboxProgressLine(heard[1]!)).toContain('Docker Sandboxes')
+    expect(sandboxProgressLine(SANDBOX_SLOW_MS - 1)).toBe('Preparing sandbox')
+  })
+})
+
+const sandboxContext = (state: 'ready' | 'stopped') => ({
+  sessionId: 's1',
+  projectId: 'p',
+  hostId,
+  mode: 'sandbox' as const,
+  resource: { kind: 'sandbox' as const, sandboxId: 'x', name: 'x', guestPath: '/w' },
+  state,
+  generation: 1,
+})
+
+// #336 Q21: a sandbox polled while ready keeps its context on screen while it is read again, so
+// a stop is picked up without Files and Source control blinking.
+describe('reading the same session again', () => {
+  test('a refresh keeps the context on screen until the new one lands; a switch clears it', async () => {
+    const seen: (string | undefined)[] = []
+    const resolver = createSessionContextResolver((context) => void seen.push(context?.state))
+    resolver.select({ key: 'a', sessionId: 's1', resolve: async () => sandboxContext('ready') })
+    await resolver.settled()
+    resolver.select({
+      key: 'b',
+      sessionId: 's1',
+      refresh: true,
+      resolve: async () => sandboxContext('stopped'),
+    })
+    await resolver.settled()
+    resolver.select({
+      key: 'c',
+      sessionId: 's2',
+      refresh: true,
+      resolve: async () => ({ ...sandboxContext('ready'), sessionId: 's2' }),
+    })
+    await resolver.settled()
+    expect(seen).toEqual([undefined, 'ready', 'stopped', undefined, 'ready'])
+  })
+})
+
+// #336 Q21: after a Docker Sandboxes restart and Restart the sandbox came back, but the pane kept
+// "Disconnected, reconnecting": its guest tmux session was gone. The ready context that follows a
+// stopped one is the cue for every terminal pane to launch its pane again.
+const restartContext = (
+  sessionId: string,
+  state: 'ready' | 'stopped' | 'unknown' | 'preparing'
+) => ({
+  sessionId,
+  projectId: 'p',
+  hostId,
+  mode: 'sandbox' as const,
+  resource: { kind: 'sandbox' as const, sandboxId: 'adea-x', name: 'adea-x', guestPath: '/w' },
+  state,
+  generation: 1,
+})
+describe('a sandbox that comes back after it stopped', () => {
+  test('answers once, for the ready read after a stopped one of the same session', () => {
+    const cameBack = createSandboxRestartWatch()
+    expect(cameBack(restartContext('s1', 'ready'))).toBe(false)
+    expect(cameBack(restartContext('s1', 'ready'))).toBe(false)
+    expect(cameBack(restartContext('s1', 'stopped'))).toBe(false)
+    expect(cameBack(restartContext('s1', 'unknown'))).toBe(false)
+    expect(cameBack(restartContext('s1', 'ready'))).toBe(true)
+    expect(cameBack(restartContext('s1', 'ready'))).toBe(false)
+    // A stopped session left for another ready one does not relaunch the other's panes.
+    expect(cameBack(restartContext('s1', 'stopped'))).toBe(false)
+    expect(cameBack(restartContext('s2', 'ready'))).toBe(false)
+    expect(cameBack(restartContext('s1', 'ready'))).toBe(false)
+    expect(cameBack(undefined)).toBe(false)
   })
 })
 

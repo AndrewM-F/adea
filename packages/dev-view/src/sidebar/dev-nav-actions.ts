@@ -341,11 +341,16 @@ export async function closeSession(
   scope: Scope,
   session: SessionRef
 ): Promise<DevNavActionResult<'archived' | 'deleted'>> {
-  const read = await run<{ generation?: unknown; hasActivity?: unknown; archived?: unknown }>(
-    runtime,
-    devOperationMetadataFor_dev_session_get,
-    { scope, body: { runtimeSessionId: session.id }, resource: sessionResource(session) }
-  )
+  const read = await run<{
+    generation?: unknown
+    hasActivity?: unknown
+    archived?: unknown
+    executionMode?: unknown
+  }>(runtime, devOperationMetadataFor_dev_session_get, {
+    scope,
+    body: { runtimeSessionId: session.id },
+    resource: sessionResource(session),
+  })
   // An unreadable session is archived as before: deleting is only ever chosen on a fresh read.
   const current =
     read.ok && typeof read.value?.generation === 'number'
@@ -371,11 +376,35 @@ export async function closeSession(
 }
 
 /**
- * Whether a session read from the host is worth an archive entry: an agent was prompted in it, or
- * the host cannot say (`hasActivity` absent, an older host). Only an explicit `false` is empty.
+ * Removes a session whose start failed (a sandbox that was never made, #336 Q15): archived, then
+ * deleted, so no row is left behind. The host removes whatever the failed create left; when it
+ * cannot prove that, the delete is refused and the session stays archived, never forgotten.
  */
-export function worthArchiving(session: Readonly<{ hasActivity?: unknown }> | undefined): boolean {
-  return session?.hasActivity !== false
+export async function discardFailedSession(
+  runtime: Execute,
+  scope: Scope,
+  session: SessionRef
+): Promise<DevNavActionResult<'deleted' | 'archived'>> {
+  const archived = await archiveSession(runtime, scope, session)
+  if (!archived.ok) return archived
+  const deleted = await run(runtime, devOperationMetadataFor_dev_session_delete, {
+    scope,
+    body: { runtimeSessionId: session.id, expectedGeneration: session.generation ?? 1 },
+    resource: sessionResource(session),
+  })
+  return { ok: true, value: deleted.ok || deleted.code === 'not_found' ? 'deleted' : 'archived' }
+}
+
+/**
+ * Whether a session read from the host is worth an archive entry: an agent was prompted in it, or
+ * the host cannot say (`hasActivity` absent, an older host). Only an explicit `false` is empty. A
+ * Sandbox session is always kept: closing it stops its sandbox, and only Delete on the archive
+ * shelf removes the sandbox (adea#336 Q18).
+ */
+export function worthArchiving(
+  session: Readonly<{ hasActivity?: unknown; executionMode?: unknown }> | undefined
+): boolean {
+  return session?.executionMode === 'sandbox' || session?.hasActivity !== false
 }
 
 /** Ends a session's live terminals (best effort): a deleted session leaves no shell running. */
