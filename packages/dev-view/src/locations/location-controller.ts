@@ -52,15 +52,26 @@ export function terminalStatusLabel(status: TerminalAgentStatus | undefined): st
 /**
  * The next terminal list, reusing each previous record whose data did not change, and the
  * previous array itself when nothing changed: a poll that observed the same terminals is not a
- * change, so nothing re-renders.
+ * change, so nothing re-renders. Terminals already listed keep their places and new ones follow:
+ * the buttons are named by position ("Terminal 1"), so a host that listed them in another order
+ * renamed them and moved another button under the person's click (adea#346).
  */
 export function reconcileTerminals(
   previous: readonly TerminalRecord[],
   next: readonly TerminalRecord[]
 ): readonly TerminalRecord[] {
   const byId = new Map(previous.map((terminal) => [terminal.id, terminal]))
+  const place = new Map(previous.map((terminal, index) => [terminal.id, index]))
+  const ordered = next
+    .map((terminal, index) => ({ terminal, index }))
+    .toSorted(
+      (left, right) =>
+        (place.get(left.terminal.id) ?? previous.length + left.index) -
+        (place.get(right.terminal.id) ?? previous.length + right.index)
+    )
+    .map(({ terminal }) => terminal)
   let changed = previous.length !== next.length
-  const merged = next.map((terminal, index) => {
+  const merged = ordered.map((terminal, index) => {
     const known = byId.get(terminal.id)
     const kept = known && JSON.stringify(known) === JSON.stringify(terminal) ? known : terminal
     if (kept !== previous[index]) changed = true
