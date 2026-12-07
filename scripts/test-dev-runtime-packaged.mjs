@@ -18,7 +18,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from './dev-runtime/dev-runtime-lane-report.mjs'
 import {
   packagedLaneExitCode,
   selectDevAppBundle,

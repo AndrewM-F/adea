@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks'
 
-import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from './dev-runtime/dev-runtime-lane-report.mjs'
 import { createMetricsHistory } from '../apps/desktop/shell/src/dev-runtime/resources/metrics.ts'
 import {
   createProcessSampler,

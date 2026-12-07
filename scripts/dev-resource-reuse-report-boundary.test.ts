@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { REUSE_DECISION, REUSE_REFUSAL } from './dev-resource-reuse.mjs'
+import { REUSE_DECISION, REUSE_REFUSAL } from './dev-runtime/dev-resource-reuse.mjs'
 import {
   dockerResourceInventory,
   ignoredContent,
@@ -24,7 +24,7 @@ import {
   proofForIgnoredPath,
   remoteBranchHeads,
   worktreesOf,
-} from './dev-resource-reuse-report.mjs'
+} from './dev-runtime/dev-resource-reuse-report.mjs'
 
 const scratch: string[] = []
 let dockerSequence = 0
@@ -367,7 +367,7 @@ describe('resource report command boundaries', () => {
     mkdirSync(leases)
     const reportPath = join(root, 'docker-report.json')
     const dockerPath = fakeDocker(root, 'exit 7')
-    const reportScript = join(import.meta.dir, 'dev-resource-reuse-report.mjs')
+    const reportScript = join(import.meta.dir, 'dev-runtime/dev-resource-reuse-report.mjs')
     const dockerResult = spawnSync(
       process.execPath,
       [reportScript, '--repo', repo, '--lease-dir', leases, '--report', reportPath],

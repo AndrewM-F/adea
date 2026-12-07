@@ -27,7 +27,7 @@
 // deliberate edit to this file (and scripts/test-suite-boundary.test.ts).
 import { performance } from 'node:perf_hooks'
 
-import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from './dev-runtime/dev-runtime-lane-report.mjs'
 import { registerResourcesRuntime } from '../apps/desktop/shell/src/dev-runtime/resources/register.ts'
 import {
   createProcessSampler,

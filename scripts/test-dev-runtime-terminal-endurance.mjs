@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { performance } from 'node:perf_hooks'
 
-import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from './dev-runtime/dev-runtime-lane-report.mjs'
 
 const startedAt = new Date()
 const command = 'bun run test:terminal-endurance'

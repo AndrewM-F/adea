@@ -30,7 +30,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
-import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from './dev-runtime/dev-runtime-lane-report.mjs'
 import {
   createMetricsHistory,
   HISTORY_WINDOW_MS,

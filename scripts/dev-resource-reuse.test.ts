@@ -21,7 +21,7 @@ import {
   regenerableKind,
   reuseDiskAdmission,
   unknownIgnoredPaths,
-} from './dev-resource-reuse.mjs'
+} from './dev-runtime/dev-resource-reuse.mjs'
 import {
   DISK_PRESSURE,
   LEASE_STATE,

@@ -18,7 +18,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { existsSync, readFileSync, rmdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from './dev-runtime/dev-runtime-lane-report.mjs'
 
 const root = resolve(new URL('..', import.meta.url).pathname)
 const written: string[] = []

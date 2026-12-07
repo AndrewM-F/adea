@@ -10,8 +10,8 @@ import {
   planWorktrees,
   physicalWorktreePath,
   worktreesOf,
-} from './dev-resource-reuse-report.mjs'
-import { REUSE_DECISION, REUSE_REFUSAL } from './dev-resource-reuse.mjs'
+} from './dev-runtime/dev-resource-reuse-report.mjs'
+import { REUSE_DECISION, REUSE_REFUSAL } from './dev-runtime/dev-resource-reuse.mjs'
 
 const temporaryDirectories: string[] = []
 

@@ -41,7 +41,7 @@ import {
 } from '../../packages/dev-view/src/chat/model/transcript.ts'
 import { buildChatTurns } from '../../packages/dev-view/src/chat/model/turns.ts'
 import { projectTranscriptEvents } from '../../packages/dev-view/src/chat/presentation.ts'
-import { writeLaneSummary } from '../dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from '../dev-runtime/dev-runtime-lane-report.mjs'
 import { judgeChatSoak } from './chat-soak-verdict.mjs'
 
 function envNumber(name, fallback, min, max) {

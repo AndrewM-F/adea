@@ -4,8 +4,8 @@
 //
 // It reads what is there and writes what may be done. It removes nothing.
 //
-//   bun scripts/dev-resource-reuse-report.mjs --report /tmp/eligibility.json
-//   bun scripts/dev-resource-reuse-report.mjs --repo /path/to/repo
+//   bun scripts/dev-runtime/dev-resource-reuse-report.mjs --report /tmp/eligibility.json
+//   bun scripts/dev-runtime/dev-resource-reuse-report.mjs --repo /path/to/repo
 //
 // Every read is bounded and every read that fails yields a protected item with
 // the failure as its reason: a report that cannot see something must never
@@ -40,7 +40,7 @@ import {
   leaseDirectory,
   processIsAlive,
   scanLeases,
-} from './integration-resource-lease.mjs'
+} from '../integration-resource-lease.mjs'
 
 /** Reads one Docker listing and carries failures so an empty answer cannot look complete. */
 function dockerLines(args, runCommand = spawnSync) {

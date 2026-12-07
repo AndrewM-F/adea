@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { ELIGIBILITY, REUSE_DECISION, REUSE_REFUSAL } from './dev-resource-reuse.mjs'
+import { ELIGIBILITY, REUSE_DECISION, REUSE_REFUSAL } from './dev-runtime/dev-resource-reuse.mjs'
 import {
   collectReport,
   originIsBound,
@@ -12,7 +12,7 @@ import {
   planWorktrees,
   readLeaseEvidence,
   worktreesOf,
-} from './dev-resource-reuse-report.mjs'
+} from './dev-runtime/dev-resource-reuse-report.mjs'
 
 /**
  * The runner-level regressions.
@@ -87,7 +87,7 @@ describe('the report runner plans from what it observed', () => {
 describe('reading the ignored paths of a checkout', () => {
   test('only the ignored entries are read as ignored paths', () => {
     const listing = [
-      ' M scripts/dev-resource-reuse.mjs',
+      ' M scripts/dev-runtime/dev-resource-reuse.mjs',
       '?? scripts/dev-resource-reuse-report.test.ts',
       '!! node_modules/',
       '!! apps/web/dist/',
@@ -101,10 +101,10 @@ describe('reading the ignored paths of a checkout', () => {
   })
 
   test('a dirty checkout is local work, not an unknown ignored artifact', () => {
-    const listing = [' M scripts/dev-resource-reuse.mjs', '!! node_modules/'].join('\n')
+    const listing = [' M scripts/dev-runtime/dev-resource-reuse.mjs', '!! node_modules/'].join('\n')
     const ignored = parseIgnoredPaths(listing)
     expect(ignored).toEqual(['node_modules/'])
-    expect(ignored).not.toContain('scripts/dev-resource-reuse.mjs')
+    expect(ignored).not.toContain('scripts/dev-runtime/dev-resource-reuse.mjs')
   })
 })
 
@@ -483,7 +483,7 @@ describe('the command itself', () => {
     const result = spawnSync(
       process.execPath,
       [
-        join(import.meta.dir, 'dev-resource-reuse-report.mjs'),
+        join(import.meta.dir, 'dev-runtime/dev-resource-reuse-report.mjs'),
         '--repo',
         repo,
         '--lease-dir',

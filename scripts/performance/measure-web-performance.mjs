@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { writeLaneSummary } from '../dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from '../dev-runtime/dev-runtime-lane-report.mjs'
 import { assertLocalTestTargets } from '../test-target-guard.mjs'
 import { measureScriptedInteractions, sampleResponseHeaders } from './web-performance-samplers.mjs'
 

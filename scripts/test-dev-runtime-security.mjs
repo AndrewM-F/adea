@@ -5,7 +5,7 @@
 // summary artifact.
 import { spawnSync } from 'node:child_process'
 
-import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+import { writeLaneSummary } from './dev-runtime/dev-runtime-lane-report.mjs'
 
 const startedAt = new Date()
 const command = 'bun run test:security:dev-runtime'
