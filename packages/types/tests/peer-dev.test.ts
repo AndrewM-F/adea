@@ -26,6 +26,22 @@ describe('peer Dev requests', () => {
     }
   })
 
+  test('a machine’s harnesses are read with a view grant and installed only with a full one', () => {
+    for (const operation of ['dev.harness.inventory', 'dev.harness.installStatus'])
+      expect(peerDevTier(operation)).toBe('read')
+    for (const operation of [
+      'dev.harness.inventoryRefresh',
+      'dev.harness.install',
+      'dev.harness.updateCheck',
+      'dev.harness.update',
+    ]) {
+      expect(peerDevTier(operation)).toBe('operate')
+      expect(peerAccessAllows('view', peerDevTier(operation)!)).toBe(false)
+    }
+    // Sign-in opens a browser on the machine it runs on, so it is never asked of another machine.
+    expect(peerDevTier('dev.harness.signIn')).toBeUndefined()
+  })
+
   test('operations that act on the asking machine, or are not listed, are never proxied', () => {
     for (const operation of [
       'dev.files.openExternal',

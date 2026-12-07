@@ -9,6 +9,7 @@ import type {
   HarnessAccountFamily,
   HarnessUpdatePlan,
 } from '@adea-ai/types/dev-runtime'
+import { isNewerHarnessVersion } from '@adea-ai/types/machine-harness'
 
 import type { WorkspaceConnectionsSnapshot } from './platform'
 
@@ -49,29 +50,8 @@ export type HarnessAccountRow = Readonly<{
   outdated?: boolean
 }>
 
-function versionParts(version: string): number[] {
-  return (version.match(/\d+(?:\.\d+)*/)?.[0] ?? '')
-    .split('.')
-    .map((part) => Number.parseInt(part, 10))
-    .map((part) => (Number.isFinite(part) ? part : 0))
-}
-
-// A dated build (`2026.12.02-5c6ebdc`, Cursor's format): two builds of one day differ only by
-// their commit, and the feed only ever names the current one.
-const DATED_BUILD = /^(\d{4}\.\d{1,2}\.\d{1,2})-([0-9a-f]{6,40})$/
-
-/** True when `latest` is a newer version than `installed`: dotted, or a different dated build. */
-export function isNewerHarnessVersion(latest: string, installed: string): boolean {
-  const left = versionParts(latest)
-  const right = versionParts(installed)
-  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-    const difference = (left[index] ?? 0) - (right[index] ?? 0)
-    if (difference !== 0) return difference > 0
-  }
-  const leftBuild = DATED_BUILD.exec(latest.trim())
-  const rightBuild = DATED_BUILD.exec(installed.trim())
-  return Boolean(leftBuild && rightBuild && leftBuild[2] !== rightBuild[2])
-}
+// One comparison for Settings › Providers and Settings › Machines › Agents (#332).
+export { isNewerHarnessVersion }
 
 function usable(ref: CredentialRef): boolean {
   return ref.state === 'ready' && ref.kind !== 'ssh_key'

@@ -164,6 +164,7 @@
         "./harness-catalog": "client",
         "./model-providers": "client",
         "./dev-runtime": "client",
+        "./machine-harness": "client",
         "./machine-host": "client",
         "./project-folders": "client",
         "./peer-dev-answer": "client",

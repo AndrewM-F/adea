@@ -70,6 +70,13 @@ export const PEER_DEV_OPERATIONS = {
   'dev.terminal.create': 'operate',
   'dev.terminal.resize': 'operate',
   'dev.terminal.signal': 'operate',
+  // The machine's own harnesses (#332): discovery and install run there, never on the asker.
+  'dev.harness.inventory': 'read',
+  'dev.harness.installStatus': 'read',
+  'dev.harness.inventoryRefresh': 'operate',
+  'dev.harness.install': 'operate',
+  'dev.harness.updateCheck': 'operate',
+  'dev.harness.update': 'operate',
 } as const satisfies Record<string, PeerAccessTier>
 
 export type PeerDevOperation = keyof typeof PEER_DEV_OPERATIONS
