@@ -64,6 +64,12 @@ import {
 } from '../machines/host-display'
 import { leafActivityDetail, type LeafNeed } from '../resources/leaf-activity'
 import type { DevSessionBadgeState } from './badges'
+import {
+  instanceRow,
+  navProjectInstances,
+  type DevNavInstanceHost,
+  type DevNavInstanceRow,
+} from './project-instances'
 
 /** The most worktree ids one `dev.worktree.diffSummary` call may name. */
 export const DIFF_SUMMARY_BATCH_LIMIT = 50
@@ -282,7 +288,15 @@ const PEER_SESSION_STATUS: Readonly<Record<DevNavPeerSession['state'], LeafStatu
 /** One of a project's folders, as `dev.project.folderList` reports it. */
 export type DevNavProjectFolder = Pick<
   ProjectFolder,
-  'id' | 'projectId' | 'hostId' | 'path' | 'label' | 'repoIdentity' | 'repoId' | 'rootId'
+  | 'id'
+  | 'projectId'
+  | 'hostId'
+  | 'path'
+  | 'label'
+  | 'repoIdentity'
+  | 'repoId'
+  | 'rootId'
+  | 'instanceId'
 >
 
 /** The project id a machine's row carries; machine names cannot collide with cloud project ids. */
@@ -318,6 +332,8 @@ export type DevNavInput = Readonly<{
    * `locations` entry): with one machine there is nothing to tell apart, so no row shows one.
    */
   localHost?: NavHost
+  /** This computer's OS as it reports it (`darwin`, `win32`, `linux`), for its automatic icon. */
+  localOs?: string
   /**
    * The runtime's source-control mode. Absent, or `worktrees: true`, lists worktrees as today;
    * `worktrees: false` (GitButler) lists the main checkout and its sessions.
@@ -388,6 +404,11 @@ export type DevNavSource = Readonly<{
   peerTargets: ReadonlyMap<string, DevNavPeerTarget>
   /** Project rows on directly controlled machines, by nav project id. */
   peerProjects: ReadonlyMap<string, DevNavPeerProjectTarget>
+  /**
+   * Each project row's machine and folder (adea#326), by nav project id: the main folder's row is
+   * the project's own, every other folder's is `instance:<folder id>`.
+   */
+  instanceRows: ReadonlyMap<string, DevNavInstanceRow>
 }>
 
 // The register carries no timestamps for worktrees, so list order stands in
@@ -497,7 +518,9 @@ function bindingLeaves(
   records: readonly DevNavWorktreeRecord[],
   input: DevNavInput,
   targets: Map<string, DevNavLeafTarget>,
-  hosts: FolderHosts
+  hosts: FolderHosts,
+  /** The row the leaves are listed under: the project's own, or one of its instances. */
+  rowId: string = projectId
 ): NavLeaf[] {
   const liveSessions = binding.sessions.filter((session) => session.state !== 'archived')
   const byWorktree = new Map<string, DevNavSession[]>()
@@ -542,7 +565,7 @@ function bindingLeaves(
       leaves.push({
         id: record.id,
         kind: checkout ? 'checkout' : 'worktree',
-        projectId,
+        projectId: rowId,
         worktreeId: record.id,
         ...(record.taskId ? { taskId: record.taskId } : {}),
         ...(record.title ? { title: record.title } : folderTitle ? { title: folderTitle } : {}),
@@ -569,7 +592,7 @@ function bindingLeaves(
     leaves.push({
       id: worktreeId,
       kind: 'worktree',
-      projectId,
+      projectId: rowId,
       worktreeId,
       title: sessions.at(-1)?.title ?? 'Session',
       ...leafStatus(input.runs, sessions, undefined, input.taskStates),
@@ -593,7 +616,8 @@ function checkoutSessionLeaves(
   records: readonly DevNavWorktreeRecord[],
   input: DevNavInput,
   targets: Map<string, DevNavLeafTarget>,
-  sourceControl: DevNavSourceControl
+  sourceControl: DevNavSourceControl,
+  rowId: string = projectId
 ): NavLeaf[] {
   const liveSessions = binding.sessions.filter((session) => session.state !== 'archived')
   const listed = records.filter((record) => !record.archived)
@@ -618,7 +642,7 @@ function checkoutSessionLeaves(
     leaves.push({
       id,
       kind: 'worktree',
-      projectId,
+      projectId: rowId,
       title: session.title || 'Session',
       ...(branch ? { secondaryLine: displayBranch(branch) } : {}),
       ...leafStatus(input.runs, [session], undefined, input.taskStates),
@@ -700,9 +724,15 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
   const attachedRootIds = new Set<string>()
   const locationTargets = new Map<string, DevNavLocationTarget>()
   const machineHosts = new Map<string, NavHost>()
-  const folderLeaves = (projectId: string, projectName: string): NavLeaf[] =>
+  const folderLeaves = (
+    projectId: string,
+    projectName: string,
+    rowId: string = projectId,
+    only?: ReadonlySet<string>
+  ): NavLeaf[] =>
     projectFolders.flatMap((folder, index): NavLeaf[] => {
       if (folder.projectId !== projectId || folder.hostId === 'local' || !folder.rootId) return []
+      if (only && !only.has(folder.id)) return []
       const found = locationRoots.get(folder.rootId)
       const machine = found ? machineDisplays.get(found.location.machine) : undefined
       if (!found || !machine) return []
@@ -720,7 +750,7 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
         {
           id: root.id,
           kind: 'worktree',
-          projectId,
+          projectId: rowId,
           title: folder.label ?? root.label,
           status: root.status,
           lastActivityAt: orderTimestamp(index),
@@ -730,6 +760,89 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
       ]
     })
 
+  // One row per project, machine and folder (adea#326): each folder is its own instance.
+  const instanceRows = new Map<string, DevNavInstanceRow>()
+  const instancesByProject = new Map<string, DevNavInstanceRow[]>()
+  const extraRows: NavProject[] = []
+  {
+    const mainRepoIds = new Map(
+      input.bindings.flatMap((binding) =>
+        binding.repoIds?.[0] ? [[binding.id, binding.repoIds[0]] as const] : []
+      )
+    )
+    const localFacts: DevNavInstanceHost = {
+      title: input.localHost?.title ?? 'This computer',
+      ...(input.localOs ? { os: input.localOs } : {}),
+      off: false,
+    }
+    const reachWords: Readonly<Record<string, string>> = {
+      reachable: 'reachable',
+      connecting: 'connecting',
+      needs_login: 'needs a login',
+      unreachable: 'unreachable',
+    }
+    const machineFacts = new Map<FolderHostId, DevNavInstanceHost>(
+      [...machineDisplays].map(([machine, { display }]) => [
+        sshFolderHostId(machine),
+        {
+          title: display.title,
+          kind: display.kind,
+          ...(reachWords[display.state] ? { reach: reachWords[display.state] } : {}),
+          off: display.off,
+        },
+      ])
+    )
+    for (const instance of navProjectInstances(projectFolders, mainRepoIds)) {
+      const facts = instance.hostId === 'local' ? localFacts : machineFacts.get(instance.hostId)
+      // A folder on a machine this computer no longer lists has nothing to run on: no row.
+      if (!facts) continue
+      const row = instanceRow(instance, facts)
+      instanceRows.set(row.rowId, row)
+      const list = instancesByProject.get(row.projectId) ?? []
+      list.push(row)
+      instancesByProject.set(row.projectId, list)
+    }
+  }
+
+  /**
+   * A project's leaves on this computer: every folder's, or (`repoId`) one repository's. `orphans`
+   * gives the row the records and sessions no repository claims, so one row always lists them.
+   */
+  const localLeaves = (
+    id: string,
+    binding: DevNavBinding,
+    rowId: string,
+    only?: Readonly<{ repoId: string; orphans: boolean }>
+  ): NavLeaf[] => {
+    const all = recordsByProject.get(id) ?? []
+    let records = all
+    let rowBinding = binding
+    if (only) {
+      const repoOf = new Map(all.map((record) => [record.id, record.repoId]))
+      records = all.filter(
+        (record) => record.repoId === only.repoId || (record.repoId === undefined && only.orphans)
+      )
+      const own = new Set(records.map((record) => record.id))
+      rowBinding = {
+        ...binding,
+        sessions: binding.sessions.filter((session) =>
+          session.worktreeId !== undefined && repoOf.has(session.worktreeId)
+            ? own.has(session.worktreeId)
+            : only.orphans
+        ),
+      }
+    }
+    // A remote-only project has no checkout to share, so it keeps its worktrees.
+    const control = input.sourceControl
+    const sharedCheckout =
+      control?.worktrees === false && binding.source !== 'remote_only' && binding.source !== 'none'
+        ? control
+        : undefined
+    return sharedCheckout
+      ? checkoutSessionLeaves(rowBinding, id, records, input, targets, sharedCheckout, rowId)
+      : bindingLeaves(rowBinding, id, records, input, targets, hosts, rowId)
+  }
+
   const projectFor = (
     id: string,
     name: string,
@@ -738,37 +851,63 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
     cloud: DevNavCloudProject | undefined
   ): NavProject => {
     entries.set(id, { ...(cloud ? { cloud } : {}), ...(binding ? { binding } : {}) })
-    // A remote-only project has no checkout to share, so it keeps its worktrees.
-    const control = input.sourceControl
-    const sharedCheckout =
-      control?.worktrees === false &&
-      binding !== undefined &&
-      binding.source !== 'remote_only' &&
-      binding.source !== 'none'
-        ? control
-        : undefined
-    const local = !binding
-      ? []
-      : sharedCheckout
-        ? checkoutSessionLeaves(
-            binding,
-            id,
-            recordsByProject.get(id) ?? [],
-            input,
-            targets,
-            sharedCheckout
-          )
-        : bindingLeaves(binding, id, recordsByProject.get(id) ?? [], input, targets, hosts)
-    // The project's folders on other machines follow its own, each with its machine's mark.
-    const remote = folderLeaves(id, name)
+    const rows = instancesByProject.get(id) ?? []
+    const main = rows.find((row) => row.main)
+    const shared = {
+      ...(cloud?.iconKey ? { iconKey: cloud.iconKey } : {}),
+      ...(cloud?.accent !== undefined ? { accent: cloud.accent } : {}),
+    }
+    // One folder (nearly every project) or none listed: the project row is as it always was.
+    if (rows.length <= 1) {
+      const local = binding ? localLeaves(id, binding, id) : []
+      // The project's folder on another machine follows, with its machine's mark.
+      const remote = folderLeaves(id, name)
+      return {
+        id,
+        name,
+        ...shared,
+        source: binding ? (binding.source ?? 'local_repo') : 'none',
+        sortOrder,
+        leaves: remote.length === 0 ? local : [...local, ...sortProjectLeaves(remote)],
+      }
+    }
+    // Several folders (a project from before adea#326): the main folder keeps the project row and
+    // every other folder is a row of its own, listed right after it, so the same repository on two
+    // machines reads as two projects.
+    // Records and sessions no repository claims are listed on the first row here.
+    const orphanRow = rows.find((row) => row.hostId === 'local' && row.repoId)
+    const leavesOf = (row: DevNavInstanceRow | undefined, rowId: string): NavLeaf[] => {
+      if (!row) return []
+      if (row.hostId === 'local')
+        return binding && row.repoId
+          ? localLeaves(id, binding, rowId, { repoId: row.repoId, orphans: row === orphanRow })
+          : []
+      return sortProjectLeaves(folderLeaves(id, name, rowId, new Set([row.folderId])))
+    }
+    rows
+      .filter((row) => !row.main)
+      .forEach((row, index) => {
+        extraRows.push({
+          id: row.rowId,
+          name,
+          ...shared,
+          source: row.hostId === 'local' && binding ? (binding.source ?? 'local_repo') : 'none',
+          sortOrder: sortOrder + (index + 1) / 1000,
+          leaves: leavesOf(row, row.rowId),
+        })
+      })
     return {
       id,
       name,
-      ...(cloud?.iconKey ? { iconKey: cloud.iconKey } : {}),
-      ...(cloud?.accent !== undefined ? { accent: cloud.accent } : {}),
-      source: binding ? (binding.source ?? 'local_repo') : 'none',
+      ...shared,
+      source:
+        main && main.hostId !== 'local'
+          ? 'none'
+          : binding
+            ? (binding.source ?? 'local_repo')
+            : 'none',
       sortOrder,
-      leaves: remote.length === 0 ? local : [...local, ...sortProjectLeaves(remote)],
+      leaves: leavesOf(main, id),
     }
   }
 
@@ -826,6 +965,11 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
       machine: { connection: location.connection },
     }
   })
+  // A project's other folders follow it, in order.
+  projects = projects.flatMap((project) => [
+    project,
+    ...extraRows.filter((row) => instanceRows.get(row.id)?.projectId === project.id),
+  ])
   projects = [...projects, ...machineProjects]
 
   // Machines this computer controls directly (adea#315): one row per project there, each with the
@@ -931,6 +1075,7 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
     machineHosts,
     peerTargets,
     peerProjects,
+    instanceRows,
   }
 }
 

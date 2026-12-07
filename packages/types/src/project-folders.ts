@@ -31,6 +31,11 @@ export type ProjectFolder = Readonly<{
   repoId?: string
   /** A folder on an SSH machine: the approved root it is. */
   rootId?: string
+  /**
+   * The project instance this folder is (adea#326): the project id for its main folder, the
+   * folder's own id for any other. Older hosts leave it out; `planProjectInstances` gives the same.
+   */
+  instanceId?: string
 }>
 
 /** The longest folder label a record keeps. */

@@ -21,6 +21,8 @@
  * and tree-shakes the barrel as before.
  */
 export { default as Activity } from '@lucide/solid/icons/activity'
+export { default as Apple } from '@lucide/solid/icons/apple'
+export { default as Grid2x2 } from '@lucide/solid/icons/grid-2x2'
 export { default as AudioLines } from '@lucide/solid/icons/audio-lines'
 export { default as FileOutput } from '@lucide/solid/icons/file-output'
 export { default as FilePlus } from '@lucide/solid/icons/file-plus'

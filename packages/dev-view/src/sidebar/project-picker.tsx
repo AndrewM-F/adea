@@ -56,6 +56,7 @@ import {
   FolderPlus,
   Globe,
   Plus,
+  Server,
 } from '@lucide/solid'
 import { For, Show, createMemo, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -119,6 +120,12 @@ export type ProjectPickerProps = Readonly<{
   ) => Promise<Readonly<{ ok: true } | { ok: false; message: string }>>
   /** A path to start in (a directory typed in project settings). */
   initialQuery?: string
+  /**
+   * The other machines a new project can be on (adea#326), each a source of its own. Picking one
+   * closes the palette and hands the machine over, whose folders are approved and browsed there.
+   */
+  machines?: readonly Readonly<{ machine: string; title: string; connected: boolean }>[]
+  onPickMachine?: (machine: string) => void
   /** Code was bound to the project; its id when the picker knows it. */
   onImported(projectId: string | undefined): void
   /** A project was created without code. */
@@ -672,6 +679,17 @@ export function ProjectPicker(props: ProjectPickerProps) {
           replaceQuery(INITIAL_BROWSE_QUERY)
         },
       },
+      // Each other machine is a source: the project is bound to that machine and a folder there.
+      ...(canCreateNamed() && props.onPickMachine
+        ? (props.machines ?? []).map((entry) => ({
+            value: `source:machine:${entry.machine}`,
+            terms: `machine remote ssh server ${entry.title.toLowerCase()} ${entry.machine.toLowerCase()}`,
+            icon: <Server class={ITEM_ICON} aria-hidden="true" />,
+            title: `On ${entry.title}`,
+            description: entry.connected ? 'Choose a folder there' : 'Offline',
+            run: () => props.onPickMachine?.(entry.machine),
+          }))
+        : []),
       {
         value: 'source:github',
         terms: 'github repository repo clone remote git',

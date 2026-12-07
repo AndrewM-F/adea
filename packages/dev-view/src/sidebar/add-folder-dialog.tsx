@@ -1,10 +1,12 @@
 import '@adea-ai/app-ui/dev-view.css'
 
 /*
- * Add folder (adea#316): a project gains a folder on this computer or on another machine. This
- * computer opens the folder picker; another machine lists the folders already approved there that
- * no project has, or takes a path to approve. Loaded on first use; the runtime calls arrive as
- * callbacks.
+ * Add on another machine (adea#316, adea#326): a project gets an instance on this computer or on
+ * another machine, each bound to one folder there. This computer opens the folder picker; another
+ * machine lists the folders already approved there that no project has, or takes a path to approve,
+ * with the approved folders browsable as it is typed. Without a project it adds a new project on a
+ * machine (the Add project palette's machine sources). Loaded on first use; the runtime calls
+ * arrive as callbacks.
  */
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
@@ -15,6 +17,9 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { For, Show, createMemo, createSignal, createUniqueId, untrack } from 'solid-js'
+
+import { PathPicker } from '../path-picker/path-picker'
+import type { PathBrowse } from '../path-picker/path-browser'
 
 /** A machine the folder can be on, with its approved folders that no project has yet. */
 export type AddFolderMachine = Readonly<{
@@ -28,8 +33,13 @@ export type AddFolderMachine = Readonly<{
 type Outcome = Promise<string | undefined>
 
 export function AddFolderDialog(props: {
-  projectName: string
+  /** The project gaining an instance; absent adds a new project on a machine. */
+  projectName?: string
   machines: readonly AddFolderMachine[]
+  /** The machine to open on. */
+  initialMachine?: string
+  /** Lists folders on a machine inside its approved folders, for the path's typeahead. */
+  browseMachine?: (machine: string) => PathBrowse | undefined
   /** Picks a folder on this computer and adds it; resolves `cancelled` when none was picked. */
   addLocal?: () => Promise<string | undefined | 'cancelled'>
   /** Adds a path on this computer, where there is no folder picker. */
@@ -38,8 +48,11 @@ export function AddFolderDialog(props: {
   addRemotePath: (machine: string, path: string) => Outcome
   onClose: () => void
 }) {
-  const [where, setWhere] = createSignal<'local' | 'remote'>('local')
-  const [machine, setMachine] = createSignal(untrack(() => props.machines[0]?.machine ?? ''))
+  const newProject = untrack(() => props.projectName === undefined)
+  const [where, setWhere] = createSignal<'local' | 'remote'>(newProject ? 'remote' : 'local')
+  const [machine, setMachine] = createSignal(
+    untrack(() => props.initialMachine ?? props.machines[0]?.machine ?? '')
+  )
   const [path, setPath] = createSignal('')
   const [error, setError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
@@ -81,8 +94,10 @@ export function AddFolderDialog(props: {
     <ModalDialog
       open
       onClose={props.onClose}
-      title={`Add folder to ${props.projectName}`}
-      description="Pick where the folder is."
+      title={
+        props.projectName === undefined ? 'Add project' : `Add ${props.projectName} on a machine`
+      }
+      description="Each project runs on one machine, in one folder there."
     >
       <form
         class="flex flex-col gap-4"
@@ -91,23 +106,25 @@ export function AddFolderDialog(props: {
           submitPath()
         }}
       >
-        <ChoiceGroup<'local' | 'remote'>
-          aria-label="Where the folder is"
-          value={where()}
-          disabled={busy()}
-          onChange={(next) => {
-            setWhere(next)
-            setError(undefined)
-          }}
-          options={[
-            { value: 'local', label: 'This computer' },
-            {
-              value: 'remote',
-              label: 'Another machine',
-              disabled: props.machines.length === 0,
-            },
-          ]}
-        />
+        <Show when={!newProject}>
+          <ChoiceGroup<'local' | 'remote'>
+            aria-label="Where the folder is"
+            value={where()}
+            disabled={busy()}
+            onChange={(next) => {
+              setWhere(next)
+              setError(undefined)
+            }}
+            options={[
+              { value: 'local', label: 'This computer' },
+              {
+                value: 'remote',
+                label: 'Another machine',
+                disabled: props.machines.length === 0,
+              },
+            ]}
+          />
+        </Show>
         <Show when={where() === 'local'}>
           <Show
             when={props.addLocal}
@@ -165,12 +182,17 @@ export function AddFolderDialog(props: {
           </Show>
           <div class="flex flex-col gap-2">
             <Label for={pathId}>Or a path on {chosen()?.title ?? 'the machine'}</Label>
-            <Input
+            {/* The shared path field: typing inside an approved folder lists the folders there;
+                any other path is approved on the machine when it is added. */}
+            <PathPicker
               id={pathId}
               value={path()}
               placeholder="/home/me/code/app"
-              maxlength={4096}
-              onInput={(event) => setPath(event.currentTarget.value)}
+              disabled={busy()}
+              onValueChange={setPath}
+              {...(props.browseMachine?.(machine())
+                ? { browse: props.browseMachine(machine())! }
+                : {})}
             />
           </div>
         </Show>
@@ -183,7 +205,7 @@ export function AddFolderDialog(props: {
         </Show>
         <Show when={where() === 'remote' || !props.addLocal}>
           <Button type="submit" disabled={busy() || path().trim() === ''}>
-            {busy() ? 'Working…' : 'Add folder'}
+            {busy() ? 'Working…' : newProject ? 'Add project' : 'Add'}
           </Button>
         </Show>
       </form>

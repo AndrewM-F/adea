@@ -172,6 +172,7 @@
         "./machine-host": "client",
         "./execution-mode": "client",
         "./machine-prerequisites": "client",
+        "./project-binding": "client",
         "./project-folders": "client",
         "./peer-dev-answer": "client",
         "./peer-dev": "client",

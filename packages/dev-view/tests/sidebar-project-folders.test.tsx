@@ -1,7 +1,6 @@
-// A project's folders in the sidebar (adea#316): New session starts at once in the folder used last,
-// the chevron beside it ("Start in") and the project row's "New session in" start in another and
-// remember it, and a project's extra folder on this computer leaves it from its row's menu after a
-// confirm, as a machine's folder does.
+// A project's folders in the sidebar (adea#316, adea#326): each folder is a project row of its own,
+// on its machine, whose New session starts there; a project's extra folder leaves it from its row's
+// menu after a confirm, as a machine's folder does.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -141,6 +140,9 @@ function renderSidebar(
     tabs?: boolean
     announce?: (text: string) => void
     executionMode?: 'local' | 'worktree' | 'sandbox'
+    iconKey?: string
+    onCreateProject?: (name: string) => Promise<string>
+    registerAddProject?: (open: () => void) => void
   } = {}
 ) {
   const container = document.createElement('div')
@@ -170,8 +172,17 @@ function renderSidebar(
         bindingsLoaded
         host={{
           activeWorkspaceId: SCOPE.workspaceId,
-          projects: [{ id: PROJECT, name: 'App', sortOrder: 0 }],
+          projects: [
+            {
+              id: PROJECT,
+              name: 'App',
+              sortOrder: 0,
+              ...(options.iconKey ? { iconKey: options.iconKey } : {}),
+            },
+          ],
+          ...(options.onCreateProject ? { onCreateProject: options.onCreateProject } : {}),
         }}
+        {...(options.registerAddProject ? { registerAddProject: options.registerAddProject } : {})}
         selectedProjectId={PROJECT}
         selectedSessionId=""
         compactOpen={false}
@@ -303,45 +314,46 @@ describe('where New session starts', () => {
     expect(picked).toEqual(['f-box'])
   })
 
-  test('+ starts in the main folder; a picked folder starts there and is remembered', async () => {
+  test('each folder is a project row of its own, whose + starts there (adea#326)', async () => {
+    const { bodies, runtime } = fakeRuntime()
+    renderSidebar(runtime)
+    await settle()
+    expect(
+      [...document.querySelectorAll('[data-project-id]')].map((row) =>
+        row.getAttribute('data-project-id')
+      )
+    ).toEqual([PROJECT, 'instance:f-docs'])
+    await press(inRow(PROJECT, '[data-row-action="create"]'))
+    expect(created(bodies).map((body) => body.repoId)).toEqual(['repo-1'])
+    await press(inRow('instance:f-docs', '[data-row-action="create"]'))
+    // The other folder's row starts in its own repository, in the same project.
+    expect(created(bodies).map((body) => [body.projectId, body.repoId])).toEqual([
+      [PROJECT, 'repo-1'],
+      [PROJECT, 'repo-2'],
+    ])
+    // Nothing is remembered: each row always starts in its own folder.
+    expect(localStorage.getItem(FOLDER_KEY)).toBeNull()
+  })
+
+  test('session tabs: the + starts in the selected row, with no Start in', async () => {
     const { bodies, runtime } = fakeRuntime()
     renderSidebar(runtime, { tabs: true })
     await settle()
     await press(document.querySelector('[data-dev-session-tab-new]'))
     expect(created(bodies).map((body) => body.repoId)).toEqual(['repo-1'])
-
     await press(document.querySelector('[data-dev-session-tab-start-in]'))
-    const items = menuItems()
-    expect(items.map((item) => item.getAttribute('data-dev-session-start-folder'))).toEqual([
-      'f-main',
-      'f-docs',
-    ])
-    expect(items[0]!.hasAttribute('data-checked')).toBe(true)
-    await press(items[1])
-    expect(created(bodies).map((body) => body.repoId)).toEqual(['repo-1', 'repo-2'])
-    expect(localStorage.getItem(FOLDER_KEY)).toBe('f-docs')
-
-    // The + now starts in the folder used last, at once.
-    await press(document.querySelector('[data-dev-session-tab-new]'))
-    expect(created(bodies).map((body) => body.repoId)).toEqual(['repo-1', 'repo-2', 'repo-2'])
-    await press(document.querySelector('[data-dev-session-tab-start-in]'))
-    expect(
-      menuItems()
-        .filter((item) => item.hasAttribute('data-checked'))
-        .map((item) => item.getAttribute('data-dev-session-start-folder'))
-    ).toEqual(['f-docs'])
+    expect(document.body.textContent).not.toContain('Start in')
+    expect(modeItem('worktree')).not.toBeNull()
   })
 
-  test("worktrees off: a picked folder starts on that folder's own checkout", async () => {
+  test("worktrees off: the other folder's row starts on that folder's own checkout", async () => {
     const { bodies, runtime } = fakeRuntime()
-    renderSidebar(runtime, { tabs: true })
+    renderSidebar(runtime)
     await settle()
     announceGitButlerState({ worktrees: false, sessionBranches: [] } as never)
     flush()
-    await press(document.querySelector('[data-dev-session-tab-start-in]'))
-    await press(
-      menuItems().find((item) => item.getAttribute('data-dev-session-start-folder') === 'f-docs')
-    )
+    await settle()
+    await press(inRow('instance:f-docs', '[data-row-action="create"]'))
     const sessions = bodies.filter((entry) => entry.operation === 'dev.session.create')
     expect(sessions.map((entry) => entry.body)).toEqual([
       expect.objectContaining({ projectId: PROJECT, repoId: 'repo-2', worktreeId: 'wt-docs' }),
@@ -435,28 +447,23 @@ describe('where New session starts', () => {
     expect(bodies.some((entry) => entry.operation === 'dev.session.create')).toBe(true)
   })
 
-  test('the project row menu has New session in, with the same folders', async () => {
-    const { bodies, runtime } = fakeRuntime()
+  test('the project row menu adds the project on another machine, and starts in no other', async () => {
+    const { runtime } = fakeRuntime()
     renderSidebar(runtime)
     await settle()
-    await press(document.querySelector('[aria-label="Project options for App"]'))
-    const trigger = document.querySelector('[data-menu-item-id="new-session-in"]')
-    expect(trigger?.textContent).toContain('New session in')
-    const choices = [...document.querySelectorAll<HTMLElement>('[data-menu-choice]')]
-    if (choices.length === 0) {
-      // The submenu opens on hover or a press of its trigger.
-      await press(trigger)
-    }
-    const listed = [...document.querySelectorAll<HTMLElement>('[data-menu-choice]')]
-    expect(listed.map((item) => item.getAttribute('data-menu-choice'))).toEqual([
-      'f-main',
-      'f-docs',
-    ])
-    await press(listed[1])
-    expect(created(bodies).map((body) => body.repoId)).toEqual(['repo-2'])
-    expect(localStorage.getItem(FOLDER_KEY)).toBe('f-docs')
+    await press(inRow(PROJECT, '[aria-label="Project options for App"]'))
+    expect(document.querySelector('[data-menu-item-id="new-session-in"]')).toBeNull()
+    expect(document.querySelector('[data-menu-item-id="remove-folder"]')).toBeNull()
+    expect(document.querySelector('[data-menu-item-id="add-folder"]')?.textContent).toContain(
+      'Add on another machine'
+    )
   })
 })
+
+/** An element of one project row, by the row's id. */
+const inRow = (rowId: string, selector: string) =>
+  document.querySelector<HTMLElement>(`[data-project-id="${rowId}"] ${selector}`)
+const ICON = '[data-slot="project-location-icon"]'
 
 /** The folder a checkout row names beside its branch. */
 const folderOf = (leafId: string) =>
@@ -524,28 +531,16 @@ describe('Remove from project', () => {
     expect(said).toContain('docs removed from App.')
   })
 
-  test('the project row reaches it in any layout, through Remove folder', async () => {
+  test("the other folder's row removes it in any layout, as Remove project", async () => {
     const { bodies, runtime } = fakeRuntime()
     const said: string[] = []
     // Session tabs over the panes: a project's checkout has no row of its own.
     renderSidebar(runtime, { tabs: true, announce: (text) => said.push(text) })
     await settle()
-    await press(document.querySelector('[aria-label="Project options for App"]'))
-    const trigger = document.querySelector('[data-menu-item-id="remove-folder"]')
-    expect(trigger?.textContent).toContain('Remove folder')
-    if (
-      document.querySelectorAll('[data-menu-item-id="remove-folder"][data-menu-choice]').length ===
-      0
-    )
-      await press(trigger)
-    const listed = [
-      ...document.querySelectorAll<HTMLElement>(
-        '[data-menu-item-id="remove-folder"][data-menu-choice]'
-      ),
-    ]
-    // Never the project's main folder.
-    expect(listed.map((item) => item.getAttribute('data-menu-choice'))).toEqual(['f-docs'])
-    await press(listed[0])
+    await press(inRow('instance:f-docs', '[aria-label="Project options for App"]'))
+    const remove = document.querySelector('[data-menu-item-id="remove-folder"]')
+    expect(remove?.textContent).toContain('Remove project')
+    await press(remove)
     await settle()
     const dialog = document.querySelector('[role="alertdialog"]')
     expect(dialog?.textContent).toContain('Remove docs from App?')
@@ -604,5 +599,78 @@ describe('Remove from project', () => {
       bodies.filter((entry) => entry.operation === 'dev.project.folderRemove').map((e) => e.body)
     ).toEqual([{ projectId: PROJECT, folderId: 'f-box' }])
     expect(said).toContain('adea removed from App.')
+  })
+})
+
+describe('project rows on their machines (adea#326)', () => {
+  const onDevbox = [
+    { id: 'f-main', projectId: PROJECT, hostId: 'local', path: '/work/app', repoId: 'repo-1' },
+    { id: 'f-box', projectId: PROJECT, hostId: 'ssh:devbox', path: '/srv/adea', rootId: 'root-1' },
+  ]
+
+  test('each row wears its location icon and names its machine, folder and reach', async () => {
+    const { runtime } = fakeRuntime({ machine: true, folders: onDevbox })
+    renderSidebar(runtime)
+    await settle()
+    const remote = inRow('instance:f-box', ICON)
+    expect(remote?.getAttribute('data-location')).toBe('machine')
+    expect(remote?.textContent).toBe('Devbox · /srv/adea · reachable')
+    expect(inRow(PROJECT, ICON)?.textContent).toContain('/work/app')
+  })
+
+  test('a chosen icon is kept, and the row still names its machine', async () => {
+    const { runtime } = fakeRuntime({ machine: true, folders: onDevbox })
+    renderSidebar(runtime, { iconKey: 'rocket' })
+    await settle()
+    const remote = inRow('instance:f-box', ICON)
+    expect(remote?.getAttribute('data-location')).toBe('custom')
+    expect(remote?.textContent).toBe('Devbox · /srv/adea · reachable')
+  })
+
+  test('the other machine row starts there, never on this computer', async () => {
+    const { bodies, runtime } = fakeRuntime({ machine: true, folders: onDevbox })
+    renderSidebar(runtime)
+    await settle()
+    await press(inRow('instance:f-box', '[data-row-action="create"]'))
+    expect(created(bodies)).toEqual([])
+    expect(bodies.some((entry) => entry.operation === 'dev.session.create')).toBe(false)
+  })
+
+  test('Add project lists each machine; a folder there becomes a new project on it', async () => {
+    const { bodies, runtime } = fakeRuntime({
+      machine: true,
+      folders: [onDevbox[0]],
+    })
+    let open: (() => void) | undefined
+    const names: string[] = []
+    renderSidebar(runtime, {
+      onCreateProject: async (name) => {
+        names.push(name)
+        return '00000000-0000-4000-8000-0000000000b2'
+      },
+      registerAddProject: (opener) => {
+        open = opener
+      },
+    })
+    await settle()
+    open?.()
+    flush()
+    await settle(40)
+    const machineSource = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-slot="command-item"], [cmdk-item], [role="option"]'
+      ),
+    ].find((item) => item.textContent?.includes('On Devbox'))
+    await press(machineSource)
+    await settle(40)
+    const root = [...document.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('/srv/adea')
+    )
+    await press(root)
+    await settle(20)
+    expect(names).toEqual(['adea'])
+    expect(
+      bodies.filter((entry) => entry.operation === 'dev.project.folderAdd').map((e) => e.body)
+    ).toEqual([{ projectId: '00000000-0000-4000-8000-0000000000b2', machineRootId: 'root-1' }])
   })
 })

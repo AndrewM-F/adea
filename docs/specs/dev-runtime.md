@@ -2324,7 +2324,34 @@ root, or (for a `direct:` host, adea#315) that machine's own Dev Runtime
 account device has no target yet. A harness launched in
 a project with more than one folder gets one line per folder (machine name,
 path and repository) after the memory preamble, only when a first delivery is
-sent anyway. Every mutation enforces the scope
+sent anyway.
+
+**One project per machine and folder (adea#326,
+`packages/types/src/project-binding.ts`).** Every project folder is its own
+project instance, bound to one stable host id and one canonical directory on
+that host; the same repository (the same canonical git remote) on two machines
+is two instances, never one project with two folders, and a folder on a machine
+never resolves to a local path. The main folder's instance id is the project
+id itself and any other folder's is the folder's own id, so sessions, pane
+layouts, history and the project's name, icon and colour stay keyed by the
+project id and nothing they hold is rewritten. `planProjectInstances` places
+the main instance on the binding's first repository, else the first folder on
+this computer, else the first folder; once a project has instances the project
+id never moves onto another folder. The split is recorded in
+`<dataDir>/dev-runtime/project-instances/instances-<scope digest>.json`, schema
+version 1, written by each folder list (temporary file and rename, only when it
+changed) and carried on `ProjectFolder.instanceId`; readers of an older host
+derive the same ids. The migration reads only the stored folders, so a project
+whose folders are on an offline machine migrates like any other; the folders
+file is never written by it, so a build from before adea#326 keeps reading it
+unchanged (rollback), and planning is deterministic, so deleting the instances
+file plans the same ids again. A second folder of a project at the same host
+and path (`duplicate_location`) or one whose host id this build cannot read
+(`unknown_host`) is recorded as a conflict with no instance, never merged or
+read as local; a file of a later version is refused with `corrupt_state` and
+never rewritten. `resolveProjectInstance` places a session by its repository,
+root, or host and path, and answers `missing` or `ambiguous` instead of
+defaulting to the main instance. Every mutation enforces the scope
 triple (`unauthorized`), the ownership epoch (`stale_generation`), and
 optimistic concurrency (`stale_version`); a stored record that fails structural
 decode fails closed with `corrupt_state` and is retained unread. Other Dev
@@ -2435,39 +2462,56 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   same words are in the row for screen readers. The title is always the
   person's name for the machine; what the machine reports about itself (its
   hostname) only ever fills the words after it.
-- **Project folders** (`dev.project.folderList`, adea#316): a project lists
-  every folder it has. Its folders on this computer are its checkout and
-  worktree rows as above; its folders on SSH machines follow them, one leaf
-  each with that machine's mark, and open like a machine's folder does (their
-  terminals and harnesses go through `dev.machine.terminalCreate` and
-  `dev.machine.harnessLaunch` with the folder's root). A machine row keeps only
-  the approved folders no project has. When two folders of a project hold the
-  same repository (the same canonical git remote, `origin` first), each mark's
-  hover adds "Also on" and the other machines. The project row menu's "Add
-  folder" picks This computer (the folder picker, then
-  `dev.project.authorizeRoot` and `dev.project.folderAdd`) or Another machine
-  (an approved folder there, or a path approved with `dev.machine.rootAdd`
-  first). A folder on a machine's leaf menu, and the checkout row of a
-  project's folder on this computer other than its first, has "Remove from
-  project"; it asks first ("Remove {folder} from {project}?", "The folder
-  stays on {this computer or the machine's name}. Sessions in it must be
-  archived first.", Cancel or Remove) and a refusal shows the runtime's
-  reason. The project row menu has "Remove folder" too, listing every
-  folder but the main one, so it is reached in any layout (session tabs over
-  the panes, worktrees off) whether or not the folder has a row. With more
-  than one folder here, each checkout row names its folder beside its branch. New session (the + over the tabs, the project row, ⌘N) starts at
-  once, with no picker in front of it, in the folder used last for that
-  project (`adea.dev.new-session-folder.<projectId>` in this browser's
-  storage), else the project's main checkout, else (a project with no folder
-  on this computer) its first folder on a machine. With two or more folders
-  the + has a chevron beside it that opens "Start in": every folder of the
-  project with its machine's mark, its name and the machine ("This computer"
-  for one here), the one New session uses checked; the project row menu has
-  the same list as "New session in". Picking one starts there and is
-  remembered. A folder on this computer other than the first starts on that
-  repository's checkout (worktrees off) or on a new worktree of that
-  repository (worktrees on, branched from its own checkout); a folder on a
-  machine opens as its row does.
+- **Project folders** (`dev.project.folderList`, adea#316, adea#326): each
+  folder of a project is a project row of its own, on its machine. The main
+  folder's row is the project's (its checkout and worktree rows as above, or
+  the folder on a machine); every other folder is a row `instance:<folder id>`
+  listed right after it, with the project's name, icon and colour, its own
+  repository's checkout and worktree rows (a folder on this computer) or the
+  folder's leaf with that machine's mark (a folder on a machine: its terminals
+  and harnesses go through `dev.machine.terminalCreate` and
+  `dev.machine.harnessLaunch` with the folder's root). Records and sessions no
+  repository claims stay on the first row on this computer. A row's leaves
+  select in the project (its sessions, settings and commands are the
+  project's) and the row stays selected; vertical and horizontal layouts read
+  the same rows. A machine row keeps only the approved folders no project has,
+  and a machine that cannot be reached keeps its rows, its marks in the off
+  variant. When two folders of a project hold the same repository (the same
+  canonical git remote, `origin` first), each mark's hover adds "Also on" and
+  the other machines. New session (the + on a row or over the tabs, ⌘N)
+  starts at once in that row's own folder: a folder on this computer other
+  than the first starts on its repository's checkout (worktrees off) or on a
+  new worktree of it branched from its own checkout (worktrees on); a folder
+  on a machine opens as its row does and never starts on this computer. There
+  is no "Start in" list. The project row menu's "Add on another machine" picks
+  This computer (the folder picker, then `dev.project.authorizeRoot` and
+  `dev.project.folderAdd`) or Another machine (an approved folder there, or a
+  path typed in the shared path field, whose typeahead lists folders inside
+  the machine's approved folders with `dev.machine.fileList`, approved with
+  `dev.machine.rootAdd` first). The Add project palette lists each machine as
+  a source ("On {machine}"): the folder there is approved first, then the
+  project is created and bound to it with `dev.project.folderAdd`. Another
+  folder's row menu has Project settings (the project's), its checkout's
+  actions, Archive sessions (its own) and "Remove project", which asks first
+  ("Remove {folder} from {project}?", "The folder stays on {this computer or
+  the machine's name}. Sessions in it must be archived first.", Cancel or
+  Remove) and takes only that folder out; the checkout row of a folder on this
+  computer other than the first, and a machine folder's leaf, have "Remove
+  from project" too. A refusal shows the runtime's reason. With more than one
+  folder here, each checkout row names its folder beside its branch.
+- **Project icon** (adea#326): a row whose project has no chosen icon (no key,
+  or `folder`) wears its location's automatic icon: a cloud machine a cloud
+  whatever it runs, else the OS the host itself reported (this computer's
+  runtime and webview; SSH machines report none yet), else a generic machine,
+  never an OS guessed from a host name. The glyphs are Lucide's (cloud, apple,
+  a four-pane grid, a terminal, a server); Adea's design system ships no OS
+  marks and the vendors' logos are not used. A chosen icon is never replaced,
+  by migration or by host changes; project settings offer "Use automatic
+  icon", which stores the default key. Either way the icon's hover and the
+  row's screen reader words name the machine (its nickname), its OS when
+  reported, the folder and whether it can be reached ("devbox · Linux ·
+  /srv/app · unreachable"); an unreachable machine's automatic icon is drawn
+  in the destructive tone.
 - **Counts** for collapsed workspaces and the "Needs you" strip add the
   desktop `dev.summary.workspaces` counts (polled by the desktop lane every
   60s while the document is visible and again when it becomes visible) to the
