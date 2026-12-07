@@ -18,7 +18,8 @@ export type WorkspaceModule<T> =
 
 export async function importAfterWorkspaceBuild<T>(
   load: () => Promise<T>,
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  workspaceRoot = root
 ): Promise<WorkspaceModule<T>> {
   try {
     return { module: await load() }
@@ -29,8 +30,8 @@ export async function importAfterWorkspaceBuild<T>(
     if (
       env['CI'] === 'true' ||
       directory === undefined ||
-      !existsSync(join(root, directory, 'package.json')) ||
-      existsSync(join(root, directory, 'dist'))
+      !existsSync(join(workspaceRoot, directory, 'package.json')) ||
+      existsSync(join(workspaceRoot, directory, 'dist'))
     ) {
       throw error
     }
