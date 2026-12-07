@@ -28,7 +28,11 @@ import { afterTerminalEnded, readTerminalHarnessAgent } from './session-run-term
 import { runtimeHarnessInstallPort } from '../harness-install'
 import type { TerminalAgentTools } from './adea-view'
 import { cachedShellProfiles } from './shell-profiles'
-import { reportTerminalAgent, reportTerminalCommand } from './running-agents'
+import {
+  rememberedTerminalAgent,
+  reportTerminalAgent,
+  reportTerminalCommand,
+} from './running-agents'
 import {
   forgetTerminal,
   rememberTerminal,
@@ -572,6 +576,8 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
               return own
             }
             const cover = takeLaunchCover()
+            // What this terminal last ran: a pane attaching again sees none of the shell's reports.
+            const remembered = untrack(() => rememberedTerminalAgent(terminalId))
             return (
               <Loading fallback={<LoadingIndicator class="h-full" label="Loading terminal" />}>
                 <TerminalPane
@@ -596,6 +602,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                     if (agent !== undefined && program?.terminal === terminal) programShown = true
                   }}
                   {...(programAgent() ? { agentProgram: programAgent()! } : {})}
+                  {...(remembered ? { rememberedAgent: remembered } : {})}
                   onRunningCommand={(running) => {
                     reportTerminalCommand(untrack(shown).terminal.id, running)
                     probeRunningCommand(running)

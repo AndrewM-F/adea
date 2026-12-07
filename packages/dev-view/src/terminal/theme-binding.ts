@@ -58,11 +58,14 @@ export function createTerminalFontBinding(
   apply: (font: { fontFamily: string; fontSize: number }) => void
 ): {
   update: (styles: Pick<CSSStyleDeclaration, 'fontFamily' | 'fontSize'>) => void
+  /** The latest font asked for is still loading: the grid's cell size is not final yet. */
+  pending: () => boolean
   dispose: () => void
 } {
   let revision = 0
   let requested: string | undefined
   let disposed = false
+  let loading = false
   return {
     update(styles) {
       const { fontFamily, fontSize } = terminalFontFromStyles(styles)
@@ -72,13 +75,19 @@ export function createTerminalFontBinding(
       requested = description
       const currentRevision = ++revision
       const commit = () => {
-        if (!disposed && currentRevision === revision) apply({ fontFamily, fontSize })
+        if (disposed || currentRevision !== revision) return
+        loading = false
+        apply({ fontFamily, fontSize })
       }
       if (fonts.check(description, TERMINAL_FONT_SAMPLE)) commit()
       // A failed optional font still uses its declared system fallback. A late
       // completion cannot undo a newer choice or touch a disposed terminal.
-      else void fonts.load(description, TERMINAL_FONT_SAMPLE).then(commit, commit)
+      else {
+        loading = true
+        void fonts.load(description, TERMINAL_FONT_SAMPLE).then(commit, commit)
+      }
     },
+    pending: () => loading && !disposed,
     dispose() {
       disposed = true
       revision++

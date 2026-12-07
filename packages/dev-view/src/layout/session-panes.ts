@@ -74,3 +74,20 @@ export function sessionPanes(
   }
   return undefined
 }
+
+/**
+ * The session the layout on screen belongs to after an edit. A session switch shows the new
+ * session before its saved layout is read, so until then the panes on screen are still the old
+ * session's: an edit then (a terminal the new session starts, bound into a pane) must not make
+ * them the new session's, or its tab took the old session's pane names (#344 Q10).
+ */
+export function layoutOwnerAfterEdit(input: {
+  /** The session the layout on screen belongs to now. */
+  owner: string | undefined
+  selected: string | undefined
+  /** The selected session's saved layout is still being read. */
+  selectedLayoutLoading: boolean
+}): string | undefined {
+  if (input.selectedLayoutLoading && input.owner !== input.selected) return input.owner
+  return input.selected
+}

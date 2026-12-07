@@ -128,6 +128,7 @@ import {
 import type { ClipboardOutcome } from './terminal/clipboard'
 import {
   resolveTerminalLeafView,
+  runTerminalLookupKey,
   sameSessionBinding,
   sameTerminalLeafView,
 } from './terminal/terminal-leaf-view'
@@ -189,7 +190,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { runningTerminalAgent, runningTerminalCommand } from './terminal/running-agents'
 import { HarnessMark } from './harness-mark'
 import type { CliAgent } from './terminal/agents'
-import { reportSessionPanes, type SessionPane } from './layout/session-panes'
+import { layoutOwnerAfterEdit, reportSessionPanes, type SessionPane } from './layout/session-panes'
 import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Toolbar } from '@adea-ai/ui/components/ui/toolbar'
@@ -1290,7 +1291,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const before = layout()
     const next = update(before)
     setLayout(next)
-    setLayoutSessionId(selectedSession() || undefined)
+    setLayoutSessionId(
+      layoutOwnerAfterEdit({
+        owner: layoutSessionId(),
+        selected: selectedSession() || undefined,
+        selectedLayoutLoading: utilityOwner.layoutLoadState() === 'loading',
+      })
+    )
     endTerminalsLeftBehind(before, next)
     schedulePreferences(next)
     return next
@@ -1678,9 +1685,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       const record = selectedSessionRecord()
       const scope = activeScope()
       const projectId = selectedProject()
-      // Wait for the new session to be listed with its worktree and for the terminal grant.
+      // Wait for the new session to be listed with its worktree and for the terminal grant, and
+      // for its saved layout: until that is read the panes on screen are the last session's.
       if (!record || !scope || !projectId || !selectedSessionWorktreeId() || !canManageTerminal())
         return undefined
+      if (utilityOwner.layoutLoadState() === 'loading') return undefined
       const leafId =
         firstUnboundTerminalLeafId() ??
         listLeaves(layout().center).find(isTerminalPlaceholderLeaf)?.id
@@ -1720,16 +1729,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         return undefined
       if (firstTerminalStarting(runtimeSessionId) || terminalCloseOutcome() !== undefined)
         return undefined
-      const leaves = listLeaves(layout().center)
-      const empty = leaves.some(
-        (leaf) =>
-          leaf.pane === 'terminal' &&
-          (isTerminalPlaceholderLeaf(leaf) || (leaf.resourceId === undefined && !record.terminalId))
-      )
-      if (!empty) return undefined
-      // The record's generation and state move when a run starts or ends: each asks again. A
-      // key, so a layout change that leaves the pane empty does not read the runs again.
-      return `${runtimeSessionId}\u0000${record.generation ?? ''}\u0000${record.state}`
+      return runTerminalLookupKey({
+        runtimeSessionId,
+        record,
+        leaves: listLeaves(layout().center),
+        layoutLoading: utilityOwner.layoutLoadState() === 'loading',
+      })
     },
     (wanted) => {
       if (!wanted) return
@@ -1745,6 +1750,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             runtimeSessionId,
           })
           if (!current || !terminalId || selectedSession() !== runtimeSessionId) return
+          if (utilityOwner.layoutLoadState() === 'loading') return
           const leafId = paneToShowRunTerminal({
             leaves: listLeaves(layout().center),
             terminalId,

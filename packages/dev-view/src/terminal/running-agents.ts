@@ -35,6 +35,7 @@ export function reportTerminalAgent(
   agent: CliAgent | undefined,
   runtimeSessionId?: string
 ): void {
+  rememberAgent(terminalId, agent)
   const current = agents()
   const known = current.get(terminalId)
   if (known?.agent.id === agent?.id && known?.runtimeSessionId === runtimeSessionId) return
@@ -44,6 +45,75 @@ export function reportTerminalAgent(
     next.set(terminalId, { agent, ...(runtimeSessionId !== undefined ? { runtimeSessionId } : {}) })
   else next.delete(terminalId)
   setAgents(next)
+}
+
+// ── Remembered across a pane's remount and the app's relaunch ───────────────
+//
+// A pane that attaches again gets the screen repainted, not the shell's reports, so it cannot
+// tell an agent is running until the shell reports again. The agent each terminal last ran is
+// kept (terminal ids and agent names only) for the pane to start from.
+
+const REMEMBERED_AGENTS_KEY = 'adea.dev.terminal-agents.v1'
+/** The most terminals remembered; the oldest go first. */
+export const REMEMBERED_AGENTS_MAX = 64
+
+type AgentStore = Pick<Storage, 'getItem' | 'setItem'>
+
+let rememberedStore: AgentStore | undefined | null = null
+const store = (): AgentStore | undefined => {
+  if (rememberedStore !== null) return rememberedStore
+  try {
+    rememberedStore = typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    rememberedStore = undefined
+  }
+  return rememberedStore
+}
+
+/** For tests: the store remembered agents are kept in (undefined: none). */
+export function setRememberedAgentStore(next: AgentStore | undefined): void {
+  rememberedStore = next
+}
+
+const isAgent = (value: unknown): value is CliAgent =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as CliAgent).id === 'string' &&
+  typeof (value as CliAgent).name === 'string'
+
+function readRemembered(): [string, CliAgent][] {
+  try {
+    const raw = store()?.getItem(REMEMBERED_AGENTS_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (entry): entry is [string, CliAgent] =>
+        Array.isArray(entry) && typeof entry[0] === 'string' && isAgent(entry[1])
+    )
+  } catch {
+    return []
+  }
+}
+
+function rememberAgent(terminalId: string, agent: CliAgent | undefined): void {
+  const target = store()
+  if (!target) return
+  const entries = readRemembered()
+  const index = entries.findIndex(([id]) => id === terminalId)
+  const known = index >= 0 ? entries[index]![1] : undefined
+  if (known?.id === agent?.id && known?.name === agent?.name) return
+  if (index >= 0) entries.splice(index, 1)
+  if (agent) entries.push([terminalId, { id: agent.id, name: agent.name }])
+  try {
+    target.setItem(REMEMBERED_AGENTS_KEY, JSON.stringify(entries.slice(-REMEMBERED_AGENTS_MAX)))
+  } catch {
+    // A full or refused store only costs the name after a relaunch.
+  }
+}
+
+/** The agent this terminal last ran, as its last pane reported it (this run, or before). */
+export function rememberedTerminalAgent(terminalId: string): CliAgent | undefined {
+  return agents().get(terminalId)?.agent ?? readRemembered().find(([id]) => id === terminalId)?.[1]
 }
 
 const [commands, setCommands] = createCurrentSignal<ReadonlyMap<string, string>>(new Map())
