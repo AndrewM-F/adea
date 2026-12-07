@@ -253,6 +253,28 @@ describe('wire records', () => {
     expect(() => decodeRuntimeSession({ ...session, executionMode: 'remote' })).toThrow()
   })
 
+  test('a session work read names its environment and handoff folder (#336 Q18/Q32)', () => {
+    const work = {
+      state: 'read',
+      uncommitted: 1,
+      untracked: 2,
+      commits: 0,
+      environment: 'worktree',
+      savedTo: '/data/handoff/wt',
+    }
+    expect(() => decodeRuntimeSession({ ...session, work })).not.toThrow()
+    expect(() =>
+      decodeRuntimeSession({ ...session, work: { state: 'unknown', environment: 'sandbox' } })
+    ).not.toThrow()
+    expect(() =>
+      decodeRuntimeSession({ ...session, work: { ...work, environment: 'checkout' } })
+    ).toThrow()
+    expect(() => decodeRuntimeSession({ ...session, work: { ...work, savedTo: '' } })).toThrow()
+    expect(() =>
+      decodeRuntimeSession({ ...session, work: { state: 'unknown', savedTo: '/x' } })
+    ).toThrow()
+  })
+
   test('session create takes a mode; project update sets or clears an override', () => {
     const create = devOperationDecoders['dev.session.create'].request
     expect(() =>

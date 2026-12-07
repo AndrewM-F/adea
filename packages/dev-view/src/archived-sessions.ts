@@ -128,25 +128,56 @@ export function createArchivedSessionsClient(runtime: DevRuntimeService): Archiv
 
 const count = (value: number, word: string) => `${value} ${word}${value === 1 ? '' : 's'}`
 
+/** Where a session's work lives, as the delete line names it. */
+function environmentNoun(works: readonly RuntimeSessionWork[]): string {
+  const kinds = new Set(works.map((work) => work.environment ?? 'sandbox'))
+  if (kinds.size > 1) return 'their sandboxes and worktrees'
+  return kinds.has('worktree') ? 'the worktree' : 'the sandbox'
+}
+
+/** The folders a delete saves work to, deduplicated, in the order read. */
+export function archivedWorkFolders(works: readonly (RuntimeSessionWork | undefined)[]): string[] {
+  const folders: string[] = []
+  for (const work of works)
+    if (work?.state === 'read' && work.savedTo && !folders.includes(work.savedTo))
+      folders.push(work.savedTo)
+  return folders
+}
+
+/** Whether a read found anything a delete would take. */
+export function hasArchivedWork(work: RuntimeSessionWork | undefined): boolean {
+  return work?.state === 'read' && work.uncommitted + work.untracked + work.commits > 0
+}
+
 /**
- * What a delete takes out of a sandbox, in one line for its confirmation (#336 Q18): the guest's
- * uncommitted and untracked files and its commits. ADEA saves them as patches before the sandbox
- * goes, so the line says where they go. Undefined when nothing would be taken.
+ * What a delete takes out of a sandbox or a worktree, in one line for its confirmation (#336 Q18,
+ * Q32): uncommitted and untracked files and a sandbox's commits. ADEA saves them before the
+ * sandbox or worktree goes, so the line names the folder. A worktree's branch stays, with its
+ * commits. Undefined when nothing would be taken.
  */
 export function archivedWorkLine(
   works: readonly (RuntimeSessionWork | undefined)[]
 ): string | undefined {
-  if (works.some((work) => work?.state === 'unknown'))
-    return "Its sandbox doesn't answer, so its work can't be counted. ADEA keeps the sandbox until its work is saved."
+  const unknown = works.filter((work): work is RuntimeSessionWork => work?.state === 'unknown')
+  if (unknown.length > 0) {
+    const where = environmentNoun(unknown).replace(/^the /, '')
+    const plural = where.startsWith('their ')
+    const noun = plural ? where.replace(/^their /, '') : where
+    return plural
+      ? `Some ${noun} can't be read, so their work can't be counted. ADEA keeps them until their work is saved.`
+      : `Its ${noun} can't be read, so its work can't be counted. ADEA keeps the ${noun} until its work is saved.`
+  }
+  const read = works.filter(
+    (work): work is Extract<RuntimeSessionWork, { state: 'read' }> => work?.state === 'read'
+  )
   let uncommitted = 0
   let untracked = 0
   let commits = 0
-  for (const work of works)
-    if (work?.state === 'read') {
-      uncommitted += work.uncommitted
-      untracked += work.untracked
-      commits += work.commits
-    }
+  for (const work of read) {
+    uncommitted += work.uncommitted
+    untracked += work.untracked
+    commits += work.commits
+  }
   const parts = [
     ...(uncommitted ? [count(uncommitted, 'uncommitted file')] : []),
     ...(untracked ? [count(untracked, 'untracked file')] : []),
@@ -155,7 +186,31 @@ export function archivedWorkLine(
   if (parts.length === 0) return undefined
   const list =
     parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
-  return `Removes ${list} from the sandbox. ADEA saves them to its handoff folder first.`
+  const withWork = read.filter(hasArchivedWork)
+  const folders = archivedWorkFolders(withWork)
+  const saved =
+    folders.length === 1
+      ? `ADEA saves them to ${folders[0]} first.`
+      : folders.length > 1
+        ? `ADEA saves them first, each to its own folder in ${commonFolder(folders)}.`
+        : 'ADEA saves them to its handoff folder first.'
+  const branch = withWork.some((work) => work.environment === 'worktree')
+    ? ' The branch and its commits stay.'
+    : ''
+  return `Removes ${list} from ${environmentNoun(withWork)}. ${saved}${branch}`
+}
+
+/** The deepest folder every path is inside of (the paths' shared leading segments). */
+function commonFolder(paths: readonly string[]): string {
+  const split = paths.map((path) => path.split(/([\\/])/))
+  const first = split[0] ?? []
+  let end = 0
+  while (end < first.length - 1 && split.every((parts) => parts[end] === first[end])) end++
+  // Stop on a whole segment: drop a trailing separator.
+  return first
+    .slice(0, end)
+    .join('')
+    .replace(/[\\/]+$/, '')
 }
 
 const WORKTREE_PAGE_LIMIT = 500

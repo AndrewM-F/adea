@@ -30,6 +30,7 @@ import {
 } from '@adea-ai/workspace-ui/workspace-apps'
 
 import {
+  FILE_CHOOSER_MISSING,
   isDesktopRuntime,
   pickDesktopFiles,
   pickDesktopFolder,
@@ -85,6 +86,20 @@ describe('desktop file pick for the terminal agent toolbar', () => {
       throw new Error('unknown command: desktop_file_pick')
     })
     expect(await pickDesktopFiles()).toEqual([])
+  })
+
+  // #336 omarchy: "+" did nothing on a desktop with no chooser, and opened in the home folder.
+  test('the pick starts in the folder asked for, and no chooser says what to install', async () => {
+    const asked: unknown[] = []
+    installShell(async (_cmd, args) => {
+      asked.push(args)
+      return { paths: [], chooserMissing: true }
+    })
+    await expect(pickDesktopFiles({ startingFolder: '/srv/app' })).rejects.toThrow(
+      FILE_CHOOSER_MISSING
+    )
+    expect(asked).toEqual([{ startingFolder: '/srv/app' }])
+    expect(FILE_CHOOSER_MISSING).toContain('zenity')
   })
 })
 

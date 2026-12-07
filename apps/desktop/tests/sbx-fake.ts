@@ -81,6 +81,8 @@ export function fakeSbx(options: FakeOptions = {}) {
       dirty: boolean
       /** Untracked (not ignored) guest files. */
       untracked: string[]
+      /** Files a script staged with `git add` (no longer untracked: `ls-files --others` skips them). */
+      staged: string[]
       /** Commits after the start; by default one while dirty, as before. */
       commits?: number
       /** Guest export scripts that fail (the guest answers, the export does not). */
@@ -120,6 +122,7 @@ export function fakeSbx(options: FakeOptions = {}) {
         ports: new Set(),
         dirty: false,
         untracked: [],
+        staged: [],
         failing: new Set(),
       })
       return ok(`created ${name}`)
@@ -179,14 +182,19 @@ export function fakeSbx(options: FakeOptions = {}) {
       if (script.includes('tmux ls')) return ok([...box.tmux].join('\n'))
       if (script.startsWith('cd "$1" && git rev-parse --show-toplevel')) return ok(`${top}\n`)
       if (script.includes('format-patch')) return ok('Subject: [PATCH] s1\n')
-      if (script.includes('git diff --cached')) {
+      if (script.includes('git diff')) {
         if (box.failing.has('changes')) return fail('fatal: unable to write index', 128)
-        const files = [...(box.dirty ? ['x'] : []), ...box.untracked]
+        // `git add -A` stages every untracked file: the guest's index changes, as on a device.
+        if (script.includes('git add -A')) box.staged.push(...box.untracked.splice(0))
+        const files = [...(box.dirty ? ['x'] : []), ...box.staged]
         return ok(files.map((file) => `diff --git a/${file} b/${file}\n`).join(''))
       }
       if (script.includes('git ls-files --others')) {
         if (box.failing.has('untracked')) return fail('tar: not found', 127)
-        return ok(Buffer.from(`tar:${box.untracked.join(',')}`).toString('base64'))
+        // A real tar of what is untracked now: with nothing listed, tar still writes an archive.
+        return ok(
+          ustar(box.untracked.map((file) => [file, `content of ${file}\n`])).toString('base64')
+        )
       }
       if (script.includes('git status --porcelain --untracked-files=all && echo')) {
         if (box.failing.has('status')) return fail('fatal: not a git repository', 128)
@@ -227,4 +235,44 @@ export function hostGit() {
     return { exitCode: 0, stdout: '', stderr: '' }
   }
   return { run, calls, refs }
+}
+
+/** A ustar archive of `entries` (path, text), as `tar -cf` writes one, ending in two zero blocks. */
+export function ustar(entries: readonly (readonly [path: string, text: string])[]): Buffer {
+  const blocks: Buffer[] = []
+  for (const [path, text] of entries) {
+    const body = Buffer.from(text)
+    const header = Buffer.alloc(512)
+    header.write(path, 0, 100, 'utf8')
+    header.write('0000644\0', 100, 'ascii')
+    header.write('0000000\0', 108, 'ascii')
+    header.write('0000000\0', 116, 'ascii')
+    header.write(`${body.byteLength.toString(8).padStart(11, '0')}\0`, 124, 'ascii')
+    header.write('00000000000\0', 136, 'ascii')
+    header.write('        ', 148, 'ascii')
+    header.write('0', 156, 'ascii')
+    header.write('ustar\0', 257, 'ascii')
+    header.write('00', 263, 'ascii')
+    let sum = 0
+    for (const byte of header) sum += byte
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'ascii')
+    blocks.push(header, body, Buffer.alloc((512 - (body.byteLength % 512)) % 512))
+  }
+  blocks.push(Buffer.alloc(1024))
+  return Buffer.concat(blocks)
+}
+
+/** The entries of a ustar archive: each file's path and text. */
+export function ustarEntries(archive: Buffer): { path: string; text: string }[] {
+  const entries: { path: string; text: string }[] = []
+  let at = 0
+  while (at + 512 <= archive.byteLength) {
+    const header = archive.subarray(at, at + 512)
+    if (header.every((byte) => byte === 0)) break
+    const path = header.subarray(0, 100).toString('utf8').replace(/\0.*$/s, '')
+    const size = Number.parseInt(header.subarray(124, 136).toString('ascii'), 8)
+    entries.push({ path, text: archive.subarray(at + 512, at + 512 + size).toString('utf8') })
+    at += 512 + Math.ceil(size / 512) * 512
+  }
+  return entries
 }

@@ -497,6 +497,18 @@ describe('agent toolbar attach', () => {
     expect(shellQuote('/Users/me/my file.txt')).toBe(`'/Users/me/my file.txt'`)
     expect(shellQuote(`/tmp/it's.txt`)).toBe(`'/tmp/it'\\''s.txt'`)
   })
+
+  // #336 omarchy: Attach files opened in the home folder; it opens where the terminal is.
+  test('Attach files starts in the terminal folder when it names one', async () => {
+    const { attachStartingFolder } = await import('../src/terminal/adea-view')
+    expect(attachStartingFolder('/srv/app')).toEqual({ startingFolder: '/srv/app' })
+    expect(attachStartingFolder('~/code/app')).toEqual({ startingFolder: '~/code/app' })
+    expect(attachStartingFolder('~')).toEqual({ startingFolder: '~' })
+    expect(attachStartingFolder('C:\\code\\app')).toEqual({ startingFolder: 'C:\\code\\app' })
+    expect(attachStartingFolder(undefined)).toEqual({})
+    expect(attachStartingFolder('app')).toEqual({})
+    expect(attachStartingFolder('~other/x')).toEqual({})
+  })
 })
 
 describe('harness launch menu', () => {

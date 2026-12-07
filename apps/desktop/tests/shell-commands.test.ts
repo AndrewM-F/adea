@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createCommandSurface } from '../shell/src/commands'
+import { FileChooserMissingError } from '../shell/src/folder-picker'
 import { SETTINGS_PANES, createMacPermissionService } from '../shell/src/desktop-permissions'
 import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
 
@@ -556,6 +557,20 @@ describe('desktop shell command surface', () => {
         ok: true,
         value: { paths: ['/Users/me/a.png', '/Users/me/b.txt'] },
       })
+      // The chooser opens in the session's folder (#336 omarchy), and a Linux desktop with no
+      // chooser answers so, for the window to say what to install.
+      const asked: Array<{ startingFolder?: string }> = []
+      const missing = createCommandSurface(dataDir, {
+        pickFiles: async (request) => {
+          asked.push(request)
+          throw new FileChooserMissingError()
+        },
+      })
+      expect(await missing('desktop_file_pick', { startingFolder: '/srv/app' })).toEqual({
+        ok: true,
+        value: { paths: [], chooserMissing: true },
+      })
+      expect(asked).toEqual([{ startingFolder: '/srv/app' }])
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

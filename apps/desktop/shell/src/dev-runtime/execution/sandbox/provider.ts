@@ -18,7 +18,8 @@
 //   restart action; its panes are reported lost, never presented as surviving.
 // - Stop is `sbx stop`, archive is stop and keep, delete exports the session's work first and only
 //   then removes the sandbox with `sbx rm --force`: commits as `git format-patch`, uncommitted
-//   changes as a binary diff, untracked files (not ignored) as a tar with their list, and the
+//   tracked changes as a binary diff, untracked files (not ignored) as a tar with their list (read
+//   first, and nothing touches the guest's index), and the
 //   branch from the `sandbox-<name>` remote when it answers. Each part the guest's status says
 //   exists must be written, or the delete is refused and the sandbox kept: a fetched branch never
 //   stands in for uncommitted or untracked work (#336 Q18, an untracked guest file was lost).
@@ -341,7 +342,7 @@ type SandboxSessionStatus = Readonly<{
 type SandboxHandoff = Readonly<{
   /** Commits after the session's start, as `git format-patch` output. */
   commitsPath?: string
-  /** Uncommitted changes (tracked and untracked), as a binary diff. */
+  /** Uncommitted changes to tracked files, as a binary diff (untracked files are in the tar). */
   changesPath?: string
   /** Untracked files (not ignored), byte for byte, as a tar; their paths in `untracked.txt`. */
   untrackedPath?: string
@@ -474,6 +475,12 @@ const WORK_STATUS_SCRIPT =
 
 /** How much a delete's export may carry from the guest in one answer (patches, diff, tar). */
 const EXPORT_MAX_OUTPUT = 256 * 1024 * 1024
+
+/**
+ * Tracked changes (staged and unstaged) against HEAD, as a binary diff. Read only: the index is
+ * never changed, so untracked files stay untracked for their own tar.
+ */
+const CHANGES_DIFF_SCRIPT = 'cd "$1" && git diff --binary HEAD'
 
 /** Untracked files that are not ignored, as a tar, base64 so it survives the text pipe. */
 const UNTRACKED_TAR_SCRIPT =
@@ -838,15 +845,9 @@ export function createSandboxExecutionProvider(
         if (commits.exitCode !== 0) throw exportFailed('commits')
         if (commits.stdout.trim()) files.push(['commits.patch', commits.stdout])
       }
-      if (work.dirty) {
-        const changes = await guestExport(
-          record.name,
-          'cd "$1" && git add -A && git diff --cached --binary HEAD',
-          [record.guestPath]
-        )
-        if (changes.exitCode !== 0 || !changes.stdout.trim()) throw exportFailed('changes')
-        files.push(['changes.diff', changes.stdout])
-      }
+      // Untracked files first, then the tracked changes, and neither touches the guest's index:
+      // staging everything for the diff (`git add -A`) left no untracked file for the tar, so
+      // `untracked.tar` came out empty (#336 Q18 recheck).
       if (work.untracked > 0) {
         const tar = await guestExport(record.name, UNTRACKED_TAR_SCRIPT, [record.guestPath])
         const bytes =
@@ -856,6 +857,11 @@ export function createSandboxExecutionProvider(
           ['untracked.tar', bytes],
           ['untracked.txt', `${work.untrackedPaths.join('\n')}\n`]
         )
+      }
+      if (work.uncommitted > 0) {
+        const changes = await guestExport(record.name, CHANGES_DIFF_SCRIPT, [record.guestPath])
+        if (changes.exitCode !== 0 || !changes.stdout.trim()) throw exportFailed('changes')
+        files.push(['changes.diff', changes.stdout])
       }
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       for (const [name, content] of files) writeFileSync(join(dir, name), content, { mode: 0o600 })

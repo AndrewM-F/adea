@@ -1402,7 +1402,38 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       }
       return
     }
+    // Closing a worktree's row or tab (Archive, Close, ×, the shortcut) closes its sessions: each
+    // Worktree session is archived with its own worktree, so the row leaves the list and the
+    // session waits in Archived sessions with Restore and Delete (#336 Q32). This also clears a
+    // row left behind by a worktree archived on its own. A row with no session archives the
+    // worktree itself, after its confirmation.
+    const sessions = target?.sessions ?? []
+    if (id === 'archive' && sessions.length > 0) {
+      void closeLeafSessions(sessions, label).then(async (error) => {
+        // The worktree was archived with its sessions: the list reads it again, so its row goes.
+        if (target?.worktree?.kind !== 'primary') await refresh()
+        if (error) fail(error)
+        else updateMarks((current) => clearDevNavUnread(current, [leaf.id]))
+      })
+      return
+    }
     worktreeAction(id, target?.worktree, label)
+  }
+
+  /** Closes every session of a row, one at a time; the first refusal is said. */
+  const closeLeafSessions = async (
+    sessions: readonly DevNavSessionRef[],
+    label: string
+  ): Promise<string | undefined> => {
+    let failure: string | undefined
+    for (const session of sessions) {
+      const error = await closeOneSession(
+        session,
+        sessions.length === 1 ? label : session.title || label
+      )
+      failure ??= error
+    }
+    return failure
   }
 
   /** The machines Add folder offers, each with its approved folders that no project has. */
