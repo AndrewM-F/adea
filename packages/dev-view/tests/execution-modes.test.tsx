@@ -225,14 +225,19 @@ describe("a machine's default", () => {
     // auto with a supported GitButler is Local; GitButler then manages the checkout.
     expect(snapshot.defaultMode).toBe('local')
     expect(snapshot.origin).toBe('legacy')
-    expect(snapshot.capabilities.worktree.state).toBe('unsupported')
+    // A new session on the current default cannot force Worktree, but Settings can choose it.
+    expect(snapshot.capabilities.worktree.state).toBe('ready')
     expect(snapshot.capabilities.sandbox.state).toBe('unsupported')
     await writeMachineDefault(local!, 'local', snapshot, prefs, { writable: true })
-    expect(prefs.writes).toEqual([{ executionMode: 'local', worktrees: 'off' }])
+    await writeMachineDefault(local!, 'worktree', snapshot, prefs, { writable: true })
+    expect(prefs.writes).toEqual([
+      { executionMode: 'local', worktrees: 'off' },
+      { executionMode: 'worktree', worktrees: 'on' },
+    ])
     await expect(
       writeMachineDefault(local!, 'sandbox', snapshot, prefs, { writable: true })
     ).rejects.toThrow('Sandboxes are not available on this machine yet.')
-    expect(prefs.writes.length).toBe(1)
+    expect(prefs.writes.length).toBe(2)
   })
 
   test('another machine stores its default through dev.machine.describe; read-only writes nothing', async () => {

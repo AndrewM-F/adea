@@ -271,8 +271,8 @@ export async function readMachineExecution(
       hostId: target.id,
       platform,
       reachable: true,
-      // The host's own answer: worktrees off with a GitButler Adea drives.
-      gitButlerMode: gitbutler?.worktrees === false && legacyGitButler(gitbutler) === 'supported',
+      // Settings chooses the machine's next default. GitButler holds worktrees
+      // off under the current Local default, but must not block changing it.
       ...(deps.sandbox ? { sandbox: deps.sandbox } : {}),
     }),
     ...(gitbutler ? { gitbutler } : {}),
