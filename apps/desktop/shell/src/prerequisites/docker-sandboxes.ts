@@ -6,12 +6,16 @@
 //   sandboxes need the Windows Hypervisor Platform feature, turned on from an elevated PowerShell.
 // - Ubuntu 24.04 or later on x86_64/arm64: Docker's apt repository and `apt install docker-sbx`,
 //   which need root, so ADEA shows the command and never runs it. Local sandboxes need KVM and the
-//   user in the `kvm` group. Docker does not support other distributions; an `sbx` installed there
-//   by hand is still detected and checked.
+//   user in the `kvm` group.
+// - Other Linux distributions: Docker publishes no package, but its own binary runs wherever KVM
+//   works (Arch's AUR `docker-sbx` repackages it). Such a machine is never called unsupported: an
+//   installed `sbx` is checked like anywhere else, and a missing one is missing, with the AUR
+//   command on Arch and Docker's install page elsewhere.
 // Docker Desktop and Docker Engine are not needed. `sbx` has no sign-in status command, so
 // readiness is `sbx ls --json --no-input`: it answers once the person signed in with `sbx login`.
 import type { PrerequisiteInstall } from '../../../../../packages/types/src/dev-runtime-prerequisites'
 import { compareVersions } from '../dev-runtime/discovery/probe'
+import { sbxChildEnv } from '../dev-runtime/execution/sandbox/sbx'
 import type { RunProcess } from '../gitbutler/install'
 import compat from './compat.json'
 import { wingetArgs, wingetPath } from './git'
@@ -101,6 +105,11 @@ function supportedUbuntu(facts: HostFacts): boolean {
   )
 }
 
+/** Arch Linux or a distribution built on it (omarchy, EndeavourOS, Manjaro). */
+function archLinux(facts: HostFacts): boolean {
+  return facts.linux?.id === 'arch' || facts.linux?.idLike.includes('arch') === true
+}
+
 /** Why `sbx ls` refused, from its output. */
 export function classifySbxRefusal(
   output: string,
@@ -135,6 +144,8 @@ export function createDockerSandboxesProvider(
 ): PrerequisiteProvider {
   const { facts, run, files } = input
   const env = (extra: Readonly<Record<string, string>> = {}) => toolEnv(facts, extra)
+  // `sbx` itself also reads its state dirs and sign-in store, and never gets the SSH agent.
+  const sbxEnv = () => sbxChildEnv(facts)
   const brew = () => findExecutable(facts, ['brew'], files)
 
   /** Where `sbx` lands right after an install, before the app's PATH knows about it. */
@@ -160,6 +171,13 @@ export function createDockerSandboxesProvider(
         : { available: false, source: 'manual', docsUrl }
     if (supportedUbuntu(facts))
       return { available: false, source: 'manual', command: SBX.linuxInstallCommand, docsUrl }
+    if (archLinux(facts))
+      return {
+        available: false,
+        source: 'manual',
+        command: SBX.archInstallCommand,
+        docsUrl: SBX.archDocsUrl,
+      }
     return { available: false, source: 'manual', docsUrl }
   }
 
@@ -173,17 +191,8 @@ export function createDockerSandboxesProvider(
         install: { available: false, docsUrl },
       }
     const sbx = findExecutable(facts, ['sbx'], files, extraDirs())
-    if (!sbx) {
-      if (facts.platform === 'linux' && !supportedUbuntu(facts))
-        return {
-          state: 'unsupported',
-          reason: 'os_version',
-          message: `Docker supports Docker Sandboxes on Ubuntu ${SBX.ubuntuMinimumVersion} and later.`,
-          install: { available: false, docsUrl },
-        }
-      return { state: 'missing', reason: 'not_installed', install: installPlan() }
-    }
-    const answer = await runProbe(run, sbx, ['version'], env(), compat.probeTimeoutMs)
+    if (!sbx) return { state: 'missing', reason: 'not_installed', install: installPlan() }
+    const answer = await runProbe(run, sbx, ['version'], sbxEnv(), compat.probeTimeoutMs)
     const version = answer?.exitCode === 0 ? versionIn(answer.output) : undefined
     if (!version)
       return {
@@ -212,7 +221,7 @@ export function createDockerSandboxesProvider(
       run,
       sbx,
       ['ls', '--json', '--no-input'],
-      env(),
+      sbxEnv(),
       compat.probeTimeoutMs
     )
     if (ready?.exitCode === 0) return { state: 'ready', version, install: { available: false } }

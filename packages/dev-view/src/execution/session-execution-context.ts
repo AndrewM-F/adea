@@ -299,6 +299,7 @@ const REFUSAL_CODES: Readonly<Record<SessionToolUnavailableReason, DevErrorCode>
   sandbox_unavailable: 'capability_unavailable',
   offline: 'runtime_node_unavailable',
   starting: 'unavailable',
+  stopped: 'invalid_state',
   failed: 'invalid_state',
   archived: 'invalid_state',
   unknown: 'invalid_state',

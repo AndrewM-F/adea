@@ -1,0 +1,967 @@
+// Sandbox execution provider (adea#329): each Sandbox session runs in its own Docker Sandboxes
+// microVM, driven through the `sbx` CLI on the project's host. What the device runs proved
+// (docs/329 feasibility gate, sbx 0.55.0) shapes every step:
+//
+// - One sandbox per session, created detached (`sbx run -d`) so it outlives every client. Panes
+//   run under tmux inside the guest, so a pane's process survives its client closing and a new
+//   client reattaches to the same guest session. Many panes share one guest.
+// - Clone mode only, from the project's main checkout: `sbx` refuses linked worktrees and bare
+//   repositories as clone sources, and mounts the source read-only. The session's ref is chosen
+//   after create, in the guest, by fetching it from `/run/sandbox/source`. The guest's working
+//   directory is asked from the guest (`git rev-parse --show-toplevel`) and stored per session.
+// - Forge mode (mountless) never exposes the base checkout: the guest clones from the project's
+//   forge itself. The guest has no forge credentials, and the default network policy blocks some
+//   hosts (package mirrors among them); a refusal is reported as `network_blocked`, never retried
+//   silently or downgraded.
+// - A Docker Sandboxes restart stops every sandbox and loses the guest's tmux state. A sandbox
+//   found stopped that ADEA did not stop is reported as stopped by something else, with a
+//   restart action; its panes are reported lost, never presented as surviving.
+// - Stop is `sbx stop`, archive is stop and keep, delete exports the session's work first (the
+//   `sandbox-<name>` remote, else `git format-patch` from the guest) and only then removes the
+//   sandbox with `sbx rm --force`. `refs/sandboxes/*` left in the base repository are cleaned on
+//   delete. `sbx stop` drops the git remote, so a delete starts a stopped sandbox to export it.
+// - Published ports bind 127.0.0.1 on this host. A guest server that listens on loopback only
+//   cannot be reached through them; that is reported (`loopback_only`) so the person can bind it
+//   to 0.0.0.0.
+import { createHash } from 'node:crypto'
+import { mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { join } from 'node:path'
+
+import {
+  assertExecutionUnchanged,
+  ExecutionError,
+  type ExecutionHostFacts,
+  type ExecutionModeCapability,
+  type ExecutionPrepareRequest,
+  type ExecutionProvider,
+  routableExecutionContext,
+  type SessionExecutionContext,
+} from '../../../../../../../packages/types/src/execution-mode'
+import type { PrerequisiteStatus } from '../../../../../../../packages/types/src/dev-runtime-prerequisites'
+import type { SessionWorkState } from '../../../../../../../packages/types/src/session-execution-routing'
+import type { DevScope } from '../../authority'
+import type { WorktreeService } from '../../worktrees/service'
+import { assertOwnHost, ownHostId, ProviderExecutionError, repoForBase } from '../common'
+import type { SbxResult, SbxRun } from './sbx'
+import type { SandboxRecord, SandboxStore } from './store'
+
+/** The oldest `sbx` the provider runs: the release its device runs proved. */
+const SANDBOX_MINIMUM_SBX = '0.55.0'
+
+/** Where the guest reads the main checkout in clone mode. */
+const GUEST_SOURCE = '/run/sandbox/source'
+
+// ─── Capability ──────────────────────────────────────────────────────────────
+
+/** The Docker Sandboxes prerequisite as the machine's #330 service reports it. */
+export type DockerSandboxesStatus = Pick<
+  PrerequisiteStatus,
+  'state' | 'reason' | 'message' | 'version'
+> &
+  Readonly<{ job?: PrerequisiteStatus['job'] }>
+
+/**
+ * Why Sandbox can or cannot start on this machine:
+ * `not_installed`, `outdated` (older than 0.55.0), `signed_out` (`sbx login` needed),
+ * `virtualization_unavailable` (no KVM access on Linux, Windows Hypervisor Platform off),
+ * `unsupported` (a Mac without Apple silicon or older than macOS 14, Windows 10, other OSes),
+ * `installing`, `check_failed` (sbx did not answer). Only `ready` starts a session.
+ */
+export type SandboxCapabilityState =
+  | 'ready'
+  | 'not_installed'
+  | 'outdated'
+  | 'signed_out'
+  | 'virtualization_unavailable'
+  | 'unsupported'
+  | 'installing'
+  | 'check_failed'
+
+export function sandboxCapabilityState(
+  status: DockerSandboxesStatus | undefined
+): Readonly<{ state: SandboxCapabilityState; hint: string }> {
+  if (!status) return { state: 'check_failed', hint: 'Docker Sandboxes could not be checked.' }
+  if (status.job?.state === 'running')
+    return { state: 'installing', hint: 'Docker Sandboxes is installing.' }
+  if (status.state === 'ready') return { state: 'ready', hint: '' }
+  if (status.reason === 'outdated')
+    return {
+      state: 'outdated',
+      hint: `Update Docker Sandboxes to ${SANDBOX_MINIMUM_SBX} or later.`,
+    }
+  if (status.state === 'missing')
+    return { state: 'not_installed', hint: 'Install Docker Sandboxes.' }
+  if (status.reason === 'sign_in')
+    return { state: 'signed_out', hint: 'Sign in to Docker with sbx login.' }
+  if (
+    status.reason === 'virtualization' ||
+    status.reason === 'permission' ||
+    status.reason === 'elevation'
+  )
+    return {
+      state: 'virtualization_unavailable',
+      hint: status.message ?? 'Turn on hardware virtualization for Docker Sandboxes.',
+    }
+  if (status.state === 'unsupported')
+    return {
+      state: 'unsupported',
+      hint: status.message ?? 'Docker Sandboxes cannot run on this machine.',
+    }
+  return {
+    state: 'check_failed',
+    hint: status.message ?? 'Docker Sandboxes did not answer.',
+  }
+}
+
+/** The capability the contract shows. Everything but `ready` fails closed. */
+export function sandboxCapability(
+  status: DockerSandboxesStatus | undefined
+): ExecutionModeCapability {
+  const { state, hint } = sandboxCapabilityState(status)
+  if (state === 'ready') return { mode: 'sandbox', state: 'ready' }
+  if (state === 'unsupported')
+    return { mode: 'sandbox', state: 'unsupported', reason: 'platform', hint }
+  return { mode: 'sandbox', state: 'needs_setup', prerequisites: ['docker-sandboxes'], hint }
+}
+
+// ─── sbx output ──────────────────────────────────────────────────────────────
+
+export type SbxListEntry = Readonly<{ name: string; state: 'running' | 'stopped' | 'other' }>
+
+/** `sbx ls --json`: an array of sandboxes, or an object holding one. */
+export function parseSbxList(stdout: string): readonly SbxListEntry[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout.trim() || '[]')
+  } catch {
+    return []
+  }
+  const items = Array.isArray(parsed)
+    ? parsed
+    : typeof parsed === 'object' && parsed !== null
+      ? ((['sandboxes', 'items', 'Sandboxes'] as const)
+          .map((key) => (parsed as Record<string, unknown>)[key])
+          .find(Array.isArray) ?? [])
+      : []
+  const entries: SbxListEntry[] = []
+  for (const item of items as unknown[]) {
+    if (typeof item !== 'object' || item === null) continue
+    const record = item as Record<string, unknown>
+    const name = record.name ?? record.Name
+    const status = record.status ?? record.state ?? record.Status ?? record.State
+    if (typeof name !== 'string') continue
+    const text = typeof status === 'string' ? status.toLowerCase() : ''
+    entries.push({
+      name,
+      state: /running|^up\b/.test(text)
+        ? 'running'
+        : /stopped|exited|created|^down\b/.test(text)
+          ? 'stopped'
+          : 'other',
+    })
+  }
+  return entries
+}
+
+/** Why an `sbx` step failed, as a provider code the UI can label. */
+export type SandboxFailure =
+  | 'network_blocked'
+  | 'packages_blocked'
+  | 'signed_out'
+  | 'not_main_checkout'
+  | 'forge_refused'
+  | 'sbx_failed'
+
+export function classifySbxFailure(output: string): SandboxFailure {
+  if (/not (?:logged|signed) in|sbx login|unauthori[sz]ed|unauthenticated/i.test(output))
+    return 'signed_out'
+  if (/worktree|bare repo/i.test(output)) return 'not_main_checkout'
+  if (
+    /\b403\b|forbidden|blocked by (?:the )?(?:network )?policy|denied by policy|policy denied/i.test(
+      output
+    )
+  )
+    return 'network_blocked'
+  if (
+    /authentication failed|could not read username|repository not found|terminal prompts disabled/i.test(
+      output
+    )
+  )
+    return 'forge_refused'
+  return 'sbx_failed'
+}
+
+const FAILURE_MESSAGES: Readonly<Record<SandboxFailure, string>> = {
+  network_blocked:
+    'The sandbox network policy blocked a host it needs. Allow it with sbx policy allow network.',
+  packages_blocked:
+    'tmux is missing in the sandbox and the network policy blocks its package mirrors.',
+  signed_out: 'Sign in to Docker with sbx login.',
+  not_main_checkout: "Sandboxes start from the project's main checkout.",
+  forge_refused: 'The forge refused the clone. The sandbox has no forge credentials.',
+  sbx_failed: 'Docker Sandboxes could not prepare the sandbox.',
+}
+
+function failure(code: SandboxFailure, detail?: string): ProviderExecutionError {
+  const tail = detail?.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ')
+  return new ProviderExecutionError(
+    code === 'signed_out'
+      ? 'prerequisite_missing'
+      : code === 'not_main_checkout'
+        ? 'unsupported_mode'
+        : 'provider_failed',
+    tail && code === 'sbx_failed' ? `${FAILURE_MESSAGES[code]} ${tail}` : FAILURE_MESSAGES[code],
+    code,
+    [],
+    code === 'network_blocked' || code === 'sbx_failed'
+  )
+}
+
+function outputOf(result: SbxResult): string {
+  return `${result.stdout}\n${result.stderr}`
+}
+
+/** The last non-empty line, trimmed. */
+function lastLine(text: string): string {
+  return (
+    text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .at(-1) ?? ''
+  )
+}
+
+/** Which addresses a guest port listens on, from `ss -ltn` or `netstat -ltn`. */
+export function guestBinding(listing: string, port: number): GuestBinding {
+  const addresses: string[] = []
+  for (const line of listing.split(/\r?\n/)) {
+    for (const field of line.trim().split(/\s+/)) {
+      const match = /^(.*)[:.](\d+)$/.exec(field)
+      if (match && Number(match[2]) === port) {
+        addresses.push(match[1]!)
+        break
+      }
+    }
+  }
+  if (addresses.length === 0) return 'not_listening'
+  const wildcard = addresses.some((address) => ['0.0.0.0', '*', '[::]', '::', ''].includes(address))
+  return wildcard ? 'all' : 'loopback_only'
+}
+
+// ─── Names and refs ──────────────────────────────────────────────────────────
+
+/** The sandbox a session owns: stable, so a retry or a recovery finds the same one. */
+export function sandboxName(sessionId: string): string {
+  return `adea-${createHash('sha256').update(sessionId).digest('hex').slice(0, 12)}`
+}
+
+/** A ref or branch that is safe to pass to git as one argument. */
+function safeRef(value: string, what: string): string {
+  if (
+    !/^[A-Za-z0-9._/@^~{}-]+$/.test(value) ||
+    value.startsWith('-') ||
+    value.includes('..') ||
+    value.endsWith('/') ||
+    value.endsWith('.lock')
+  )
+    throw new ExecutionError('context_unavailable', `${what} is not a valid git name`)
+  return value
+}
+
+/** A tmux session name for a pane. */
+function safePane(value: string): string {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(value))
+    throw new ExecutionError('context_unavailable', 'a pane id is letters, digits, - and _')
+  return value
+}
+
+/** An https URL the guest can clone without host credentials. */
+export function forgeCloneUrl(remote: string): string | undefined {
+  const trimmed = remote.trim()
+  const scp = /^[^@\s]+@([^@\s:]+):(.+)$/.exec(trimmed)
+  // The project's own forge, whatever it is: no fixed origin is named here.
+  const https = (host: string, path: string) => `https:${'//'}${host}/${path.replace(/^\//, '')}`
+  if (scp) return https(scp[1]!, scp[2]!)
+  try {
+    const url = new URL(trimmed)
+    if (url.protocol === 'ssh:') return https(url.hostname, url.pathname)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined
+    url.username = ''
+    url.password = ''
+    return url.toString()
+  } catch {
+    return undefined
+  }
+}
+
+// ─── Provider ────────────────────────────────────────────────────────────────
+
+/** A host git command in the base checkout (handoff, ref cleanup). */
+export type HostGit = (
+  args: readonly string[],
+  cwd: string
+) => Promise<Readonly<{ exitCode: number; stdout: string; stderr: string }>>
+
+type SandboxPrepareRequest = ExecutionPrepareRequest &
+  Readonly<{
+    /** The ref the session starts from; the project's default base ref when absent. */
+    ref?: string
+    /** `clone` (default): a private clone of the main checkout. `forge`: mountless. */
+    source?: 'clone' | 'forge'
+  }>
+
+export type GuestBinding = 'all' | 'loopback_only' | 'not_listening' | 'unknown'
+
+type SandboxPort = Readonly<{
+  hostPort: number
+  guestPort: number
+  /** Loopback on this host only. */
+  url: string
+  /** Whether the guest server can be reached: it must listen on 0.0.0.0 or [::]. */
+  guestBinding: GuestBinding
+}>
+
+/** What the session's sandbox is doing now, beyond what the context says. */
+type SandboxSessionStatus = Readonly<{
+  state: 'running' | 'stopped' | 'missing' | 'unknown'
+  /** Who stopped it: `outside` is a Docker Sandboxes restart or an `sbx stop` ADEA did not run. */
+  stoppedBy?: 'adea' | 'outside'
+  /** Panes whose guest tmux session is gone. */
+  lostPanes: readonly string[]
+  /** `restart`: start the same sandbox again (its files are kept). */
+  action?: 'restart'
+}>
+
+type SandboxHandoff = Readonly<{
+  /** Commits after the session's start, as `git format-patch` output. */
+  commitsPath?: string
+  /** Uncommitted changes (tracked and untracked), as a binary diff. */
+  changesPath?: string
+  /** Where the branch was fetched in the base repository, when the sandbox remote answered. */
+  ref?: string
+}>
+
+type SandboxPaneLaunch = Readonly<{
+  /** `sbx` arguments for a host PTY; run them with `sbxChildEnv`. */
+  args: readonly string[]
+  tmuxSession: string
+}>
+
+export type SandboxExecutionProviderInput = Readonly<{
+  scope: DevScope
+  worktrees: Pick<WorktreeService, 'listRepos' | 'ensurePrimaryWorktree'>
+  sbx: SbxRun
+  /** The Docker Sandboxes prerequisite as this machine's #330 service reports it. */
+  docker: (options?: Readonly<{ refresh?: boolean }>) => Promise<DockerSandboxesStatus | undefined>
+  store: SandboxStore
+  /** Where delete writes each sandbox's exported work. */
+  handoffDir: string
+  git: HostGit
+  defaultBaseRef?: (projectId: string) => string | undefined
+  /** A free loopback port on this host. */
+  freePort?: () => Promise<number>
+  now?: () => Date
+}>
+
+export type SandboxExecutionProvider = ExecutionProvider &
+  Readonly<{
+    prepare(request: SandboxPrepareRequest): Promise<SessionExecutionContext>
+    /** The stored context of a session's sandbox (state `unknown` until `resume`). */
+    storedContext(sessionId: string): SessionExecutionContext | undefined
+    status(context: SessionExecutionContext): Promise<SandboxSessionStatus>
+    /** Starts a stopped sandbox again; its panes start fresh. */
+    restart(context: SessionExecutionContext): Promise<SessionExecutionContext>
+    /** The `sbx exec -it … tmux new-session -A` a pane runs: attaches when it exists. */
+    paneLaunch(context: SessionExecutionContext, paneId: string): SandboxPaneLaunch
+    publishPort(context: SessionExecutionContext, guestPort: number): Promise<SandboxPort>
+    unpublishPort(context: SessionExecutionContext, hostPort: number): Promise<void>
+    workState(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
+    handoff(context: SessionExecutionContext): Promise<SandboxHandoff>
+  }>
+
+/** The record as running again: whoever stopped it no longer matters. */
+function running(record: SandboxRecord): SandboxRecord {
+  const next: { -readonly [K in keyof SandboxRecord]: SandboxRecord[K] } = { ...record }
+  next.state = 'running'
+  delete next.stoppedBy
+  return next
+}
+
+function defaultFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address ? address.port : 0
+      server.close(() => (port ? resolve(port) : reject(new Error('no free port'))))
+    })
+  })
+}
+
+/** A linked worktree has a `.git` file; the main checkout has a `.git` directory. */
+function isMainCheckout(root: string): boolean {
+  try {
+    return statSync(join(root, '.git')).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export function createSandboxExecutionProvider(
+  input: SandboxExecutionProviderInput
+): SandboxExecutionProvider {
+  const hostId = ownHostId(input.scope)
+  const now = input.now ?? (() => new Date())
+  const freePort = input.freePort ?? defaultFreePort
+
+  function save(record: SandboxRecord, changes: Partial<SandboxRecord>): SandboxRecord {
+    const next: SandboxRecord = { ...record, ...changes, updatedAt: now().toISOString() }
+    input.store.put(next)
+    return next
+  }
+
+  function contextOf(
+    record: SandboxRecord,
+    state: SessionExecutionContext['state']
+  ): SessionExecutionContext {
+    return {
+      sessionId: record.sessionId,
+      projectId: record.projectId,
+      hostId,
+      mode: 'sandbox',
+      resource: {
+        kind: 'sandbox',
+        sandboxId: record.name,
+        name: record.name,
+        guestPath: record.guestPath ?? '',
+      },
+      state,
+      generation: record.generation,
+    }
+  }
+
+  /** The session's own record, proven to be the sandbox the context names. */
+  function requireRecord(context: SessionExecutionContext): SandboxRecord {
+    assertExecutionUnchanged(
+      { hostId: assertOwnHost(context.hostId, input.scope), mode: context.mode },
+      { hostId, mode: 'sandbox' }
+    )
+    if (context.resource.kind !== 'sandbox')
+      throw new ExecutionError('context_unavailable', 'a Sandbox session works in a sandbox')
+    const record = input.store.get(context.sessionId)
+    if (!record || record.state === 'removed' || record.name !== context.resource.sandboxId)
+      throw new ExecutionError('context_unavailable', 'the session sandbox is gone')
+    if (record.guestPath && record.guestPath !== context.resource.guestPath)
+      throw new ExecutionError('context_unavailable', 'the session sandbox moved')
+    return record
+  }
+
+  async function sbx(args: readonly string[], timeoutMs?: number): Promise<SbxResult> {
+    try {
+      return await input.sbx(args, timeoutMs ? { timeoutMs } : {})
+    } catch (error) {
+      throw new ProviderExecutionError(
+        'prerequisite_missing',
+        error instanceof Error ? error.message : 'Docker Sandboxes could not be run',
+        'sbx_unavailable'
+      )
+    }
+  }
+
+  /** `sbx exec <name> sh -c <script> sh <args…>`: arguments never become shell text. */
+  function guest(name: string, script: string, args: readonly string[] = [], timeoutMs?: number) {
+    return sbx(['exec', name, 'sh', '-c', script, 'sh', ...args], timeoutMs)
+  }
+
+  async function listed(name: string): Promise<SbxListEntry | 'missing' | 'unknown'> {
+    let result: SbxResult
+    try {
+      result = await input.sbx(['ls', '--json'])
+    } catch {
+      return 'unknown'
+    }
+    if (result.exitCode !== 0) return 'unknown'
+    return parseSbxList(result.stdout).find((entry) => entry.name === name) ?? 'missing'
+  }
+
+  async function guestTopLevel(name: string, path: string): Promise<string | undefined> {
+    const result = await guest(name, 'cd "$1" && git rev-parse --show-toplevel', [path])
+    return result.exitCode === 0 ? lastLine(result.stdout) : undefined
+  }
+
+  async function tmuxSessions(name: string): Promise<readonly string[] | undefined> {
+    const result = await guest(name, "tmux ls -F '#{session_name}' 2>/dev/null || true")
+    if (result.exitCode !== 0) return undefined
+    return result.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+  }
+
+  async function forgeUrl(basePath: string, remote: string | undefined): Promise<string> {
+    let url = remote ? forgeCloneUrl(remote) : undefined
+    if (!url) {
+      const read = await input.git(['remote', 'get-url', 'origin'], basePath)
+      if (read.exitCode === 0) url = forgeCloneUrl(read.stdout)
+    }
+    if (!url)
+      throw new ExecutionError(
+        'unsupported_mode',
+        'this project has no forge remote the sandbox can clone over https'
+      )
+    return url
+  }
+
+  /** Creates, detaches and provisions the sandbox; throws a labelled failure. */
+  async function provision(
+    record: SandboxRecord,
+    repoRemote: string | undefined
+  ): Promise<SandboxRecord> {
+    const { name } = record
+    const created = await sbx(
+      record.source === 'clone'
+        ? ['create', '--clone', '--name', name, 'shell', record.basePath]
+        : ['create', '--name', name, 'shell'],
+      600_000
+    )
+    if (created.exitCode !== 0)
+      throw failure(classifySbxFailure(outputOf(created)), outputOf(created))
+    // Detached for good: it keeps running when every client is gone.
+    const detached = await sbx(['run', '-d', '--name', name], 300_000)
+    if (detached.exitCode !== 0)
+      throw failure(classifySbxFailure(outputOf(detached)), outputOf(detached))
+
+    let selected: SbxResult
+    if (record.source === 'clone') {
+      const top = await sbx(['exec', name, 'git', 'rev-parse', '--show-toplevel'])
+      const workdir = lastLine(top.stdout)
+      if (top.exitCode !== 0 || !workdir.startsWith('/'))
+        throw failure(classifySbxFailure(outputOf(top)), outputOf(top))
+      selected = await guest(
+        name,
+        [
+          'set -e',
+          'cd "$1"',
+          'if [ -n "$2" ]; then git fetch -q "$4" "$2"; git checkout -q -B "$3" FETCH_HEAD',
+          'else git checkout -q -B "$3"; fi',
+          'git rev-parse HEAD',
+          'git rev-parse --show-toplevel',
+        ].join('\n'),
+        [workdir, record.ref ?? '', record.branch, GUEST_SOURCE],
+        300_000
+      )
+    } else {
+      const url = await forgeUrl(record.basePath, repoRemote)
+      selected = await guest(
+        name,
+        [
+          'set -e',
+          'GIT_TERMINAL_PROMPT=0 git clone -q -- "$1" "$2"',
+          'cd "$2"',
+          'if [ -n "$3" ]; then git fetch -q origin "$3"; git checkout -q -B "$4" FETCH_HEAD',
+          'else git checkout -q -B "$4"; fi',
+          'git rev-parse HEAD',
+          'git rev-parse --show-toplevel',
+        ].join('\n'),
+        [url, 'workspace', record.ref ?? '', record.branch],
+        600_000
+      )
+    }
+    if (selected.exitCode !== 0)
+      throw failure(classifySbxFailure(outputOf(selected)), outputOf(selected))
+    const lines = selected.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+    const guestPath = lines.at(-1) ?? ''
+    const baseSha = lines.at(-2)
+    if (!guestPath.startsWith('/')) throw failure('sbx_failed', 'the guest named no working folder')
+
+    // Panes need tmux in the guest to outlive their clients.
+    const tmux = await guest(
+      name,
+      'command -v tmux >/dev/null 2>&1 || { sudo -n apt-get install -y -q tmux >/dev/null 2>&1 || { echo "tmux install failed"; sudo -n apt-get install -y -q tmux 2>&1 | tail -3; exit 1; }; }',
+      [],
+      300_000
+    )
+    if (tmux.exitCode !== 0) {
+      const code = classifySbxFailure(outputOf(tmux))
+      throw failure(code === 'network_blocked' ? 'packages_blocked' : 'sbx_failed', outputOf(tmux))
+    }
+    return save(record, {
+      state: 'running',
+      guestPath,
+      ...(baseSha && /^[0-9a-f]{40,64}$/.test(baseSha) ? { baseSha } : {}),
+      generation: record.generation + 1,
+    })
+  }
+
+  async function resume(context: SessionExecutionContext): Promise<SessionExecutionContext> {
+    let record: SandboxRecord
+    try {
+      record = requireRecord(context)
+    } catch (error) {
+      if (error instanceof ExecutionError && error.code === 'context_unavailable')
+        return { ...context, state: 'failed', generation: context.generation + 1 }
+      throw error
+    }
+    if (record.archived) return contextOf(record, 'archived')
+    if (record.state === 'creating') return contextOf(record, 'failed')
+    const entry = await listed(record.name)
+    if (entry === 'unknown') return contextOf(record, 'unknown')
+    if (entry === 'missing')
+      return contextOf(save(record, { generation: record.generation + 1 }), 'failed')
+    if (entry.state !== 'running') {
+      // Stopped under the session: the guest's processes and tmux sessions are gone.
+      if (record.state === 'running')
+        record = save(record, {
+          state: 'stopped',
+          stoppedBy: 'outside',
+          generation: record.generation + 1,
+        })
+      return contextOf(record, 'stopped')
+    }
+    if (record.state === 'stopped')
+      record = save(running(record), { generation: record.generation + 1 })
+    // The exact working folder or nothing.
+    const top = record.guestPath ? await guestTopLevel(record.name, record.guestPath) : undefined
+    if (!top || top !== record.guestPath) return contextOf(record, 'failed')
+    return contextOf(record, 'ready')
+  }
+
+  async function stopSandbox(record: SandboxRecord): Promise<SandboxRecord> {
+    const stopped = await sbx(['stop', record.name], 300_000)
+    if (stopped.exitCode !== 0) {
+      const entry = await listed(record.name)
+      if (entry === 'missing' || (entry !== 'unknown' && entry.state !== 'running'))
+        return save(record, { state: 'stopped', stoppedBy: 'adea', panes: [] })
+      throw failure(classifySbxFailure(outputOf(stopped)), outputOf(stopped))
+    }
+    return save(record, {
+      state: 'stopped',
+      stoppedBy: 'adea',
+      panes: [],
+      generation: record.generation + 1,
+    })
+  }
+
+  async function exportWork(record: SandboxRecord): Promise<SandboxHandoff> {
+    const dir = join(input.handoffDir, record.name)
+    let commitsPath: string | undefined
+    let changesPath: string | undefined
+    let ref: string | undefined
+    if (record.guestPath) {
+      // Exec starts a stopped sandbox first.
+      const commits = await guest(
+        record.name,
+        'cd "$1" && if [ -n "$2" ]; then git format-patch --stdout "$2..HEAD"; else git format-patch --stdout --root HEAD; fi',
+        [record.guestPath, record.baseSha ?? ''],
+        300_000
+      )
+      const changes = await guest(
+        record.name,
+        'cd "$1" && git add -A && git diff --cached --binary HEAD',
+        [record.guestPath],
+        300_000
+      )
+      if (commits.exitCode === 0 && changes.exitCode === 0) {
+        mkdirSync(dir, { recursive: true, mode: 0o700 })
+        if (commits.stdout.trim()) {
+          commitsPath = join(dir, 'commits.patch')
+          writeFileSync(commitsPath, commits.stdout, { mode: 0o600 })
+        }
+        if (changes.stdout.trim()) {
+          changesPath = join(dir, 'changes.diff')
+          writeFileSync(changesPath, changes.stdout, { mode: 0o600 })
+        }
+        if (!commitsPath && !changesPath) {
+          // Nothing to export, and that was proven.
+          writeFileSync(join(dir, 'empty'), '', { mode: 0o600 })
+        }
+      } else if (record.source === 'forge' || !record.guestPath) {
+        throw failure('sbx_failed', outputOf(commits.exitCode !== 0 ? commits : changes))
+      }
+    }
+    if (record.source === 'clone') {
+      // The sandbox's own remote (present while it runs), into ADEA's handoff refs.
+      const remote = `sandbox-${record.name}`
+      const target = `refs/adea/sandboxes/${record.name}/${record.branch}`
+      const fetched = await input.git(
+        ['fetch', '-q', remote, `+refs/heads/${record.branch}:${target}`],
+        record.basePath
+      )
+      if (fetched.exitCode === 0) ref = target
+    }
+    if (!commitsPath && !changesPath && !ref && record.guestPath) {
+      const proven = await guest(record.name, 'cd "$1" && git status --porcelain', [
+        record.guestPath,
+      ])
+      if (proven.exitCode !== 0 || proven.stdout.trim())
+        throw new ProviderExecutionError(
+          'provider_failed',
+          "the sandbox's work could not be exported; it is kept",
+          'export_failed'
+        )
+    }
+    return {
+      ...(commitsPath ? { commitsPath } : {}),
+      ...(changesPath ? { changesPath } : {}),
+      ...(ref ? { ref } : {}),
+    }
+  }
+
+  /** `refs/sandboxes/*` sbx leaves in the base repository for this sandbox, and its remote. */
+  async function cleanBaseRefs(record: SandboxRecord): Promise<void> {
+    if (record.source !== 'clone') return
+    const refs = await input.git(
+      ['for-each-ref', '--format=%(refname)', 'refs/sandboxes/'],
+      record.basePath
+    )
+    if (refs.exitCode === 0)
+      for (const refname of refs.stdout.split(/\r?\n/).map((line) => line.trim())) {
+        if (!refname) continue
+        const parts = refname.split('/')
+        if (parts.includes(record.name) || parts.includes(`sandbox-${record.name}`))
+          await input.git(['update-ref', '-d', refname], record.basePath)
+      }
+    await input.git(['remote', 'remove', `sandbox-${record.name}`], record.basePath)
+  }
+
+  return {
+    mode: 'sandbox',
+
+    async capability(facts: ExecutionHostFacts): Promise<ExecutionModeCapability> {
+      if (!facts.reachable)
+        return {
+          mode: 'sandbox',
+          state: 'unsupported',
+          reason: 'host_offline',
+          hint: 'This machine is offline.',
+        }
+      try {
+        assertOwnHost(facts.hostId, input.scope)
+      } catch {
+        return {
+          mode: 'sandbox',
+          state: 'unsupported',
+          reason: 'host_kind',
+          hint: 'Sandboxes run on this computer only for now.',
+        }
+      }
+      let status: DockerSandboxesStatus | undefined
+      try {
+        status = await input.docker()
+      } catch {
+        status = undefined
+      }
+      return sandboxCapability(status)
+    },
+
+    async prepare(request: SandboxPrepareRequest): Promise<SessionExecutionContext> {
+      request.signal?.throwIfAborted()
+      assertOwnHost(request.hostId, input.scope)
+      let status: DockerSandboxesStatus | undefined
+      try {
+        status = await input.docker()
+      } catch {
+        status = undefined
+      }
+      const capability = sandboxCapability(status)
+      if (capability.state !== 'ready')
+        throw new ProviderExecutionError(
+          capability.state === 'unsupported' ? 'unsupported_mode' : 'prerequisite_missing',
+          capability.hint,
+          sandboxCapabilityState(status).state
+        )
+      const existing = input.store.get(request.sessionId)
+      if (existing && existing.state !== 'removed' && existing.state !== 'creating')
+        return resume(contextOf(existing, 'unknown'))
+
+      const repo = repoForBase(
+        input.worktrees.listRepos(input.scope),
+        request.projectId,
+        request.basePath
+      )
+      if (repo.kind !== 'git')
+        throw new ExecutionError('unsupported_mode', 'sandboxes need a git repository')
+      if (repo.layout === 'bare_managed') throw failure('not_main_checkout', 'bare repository')
+      const primary = await input.worktrees
+        .ensurePrimaryWorktree({ scope: input.scope, repoId: repo.id })
+        .catch(() => undefined)
+      if (!primary)
+        throw new ExecutionError('context_unavailable', 'the project folder is not a git checkout')
+      if (!isMainCheckout(primary.canonicalRoot)) throw failure('not_main_checkout', 'worktree')
+
+      const name = sandboxName(request.sessionId)
+      const chosen = request.ref ?? input.defaultBaseRef?.(request.projectId)
+      const record: SandboxRecord = {
+        sessionId: request.sessionId,
+        projectId: request.projectId,
+        name,
+        source: request.source ?? 'clone',
+        basePath: primary.canonicalRoot,
+        ...(chosen ? { ref: safeRef(chosen, 'the ref') } : {}),
+        branch: safeRef(request.name ?? `adea/${name}`, 'the branch'),
+        state: 'creating',
+        archived: false,
+        panes: [],
+        ports: [],
+        generation: 1,
+        updatedAt: now().toISOString(),
+      }
+      // A create a crash interrupted left a half-made sandbox under this name: start over.
+      if (existing?.state === 'creating')
+        await input.sbx(['rm', '--force', name]).catch(() => undefined)
+      // Recorded before anything runs, so a crash leaves a sandbox ADEA can name.
+      input.store.put(record)
+      try {
+        request.signal?.throwIfAborted()
+        const ready = await provision(record, repo.remote)
+        return contextOf(ready, 'ready')
+      } catch (error) {
+        // Nothing was done in it yet: remove it rather than leave a half-made sandbox.
+        await input.sbx(['rm', '--force', name]).catch(() => undefined)
+        input.store.delete(request.sessionId)
+        throw error
+      }
+    },
+
+    resume,
+
+    storedContext(sessionId) {
+      const record = input.store.get(sessionId)
+      if (!record || record.state === 'removed') return undefined
+      return contextOf(record, 'unknown')
+    },
+
+    async status(context): Promise<SandboxSessionStatus> {
+      const record = requireRecord(context)
+      const entry = await listed(record.name)
+      if (entry === 'unknown') return { state: 'unknown', lostPanes: [] }
+      if (entry === 'missing') return { state: 'missing', lostPanes: record.panes }
+      if (entry.state !== 'running') {
+        const stoppedBy = record.state === 'stopped' ? (record.stoppedBy ?? 'adea') : 'outside'
+        return { state: 'stopped', stoppedBy, lostPanes: record.panes, action: 'restart' }
+      }
+      const live = await tmuxSessions(record.name)
+      return {
+        state: 'running',
+        lostPanes: live ? record.panes.filter((pane) => !live.includes(pane)) : [],
+      }
+    },
+
+    async restart(context): Promise<SessionExecutionContext> {
+      let record = requireRecord(context)
+      if (record.archived)
+        throw new ExecutionError('context_unavailable', 'the session is archived')
+      const started = await sbx(['run', '-d', '--name', record.name], 300_000)
+      if (started.exitCode !== 0)
+        throw failure(classifySbxFailure(outputOf(started)), outputOf(started))
+      record = save(running(record), { panes: [], generation: record.generation + 1 })
+      return resume(contextOf(record, 'unknown'))
+    },
+
+    async stop(context): Promise<SessionExecutionContext> {
+      const record = requireRecord(context)
+      if (record.state !== 'running')
+        return contextOf(record, record.archived ? 'archived' : 'stopped')
+      return contextOf(await stopSandbox(record), 'stopped')
+    },
+
+    async archive(context): Promise<SessionExecutionContext> {
+      let record = requireRecord(context)
+      if (record.state === 'running') record = await stopSandbox(record)
+      record = save(record, { archived: true, generation: record.generation + 1 })
+      return contextOf(record, 'archived')
+    },
+
+    async remove(context): Promise<void> {
+      const record = requireRecord(context)
+      await exportWork(record)
+      const removed = await sbx(['rm', '--force', record.name], 300_000)
+      if (removed.exitCode !== 0 && (await listed(record.name)) !== 'missing')
+        throw failure(classifySbxFailure(outputOf(removed)), outputOf(removed))
+      save(record, { state: 'removed', panes: [], ports: [] })
+      await cleanBaseRefs(record)
+      input.store.delete(record.sessionId)
+    },
+
+    paneLaunch(context, paneId): SandboxPaneLaunch {
+      const ready = routableExecutionContext(context)
+      const record = requireRecord(ready)
+      if (record.state !== 'running')
+        throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+      const tmuxSession = safePane(paneId)
+      if (!record.panes.includes(tmuxSession))
+        save(record, { panes: [...record.panes, tmuxSession] })
+      return {
+        tmuxSession,
+        args: [
+          'exec',
+          '-it',
+          record.name,
+          'tmux',
+          'new-session',
+          '-A',
+          '-s',
+          tmuxSession,
+          '-c',
+          record.guestPath!,
+        ],
+      }
+    },
+
+    async publishPort(context, guestPort): Promise<SandboxPort> {
+      const record = requireRecord(routableExecutionContext(context))
+      if (!Number.isInteger(guestPort) || guestPort < 1 || guestPort > 65_535)
+        throw new ExecutionError('context_unavailable', 'a port is 1 to 65535')
+      const existing = record.ports.find((port) => port.guestPort === guestPort)
+      const hostPort = existing?.hostPort ?? (await freePort())
+      if (!existing) {
+        const published = await sbx(['port', 'publish', record.name, `${hostPort}:${guestPort}`])
+        if (published.exitCode !== 0)
+          throw failure(classifySbxFailure(outputOf(published)), outputOf(published))
+        save(record, { ports: [...record.ports, { hostPort, guestPort }] })
+      }
+      const listing = await guest(record.name, 'ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null')
+      return {
+        hostPort,
+        guestPort,
+        url: `http://127.0.0.1:${hostPort}`,
+        guestBinding: listing.exitCode === 0 ? guestBinding(listing.stdout, guestPort) : 'unknown',
+      }
+    },
+
+    async unpublishPort(context, hostPort): Promise<void> {
+      const record = requireRecord(context)
+      const port = record.ports.find((entry) => entry.hostPort === hostPort)
+      if (!port) return
+      const result = await sbx(['port', 'unpublish', record.name, `${hostPort}:${port.guestPort}`])
+      if (result.exitCode !== 0)
+        throw failure(classifySbxFailure(outputOf(result)), outputOf(result))
+      save(record, { ports: record.ports.filter((entry) => entry.hostPort !== hostPort) })
+    },
+
+    async workState(context): Promise<SessionWorkState | undefined> {
+      const record = requireRecord(context)
+      if (!record.guestPath) return undefined
+      const result = await guest(
+        record.name,
+        'cd "$1" && git status --porcelain && echo "@@" && if [ -n "$2" ]; then git rev-list --count "$2..HEAD"; else echo 1; fi',
+        [record.guestPath, record.baseSha ?? '']
+      )
+      if (result.exitCode !== 0) return undefined
+      const [status = '', count = ''] = result.stdout.split('@@')
+      const commits = Number.parseInt(count.trim(), 10)
+      if (!Number.isFinite(commits)) return undefined
+      return { dirty: status.trim() !== '', unpushed: commits > 0 }
+    },
+
+    async handoff(context): Promise<SandboxHandoff> {
+      return exportWork(requireRecord(context))
+    },
+  }
+}

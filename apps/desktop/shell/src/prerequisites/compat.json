@@ -5,7 +5,7 @@
     "wingetId": "Git.Git"
   },
   "dockerSandboxes": {
-    "minimum": "0.45.0",
+    "minimum": "0.55.0",
     "docsUrl": "https://docs.docker.com/ai/sandboxes/install/",
     "wingetId": "Docker.sbx",
     "homebrewTap": "docker/tap",
@@ -14,6 +14,8 @@
     "windowsMinimumBuild": 22000,
     "ubuntuMinimumVersion": "24.04",
     "linuxInstallCommand": "curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh && sudo apt install docker-sbx",
+    "archInstallCommand": "yay -S docker-sbx",
+    "archDocsUrl": "https://aur.archlinux.org/packages/docker-sbx",
     "kvmGroupCommand": "sudo usermod -aG kvm $USER",
     "windowsHypervisorCommand": "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All",
     "installTimeoutMs": 900000

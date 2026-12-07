@@ -2,11 +2,11 @@
 //
 // Adea sends no telemetry (docs/privacy.md), and a program it starts with no one asking must not
 // either: a harness's version or model probe, a harness install or update, ccusage, GitButler's
-// `but`, and the GitHub and GitLab CLIs it calls for the source control views. Each child gets
-// these variables on top of the environment it would otherwise get. They are never written to the
-// shell's own `process.env`, so a terminal or a harness session the person starts keeps the
-// person's own settings (Goose's opt-out is the exception, see `childEnv` in
-// dev-runtime/discovery/families.ts).
+// `but`, Docker Sandboxes' `sbx`, and the GitHub and GitLab CLIs it calls for the source control
+// views. Each child gets these variables on top of the environment it would otherwise get. They
+// are never written to the shell's own `process.env`, so a terminal or a harness session the
+// person starts keeps the person's own settings (Goose's opt-out is the exception, see `childEnv`
+// in dev-runtime/discovery/families.ts).
 //
 // `scripts/check-privacy.ts` fails when a shipped desktop file starts a child process without
 // either calling `withTelemetryOptOut` or being listed there with the reason it needs none.
@@ -23,6 +23,8 @@ export const TELEMETRY_OPT_OUT_ENV: Readonly<Record<string, string>> = Object.fr
   // Claude Code: usage metrics and error reports.
   DISABLE_TELEMETRY: '1',
   DISABLE_ERROR_REPORTING: '1',
+  // Docker Sandboxes (`sbx`): CLI and daemon usage telemetry is on by default.
+  SBX_NO_TELEMETRY: '1',
 })
 
 /** `env` with every opt-out set; an opt-out wins over a value already in `env`. */

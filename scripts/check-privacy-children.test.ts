@@ -19,6 +19,7 @@ describe('telemetry opt-out', () => {
       GOOSE_TELEMETRY_OFF: '1',
       DISABLE_TELEMETRY: '1',
       DISABLE_ERROR_REPORTING: '1',
+      SBX_NO_TELEMETRY: '1',
     })
     const env = withTelemetryOptOut({ PATH: '/usr/bin', GH_TELEMETRY: 'true' })
     expect(env.PATH).toBe('/usr/bin')

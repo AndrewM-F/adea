@@ -342,6 +342,8 @@ export type ExecutionContextState =
   | 'booting'
   | 'ready'
   | 'offline'
+  /** Its processes ended (a stop, or a sandbox stopped under it); the resource is kept. */
+  | 'stopped'
   | 'failed'
   | 'archived'
   | 'unknown'

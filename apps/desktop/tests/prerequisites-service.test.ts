@@ -292,13 +292,46 @@ describe('Docker Sandboxes provider', () => {
     })
   })
 
-  test('Linux outside Ubuntu 24.04+ is unsupported when sbx is missing', async () => {
-    const sbx = createDockerSandboxesProvider({
+  test('Linux outside Ubuntu is never unsupported: missing sbx is missing, Arch gets the AUR', async () => {
+    const arch = createDockerSandboxesProvider({
       facts: linux('arch', ''),
       files: files(['/dev/kvm']),
       run: runner({}),
     })
-    expect(await sbx.probe(false)).toMatchObject({ state: 'unsupported', reason: 'os_version' })
+    expect(await arch.probe(false)).toMatchObject({
+      state: 'missing',
+      reason: 'not_installed',
+      install: { available: false, source: 'manual', command: 'yay -S docker-sbx' },
+    })
+    const fedora = createDockerSandboxesProvider({
+      facts: linux('fedora', '41'),
+      files: files(['/dev/kvm']),
+      run: runner({}),
+    })
+    const found = await fedora.probe(false)
+    expect(found).toMatchObject({ state: 'missing', reason: 'not_installed' })
+    expect(found.install.command).toBeUndefined()
+  })
+
+  test('Arch with sbx and KVM is ready, like any supported host', async () => {
+    const sbx = createDockerSandboxesProvider({
+      facts: linux('arch', ''),
+      files: files(['/dev/kvm', '/usr/bin/sbx']),
+      run: runner({
+        '/usr/bin/sbx version': { exitCode: 0, output: 'Version: v0.55.0' },
+        '/usr/bin/sbx ls --json --no-input': { exitCode: 0, output: '[]' },
+      }),
+    })
+    expect(await sbx.probe(false)).toMatchObject({ state: 'ready', version: '0.55.0' })
+  })
+
+  test('sbx older than 0.55.0 is outdated', async () => {
+    const sbx = createDockerSandboxesProvider({
+      facts: linux(),
+      files: files(['/dev/kvm', '/usr/bin/sbx']),
+      run: runner({ '/usr/bin/sbx version': { exitCode: 0, output: 'Version: v0.54.0' } }),
+    })
+    expect(await sbx.probe(false)).toMatchObject({ state: 'missing', reason: 'outdated' })
   })
 
   test("Ubuntu 24.04 shows Docker's apt commands and never runs them", async () => {
@@ -319,12 +352,12 @@ describe('Docker Sandboxes provider', () => {
     const sbx = createDockerSandboxesProvider({
       facts: linux('arch', ''),
       files: files(['/dev/kvm', '/usr/bin/sbx'], []),
-      run: runner({ '/usr/bin/sbx version': { exitCode: 0, output: 'sbx version 0.52.0' } }),
+      run: runner({ '/usr/bin/sbx version': { exitCode: 0, output: 'sbx version 0.55.0' } }),
     })
     expect(await sbx.probe(false)).toMatchObject({
       state: 'action_required',
       reason: 'permission',
-      version: '0.52.0',
+      version: '0.55.0',
       install: { command: 'sudo usermod -aG kvm $USER' },
     })
   })
@@ -334,13 +367,13 @@ describe('Docker Sandboxes provider', () => {
       facts: mac,
       files: files(['/usr/bin/sbx']),
       run: runner({
-        '/usr/bin/sbx version': { exitCode: 0, output: 'Version: v0.52.0' },
+        '/usr/bin/sbx version': { exitCode: 0, output: 'Version: v0.55.0' },
         '/usr/bin/sbx ls --json --no-input': { exitCode: 0, output: '[]' },
       }),
     })
     expect(await sbx.probe(false)).toEqual({
       state: 'ready',
-      version: '0.52.0',
+      version: '0.55.0',
       install: { available: false },
     })
   })
@@ -350,7 +383,7 @@ describe('Docker Sandboxes provider', () => {
       facts: mac,
       files: files(['/usr/bin/sbx']),
       run: runner({
-        '/usr/bin/sbx version': { exitCode: 0, output: '0.52.0' },
+        '/usr/bin/sbx version': { exitCode: 0, output: '0.55.0' },
         '/usr/bin/sbx ls --json --no-input': {
           exitCode: 1,
           output: 'error: not logged in, run sbx login',

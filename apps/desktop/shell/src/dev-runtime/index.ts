@@ -169,6 +169,8 @@ import { createGitRemoteEnvResolver } from './connections/transport-env'
 import { createPiSessionResolver } from './pi-sessions/resolver'
 import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
 import { createHostExecutionProviders, type HostExecutionProviders } from './execution'
+import { createSbxRunner } from './execution/sandbox/sbx'
+import { fileSandboxStore } from './execution/sandbox/store'
 import { machinePrerequisitesOf } from './execution/prerequisites'
 import type { MachinePrerequisites } from '../../../../../packages/types/src/machine-prerequisites'
 
@@ -1282,6 +1284,19 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               prerequisiteService,
               deviceFolderHostId(input.scope.runtimeNodeId)
             ),
+          // Docker Sandboxes (#329): `sbx` on this host, gated on the same #330 check.
+          sandbox: {
+            sbx: createSbxRunner(),
+            docker: async (options) =>
+              (await prerequisiteService.status(options)).prerequisites.find(
+                (item) => item.id === 'docker-sandboxes'
+              ),
+            store: fileSandboxStore(
+              join(input.dataDir, 'dev-runtime', 'sandboxes', 'sessions.json')
+            ),
+            handoffDir: join(input.dataDir, 'dev-runtime', 'sandboxes', 'handoff'),
+            git: (args, cwd) => runGit(args, { cwd, timeoutMs: 120_000 }),
+          },
         })
       : undefined
 
