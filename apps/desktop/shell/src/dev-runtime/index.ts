@@ -130,6 +130,8 @@ import {
 } from '../gitbutler/host'
 import { withGitButlerSessions } from '../gitbutler/driver'
 import { registerGitButlerRuntime } from './gitbutler/register'
+import { registerPrerequisitesRuntime } from './prerequisites/register'
+import { createHostPrerequisiteService } from '../prerequisites'
 import { registerSkillsRuntime } from './skills/register'
 import { createCcusageInstaller } from '../ccusage/install'
 import type {
@@ -549,6 +551,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   const gitButler: GitButlerHost =
     input.gitButlerHost ?? createGitButlerHost({ dataDir: input.dataDir })
   registerGitButlerRuntime({ authority: input.authority, host: gitButler })
+  // Execution prerequisites (#330): Git, GitButler and Docker Sandboxes on this machine, for
+  // Settings › Machines › Execution, onboarding and the new-session menu, here or from a peer.
+  registerPrerequisitesRuntime({
+    authority: input.authority,
+    service: createHostPrerequisiteService({ dataDir: input.dataDir, gitButler }),
+  })
   // Plugins › Skills: inventory, search and preview with no account behind them, and plan and
   // apply for installs ADEA records in its own data folder.
   registerSkillsRuntime({ authority: input.authority, dataDir: input.dataDir })

@@ -11549,3 +11549,56 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   strictly against the 0.23.2 shapes in `apps/desktop/shell/src/gitbutler/fixtures`. A drifted
   shape is `but_bad_json`; other failures are `but_not_found`, `but_failed`, `but_timeout`,
   `but_not_a_repo` and `but_invalid_argument`.
+
+### Execution prerequisites: Git, GitButler and Docker Sandboxes (#330)
+
+`dev.prerequisites.status`, `dev.prerequisites.install`, `dev.prerequisites.cancel` and
+`dev.prerequisites.defer` report and set up what the execution modes need on the machine that runs
+the sessions. Every reply is a `HostPrerequisiteReport`
+(`packages/types/src/dev-runtime-prerequisites.ts`): the answering machine's platform, CPU and OS
+version, one `PrerequisiteStatus` per prerequisite and one readiness per mode. The host side is
+`apps/desktop/shell/src/prerequisites/` (service, one provider per prerequisite, `compat.json` for
+versions and installer ids); the controller side is `@adea-ai/dev-view/prerequisites`.
+
+- **States.** `missing` (not installed or older than the minimum, `reason: 'outdated'`),
+  `unsupported` (OS, version, CPU or virtualization), `action_required` (a permission, a sign-in, an
+  OS installer to finish, or an elevated command), `ready` and `failed` (the last check or install
+  failed). `install.available` says whether ADEA can install it there; `install.command` is a step
+  ADEA shows for the person to copy and never runs (root package installs, group changes,
+  `sbx login`).
+- **Modes.** Local requires nothing and recommends Git and GitButler; Worktree requires Git;
+  Sandbox requires Docker Sandboxes and recommends Git. A mode is `ready` only when every required
+  prerequisite is `ready`; otherwise the worst required state wins (`unsupported`, `installing`,
+  `failed`, `deferred`, `needs_setup`). A required prerequisite missing from a report counts as
+  missing.
+- **On the execution machine.** Probes and installers run where the shell runs. A controller sends
+  the same operations with a paired or account machine's scope; the peer route
+  (`PEER_DEV_OPERATIONS`) admits `status` at the read tier and the rest at the operate tier, runs
+  them in that machine's own scope, and audits them there (`dev.machine.manage`).
+- **Approved installs only.** `install` requires `approved: true`, sent only from the person's
+  click, starts the job and answers at once; status follows it. Each prerequisite has its own job,
+  so jobs run in parallel and one failing never stops another. Jobs report a phase, a percentage
+  when known and the installer's last line, can be cancelled, and can be retried after a failure.
+  A finished job always probes again: detection alone decides `ready`. An installer that exits 0
+  but leaves nothing to find is `failed`; one that hands over to an OS dialog (Apple's Command Line
+  Tools) is `action_required` / `finish_install` until a recheck finds the tool. `install` refuses
+  with `capability_unavailable` where ADEA cannot install (unsupported, or a manual step).
+- **Recheck and Not now.** Probes are cached for 30 seconds; `status { refresh: true }` probes
+  again. `defer` records Not now per machine in `<data>/desktop-state/prerequisites.json`; it never
+  makes a mode ready, and an install clears it. GitButler's own consent, metrics and Worktrees
+  preferences are untouched.
+- **Git.** Minimum 2.23.0 (`git restore`). macOS: Apple's Command Line Tools through
+  `xcode-select --install`; `/usr/bin/git` is never run before `xcode-select -p` succeeds, and a
+  Homebrew Git wins over it. Windows: `winget install --id Git.Git --exact --source winget --silent`.
+  Linux: the distribution's command (`apt`, `dnf`, `pacman`, `zypper`), shown, never run.
+- **GitButler.** Through the GitButler host above: its detection, minimum, consent-gated official
+  installer (macOS) or Flathub app (Linux), progress and cancel. Windows is `unsupported`.
+- **Docker Sandboxes (`sbx`).** Docker supports macOS 14 or later on Apple silicon (Homebrew:
+  `brew trust docker/tap`, `brew install docker/tap/sbx`, analytics off), Windows 11 on x64
+  (`winget install --id Docker.sbx`, current user) and Ubuntu 24.04 or later on x64/arm64 (Docker's
+  apt repository and `apt install docker-sbx`, shown, never run). Linux without `/dev/kvm` is
+  `unsupported`; without read/write access to it, `action_required` with the `kvm` group command.
+  Other Linux distributions are `unsupported` unless an `sbx` is already installed. Minimum 0.45.0.
+  Readiness is `sbx version` then `sbx ls --json --no-input`: a sign-in refusal is
+  `action_required` / `sign_in` (`sbx login`), a hypervisor or KVM refusal is `action_required` /
+  `permission`, and anything else is `failed`.

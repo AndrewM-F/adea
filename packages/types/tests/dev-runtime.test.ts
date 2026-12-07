@@ -152,7 +152,8 @@ describe('Dev Runtime operation registry', () => {
     // Dev across machines (adea#315) adds dev.peer.list, projects, sessions, worktrees and exec.
     // Harness permission requests add dev.session.answerHarnessApproval.
     // Plain push to any remote (GitLab nested groups included) adds dev.git.pushPlan and pushCommit.
-    expect(devOperations).toHaveLength(315)
+    // Execution prerequisites (adea#330) add dev.prerequisites.status, install, cancel and defer.
+    expect(devOperations).toHaveLength(319)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

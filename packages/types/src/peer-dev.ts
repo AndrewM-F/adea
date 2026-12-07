@@ -77,6 +77,11 @@ export const PEER_DEV_OPERATIONS = {
   'dev.harness.install': 'operate',
   'dev.harness.updateCheck': 'operate',
   'dev.harness.update': 'operate',
+  // Execution prerequisites on that machine (#330): installs run there, after the person approved.
+  'dev.prerequisites.status': 'read',
+  'dev.prerequisites.install': 'operate',
+  'dev.prerequisites.cancel': 'operate',
+  'dev.prerequisites.defer': 'operate',
 } as const satisfies Record<string, PeerAccessTier>
 
 export type PeerDevOperation = keyof typeof PEER_DEV_OPERATIONS

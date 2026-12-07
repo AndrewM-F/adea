@@ -237,8 +237,11 @@ export type RunProcess = (
   }>
 ) => Promise<Readonly<{ exitCode: number; output: string }>>
 
-/** No TTY (stdin ignored), bounded, cancellable; streams output line by line. */
-const runProcess: RunProcess = (command, args, options) =>
+/**
+ * No TTY (stdin ignored), bounded, cancellable; streams output line by line. Also runs the
+ * prerequisite probes and installers (../prerequisites).
+ */
+export const runProcess: RunProcess = (command, args, options) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
       env: withTelemetryOptOut(options.env),

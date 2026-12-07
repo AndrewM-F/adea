@@ -151,9 +151,11 @@ import { decodeDevStreamGrant } from './dev-runtime-stream'
 import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-report'
 export * from './dev-runtime-usage-report'
 import { decodeGitButlerState } from './dev-runtime-gitbutler'
+import { decodeHostPrerequisiteReport } from './dev-runtime-prerequisites'
 import { decodeDesignCanvas, decodeDesignConnection, decodeDesignState } from './dev-runtime-design'
 export * from './dev-runtime-design'
 export * from './dev-runtime-gitbutler'
+export * from './dev-runtime-prerequisites'
 import {
   SKILL_HARNESSES,
   SKILL_SCOPES,
@@ -6279,6 +6281,11 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.gitbutler.cancelInstall': (value) => decodeGitButlerState(value),
   'dev.gitbutler.setPreferences': (value) => decodeGitButlerState(value),
   'dev.gitbutler.openApp': (value) => decodeGitButlerState(value),
+  // Per-machine execution prerequisites (#330): Git, GitButler and Docker Sandboxes.
+  'dev.prerequisites.status': (value) => decodeHostPrerequisiteReport(value),
+  'dev.prerequisites.install': (value) => decodeHostPrerequisiteReport(value),
+  'dev.prerequisites.cancel': (value) => decodeHostPrerequisiteReport(value),
+  'dev.prerequisites.defer': (value) => decodeHostPrerequisiteReport(value),
   // Skills installed on this machine, for Plugins › Skills.
   'dev.skills.installed': (value) => decodeInstalledSkillsSnapshot(value),
   // The skills manager (#273): inventory, search, preview; plan and apply land with #276.
