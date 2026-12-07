@@ -1207,6 +1207,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     notifyError(text, { key: 'dev-sidebar-action' })
     props.announce(text)
   }
+  /**
+   * A session start that failed: said at once, and kept on the project (its center says why)
+   * until the next start, so a refusal never reads as a session still starting (adea#336).
+   */
+  const failStart = (projectId: string, text: string) => {
+    fail(text)
+    props.pendingStarts?.failStart(projectId, text)
+  }
 
   const copyText = (text: string, label: string) => {
     const current = copyOutcome.begin()
@@ -1835,7 +1843,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const whileStarting = (projectId: string, work: () => Promise<unknown>): void => {
     const end = props.pendingStarts?.beginStart(projectId)
     void work()
-      .catch((error: unknown) => fail(message(error, 'The session could not start.')))
+      .catch((error: unknown) =>
+        failStart(projectId, message(error, 'The session could not start.'))
+      )
       .finally(() => end?.())
   }
 
@@ -1953,7 +1963,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         capability.state !== 'ready'
           ? ` ${capability.hint}`
           : " Sandboxes start from the project's main checkout."
-      fail(`${EXECUTION_MODE_LABELS[execution.mode]} can't start in ${project.name}.${hint}`)
+      failStart(
+        project.id,
+        `${EXECUTION_MODE_LABELS[execution.mode]} can't start in ${project.name}.${hint}`
+      )
       return
     }
     if (execution.mode === 'sandbox') {
@@ -1998,7 +2011,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       await startSessionInCheckout(state.project, state.repoId)
       return
     }
-    fail(`A session could not start in ${state.project.name}: ${problem.message}`)
+    failStart(
+      state.project.id,
+      `A session could not start in ${state.project.name}: ${problem.message}`
+    )
   }
 
   /**
@@ -2029,7 +2045,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     const checkout = await awaitPrimaryCheckout(project.id, repoId)
     if (!checkout) {
-      fail(
+      failStart(
+        project.id,
         `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
       )
       return
@@ -2039,7 +2056,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const created = await actions.startSessionOn(props.runtime, scope, project.id, checkout)
     mark('session created')
     if (!created.ok) {
-      fail(`A session could not start in ${project.name}: ${created.message}`)
+      failStart(project.id, `A session could not start in ${project.name}: ${created.message}`)
       return
     }
     openCreatedSession(project.id, created.value, mark)
@@ -2059,7 +2076,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     const checkout = await awaitPrimaryCheckout(project.id, repoId)
     if (!checkout) {
-      fail(
+      failStart(
+        project.id,
         `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
       )
       return
@@ -2078,7 +2096,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     )
     mark('session created')
     if (!created.ok) {
-      fail(`Sandbox can't start in ${project.name}. ${created.message}`)
+      failStart(project.id, `Sandbox can't start in ${project.name}. ${created.message}`)
       return
     }
     const report = await sandbox
@@ -2086,7 +2104,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       .catch(() => undefined)
     mark('sandbox ready')
     if (report?.state !== 'ready') {
-      fail(
+      failStart(
+        project.id,
         `A sandbox could not start in ${project.name}: ${
           report ? sandbox.sandboxReportLine(report) : 'Docker Sandboxes did not answer.'
         }`
@@ -2311,7 +2330,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       runAction(async (actions, scope) => {
         const created = await actions.startSessionOn(props.runtime, scope, project.id, record)
         if (!created.ok) {
-          fail(`A session could not start on ${label}: ${created.message}`)
+          failStart(project.id, `A session could not start on ${label}: ${created.message}`)
           return
         }
         if (pendingLeafId() === leaf.id) {
@@ -2375,7 +2394,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     })
     mark?.('session created')
     if (created.ok) openCreatedSession(state.project.id, created.value, mark)
-    else fail(`A session could not start on ${branchName}: ${created.message}`)
+    else
+      failStart(state.project.id, `A session could not start on ${branchName}: ${created.message}`)
     return undefined
   }
 

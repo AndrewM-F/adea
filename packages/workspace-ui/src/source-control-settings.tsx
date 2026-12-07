@@ -72,7 +72,13 @@ export type WorktreeFolderSettingProps = {
   browse?: PathBrowse
 }
 
-export const DEFAULT_WORKTREE_FOLDER = '<project folder>/adea-worktrees/<repo>/<name>'
+/**
+ * Where worktrees go by default, as the runtime places them: `adea-worktrees` in the approved folder
+ * above the project; a project added on its own has none, so ADEA keeps them in its own data
+ * folder (adea#336).
+ */
+export const DEFAULT_WORKTREE_FOLDER = '<folder above the project>/adea-worktrees/<repo>/<name>'
+const STANDALONE_WORKTREE_NOTE = 'A project added on its own keeps them in ADEA’s data folder.'
 
 /** The New worktree chord as the person has it bound (⌘⇧N by default). */
 const newWorktreeKeys = (): readonly string[] =>
@@ -489,7 +495,7 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
                 class="w-72 max-w-full"
                 size="sm"
                 aria-label="Worktree folder"
-                placeholder="<project folder>/adea-worktrees"
+                placeholder="<folder above the project>/adea-worktrees"
                 value={typedFolder() ?? props.worktreeFolder}
                 disabled={changingFolder()}
                 onValueChange={setTypedFolder}
@@ -505,6 +511,11 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
             >
               {folderLabel()}
             </span>
+            <Show when={!props.worktreeFolder}>
+              <span class="text-xs text-muted-foreground" data-slot="worktree-folder-standalone">
+                {STANDALONE_WORKTREE_NOTE}
+              </span>
+            </Show>
           </div>
           <Show when={props.worktreeFolder}>
             <Button

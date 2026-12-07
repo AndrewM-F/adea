@@ -24,7 +24,8 @@ import {
 } from '../src/execution/session-execution-context'
 import type { DevRuntimeService } from '../src/platform'
 import { modeChoiceDetail, setupModes } from '../src/sidebar/new-session-menu'
-import { newSessionExecution, sandboxCapabilityOf } from '../src/sidebar/session-execution'
+import { sandboxCapabilityOf } from '../src/machines/machine-execution'
+import { newSessionExecution } from '../src/sidebar/session-execution'
 
 const scope: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',

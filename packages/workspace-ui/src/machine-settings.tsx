@@ -226,6 +226,7 @@ export function MachineSettings(props: MachineSettingsProps) {
           <MachinePermissions
             target={target}
             runtime={props.runtime}
+            fleet={fleet()}
             local={props.localPermissions}
           />
         )}
@@ -382,11 +383,15 @@ function MachineExecution(props: {
     setSaving(true)
     setError(undefined)
     try {
+      // What the person sees decides: Sandbox reads its Docker Sandboxes check (adea#336).
       await writeMachineDefault(
         props.target,
         mode,
-        current,
-        { local: props.local, ...(props.runtime ? { runtime: props.runtime } : {}) },
+        { ...current, capabilities: capabilities() ?? current.capabilities },
+        {
+          local: props.local,
+          ...(props.runtime ? { runtime: props.runtime } : {}),
+        },
         access()
       )
       props.onSaved()
@@ -681,10 +686,22 @@ function RemoteHarnesses(props: {
 function MachinePermissions(props: {
   target: MachineTarget
   runtime?: DevRuntimeService
+  fleet: PrerequisiteFleet
   local?: () => JSX.Element
 }) {
-  const sandbox = () =>
-    executionCapabilities({ hostId: props.target.id, reachable: !props.target.off }).sandbox
+  // Sandbox reads the machine's Docker Sandboxes check, as Execution and New session do (adea#336).
+  onSettled(() => {
+    void fleetMachinePrerequisites(props.fleet)
+      .read(props.target.id)
+      .catch(() => undefined)
+  })
+  const sandbox = () => {
+    const report = props.fleet.state(props.target.id).report
+    return withPrerequisites(
+      executionCapabilities({ hostId: props.target.id, reachable: !props.target.off }),
+      report ? machinePrerequisiteSnapshot(props.target.id, report) : undefined
+    ).sandbox
+  }
   return (
     <>
       <SettingsSection title="Isolation">

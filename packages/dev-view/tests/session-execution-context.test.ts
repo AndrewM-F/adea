@@ -257,6 +257,70 @@ describe('the context comes from the host', () => {
   })
 })
 
+describe('a new session opens its terminal (adea#336)', () => {
+  // The host records every session `preparing` and nothing but a terminal moves it on, so a
+  // context that read the record's `preparing` never let the first terminal be asked for: the
+  // windows11 run sat on "Session starting" with no dev.terminal.create (Linux and macOS too).
+  const WIN_PRIMARY: Worktree = {
+    id: 'wt-primary',
+    kind: 'primary',
+    lifecycle: 'ready',
+    canonicalRoot: 'C:\\work\\q336\\proj',
+  }
+  const WIN_SESSION_WT: Worktree = {
+    id: 'wt-session',
+    kind: 'managed',
+    lifecycle: 'ready',
+    canonicalRoot: 'C:\\work\\q336\\data\\dev-runtime\\managed-worktrees\\r\\one',
+  }
+
+  test('a just-created Local or Worktree session is ready once its worktree is', () => {
+    const local = read(session({ state: 'preparing', worktreeId: 'wt-primary' }), [
+      WIN_PRIMARY,
+      WIN_SESSION_WT,
+    ])
+    expect(local).toMatchObject({
+      mode: 'local',
+      resource: { kind: 'checkout', path: WIN_PRIMARY.canonicalRoot },
+      state: 'ready',
+    })
+    const worktree = read(session({ state: 'preparing', executionMode: 'worktree' }), [
+      WIN_PRIMARY,
+      WIN_SESSION_WT,
+    ])
+    expect(worktree).toMatchObject({ mode: 'worktree', state: 'ready' })
+    // A worktree still being made keeps the session starting.
+    expect(
+      read(session({ state: 'preparing' }), [
+        WIN_PRIMARY,
+        { ...WIN_SESSION_WT, lifecycle: 'creating' },
+      ]).state
+    ).toBe('preparing')
+  })
+
+  test('its first terminal create reaches the host', async () => {
+    const host = fakeHost(() => [WIN_PRIMARY, WIN_SESSION_WT])
+    const record = session({ state: 'preparing', worktreeId: 'wt-primary' })
+    const { resolver, runtime } = routed(host, record)
+    expect((await resolver.settled())?.state).toBe('ready')
+    const reply = await runtime.execute(terminal('wt-primary'))
+    expect(reply.ok).toBe(true)
+    expect(host.terminals).toEqual([{ worktreeId: 'wt-primary', runtimeSessionId: 'session-1' }])
+  })
+
+  test('a Sandbox record still starting stays starting while its report cannot be read', () => {
+    const context = read(
+      session({
+        state: 'preparing',
+        executionMode: 'sandbox',
+        worktreeId: 'sbx-1',
+      }),
+      [WIN_PRIMARY]
+    )
+    expect(context.state).toBe('preparing')
+  })
+})
+
 describe('session switching', () => {
   test('a switch aborts the read in flight and its late reply is discarded', async () => {
     const seen: (SessionExecutionContext | undefined)[] = []

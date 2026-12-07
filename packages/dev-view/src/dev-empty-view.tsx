@@ -11,7 +11,14 @@
  * primary and secondary action); presentation is its own, with no Dev-specific
  * paragraph styling.
  */
-import { FolderOpen, GitBranch, Plug, ServerOff, TerminalSquare } from '@lucide/solid'
+import {
+  FolderOpen,
+  GitBranch,
+  Plug,
+  ServerOff,
+  TerminalSquare,
+  TriangleAlert,
+} from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -46,6 +53,8 @@ type DevEmptyCircumstance =
   | 'terminal-kept'
   /** The machine holding an approved folder is not connected. */
   | 'machine-offline'
+  /** The project's last session start failed; the detail says why. */
+  | 'start-failed'
 
 type Copy = Readonly<{ icon: () => JSX.Element; title: string; detail: string }>
 
@@ -90,6 +99,11 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
     icon: () => <ServerOff aria-hidden="true" />,
     title: 'Machine not connected',
     detail: 'Reconnect the machine from the Agents pane.',
+  },
+  'start-failed': {
+    icon: () => <TriangleAlert class="text-destructive" aria-hidden="true" />,
+    title: 'Session didn’t start',
+    detail: 'Start a session to try again.',
   },
 }
 
@@ -200,7 +214,8 @@ export function DevEmptyView(props: DevEmptyViewProps) {
   // with no session leads with New session; Add project then steps down, and
   // otherwise leads on its own.
   const newSession = () =>
-    props.circumstance === 'no-session' && props.onNewSession
+    (props.circumstance === 'no-session' || props.circumstance === 'start-failed') &&
+    props.onNewSession
       ? { label: 'New session', run: () => props.onNewSession?.() }
       : undefined
   const primary = () =>

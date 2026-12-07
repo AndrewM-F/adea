@@ -404,8 +404,12 @@ describe('source control settings', () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
     const { container, writes } = folderSetting(gitbutler, async () => '/Users/x/Worktrees')
     expect(container.querySelector('[data-slot="worktree-folder"]')?.textContent).toBe(
-      '<project folder>/adea-worktrees/<repo>/<name>'
+      '<folder above the project>/adea-worktrees/<repo>/<name>'
     )
+    // A project added on its own has no folder above it: the setting says where its worktrees go.
+    expect(
+      container.querySelector('[data-slot="worktree-folder-standalone"]')?.textContent
+    ).toContain('ADEA’s data folder')
     browseButton(container)!.click()
     await waitFor(() => writes.length > 0, 'the folder saved')
     expect(calls).toContain('authorize:/Users/x/Worktrees')

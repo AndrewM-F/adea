@@ -369,7 +369,8 @@ describe('prerequisites as the execution modes read them (#330)', () => {
       prerequisites: ['git'],
       hint: 'Needs Git.',
     })
-    expect(withMissing.sandbox.state).toBe('unsupported')
+    // Sandbox on This computer reads its Docker Sandboxes check (adea#336): an update is setup.
+    expect(withMissing.sandbox).toMatchObject({ state: 'needs_setup' })
     expect(withPrerequisites(capabilities, undefined)).toBe(capabilities)
     expect(
       newSessionExecution({
@@ -481,5 +482,62 @@ describe('the mode mark on a session tab', () => {
       renamed.querySelector('[data-execution-mode]')?.getAttribute('data-execution-mode')
     ).toBe('worktree')
     expect(renamed.textContent).toContain('Renamed')
+  })
+})
+
+const sandboxReport = (state: PrerequisiteStatus['state']): HostPrerequisiteReport => ({
+  ...prerequisiteReport('ready'),
+  prerequisites: [
+    prerequisiteStatus('git', 'ready', {}),
+    prerequisiteStatus(
+      'docker-sandboxes',
+      state,
+      state === 'ready' ? {} : { reason: 'not_installed' }
+    ),
+  ],
+})
+
+describe('Setup and Settings read Sandbox as New session does (adea#336)', () => {
+  test("This computer's Sandbox is ready once sbx is, though no provider answered the read", async () => {
+    const [local, ssh] = machineTargets({
+      ssh: [{ name: 'alpha', state: 'connected' } as never],
+    })
+    const prefs = localPreferences({ executionMode: null, worktrees: 'auto' })
+    const snapshot = await readMachineExecution(local!, {
+      local: prefs.local,
+      browserPlatform: 'Win32',
+    })
+    expect(snapshot.capabilities.sandbox.state).toBe('unsupported')
+    const shown = withPrerequisites(
+      snapshot.capabilities,
+      machinePrerequisiteSnapshot('local', sandboxReport('ready'))
+    )
+    expect(shown.sandbox).toEqual({ mode: 'sandbox', state: 'ready' })
+    expect(
+      newSessionExecution({
+        gitbutler: undefined,
+        worktreesOff: false,
+        prerequisites: machinePrerequisiteSnapshot('local', sandboxReport('ready')),
+      }).capabilities.sandbox
+    ).toEqual(shown.sandbox)
+    // Saving Sandbox as the default goes through with what the person saw.
+    await writeMachineDefault(local!, 'sandbox', { ...snapshot, capabilities: shown }, prefs, {
+      writable: true,
+    })
+    expect(prefs.writes).toEqual([{ executionMode: 'sandbox' }])
+    // Missing sbx is setup; another machine is never read from This computer's check.
+    expect(
+      withPrerequisites(
+        snapshot.capabilities,
+        machinePrerequisiteSnapshot('local', sandboxReport('missing'))
+      ).sandbox.state
+    ).toBe('needs_setup')
+    const remote = await readMachineExecution(ssh!, { local: prefs.local })
+    expect(
+      withPrerequisites(
+        remote.capabilities,
+        machinePrerequisiteSnapshot(ssh!.id, sandboxReport('ready'))
+      ).sandbox.state
+    ).toBe('unsupported')
   })
 })

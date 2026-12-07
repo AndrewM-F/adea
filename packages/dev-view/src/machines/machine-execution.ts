@@ -396,15 +396,58 @@ export async function listMachineRoots(
 }
 
 /**
+ * Sandbox on This computer from its Docker Sandboxes prerequisite (#330), as the host's Sandbox
+ * provider reads the same check (adea#329): ready starts; anything else needs setup with its one
+ * line, or cannot run here at all. No answer leaves Sandbox off rather than guessing.
+ */
+export function sandboxCapabilityOf(
+  snapshot: MachinePrerequisiteSnapshot | undefined
+): ExecutionModeCapability | undefined {
+  const item = snapshot?.items.find((entry) => entry.id === 'docker-sandboxes')
+  if (!item) return undefined
+  if (item.state === 'ready') return { mode: 'sandbox', state: 'ready' }
+  if (item.state === 'unsupported')
+    return {
+      mode: 'sandbox',
+      state: 'unsupported',
+      reason: 'platform',
+      hint: item.detail ?? 'Docker Sandboxes cannot run on this machine.',
+    }
+  const hint =
+    item.state === 'installing'
+      ? 'Docker Sandboxes is installing.'
+      : item.state === 'outdated'
+        ? 'Update Docker Sandboxes.'
+        : item.state === 'missing' && !item.detail
+          ? 'Install Docker Sandboxes.'
+          : (item.detail ?? 'Docker Sandboxes did not answer.')
+  return {
+    mode: 'sandbox',
+    state: 'needs_setup',
+    prerequisites: ['docker-sandboxes'],
+    hint,
+  }
+}
+
+/**
  * Capabilities with what the machine still lacks (#330): a mode the host can run but whose
  * required prerequisites are not ready needs setup first. An unsupported mode stays unsupported,
- * and a missing snapshot changes nothing (no answer is not a refusal).
+ * and a missing snapshot changes nothing (no answer is not a refusal). On This computer, Sandbox
+ * with no provider answer reads its Docker Sandboxes check, as New session does: Setup and
+ * Settings › Machines read "Not available" with sbx ready otherwise (adea#336).
  */
 export function withPrerequisites(
   capabilities: Readonly<Record<ExecutionMode, ExecutionModeCapability>>,
   snapshot: MachinePrerequisiteSnapshot | undefined
 ): Readonly<Record<ExecutionMode, ExecutionModeCapability>> {
   if (!snapshot) return capabilities
+  const unanswered =
+    capabilities.sandbox.state === 'unsupported' &&
+    capabilities.sandbox.reason === 'provider_unavailable'
+  const sandbox =
+    unanswered && snapshot.machineId === LOCAL_FOLDER_HOST_ID
+      ? (sandboxCapabilityOf(snapshot) ?? capabilities.sandbox)
+      : capabilities.sandbox
   const apply = (capability: ExecutionModeCapability): ExecutionModeCapability => {
     if (capability.state !== 'ready') return capability
     const missing = missingPrerequisites(snapshot, capability.mode)
@@ -419,6 +462,6 @@ export function withPrerequisites(
   return {
     local: apply(capabilities.local),
     worktree: apply(capabilities.worktree),
-    sandbox: apply(capabilities.sandbox),
+    sandbox: apply(sandbox),
   }
 }
