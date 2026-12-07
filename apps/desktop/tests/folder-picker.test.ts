@@ -68,8 +68,8 @@ describe('folder picker (#243)', () => {
     expect(runs).toBe(2)
   })
 
-  test('other platforms keep the native dialog', async () => {
-    const pick = createFolderPicker({ platform: 'linux', native })
+  test('Windows keeps the native dialog', async () => {
+    const pick = createFolderPicker({ platform: 'win32', native, home: 'C:\\Users\\me' })
     expect(await pick({})).toEqual(['/from/electrobun'])
   })
 
@@ -92,8 +92,8 @@ describe('file picker (terminal agent toolbar)', () => {
     expect(pickedFiles('relative\n/abs\n')).toEqual(['/abs'])
   })
 
-  test('other platforms use the native dialog', async () => {
-    const pick = createFilePicker({ platform: 'linux', native })
+  test('Windows uses the native dialog', async () => {
+    const pick = createFilePicker({ platform: 'win32', native, home: 'C:\\Users\\me' })
     expect(await pick({})).toEqual(['/from/electrobun'])
   })
 
@@ -119,5 +119,87 @@ describe('file picker (terminal agent toolbar)', () => {
       'D:\\code',
       'C:\\Users\\me',
     ])
+  })
+})
+
+// #336 omarchy: Electrobun's Linux dialog is a GTK dialog on the main thread; while it was open
+// every dev request hung. Linux choosers run in their own child and never reach `native`.
+describe('Linux choosers run in a child, never on the main thread', () => {
+  const blocking = async (): Promise<readonly string[]> => {
+    throw new Error('the GTK dialog on the main thread must not open')
+  }
+  const finder =
+    (...present: string[]) =>
+    (name: string) =>
+      present.includes(name) ? `/usr/bin/${name}` : undefined
+
+  test('zenity picks several files, starting in the folder asked for', async () => {
+    const seen: Array<{ executable: string; argv: readonly string[] }> = []
+    const run: FolderPickRunner = async (executable, argv) => {
+      seen.push({ executable, argv })
+      return { code: 0, stdout: '/home/me/a.png\n/home/me/b c.txt\n' }
+    }
+    const pick = createFilePicker({
+      platform: 'linux',
+      native: blocking,
+      run,
+      find: finder('zenity', 'kdialog', 'python3'),
+      home: '/home/me',
+    })
+    expect(await pick({})).toEqual(['/home/me/a.png', '/home/me/b c.txt'])
+    expect(seen[0]?.executable).toBe('/usr/bin/zenity')
+    expect(seen[0]?.argv).toContain('--multiple')
+    expect(seen[0]?.argv).toContain('--filename=/home/me/')
+  })
+
+  test('without zenity, kdialog; without either, GTK through python3', async () => {
+    const seen: string[] = []
+    const run: FolderPickRunner = async (executable, argv) => {
+      seen.push(`${executable} ${argv.includes('--getexistingdirectory') ? 'dir' : argv[2]}`)
+      return { code: 0, stdout: '/home/me/proj\n' }
+    }
+    const kde = createFolderPicker({
+      platform: 'linux',
+      native: blocking,
+      run,
+      find: finder('kdialog', 'python3'),
+      home: '/home/me',
+    })
+    expect(await kde({ startingFolder: '~/proj' })).toEqual(['/home/me/proj'])
+    const gtk = createFolderPicker({
+      platform: 'linux',
+      native: blocking,
+      run,
+      find: finder('python3'),
+      home: '/home/me',
+    })
+    expect(await gtk({})).toEqual(['/home/me/proj'])
+    expect(seen).toEqual(['/usr/bin/kdialog dir', '/usr/bin/python3 folder'])
+  })
+
+  test('a cancel, a missing GTK binding or no chooser at all is no pick, never the GTK dialog', async () => {
+    for (const answer of [{ code: 1, stdout: '' }, { code: 3, stdout: '' }, null] as const) {
+      const pick = createFilePicker({
+        platform: 'linux',
+        native: blocking,
+        run: async () => answer,
+        find: finder('python3'),
+        home: '/home/me',
+      })
+      expect(await pick({})).toEqual([])
+    }
+    let ran = false
+    const none = createFolderPicker({
+      platform: 'linux',
+      native: blocking,
+      run: async () => {
+        ran = true
+        return { code: 0, stdout: '/x\n' }
+      },
+      find: finder(),
+      home: '/home/me',
+    })
+    expect(await none({})).toEqual([])
+    expect(ran).toBe(false)
   })
 })

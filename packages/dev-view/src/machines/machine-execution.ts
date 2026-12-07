@@ -210,6 +210,13 @@ export type MachineExecutionSnapshot = Readonly<{
   /** `legacy`: what the old Worktrees switch means here; nothing is stored until a choice. */
   origin: 'stored' | 'legacy'
   capabilities: Readonly<Record<ExecutionMode, ExecutionModeCapability>>
+  /**
+   * What a project's override can choose under the current default. Unlike the machine's own
+   * default (choosing Worktree there takes GitButler off the checkout), an override leaves the
+   * default as it is, so while GitButler manages the checkout Worktree is unavailable with its
+   * reason, as New session would refuse it (#336 Q10). The same as `capabilities` otherwise.
+   */
+  projectCapabilities: Readonly<Record<ExecutionMode, ExecutionModeCapability>>
   /** This computer's GitButler state, when the runtime reported one. */
   gitbutler?: GitButlerState
 }>
@@ -243,15 +250,17 @@ export async function readMachineExecution(
   }>
 ): Promise<MachineExecutionSnapshot> {
   if (target.id !== LOCAL_FOLDER_HOST_ID) {
+    const capabilities = executionCapabilities({
+      hostId: target.id,
+      reachable: !target.off,
+      ...(deps.sandbox ? { sandbox: deps.sandbox } : {}),
+    })
     return {
       machineId: target.id,
       defaultMode: target.storedMode ?? 'local',
       origin: target.storedMode ? 'stored' : 'legacy',
-      capabilities: executionCapabilities({
-        hostId: target.id,
-        reachable: !target.off,
-        ...(deps.sandbox ? { sandbox: deps.sandbox } : {}),
-      }),
+      capabilities,
+      projectCapabilities: capabilities,
     }
   }
   const [preference, gitbutler] = await Promise.all([
@@ -263,17 +272,27 @@ export async function readMachineExecution(
     platform,
     gitbutler: legacyGitButler(gitbutler),
   })
+  const facts = {
+    hostId: target.id,
+    platform,
+    reachable: true,
+    ...(deps.sandbox ? { sandbox: deps.sandbox } : {}),
+  }
   return {
     machineId: target.id,
     defaultMode: resolved.mode,
     origin: resolved.origin,
-    capabilities: executionCapabilities({
-      hostId: target.id,
-      platform,
-      reachable: true,
-      // Settings chooses the machine's next default. GitButler holds worktrees
-      // off under the current Local default, but must not block changing it.
-      ...(deps.sandbox ? { sandbox: deps.sandbox } : {}),
+    // Settings chooses the machine's next default. GitButler holds worktrees
+    // off under the current Local default, but must not block changing it.
+    capabilities: executionCapabilities(facts),
+    // A project override keeps that default, so GitButler's hold applies to it: the host's own
+    // answer, worktrees off with a GitButler ADEA drives (what New session checks).
+    projectCapabilities: executionCapabilities({
+      ...facts,
+      gitButlerMode:
+        resolved.mode === 'local' &&
+        gitbutler?.worktrees === false &&
+        legacyGitButler(gitbutler) === 'supported',
     }),
     ...(gitbutler ? { gitbutler } : {}),
   }

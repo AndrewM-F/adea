@@ -24,6 +24,8 @@ type SbxRunOptions = Readonly<{
   stdin?: string
   timeoutMs?: number
   signal?: AbortSignal
+  /** How much stdout to keep (4 MiB by default); past it the call fails, never cut silently. */
+  maxOutput?: number
 }>
 
 /** Runs `sbx <args>`; resolves with its exit code and output, rejects only when it cannot start. */
@@ -99,8 +101,12 @@ export function createSbxRunner(facts: HostFacts = readHostFacts()): SbxRun {
       })
       let stdout = ''
       let stderr = ''
+      // Output past the cap is cut, and a cut answer is never a success: a delete's export must
+      // not write a truncated patch and call the work saved.
+      let cut = false
       child.stdout.on('data', (chunk: Buffer) => {
-        if (stdout.length < MAX_OUTPUT) stdout += chunk.toString('utf8')
+        if (stdout.length < (options.maxOutput ?? MAX_OUTPUT)) stdout += chunk.toString('utf8')
+        else cut = true
       })
       child.stderr.on('data', (chunk: Buffer) => {
         if (stderr.length < MAX_OUTPUT) stderr += chunk.toString('utf8')
@@ -123,7 +129,15 @@ export function createSbxRunner(facts: HostFacts = readHostFacts()): SbxRun {
       }
       options.signal?.addEventListener('abort', onAbort, { once: true })
       child.on('error', (error) => finish(() => reject(error)))
-      child.on('close', (code) => finish(() => resolve({ exitCode: code ?? -1, stdout, stderr })))
+      child.on('close', (code) =>
+        finish(() =>
+          resolve(
+            cut && code === 0
+              ? { exitCode: 125, stdout, stderr: `${stderr}\nsbx output was cut short` }
+              : { exitCode: code ?? -1, stdout, stderr }
+          )
+        )
+      )
       child.stdin.end(options.stdin ?? '')
     })
 }

@@ -179,6 +179,10 @@ Remote is a location, not a mode. The shared contract is
   Migration never chooses Sandbox. Choosing Local or Worktree also writes the
   matching `worktrees` value so an older host behaves the same. With
   GitButler managing the checkout, Worktree is unavailable rather than failing.
+  The machine's own default can still be changed to Worktree (that turns
+  GitButler's hold off), but a project override keeps the default as it is, so
+  Settings and the project's settings show Worktree unavailable for overrides,
+  with its one-line reason, while GitButler manages the checkout (#336 Q10).
 - Providers (`ExecutionProvider`) prepare, resume, stop, archive and remove a
   session's `SessionExecutionContext`, which carries the exact host, mode,
   resource and a generation. Routing a command uses only that context
@@ -250,6 +254,24 @@ Remote is a location, not a mode. The shared contract is
   0.55.0), and `sbx run -d` restores them. A restored session reads stopped
   with Restart, which runs `sbx run -d`; Delete starts a stopped sandbox the
   same way before it exports the session's work.
+- Delete exports every part of the work the guest's `git status
+  --untracked-files=all` names into `<data>/dev-runtime/sandboxes/handoff/<name>/`:
+  `commits.patch` (`git format-patch` after the session's start),
+  `changes.diff` (tracked and untracked changes, binary), `untracked.tar`
+  with `untracked.txt` (untracked files that are not ignored, byte for byte),
+  and the branch under `refs/adea/sandboxes/<name>/*` when the sandbox remote
+  answers. A part that cannot be written refuses the delete and keeps the
+  sandbox; a fetched branch never stands in for uncommitted or untracked work
+  (#336 Q18). A sandbox already gone has nothing to export. Before the person
+  confirms, Settings › Archived sessions reads `dev.session.get
+  { includeWork: true }`: `RuntimeSession.work` counts the guest's uncommitted
+  and untracked files and commits (`unknown` when the guest does not answer),
+  read with the sandbox started for the read and stopped again, and the
+  confirmation names them.
+- A closed Worktree session is always archived, never deleted, whatever its
+  `hasActivity`: its worktree keeps every file after the archive, and the
+  archived session is the way back to it (#336 Q32). The archive list never
+  clears one.
 - `dev.terminal.create` for a Sandbox session runs the provider's pane launch
   on a host PTY (`sbx exec -it <name> tmux new-session -A -s <pane> -c <guest
   folder>`, the SSH agent dropped, never kept as a host shell). A pane whose

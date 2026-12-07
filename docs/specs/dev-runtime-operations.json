@@ -1732,7 +1732,7 @@
     "dev.session.get": {
       "capabilities": ["dev.session.read"],
       "resource": "runtime_session:required",
-      "body": "{ runtimeSessionId: string }",
+      "body": "{ runtimeSessionId: string; includeWork?: boolean }",
       "reply": "RuntimeSession"
     },
     "dev.session.launchDefault": {

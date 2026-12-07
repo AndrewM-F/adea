@@ -37,11 +37,17 @@ export function terminalHostsAgent(
 
 /**
  * Whether a session holds an agent prompt, or may (an older record): worth an archive entry. A
- * Sandbox session always is: its sandbox holds the work, and only Delete on the archive shelf may
- * remove it (adea#336 Q18: an empty sandbox session was archived, then deleted with its sandbox).
+ * Sandbox or Worktree session always is: its sandbox or worktree outlives the archive with its
+ * files, and the archived record is the only way back to it (adea#336 Q18: an empty sandbox
+ * session was archived, then deleted with its sandbox; Q32: a closed Worktree session's record
+ * went while its dirty worktree stayed, with no session left to reach it from).
  */
 export function worthArchiving(
   session: Pick<RuntimeSession, 'hasActivity' | 'executionMode'>
 ): boolean {
-  return session.executionMode === 'sandbox' || session.hasActivity !== false
+  return (
+    session.executionMode === 'sandbox' ||
+    session.executionMode === 'worktree' ||
+    session.hasActivity !== false
+  )
 }

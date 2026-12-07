@@ -33,7 +33,11 @@ describe('worthArchiving', () => {
 
   test('a Sandbox session is always kept: only Delete removes its sandbox (#336 Q18)', () => {
     expect(worthArchiving({ hasActivity: false, executionMode: 'sandbox' })).toBe(true)
-    expect(worthArchiving({ hasActivity: false, executionMode: 'worktree' })).toBe(false)
+  })
+
+  test('a Worktree session is always kept: its worktree outlives the archive (#336 Q32)', () => {
+    expect(worthArchiving({ hasActivity: false, executionMode: 'worktree' })).toBe(true)
+    expect(worthArchiving({ hasActivity: false, executionMode: 'local' })).toBe(false)
   })
 })
 

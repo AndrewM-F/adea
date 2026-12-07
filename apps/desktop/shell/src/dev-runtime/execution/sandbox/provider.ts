@@ -16,10 +16,14 @@
 // - A Docker Sandboxes restart stops every sandbox and loses the guest's tmux state. A sandbox
 //   found stopped that ADEA did not stop is reported as stopped by something else, with a
 //   restart action; its panes are reported lost, never presented as surviving.
-// - Stop is `sbx stop`, archive is stop and keep, delete exports the session's work first (the
-//   `sandbox-<name>` remote, else `git format-patch` from the guest) and only then removes the
-//   sandbox with `sbx rm --force`. `refs/sandboxes/*` left in the base repository are cleaned on
-//   delete. `sbx stop` drops the git remote, so a delete starts a stopped sandbox to export it.
+// - Stop is `sbx stop`, archive is stop and keep, delete exports the session's work first and only
+//   then removes the sandbox with `sbx rm --force`: commits as `git format-patch`, uncommitted
+//   changes as a binary diff, untracked files (not ignored) as a tar with their list, and the
+//   branch from the `sandbox-<name>` remote when it answers. Each part the guest's status says
+//   exists must be written, or the delete is refused and the sandbox kept: a fetched branch never
+//   stands in for uncommitted or untracked work (#336 Q18, an untracked guest file was lost).
+//   `refs/sandboxes/*` left in the base repository are cleaned on delete. `sbx stop` drops the
+//   git remote, so a delete starts a stopped sandbox to export it.
 // - Published ports bind 127.0.0.1 on this host. A guest server that listens on loopback only
 //   cannot be reached through them; that is reported (`loopback_only`) so the person can bind it
 //   to 0.0.0.0.
@@ -339,6 +343,8 @@ type SandboxHandoff = Readonly<{
   commitsPath?: string
   /** Uncommitted changes (tracked and untracked), as a binary diff. */
   changesPath?: string
+  /** Untracked files (not ignored), byte for byte, as a tar; their paths in `untracked.txt`. */
+  untrackedPath?: string
   /** Where the branch was fetched in the base repository, when the sandbox remote answered. */
   ref?: string
 }>
@@ -405,6 +411,12 @@ export type SandboxExecutionProvider = ExecutionProvider &
     publishPort(context: SessionExecutionContext, guestPort: number): Promise<SandboxPort>
     unpublishPort(context: SessionExecutionContext, hostPort: number): Promise<void>
     workState(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
+    /**
+     * The guest's unsaved work for a delete confirmation, read even while the sandbox is stopped
+     * (an archived session's always is): it is started for the read and stopped again after, so
+     * a cancelled delete leaves it as it was. Undefined when the guest cannot be read.
+     */
+    workBeforeDelete(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
     handoff(context: SessionExecutionContext): Promise<SandboxHandoff>
     /**
      * Retries the removal of sandboxes a failed create left behind (records still `creating`
@@ -450,6 +462,50 @@ function isMainCheckout(root: string): boolean {
     return statSync(join(root, '.git')).isDirectory()
   } catch {
     return false
+  }
+}
+
+/**
+ * The guest's status script: `git status` with every untracked file listed, then the commits
+ * after the session's start (`1` when the start is unknown: assume there are some).
+ */
+const WORK_STATUS_SCRIPT =
+  'cd "$1" && git status --porcelain --untracked-files=all && echo "@@" && if [ -n "$2" ]; then git rev-list --count "$2..HEAD"; else echo 1; fi'
+
+/** How much a delete's export may carry from the guest in one answer (patches, diff, tar). */
+const EXPORT_MAX_OUTPUT = 256 * 1024 * 1024
+
+/** Untracked files that are not ignored, as a tar, base64 so it survives the text pipe. */
+const UNTRACKED_TAR_SCRIPT =
+  'cd "$1" && t=$(mktemp) && git ls-files --others --exclude-standard -z | tar --null -T - -cf "$t" && base64 "$t"; s=$?; rm -f "$t"; exit $s'
+
+/** The work the status script found, or undefined for an answer it cannot read. */
+export function parseWorkStatus(stdout: string):
+  | (SessionWorkState &
+      Readonly<{
+        uncommitted: number
+        untracked: number
+        commits: number
+        untrackedPaths: string[]
+      }>)
+  | undefined {
+  const at = stdout.lastIndexOf('@@')
+  if (at < 0) return undefined
+  const commits = Number.parseInt(stdout.slice(at + 2).trim(), 10)
+  if (!Number.isFinite(commits) || commits < 0) return undefined
+  const lines = stdout
+    .slice(0, at)
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+  const untrackedPaths = lines.filter((line) => line.startsWith('?? ')).map((line) => line.slice(3))
+  const uncommitted = lines.length - untrackedPaths.length
+  return {
+    dirty: lines.length > 0,
+    unpushed: commits > 0,
+    uncommitted,
+    untracked: untrackedPaths.length,
+    commits,
+    untrackedPaths,
   }
 }
 
@@ -520,6 +576,22 @@ export function createSandboxExecutionProvider(
   /** `sbx exec <name> sh -c <script> sh <args…>`: arguments never become shell text. */
   function guest(name: string, script: string, args: readonly string[] = [], timeoutMs?: number) {
     return sbx(['exec', name, 'sh', '-c', script, 'sh', ...args], timeoutMs)
+  }
+
+  /** A guest script whose whole answer is a delete's export: a larger cap, never cut silently. */
+  async function guestExport(name: string, script: string, args: readonly string[]) {
+    try {
+      return await input.sbx(['exec', name, 'sh', '-c', script, 'sh', ...args], {
+        timeoutMs: 300_000,
+        maxOutput: EXPORT_MAX_OUTPUT,
+      })
+    } catch (error) {
+      throw new ProviderExecutionError(
+        'prerequisite_missing',
+        error instanceof Error ? error.message : 'Docker Sandboxes could not be run',
+        'sbx_unavailable'
+      )
+    }
   }
 
   async function listed(name: string): Promise<SbxListEntry | 'missing' | 'unknown'> {
@@ -735,43 +807,68 @@ export function createSandboxExecutionProvider(
 
   async function exportWork(record: SandboxRecord): Promise<SandboxHandoff> {
     const dir = join(input.handoffDir, record.name)
+    const exportFailed = (what: string) =>
+      new ProviderExecutionError(
+        'provider_failed',
+        `the sandbox's ${what} could not be exported; it is kept`,
+        'export_failed'
+      )
     let commitsPath: string | undefined
     let changesPath: string | undefined
+    let untrackedPath: string | undefined
     let ref: string | undefined
-    if (record.guestPath) {
+    // A sandbox already gone holds nothing left to save; any other must answer for its work.
+    if (record.guestPath && (await listed(record.name)) !== 'missing') {
       // Exec starts a stopped sandbox first.
-      const commits = await guest(
+      const status = await guest(
         record.name,
-        'cd "$1" && if [ -n "$2" ]; then git format-patch --stdout "$2..HEAD"; else git format-patch --stdout --root HEAD; fi',
+        WORK_STATUS_SCRIPT,
         [record.guestPath, record.baseSha ?? ''],
         300_000
       )
-      const changes = await guest(
-        record.name,
-        'cd "$1" && git add -A && git diff --cached --binary HEAD',
-        [record.guestPath],
-        300_000
-      )
-      if (commits.exitCode === 0 && changes.exitCode === 0) {
-        mkdirSync(dir, { recursive: true, mode: 0o700 })
-        if (commits.stdout.trim()) {
-          commitsPath = join(dir, 'commits.patch')
-          writeFileSync(commitsPath, commits.stdout, { mode: 0o600 })
-        }
-        if (changes.stdout.trim()) {
-          changesPath = join(dir, 'changes.diff')
-          writeFileSync(changesPath, changes.stdout, { mode: 0o600 })
-        }
-        if (!commitsPath && !changesPath) {
-          // Nothing to export, and that was proven.
-          writeFileSync(join(dir, 'empty'), '', { mode: 0o600 })
-        }
-      } else if (record.source === 'forge' || !record.guestPath) {
-        throw failure('sbx_failed', outputOf(commits.exitCode !== 0 ? commits : changes))
+      const work = status.exitCode === 0 ? parseWorkStatus(status.stdout) : undefined
+      if (!work) throw exportFailed('work')
+      const files: Array<[name: string, content: string | Buffer]> = []
+      if (work.commits > 0) {
+        const commits = await guestExport(
+          record.name,
+          'cd "$1" && if [ -n "$2" ]; then git format-patch --stdout "$2..HEAD"; else git format-patch --stdout --root HEAD; fi',
+          [record.guestPath, record.baseSha ?? '']
+        )
+        if (commits.exitCode !== 0) throw exportFailed('commits')
+        if (commits.stdout.trim()) files.push(['commits.patch', commits.stdout])
       }
+      if (work.dirty) {
+        const changes = await guestExport(
+          record.name,
+          'cd "$1" && git add -A && git diff --cached --binary HEAD',
+          [record.guestPath]
+        )
+        if (changes.exitCode !== 0 || !changes.stdout.trim()) throw exportFailed('changes')
+        files.push(['changes.diff', changes.stdout])
+      }
+      if (work.untracked > 0) {
+        const tar = await guestExport(record.name, UNTRACKED_TAR_SCRIPT, [record.guestPath])
+        const bytes =
+          tar.exitCode === 0 ? Buffer.from(tar.stdout.replace(/\s+/g, ''), 'base64') : undefined
+        if (!bytes || bytes.byteLength === 0) throw exportFailed('untracked files')
+        files.push(
+          ['untracked.tar', bytes],
+          ['untracked.txt', `${work.untrackedPaths.join('\n')}\n`]
+        )
+      }
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      for (const [name, content] of files) writeFileSync(join(dir, name), content, { mode: 0o600 })
+      if (files.some(([name]) => name === 'commits.patch')) commitsPath = join(dir, 'commits.patch')
+      if (files.some(([name]) => name === 'changes.diff')) changesPath = join(dir, 'changes.diff')
+      if (files.some(([name]) => name === 'untracked.tar'))
+        untrackedPath = join(dir, 'untracked.tar')
+      // Nothing to export, and that was proven.
+      if (files.length === 0) writeFileSync(join(dir, 'empty'), '', { mode: 0o600 })
     }
     if (record.source === 'clone') {
-      // The sandbox's own remote (present while it runs), into ADEA's handoff refs.
+      // The sandbox's own remote (present while it runs), into ADEA's handoff refs. A copy of the
+      // branch besides the patches: never instead of them.
       const remote = `sandbox-${record.name}`
       const target = `refs/adea/sandboxes/${record.name}/${record.branch}`
       const fetched = await input.git(
@@ -780,20 +877,10 @@ export function createSandboxExecutionProvider(
       )
       if (fetched.exitCode === 0) ref = target
     }
-    if (!commitsPath && !changesPath && !ref && record.guestPath) {
-      const proven = await guest(record.name, 'cd "$1" && git status --porcelain', [
-        record.guestPath,
-      ])
-      if (proven.exitCode !== 0 || proven.stdout.trim())
-        throw new ProviderExecutionError(
-          'provider_failed',
-          "the sandbox's work could not be exported; it is kept",
-          'export_failed'
-        )
-    }
     return {
       ...(commitsPath ? { commitsPath } : {}),
       ...(changesPath ? { changesPath } : {}),
+      ...(untrackedPath ? { untrackedPath } : {}),
       ...(ref ? { ref } : {}),
     }
   }
@@ -1112,16 +1199,42 @@ export function createSandboxExecutionProvider(
     async workState(context): Promise<SessionWorkState | undefined> {
       const record = requireRecord(context)
       if (!record.guestPath) return undefined
+      const result = await guest(record.name, WORK_STATUS_SCRIPT, [
+        record.guestPath,
+        record.baseSha ?? '',
+      ])
+      if (result.exitCode !== 0) return undefined
+      const work = parseWorkStatus(result.stdout)
+      if (!work) return undefined
+      const { untrackedPaths: _paths, ...state } = work
+      return state
+    },
+
+    async workBeforeDelete(context): Promise<SessionWorkState | undefined> {
+      let record = requireRecord(context)
+      if (!record.guestPath) return undefined
+      const entry = await listed(record.name)
+      // Gone already: nothing in it to lose.
+      if (entry === 'missing')
+        return { dirty: false, unpushed: false, uncommitted: 0, untracked: 0, commits: 0 }
+      if (entry === 'unknown') return undefined
+      const wasRunning = entry.state === 'running'
+      // Exec starts a stopped sandbox; it is stopped again after the read.
       const result = await guest(
         record.name,
-        'cd "$1" && git status --porcelain && echo "@@" && if [ -n "$2" ]; then git rev-list --count "$2..HEAD"; else echo 1; fi',
-        [record.guestPath, record.baseSha ?? '']
+        WORK_STATUS_SCRIPT,
+        [record.guestPath, record.baseSha ?? ''],
+        300_000
       )
+      if (!wasRunning) {
+        record = requireRecord(context)
+        await stopSandbox(record).catch(() => undefined)
+      }
       if (result.exitCode !== 0) return undefined
-      const [status = '', count = ''] = result.stdout.split('@@')
-      const commits = Number.parseInt(count.trim(), 10)
-      if (!Number.isFinite(commits)) return undefined
-      return { dirty: status.trim() !== '', unpushed: commits > 0 }
+      const work = parseWorkStatus(result.stdout)
+      if (!work) return undefined
+      const { untrackedPaths: _paths, ...state } = work
+      return state
     },
 
     async handoff(context): Promise<SandboxHandoff> {

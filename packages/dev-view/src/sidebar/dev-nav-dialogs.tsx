@@ -518,6 +518,22 @@ export function DevProjectSettingsDialog(
                       })),
                     ]}
                   />
+                  {/* Why Worktree is off here while GitButler manages the checkout (#336 Q10). */}
+                  <For
+                    each={EXECUTION_MODES.flatMap((mode) => {
+                      const capability = execution().capabilities[mode]
+                      return capability.state === 'unsupported' &&
+                        capability.reason === 'machine_mode'
+                        ? [{ mode, hint: capability.hint }]
+                        : []
+                    })}
+                  >
+                    {(entry) => (
+                      <Text variant="caption" tone="muted" data-project-mode-hint={entry.mode}>
+                        {EXECUTION_MODE_LABELS[entry.mode]}: {entry.hint}
+                      </Text>
+                    )}
+                  </For>
                 </div>
               )}
             </Show>

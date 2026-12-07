@@ -4,6 +4,7 @@ import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
 import {
   archivedSessionOutcome,
   archivedSessionProjects,
+  archivedWorkLine,
   archivedSessionsRevision,
   createArchivedSessionsClient,
   groupArchivedSessions,
@@ -181,4 +182,23 @@ test('without a bound runtime the client refuses instead of guessing a scope', a
     },
   } as unknown as DevRuntimeService
   await expect(createArchivedSessionsClient(runtime).list()).rejects.toThrow('local runtime')
+})
+
+// #336 Q18: the delete confirmation names what leaves the sandbox, and where it is saved.
+test('the work line counts uncommitted and untracked files and commits, or says it cannot', () => {
+  expect(
+    archivedWorkLine([undefined, { state: 'read', uncommitted: 0, untracked: 0, commits: 0 }])
+  ).toBeUndefined()
+  expect(
+    archivedWorkLine([
+      { state: 'read', uncommitted: 2, untracked: 0, commits: 0 },
+      { state: 'read', uncommitted: 0, untracked: 1, commits: 3 },
+    ])
+  ).toBe(
+    'Removes 2 uncommitted files, 1 untracked file and 3 commits from the sandbox. ADEA saves them to its handoff folder first.'
+  )
+  expect(archivedWorkLine([{ state: 'read', uncommitted: 1, untracked: 0, commits: 0 }])).toBe(
+    'Removes 1 uncommitted file from the sandbox. ADEA saves them to its handoff folder first.'
+  )
+  expect(archivedWorkLine([{ state: 'unknown' }])).toContain("can't be counted")
 })

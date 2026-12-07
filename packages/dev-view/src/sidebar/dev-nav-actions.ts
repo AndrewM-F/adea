@@ -398,13 +398,17 @@ export async function discardFailedSession(
 /**
  * Whether a session read from the host is worth an archive entry: an agent was prompted in it, or
  * the host cannot say (`hasActivity` absent, an older host). Only an explicit `false` is empty. A
- * Sandbox session is always kept: closing it stops its sandbox, and only Delete on the archive
- * shelf removes the sandbox (adea#336 Q18).
+ * Sandbox or Worktree session is always kept: closing it keeps its sandbox or worktree with every
+ * file, and only the archived record leads back to it (adea#336 Q18, Q32).
  */
 export function worthArchiving(
   session: Readonly<{ hasActivity?: unknown; executionMode?: unknown }> | undefined
 ): boolean {
-  return session?.executionMode === 'sandbox' || session?.hasActivity !== false
+  return (
+    session?.executionMode === 'sandbox' ||
+    session?.executionMode === 'worktree' ||
+    session?.hasActivity !== false
+  )
 }
 
 /** Ends a session's live terminals (best effort): a deleted session leaves no shell running. */

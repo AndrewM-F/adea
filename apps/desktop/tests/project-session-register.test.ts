@@ -12,12 +12,14 @@ import {
   sessionCreateExecutionMode,
   type ProjectSessionRuntime,
 } from '../shell/src/dev-runtime/project-session/register'
-import type {
-  ArchiveRecord,
-  DevCommand,
-  Project,
-  RuntimeSession,
-  Scope,
+import {
+  decodeRuntimeSession,
+  type ArchiveRecord,
+  type DevCommand,
+  type Project,
+  type RuntimeSession,
+  type RuntimeSessionWork,
+  type Scope,
 } from '../../../packages/types/src/dev-runtime'
 
 const scope: Scope = {
@@ -621,6 +623,75 @@ describe('project/session authority store', () => {
       expect(listed.items.map((entry) => entry.id)).toEqual([session.id])
       expect(runtime.getSession(session.id)?.archived).toBe(true)
       expect(removed).toEqual([])
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  // #336 Q18: the delete confirmation reads a Sandbox session's guest work first.
+  test('dev.session.get with includeWork adds the work of the session environment', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      let reads = 0
+      let answer: Promise<RuntimeSessionWork> = Promise.resolve({
+        state: 'read',
+        uncommitted: 2,
+        untracked: 1,
+        commits: 0,
+      })
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        readSessionWork: (entry) => {
+          if (entry.executionMode !== 'sandbox') return undefined
+          reads += 1
+          return answer
+        },
+      })
+      runtime.upsertProject(project)
+      runtime.upsertSession({ ...session, executionMode: 'sandbox' as const })
+      const get = provider(runtime, 'dev.session.get')
+      expect(
+        ((await get(command({ runtimeSessionId: session.id }))) as RuntimeSession).work
+      ).toBeUndefined()
+      expect(reads).toBe(0)
+      const read = (await get(
+        command({ runtimeSessionId: session.id, includeWork: true })
+      )) as RuntimeSession
+      expect(read.work).toEqual({ state: 'read', uncommitted: 2, untracked: 1, commits: 0 })
+      expect(decodeRuntimeSession(read)).toBeTruthy()
+      answer = Promise.reject(new Error('sbx not answering'))
+      const failed = (await get(
+        command({ runtimeSessionId: session.id, includeWork: true })
+      )) as RuntimeSession
+      expect(failed.work).toEqual({ state: 'unknown' })
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  // #336 Q32 (omarchy): an archived Worktree session went with the empty ones while its dirty
+  // worktree stayed. Its worktree outlives the archive, so the record is never cleared either.
+  test('the archive list never clears a Worktree session, prompted or not', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      runtime.upsertProject(project)
+      runtime.upsertSession({ ...session, executionMode: 'worktree' as const, hasActivity: false })
+      provider(
+        runtime,
+        'dev.session.archive'
+      )(command({ runtimeSessionId: session.id, expectedGeneration: session.generation }))
+      const listed = provider(runtime, 'dev.session.list')(command({ archived: true })) as {
+        items: RuntimeSession[]
+      }
+      expect(listed.items.map((entry) => entry.id)).toEqual([session.id])
+      expect(runtime.getSession(session.id)?.archived).toBe(true)
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

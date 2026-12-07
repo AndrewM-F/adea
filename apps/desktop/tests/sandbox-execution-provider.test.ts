@@ -16,6 +16,7 @@ import {
   forgeCloneUrl,
   guestBinding,
   parseSbxList,
+  parseWorkStatus,
   sandboxCapability,
   sandboxCapabilityState,
   sandboxName,
@@ -397,6 +398,84 @@ describe('lifecycle through applySessionLifecycle', () => {
     expect(deleted).toEqual([`refs/sandboxes/${name}/adea/${name}`])
     expect(gitHost.calls.some((call) => call[1] === 'remote' && call[2] === 'remove')).toBe(true)
     expect(providers.sandbox!.storedContext('session-1')).toBeUndefined()
+  })
+})
+
+// #336 Q18 (omarchy): deleting an archived Sandbox session lost an untracked guest file. Every
+// part of the guest's work its status names is exported, or the delete is refused.
+describe('delete keeps every part of the work', () => {
+  test('untracked files go into the handoff as a tar and a list, besides the diff', async () => {
+    const { made, sbx, handoffDir, base } = provider()
+    const context = await made.prepare(request(base))
+    const name = sandboxName('session-1')
+    sbx.sandboxes.get(name)!.untracked = ['notes.md', 'img/new.png']
+    await made.remove(await made.archive(context))
+    expect(readFileSync(join(handoffDir, name, 'untracked.tar'), 'utf8')).toBe(
+      'tar:notes.md,img/new.png'
+    )
+    expect(readFileSync(join(handoffDir, name, 'untracked.txt'), 'utf8')).toBe(
+      'notes.md\nimg/new.png\n'
+    )
+    expect(readFileSync(join(handoffDir, name, 'changes.diff'), 'utf8')).toContain('notes.md')
+    expect(sbx.sandboxes.has(name)).toBe(false)
+  })
+
+  test('a fetched branch never stands in for an export that failed: the sandbox is kept', async () => {
+    for (const part of ['status', 'changes', 'untracked'] as const) {
+      const { made, sbx, gitHost, base } = provider()
+      const context = await made.prepare(request(base))
+      const box = sbx.sandboxes.get(sandboxName('session-1'))!
+      box.untracked = ['notes.md']
+      box.failing.add(part)
+      await expect(made.remove(context)).rejects.toMatchObject({ providerCode: 'export_failed' })
+      expect(sbx.sandboxes.has(sandboxName('session-1'))).toBe(true)
+      expect(sbx.calls.some((call) => call[0] === 'rm')).toBe(false)
+      // The host fetch would have answered; it is not proof the work is saved.
+      expect(gitHost.calls.filter((call) => call[1] === 'update-ref')).toEqual([])
+    }
+  })
+
+  test('a sandbox already gone has nothing left to export and is let go', async () => {
+    const { made, sbx, base } = provider()
+    const context = await made.prepare(request(base))
+    sbx.sandboxes.clear()
+    await made.remove(context)
+    expect(made.storedContext('session-1')).toBeUndefined()
+  })
+
+  test('the work before a delete is counted, and a stopped sandbox is stopped again', async () => {
+    const { made, sbx, base } = provider()
+    const context = await made.prepare(request(base))
+    const name = sandboxName('session-1')
+    const box = sbx.sandboxes.get(name)!
+    box.dirty = true
+    box.untracked = ['a', 'b']
+    box.commits = 3
+    const archived = await made.archive(context)
+    expect(box.state).toBe('stopped')
+    expect(await made.workBeforeDelete(archived)).toEqual({
+      dirty: true,
+      unpushed: true,
+      uncommitted: 1,
+      untracked: 2,
+      commits: 3,
+    })
+    expect(box.state).toBe('stopped')
+    box.failing.add('status')
+    expect(await made.workBeforeDelete(archived)).toBeUndefined()
+  })
+
+  test('the status parse tells untracked from changed files', () => {
+    expect(parseWorkStatus(' M a\n?? b c\nR  d -> e\n@@\n2\n')).toEqual({
+      dirty: true,
+      unpushed: true,
+      uncommitted: 2,
+      untracked: 1,
+      commits: 2,
+      untrackedPaths: ['b c'],
+    })
+    expect(parseWorkStatus('@@\n0\n')).toMatchObject({ dirty: false, unpushed: false })
+    expect(parseWorkStatus('garbage')).toBeUndefined()
   })
 })
 

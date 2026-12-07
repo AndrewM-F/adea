@@ -554,6 +554,20 @@ describe('closing a session', () => {
     expect(calls.some(([operation]) => operation === 'dev.session.delete')).toBe(false)
   })
 
+  // #336 Q32 (omarchy): closing a Worktree session no agent was prompted in kept its dirty
+  // worktree but deleted the session, so nothing was left to reach or delete that worktree from.
+  test('closing a Worktree session with no activity keeps it archived, terminals and all', async () => {
+    const { result, calls } = await close(
+      { id: 's1', generation: 2, hasActivity: false, executionMode: 'worktree' },
+      [{ id: 't1', generation: 4, state: 'running' }]
+    )
+    expect(result).toEqual({ ok: true, value: 'archived' })
+    expect(calls).toEqual([
+      ['dev.session.get', { runtimeSessionId: 's1' }],
+      ['dev.session.archive', { runtimeSessionId: 's1', expectedGeneration: 2 }],
+    ])
+  })
+
   // Andrew, Dec 4: "Be strict on what we save." Only an agent prompt keeps a session; the host's
   // `hasActivity` says whether one was sent (shell lines no longer count).
   test('the predicate: only an explicit no-prompt record is empty', async () => {
@@ -562,6 +576,10 @@ describe('closing a session', () => {
     expect(worthArchiving({ hasActivity: false })).toBe(false)
     expect(worthArchiving({})).toBe(true)
     expect(worthArchiving(undefined)).toBe(true)
+    // Its sandbox or worktree outlives the archive, so the record does too (#336 Q18, Q32).
+    expect(worthArchiving({ hasActivity: false, executionMode: 'sandbox' })).toBe(true)
+    expect(worthArchiving({ hasActivity: false, executionMode: 'worktree' })).toBe(true)
+    expect(worthArchiving({ hasActivity: false, executionMode: 'local' })).toBe(false)
   })
 
   test('an empty session the archive list already cleared counts as deleted', async () => {

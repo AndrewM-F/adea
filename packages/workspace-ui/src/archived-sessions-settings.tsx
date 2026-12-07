@@ -5,6 +5,7 @@ import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import {
   archivedSessionOutcome,
   archivedSessionProjects,
+  archivedWorkLine,
   archiveTimeLabel,
   createArchivedSessionsClient,
   groupArchivedSessions,
@@ -148,6 +149,10 @@ function ArchivedSessionsPanel(props: {
   const [projectId, setProjectId] = createSignal('')
   const [busy, setBusy] = createSignal<ReadonlySet<string>>(new Set())
   const [pending, setPending] = createSignal<DeleteTarget>()
+  /** What the pending delete takes out of a sandbox, read before it can be confirmed (#336 Q18). */
+  const [pendingWork, setPendingWork] = createSignal<{ reading: boolean; line?: string }>({
+    reading: false,
+  })
 
   const names = createMemo(() => {
     const merged = new Map(localNames())
@@ -249,6 +254,28 @@ function ArchivedSessionsPanel(props: {
     } else if (targets.length > 1) notifySuccess(`Deleted ${plural(removed.size, 'session')}`)
   }
 
+  const targetsOf = (target: DeleteTarget): readonly ArchivedSessionSummary[] =>
+    target.kind === 'session'
+      ? [target.item]
+      : target.kind === 'project'
+        ? target.group.items
+        : target.items
+
+  /** Opens the confirmation, then reads each session's unsaved sandbox work into it. */
+  const askDelete = (target: DeleteTarget) => {
+    setPending(target)
+    setPendingWork({ reading: true })
+    void Promise.all(
+      targetsOf(target).map((item) =>
+        client.work(item).catch(() => ({ state: 'unknown' }) as const)
+      )
+    ).then((works) => {
+      if (pending() !== target) return
+      const line = archivedWorkLine(works)
+      setPendingWork(line ? { reading: false, line } : { reading: false })
+    })
+  }
+
   const confirmDelete = () => {
     const target = pending()
     setPending(undefined)
@@ -298,7 +325,7 @@ function ArchivedSessionsPanel(props: {
             type="button"
             variant="outline"
             disabled={visible().length === 0 || busy().size > 0}
-            onClick={() => setPending({ kind: 'all', items: visible() })}
+            onClick={() => askDelete({ kind: 'all', items: visible() })}
           >
             Delete all
           </Button>
@@ -325,7 +352,7 @@ function ArchivedSessionsPanel(props: {
                   variant="ghost"
                   size="sm"
                   disabled={group.items.some((item) => busy().has(item.id))}
-                  onClick={() => setPending({ kind: 'project', group })}
+                  onClick={() => askDelete({ kind: 'project', group })}
                 >
                   Delete all
                 </Button>
@@ -358,7 +385,7 @@ function ArchivedSessionsPanel(props: {
                     label="Delete"
                     icon={Trash2}
                     disabled={busy().has(item.id)}
-                    onClick={() => setPending({ kind: 'session', item })}
+                    onClick={() => askDelete({ kind: 'session', item })}
                   />
                 </div>
               )}
@@ -370,7 +397,11 @@ function ArchivedSessionsPanel(props: {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{pendingTitle()}</AlertDialogTitle>
-            <AlertDialogDescription>This can't be undone.</AlertDialogDescription>
+            <AlertDialogDescription data-archived-delete-work>
+              {pendingWork().reading
+                ? 'Checking for unsaved work…'
+                : (pendingWork().line ?? "This can't be undone.")}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel as={Button} type="button" variant="outline">
@@ -380,6 +411,7 @@ function ArchivedSessionsPanel(props: {
               as={Button}
               type="button"
               variant="destructive"
+              disabled={pendingWork().reading}
               onClick={confirmDelete}
             >
               Delete
