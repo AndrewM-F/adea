@@ -7,6 +7,7 @@
 //   it.
 import type { PrerequisiteInstall } from '../../../../../packages/types/src/dev-runtime-prerequisites'
 import { compareVersions } from '../dev-runtime/discovery/probe'
+import { gitChildEnv, resolveGitExecutable } from '../dev-runtime/worktrees/git-run'
 import type { RunProcess } from '../gitbutler/install'
 import compat from './compat.json'
 import { findExecutable, toolEnv, type FileProbe, type HostFacts } from './host'
@@ -89,17 +90,11 @@ export function createGitProvider(
     return answer?.exitCode === 0
   }
 
-  /** Git for Windows' install folders, which the running app's PATH lacks right after install. */
-  function windowsGitDirs(): string[] {
-    const dirs: string[] = []
-    if (facts.env.ProgramFiles) dirs.push(`${facts.env.ProgramFiles}\\Git\\cmd`)
-    if (facts.env.LOCALAPPDATA) dirs.push(`${facts.env.LOCALAPPDATA}\\Programs\\Git\\cmd`)
-    return dirs
-  }
-
   async function locate(): Promise<string | undefined> {
-    if (facts.platform === 'win32') return findExecutable(facts, ['git'], files, windowsGitDirs())
-    if (facts.platform !== 'darwin') return findExecutable(facts, ['git'], files)
+    // The same search the git runner makes (#336 Q29): a git found anywhere else read Ready while
+    // every git child failed to spawn.
+    if (facts.platform !== 'darwin')
+      return resolveGitExecutable(facts.env, facts.platform, files.exists) ?? undefined
     // A Homebrew or other Git wins over Apple's shim; the shim counts only with the tools behind it.
     const other = findExecutable(facts, ['git'], files, [], ['/usr/bin'])
     if (other) return other
@@ -110,7 +105,14 @@ export function createGitProvider(
   async function probe(): Promise<ProbeResult> {
     const path = await locate()
     if (!path) return missing()
-    const answer = await runProbe(run, path, ['--version'], env(), compat.probeTimeoutMs)
+    // And with the runner's environment, so Ready means a git child can run.
+    const answer = await runProbe(
+      run,
+      path,
+      ['--version'],
+      gitChildEnv(facts.env, facts.platform),
+      compat.probeTimeoutMs
+    )
     const version = answer?.exitCode === 0 ? versionIn(answer.output) : undefined
     if (!version)
       return {

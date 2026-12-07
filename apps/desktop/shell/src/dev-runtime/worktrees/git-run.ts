@@ -7,10 +7,12 @@
 // output budgets are enforced by the runner; the default child limits follow
 // the Dev Runtime limits registry (60 seconds and 10 MiB per git child).
 import { statSync } from 'node:fs'
+import { win32 } from 'node:path'
 import {
   childEnvPath,
   envHome,
   envPath,
+  envValue,
   executableCandidates,
   splitPathList,
   windowsSystemEnv,
@@ -122,6 +124,54 @@ export function resolveCliExecutable(
   return null
 }
 
+/** Git for Windows' install folders, which a running app's PATH lacks right after an install. */
+function windowsGitDirs(env: Readonly<Record<string, string | undefined>>): string[] {
+  const dirs: string[] = []
+  const programFiles = envValue(env, 'ProgramFiles', 'win32')
+  const localAppData = envValue(env, 'LOCALAPPDATA', 'win32')
+  if (programFiles) dirs.push(win32.join(programFiles, 'Git', 'cmd'))
+  if (localAppData) dirs.push(win32.join(localAppData, 'Programs', 'Git', 'cmd'))
+  return dirs
+}
+
+/**
+ * The git every git child runs, and the one the Git prerequisite checks (#336 Q29: the check said
+ * Ready from a folder the runner never looked in). PATH first, then the CLI folders
+ * `resolveCliExecutable` knows, then on Windows Git for Windows' own folders. Null when none has
+ * it: the spawn then uses the bare name and fails as "not installed".
+ */
+export function resolveGitExecutable(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  isFile: (path: string) => boolean = (path) =>
+    statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
+): string | null {
+  const found = resolveCliExecutable('git', env, platform, isFile)
+  if (found || platform !== 'win32') return found
+  for (const dir of windowsGitDirs(env))
+    for (const candidate of executableCandidates(dir, 'git', env, platform)) {
+      try {
+        if (isFile(candidate)) return candidate
+      } catch {
+        // An unreadable folder must not abort the search.
+      }
+    }
+  return null
+}
+
+/** The resolved git per PATH, so a busy status poll does not search the disk on every run. */
+let gitExecutableCache: Readonly<{ key: string; path: string }> | undefined
+
+function gitExecutable(): string {
+  const key = `${envPath(process.env) ?? ''}\u0000${envHome(process.env) ?? ''}`
+  if (gitExecutableCache?.key === key) return gitExecutableCache.path
+  const path = resolveGitExecutable()
+  // A missing git is looked for again next time: it may be installed while the app runs.
+  if (!path) return 'git'
+  gitExecutableCache = { key, path }
+  return path
+}
+
 function classifyGitFailure(stderr: string): WorktreeErrorCode {
   const text = stderr.toLowerCase()
   if (text.includes('not a git repository')) return 'not_git_repo'
@@ -165,7 +215,7 @@ export async function runGit(
 ): Promise<GitRunResult> {
   const timeoutMs = options.timeoutMs ?? GIT_CHILD_TIMEOUT_MS
   const maxOutputBytes = options.maxOutputBytes ?? GIT_CHILD_MAX_OUTPUT_BYTES
-  const proc = Bun.spawn(['git', ...args], {
+  const proc = Bun.spawn([gitExecutable(), ...args], {
     cwd: options.cwd,
     env: options.env ? { ...gitChildEnv(), ...options.env } : gitChildEnv(),
     stdin: 'ignore',

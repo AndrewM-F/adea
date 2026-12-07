@@ -19,7 +19,9 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { promises as fsPromises } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+
+import { isPathInside, pathApi, type PathPlatform, samePath } from '../../path-contains'
 
 import { mapWithConcurrency } from './concurrency'
 import { WorktreeError } from './errors'
@@ -86,15 +88,17 @@ export function directoryIdentity(absolutePath: string): {
   return { path: canonical, identity: identityOfPath(canonical) }
 }
 
-function containsPath(parentPath: string, childPath: string): boolean {
-  const relativePath = relative(parentPath, childPath)
-  // Why: `..name` is a valid child name; only `..` and `../...` escape.
+/** A well-known home shape: /home, /home/<u>, /root, /Users/<u>, or C:\Users\<u> on Windows. */
+function isHomeShape(resolvedPath: string, platform: PathPlatform): boolean {
+  if (platform === 'win32') {
+    const normalized = resolvedPath.replace(/[\\/]+$/, '')
+    return /^[a-z]:\\users(\\[^\\]+)?$/i.test(normalized)
+  }
   return (
-    relativePath === '' ||
-    (!!relativePath &&
-      relativePath !== '..' &&
-      !relativePath.startsWith('../') &&
-      !isAbsolute(relativePath))
+    resolvedPath === '/home' ||
+    resolvedPath === '/root' ||
+    /^\/home\/[^/]+$/.test(resolvedPath) ||
+    /^\/Users\/[^/]+$/.test(resolvedPath)
   )
 }
 
@@ -103,34 +107,32 @@ function containsPath(parentPath: string, childPath: string): boolean {
  *  siblings of the primary checkout inside one workspace). Refused: empty,
  *  the repo/primary checkout itself, anything inside the primary checkout, a
  *  filesystem root, or a well-known home shape (/home, /home/<u>, /root,
- *  /Users/<u>, the home directory itself). */
-export function isSafeWorktreeBaseDir(baseDir: string, repoCanonicalRoot: string): boolean {
+ *  /Users/<u>, C:\Users\<u>, the home directory itself). Separator, case and
+ *  drive rules follow `platform`, so a sibling `..\adea-worktrees` on Windows
+ *  reads as outside the repo (#336). */
+export function isSafeWorktreeBaseDir(
+  baseDir: string,
+  repoCanonicalRoot: string,
+  platform: PathPlatform = process.platform,
+  homePath: string = homedir()
+): boolean {
   if (!baseDir.trim()) {
     return false
   }
-  const resolvedBase = resolve(baseDir)
-  const resolvedRepo = resolve(repoCanonicalRoot)
-  if (resolvedBase === resolvedRepo) {
+  const api = pathApi(platform)
+  const resolvedBase = api.resolve(baseDir)
+  const resolvedRepo = api.resolve(repoCanonicalRoot)
+  if (isPathInside(resolvedRepo, resolvedBase, platform)) {
+    // The repo itself, or a base inside the primary checkout: worktrees would land in it.
     return false
   }
-  if (containsPath(resolvedRepo, resolvedBase)) {
-    // The base lives inside the primary checkout — worktrees would land in it.
+  if (samePath(resolvedBase, api.parse(resolvedBase).root, platform)) {
     return false
   }
-  const rootPath = parse(resolvedBase).root
-  if (resolvedBase === rootPath) {
+  if (isHomeShape(resolvedBase, platform)) {
     return false
   }
-  if (
-    resolvedBase === '/home' ||
-    resolvedBase === '/root' ||
-    /^\/home\/[^/]+$/.test(resolvedBase) ||
-    /^\/Users\/[^/]+$/.test(resolvedBase)
-  ) {
-    return false
-  }
-  const homePath = homedir()
-  if (!!homePath && resolvedBase === resolve(homePath)) {
+  if (!!homePath && samePath(resolvedBase, homePath, platform)) {
     return false
   }
   return true
@@ -139,37 +141,29 @@ export function isSafeWorktreeBaseDir(baseDir: string, repoCanonicalRoot: string
 /** Refuse paths whose deletion can never be a routine worktree cleanup: empty,
  *  the repo/primary checkout itself, a filesystem root, an ancestor of the repo
  *  or the home directory, or a well-known home shape. */
-export function isDangerousCleanupPath(worktreePath: string, repoPath: string): boolean {
+export function isDangerousCleanupPath(
+  worktreePath: string,
+  repoPath: string,
+  platform: PathPlatform = process.platform,
+  homePath: string = homedir()
+): boolean {
   if (!worktreePath.trim()) {
     return true
   }
-
-  const resolvedWorktreePath = resolve(worktreePath)
-  const resolvedRepoPath = resolve(repoPath)
-  if (resolvedWorktreePath === resolvedRepoPath) {
+  const api = pathApi(platform)
+  const resolvedWorktreePath = api.resolve(worktreePath)
+  const resolvedRepoPath = api.resolve(repoPath)
+  if (samePath(resolvedWorktreePath, api.parse(resolvedWorktreePath).root, platform)) {
     return true
   }
-
-  const rootPath = parse(resolvedWorktreePath).root
-  if (resolvedWorktreePath === rootPath) {
+  // Covers the repo itself and every ancestor of it.
+  if (isPathInside(resolvedWorktreePath, resolvedRepoPath, platform)) {
     return true
   }
-
-  if (containsPath(resolvedWorktreePath, resolvedRepoPath)) {
+  if (!!homePath && isPathInside(resolvedWorktreePath, homePath, platform)) {
     return true
   }
-
-  const homePath = homedir()
-  if (!!homePath && containsPath(resolvedWorktreePath, resolve(homePath))) {
-    return true
-  }
-
-  return (
-    resolvedWorktreePath === '/home' ||
-    resolvedWorktreePath === '/root' ||
-    /^\/home\/[^/]+$/.test(resolvedWorktreePath) ||
-    /^\/Users\/[^/]+$/.test(resolvedWorktreePath)
-  )
+  return isHomeShape(resolvedWorktreePath, platform)
 }
 
 // --- gitdir backlink proof -------------------------------------------------

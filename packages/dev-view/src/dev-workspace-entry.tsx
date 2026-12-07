@@ -89,14 +89,18 @@ import type { LayoutStorage } from './layout/storage'
 import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
 import type { CanonicalRuntimeBinding } from './utility-context'
-import { createRuntimeGuestBridge, restartSandbox } from './execution/sandbox-session'
+import {
+  createRuntimeGuestBridge,
+  createSandboxRestartWatch,
+  restartSandbox,
+} from './execution/sandbox-session'
 import {
   createSessionContextResolver,
   createSessionRoutedRuntime,
   readSessionExecutionContext,
 } from './execution/session-execution-context'
 import { deviceFolderHostId } from '@adea-ai/types/machine-host'
-import type { SessionExecutionContext } from '@adea-ai/types/execution-mode'
+import type { ExecutionMode, SessionExecutionContext } from '@adea-ai/types/execution-mode'
 import {
   sessionToolAvailability,
   type SessionRoutingAuthority,
@@ -134,6 +138,7 @@ import {
   type DevSelection,
 } from './selection'
 import { archivedSessionsRevision } from './archived-sessions'
+import { projectOverridesRevision } from './machines/machine-execution'
 import {
   devBindingsFromProjection,
   type DevNavBinding,
@@ -711,21 +716,72 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       ? context.resource.guestPath
       : undefined
   }
+  /**
+   * What each Sandbox session's guest was last read as (its folder and login shell), kept per
+   * session: its panes are named for the guest's shell, never the host's, and its tab's hover
+   * card shows the guest folder (#336 Q11).
+   */
+  const [sandboxGuests, setSandboxGuests] = createCurrentSignal<
+    ReadonlyMap<string, Readonly<{ path?: string; shell?: string }>>
+  >(new Map())
+  createEffect(sessionExecution, (context) => {
+    if (context?.mode !== 'sandbox' || context.resource.kind !== 'sandbox') return
+    const { guestPath, shell } = context.resource
+    if (!guestPath && !shell) return
+    const known = sandboxGuests().get(context.sessionId)
+    if (known?.path === (guestPath || undefined) && known?.shell === shell) return
+    setSandboxGuests((current) =>
+      new Map(current).set(context.sessionId, {
+        ...(guestPath ? { path: guestPath } : {}),
+        ...(shell ? { shell } : {}),
+      })
+    )
+  })
+  /** The guest a Sandbox session's panes run in; undefined for any other session. */
+  const sandboxGuestFor = (sessionId: string): Readonly<{ shell?: string }> | undefined => {
+    const known = sandboxGuests().get(sessionId)
+    if (known) return known.shell ? { shell: known.shell } : {}
+    const context = sessionExecution()
+    if (context?.sessionId === sessionId) return context.mode === 'sandbox' ? {} : undefined
+    return selectedSession() === sessionId && selectedSessionRecord()?.executionMode === 'sandbox'
+      ? {}
+      : undefined
+  }
+  /** Sandbox sessions whose sandbox was last read as stopped: their rows offer Restart. */
+  const [stoppedSandboxes, setStoppedSandboxes] = createCurrentSignal<ReadonlySet<string>>(
+    new Set()
+  )
+  createEffect(sessionExecution, (context) => {
+    if (context?.mode !== 'sandbox') return
+    const stopped = context.state === 'stopped'
+    if (stoppedSandboxes().has(context.sessionId) === stopped) return
+    const next = new Set(stoppedSandboxes())
+    if (stopped) next.add(context.sessionId)
+    else next.delete(context.sessionId)
+    setStoppedSandboxes(next)
+  })
+  /** Starts a stopped Sandbox session's sandbox again, then reads its context afresh. */
+  const restartSandboxSession = (sessionId: string) => {
+    const scope = props.runtime.preferenceScope?.()
+    if (!scope) return
+    setAnnouncement('Restarting the sandbox…')
+    void restartSandbox(props.runtime, scope, sessionId).then(
+      () => {
+        const next = new Set(stoppedSandboxes())
+        next.delete(sessionId)
+        setStoppedSandboxes(next)
+        setContextEpoch((epoch) => epoch + 1)
+      },
+      (reply: { error?: { message?: string } }) =>
+        reportTerminalFailure(reply?.error?.message ?? 'The sandbox could not restart.')
+    )
+  }
   /** Restart, for a Sandbox session whose sandbox stopped (a Docker Sandboxes restart, say). */
   const sessionToolAction = (): Readonly<{ label: string; run: () => void }> | undefined => {
     const context = sessionExecution()
     const scope = props.runtime.preferenceScope?.()
     if (context?.mode !== 'sandbox' || context.state !== 'stopped' || !scope) return undefined
-    return {
-      label: 'Restart',
-      run: () => {
-        void restartSandbox(props.runtime, scope, context.sessionId).then(
-          () => setContextEpoch((epoch) => epoch + 1),
-          (reply: { error?: { message?: string } }) =>
-            reportTerminalFailure(reply?.error?.message ?? 'The sandbox could not restart.')
-        )
-      },
-    }
+    return { label: 'Restart', run: () => restartSandboxSession(context.sessionId) }
   }
   const routedRuntime = createSessionRoutedRuntime(props.runtime, {
     resolver: sessionContexts,
@@ -765,6 +821,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const reportTerminalFailure = (message: string) => {
     setAnnouncement(message)
     notifyError(message, { key: 'dev-new-terminal' })
+    // A Sandbox session's terminal refused because its sandbox stopped: read its context now, so
+    // Files, Source control and its row say so and offer Restart.
+    if (sessionExecution()?.mode === 'sandbox') setContextEpoch((epoch) => epoch + 1)
   }
   const [capabilities, setCapabilities] = createCurrentSignal<
     ReadonlyMap<DevCapability, { granted: boolean; reason?: string }>
@@ -835,6 +894,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // Settings › Archived sessions restores and deletes over the same runtime: a restored
   // session shows up in the sidebar at once.
   createEffect(archivedSessionsRevision, () => void loadProjection(), { defer: true })
+  // A project's execution mode changed in Settings: New session must start in the new mode.
+  createEffect(projectOverridesRevision, () => void loadProjection(), { defer: true })
 
   const capabilityOf = (pane: DevUtilityPane) => capabilities().get(PANE_CAPABILITY[pane])
   /** The scope the capability map on screen was read for. */
@@ -949,8 +1010,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     },
     {
       // A projection reload hands back a new record for the same session; only
-      // the fields the panes bind to count as a change.
-      equals: sameSessionBinding,
+      // the fields the panes bind to count as a change. The mode is one of them: a session drawn
+      // before the projection listed it had none, and keeping that record read a Sandbox session
+      // as its host checkout (Files showed the host folder, #336 Q08).
+      equals: (previous, next) =>
+        sameSessionBinding(previous, next) && previous?.executionMode === next?.executionMode,
     }
   )
   const selectedSessionWorktreeId = createMemo(
@@ -958,6 +1022,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   )
   // Re-read the selected session's context whenever its binding, the runtime or the scope
   // changes; a switch aborts the read in flight and clears the previous session's context first.
+  let contextBinding: string | undefined
   createEffect(
     () => {
       const session = selectedSessionRecord()
@@ -965,47 +1030,53 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       const projectId = selectedProject()
       if (fixtureMode() || !session || !scope || !projectId) return undefined
       const status = props.runtime.state().status
-      return {
-        key: JSON.stringify([
-          scope.accountId,
-          scope.workspaceId,
-          scope.runtimeNodeId,
-          projectId,
-          session.id,
-          session.worktreeId,
-          session.generation,
-          session.state,
-          session.executionMode,
-          status,
-          contextEpoch(),
-        ]),
-        scope,
+      const binding = JSON.stringify([
+        scope.accountId,
+        scope.workspaceId,
+        scope.runtimeNodeId,
         projectId,
-        session,
-      }
+        session.id,
+        session.worktreeId,
+        session.generation,
+        session.state,
+        session.executionMode,
+        status,
+      ])
+      return { binding, key: `${binding}#${contextEpoch()}`, scope, projectId, session }
     },
     (next) => {
       if (!next) {
+        contextBinding = undefined
         sessionContexts.select(undefined)
         return
       }
+      // Only the epoch moved: the same session read again, its context kept on screen meanwhile.
+      const refresh = contextBinding === next.binding
+      contextBinding = next.binding
       sessionContexts.select({
         key: next.key,
         sessionId: next.session.id,
+        refresh,
         resolve: () =>
           readSessionExecutionContext(props.runtime, next.scope, next.projectId, next.session),
       })
     }
   )
-  // A sandbox still being made is read again until it is ready or failed.
+  // A sandbox still being made is read again until it is ready or failed. A ready or stopped one
+  // is read again now and then: Docker Sandboxes can stop it under the session (a daemon restart),
+  // and the panes must then say "Session stopped" and offer Restart (#336 Q21).
   createEffect(
     () => {
+      // Each read publishes a new context, so this runs again after every read.
       const context = sessionExecution()
-      return context?.mode === 'sandbox' && context.state === 'preparing'
+      return context?.mode === 'sandbox' ? context : undefined
     },
-    (preparing) => {
-      if (!preparing) return undefined
-      const timer = setTimeout(() => setContextEpoch((epoch) => epoch + 1), 2_000)
+    (context) => {
+      const state = context?.state
+      const delay =
+        state === 'preparing' ? 2_000 : state === 'ready' || state === 'stopped' ? 10_000 : 0
+      if (!delay) return undefined
+      const timer = setTimeout(() => setContextEpoch((epoch) => epoch + 1), delay)
       return () => clearTimeout(timer)
     }
   )
@@ -1399,6 +1470,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       }
     })
   }
+  // A sandbox that comes back after it stopped has lost its guest tmux sessions, so the panes
+  // still showing their old terminals read "Disconnected" for good (#336 Q21): each terminal pane
+  // launches its pane again (`sbx exec -it ... tmux new-session -A`), one after another.
+  const sandboxCameBack = createSandboxRestartWatch()
+  createEffect(sessionExecution, (context) => {
+    if (!sandboxCameBack(context)) return
+    const sessionId = context!.sessionId
+    const leafIds = listLeaves(untrack(layout).center)
+      .filter((leaf) => leaf.pane === 'terminal')
+      .map((leaf) => leaf.id)
+    void (async () => {
+      for (const leafId of leafIds) {
+        if (selectedSession() !== sessionId) return
+        await startTerminal('device-default', leafId)
+      }
+    })()
+  })
   const openNewTerminal = () => {
     const placeholder = listLeaves(layout().center).find(isTerminalPlaceholderLeaf)
     if (placeholder) void startTerminal('device-default', placeholder.id)
@@ -2062,7 +2150,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     sessionId: string | null,
     options?: Readonly<{
       created?: boolean
-      session?: Readonly<{ worktreeId: string; repoId: string; generation: number }>
+      session?: Readonly<{
+        worktreeId: string
+        repoId: string
+        generation: number
+        executionMode?: ExecutionMode
+      }>
     }>
   ) => {
     setSelectedLocation(undefined)
@@ -2187,8 +2280,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             case 'placeholder':
               return (
                 <Show
-                  when={!firstTerminalStarting(selectedSession() ?? '')}
-                  fallback={<TerminalAttaching label={selectedProjectLabel()} />}
+                  when={!firstTerminalStarting(selectedSession() ?? '') && !sandboxPreparing()}
+                  fallback={terminalAttaching()}
                 >
                   <DevEmptyView
                     circumstance={
@@ -2207,8 +2300,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             case 'unbound':
               return (
                 <Show
-                  when={!firstTerminalStarting(selectedSession() ?? '')}
-                  fallback={<TerminalAttaching label={selectedProjectLabel()} />}
+                  when={!firstTerminalStarting(selectedSession() ?? '') && !sandboxPreparing()}
+                  fallback={terminalAttaching()}
                 >
                   <DevEmptyView
                     circumstance="no-terminal"
@@ -2246,6 +2339,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                           }
                         : {})}
                       worktreeLabel={selectedProjectLabel()}
+                      {...(sandboxGuestFor(current.runtimeSessionId)
+                        ? { guest: sandboxGuestFor(current.runtimeSessionId)! }
+                        : {})}
                       {...(selectedProject() ? { historyKey: selectedProject() } : {})}
                       branch={
                         selectedBreadcrumb()?.projectId === selectedProject()
@@ -2296,14 +2392,34 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     )
   }
 
+  /**
+   * The selected session is a Sandbox session whose sandbox is still being made: its panes say what
+   * they wait on rather than offer a terminal that cannot open yet (#336 Q15).
+   */
+  const sandboxPreparing = () => {
+    const sessionId = selectedSession()
+    const context = sessionExecution()
+    if (!sessionId) return false
+    if (context?.sessionId === sessionId)
+      return context.mode === 'sandbox' && context.state === 'preparing'
+    // Its first read is on its way: a Sandbox session the sidebar is starting here waits too.
+    return selectedSessionRecord()?.executionMode === 'sandbox' && sessionStartingHere()
+  }
+  /** A terminal on its way; a slow start (a sandbox being made) says what it waits on. */
+  const terminalAttaching = (): JSX.Element => (
+    <TerminalAttaching
+      label={selectedProjectLabel()}
+      detail={
+        pendingStarts.progress().get(selectedProject() ?? '') ??
+        (sandboxPreparing() ? 'Preparing sandbox' : undefined)
+      }
+    />
+  )
   // A project whose session is being started shows its terminal coming, not a "no session" page.
   const sessionStartingHere = () =>
     Boolean(selectedProject()) && pendingStarts.starting().has(selectedProject())
   const centerPlaceholder = (): JSX.Element => (
-    <Show
-      when={!sessionStartingHere()}
-      fallback={<TerminalAttaching label={selectedProjectLabel()} />}
-    >
+    <Show when={!sessionStartingHere()} fallback={terminalAttaching()}>
       {centerEmpty()}
     </Show>
   )
@@ -2767,6 +2883,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           projectNames={projectNames()}
           selectedProjectId={selectedProject()}
           selectedSessionId={selectedSession()}
+          sandboxStopped={(sessionId) => stoppedSandboxes().has(sessionId)}
+          onRestartSandbox={restartSandboxSession}
+          sandboxGuestPath={(sessionId) => sandboxGuests().get(sessionId)?.path}
           compactOpen={
             compactSidebarOpen() &&
             !focusMode() &&

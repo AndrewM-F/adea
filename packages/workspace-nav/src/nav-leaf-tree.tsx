@@ -22,6 +22,7 @@ import type { NavMenuItem, NavMenuItemId, ViewAdapter } from './adapters'
 import { FolderHostMark } from './host-mark'
 import {
   groupTree,
+  leafGroups,
   reuseGrouping,
   navTimeAgo,
   leafStatusLabel,
@@ -512,10 +513,13 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                   props.adapter.showCheckoutRow
                     ? group().leaves.filter((leaf) => leaf.kind === 'checkout')
                     : []
-                const others = () =>
+                const rest = () =>
                   props.adapter.showCheckoutRow
                     ? group().leaves.filter((leaf) => leaf.kind !== 'checkout')
                     : group().leaves
+                const others = () => rest().filter((leaf) => leaf.group === undefined)
+                // Leaves with a group of their own, each under its divider, after the others.
+                const labelled = createMemo(() => leafGroups(rest()))
                 const createLabel = () => props.adapter.createLeafLabel(group().project)
                 const summary = () => projectCollapsedSummary(group().project)
                 const needing = () => group().leaves.filter((leaf) => leaf.status === 'needs_you')
@@ -679,6 +683,25 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       </Show>
                       <For each={others()} keyed={(leaf) => leaf.id}>
                         {(leaf) => leafRow(leaf, () => group().project, 'project')}
+                      </For>
+                      <For each={labelled()} keyed={(entry) => entry.label}>
+                        {(entry) => (
+                          <>
+                            <div
+                              aria-hidden="true"
+                              class="workspace-nav-divider"
+                              data-leaf-group={entry().label}
+                            >
+                              <span class="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
+                                {entry().label}
+                              </span>
+                              <span class="h-px flex-1 bg-sidebar-border" />
+                            </div>
+                            <For each={entry().leaves} keyed={(leaf) => leaf.id}>
+                              {(leaf) => leafRow(leaf, () => group().project, 'project')}
+                            </For>
+                          </>
+                        )}
                       </For>
                     </Show>
                   </>

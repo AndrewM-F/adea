@@ -12,6 +12,7 @@
 // absolute path — no shell text — and kills it on timeout or output overflow.
 // Probe output never enters diagnostics; only a classified code does.
 import { envPath, joinPathList, splitPathList } from '../../env-path'
+import { isPathInside, samePath } from '../../path-contains'
 import { spawn } from 'node:child_process'
 import { dirname } from 'node:path'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
@@ -244,7 +245,8 @@ function labelScope(
   absolutePaths: readonly string[]
 ): string {
   if (directory.includes('.app/Contents/')) return 'app'
-  if (home !== undefined && directory.startsWith(`${home}/`)) return 'home'
+  if (home !== undefined && !samePath(home, directory) && isPathInside(home, directory))
+    return 'home'
   if (absolutePaths.includes(directory)) return 'system'
   return 'version-manager'
 }

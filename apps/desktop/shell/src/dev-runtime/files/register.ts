@@ -35,7 +35,9 @@ import {
   fsyncSync,
   type Stats,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
+
+import { isPathInside } from '../../path-contains'
 
 import { evaluateDenyPolicy, MANAGED_SEARCH_EXCLUSIONS } from './deny-policy'
 import { FIND_RESULT_CAP, createPathIndex, ripgrepPathLister } from './path-find'
@@ -231,11 +233,7 @@ function safeSegments(relativePath: string): string[] {
 }
 
 function containsPath(parentPath: string, childPath: string): boolean {
-  const rel = relative(parentPath, childPath)
-  return (
-    rel === '' ||
-    (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\'))
-  )
+  return isPathInside(parentPath, childPath)
 }
 
 /** Extract and re-prove the WorkspacePath body field: its worktreeId must

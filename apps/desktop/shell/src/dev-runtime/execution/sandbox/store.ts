@@ -28,6 +28,8 @@ export type SandboxRecord = Readonly<{
   branch: string
   /** `git rev-parse --show-toplevel` in the guest. */
   guestPath?: string
+  /** The guest user's login shell (`bash`), which its panes run: their tabs are named for it. */
+  guestShell?: string
   state: SandboxRecordState
   /** Who stopped it: ADEA (stop, archive), or something else (a Docker Sandboxes restart). */
   stoppedBy?: 'adea' | 'outside'

@@ -76,6 +76,11 @@ export type RuntimeTerminalPaneProps = Readonly<{
   /** Missing for an unbound split leaf; the primary is resolved by the caller. */
   terminalId?: string
   worktreeLabel?: string
+  /**
+   * Set for a Sandbox session's pane: it runs the guest's shell (`shell`, when the guest named
+   * it), never a host shell profile, so the host's default shell never names it (#336 Q11).
+   */
+  guest?: Readonly<{ shell?: string }>
   /** The branch checked out in this worktree; the branch chip shows it until the shell reports one. */
   branch?: string | undefined
   /**
@@ -182,6 +187,8 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
   const shellName = createMemo(() => {
     const ready = readyState()
     if (!ready) return undefined
+    const guest = props.guest
+    if (guest) return wrapperShell() ?? guest.shell
     return wrapperShell() ?? profileShellName(shellProfiles(), ready.terminal.shellProfileId)
   })
   let reportedShellFor: string | undefined

@@ -627,6 +627,15 @@ export function registerProjectSessionRuntime(input: {
    */
   releaseSessionTerminals?: (runtimeSessionId: string) => Promise<void>
   /**
+   * Delete session (`dev.session.delete`) removes what the session ran in when that is its own
+   * (a Sandbox session's sandbox: its work exported, then removed with its remote and refs). Runs
+   * before the record goes; a failure refuses the delete, so the sandbox is never forgotten while
+   * it still exists (#336 Q18/Q32). Absent or undefined for a session with nothing of its own.
+   */
+  removeSessionEnvironment?: (session: RuntimeSession) => Promise<void> | undefined
+  /** Restore (`dev.session.unarchive`) takes the session's own environment out of the archive. */
+  restoreSessionEnvironment?: (session: RuntimeSession) => Promise<void> | undefined
+  /**
    * `dev.project.createNew` (the project picker's New project, ported from T3
    * Code): the composition creates a named folder under the owner's projects
    * folder and starts a Git repository in it. Absent, New project refuses
@@ -1107,6 +1116,24 @@ export function registerProjectSessionRuntime(input: {
     // The sandbox is made in the background; `dev.sandbox.status` follows it.
     if (created.executionMode === 'sandbox') sandbox?.start(created)
     return created
+  }
+
+  /** Takes a deleted session off the register, with its create keys and archive records. */
+  function forgetSession(session: RuntimeSession): RuntimeSession {
+    const deleted = { ...session, version: session.version + 1 }
+    record = {
+      ...record,
+      sessions: record.sessions.filter((entry) => entry.id !== session.id),
+      sessionCreates: (record.sessionCreates ?? []).filter(
+        (entry) => entry.sessionId !== session.id
+      ),
+      archiveRecords: record.archiveRecords.filter(
+        (entry) => entry.runtimeSessionId !== session.id
+      ),
+    }
+    save()
+    publishSession(deleted, 'session.deleted')
+    return deleted
   }
 
   const providers: Partial<Record<DevOperation, DevCommandHandler>> = {
@@ -1672,7 +1699,13 @@ export function registerProjectSessionRuntime(input: {
       }
       save()
       publishSession(next, 'session.unarchived')
-      return restored
+      const restoring = input.restoreSessionEnvironment?.(next)
+      return restoring
+        ? restoring.then(
+            () => restored,
+            () => restored
+          )
+        : restored
     },
     'dev.session.delete': (command) => {
       requireScope(command, input.scope)
@@ -1691,20 +1724,18 @@ export function registerProjectSessionRuntime(input: {
           'invalid_state',
           `archive runtime session ${session.id} before deleting it`
         )
-      const deleted = { ...session, version: session.version + 1 }
-      record = {
-        ...record,
-        sessions: record.sessions.filter((entry) => entry.id !== session.id),
-        sessionCreates: (record.sessionCreates ?? []).filter(
-          (entry) => entry.sessionId !== session.id
-        ),
-        archiveRecords: record.archiveRecords.filter(
-          (entry) => entry.runtimeSessionId !== session.id
-        ),
-      }
-      save()
-      publishSession(deleted, 'session.deleted')
-      return deleted
+      const removing = input.removeSessionEnvironment?.(session)
+      if (!removing) return forgetSession(session)
+      return removing.then(
+        () => forgetSession(session),
+        (error: unknown) => {
+          const reason = error instanceof Error ? error.message : (error as DevError)?.message
+          throw devError(
+            'invalid_state',
+            `the session sandbox could not be removed: ${reason ?? 'unknown failure'}`
+          )
+        }
+      )
     },
     'dev.session.transferInput': (command) => {
       requireScope(command, input.scope)

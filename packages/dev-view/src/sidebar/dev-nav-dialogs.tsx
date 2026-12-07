@@ -9,6 +9,12 @@ import '@adea-ai/app-ui/dev-view.css'
  */
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import type { WorkspaceAccent } from '@adea-ai/types'
+import {
+  EXECUTION_MODE_LABELS,
+  EXECUTION_MODES,
+  type ExecutionMode,
+  type ExecutionModeCapability,
+} from '@adea-ai/types/execution-mode'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -46,6 +52,7 @@ import {
 } from '@adea-ai/workspace-nav/project-identity-fields'
 
 import type { DevProjectNames } from '../platform'
+import { saveProjectExecutionMode } from '../machines/machine-execution'
 import { PathPicker } from '../path-picker/path-picker'
 import { pathBrowseFor } from '../path-picker/path-browser'
 import {
@@ -258,6 +265,16 @@ export type DevRepositoryFlowProps = Readonly<{
   pickFolder?: () => Promise<string | null | undefined>
 }>
 
+/** The project's execution mode override on this computer (adea#325), for its settings. */
+export type DevProjectExecution = Readonly<{
+  /** The override; absent uses the machine default. */
+  mode?: ExecutionMode
+  /** The binding's version, for the optimistic write. */
+  version: number
+  machineDefault: ExecutionMode
+  capabilities: Readonly<Record<ExecutionMode, ExecutionModeCapability>>
+}>
+
 /** What the project settings dialog saves to the cloud project. */
 export type DevProjectIdentity = Readonly<{
   name: string
@@ -287,6 +304,8 @@ export function DevProjectSettingsDialog(
     /** Share, Archive and Delete for this project, as the host offers them. */
     actions?: readonly NavMenuItem[]
     onAction?: (id: NavMenuItemId) => void
+    /** The execution mode override; absent where the project has no binding on this computer. */
+    execution?: DevProjectExecution
     /** Save the cloud identity; absent when the member cannot change it. */
     onSaveIdentity?: (identity: DevProjectIdentity) => Outcome
     /**
@@ -306,6 +325,11 @@ export function DevProjectSettingsDialog(
   const [defaultsUnavailable, setDefaultsUnavailable] = createSignal(false)
   const [harnessId, setHarnessId] = createSignal('')
   const [modelId, setModelId] = createSignal('')
+  // '' is the machine default.
+  const [executionMode, setExecutionMode] = createSignal<ExecutionMode | ''>(
+    untrack(() => props.execution?.mode ?? '')
+  )
+  const executionSelectId = `dev-project-execution-${createUniqueId()}`
   const [error, setError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
   // Browse is the usual way to pick a directory; typing one is the fallback.
@@ -359,7 +383,9 @@ export function DevProjectSettingsDialog(
     accent() !== props.identity.accent
   const defaultsChanged = () =>
     defaults() !== undefined && !sameProjectDefault(defaults()?.current, selection())
-  const dirty = () => identityChanged() || defaultsChanged()
+  const executionChanged = () =>
+    props.execution !== undefined && executionMode() !== (props.execution.mode ?? '')
+  const dirty = () => identityChanged() || defaultsChanged() || executionChanged()
 
   const save = async () => {
     if (busy() || name().trim() === '' || !dirty()) return
@@ -380,6 +406,18 @@ export function DevProjectSettingsDialog(
         defaults()?.current,
         selection()
       )
+    if (!failure && executionChanged() && props.execution && props.scope && props.execute) {
+      try {
+        await saveProjectExecutionMode(
+          props.execute,
+          props.scope,
+          { id: props.projectId, version: props.execution.version },
+          executionMode() || null
+        )
+      } catch (problem) {
+        failure = problem instanceof Error ? problem.message : 'The execution mode was not saved.'
+      }
+    }
     setBusy(false)
     if (failure) setError(failure)
     else props.onClose()
@@ -458,6 +496,31 @@ export function DevProjectSettingsDialog(
             <Heading as="h3" size="subsection">
               Defaults for new sessions
             </Heading>
+            <Show when={props.execution}>
+              {(execution) => (
+                <div class="flex flex-col gap-2">
+                  <Label for={executionSelectId}>Execution mode</Label>
+                  <NativeSelect
+                    id={executionSelectId}
+                    value={executionMode()}
+                    onChange={(event) =>
+                      setExecutionMode(event.currentTarget.value as ExecutionMode | '')
+                    }
+                    options={[
+                      {
+                        value: '',
+                        label: `Machine default (${EXECUTION_MODE_LABELS[execution().machineDefault]})`,
+                      },
+                      ...EXECUTION_MODES.map((mode) => ({
+                        value: mode,
+                        label: EXECUTION_MODE_LABELS[mode],
+                        disabled: execution().capabilities[mode].state === 'unsupported',
+                      })),
+                    ]}
+                  />
+                </div>
+              )}
+            </Show>
             <Show
               when={!defaultsUnavailable()}
               fallback={

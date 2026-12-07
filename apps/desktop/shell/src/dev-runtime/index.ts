@@ -744,9 +744,17 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             harness?.endSessionLanes(runtimeSessionId, SESSION_ARCHIVED),
           ])
           // Then its execution context stops (adea#327, #328): its GitButler claims end or its
-          // worktree leases go. The checkout or worktree itself, and every file in it, stay.
-          await stopSessionExecution(runtimeSessionId)
+          // worktree leases go. The checkout or worktree itself, and every file in it, stay. A
+          // Sandbox session's sandbox is archived: stopped, kept, and recorded as archived.
+          await stopSessionExecution(runtimeSessionId, 'archive')
         },
+        // A deleted Sandbox session's sandbox goes with it (#336 Q18/Q32): its work exported, then
+        // removed with its remote and refs. Other modes keep their checkout or worktree.
+        removeSessionEnvironment: (session) =>
+          session.executionMode === 'sandbox' ? removeSessionExecution(session) : undefined,
+        // A restored Sandbox session's sandbox is no longer archived; it reads stopped, with Restart.
+        restoreSessionEnvironment: (session) =>
+          session.executionMode === 'sandbox' ? restoreSessionExecution(session) : undefined,
         // `dev.project.createNew`: the picker's New project starts a Git repository under
         // ~/Adea/Projects (T3 Code's named projects).
         createNewProjectFolder: (name) => createNewProjectFolder(name),
@@ -1024,16 +1032,41 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // the launch transaction can deliver initial prompts through its guarded
   // input-authority seam (PTY-backed launches only; ACP lanes deliver through
   // their own adapter).
-  /** Stops a closed session's execution context; never fails the close. */
-  async function stopSessionExecution(runtimeSessionId: string): Promise<void> {
+  /**
+   * Stops a closed session's execution context; never fails the close. Archiving a Sandbox
+   * session goes through the session lifecycle, which stops its sandbox and records it archived.
+   */
+  async function stopSessionExecution(
+    runtimeSessionId: string,
+    reason: 'close' | 'archive' = 'close'
+  ): Promise<void> {
     if (!execution) return
     try {
       const session = projectSession?.getSession(runtimeSessionId)
       if (!session || !('worktreeId' in session) || typeof session.worktreeId !== 'string') return
-      await execution.stopSession(session, lookupWorktree(session.worktreeId)?.kind)
+      const kind = lookupWorktree(session.worktreeId)?.kind
+      if (reason === 'archive' && session.executionMode === 'sandbox')
+        await execution.applySessionLifecycle('archive_session', session, { worktreeKind: kind })
+      else await execution.stopSession(session, kind)
     } catch {
       // Stopping is bookkeeping: the session's close already ended its processes.
     }
+  }
+
+  /** Takes a restored Sandbox session's sandbox out of the archive; it reads stopped. */
+  async function restoreSessionExecution(session: RuntimeSession): Promise<void> {
+    const sandbox = execution?.sandbox
+    const context = sandbox?.storedContext(session.id)
+    if (sandbox && context) await sandbox.unarchive(context)
+  }
+
+  /**
+   * Removes a deleted Sandbox session's sandbox through the session lifecycle. Its work is
+   * exported to the project before the sandbox goes, so the removal does not wait on a clean guest.
+   */
+  async function removeSessionExecution(session: RuntimeSession): Promise<void> {
+    if (!execution?.sandbox) return
+    await execution.applySessionLifecycle('delete_environment', session, { confirmedLoss: true })
   }
 
   /** Ends the terminals `which` picks, their harness runs first as cancelled. */

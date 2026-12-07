@@ -230,6 +230,11 @@ export type SessionContextRequest = Readonly<{
   /** Changes whenever the selection, the session's binding or the runtime changes. */
   key: string
   sessionId: string
+  /**
+   * A fresh read of the same session's context (a sandbox polled for a stop): the context on
+   * screen stays until the new one lands, so Files and Source control do not blink.
+   */
+  refresh?: boolean
   resolve: (signal: AbortSignal) => Promise<SessionExecutionContext>
 }>
 
@@ -282,7 +287,7 @@ export function createSessionContextResolver(
     request = next
     const mine = ++token
     // What the previous session resolved to is never shown for the next one.
-    publish(undefined)
+    if (!(next?.refresh && resolved?.sessionId === next.sessionId)) publish(undefined)
     if (!next) {
       pending = Promise.resolve(undefined)
       return

@@ -8,6 +8,7 @@ import {
   projectCollapsedSummary,
   projectSummary,
   reuseGrouping,
+  leafGroups,
   sortProjectLeaves,
   type NavLeaf,
   type NavProject,
@@ -47,6 +48,19 @@ describe('sortProjectLeaves', () => {
       leaf({ id: 'main', kind: 'checkout', lastActivityAt: at(0) }),
     ])
     expect(sorted.map((entry) => entry.id)).toEqual(['main', 'pinned', 'recent'])
+  })
+
+  test('lists leaves with a group after the rest, each group together', () => {
+    const sorted = sortProjectLeaves([
+      leaf({ id: 'box', lastActivityAt: at(9), group: 'Sandboxes' }),
+      leaf({ id: 'tree', lastActivityAt: at(1) }),
+      leaf({ id: 'main', kind: 'checkout', lastActivityAt: at(0) }),
+      leaf({ id: 'box-2', lastActivityAt: at(2), group: 'Sandboxes' }),
+    ])
+    expect(sorted.map((entry) => entry.id)).toEqual(['main', 'tree', 'box', 'box-2'])
+    expect(
+      leafGroups(sorted).map(({ label, leaves }) => [label, leaves.map(({ id }) => id)])
+    ).toEqual([['Sandboxes', ['box', 'box-2']]])
   })
 })
 

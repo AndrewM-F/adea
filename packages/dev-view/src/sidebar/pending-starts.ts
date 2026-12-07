@@ -8,6 +8,8 @@
  */
 import { createSignal, type Accessor } from 'solid-js'
 
+import type { ExecutionMode } from '@adea-ai/types/execution-mode'
+
 import type { DevNavBinding, DevNavCloudProject } from './dev-nav-model'
 
 /** A project being added: its row shows (named after the folder or repository) until it is listed. */
@@ -20,6 +22,8 @@ export type StartedSession = Readonly<{
   worktreeId: string
   repoId: string
   generation: number
+  /** How it runs, as the create answered: a Sandbox session gets its own row at once. */
+  executionMode?: ExecutionMode
   /** `Date.now()` when it was created; a start the projection never lists expires. */
   startedAt: number
 }>
@@ -68,6 +72,7 @@ export function withStartedSessions(
     worktreeId: session.worktreeId,
     state: 'preparing' as const,
     generation: session.generation,
+    ...(session.executionMode ? { executionMode: session.executionMode } : {}),
   })
   const next = bindings.map((binding) => {
     const own = missing.filter((session) => session.projectId === binding.id)
@@ -126,6 +131,8 @@ export type DevPendingStarts = Readonly<{
   removeProject(projectId: string): void
   sessions: Accessor<readonly StartedSession[]>
   addSession(session: StartedSession): void
+  /** Drops a started session whose start failed: its row goes at once (#336 Q15). */
+  dropSession(sessionId: string): void
   /** Drops the sessions the projection lists now, and expired ones. */
   settleSessions(bindings: readonly DevNavBinding[]): void
   /** Projects with a session start in flight: their center shows the terminal attaching. */
@@ -138,6 +145,9 @@ export type DevPendingStarts = Readonly<{
    */
   failures: Accessor<ReadonlyMap<string, string>>
   failStart(projectId: string, reason: string): void
+  /** What a slow start is waiting on, in one line, while it runs (a sandbox being made). */
+  progress: Accessor<ReadonlyMap<string, string>>
+  noteStart(projectId: string, line: string): void
 }>
 
 export function createDevPendingStarts(): DevPendingStarts {
@@ -147,6 +157,14 @@ export function createDevPendingStarts(): DevPendingStarts {
   const [startCounts, setStartCounts] = createSignal<ReadonlyMap<string, number>>(new Map())
   const starting = (): ReadonlySet<string> => new Set(startCounts().keys())
   const [failures, setFailures] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const [progress, setProgress] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const clearProgress = (projectId: string) =>
+    setProgress((current) => {
+      if (!current.has(projectId)) return current
+      const next = new Map(current)
+      next.delete(projectId)
+      return next
+    })
   const clearFailure = (projectId: string) =>
     setFailures((current) => {
       if (!current.has(projectId)) return current
@@ -183,6 +201,13 @@ export function createDevPendingStarts(): DevPendingStarts {
         session,
       ])
     },
+    dropSession: (sessionId) => {
+      setSessions((current) =>
+        current.some((session) => session.sessionId === sessionId)
+          ? current.filter((session) => session.sessionId !== sessionId)
+          : current
+      )
+    },
     settleSessions: (bindings) => {
       setSessions((current) => unlistedStarts(current, bindings, Date.now()))
     },
@@ -195,11 +220,18 @@ export function createDevPendingStarts(): DevPendingStarts {
         if (ended) return
         ended = true
         shift(projectId, -1)
+        clearProgress(projectId)
       }
     },
     failures,
     failStart: (projectId, reason) => {
       setFailures((current) => new Map(current).set(projectId, reason))
+    },
+    progress,
+    noteStart: (projectId, line) => {
+      setProgress((current) =>
+        current.get(projectId) === line ? current : new Map(current).set(projectId, line)
+      )
     },
   }
 }

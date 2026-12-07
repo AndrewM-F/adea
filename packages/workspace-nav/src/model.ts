@@ -84,6 +84,11 @@ export type NavLeaf = Readonly<{
   machine?: string
   /** The machine the leaf's folder is on; the row shows its host mark. Absent shows none. */
   host?: NavHost
+  /**
+   * The divider the leaf is listed under, after the project's other leaves (Dev: "Sandboxes" for
+   * Sandbox sessions, which are not worktrees). Absent lists it under `leafDividerLabel`.
+   */
+  group?: string
 }>
 
 export type ProjectSource = 'none' | 'local_repo' | 'remote_only'
@@ -139,14 +144,37 @@ export function compareByRecentActivity(left: NavLeaf, right: NavLeaf): number {
   return activityTime(right) - activityTime(left) || left.id.localeCompare(right.id)
 }
 
-/** Checkout first, then pinned leaves, then everything else most recent first. */
+/**
+ * Checkout first, then pinned leaves, then everything else most recent first. Leaves with a
+ * `group` come after the rest, each group together, in the order its first leaf was listed.
+ */
 export function sortProjectLeaves(leaves: readonly NavLeaf[]): NavLeaf[] {
+  const groupOrder = new Map<string, number>()
+  for (const leaf of leaves)
+    if (leaf.group !== undefined && !groupOrder.has(leaf.group))
+      groupOrder.set(leaf.group, groupOrder.size + 1)
+  const rank = (leaf: NavLeaf) => (leaf.group === undefined ? 0 : groupOrder.get(leaf.group)!)
   return leaves.toSorted((left, right) => {
     if (left.kind === 'checkout' && right.kind !== 'checkout') return -1
     if (right.kind === 'checkout' && left.kind !== 'checkout') return 1
+    if (rank(left) !== rank(right)) return rank(left) - rank(right)
     if (Boolean(left.pinned) !== Boolean(right.pinned)) return left.pinned ? -1 : 1
     return compareByRecentActivity(left, right)
   })
+}
+
+/** The leaves that carry a `group`, gathered under each label in the order they are listed. */
+export function leafGroups(
+  leaves: readonly NavLeaf[]
+): readonly Readonly<{ label: string; leaves: readonly NavLeaf[] }>[] {
+  const groups = new Map<string, NavLeaf[]>()
+  for (const leaf of leaves) {
+    if (leaf.group === undefined) continue
+    const list = groups.get(leaf.group)
+    if (list) list.push(leaf)
+    else groups.set(leaf.group, [leaf])
+  }
+  return [...groups].map(([label, grouped]) => ({ label, leaves: grouped }))
 }
 
 export type ProjectSummary = Readonly<{

@@ -156,7 +156,7 @@ export function fakeSbx(options: FakeOptions = {}) {
       if (script.includes('command -v tmux'))
         return options.tmux === 'blocked'
           ? fail('E: Failed to fetch http://deb.debian.org/debian 403 Forbidden', 1)
-          : ok()
+          : ok('/bin/bash\n')
       if (script.includes('tmux ls')) return ok([...box.tmux].join('\n'))
       if (script.startsWith('cd "$1" && git rev-parse --show-toplevel')) return ok(`${top}\n`)
       if (script.includes('format-patch')) return ok('Subject: [PATCH] s1\n')

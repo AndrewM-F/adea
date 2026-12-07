@@ -56,6 +56,8 @@ export type SandboxSessionReport = Readonly<{
   action?: 'restart'
   /** Why it failed, as a provider code and one short line. */
   failure?: Readonly<{ code: string; message: string }>
+  /** The guest's login shell its panes run (`bash`), when the guest named it. */
+  guestShell?: string
 }>
 
 export function decodeSandboxSessionReport(
@@ -66,7 +68,7 @@ export function decodeSandboxSessionReport(
   exactKeys(
     item,
     ['runtimeSessionId', 'state', 'sandboxId', 'guestPath', 'generation'],
-    ['stoppedBy', 'lostPanes', 'action', 'failure'],
+    ['stoppedBy', 'lostPanes', 'action', 'failure', 'guestShell'],
     path
   )
   stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`, 1, 256)
@@ -84,6 +86,7 @@ export function decodeSandboxSessionReport(
     item.lostPanes.forEach((pane, index) => stringValue(pane, `${path}.lostPanes[${index}]`, 1, 64))
   }
   if (item.action !== undefined) literal(item.action, ['restart'], `${path}.action`)
+  if (item.guestShell !== undefined) stringValue(item.guestShell, `${path}.guestShell`, 1, 32)
   if (item.failure !== undefined) {
     const failure = record(item.failure, `${path}.failure`)
     exactKeys(failure, ['code', 'message'], [], `${path}.failure`)

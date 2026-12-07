@@ -42,6 +42,8 @@ export type NavMenuItemId =
   | 'remove-folder'
   /** Dev: start a session in one of the project's folders, picked from the item's choices. */
   | 'new-session-in'
+  /** Dev: start a stopped Sandbox session's sandbox again. */
+  | 'restart-session'
 
 /**
  * One entry of an item's submenu: selecting it selects the item with the entry's `value`. A

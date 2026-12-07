@@ -274,6 +274,8 @@ export type SessionExecutionResource =
       name: string
       /** The working directory inside the guest; never a path on the host. */
       guestPath: string
+      /** The guest's login shell its panes run (`bash`), when the guest named it. */
+      shell?: string
     }>
 
 export type ExecutionContextState =

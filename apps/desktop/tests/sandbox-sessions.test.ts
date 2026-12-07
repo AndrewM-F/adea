@@ -125,6 +125,7 @@ describe('create and start', () => {
       state: 'ready',
       sandboxId: sandboxName('session-1'),
       guestPath: base,
+      guestShell: 'bash',
     })
     expect(sbx.calls[0]).toEqual([
       'create',

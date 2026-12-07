@@ -532,6 +532,28 @@ describe('closing a session', () => {
     ])
   })
 
+  // #336 Q18: Archive on a Sandbox session no agent was prompted in sent dev.session.archive, then
+  // dev.session.delete, which removed the sandbox. Archive stops and keeps it; it never deletes.
+  test('archiving a Sandbox session never deletes it, its sandbox or its worktree', async () => {
+    for (const hasActivity of [false, true, undefined]) {
+      const { result, calls } = await close({
+        id: 's1',
+        generation: 2,
+        executionMode: 'sandbox',
+        ...(hasActivity === undefined ? {} : { hasActivity }),
+      })
+      expect(result).toEqual({ ok: true, value: 'archived' })
+      expect(calls).toEqual([
+        ['dev.session.get', { runtimeSessionId: 's1' }],
+        ['dev.session.archive', { runtimeSessionId: 's1', expectedGeneration: 2 }],
+      ])
+    }
+    // A Worktree session's worktree is never removed by closing it either.
+    const { calls } = await close({ id: 's1', generation: 1, executionMode: 'worktree' })
+    expect(calls.some(([operation]) => operation.startsWith('dev.worktree.'))).toBe(false)
+    expect(calls.some(([operation]) => operation === 'dev.session.delete')).toBe(false)
+  })
+
   // Andrew, Dec 4: "Be strict on what we save." Only an agent prompt keeps a session; the host's
   // `hasActivity` says whether one was sent (shell lines no longer count).
   test('the predicate: only an explicit no-prompt record is empty', async () => {

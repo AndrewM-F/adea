@@ -10,6 +10,7 @@ import {
   directoryIdentity,
   identityOfPath,
   isDangerousCleanupPath,
+  isSafeWorktreeBaseDir,
   proveWorktreeRegistration,
   readRepoWorktreeAdminFingerprint,
   sameIdentity,
@@ -184,5 +185,59 @@ describe('isDangerousCleanupPath', () => {
     expect(isDangerousCleanupPath(join(tmpdir(), 'some-repo-worktrees', 'feature'), repo)).toBe(
       false
     )
+  })
+})
+
+// path.relative on Windows answers `..\\adea-worktrees\\proj2` for a sibling, which a `'../'` check
+// took for a child: the sibling base was refused as "a dangerous location" (#336, windows11).
+describe('worktree paths on Windows', () => {
+  const home = 'C:\\Users\\dev'
+  const repo = 'C:\\Users\\dev\\code\\proj2'
+
+  test('a sibling base directory is outside the repo', () => {
+    expect(
+      isSafeWorktreeBaseDir('C:\\Users\\dev\\code\\adea-worktrees\\proj2', repo, 'win32', home)
+    ).toBe(true)
+    expect(
+      isSafeWorktreeBaseDir('C:/Users/dev/code/adea-worktrees/proj2', repo, 'win32', home)
+    ).toBe(true)
+    expect(isSafeWorktreeBaseDir('C:\\Users\\dev\\code\\..proj2', repo, 'win32', home)).toBe(true)
+    expect(isSafeWorktreeBaseDir('D:\\worktrees\\proj2', repo, 'win32', home)).toBe(true)
+  })
+
+  test('the repo, a folder in it, roots and home shapes are refused, in any case', () => {
+    expect(isSafeWorktreeBaseDir(repo, repo, 'win32', home)).toBe(false)
+    expect(isSafeWorktreeBaseDir('c:\\users\\DEV\\code\\PROJ2', repo, 'win32', home)).toBe(false)
+    expect(isSafeWorktreeBaseDir('C:\\Users\\dev\\code\\proj2\\wt', repo, 'win32', home)).toBe(
+      false
+    )
+    expect(isSafeWorktreeBaseDir('C:\\', repo, 'win32', home)).toBe(false)
+    expect(isSafeWorktreeBaseDir('c:\\users\\dev', repo, 'win32', home)).toBe(false)
+    expect(isSafeWorktreeBaseDir('C:\\Users\\someone', repo, 'win32', home)).toBe(false)
+    expect(isSafeWorktreeBaseDir('C:\\Users', repo, 'win32', home)).toBe(false)
+  })
+
+  test('cleanup refuses ancestors of the repo or home, not a sibling worktree', () => {
+    expect(isDangerousCleanupPath('C:\\Users\\dev\\code', repo, 'win32', home)).toBe(true)
+    expect(isDangerousCleanupPath('c:\\users\\dev\\CODE\\proj2', repo, 'win32', home)).toBe(true)
+    expect(isDangerousCleanupPath('D:\\', repo, 'win32', home)).toBe(true)
+    expect(
+      isDangerousCleanupPath(
+        'C:\\Users\\dev\\code\\adea-worktrees\\proj2\\amber',
+        repo,
+        'win32',
+        home
+      )
+    ).toBe(false)
+    expect(isDangerousCleanupPath('D:\\wt\\amber', repo, 'win32', home)).toBe(false)
+  })
+
+  test('POSIX keeps its rules', () => {
+    expect(
+      isSafeWorktreeBaseDir('/work/adea-worktrees/proj2', '/work/proj2', 'linux', '/home/dev')
+    ).toBe(true)
+    expect(isSafeWorktreeBaseDir('/work/proj2/wt', '/work/proj2', 'linux', '/home/dev')).toBe(false)
+    expect(isSafeWorktreeBaseDir('/home/dev', '/work/proj2', 'linux', '/home/dev')).toBe(false)
+    expect(isDangerousCleanupPath('/work', '/work/proj2', 'linux', '/home/dev')).toBe(true)
   })
 })

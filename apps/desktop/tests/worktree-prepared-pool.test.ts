@@ -3,7 +3,7 @@
 // falls back to the plain `git worktree add`, a stale entry follows the base,
 // prepared checkouts never list as worktrees, and unbinding removes them.
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { createWorktreeService } from '../shell/src/dev-runtime/worktrees/service'
@@ -266,6 +266,70 @@ describe('prepared worktree pool', () => {
       expect(existsSync(left)).toBe(false)
       expect(w.prepared()).toHaveLength(1)
       expect(w.listed().filter((item) => item.lockReason === PREPARED_LOCK_REASON)).toHaveLength(1)
+    } finally {
+      await w.done()
+    }
+  })
+
+  // #336: a failed or aborted prepare left a LOCKED registration in `.adea-prepared` whose
+  // folder was gone; `git worktree prune` skips locked entries, so it stayed for good.
+  test('a locked prepared registration whose folder is gone is removed on refill', async () => {
+    const w = world()
+    try {
+      const repo = await w.register()
+      const left = join(w.baseDir, PREPARED_DIR_NAME, 'aborted')
+      mkdirSync(join(w.baseDir, PREPARED_DIR_NAME), { recursive: true })
+      git(w.repoPath, [
+        'worktree',
+        'add',
+        '--detach',
+        '--no-checkout',
+        '--lock',
+        '--reason',
+        PREPARED_LOCK_REASON,
+        left,
+        'HEAD',
+      ])
+      rmSync(left, { recursive: true, force: true })
+      await w.service.prepareWorktrees({ scope, repoId: repo.id, worktreeBaseDir: w.baseDir })
+      await w.service.preparedIdle()
+      const paths = w.listed().map((item) => item.path)
+      expect(paths.some((path) => path.endsWith('aborted'))).toBe(false)
+      expect(w.listed().filter((item) => item.lockReason === PREPARED_LOCK_REASON)).toHaveLength(1)
+    } finally {
+      await w.done()
+    }
+  })
+
+  test('a fill git refuses to remove leaves no locked registration behind', async () => {
+    const w = world()
+    try {
+      const repo = await w.register()
+      const poolRepo = {
+        id: repo.id,
+        canonicalRoot: repo.canonicalRoot,
+        commonDir: join(repo.canonicalRoot, '.git'),
+      }
+      let refusedRemove = false
+      const failing = createPreparedWorktreePool({
+        size: 1,
+        indexSettleMs: 0,
+        runGit: (args, options) => {
+          if (args.includes('reset'))
+            return Promise.resolve({ stdout: '', stderr: 'aborted', exitCode: 1 })
+          if (args.includes('remove') && !refusedRemove) {
+            refusedRemove = true
+            return Promise.resolve({ stdout: '', stderr: 'busy', exitCode: 1 })
+          }
+          return runGit(args, options)
+        },
+      })
+      const baseSha = git(w.repoPath, ['rev-parse', 'HEAD']).stdout.trim()
+      failing.schedule({ repo: poolRepo, baseDir: w.baseDir, baseSha })
+      await failing.idle()
+      expect(refusedRemove).toBe(true)
+      expect(w.prepared()).toEqual([])
+      expect(w.listed().map((item) => item.path)).toEqual([w.repoPath])
     } finally {
       await w.done()
     }

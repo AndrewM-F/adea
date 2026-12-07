@@ -347,6 +347,8 @@ type SandboxPaneLaunch = Readonly<{
   /** `sbx` arguments for a host PTY; run them with `sbxChildEnv`. */
   args: readonly string[]
   tmuxSession: string
+  /** The guest's login shell the pane runs, when the guest named it. */
+  shell?: string
 }>
 
 export type SandboxExecutionProviderInput = Readonly<{
@@ -373,6 +375,8 @@ export type SandboxExecutionProvider = ExecutionProvider &
     status(context: SessionExecutionContext): Promise<SandboxSessionStatus>
     /** Starts a stopped sandbox again; its panes start fresh. */
     restart(context: SessionExecutionContext): Promise<SessionExecutionContext>
+    /** A restored session's sandbox: no longer archived, still stopped until it is restarted. */
+    unarchive(context: SessionExecutionContext): Promise<SessionExecutionContext>
     /** The `sbx exec -it … tmux new-session -A` a pane runs: attaches when it exists. */
     paneLaunch(context: SessionExecutionContext, paneId: string): SandboxPaneLaunch
     /**
@@ -405,6 +409,12 @@ export type SandboxExecutionProvider = ExecutionProvider &
      */
     reconcile(): Promise<readonly string[]>
   }>
+
+/** A login shell path's program name (`/bin/bash` → `bash`); undefined for anything else. */
+function guestShellName(path: string): string | undefined {
+  const name = path.trim().split('/').at(-1) ?? ''
+  return /^[a-z][a-z0-9._-]{0,31}$/.test(name) ? name : undefined
+}
 
 /** The record as running again: whoever stopped it no longer matters. */
 function running(record: SandboxRecord): SandboxRecord {
@@ -464,6 +474,7 @@ export function createSandboxExecutionProvider(
         sandboxId: record.name,
         name: record.name,
         guestPath: record.guestPath ?? '',
+        ...(record.guestShell ? { shell: record.guestShell } : {}),
       },
       state,
       generation: record.generation,
@@ -540,6 +551,7 @@ export function createSandboxExecutionProvider(
       if (present.has(record.name) && !(await removeHalfMade(record.name))) continue
       // Checked again: a create may have started for this session while `sbx` answered.
       if (inFlight.has(record.sessionId)) continue
+      await cleanBaseRefs(record).catch(() => undefined)
       input.store.delete(record.sessionId)
       gone.push(record.name)
     }
@@ -639,10 +651,14 @@ export function createSandboxExecutionProvider(
     const baseSha = lines.at(-2)
     if (!guestPath.startsWith('/')) throw failure('sbx_failed', 'the guest named no working folder')
 
-    // Panes need tmux in the guest to outlive their clients.
+    // Panes need tmux in the guest to outlive their clients. The guest user's login shell, which
+    // tmux runs in each pane, is printed last: pane tabs are named for it, not the host's shell.
     const tmux = await guest(
       name,
-      'command -v tmux >/dev/null 2>&1 || { sudo -n apt-get install -y -q tmux >/dev/null 2>&1 || { echo "tmux install failed"; sudo -n apt-get install -y -q tmux 2>&1 | tail -3; exit 1; }; }',
+      [
+        'command -v tmux >/dev/null 2>&1 || { sudo -n apt-get install -y -q tmux >/dev/null 2>&1 || { echo "tmux install failed"; sudo -n apt-get install -y -q tmux 2>&1 | tail -3; exit 1; }; }',
+        'getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true',
+      ].join('\n'),
       [],
       300_000
     )
@@ -650,9 +666,11 @@ export function createSandboxExecutionProvider(
       const code = classifySbxFailure(outputOf(tmux))
       throw failure(code === 'network_blocked' ? 'packages_blocked' : 'sbx_failed', outputOf(tmux))
     }
+    const guestShell = guestShellName(lastLine(tmux.stdout))
     return save(record, {
       state: 'running',
       guestPath,
+      ...(guestShell ? { guestShell } : {}),
       ...(baseSha && /^[0-9a-f]{40,64}$/.test(baseSha) ? { baseSha } : {}),
       generation: record.generation + 1,
     })
@@ -798,6 +816,7 @@ export function createSandboxExecutionProvider(
     if (!record.panes.includes(tmuxSession)) save(record, { panes: [...record.panes, tmuxSession] })
     return {
       tmuxSession,
+      ...(record.guestShell ? { shell: record.guestShell } : {}),
       args: [
         'exec',
         '-it',
@@ -913,7 +932,12 @@ export function createSandboxExecutionProvider(
         // removal cannot be proven (Docker Sandboxes gone too), the `creating` record stays so
         // `reconcile` and the next create of this session remove it later: ADEA never forgets
         // a sandbox it created.
-        if (await removeHalfMade(name)) input.store.delete(request.sessionId)
+        // `sbx create --clone` adds `refs/sandboxes/<name>/*` and a `sandbox-<name>` remote to
+        // the project before it can fail (#336 Q15): they go with the half-made sandbox.
+        if (await removeHalfMade(name)) {
+          await cleanBaseRefs(record).catch(() => undefined)
+          input.store.delete(request.sessionId)
+        }
         throw error
       } finally {
         inFlight.delete(request.sessionId)
@@ -962,6 +986,14 @@ export function createSandboxExecutionProvider(
       if (record.state !== 'running')
         return contextOf(record, record.archived ? 'archived' : 'stopped')
       return contextOf(await stopSandbox(record), 'stopped')
+    },
+
+    async unarchive(context): Promise<SessionExecutionContext> {
+      const record = requireRecord(context)
+      if (!record.archived) return resume(contextOf(record, 'unknown'))
+      return resume(
+        contextOf(save(record, { archived: false, generation: record.generation + 1 }), 'unknown')
+      )
     },
 
     async archive(context): Promise<SessionExecutionContext> {

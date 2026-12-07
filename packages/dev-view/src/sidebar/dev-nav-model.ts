@@ -496,6 +496,9 @@ function alsoOnNames(
   })
 }
 
+/** The sidebar heading Sandbox sessions are listed under, after the project's worktrees. */
+export const SANDBOX_LEAF_GROUP = 'Sandboxes'
+
 function bindingLeaves(
   binding: DevNavBinding,
   projectId: string,
@@ -508,8 +511,16 @@ function bindingLeaves(
 ): NavLeaf[] {
   const liveSessions = binding.sessions.filter((session) => session.state !== 'archived')
   const byWorktree = new Map<string, DevNavSession[]>()
+  // A Sandbox session starts from the project's checkout and so names its worktree, but it runs in
+  // its own guest: it never shares the checkout's row or tab with a Local session there (#336
+  // Q11/Q12, where the sandbox's tab read Local and the Local session's tab went missing).
+  const sandboxSessions: DevNavSession[] = []
   for (const session of liveSessions) {
     if (session.worktreeId === undefined) continue
+    if (session.executionMode === 'sandbox') {
+      sandboxSessions.push(session)
+      continue
+    }
     const list = byWorktree.get(session.worktreeId)
     if (list) list.push(session)
     else byWorktree.set(session.worktreeId, [session])
@@ -561,16 +572,42 @@ function bindingLeaves(
       })
     })
 
+  // Each Sandbox session is a row of its own, over the checkout it started from.
+  const listedById = new Map(records.map((record) => [record.id, record]))
+  sandboxSessions.forEach((session, offset) => {
+    const id = sessionLeafId(session.id)
+    const record = session.worktreeId ? listedById.get(session.worktreeId) : undefined
+    targets.set(id, {
+      leafId: id,
+      projectId,
+      ...(record && !record.archived ? { worktree: record } : {}),
+      sessions: [session],
+    })
+    leaves.push({
+      id,
+      kind: 'worktree',
+      projectId: rowId,
+      title: session.title || 'Sandbox',
+      ...leafStatus(input.runs, [session], undefined, input.taskStates),
+      lastActivityAt: orderTimestamp(records.length + offset),
+      ...localHostOf(input),
+      // Listed under their own heading, never under Worktrees: a sandbox is not a worktree
+      // (#336 Q11).
+      group: SANDBOX_LEAF_GROUP,
+    })
+  })
+
   // A live session on a worktree the list did not report (a refused or
   // failed read, or a record not yet listed) keeps a leaf of its own.
   const orphanWorktrees = new Map<string, DevNavSession[]>()
   for (const session of liveSessions) {
     if (!session.worktreeId || covered.has(session.worktreeId)) continue
+    if (session.executionMode === 'sandbox') continue
     const list = orphanWorktrees.get(session.worktreeId) ?? []
     list.push(session)
     orphanWorktrees.set(session.worktreeId, list)
   }
-  let index = records.length
+  let index = records.length + sandboxSessions.length
   for (const [worktreeId, sessions] of orphanWorktrees) {
     targets.set(worktreeId, { leafId: worktreeId, projectId, sessions })
     leaves.push({

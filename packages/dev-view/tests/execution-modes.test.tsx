@@ -30,6 +30,7 @@ const {
   findMachineTarget,
   machineAccess,
   machineTargets,
+  projectOverridesRevision,
   readMachineExecution,
   setProjectOverride,
   withPrerequisites,
@@ -268,6 +269,15 @@ describe("a machine's default", () => {
       { projectId: 'p1', expectedVersion: 4, patch: { executionMode: null } },
     ])
     expect(commands[0]!.resource).toEqual({ kind: 'project', id: 'p1', generation: 3 })
+  })
+
+  // #336 Q10: the override saved, but New session kept reading the projection from before it and
+  // still made a worktree. Each saved override tells Dev to read its projection again.
+  test('a saved override signals Dev to reload the projection it reads modes from', async () => {
+    const { runtime } = fakeRuntime()
+    const before = projectOverridesRevision()
+    await setProjectOverride(runtime, { id: 'p1', version: 3 }, 'sandbox')
+    expect(projectOverridesRevision()).toBe(before + 1)
   })
 })
 

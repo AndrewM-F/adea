@@ -29,6 +29,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RotateCw,
   Settings,
   Share2,
   SquareTerminal,
@@ -87,6 +88,7 @@ export const NAV_MENU_ICONS: Readonly<Record<NavMenuItemId, LucideIcon>> = {
   'add-folder': FolderPlus,
   'remove-folder': FolderMinus,
   'new-session-in': Plus,
+  'restart-session': RotateCw,
 }
 
 /** A row's ⋯ menu, rendered from the adapter's menu data. */

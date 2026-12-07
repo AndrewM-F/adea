@@ -91,6 +91,7 @@ export function sandboxContextOf(
       sandboxId: report.sandboxId,
       name: report.sandboxId,
       guestPath: report.guestPath,
+      ...(report.guestShell ? { shell: report.guestShell } : {}),
     },
     // Ready only with a guest folder the guest itself named.
     state: report.state === 'ready' && !report.guestPath ? 'unknown' : report.state,
@@ -111,16 +112,34 @@ export async function waitForSandbox(
     intervalMs?: number
     sleep?: (ms: number) => Promise<void>
     now?: () => number
+    /** Hears each report still preparing, with how long the wait has run. */
+    onProgress?: (report: SandboxSessionReport, elapsedMs: number) => void
   }> = {}
 ): Promise<SandboxSessionReport> {
   const now = options.now ?? (() => Date.now())
   const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-  const deadline = now() + (options.timeoutMs ?? 15 * 60_000)
+  const started = now()
+  const deadline = started + (options.timeoutMs ?? 15 * 60_000)
   for (;;) {
     const report = await readSandboxReport(runtime, scope, sessionId)
     if (report.state !== 'preparing' || now() >= deadline) return report
+    options.onProgress?.(report, now() - started)
     await sleep(options.intervalMs ?? 1_500)
   }
+}
+
+/** How long a sandbox may take before the wait says Docker Sandboxes is the hold-up. */
+export const SANDBOX_SLOW_MS = 15_000
+
+/**
+ * The line the center shows while a new session's sandbox is made (#336 Q15). A Docker Sandboxes
+ * restart in the middle holds the create for a minute or more: past `SANDBOX_SLOW_MS` the line
+ * says what it waits on instead of leaving a blank pane.
+ */
+export function sandboxProgressLine(elapsedMs: number): string {
+  return elapsedMs < SANDBOX_SLOW_MS
+    ? 'Preparing sandbox'
+    : 'Waiting for Docker Sandboxes. A restart can take a minute.'
 }
 
 /** One line for a report that is not ready, as the person reads it. */
@@ -228,5 +247,32 @@ export function createRuntimeGuestBridge(
     },
     closePort: async () => undefined,
     closeSession: async () => undefined,
+  }
+}
+
+/**
+ * Watches the selected session's context for a sandbox that comes back after it was read stopped
+ * (a Docker Sandboxes restart, then Restart): its guest tmux sessions are gone, so every terminal
+ * pane must launch its pane again (#336 Q21). Answers true once, for the ready context that
+ * follows a stopped one of the same session; any other context answers false.
+ */
+export function createSandboxRestartWatch(): (
+  context: SessionExecutionContext | undefined
+) => boolean {
+  let stoppedSession: string | undefined
+  return (context) => {
+    if (context?.mode !== 'sandbox') return false
+    if (context.state === 'stopped') {
+      stoppedSession = context.sessionId
+      return false
+    }
+    if (stoppedSession !== context.sessionId) {
+      // Another session's context: what was stopped earlier is no longer on show.
+      if (context.state === 'ready') stoppedSession = undefined
+      return false
+    }
+    if (context.state !== 'ready') return false
+    stoppedSession = undefined
+    return true
   }
 }

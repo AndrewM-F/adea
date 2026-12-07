@@ -72,6 +72,7 @@ import type { GitButlerClient } from '../gitbutler/client'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
 import { createLatest, createPageVisible, createPoll } from '../polling'
 import { ariaKeyshortcuts, effectiveShortcuts, shortcutRows } from '../shortcuts'
+import { openInFileManagerLabel, revealInFileManagerLabel } from './file-manager-label'
 import type { DevCleanupPlan } from './dev-nav-actions'
 import type { ProjectAddStarted, ProjectCreateOptions } from './project-picker'
 import { withPendingProjects, type DevPendingStarts } from './pending-starts'
@@ -304,13 +305,24 @@ export type DevWorkspaceSidebarProps = Readonly<{
    * Select a session (or only a project when the leaf has none). `created` marks a session the
    * sidebar just started, which opens its first terminal straight away.
    */
+  /** Whether a Sandbox session's sandbox is known to be stopped (its row then offers Restart). */
+  sandboxStopped?: (sessionId: string) => boolean
+  /** Starts a stopped Sandbox session's sandbox again. */
+  onRestartSandbox?: (sessionId: string) => void
+  /** A Sandbox session's working folder in its guest, once its sandbox was read ready. */
+  sandboxGuestPath?: (sessionId: string) => string | undefined
   onSelectSession: (
     projectId: string,
     sessionId: string | null,
     options?: Readonly<{
       created?: boolean
       /** A session just created: what its pane and first terminal need before it is listed. */
-      session?: Readonly<{ worktreeId: string; repoId: string; generation: number }>
+      session?: Readonly<{
+        worktreeId: string
+        repoId: string
+        generation: number
+        executionMode?: ExecutionMode
+      }>
     }>
   ) => void
   /**
@@ -531,6 +543,15 @@ function MachineRowIcon(props: { host: NavHost | undefined }) {
 }
 
 /** A pane's folder as a person reads it: the checkout's path joined with the shell's, `~` for home. */
+/** Where a Sandbox session's panes run, under their guest folder on the tab's hover card. */
+const SANDBOX_PANE_WHERE = 'Sandbox on This computer'
+
+/** A pane's folder in a sandbox's guest: the guest path as the guest names it. */
+function guestFolder(root: string | undefined, relative: string | undefined): string | undefined {
+  if (!root) return undefined
+  return relative ? `${root.replace(/\/+$/, '')}/${relative}` : root
+}
+
 function paneFolder(root: string | undefined, relative: string | undefined): string | undefined {
   if (!root) return relative || undefined
   const path = relative ? `${root.replace(/[\\/]+$/, '')}/${relative}` : root
@@ -619,6 +640,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       browserPlatform: typeof navigator === 'undefined' ? undefined : navigator.platform,
       prerequisites: localPrerequisites(),
     })
+  /** A project's override and the modes it can pick, for its settings (adea#325). */
+  const projectExecution = (project: NavProject, binding: DevNavBinding, version: number) => {
+    const execution = executionFor(project)
+    return {
+      ...(binding.executionMode ? { mode: binding.executionMode } : {}),
+      version,
+      machineDefault: execution.machineDefault,
+      capabilities: execution.capabilities,
+    }
+  }
   /** The New session menu's modes for `project`, on This computer. */
   const modeMenuFor = (project: NavProject): NewSessionModeMenu | undefined => {
     if (!production() || project.machine || source().peerProjects.has(project.id)) return undefined
@@ -1039,12 +1070,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const terminal = props.openInTerminal?.()
     return [
       { id: 'copy-path', label: 'Copy path' },
-      { id: 'open-in-finder', label: 'Open in Finder' },
+      { id: 'open-in-finder', label: openInFileManagerLabel() },
       ...(editor ? [{ id: 'open-in-editor' as const, label: `Open in ${editor.label}` }] : []),
       ...(terminal
         ? [{ id: 'open-in-terminal' as const, label: `Open in ${terminal.label}` }]
         : []),
     ]
+  }
+  /** Whether a session row is a Sandbox session whose sandbox is known to be stopped. */
+  const sandboxStoppedOn = (leafId: string) => {
+    const session = source().targets.get(leafId)?.sessions[0]
+    return session?.executionMode === 'sandbox' && Boolean(props.sandboxStopped?.(session.id))
   }
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
     // A project's folder on another machine: its path, and taking it out of the project.
@@ -1057,6 +1093,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     // archived as a session, and the checkout's folder actions sit on its project row.
     if (isSessionLeafId(leaf.id))
       return [
+        // A Sandbox session whose sandbox stopped (a Docker Sandboxes restart) starts it again here.
+        ...(sandboxStoppedOn(leaf.id)
+          ? [{ id: 'restart-session' as const, label: 'Restart' }]
+          : []),
         { id: 'rename', label: 'Rename' },
         pinItem(leaf.pinned),
         unreadItem(leaf),
@@ -1076,7 +1116,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       .flatMap((item) =>
         item.id === 'open-in-finder'
           ? [
-              item,
+              { ...item, label: openInFileManagerLabel() },
               ...(editor
                 ? [{ id: 'open-in-editor' as const, label: `Open in ${editor.label}` }]
                 : []),
@@ -1127,7 +1167,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         : []),
       ...(hasFolder
         ? checkoutFolderMenu().map((item) =>
-            item.id === 'open-in-finder' ? { ...item, label: 'Reveal in Finder' } : item
+            item.id === 'open-in-finder' ? { ...item, label: revealInFileManagerLabel() } : item
           )
         : []),
       {
@@ -1168,7 +1208,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       { id: 'settings', label: 'Project settings' },
       ...(checkout
         ? checkoutFolderMenu().map((item) =>
-            item.id === 'open-in-finder' ? { ...item, label: 'Reveal in Finder' } : item
+            item.id === 'open-in-finder' ? { ...item, label: revealInFileManagerLabel() } : item
           )
         : []),
       { id: 'mark-all-read', label: 'Mark all as read', disabled: unreadCount === 0 },
@@ -1349,6 +1389,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (isSessionLeafId(leaf.id)) {
       const session = target?.sessions[0]
       if (!session) fail(`${label} is not listed by the runtime yet.`)
+      else if (id === 'restart-session') props.onRestartSandbox?.(session.id)
       else if (id === 'rename')
         setDialog({ kind: 'rename-session', session, label, leafId: leaf.id })
       else if (id === 'archive') {
@@ -1854,7 +1895,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    */
   const openCreatedSession = (
     projectId: string,
-    created: Readonly<{ id: string; generation: number; worktreeId: string; repoId: string }>,
+    created: Readonly<{
+      id: string
+      generation: number
+      worktreeId: string
+      repoId: string
+      executionMode?: ExecutionMode
+    }>,
     mark?: (phase: string) => void
   ) => {
     props.onSelectSession(projectId, created.id, {
@@ -1863,6 +1910,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         worktreeId: created.worktreeId,
         repoId: created.repoId,
         generation: created.generation,
+        // A Sandbox session is drawn as its own row from the start, never as the checkout's.
+        ...(created.executionMode ? { executionMode: created.executionMode } : {}),
       },
     })
     mark?.('session shown')
@@ -2088,11 +2137,34 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       failStart(project.id, `Sandbox can't start in ${project.name}. ${created.message}`)
       return
     }
+    // The new session is drawn and selected at once, so its center says what the sandbox waits
+    // on ("Preparing sandbox", then "Waiting for Docker Sandboxes") instead of the session that
+    // was on show (#336 Q15). Its first terminal opens once the sandbox is ready.
+    props.pendingStarts?.noteStart(project.id, sandbox.sandboxProgressLine(0))
+    props.onSelectSession(project.id, created.value.id, {
+      session: {
+        worktreeId: created.value.worktreeId,
+        repoId: created.value.repoId,
+        generation: created.value.generation,
+        executionMode: 'sandbox',
+      },
+    })
     const report = await sandbox
-      .waitForSandbox(props.runtime, scope, created.value.id)
+      .waitForSandbox(props.runtime, scope, created.value.id, {
+        onProgress: (_report, elapsedMs) =>
+          props.pendingStarts?.noteStart(project.id, sandbox.sandboxProgressLine(elapsedMs)),
+      })
       .catch(() => undefined)
     mark('sandbox ready')
     if (report?.state !== 'ready') {
+      // A session whose sandbox never came up leaves no row: it is removed, with what its create
+      // left in the project, and the center says "Session didn't start" with the reason.
+      if (report?.state === 'failed') {
+        await actions.discardFailedSession(props.runtime, scope, created.value)
+        props.pendingStarts?.dropSession(created.value.id)
+        if (props.selectedSessionId === created.value.id) props.onSelectSession(project.id, null)
+        void props.onBindingsChanged()
+      }
       failStart(
         project.id,
         `A sandbox could not start in ${project.name}: ${
@@ -2698,7 +2770,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!target || target.sessions.length === 0) return undefined
     const mode = sessionTabMode(target.sessions[0]?.executionMode, target.worktree?.kind)
     if (!mode) return undefined
-    const branch = target.worktree?.branchRef ?? target.worktree?.headRef
+    // A Sandbox session's row sits over the checkout it started from; that checkout's branch is not
+    // where it runs, so it names no environment here.
+    const branch =
+      mode === 'sandbox' ? undefined : (target.worktree?.branchRef ?? target.worktree?.headRef)
     return {
       mode,
       machine: 'This computer',
@@ -2713,17 +2788,26 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const target = source().targets.get(leaf.id)
       const runtimeSessionIds = target?.sessions.map((session) => session.id) ?? []
       const agent = runningSessionAgent(runtimeSessionIds)
-      const root = target?.worktree?.canonicalRoot
+      // A Sandbox session's panes run in its guest: the hover card shows the guest folder and
+      // the machine the sandbox is on, never the host checkout it was cloned from (#336 Q11).
+      const sandboxSession = target?.sessions[0]?.executionMode === 'sandbox'
+      const guestRoot = sandboxSession
+        ? props.sandboxGuestPath?.(runtimeSessionIds[0] ?? '')
+        : undefined
+      const root = sandboxSession ? undefined : target?.worktree?.canonicalRoot
       // Each terminal pane the session shows, the focused one first: its program's name (the
       // agent, else the shell) unless the person named the pane, its folder and what it is doing.
       const panes = (sessionPanes(runtimeSessionIds) ?? []).map((pane): DevSessionTabPane => {
         const paneAgent = runningTerminalAgent(pane.terminalId)
-        const folder = paneFolder(root, pane.folder)
+        const folder = sandboxSession
+          ? guestFolder(guestRoot, pane.folder)
+          : paneFolder(root, pane.folder)
         return {
           id: pane.leafId,
           name: pane.title ?? paneAgent?.name ?? terminalShellName(pane.terminalId) ?? 'Terminal',
           ...(paneAgent ? { agent: paneAgent } : {}),
           ...(folder ? { folder } : {}),
+          ...(sandboxSession ? { where: SANDBOX_PANE_WHERE } : {}),
           status: paneAgent
             ? leafStatusLabel[leaf.status]
             : runningTerminalCommand(pane.terminalId)
@@ -3267,6 +3351,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   directory={checkout?.canonicalRoot ?? entry?.binding?.repository}
                   remote={entry?.binding?.source === 'remote_only'}
                   bound={Boolean(entry?.binding)}
+                  {...(production() && navProject && entry?.binding?.version !== undefined
+                    ? {
+                        execution: projectExecution(
+                          navProject,
+                          entry.binding,
+                          entry.binding.version
+                        ),
+                      }
+                    : {})}
                   projectNames={props.projectNames}
                   actions={navProject ? projectMenu(navProject) : []}
                   onAction={(id) => navProject && projectAction(id, navProject)}
