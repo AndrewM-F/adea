@@ -728,6 +728,51 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     })
   })
 
+  test('harness discovery and installs run in this machine’s scope; bindings stay here', async () => {
+    const commands: DevCommand[] = []
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'Server B',
+      dispatch: async (command) => {
+        commands.push(command)
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value:
+            command.operation === 'dev.harness.updateCheck'
+              ? {
+                  scope: SCOPE_B,
+                  gitHosting: [{ host: 'github.com', credentialRefId: 'ref-1' }],
+                  harnessAccounts: [{ harnessId: 'codex', profileId: 'profile-1' }],
+                  version: 3,
+                  availableHarnesses: [
+                    { harnessId: 'codex', displayName: 'Codex', accountHosts: [], auth: 'ready' },
+                  ],
+                }
+              : { scope: SCOPE_B, harnessId: 'pi', state: 'installing', observedAt: 'now' },
+          observedAt: new Date().toISOString(),
+        } as DevReply
+      },
+    })
+    const install = await host(
+      { v: 1, operation: 'dev.harness.install', body: { harnessId: 'pi' } },
+      caller
+    )
+    expect(install.status).toBe(200)
+    expect(commands[0]).toMatchObject({
+      scope: SCOPE_B,
+      operation: 'dev.harness.install',
+      body: { harnessId: 'pi' },
+    })
+    const checked = await host({ v: 1, operation: 'dev.harness.updateCheck', body: {} }, caller)
+    const value = (checked.body as { value: Record<string, unknown> }).value
+    expect(value.gitHosting).toEqual([])
+    expect(value.harnessAccounts).toEqual([])
+    expect(value.availableHarnesses).toHaveLength(1)
+  })
+
   test('terminal reads resume from a sequence, wait for output and cap writes', async () => {
     const written: string[] = []
     let emit!: (bytes: Uint8Array) => void

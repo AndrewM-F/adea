@@ -36,6 +36,11 @@
       "development": "./src/dev-runtime.ts",
       "import": "./dist/dev-runtime.js"
     },
+    "./machine-harness": {
+      "types": "./dist/machine-harness.d.ts",
+      "development": "./src/machine-harness.ts",
+      "import": "./dist/machine-harness.js"
+    },
     "./machine-host": {
       "types": "./dist/machine-host.d.ts",
       "development": "./src/machine-host.ts",

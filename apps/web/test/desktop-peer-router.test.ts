@@ -92,6 +92,18 @@ describe('commands for machines this app controls', () => {
     expect(exec.body).toMatchObject({ machineId: 'm1', peerOperation: 'dev.session.list' })
   })
 
+  test('a harness install for a controlled machine runs there, never here (#332)', async () => {
+    const host = shell(() => [machine('live')])
+    const router = createPeerRouter({ execute: host.execute, self: () => SELF })
+    await router.execute(
+      buildDevCommand({ operation: 'dev.harness.install', scope: PEER, body: { harnessId: 'pi' } })
+    )
+    expect(host.sent.some((sent) => sent.operation === 'dev.harness.install')).toBe(false)
+    expect(host.peerCalls).toEqual([
+      { machineId: 'm1', peerOperation: 'dev.harness.install', body: { harnessId: 'pi' } },
+    ])
+  })
+
   test('an unknown scope is identity_mismatch and nothing is sent for it', async () => {
     const host = shell(() => [machine('live')])
     const router = createPeerRouter({ execute: host.execute, self: () => SELF })

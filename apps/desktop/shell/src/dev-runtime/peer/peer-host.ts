@@ -227,6 +227,17 @@ export function createPeerDevRuntimeHost(input: {
           },
         }
     }
+    // A harness update check or update answers with this machine's workspace connections; the
+    // asking machine only needs the harness facts, so its git hosting and account bindings stay here.
+    if (
+      (request.operation === 'dev.harness.updateCheck' ||
+        request.operation === 'dev.harness.update') &&
+      reply.ok
+    ) {
+      const connections = reply.value as Record<string, unknown> | null
+      if (connections && typeof connections === 'object')
+        reply = { ...reply, value: { ...connections, gitHosting: [], harnessAccounts: [] } }
+    }
     if (
       devOperationDefinitions[request.operation as DevOperation].capabilities.some((c) =>
         c.endsWith('.manage')
