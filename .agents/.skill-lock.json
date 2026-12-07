@@ -22,16 +22,6 @@
     "security-and-hardening",
     "shadcn",
     "test-driven-development",
-    "threejs-animation",
-    "threejs-fundamentals",
-    "threejs-geometry",
-    "threejs-interaction",
-    "threejs-lighting",
-    "threejs-loaders",
-    "threejs-materials",
-    "threejs-postprocessing",
-    "threejs-shaders",
-    "threejs-textures",
     "typescript-advanced-types",
     "verification-before-completion"
   ]
