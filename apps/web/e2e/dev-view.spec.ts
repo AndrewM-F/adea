@@ -719,14 +719,9 @@ test('leaves show their harness status and the checkout keeps its house row', as
   // A worktree row renames, links, reveals, archives and deletes.
   await working.hover()
   await working.getByRole('button', { name: 'Worktree options for feature/example' }).click()
-  await expect(
-    page
-      .getByRole('menu')
-      .getByRole('menuitem')
-      .filter({
-        hasText: new RegExp(`^(Rename|Copy link|${fileManagerLabel}|Archive|Delete)$`),
-      })
-  ).toHaveCount(5)
+  for (const name of ['Rename', 'Copy link', fileManagerLabel, 'Archive', 'Delete']) {
+    await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible()
+  }
   await page.keyboard.press('Escape')
 })
 

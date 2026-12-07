@@ -57,6 +57,13 @@ async function openSignedInApp(page: Page): Promise<void> {
   })
 }
 
+// The seeded task anchors may still count as unread when the conversation list loads.
+function seededConversationRow(page: Page, name: RegExp) {
+  return page
+    .getByRole('navigation', { name: 'Conversations', exact: true })
+    .getByRole('button', { name })
+}
+
 /**
  * Whether the open sheet holds the board out of the accessibility tree: every board control sits
  * under an inert (or aria-hidden) ancestor. Kobalte hid the whole frame with aria-hidden; ui-sdk
@@ -217,7 +224,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await seedMessage(homeWorkspaceId, conversation.id, owner, 'Accessibility anchor.', task.id)
 
     await openSignedInApp(page)
-    const row = page.getByRole('button', { name: 'Board Accessibility Lane', exact: true })
+    const row = seededConversationRow(page, /^Board Accessibility Lane(?: 1 unread)?$/)
     await expect(row).toBeVisible()
     await row.click()
     await expect(page.getByRole('textbox', { name: 'Message' }).first()).toBeVisible()
@@ -400,7 +407,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await seedMessage(homeWorkspaceId, conversation.id, owner, 'Race anchor two.', second.id)
 
     await openSignedInApp(page)
-    const row = page.getByRole('button', { name: 'Board Close Race Lane', exact: true })
+    const row = seededConversationRow(page, /^Board Close Race Lane(?: 2 unread)?$/)
     await expect(row).toBeVisible()
     await row.click()
     await expect(page.getByRole('textbox', { name: 'Message' }).first()).toBeVisible()
@@ -463,7 +470,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await seedMessage(homeWorkspaceId, conversation.id, owner, 'Frame swap anchor.', task.id)
 
     await openSignedInApp(page)
-    await page.getByRole('button', { name: 'Board Frame Swap Lane', exact: true }).click()
+    await seededConversationRow(page, /^Board Frame Swap Lane(?: 1 unread)?$/).click()
     await expect(page.getByRole('textbox', { name: 'Message' }).first()).toBeVisible()
     await page.getByRole('button', { name: `Task · ${TASK_TITLE}` }).click()
     const taskSheet = page.getByRole('dialog', { name: 'Edit task' })
@@ -518,7 +525,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     await seedMessage(homeWorkspaceId, conversation.id, owner, 'Leave anchor.', task.id)
 
     await openSignedInApp(page)
-    await page.getByRole('button', { name: 'Board Leave Lane', exact: true }).click()
+    await seededConversationRow(page, /^Board Leave Lane(?: 1 unread)?$/).click()
     await expect(page.getByRole('textbox', { name: 'Message' }).first()).toBeVisible()
     await page.getByRole('button', { name: `Task · ${TASK_TITLE}` }).click()
     const taskSheet = page.getByRole('dialog', { name: 'Edit task' })
