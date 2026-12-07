@@ -16,7 +16,7 @@
 // Run it with the runtime the app ships:
 //
 //   /Applications/Adea.app/Contents/MacOS/bun \
-//     apps/desktop/shell/scripts/packaged-usage-long-task.ts \
+//     apps/desktop/shell/scripts/packaged-usage-long-task.mjs \
 //     --seconds 60 --artifact artifacts/packaged/usage-long-task.json --require-packaged
 //
 // `--require-packaged` fails when the runtime is not the bundled app's, so a

@@ -392,12 +392,6 @@ export function contentKeyStatePath(keyringPath: string): string {
   return `${keyringPath}.content-keys.json`
 }
 
-/** The newest content key version this device made or wrapped, from its state file. */
-export function currentContentKeyVersion(statePath: string): number | undefined {
-  const state = readState(statePath)
-  return typeof state === 'string' ? undefined : state.ckv
-}
-
 /**
  * The versions the genesis device derived from its content-key root before managers (0 when none,
  * or on any other device), so it can still open them after the relay stopped keeping their wraps.
