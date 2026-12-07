@@ -29,14 +29,20 @@ test('production WorkspaceNavigation reports its resolved Dev selection and clea
   const calls = async () => (await report()).calls
   // The fixture's "Runtime contracts" session runs in Example project's
   // checkout, so selecting that leaf selects it.
-  const runtimeSession = page.getByRole('treeitem', { name: 'main', exact: true })
+  const runtimeSession = page.getByRole('treeitem', {
+    name: 'Local on This computer · main main',
+    exact: true,
+  })
   try {
     await expect(runtimeSession).toBeVisible()
   } catch (error) {
-    throw new Error(
-      `Production navigation failed to mount: ${pageErrors.join('\n') || 'no pageerror'}`,
-      { cause: error }
-    )
+    // Keep Playwright's assertion type in JUnit; wrapper errors otherwise hide
+    // the failed assertion from the qualification diagnostics.
+    await test.info().attach('navigation mount page errors', {
+      body: pageErrors.join('\n') || 'no pageerror',
+      contentType: 'text/plain',
+    })
+    throw error
   }
   // The bell opens the notifications sheet (Home's Needs you) and closes it again; it never opens
   // Settings.
@@ -119,7 +125,9 @@ test('the top bar draws only the sidebar toggles the open view composes', async 
   )
   await page.addScriptTag({ type: 'module', content: `import '${'/@fs' + app}'` })
   await page.waitForFunction(() => Boolean(window.workspaceNavigationPresentationHarness))
-  await expect(page.getByRole('treeitem', { name: 'main', exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('treeitem', { name: 'Local on This computer · main main', exact: true })
+  ).toBeVisible()
 
   const sidebarToggle = page.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
   const utilityToggle = page.getByRole('button', { name: /^(Expand|Collapse) utility sidebar$/ })

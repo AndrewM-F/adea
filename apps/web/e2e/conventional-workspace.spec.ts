@@ -3443,8 +3443,23 @@ for (const { width, fontSize } of [
       await expect(page).toHaveURL(new RegExp(`#settings/${section}$`))
     }
 
+    // The Machines group sits before Workspaces. Every arrow moves the
+    // real focus, selects the tab, and navigates its own settings route.
+    for (const [label, href] of [
+      ['Your machines', /#settings\/machines$/],
+      ['Execution', /#settings\/machine-execution$/],
+      ['Harnesses', /#settings\/machine-agents$/],
+      ['Permissions & capabilities', /#settings\/machine-permissions$/],
+    ] as const) {
+      await page.keyboard.press(next)
+      const machineTab = tablist.getByRole('tab', { name: label, exact: true })
+      await expect(machineTab).toBeFocused()
+      await expect(machineTab).toHaveAttribute('aria-selected', 'true')
+      await expect(page).toHaveURL(href)
+    }
+
     // The Workspaces group (directory, then the selected workspace's own
-    // sections) sits between Account and Workflows in the same tab order.
+    // sections) sits between Machines and Workflows in the same tab order.
     await page.keyboard.press(next)
     await expect(workspacesTab).toBeFocused()
     await expect(workspacesTab).toHaveAttribute('aria-selected', 'true')
