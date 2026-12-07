@@ -7,6 +7,8 @@
 // Bounded like content search: a capped path count and output size, a timeout, and a short-lived
 // cache per worktree generation so typing a query does not walk the tree once per keystroke.
 
+import { childEnvPath } from '../../env-path'
+
 /** Paths kept from one walk. A worktree with more lists the first ones ripgrep reports. */
 const FIND_PATH_CAP = 200_000
 /** Bytes of `rg --files` output read from one walk. */
@@ -27,7 +29,7 @@ export function ripgrepPathLister(rgPath: string): PathLister {
       {
         cwd: canonicalRoot,
         env: {
-          PATH: process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',
+          PATH: childEnvPath(),
           HOME: process.env.HOME ?? '/',
           LC_ALL: 'C',
         },

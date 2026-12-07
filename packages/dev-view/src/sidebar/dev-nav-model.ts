@@ -356,22 +356,6 @@ export function sessionLeafId(sessionId: string): string {
 }
 
 /** Whether a leaf is a session row of the Worktrees-OFF projection. */
-/**
- * Worktree refusals that New session works around by starting in the project's own checkout: the
- * repository has no authorized folder above it to keep worktrees in (`unauthorized_root`), or the
- * project is a plain folder, which has no git worktrees (`invalid_state`, `not_git_repo`). New
- * session never asks for a folder; a session is always in its project.
- */
-const CHECKOUT_FALLBACK_CODES: ReadonlySet<string> = new Set([
-  'unauthorized_root',
-  'invalid_state',
-  'not_git_repo',
-])
-
-export function sessionFallsBackToCheckout(code: string | undefined): boolean {
-  return code !== undefined && CHECKOUT_FALLBACK_CODES.has(code)
-}
-
 export function isSessionLeafId(leafId: string): boolean {
   return leafId.startsWith(SESSION_LEAF_PREFIX)
 }

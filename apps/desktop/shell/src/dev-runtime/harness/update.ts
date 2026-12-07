@@ -19,6 +19,7 @@
 // names its current build there). It is read on request, kept a few minutes, and sends nothing but
 // the package name. With no newest version known, Settings offers no update: a button with no
 // target cannot tell a person whether it will do anything.
+import { envPath, withPath } from '../../env-path'
 import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
@@ -390,16 +391,18 @@ export function runHarnessUpdate(
       // stdout is noise; stderr is where a manager says why it could not finish.
       stdio: ['ignore', 'ignore', 'pipe'],
       env: withTelemetryOptOut({
-        ...env,
         // A GUI launch has no shell PATH: the program's own directory carries its runtime, and
         // the system folders carry the shell tools a manager calls.
-        PATH: prependPath(
-          [
-            ...update.pathDirs,
-            ...(program.startsWith('/') ? [dirname(program)] : []),
-            ...SYSTEM_BINS,
-          ],
-          env.PATH
+        ...withPath(
+          env,
+          prependPath(
+            [
+              ...update.pathDirs,
+              ...(program.startsWith('/') ? [dirname(program)] : []),
+              ...SYSTEM_BINS,
+            ],
+            envPath(env)
+          )
         ),
         // The child has no terminal: it must not stop to ask.
         CI: '1',

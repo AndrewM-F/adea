@@ -14,6 +14,7 @@
 // (mtime/size) and paths only. Search spawns a supervised `rg` with fixed
 // argv flags (the query is a single argv value, never shell text) under
 // match/file/output/time budgets.
+import { childEnvPath, envPath } from '../../env-path'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -583,7 +584,7 @@ async function runRipgrep(input: {
   const proc = Bun.spawn([input.rgPath, ...args], {
     cwd: input.canonicalRoot,
     env: {
-      PATH: process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',
+      PATH: childEnvPath(),
       HOME: process.env.HOME ?? '/',
       LC_ALL: 'C',
     },
@@ -684,7 +685,7 @@ const RIPGREP_MISSING_RECHECK_MS = 30_000
 const ripgrepProbes = new Map<string, { available: Promise<boolean>; checkedAt: number }>()
 
 function ripgrepProbeKey(rgPath: string): string {
-  return `${rgPath}\0${process.env.PATH ?? ''}`
+  return `${rgPath}\0${envPath() ?? ''}`
 }
 
 /**
@@ -709,7 +710,7 @@ function probeRipgrepAgain(rgPath: string, now: number): Promise<boolean> {
   const available = (async () => {
     try {
       const proc = Bun.spawn([rgPath, '--version'], {
-        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' },
+        env: { PATH: childEnvPath(process.env, process.platform, '/usr/bin:/bin'), LC_ALL: 'C' },
         stdin: 'ignore',
         stdout: 'ignore',
         stderr: 'ignore',
@@ -2255,7 +2256,7 @@ function defaultOpenPath(
     const proc = Bun.spawnSync(
       bundle ? [...openInEditorArgv(bundle, absolutePath)] : ['open', absolutePath],
       {
-        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' },
+        env: { PATH: childEnvPath(process.env, process.platform, '/usr/bin:/bin'), LC_ALL: 'C' },
         stdout: 'ignore',
         stderr: 'ignore',
         timeout: 10_000,

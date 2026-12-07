@@ -11,6 +11,7 @@
 // Limits follow the Dev Runtime registry: 15 minutes per step, 10 MiB output,
 // one owned process group per step; cancellation and timeout kill only that
 // step's own process.
+import { childEnvPath, envHome, windowsSystemEnv } from '../../env-path'
 import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
@@ -177,13 +178,15 @@ const BASE_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'SHELL', 'USER'] as con
 
 function stepEnv(allowlist: ReadonlyArray<string>): Record<string, string> {
   const env: Record<string, string> = {
-    PATH: process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',
-    HOME: process.env.HOME ?? '/',
+    ...windowsSystemEnv(),
+    PATH: childEnvPath(),
+    HOME: envHome() ?? '/',
     TMPDIR: process.env.TMPDIR ?? '/tmp',
   }
   const allowed = new Set([...BASE_ENV_KEYS, ...allowlist])
   for (const [key, value] of Object.entries(process.env)) {
-    if (allowed.has(key) && value !== undefined && !(key in env)) env[key] = value
+    if (allowed.has(key) && value !== undefined && !(key in env) && key.toUpperCase() !== 'PATH')
+      env[key] = value
   }
   return env
 }

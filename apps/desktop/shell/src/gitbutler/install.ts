@@ -7,6 +7,7 @@
 // - Linux: GitButler publishes no checksum for its Linux installer (adea-ai/ade/adea#253), so Adea
 //   installs GitButler's verified Flathub app instead (`flatpak install --user`; Flatpak verifies
 //   what it downloads) and puts a small `but` launcher for that app beside the install record.
+import { childEnvPath, envPath } from '../env-path'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -139,7 +140,7 @@ export function upgradeLegacyFlatpakLauncher(root: string): void {
 
 /** The first `flatpak` on PATH, then the usual places. */
 export function flatpakCandidates(env: Readonly<Record<string, string | undefined>>): string[] {
-  const fromPath = (env.PATH ?? '')
+  const fromPath = (envPath(env) ?? '')
     .split(delimiter)
     .filter((dir) => dir.startsWith('/'))
     .map((dir) => join(dir, 'flatpak'))
@@ -360,7 +361,7 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
     const from = input.env ?? process.env
     // Flatpak keeps a user installation under XDG_DATA_HOME and talks to the session bus.
     const env: Record<string, string> = {
-      PATH: from.PATH ?? '/usr/bin:/bin',
+      PATH: envPath(from) ?? '/usr/bin:/bin',
       HOME: from.HOME ?? '',
     }
     for (const name of ['XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const) {
@@ -518,7 +519,8 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
 
     progress({ phase: 'verifying', fraction: 0.32 })
     const env = {
-      PATH: input.env?.PATH ?? process.env.PATH ?? '/usr/bin:/bin',
+      PATH:
+        envPath(input.env ?? {}) ?? childEnvPath(process.env, process.platform, '/usr/bin:/bin'),
       HOME: input.env?.HOME ?? process.env.HOME ?? '',
     }
     const verify = await run('/usr/bin/codesign', ['--verify', '--strict', installer], {

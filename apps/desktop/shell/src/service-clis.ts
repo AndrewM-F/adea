@@ -1,6 +1,7 @@
 // The command-line tools of the services a workspace commonly works with (Settings › Connections).
 // Finding one means only that its executable is on this machine: it is looked up by a fixed name in
 // the PATH and the usual install folders, never run, and never named by the renderer.
+import { envPath, executableCandidates, splitPathList } from './env-path'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -39,6 +40,7 @@ const TABLE: readonly Readonly<{ id: string; label: string; commands: readonly s
 type Lookup = Readonly<{
   path?: string
   home?: string
+  platform?: NodeJS.Platform
   isFile?: (path: string) => boolean
 }>
 
@@ -53,9 +55,13 @@ function isRegularFile(path: string): boolean {
 /** PATH first, then where package managers install when a GUI launch did not inherit them. */
 function searchDirectories(options: Lookup): readonly string[] {
   const home = options.home ?? homedir()
-  const fromPath = (options.path ?? process.env.PATH ?? '')
-    .split(':')
-    .filter((directory) => directory.startsWith('/'))
+  const platform = options.platform ?? process.platform
+  const pathList = options.path ?? envPath(process.env, platform)
+  // Windows has no usual install folders outside PATH; its installers add themselves to it.
+  if (platform === 'win32') return [...new Set(splitPathList(pathList, platform))]
+  const fromPath = splitPathList(pathList, platform).filter((directory) =>
+    directory.startsWith('/')
+  )
   return [
     ...new Set([
       ...fromPath,
@@ -72,9 +78,14 @@ function searchDirectories(options: Lookup): readonly string[] {
 export function installedServiceClis(options: Lookup = {}): readonly ServiceCli[] {
   const isFile = options.isFile ?? isRegularFile
   const directories = searchDirectories(options)
+  const platform = options.platform ?? process.platform
   return TABLE.flatMap(({ id, label, commands }) => {
     const command = commands.find((name) =>
-      directories.some((directory) => isFile(join(directory, name)))
+      directories.some((directory) =>
+        platform === 'win32'
+          ? executableCandidates(directory, name, process.env, platform).some(isFile)
+          : isFile(join(directory, name))
+      )
     )
     return command ? [{ id, label, command }] : []
   })

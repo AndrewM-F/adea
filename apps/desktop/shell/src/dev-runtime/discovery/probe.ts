@@ -11,6 +11,7 @@
 // 10 seconds): the version probe runs one fixed-argv child of the resolved
 // absolute path — no shell text — and kills it on timeout or output overflow.
 // Probe output never enters diagnostics; only a classified code does.
+import { envPath, joinPathList, splitPathList } from '../../env-path'
 import { spawn } from 'node:child_process'
 import { dirname } from 'node:path'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
@@ -54,11 +55,6 @@ export type ResolvedExecutable =
       source: 'override' | 'path' | 'known'
     }>
   | Readonly<{ found: false }>
-
-function splitPathList(value: string | undefined): string[] {
-  if (!value) return []
-  return value.split(':').filter((part) => part.length > 0)
-}
 
 /**
  * Install directories that a shell profile puts on PATH and a GUI launch never sees, probed
@@ -193,7 +189,7 @@ export function resolveExecutable(options: {
     }
   }
 
-  const pathDirs = splitPathList(env.PATH)
+  const pathDirs = splitPathList(envPath(env))
   const homeDirs = home ? spec.homeRelativePaths.map((relative) => `${home}/${relative}`) : []
   const absoluteDirs = [...spec.absolutePaths]
   const managerDirs = toolInstallBins(env, home, probe)
@@ -270,9 +266,7 @@ export function interpreterDirs(identity: string): string[] {
 
 /** `dirs` then `path`, as one PATH value. */
 export function prependPath(dirs: readonly string[], path: string | undefined): string {
-  return [...dirs, path]
-    .filter((part): part is string => typeof part === 'string' && part.length > 0)
-    .join(':')
+  return joinPathList([...dirs, path])
 }
 
 /** Extract the first dotted-numeric version token from probe output. */
@@ -326,7 +320,7 @@ export function spawnVersionProbe(
         // in the install it came from), and HOME for a wrapper script that
         // finds its install under it (Hermes).
         env: withTelemetryOptOut({
-          PATH: prependPath(interpreterDirs(executable), process.env.PATH),
+          PATH: prependPath(interpreterDirs(executable), envPath()),
           HOME: process.env.HOME ?? '',
           LANG: 'C',
         }),

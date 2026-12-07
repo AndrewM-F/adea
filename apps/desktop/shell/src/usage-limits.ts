@@ -33,6 +33,7 @@
 // another tool's sign-in. Only a key or cookie pasted into that profile is used. The Adea (Dev)
 // developer app keeps its own data directory but is the developer's own app on their own machine,
 // so it reads them like the default install (`readsHostSignIns` in desktop-profile.ts).
+import { envPath, joinPathList, withPath } from './env-path'
 import {
   closeSync,
   existsSync,
@@ -595,10 +596,7 @@ async function defaultRunCli(argv: readonly string[], timeoutMs: number): Promis
       stderr: 'ignore',
       timeout: timeoutMs,
       // A GUI launch has no shell PATH: the tool's own folder carries its runtime.
-      env: withTelemetryOptOut({
-        ...env,
-        PATH: [dirname(program), env.PATH].filter(Boolean).join(':'),
-      }),
+      env: withTelemetryOptOut(withPath(env, joinPathList([dirname(program), envPath(env)]))),
     })
     return await proc.exited
   } catch {

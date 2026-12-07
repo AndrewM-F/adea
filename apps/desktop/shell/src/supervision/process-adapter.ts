@@ -23,6 +23,7 @@
 //
 // No secrets, paths beyond the resolved command, or output content ever enter
 // the audit trail: the adapter returns identity facts only.
+import { envValue } from '../env-path'
 import { closeSync, mkdirSync, openSync, renameSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 
@@ -88,7 +89,8 @@ export function buildComponentEnv(
 ): Record<string, string> {
   const env: Record<string, string> = {}
   for (const key of INHERIT_ENV_ALLOWLIST) {
-    const value = inherited[key]
+    // Windows spells PATH `Path`; a copied environment keeps that spelling.
+    const value = envValue(inherited, key)
     if (typeof value === 'string') env[key] = value
   }
   for (const [key, value] of Object.entries(additions ?? {})) env[key] = value

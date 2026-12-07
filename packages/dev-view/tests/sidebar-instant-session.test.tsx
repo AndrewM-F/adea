@@ -30,7 +30,7 @@ const PROJECT = '00000000-0000-4000-8000-0000000000a1'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 
-function fakeRuntime() {
+function fakeRuntime(options: { worktreeRefusal?: { code: string; message: string } } = {}) {
   const operations: string[] = []
   const bodies: Record<string, unknown>[] = []
   const execute = async (command: DevCommand): Promise<DevReply> => {
@@ -54,6 +54,12 @@ function fakeRuntime() {
           ],
         })
       case 'dev.worktree.create':
+        if (options.worktreeRefusal)
+          return {
+            ...base,
+            ok: false,
+            error: { ...options.worktreeRefusal, retryable: false },
+          } as DevReply
         return ok({ worktree: { id: 'wt-new' } })
       case 'dev.session.create':
         return ok({ id: 'ses-new', generation: 1 })
@@ -191,4 +197,66 @@ describe('Dev sidebar New session', () => {
     expect(operations).not.toContain('dev.worktree.create')
     dispose()
   })
+
+  // adea#336 (windows11): git was not found, the worktree create failed, and the session quietly
+  // started in the project's checkout as Local though Worktree was the machine default.
+  for (const refusal of [
+    { code: 'invalid_state', message: 'Executable not found in $PATH: "git"' },
+    { code: 'unauthorized_root', message: 'repository path is not covered by the authorized root' },
+    { code: 'not_git_repo', message: 'not a git repository' },
+  ])
+    test(`a failed Worktree start (${refusal.code}) never falls back to Local and says why`, async () => {
+      const { operations, runtime } = fakeRuntime({ worktreeRefusal: refusal })
+      const selections: (string | null)[] = []
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const pendingStarts = createRoot(() => createDevPendingStarts())
+      const dispose = render(
+        () => (
+          <DevWorkspaceSidebar
+            runtime={runtime as never}
+            scope={SCOPE}
+            bindings={[
+              {
+                id: PROJECT,
+                name: 'App',
+                repository: 'repo-1',
+                repoIds: ['repo-1'],
+                branch: 'main',
+                source: 'local_repo',
+                version: 1,
+                sessions: [],
+              },
+            ]}
+            bindingsLoaded
+            host={{
+              activeWorkspaceId: SCOPE.workspaceId,
+              projects: [{ id: PROJECT, name: 'App', sortOrder: 0 }],
+            }}
+            selectedProjectId={PROJECT}
+            selectedSessionId=""
+            compactOpen={false}
+            onOpenChange={() => undefined}
+            wideViewportAtLoad
+            pendingStarts={pendingStarts}
+            onSelectSession={(_projectId, sessionId) => selections.push(sessionId)}
+            onBindingsChanged={() => Promise.resolve()}
+            announce={() => undefined}
+          />
+        ),
+        container
+      )
+      for (let tick = 0; tick < 10; tick += 1) await settle()
+      document.querySelector<HTMLElement>('[aria-label="New session in App"]')!.click()
+      flush()
+      for (let tick = 0; tick < 20; tick += 1) await settle()
+      expect(operations).toContain('dev.worktree.create')
+      expect(operations).not.toContain('dev.session.create')
+      expect(selections.filter((id) => id !== null && id !== '')).toEqual([])
+      expect(pendingStarts.starting().has(PROJECT)).toBe(false)
+      const reason = pendingStarts.failures().get(PROJECT)
+      expect(reason).toStartWith('A session could not start in App:')
+      if (refusal.code === 'invalid_state') expect(reason).toContain(refusal.message)
+      dispose()
+    })
 })
