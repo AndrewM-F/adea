@@ -240,6 +240,8 @@ export type SessionToolUnavailableReason =
   | 'sandbox_unavailable'
   | 'offline'
   | 'starting'
+  /** The session's processes ended; it can be restarted with its resource as it was. */
+  | 'stopped'
   | 'failed'
   | 'archived'
   | 'unknown'
@@ -261,6 +263,7 @@ export const SESSION_TOOL_UNAVAILABLE_LABELS: Readonly<
   sandbox_unavailable: SANDBOX_UNAVAILABLE_LABEL,
   offline: 'Machine offline',
   starting: 'Session starting',
+  stopped: 'Session stopped',
   failed: 'Session failed',
   archived: 'Session archived',
   unknown: 'Session unavailable',
@@ -341,6 +344,7 @@ const STATE_REASON = {
   offline: 'offline',
   preparing: 'starting',
   booting: 'starting',
+  stopped: 'stopped',
   failed: 'failed',
   archived: 'archived',
   unknown: 'unknown',

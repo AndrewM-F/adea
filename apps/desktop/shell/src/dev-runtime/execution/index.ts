@@ -1,6 +1,6 @@
-// The execution providers this host serves (adea#325): Local (#327) and Worktree (#328), each
-// registered once in the contract's provider registry. Sandbox (#329) registers its own when it
-// ships; until then asking for it is `unsupported_mode`.
+// The execution providers this host serves (adea#325): Local (#327), Worktree (#328) and, when the
+// host composes one, Sandbox (#329), each registered once in the contract's provider registry.
+// Without a Sandbox provider asking for it is `unsupported_mode`.
 import {
   createExecutionProviderRegistry,
   type ExecutionProviderRegistry,
@@ -19,6 +19,11 @@ import type { RepoRecord, WorktreeService } from '../worktrees/service'
 import { storedSessionContext } from './common'
 import { createLocalExecutionProvider, type LocalExecutionProvider } from './local-provider'
 import {
+  createSandboxExecutionProvider,
+  type SandboxExecutionProvider,
+  type SandboxExecutionProviderInput,
+} from './sandbox/provider'
+import {
   createWorktreeExecutionProvider,
   type WorktreeExecutionProvider,
 } from './worktree-provider'
@@ -30,6 +35,8 @@ export type HostExecutionProviders = Readonly<{
   registry: ExecutionProviderRegistry
   local: LocalExecutionProvider
   worktree: WorktreeExecutionProvider
+  /** Docker Sandboxes (#329), when this host composes it. */
+  sandbox?: SandboxExecutionProvider
   /**
    * Stops a stored session's execution context (its tab closed): the session's GitButler claims
    * end, or its worktree leases are released. Nothing on disk changes. Never throws.
@@ -66,6 +73,8 @@ export function createHostExecutionProviders(
     gitButler?: GitButlerHost
     copyEnvFiles?: () => boolean
     prerequisites?: MachinePrerequisites
+    /** What the Sandbox provider needs beyond the shared inputs; absent leaves Sandbox off. */
+    sandbox?: Omit<SandboxExecutionProviderInput, 'scope' | 'worktrees' | 'defaultBaseRef'>
   }>
 ): HostExecutionProviders {
   const local = createLocalExecutionProvider({
@@ -91,15 +100,35 @@ export function createHostExecutionProviders(
     ...(input.copyEnvFiles ? { copyEnvFiles: input.copyEnvFiles } : {}),
     ...(input.prerequisites ? { prerequisites: input.prerequisites } : {}),
   })
+  const sandbox = input.sandbox
+    ? createSandboxExecutionProvider({
+        ...input.sandbox,
+        scope: input.scope,
+        worktrees: input.worktrees,
+        ...(input.defaultBaseRef ? { defaultBaseRef: input.defaultBaseRef } : {}),
+      })
+    : undefined
   const registry = createExecutionProviderRegistry()
   registry.register(local)
   registry.register(worktree)
+  if (sandbox) registry.register(sandbox)
+
+  /** A stored session's context: a sandbox session's comes from the Sandbox provider's record. */
+  function contextOf(
+    session: Parameters<typeof storedSessionContext>[0],
+    worktreeKind?: 'primary' | 'managed' | 'external'
+  ): SessionExecutionContext | undefined {
+    if (session.executionMode === 'sandbox') return sandbox?.storedContext(session.id)
+    return storedSessionContext(session, input.scope, worktreeKind)
+  }
+
   return {
     registry,
     local,
     worktree,
+    ...(sandbox ? { sandbox } : {}),
     async stopSession(session, worktreeKind) {
-      const context = storedSessionContext(session, input.scope, worktreeKind)
+      const context = contextOf(session, worktreeKind)
       if (!context) return undefined
       try {
         return await registry.get(context.mode).stop(context)
@@ -108,10 +137,16 @@ export function createHostExecutionProviders(
       }
     },
     async applySessionLifecycle(action, session, options = {}) {
-      const plan = planSessionLifecycle(action, options.work, options.confirmedLoss)
+      const context = contextOf(session, options.worktreeKind)
+      // A sandbox's unsaved work is read from the guest when the caller did not prove it.
+      const work =
+        options.work ??
+        (action === 'delete_environment' && context?.mode === 'sandbox' && sandbox
+          ? await sandbox.workState(context).catch(() => undefined)
+          : undefined)
+      const plan = planSessionLifecycle(action, work, options.confirmedLoss)
       if (plan.state === 'blocked' || action === 'close_pane' || action === 'detach_client')
         return { plan }
-      const context = storedSessionContext(session, input.scope, options.worktreeKind)
       if (!context) return { plan }
       const provider = registry.get(context.mode)
       if (action === 'stop_session') return { plan, context: await provider.stop(context) }

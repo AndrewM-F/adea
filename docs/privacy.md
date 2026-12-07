@@ -115,8 +115,8 @@ the address you paired with and to no other host. See `docs/specs/adea-cli.md`, 
 
 Some programs Adea runs with no one asking would send their vendor's usage telemetry by default:
 a harness's version and model probes, harness installs, updates and sign-ins, ccusage, GitButler's
-`but`, and the GitHub and GitLab CLIs behind the source control views. Each of these children gets
-the vendors' documented opt-outs (`apps/desktop/shell/src/telemetry-opt-out.ts`):
+`but`, Docker Sandboxes' `sbx`, and the GitHub and GitLab CLIs behind the source control views.
+Each of these children gets the vendors' documented opt-outs (`apps/desktop/shell/src/telemetry-opt-out.ts`):
 
 | Variable                                           | Read by                                         |
 | -------------------------------------------------- | ----------------------------------------------- |
@@ -124,6 +124,7 @@ the vendors' documented opt-outs (`apps/desktop/shell/src/telemetry-opt-out.ts`)
 | `GH_TELEMETRY=false`                               | The GitHub CLI (2.91 and later)                 |
 | `GOOSE_TELEMETRY_OFF=1`                            | Goose                                           |
 | `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` | Claude Code                                     |
+| `SBX_NO_TELEMETRY=1`                               | Docker Sandboxes (`sbx`)                        |
 
 They are set on those children only, never on Adea's own environment, so a terminal or a harness
 session you start keeps your own settings. Goose sessions are the exception: Adea starts Goose

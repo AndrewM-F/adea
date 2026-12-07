@@ -239,7 +239,14 @@ describe('session execution context', () => {
     expect(routableExecutionContext(context, 3)).toBe(context)
     expect(() => routableExecutionContext(context, 2)).toThrow(ExecutionError)
     expect(() => routableExecutionContext(undefined)).toThrow(ExecutionError)
-    for (const state of ['offline', 'booting', 'failed', 'archived', 'unknown'] as const) {
+    for (const state of [
+      'offline',
+      'booting',
+      'stopped',
+      'failed',
+      'archived',
+      'unknown',
+    ] as const) {
       expect(() => routableExecutionContext({ ...context, state })).toThrow(ExecutionError)
     }
   })

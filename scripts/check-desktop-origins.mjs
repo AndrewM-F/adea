@@ -113,6 +113,12 @@ export const BASELINED_ORIGINS = [
     files: ['apps/desktop/shell/src/prerequisites/compat.json'],
   },
   {
+    origin: 'https://aur.archlinux.org',
+    reason:
+      "The Arch User Repository page of Docker Sandboxes' `docker-sbx` package, shown to the person as an execution prerequisite's link or command to copy (#329); the shell never fetches it",
+    files: ['apps/desktop/shell/src/prerequisites/compat.json'],
+  },
+  {
     origin: 'https://gitbutler.com',
     reason:
       "GitButler's website, shown to the person as an execution prerequisite's link or command to copy (#330); the shell never fetches it",

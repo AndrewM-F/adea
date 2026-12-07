@@ -252,6 +252,7 @@ describe('context states and fencing', () => {
       ['offline', 'offline', 'Machine offline', true],
       ['booting', 'starting', 'Session starting', true],
       ['preparing', 'starting', 'Session starting', true],
+      ['stopped', 'stopped', 'Session stopped', false],
       ['failed', 'failed', 'Session failed', false],
       ['archived', 'archived', 'Session archived', false],
       ['unknown', 'unknown', 'Session unavailable', false],
