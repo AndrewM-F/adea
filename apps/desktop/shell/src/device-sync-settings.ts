@@ -7,6 +7,7 @@
 // the folder, or sync now, and the shell acts on the folder it holds. Status carries no file name
 // or content, only the folder the person chose (home shortened to `~`), the engine's state, a
 // conflict count and the workspace's storage use.
+import { childEnvPath, windowsSystemEnv } from './env-path'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, sep } from 'node:path'
@@ -117,7 +118,11 @@ function revealFolderInFileManager(path: string): Promise<void> {
         : ['explorer', path]
   try {
     const proc = Bun.spawnSync(command, {
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' },
+      env: {
+        ...windowsSystemEnv(),
+        PATH: childEnvPath(process.env, process.platform, '/usr/bin:/bin'),
+        LC_ALL: 'C',
+      },
       stdout: 'ignore',
       stderr: 'ignore',
       timeout: 10_000,

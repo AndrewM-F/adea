@@ -5,6 +5,7 @@
 // CLI reads them. Adea starts the discovered executable with that fixed argv and waits for it to
 // exit; it never reads the CLI's output beyond its exit code and never sees a token. This is the
 // same sign-in OpenCode delegates to `claude auth login`.
+import { envPath, joinPathList, withPath } from '../../env-path'
 import { spawn } from 'node:child_process'
 import { dirname } from 'node:path'
 
@@ -34,10 +35,7 @@ export function runHarnessCliSignIn(
     // A GUI launch has no shell PATH: the executable's own directory carries its runtime (node).
     const child = spawn(executable, [...args], {
       stdio: 'ignore',
-      env: withTelemetryOptOut({
-        ...env,
-        PATH: [dirname(executable), env.PATH].filter(Boolean).join(':'),
-      }),
+      env: withTelemetryOptOut(withPath(env, joinPathList([dirname(executable), envPath(env)]))),
     })
     const timer = setTimeout(() => {
       child.kill('SIGTERM')

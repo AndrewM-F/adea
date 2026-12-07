@@ -16,6 +16,7 @@
 //   tool never runs because nobody was asked. Closing the connection cancels what is still held.
 // - Anything else the harness asks of the client (file or terminal access) is refused as an
 //   unknown method; the client advertises no such capability.
+import { envPath, withPath } from '../../env-path'
 import { dirname } from 'node:path'
 
 import { resolveAcpAdapter } from '../discovery/acp-adapter'
@@ -57,10 +58,10 @@ export function acpLaunchFor(
   if (spec?.acpArgv) {
     // An npm-installed harness is a `#!/usr/bin/env node` script: the bin of the Node install it
     // came from goes first on PATH, so it finds that node even on a GUI launch's bare PATH.
-    const path = prependPath(interpreterDirs(installation.executableIdentity), env['PATH'])
+    const path = prependPath(interpreterDirs(installation.executableIdentity), envPath(env))
     return {
       argv: [installation.executableIdentity, ...spec.acpArgv],
-      env: { ...env, PATH: path, ...spec.childEnv },
+      env: { ...withPath(env, path), ...spec.childEnv },
     }
   }
   const adapter = spec?.acpAdapter
@@ -75,7 +76,7 @@ export function acpLaunchFor(
   if (!resolved.found) return undefined
   const path = prependPath(
     [...interpreterDirs(installation.executableIdentity), dirname(runtime)],
-    env['PATH']
+    envPath(env)
   )
   return {
     argv: [...resolved.argv],

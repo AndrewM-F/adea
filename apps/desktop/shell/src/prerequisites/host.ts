@@ -1,6 +1,7 @@
 // What a prerequisite check needs to know about the machine it runs on: OS, CPU, OS version, the
 // Linux distribution, and where its tools live. Read on this machine only, so a controller asking
 // through the peer route always gets the answering machine's facts, never its own.
+import { envPath } from '../env-path'
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
 import { arch as osArch, homedir, release as osRelease } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -90,7 +91,7 @@ const POSIX_TOOL_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bi
 
 /** The PATH a probe or installer runs with: the inherited one, then the usual tool folders. */
 function toolPath(facts: HostFacts): string {
-  const inherited = facts.env.PATH ?? facts.env.Path ?? ''
+  const inherited = envPath(facts.env, facts.platform) ?? ''
   if (facts.platform === 'win32') return inherited
   return [...new Set([...inherited.split(delimiter).filter(Boolean), ...POSIX_TOOL_DIRS])].join(
     delimiter

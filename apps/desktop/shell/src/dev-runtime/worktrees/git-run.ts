@@ -7,6 +7,14 @@
 // output budgets are enforced by the runner; the default child limits follow
 // the Dev Runtime limits registry (60 seconds and 10 MiB per git child).
 import { statSync } from 'node:fs'
+import {
+  childEnvPath,
+  envHome,
+  envPath,
+  executableCandidates,
+  splitPathList,
+  windowsSystemEnv,
+} from '../../env-path'
 import { WorktreeError, type WorktreeErrorCode } from './errors'
 
 export type GitRunOptions = Readonly<{
@@ -57,10 +65,16 @@ export class GitChildKilledError extends WorktreeError {
   }
 }
 
-export function gitChildEnv(): Record<string, string> {
+export function gitChildEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform
+): Record<string, string> {
   return {
-    PATH: process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',
-    HOME: process.env.HOME ?? '/',
+    // Windows needs its system variables (SystemRoot for sockets and TLS, USERPROFILE for git's
+    // own config); POSIX gets none of them.
+    ...windowsSystemEnv(env, platform),
+    PATH: childEnvPath(env, platform),
+    HOME: envHome(env, platform) ?? '/',
     LC_ALL: 'C',
     GIT_TERMINAL_PROMPT: '0',
     GIT_OPTIONAL_LOCKS: '0',
@@ -76,21 +90,33 @@ export function gitChildEnv(): Record<string, string> {
  *  is searched first so an explicit local override still wins, then the
  *  user-local bins, then Homebrew. Returns the absolute path, or null when no
  *  candidate exists — callers fall back to the bare name so the spawn ENOENT
- *  keeps its typed "not installed" classification. */
-export function resolveCliExecutable(name: string): string | null {
-  const home = process.env.HOME
-  const pathDirs = (process.env.PATH ?? '').split(':').filter((part) => part.length > 0)
-  const candidateDirs = [
-    ...pathDirs,
-    ...(home ? [`${home}/.local/bin`, `${home}/bin`] : []),
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-  ]
+ *  keeps its typed "not installed" classification. On Windows PATH is split
+ *  on `;` and each name is tried with the PATHEXT extensions (`gh.exe`). */
+export function resolveCliExecutable(
+  name: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  isFile: (path: string) => boolean = (path) =>
+    statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
+): string | null {
+  const home = envHome(env, platform)
+  const pathDirs = splitPathList(envPath(env, platform), platform)
+  const candidateDirs =
+    platform === 'win32'
+      ? pathDirs
+      : [
+          ...pathDirs,
+          ...(home ? [`${home}/.local/bin`, `${home}/bin`] : []),
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+        ]
   for (const dir of candidateDirs) {
-    try {
-      if (statSync(`${dir}/${name}`, { throwIfNoEntry: false })?.isFile()) return `${dir}/${name}`
-    } catch {
-      // An unreadable directory must not abort the search.
+    for (const candidate of executableCandidates(dir, name, env, platform)) {
+      try {
+        if (isFile(candidate)) return candidate
+      } catch {
+        // An unreadable directory must not abort the search.
+      }
     }
   }
   return null

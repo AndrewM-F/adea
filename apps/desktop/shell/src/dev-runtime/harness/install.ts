@@ -12,6 +12,7 @@
 // Install, so an installer runs in a pseudo-terminal and every yes/no question it asks is answered
 // yes. Nothing a caller sends reaches the command line: the command comes from the catalog, and
 // only the exit code crosses back.
+import { envPath } from '../../env-path'
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 
@@ -152,7 +153,7 @@ export function runInstallerCommand(
   // npm-installed harnesses are found again with the npm that Pi's installer may have set up.
   const path = prependPath(
     [...POSIX_SYSTEM_DIRS, `${homedir()}/.local/share/pi-node/bin`],
-    env.PATH
+    envPath(env)
   )
   const [program, ...args] = command.argv
   return new Promise((resolve, reject) => {

@@ -21,6 +21,7 @@
 // fades and blurs them itself, and keeps the values through a reload); on macOS and Windows the
 // native helpers in window-opacity-native.ts make the window see-through for the page. Elsewhere
 // the row is not offered.
+import { envPath } from './env-path'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
@@ -171,7 +172,7 @@ function omarchyHasWindowOpacity(env: NodeJS.ProcessEnv, home: string): boolean 
     '/usr/share/omarchy',
   ].filter((root): root is string => typeof root === 'string' && root.startsWith('/'))
   if (roots.some((root) => existsSync(join(root, 'bin', TRANSPARENCY_COMMAND)))) return true
-  return (env.PATH ?? '')
+  return (envPath(env) ?? '')
     .split(delimiter)
     .some((dir) => dir.startsWith('/') && existsSync(join(dir, TRANSPARENCY_COMMAND)))
 }

@@ -13,6 +13,7 @@
 // After an Adea update ships a new lockfile, the next use sees the installed lockfile differ and
 // reinstalls. The binary's sha256 is recorded at install and checked before every run. Turning
 // Usage off deletes the folder. Renovate bumps the package.json/bun.lock like any npm dependency.
+import { envPath } from '../env-path'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -175,7 +176,7 @@ export function createCcusageInstaller(input: CcusageInstallerInput): CcusageIns
     writeFileSync(join(input.root, 'bunfig.toml'), '[install]\nlinker = "hoisted"\nexact = true\n')
     const home = join(input.root, '.home')
     const env: Record<string, string> = {
-      PATH: process.env.PATH ?? '',
+      PATH: envPath() ?? '',
       HOME: home,
       USERPROFILE: home,
       XDG_CONFIG_HOME: home,

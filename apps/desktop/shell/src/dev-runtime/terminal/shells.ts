@@ -10,6 +10,7 @@
 // PowerShell 7 (pwsh.exe), Windows PowerShell (powershell.exe) and cmd.exe
 // (%ComSpec%), found on PATH and in their standard install folders, in that
 // order of preference; a shell named by $SHELL is honoured first.
+import { envValue } from '../../env-path'
 import { createHash } from 'node:crypto'
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
@@ -174,12 +175,7 @@ function windowsEnv(
   env: Readonly<Record<string, string | undefined>>,
   name: string
 ): string | undefined {
-  const exact = env[name]
-  if (exact !== undefined) return exact
-  const lower = name.toLowerCase()
-  for (const [key, value] of Object.entries(env))
-    if (value !== undefined && key.toLowerCase() === lower) return value
-  return undefined
+  return envValue(env, name, 'win32')
 }
 
 /** A drive-letter or UNC absolute path (never one relative to the current drive). */

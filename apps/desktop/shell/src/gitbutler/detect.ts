@@ -2,6 +2,7 @@
 // user already has, or what Adea installed after the user consented: GitButler's official installer
 // on macOS, its Flathub app on Linux. install.ts records that path, which is how the `adea` channel
 // is told apart from the others.
+import { envPath } from '../env-path'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join, sep } from 'node:path'
@@ -43,7 +44,7 @@ export type DetectInput = Readonly<{
 export function gitButlerCandidates(input: DetectInput = {}): string[] {
   const env = input.env ?? process.env
   const home = input.home ?? homedir()
-  const fromPath = (env.PATH ?? '')
+  const fromPath = (envPath(env) ?? '')
     .split(delimiter)
     .filter((dir) => dir.length > 0)
     .map((dir) => join(dir, 'but'))

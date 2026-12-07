@@ -87,7 +87,6 @@ import {
   leafIdForSession,
   machineProjectId,
   peerSessionLeafId,
-  sessionFallsBackToCheckout,
   sessionForLeaf,
   visibleDiffWorktreeIds,
   type DevNavBinding,
@@ -1979,9 +1978,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     // Worktree: New session starts at once on a fresh worktree with a suggested branch name, and
     // its first terminal opens into the default harness. Naming a branch first is what the New
-    // worktree row is for. Only a Worktree the person picked for this session refuses the
-    // fall-back to the project's own folder.
-    whileStarting(project.id, () => startSessionInNewWorktree(next, execution.source !== 'session'))
+    // worktree row is for.
+    whileStarting(project.id, () => startSessionInNewWorktree(next))
   }
 
   const takenBranchNames = (projectId: string) =>
@@ -1991,26 +1989,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       .filter((ref): ref is string => typeof ref === 'string')
 
   const startSessionInNewWorktree = async (
-    state: Extract<DialogState, { kind: 'new-worktree' }>,
-    fallBack = true
+    state: Extract<DialogState, { kind: 'new-worktree' }>
   ): Promise<void> => {
     const branchName = suggestWorktreeName(takenBranchNames(state.project.id))
     const mark = startDevTiming('new session (worktree)')
     props.announce(`Starting a session in ${state.project.name}…`)
     const problem = await createWorktreeSession(state, branchName, true, mark)
     if (!problem) return
-    // New session never asks for a folder. A worktree that needs one (no authorized folder above
-    // the repository) or that the project cannot have (a plain folder) is skipped: the session
-    // starts in the project's own checkout, as it does with worktrees off.
-    if (
-      fallBack &&
-      sessionFallsBackToCheckout(problem.code) &&
-      primaryCheckout(state.project.id, state.repoId)
-    ) {
-      setWorktreeNeedsRoot(false)
-      await startSessionInCheckout(state.project, state.repoId)
-      return
-    }
+    // The folder prompt belongs to the New worktree dialog, which New session does not open.
+    setWorktreeNeedsRoot(false)
+    // A Worktree that failed never becomes a Local session in the project's checkout: the session
+    // did not start, and the center says why (adea#336).
     failStart(
       state.project.id,
       `A session could not start in ${state.project.name}: ${problem.message}`
