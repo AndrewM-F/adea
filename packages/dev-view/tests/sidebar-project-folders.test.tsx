@@ -137,7 +137,11 @@ function fakeRuntime(
 
 function renderSidebar(
   runtime: { execute(command: DevCommand): Promise<DevReply> },
-  options: { tabs?: boolean; announce?: (text: string) => void } = {}
+  options: {
+    tabs?: boolean
+    announce?: (text: string) => void
+    executionMode?: 'local' | 'worktree' | 'sandbox'
+  } = {}
 ) {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -159,6 +163,7 @@ function renderSidebar(
             branch: 'main',
             source: 'local_repo',
             version: 1,
+            ...(options.executionMode ? { executionMode: options.executionMode } : {}),
             sessions: [],
           },
         ]}
@@ -183,7 +188,15 @@ function renderSidebar(
   )
 }
 
-const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+// The folders and menu rows, without the New session menu's execution modes (adea#325).
+const menuItems = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter(
+    (item) =>
+      !item.hasAttribute('data-dev-new-session-mode') &&
+      !item.hasAttribute('data-dev-new-session-settings')
+  )
+const modeItem = (mode: string) =>
+  document.querySelector<HTMLElement>(`[role="menuitem"][data-dev-new-session-mode="${mode}"]`)
 const press = async (element: Element | null | undefined) => {
   expect(element).toBeTruthy()
   ;(element as HTMLElement).click()
@@ -275,7 +288,7 @@ describe('where New session starts', () => {
     )
     flush()
     const chevron = host.querySelector('[data-dev-session-tab-start-in]')
-    expect(chevron?.getAttribute('aria-label')).toBe('Choose where New session starts')
+    expect(chevron?.getAttribute('aria-label')).toBe('New session options')
     await press(chevron)
     const items = menuItems()
     expect(items.map((item) => item.textContent)).toEqual([
@@ -372,7 +385,7 @@ describe('where New session starts', () => {
     expect(chosenStartFolder(folders, undefined)?.location?.leafId).toBe('root-1')
   })
 
-  test('one folder: New session is a plain +', async () => {
+  test('one folder: the chevron lists the execution modes and no Start in', async () => {
     const { runtime } = fakeRuntime({
       folders: [
         { id: 'f-main', projectId: PROJECT, hostId: 'local', path: '/work/app', repoId: 'repo-1' },
@@ -381,7 +394,45 @@ describe('where New session starts', () => {
     renderSidebar(runtime, { tabs: true })
     await settle()
     expect(document.querySelector('[data-dev-session-tab-new]')).not.toBeNull()
-    expect(document.querySelector('[data-dev-session-tab-start-in]')).toBeNull()
+    await press(document.querySelector('[data-dev-session-tab-start-in]'))
+    expect(modeItem('local')).not.toBeNull()
+    expect(document.body.textContent).not.toContain('Start in')
+  })
+
+  test('New session menu (adea#325): the default is marked, a mode starts once, Sandbox explains, settings link', async () => {
+    const { bodies, runtime } = fakeRuntime()
+    renderSidebar(runtime, { tabs: true })
+    await settle()
+    await press(document.querySelector('[data-dev-session-tab-start-in]'))
+    // Worktrees on: Worktree is the default the + uses.
+    expect(modeItem('worktree')?.textContent).toContain('(default)')
+    expect(modeItem('local')?.textContent).not.toContain('(default)')
+    const sandbox = modeItem('sandbox')!
+    expect(sandbox.getAttribute('aria-disabled')).toBe('true')
+    expect(sandbox.textContent).toContain('Sandboxes are not available on this machine yet.')
+    // Local for this session only: the session starts on the project's own checkout.
+    await press(modeItem('local'))
+    expect(created(bodies)).toEqual([])
+    expect(
+      bodies.filter((entry) => entry.operation === 'dev.session.create').map((entry) => entry.body)
+    ).toEqual([expect.objectContaining({ projectId: PROJECT, worktreeId: 'wt-main' })])
+    // The + still uses the default: a new worktree.
+    await press(document.querySelector('[data-dev-session-tab-new]'))
+    expect(created(bodies).length).toBe(1)
+    await press(document.querySelector('[data-dev-session-tab-start-in]'))
+    await press(document.querySelector('[data-dev-new-session-settings]'))
+    expect(window.location.hash).toBe('#settings/machine-execution')
+  })
+
+  test('a project override wins over the machine default for +', async () => {
+    const { bodies, runtime } = fakeRuntime()
+    renderSidebar(runtime, { tabs: true, executionMode: 'local' })
+    await settle()
+    await press(document.querySelector('[data-dev-session-tab-start-in]'))
+    expect(modeItem('local')?.textContent).toContain('(default)')
+    await press(document.querySelector('[data-dev-session-tab-new]'))
+    expect(created(bodies)).toEqual([])
+    expect(bodies.some((entry) => entry.operation === 'dev.session.create')).toBe(true)
   })
 
   test('the project row menu has New session in, with the same folders', async () => {

@@ -66,6 +66,8 @@ export type NavLeafTreeProps = {
   fileRows?: boolean
   /** Extra host actions on a project row, before the create button; see `WorkspaceNavProps`. */
   projectActions?: (project: NavProject, actions: RowActions) => JSX.Element
+  /** A menu after the create button; see `WorkspaceNavProps.projectCreateMenu`. */
+  projectCreateMenu?: (project: NavProject) => JSX.Element
   /**
    * Projects only, with no leaves under them (Dev's horizontal layout, where sessions are tabs):
    * a project row selects instead of expanding, and the selected one is marked.
@@ -601,6 +603,13 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                           >
                             <Plus aria-hidden="true" />
                           </ActionButton>
+                        </Show>
+                        <Show when={actions.mounted() && props.projectCreateMenu} keyed>
+                          {(menu) => (
+                            <Show when={rowProject()} keyed>
+                              {(project) => menu(project)}
+                            </Show>
+                          )}
                         </Show>
                       </Show>
                     </span>

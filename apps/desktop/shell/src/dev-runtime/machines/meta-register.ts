@@ -1,4 +1,5 @@
-// dev.machine.describe: the person's nickname and kind for a machine, SSH or paired directly.
+// dev.machine.describe: the person's nickname and kind for a machine, SSH or paired directly, and
+// the default execution mode for the sessions this computer starts there (adea#325).
 //
 // Both kinds of machine share Adea's description store (herdr-core/machine-meta.ts), so one
 // operation serves both; it is registered whenever either kind is, and only describes a machine
@@ -14,6 +15,7 @@ import {
   devOperationDecoders,
   sanitizeMachineLabel,
 } from '../../../../../../packages/types/src/dev-runtime'
+import type { ExecutionMode } from '../../../../../../packages/types/src/execution-mode'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
 
@@ -53,6 +55,9 @@ export function registerMachineMetaRuntime(input: {
     return input.meta.set(name !== undefined ? { ssh: name } : { direct: directId! }, {
       ...(body.nickname !== undefined ? { nickname: body.nickname as string } : {}),
       ...(body.kind !== undefined ? { kind: body.kind as MachineKind } : {}),
+      ...(body.executionMode !== undefined
+        ? { executionMode: body.executionMode as ExecutionMode }
+        : {}),
     })
   })
   return ['dev.machine.describe']

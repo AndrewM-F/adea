@@ -11,6 +11,7 @@ import {
   record,
   stringValue,
 } from './dev-runtime-validation-internal'
+import { EXECUTION_MODES, type ExecutionMode } from './execution-mode'
 
 export const gitButlerChannels = ['adea', 'app', 'brew', 'system'] as const
 export type GitButlerChannel = (typeof gitButlerChannels)[number]
@@ -75,6 +76,11 @@ export type GitButlerState = Readonly<{
   worktrees: boolean
   /** Windows: worktrees cannot be turned off. */
   worktreesLocked: boolean
+  /**
+   * The machine's stored default execution mode (Settings › Machines › Execution, adea#325);
+   * absent while none was chosen, when `worktrees` is what the legacy switch means here.
+   */
+  executionMode?: ExecutionMode
   consent: GitButlerConsent
   /** The metrics question's answer. Absent from older hosts, which never ask. */
   metrics?: GitButlerMetricsChoice
@@ -129,7 +135,7 @@ export function decodeGitButlerState(value: unknown, path = 'reply.value'): GitB
       'consent',
       'sessionBranches',
     ],
-    ['installSource', 'metrics'],
+    ['installSource', 'metrics', 'executionMode'],
     path
   )
   decodeInstallation(item.gitbutler, `${path}.gitbutler`)
@@ -142,6 +148,8 @@ export function decodeGitButlerState(value: unknown, path = 'reply.value'): GitB
   literal(item.worktreesLocked, [true, false], `${path}.worktreesLocked`)
   literal(item.consent, ['pending', 'skipped', 'accepted'], `${path}.consent`)
   if (item.metrics !== undefined) literal(item.metrics, gitButlerMetricsChoices, `${path}.metrics`)
+  if (item.executionMode !== undefined)
+    literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
   if (!Array.isArray(item.sessionBranches) || item.sessionBranches.length > 1024)
     fail(`${path}.sessionBranches`, 'expected an array of at most 1024 items')
   item.sessionBranches.forEach((entry, index) => {

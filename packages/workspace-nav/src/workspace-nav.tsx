@@ -112,6 +112,11 @@ export type WorkspaceNavProps = {
    */
   projectActions?: (project: NavProject, actions: RowActions) => JSX.Element
   /**
+   * A menu beside the create button, after it, making New session a split button (Dev: the
+   * execution modes, adea#325). Built only once the row's actions are mounted.
+   */
+  projectCreateMenu?: (project: NavProject) => JSX.Element
+  /**
    * Projects only (Dev's horizontal layout, where a project's sessions are tabs): the rows list
    * no leaves and select a project; grouping is by project, so its menu is hidden.
    */
@@ -293,6 +298,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             projectLeading={props.projectLeading}
             fileRows={props.fileRows}
             projectActions={props.projectActions}
+            projectCreateMenu={props.projectCreateMenu}
           />
         </Show>
       </section>

@@ -151,6 +151,39 @@ actual execution admission, ContentSyncDevice authorization, and transport.
 Those integrations MUST record the selected location and, after admission,
 the actual RuntimeNode provenance rather than inferring it from UI state.
 
+## Execution modes (adea#325)
+
+How a session runs is its execution mode, one of `local` (the project's own
+folder), `worktree` (its own git worktree) or `sandbox` (an isolated guest).
+Remote is a location, not a mode. The shared contract is
+[`packages/types/src/execution-mode.ts`](../../packages/types/src/execution-mode.ts).
+
+- A new session's mode resolves one-shot session choice, then the project's
+  override, then the machine's default. A machine's default is stored per
+  machine: This computer's as `executionMode` in the desktop preferences file;
+  an SSH or directly paired machine's on its `MachineDescription`, written with
+  `dev.machine.describe { executionMode }`. A project's override is the
+  binding's `executionMode`, set with `dev.project.update` and cleared with
+  `patch.executionMode: null` ("use the machine default").
+- `dev.session.create` records `executionMode` on the session from the proven
+  checkout (`primary` is `local`, any other worktree is `worktree`). An
+  optional `executionMode` in the body must agree with that proof
+  (`identity_mismatch` otherwise); `sandbox` is `capability_unavailable` until
+  a sandbox provider ships. A session's host and mode never change after
+  creation; a session without a recorded mode reads as its checkout's.
+- The earlier device-wide `worktrees` preference (`auto`/`on`/`off`) migrates
+  lazily and idempotently: `on` is Worktree, `off` is Local, `auto` is Local with
+  a supported GitButler, else Worktree. Windows has no GitButler integration, so
+  `auto` there stays Worktree (today's behaviour); Local, the shared base
+  checkout, is still available on Windows like on every OS.
+  Migration never chooses Sandbox. Choosing Local or Worktree also writes the
+  matching `worktrees` value so an older host behaves the same. With
+  GitButler managing the checkout, Worktree is unavailable rather than failing.
+- Providers (`ExecutionProvider`) prepare, resume, stop, archive and remove a
+  session's `SessionExecutionContext`, which carries the exact host, mode,
+  resource and a generation. Routing a command uses only that context
+  (`routableExecutionContext`): it never falls back to another host or mode.
+
 ## Stable identifiers
 
 All externally visible IDs are opaque lowercase UUIDs unless an upstream
@@ -2177,7 +2210,7 @@ authority for local project bindings, runtime sessions, and the archive
 journal — not a projection of other state. Its v2 authority record is
 `{ scope, projects: ProjectBinding[], sessions, archiveRecords, sessionCreates? }`
 with `ProjectBinding { projectId, repoIds, repos?, preferredRuntimeNodeId?,
-defaultBaseRef?, bootstrapWorkflowId?, defaultHarnessId?, lifecycle, version }`.
+defaultBaseRef?, bootstrapWorkflowId?, defaultHarnessId?, executionMode?, lifecycle, version }`.
 A binding is keyed by the **cloud project id** (an opaque lowercase UUID the
 client supplies) and holds only local facts; the cloud project record owns the
 name, order, and grouping, so the register stores none of them and has no
@@ -4730,8 +4763,8 @@ trust are Adea's, and anything ssh has to ask while dialing is asked in Adea:
   side may do is granted elsewhere. `dev.machine.list`, `rename`, `reconnect`,
   `remove` and the `direct*` replies carry the description.
   `dev.machine.describe` with one of `name` (an SSH machine) or `directId` (a
-  paired one) sets a listed machine's `nickname` or `kind`; an unknown machine
-  is `not_found`.
+  paired one) sets a listed machine's `nickname`, `kind` or default
+  `executionMode`; an unknown machine is `not_found`.
 - Host keys are approved by a person. `dev.machine.scanHostKeys` returns the
   fingerprints the host presents now; `dev.machine.trustHostKey` accepts only a
   fingerprint this process just showed (it expires after ten minutes) and a
@@ -11528,8 +11561,8 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   (`pending`/`skipped`/`accepted`) persists in `<data>/gitbutler/state.json`.
 - **The Worktrees switch.** The `worktrees` desktop preference (`auto`/`on`/`off`, Settings ›
   Source control) is read from `desktop-state/preferences.json`. `auto` is OFF when a supported GitButler
-  is installed and ON otherwise. Windows always reports worktrees ON (`worktreesLocked`) and GitButler
-  `unavailable`. `worktreeCopyEnv` (default on) copies `.env` and `.env.local` into new worktrees in
+  is installed and ON otherwise. On Windows GitButler is `unavailable`, so `auto` is ON (Worktree);
+  an explicit `off` (Local) is kept there too, and `worktreesLocked` is always false. `worktreeCopyEnv` (default on) copies `.env` and `.env.local` into new worktrees in
   addition to `.worktreeinclude`, approving those two secret-like files by the setting itself.
 - **GitButler mode** (worktrees OFF, a supported GitButler installed). Sessions run in the main
   checkout. On a session's first prompt the host creates a GitButler branch (`but branch new`,

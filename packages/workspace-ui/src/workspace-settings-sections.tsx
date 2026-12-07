@@ -7,6 +7,7 @@ import {
 import {
   ArchiveRestore,
   AudioLines,
+  Blocks,
   Bot,
   Boxes,
   Brain,
@@ -18,10 +19,13 @@ import {
   MessageSquareText,
   MessagesSquare,
   Mic,
+  Network,
+  Play,
   RefreshCw,
   Server,
   Settings2,
   ShieldCheck,
+  ShieldHalf,
   SquareTerminal,
   UserRound,
 } from '@lucide/solid'
@@ -48,6 +52,10 @@ import {
 
 const sectionIcons = {
   account: UserRound,
+  machines: Network,
+  'machine-execution': Play,
+  'machine-agents': Blocks,
+  'machine-permissions': ShieldHalf,
   agents: MessagesSquare,
   'source-control': GitBranch,
   'input-notifications': Mic,
@@ -73,6 +81,10 @@ const sectionDescriptions: Record<
   string
 > = {
   account: 'Session and installed product information.',
+  machines: 'This computer and the machines it reaches.',
+  'machine-execution': 'How new sessions run on this machine.',
+  'machine-agents': 'Harnesses installed on this machine.',
+  'machine-permissions': 'What this machine allows and can do.',
   agents: 'Sessions and agents on this device.',
   'source-control': 'Agent branches and worktrees.',
   'input-notifications': 'Composer, background music and notification preferences.',

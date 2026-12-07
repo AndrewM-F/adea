@@ -33,10 +33,14 @@ import {
 } from './platform'
 import type { MacPermissionsPageService } from '@adea-ai/dev-view/permissions'
 import {
+  isMachineScopedSection,
   isWorkspaceScopedSection,
   workspaceScopedSettingsSections,
   type SettingsSection,
 } from './settings-section'
+import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
+import type { LocalExecutionPreferences } from '@adea-ai/dev-view/machine-execution'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { ChatTimesSetting } from './chat-times-setting'
 import { OutputDetailSetting } from './output-detail-setting'
 import { FilesEditorSettings } from './files-editor-settings'
@@ -52,6 +56,27 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 const SourceControlPanel = lazy(() =>
   import('./source-control-settings').then((module) => ({ default: module.SourceControlPanel }))
 )
+
+// Lazy: the Machines pages (and their dev-view execution model) load only when one opens.
+const MachineSettings = lazy(() =>
+  import('./machine-settings').then((module) => ({ default: module.MachineSettings }))
+)
+const WorktreeFolderPanel = lazy(() =>
+  import('./source-control-settings').then((module) => ({ default: module.WorktreeFolderPanel }))
+)
+const HostShellSetting = lazy(() =>
+  import('./host-shell-setting').then((module) => ({ default: module.HostShellSetting }))
+)
+
+/** Opens Settings › Machines › Execution on This computer. */
+function openLocalExecution(select: (section: SettingsSection) => void): void {
+  void import('@adea-ai/dev-view/machine-settings-target').then(
+    ({ selectMachineSettingsTarget }) => {
+      selectMachineSettingsTarget(LOCAL_FOLDER_HOST_ID)
+      select('machine-execution')
+    }
+  )
+}
 
 // Lazy: Archived sessions (and its dev-view archive client) loads only when its section opens.
 const ArchivedSessionsSettings = lazy(() =>
@@ -303,7 +328,8 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       .catch(() => {
         if (!disposed) setSaveState('error')
       })
-    if (props.section === 'permissions') void refreshCapabilities(false)
+    if (props.section === 'permissions' || props.section === 'machine-permissions')
+      void refreshCapabilities(false)
     const privateContent = props.services?.privateContent
     const health = privateContent?.health?.bind(privateContent)
     const workspaceId = props.workspace.id
@@ -398,6 +424,28 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
     }
   }
   const save = preferenceSaver.save
+  /** This computer's execution preferences, through the same saver as every other row. */
+  const localExecution: LocalExecutionPreferences = {
+    read: async () => {
+      const settings = props.services?.settings
+      const current = settings ? await settings.load() : preferences()
+      return { executionMode: current.executionMode, worktrees: current.worktrees }
+    },
+    write: (patch) => save({ ...preferences(), ...patch }),
+  }
+  const capabilitiesSection = () => (
+    <Show when={capabilities()}>
+      {(snapshot) => (
+        <Section title="Capabilities" bodyLayout="content">
+          <CapabilityList
+            busy={capabilitiesBusy()}
+            onRefresh={() => void refreshCapabilities(true)}
+            snapshot={snapshot()}
+          />
+        </Section>
+      )}
+    </Show>
+  )
   // A pick that did not persist is not kept on screen.
   const saveAppIcon = (variant: AppIconVariant) =>
     preferenceSaver.saveOrRevert((current) => ({ ...current, appIcon: variant }))
@@ -516,15 +564,13 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <Loading fallback={null}>
           <SourceControlPanel
             runtime={props.services?.devRuntime}
+            executionMode={preferences().executionMode}
             worktrees={preferences().worktrees}
             worktreeCopyEnv={preferences().worktreeCopyEnv}
-            onWorktreesChange={(worktrees) => save({ ...preferences(), worktrees })}
             onWorktreeCopyEnvChange={(worktreeCopyEnv) =>
               save({ ...preferences(), worktreeCopyEnv })
             }
-            worktreeFolder={preferences().worktreeFolder}
-            onWorktreeFolderChange={(worktreeFolder) => save({ ...preferences(), worktreeFolder })}
-            {...(props.services?.pickFolder ? { pickFolder: props.services.pickFolder } : {})}
+            onOpenExecution={() => openLocalExecution(props.onSelectSection)}
           />
         </Loading>
       </Show>
@@ -638,17 +684,44 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <Loading fallback={null}>
           <PermissionsPane service={props.permissionsService} />
         </Loading>
-        <Show when={capabilities()}>
-          {(snapshot) => (
-            <Section title="Capabilities" bodyLayout="content">
-              <CapabilityList
-                busy={capabilitiesBusy()}
-                onRefresh={() => void refreshCapabilities(true)}
-                snapshot={snapshot()}
-              />
-            </Section>
-          )}
-        </Show>
+        {capabilitiesSection()}
+      </Show>
+      <Show when={isMachineScopedSection(props.section) && props.section} keyed>
+        {(section) => (
+          <Loading fallback={<LoadingIndicator label="Loading machines" />}>
+            <MachineSettings
+              section={section}
+              runtime={props.services?.devRuntime}
+              local={localExecution}
+              localExecutionMode={preferences().executionMode}
+              projectNames={props.projectNames}
+              localExecutionRows={() => (
+                <>
+                  <HostShellSetting runtime={props.services?.devRuntime} />
+                  <Show when={props.services?.devRuntime}>
+                    <WorktreeFolderPanel
+                      runtime={props.services?.devRuntime}
+                      worktreeFolder={preferences().worktreeFolder}
+                      onWorktreeFolderChange={(worktreeFolder) =>
+                        save({ ...preferences(), worktreeFolder })
+                      }
+                      {...(props.services?.pickFolder
+                        ? { pickFolder: props.services.pickFolder }
+                        : {})}
+                    />
+                  </Show>
+                </>
+              )}
+              localPermissions={() => (
+                <>
+                  <PermissionsPane service={props.permissionsService} />
+                  {capabilitiesSection()}
+                </>
+              )}
+              onSelectSection={props.onSelectSection}
+            />
+          </Loading>
+        )}
       </Show>
       <Show when={props.section === 'workspaces'}>
         <WorkspaceDirectory
@@ -675,6 +748,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               open
               section={workspaceScopedSettingsSections[scoped()]}
               hosted={props.hosted !== false}
+              onOpenMachines={() => props.onSelectSection('machines')}
               onOpenWorkspace={props.onOpenWorkspace}
               onUpdateWorkspace={props.onUpdateWorkspace}
               services={props.services}

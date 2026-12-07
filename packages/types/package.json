@@ -46,6 +46,16 @@
       "development": "./src/machine-host.ts",
       "import": "./dist/machine-host.js"
     },
+    "./execution-mode": {
+      "types": "./dist/execution-mode.d.ts",
+      "development": "./src/execution-mode.ts",
+      "import": "./dist/execution-mode.js"
+    },
+    "./machine-prerequisites": {
+      "types": "./dist/machine-prerequisites.d.ts",
+      "development": "./src/machine-prerequisites.ts",
+      "import": "./dist/machine-prerequisites.js"
+    },
     "./project-folders": {
       "types": "./dist/project-folders.d.ts",
       "development": "./src/project-folders.ts",

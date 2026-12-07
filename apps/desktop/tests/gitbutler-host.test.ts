@@ -10,6 +10,7 @@ import {
   effectiveWorktrees,
   GitButlerHostError,
   readWorktreeCopyEnv,
+  readExecutionModePreference,
   readWorktreeFolder,
   readWorktreesPreference,
   type WorktreesPreference,
@@ -81,19 +82,15 @@ describe('Worktrees switch', () => {
     expect(effectiveWorktrees('off', { state: 'missing' }, 'linux')).toBe(false)
   })
 
-  test('Windows forces worktrees on, whatever the preference', async () => {
-    for (const preference of ['auto', 'on', 'off'] as const)
-      expect(
-        effectiveWorktrees(
-          preference,
-          { state: 'unavailable', reason: 'unsupported_platform' },
-          'win32'
-        )
-      ).toBe(true)
+  test('Windows has no GitButler: auto stays on, an explicit off (Local) is kept', async () => {
+    const unavailable = { state: 'unavailable', reason: 'unsupported_platform' } as const
+    expect(effectiveWorktrees('auto', unavailable, 'win32')).toBe(true)
+    expect(effectiveWorktrees('off', unavailable, 'win32')).toBe(false)
+    expect(effectiveWorktrees('on', unavailable, 'win32')).toBe(true)
     const { h } = host({ platform: 'win32', preference: 'off' })
     const state = decodeGitButlerState(await h.status())
-    expect(state.worktrees).toBe(true)
-    expect(state.worktreesLocked).toBe(true)
+    expect(state.worktrees).toBe(false)
+    expect(state.worktreesLocked).toBe(false)
     expect(state.gitbutler).toEqual({ state: 'unavailable', reason: 'unsupported_platform' })
     expect(h.gitButlerMode()).toBe(false)
     await expect(h.install()).rejects.toBeInstanceOf(GitButlerHostError)
@@ -110,6 +107,24 @@ describe('Worktrees switch', () => {
     )
     expect(readWorktreesPreference(dir)).toBe('off')
     expect(readWorktreeCopyEnv(dir)).toBe(false)
+  })
+
+  test('a chosen execution mode decides worktrees over the legacy switch; Sandbox leaves it (adea#325)', () => {
+    const dir = tempDir()
+    mkdirSync(join(dir, 'desktop-state'))
+    const write = (preferences: object) =>
+      writeFileSync(join(dir, 'desktop-state', 'preferences.json'), JSON.stringify(preferences))
+    expect(readExecutionModePreference(dir)).toBeUndefined()
+    write({ worktrees: 'on', executionMode: 'local' })
+    expect(readWorktreesPreference(dir)).toBe('off')
+    expect(readExecutionModePreference(dir)).toBe('local')
+    write({ worktrees: 'off', executionMode: 'worktree' })
+    expect(readWorktreesPreference(dir)).toBe('on')
+    write({ worktrees: 'off', executionMode: 'sandbox' })
+    expect(readWorktreesPreference(dir)).toBe('off')
+    write({ worktrees: 'auto', executionMode: 'remote' })
+    expect(readWorktreesPreference(dir)).toBe('auto')
+    expect(readExecutionModePreference(dir)).toBeUndefined()
   })
 })
 

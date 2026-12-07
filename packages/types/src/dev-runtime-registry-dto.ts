@@ -23,6 +23,7 @@ import {
   timestamp,
   uuidPattern,
 } from './dev-runtime-validation-internal'
+import { EXECUTION_MODES } from './execution-mode'
 
 /** Every worktree lifecycle state (spec "State machines › Worktree"). */
 export const worktreeLifecycles = [
@@ -148,6 +149,7 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
         'defaultBaseRef',
         'bootstrapWorkflowId',
         'defaultHarnessId',
+        'executionMode',
       ],
       path
     )
@@ -170,6 +172,8 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
       stringValue(item.bootstrapWorkflowId, `${path}.bootstrapWorkflowId`, 1, 256)
     if (item.defaultHarnessId !== undefined)
       stringValue(item.defaultHarnessId, `${path}.defaultHarnessId`, 1, 256)
+    if (item.executionMode !== undefined)
+      literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
     literal(
       item.lifecycle,
       ['importing', 'cloning', 'scanning', 'ready', 'archived', 'failed'],

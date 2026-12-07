@@ -658,7 +658,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               message: 'session creation requires a live, unarchived worktree',
             } satisfies DevError
           }
-          return { folderPath: worktree.canonicalRoot }
+          return { folderPath: worktree.canonicalRoot, worktreeKind: worktree.kind }
         },
         // Import resolves the authorized root fail-closed through the roots
         // authority: unknown, revoked, drifted, or replaced bookmarks refuse

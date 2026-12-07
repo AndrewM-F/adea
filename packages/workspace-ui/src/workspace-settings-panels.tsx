@@ -32,10 +32,6 @@ const ProvidersPane = lazy(() =>
 const RuntimeNodesPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.RuntimeNodesPane }))
 )
-// SSH machines come from the Dev Runtime, not the hosted workspace, so they load from Dev view.
-const MachinesSettings = lazy(() =>
-  import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachinesSettings }))
-)
 const LeadModelPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.LeadModelPane }))
 )
@@ -51,6 +47,8 @@ export function WorkspaceSettingsSectionBody(props: {
   section: WorkspaceSettingsSection
   /** True while the dialog is open, so device panes mount only when visible. */
   open: boolean
+  /** Opens Settings › Machines › Your machines. */
+  onOpenMachines?: () => void
   onOpenWorkspace?: (workspaceId: string) => Promise<boolean>
   onUpdateWorkspace?: (
     update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>
@@ -152,7 +150,22 @@ export function WorkspaceSettingsSectionBody(props: {
       </Show>
       <Show when={props.open && props.section === 'machines'}>
         <Loading fallback={<LoadingIndicator label="Loading machines" />}>
-          <MachinesSettings runtime={props.services?.devRuntime} />
+          {/* SSH and direct machines belong to this computer, not the workspace: their canonical
+              page is Settings › Machines › Your machines (adea#337). */}
+          <SettingsSection title="SSH and direct">
+            <SettingsRow
+              label="Your machines"
+              description="Add and manage machines this computer reaches."
+            >
+              <Show when={props.onOpenMachines}>
+                {(open) => (
+                  <Button type="button" variant="outline" size="sm" onClick={() => open()()}>
+                    Open Your machines
+                  </Button>
+                )}
+              </Show>
+            </SettingsRow>
+          </SettingsSection>
           <RuntimeNodesPane
             client={deviceClient()}
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}

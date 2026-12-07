@@ -38,6 +38,7 @@ import {
   type FolderHostId,
   type MachineKind,
 } from '@adea-ai/types/machine-host'
+import type { ExecutionMode } from '@adea-ai/types/execution-mode'
 import { projectFolderAlsoOn, type ProjectFolder } from '@adea-ai/types/project-folders'
 import {
   sortProjectLeaves,
@@ -119,6 +120,8 @@ type DevNavSession = Readonly<{
   generation?: number
   /** See `DevWorkspaceProjection`'s session `hasActivity`. */
   hasActivity?: boolean
+  /** See `DevWorkspaceProjection`'s session `executionMode`. */
+  executionMode?: ExecutionMode
   /** Fixture-only presentation state; production reads harness runs instead. */
   badges?: DevSessionBadgeState
 }>
@@ -138,6 +141,8 @@ export type DevNavBinding = Readonly<{
    * Absent only for fixtures, which are local checkouts.
    */
   source?: DevProjectSource
+  /** The project's execution mode override; absent uses the machine default (adea#325). */
+  executionMode?: ExecutionMode
   sessions: readonly DevNavSession[]
   /** Fixture worktree records; production lists them from the runtime. */
   worktrees?: readonly DevNavWorktreeRecord[]
@@ -1000,6 +1005,7 @@ export function devBindingsFromProjection(
     branch: project.branch,
     ...(project.source === undefined ? {} : { source: project.source }),
     ...(project.version === undefined ? {} : { version: project.version }),
+    ...(project.executionMode === undefined ? {} : { executionMode: project.executionMode }),
     sessions: project.sessions,
   }))
 }

@@ -15,6 +15,7 @@ import type {
   WorkspaceMemoryEntry,
   WorkspaceMemorySnapshot,
 } from '@adea-ai/types'
+import type { ExecutionMode } from '@adea-ai/types/execution-mode'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { HarnessInstallPort } from '@adea-ai/dev-view/harness-install'
 import type {
@@ -225,9 +226,16 @@ export type WorkspacePreferences = Readonly<{
   /** Glass's opacity over the blur, 0.3 to 1, from its slider. Null is Omarchy's own 0.75. */
   windowGlass: number | null
   /**
-   * Settings › Source control › Worktrees. 'auto' follows GitButler: OFF when it is installed (all
-   * work stays in the main checkout, on GitButler branches), ON otherwise. The desktop shell reads
-   * it; Windows always keeps worktrees on.
+   * This computer's default execution mode for new sessions (Settings › Machines › Execution,
+   * adea#325). Null until one is chosen: the legacy `worktrees` value then stands as it always
+   * did, so nothing changes for anyone who never opens the new settings.
+   */
+  executionMode: ExecutionMode | null
+  /**
+   * The legacy Worktrees switch. 'auto' follows GitButler: OFF when it is installed (all work
+   * stays in the main checkout, on GitButler branches), ON otherwise (so on Windows, which
+   * has no GitButler, 'auto' is ON). Choosing an execution mode writes it too (Local OFF, Worktree ON), so an older
+   * desktop shell keeps behaving the same.
    */
   worktrees: 'auto' | 'on' | 'off'
   /** Copy `.env`, `.env.local` and what `.worktreeinclude` lists into each new worktree. */
@@ -276,6 +284,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   windowOpacity: 'system',
   windowTransparency: null,
   windowGlass: null,
+  executionMode: null,
   worktrees: 'auto',
   worktreeCopyEnv: true,
   worktreeFolder: '',

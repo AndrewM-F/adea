@@ -27,3 +27,9 @@ export {
   PrerequisiteList,
   type PrerequisiteListProps,
 } from './prerequisite-list'
+export {
+  fleetMachinePrerequisites,
+  machinePrerequisitePort,
+  machinePrerequisiteSnapshot,
+} from './machine-prerequisites'
+export { withPrerequisites } from '../machines/machine-execution'

@@ -250,6 +250,24 @@
       "development": "./src/machines.ts",
       "import": "./dist/machines.js"
     },
+    "./execution-mode": {
+      "types": "./dist/execution-mode.d.ts",
+      "solid": "./src/execution-mode.tsx",
+      "development": "./src/execution-mode.tsx",
+      "import": "./dist/execution-mode.js"
+    },
+    "./machine-settings-target": {
+      "types": "./dist/machines/machine-settings-target.d.ts",
+      "solid": "./src/machines/machine-settings-target.ts",
+      "development": "./src/machines/machine-settings-target.ts",
+      "import": "./dist/machines/machine-settings-target.js"
+    },
+    "./machine-execution": {
+      "types": "./dist/machines/machine-execution.d.ts",
+      "solid": "./src/machines/machine-execution.ts",
+      "development": "./src/machines/machine-execution.ts",
+      "import": "./dist/machines/machine-execution.js"
+    },
     "./utility-owner": {
       "types": "./dist/utility-owner.d.ts",
       "solid": "./src/utility-owner.ts",
