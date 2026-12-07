@@ -553,8 +553,7 @@ async function openSourceControlSettings(page: Page) {
 }
 
 // A GitButler ADEA can drive, with the Worktrees switch on Auto: GitButler mode. The project is its
-// checkout, sessions share it, and the Worktrees switch in Settings › Source control is the way back
-// to worktrees.
+// checkout and sessions share it. Machines › Execution can switch the same machine back to worktrees.
 test.describe('with a supported GitButler on PATH and worktrees on Auto', () => {
   onShell('auto', { gitButlerVersion: '0.23.2' })
 
@@ -587,7 +586,7 @@ test.describe('with a supported GitButler on PATH and worktrees on Auto', () => 
     const panel = dialog.getByRole('tabpanel')
     await expect(panel.getByText('0.23.2', { exact: true })).toBeVisible()
     await expect(panel.getByText('Ready', { exact: true })).toBeVisible()
-    await expect(panel.getByRole('switch', { name: 'Worktrees', exact: true })).not.toBeChecked()
+    await expect(panel.getByText('Local. Set per machine in Machines › Execution.')).toBeVisible()
     await expectInsideWindow(page, dialog, 0)
   })
 
@@ -595,13 +594,14 @@ test.describe('with a supported GitButler on PATH and worktrees on Auto', () => 
     await openDev(page)
     await addProjectWithRepository(page)
     const dialog = await openSourceControlSettings(page)
-    const worktrees = dialog
-      .getByRole('tabpanel')
-      .getByRole('switch', { name: 'Worktrees', exact: true })
-    await expect(worktrees).not.toBeChecked()
-    // The switch's input sits under its drawn track, so it is toggled from the keyboard.
-    await worktrees.press('Space')
-    await expect(worktrees).toBeChecked()
+    await dialog.getByRole('button', { name: 'Open Execution', exact: true }).click()
+    const defaults = dialog.getByRole('group', { name: 'Default execution mode', exact: true })
+    const local = defaults.getByRole('button', { name: 'Local', exact: true })
+    const worktreeMode = defaults.getByRole('button', { name: 'Worktree', exact: true })
+    await expect(local).toHaveAttribute('aria-pressed', 'true')
+    await expect(worktreeMode).toHaveAttribute('aria-pressed', 'false')
+    await worktreeMode.press('Space')
+    await expect(worktreeMode).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
 
@@ -638,7 +638,9 @@ for (const window of SETTINGS_WINDOWS) {
       page,
     }) => {
       test.setTimeout(150_000)
-      await openDev(page)
+      // These Settings checks do not need the project picker, which lives in the
+      // contextual sidebar that starts collapsed at narrow widths.
+      await page.goto(`${shell.origin}/?view=dev`)
       const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
       const open = async () => {
         if (await dialog.count()) return
