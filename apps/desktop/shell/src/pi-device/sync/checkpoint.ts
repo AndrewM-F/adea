@@ -429,5 +429,3 @@ export function createPiSyncCheckpointer(
     },
   }
 }
-
-export type PiSyncCheckpointer = ReturnType<typeof createPiSyncCheckpointer>
