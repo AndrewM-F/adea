@@ -178,6 +178,8 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
     const current = state()
     return current.status === 'ready' ? current : undefined
   })
+  /** The id of the terminal on show; the terminal pane is keyed by it (see the render). */
+  const shownTerminalId = createMemo(() => readyState()?.terminal.id)
   const unavailableMessage = () => {
     const current = state()
     return current.status === 'unavailable' ? current.message : ''
@@ -554,91 +556,107 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
         </Show>
       }
     >
-      {(ready) => {
-        const cover = takeLaunchCover()
-        return (
-          <Loading fallback={<LoadingIndicator class="h-full" label="Loading terminal" />}>
-            <TerminalPane
-              launchingHarness={cover}
-              connect={ready().connect}
-              fromSequence="0"
-              heartbeatMode="server_only"
-              resizeEnabled={props.canManage === true}
-              worktreeId={ready().terminal.worktreeId}
-              worktreeLabel={props.worktreeLabel}
-              tuiBridgeId={ready().terminal.id}
-              // The pane calls these from its effects; the terminal is read as it is now.
-              onAgent={(agent) => {
-                const terminal = untrack(ready).terminal
-                reportTerminalAgent(terminal.id, agent, terminal.runtimeSessionId)
-                reportedAgent = agent
-                // The host's harness quit back into its shell (a newer host runs it inside one):
-                // the terminal is a shell now, and ending it later is not the harness quitting.
-                const program = untrack(harnessAgent)
-                if (agent === undefined && program?.terminal === terminal && programShown)
-                  setHarnessAgent(undefined)
-                if (agent !== undefined && program?.terminal === terminal) programShown = true
-              }}
-              {...(programAgent() ? { agentProgram: programAgent()! } : {})}
-              onRunningCommand={(running) => {
-                reportTerminalCommand(untrack(ready).terminal.id, running)
-                probeRunningCommand(running)
-              }}
-              branch={props.branch}
-              commandHistory={projectCommandHistory(historyKey())}
-              onCommand={(command) => rememberProjectCommand(untrack(historyKey), command)}
-              onShell={setWrapperShell}
-              shellProfiles={shellProfiles()}
-              currentShellProfileId={ready().terminal.shellProfileId}
-              started
-              {...(props.agentTools ? { agentTools: props.agentTools } : {})}
-              completePath={(prefix) =>
-                completeTerminalPath({
-                  execute: (command) => props.runtime.execute(command),
-                  scope: props.scope,
-                  terminal: ready().terminal,
-                  prefix,
-                })
-              }
-              listHarnesses={() =>
-                listLaunchableHarnesses({
-                  execute: (command) => props.runtime.execute(command),
-                  scope: props.scope,
-                })
-              }
-              installHarness={runtimeHarnessInstallPort({
-                execute: (command) => props.runtime.execute(command),
-                scope: props.scope,
-              })}
-              onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
-              {...(props.canManage === true && props.onNewAgentTerminal
-                ? { onNewAgentTerminal: props.onNewAgentTerminal }
-                : {})}
-              // The connection also closes while this pane is torn down, after the terminal it showed
-              // is gone: there is nothing left to check then, and reading it would throw in cleanup.
-              onConnectionClosed={() => {
-                const terminal = untrack(readyState)?.terminal
-                if (terminal) checkEnded(terminal)
-              }}
-              ended={endedTerminal() === ready().terminal}
-              onReattach={reattach}
-              {...(props.onWorktreeCwd ? { onWorktreeCwd: props.onWorktreeCwd } : {})}
-              openExternal={props.openExternal}
-              {...(heldCommand() !== undefined
-                ? {
-                    initialCommand: heldCommand(),
-                    onInitialCommandSent: () => setHeldCommand(undefined),
+      {(ready) => (
+        // Keyed by the terminal on show: the pane below reads its connection once, so another
+        // terminal (a location's terminal tab clicked, whose record this pane remembered and so
+        // drew at once, with no Connecting state between) must mount a pane of its own. Unkeyed,
+        // the pane kept the previous terminal's stream and typed input went there (adea#346).
+        <Show when={shownTerminalId()} keyed>
+          {(terminalId) => {
+            // This pane's own terminal as last on show. Once another terminal (or none) is on
+            // show the pane is being taken down, and what it still reports is about its own.
+            let own = untrack(ready)
+            const shown = () => {
+              const now = readyState()
+              if (now?.terminal.id === terminalId) own = now
+              return own
+            }
+            const cover = takeLaunchCover()
+            return (
+              <Loading fallback={<LoadingIndicator class="h-full" label="Loading terminal" />}>
+                <TerminalPane
+                  launchingHarness={cover}
+                  connect={shown().connect}
+                  fromSequence="0"
+                  heartbeatMode="server_only"
+                  resizeEnabled={props.canManage === true}
+                  worktreeId={shown().terminal.worktreeId}
+                  worktreeLabel={props.worktreeLabel}
+                  tuiBridgeId={shown().terminal.id}
+                  // The pane calls these from its effects; the terminal is read as it is now.
+                  onAgent={(agent) => {
+                    const terminal = untrack(shown).terminal
+                    reportTerminalAgent(terminal.id, agent, terminal.runtimeSessionId)
+                    reportedAgent = agent
+                    // The host's harness quit back into its shell (a newer host runs it inside one):
+                    // the terminal is a shell now, and ending it later is not the harness quitting.
+                    const program = untrack(harnessAgent)
+                    if (agent === undefined && program?.terminal === terminal && programShown)
+                      setHarnessAgent(undefined)
+                    if (agent !== undefined && program?.terminal === terminal) programShown = true
+                  }}
+                  {...(programAgent() ? { agentProgram: programAgent()! } : {})}
+                  onRunningCommand={(running) => {
+                    reportTerminalCommand(untrack(shown).terminal.id, running)
+                    probeRunningCommand(running)
+                  }}
+                  branch={props.branch}
+                  commandHistory={projectCommandHistory(historyKey())}
+                  onCommand={(command) => rememberProjectCommand(untrack(historyKey), command)}
+                  onShell={setWrapperShell}
+                  shellProfiles={shellProfiles()}
+                  currentShellProfileId={shown().terminal.shellProfileId}
+                  started
+                  {...(props.agentTools ? { agentTools: props.agentTools } : {})}
+                  completePath={(prefix) =>
+                    completeTerminalPath({
+                      execute: (command) => props.runtime.execute(command),
+                      scope: props.scope,
+                      terminal: shown().terminal,
+                      prefix,
+                    })
                   }
-                : props.initialCommand !== undefined
-                  ? {
-                      initialCommand: props.initialCommand,
-                      onInitialCommandSent: props.onInitialCommandSent,
-                    }
-                  : {})}
-            />
-          </Loading>
-        )
-      }}
+                  listHarnesses={() =>
+                    listLaunchableHarnesses({
+                      execute: (command) => props.runtime.execute(command),
+                      scope: props.scope,
+                    })
+                  }
+                  installHarness={runtimeHarnessInstallPort({
+                    execute: (command) => props.runtime.execute(command),
+                    scope: props.scope,
+                  })}
+                  onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
+                  {...(props.canManage === true && props.onNewAgentTerminal
+                    ? { onNewAgentTerminal: props.onNewAgentTerminal }
+                    : {})}
+                  // The connection also closes while this pane is torn down, after the terminal it showed
+                  // is gone or another took its place: there is nothing left to check then.
+                  onConnectionClosed={() => {
+                    const terminal = untrack(readyState)?.terminal
+                    if (terminal?.id === terminalId) checkEnded(terminal)
+                  }}
+                  ended={endedTerminal() === shown().terminal}
+                  onReattach={reattach}
+                  {...(props.onWorktreeCwd ? { onWorktreeCwd: props.onWorktreeCwd } : {})}
+                  openExternal={props.openExternal}
+                  {...(heldCommand() !== undefined
+                    ? {
+                        initialCommand: heldCommand(),
+                        onInitialCommandSent: () => setHeldCommand(undefined),
+                      }
+                    : props.initialCommand !== undefined
+                      ? {
+                          initialCommand: props.initialCommand,
+                          onInitialCommandSent: props.onInitialCommandSent,
+                        }
+                      : {})}
+                />
+              </Loading>
+            )
+          }}
+        </Show>
+      )}
     </Show>
   )
 }
