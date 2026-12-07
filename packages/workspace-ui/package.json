@@ -207,6 +207,20 @@
       "import": "./dist/appearance-rows.js",
       "default": "./dist/appearance-rows.js"
     },
+    "./dev-onboarding": {
+      "types": "./dist/dev-onboarding/index.d.ts",
+      "solid": "./src/dev-onboarding/index.ts",
+      "development": "./src/dev-onboarding/index.ts",
+      "import": "./dist/dev-onboarding/index.js",
+      "default": "./dist/dev-onboarding/index.js"
+    },
+    "./dev-onboarding-progress": {
+      "types": "./dist/dev-onboarding/progress.d.ts",
+      "solid": "./src/dev-onboarding/progress.ts",
+      "development": "./src/dev-onboarding/progress.ts",
+      "import": "./dist/dev-onboarding/progress.js",
+      "default": "./dist/dev-onboarding/progress.js"
+    },
     "./workspace-settings-sections": {
       "types": "./dist/workspace-settings-sections.d.ts",
       "solid": "./src/workspace-settings-sections.tsx",

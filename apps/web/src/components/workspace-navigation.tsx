@@ -370,6 +370,8 @@ const DevWorkspace = lazyComponent(
               launchHarnessTerminal={entryProps.sessionChat?.launchHarnessTerminal}
               prepareHarnessTerminal={entryProps.sessionChat?.prepareHarnessTerminal}
               renderFirstRun={entryProps.sessionChat?.renderFirstRun}
+              renderOnboarding={entryProps.sessionChat?.renderOnboarding}
+              onProjectsListed={entryProps.sessionChat?.onProjectsListed}
             />
           )
         }
@@ -726,6 +728,14 @@ type DevSessionChatSlots = Readonly<{
     projectCount: number
     refresh: () => Promise<unknown>
   }) => JSX.Element
+  /** The Dev view setup (adea#333-#335), shown while the workspace has no project. */
+  renderOnboarding?: (context: {
+    fallback: JSX.Element
+    onAddProject: (machine?: string) => void
+    refresh: () => Promise<unknown>
+  }) => JSX.Element
+  /** Told how many projects Dev lists, so a project added during setup finishes it. */
+  onProjectsListed?: (count: number) => void
 }>
 
 type WorkspaceNavigationAccount = Readonly<{
