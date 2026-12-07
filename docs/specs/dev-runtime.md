@@ -216,6 +216,12 @@ Remote is a location, not a mode. The shared contract is
   state (`capability_unavailable`, or `unsupported_capability`) and nothing is
   recorded, in Sandbox or any other mode. The session starts from the
   project's main checkout; its sandbox is made in the background.
+- A failed create removes its half-made sandbox (`sbx rm --force`). When that
+  removal cannot be proven (Docker Sandboxes gone too), the session's
+  `creating` record stays, so ADEA never forgets a sandbox it made: the
+  provider's `reconcile`, run when the host starts and before each create,
+  removes it once `sbx ls --json` answers and only then drops the record, and
+  the same session's next create refuses until it is gone.
 - `dev.sandbox.status` reports the session's sandbox (`preparing`, `ready`
   with its id and guest folder, `stopped` with `stoppedBy` and the `restart`
   action, `failed` with the provider's code and line). Dev view reads the

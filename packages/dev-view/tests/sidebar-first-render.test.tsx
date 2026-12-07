@@ -87,7 +87,7 @@ function fakeRuntime() {
 
 function renderSidebar(
   runtime: { execute(command: DevCommand): Promise<DevReply> },
-  options: { sessionTabs?: boolean } = {}
+  options: { sessionTabs?: boolean; sessions?: readonly Record<string, unknown>[] } = {}
 ) {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -106,7 +106,7 @@ function renderSidebar(
             branch: 'main',
             source: 'local_repo',
             version: 1,
-            sessions: [],
+            sessions: (options.sessions ?? []) as never,
           },
         ]}
         bindingsLoaded
@@ -190,5 +190,36 @@ describe('the Dev sidebar before its reads answer', () => {
     const { runtime } = fakeRuntime()
     renderSidebar(runtime, { sessionTabs: false })
     expect(groupBy()).not.toBeNull()
+  })
+})
+
+describe('the vertical layout session rows', () => {
+  test('lead the name with the session execution mode mark, as the horizontal tab does', async () => {
+    setDevSessionLayout('vertical')
+    rememberGitButlerState(SCOPE, STATE)
+    const { runtime } = fakeRuntime()
+    renderSidebar(runtime, {
+      sessionTabs: false,
+      sessions: [
+        {
+          id: 'session-1',
+          title: 'Fix login',
+          worktreeId: 'wt-main',
+          state: 'ready',
+          executionMode: 'worktree',
+        },
+      ],
+    })
+    await settle()
+    const marks = [...document.querySelectorAll('[data-leaf-id] [data-execution-mode]')]
+    expect(marks.length).toBeGreaterThan(0)
+    const mark = marks[0]!
+    expect(mark.getAttribute('data-execution-mode')).toBe('worktree')
+    // The same icon as the tab's mark, named for screen readers, before the row's name.
+    expect(mark.querySelector('[data-execution-mode-icon="worktree"]')).not.toBeNull()
+    expect(mark.textContent).toContain('Worktree on This computer · main')
+    const line = mark.closest('[data-slot="workspace-nav-leaf-marked"]')!
+    expect(line.firstElementChild).toBe(mark)
+    expect(line.querySelector('[data-slot="workspace-nav-name"]')).not.toBeNull()
   })
 })

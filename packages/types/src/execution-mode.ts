@@ -23,9 +23,6 @@ export function isExecutionMode(value: unknown): value is ExecutionMode {
   return (EXECUTION_MODES as readonly unknown[]).includes(value)
 }
 
-/** The mode a machine uses when nothing else chose one: the existing worktree behaviour. */
-export const FALLBACK_EXECUTION_MODE: ExecutionMode = 'worktree'
-
 // ─── Resolution ──────────────────────────────────────────────────────────────
 
 /** Which level chose a session's mode. */
@@ -164,64 +161,6 @@ export type ResolvedMachineDefault = Readonly<{
   /** `legacy`: derived from the old Worktrees switch, not stored yet. */
   origin: 'stored' | 'legacy'
 }>
-
-/** One workspace's legacy choice and the projects it covered on this machine. */
-export type LegacyWorkspaceChoice = Readonly<{
-  workspaceId: string
-  preference: LegacyWorktreesPreference
-  projectIds: readonly string[]
-}>
-
-export type ExecutionModeMigrationPlan = Readonly<{
-  /** The machine default to store, or undefined when one is already stored. */
-  machineDefault?: ExecutionMode
-  /** Projects whose workspace chose differently: stored as project overrides. */
-  projectOverrides: readonly Readonly<{ projectId: string; mode: ExecutionMode }>[]
-}>
-
-/**
- * Folds legacy Worktrees choices into a machine default plus project overrides. The machine
- * default is what the current workspace meant (else the most common meaning, Worktree on a tie);
- * each project of a workspace that meant something else keeps that behaviour as its own override,
- * unless it already has one. Running it again after it was applied plans nothing (idempotent).
- */
-export function planExecutionModeMigration(input: {
-  storedDefault: ExecutionMode | null
-  host: LegacyHost
-  currentWorkspaceId?: string
-  choices: readonly LegacyWorkspaceChoice[]
-  /** Projects that already have an override; never replaced. */
-  existingOverrides: ReadonlySet<string>
-}): ExecutionModeMigrationPlan {
-  const meanings = input.choices.map((choice) => ({
-    choice,
-    mode: legacyWorktreesExecutionMode(choice.preference, input.host),
-  }))
-  let machineDefault: ExecutionMode
-  if (input.storedDefault !== null) machineDefault = input.storedDefault
-  else {
-    const current = meanings.find(({ choice }) => choice.workspaceId === input.currentWorkspaceId)
-    if (current) machineDefault = current.mode
-    else {
-      const local = meanings.filter(({ mode }) => mode === 'local').length
-      machineDefault = local > meanings.length - local ? 'local' : FALLBACK_EXECUTION_MODE
-    }
-  }
-  const projectOverrides: { projectId: string; mode: ExecutionMode }[] = []
-  const planned = new Set<string>()
-  for (const { choice, mode } of meanings) {
-    if (mode === machineDefault) continue
-    for (const projectId of choice.projectIds) {
-      if (input.existingOverrides.has(projectId) || planned.has(projectId)) continue
-      planned.add(projectId)
-      projectOverrides.push({ projectId, mode })
-    }
-  }
-  return {
-    ...(input.storedDefault === null ? { machineDefault } : {}),
-    projectOverrides,
-  }
-}
 
 // ─── Capability and readiness ────────────────────────────────────────────────
 

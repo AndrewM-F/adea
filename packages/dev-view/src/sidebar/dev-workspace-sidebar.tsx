@@ -114,6 +114,7 @@ import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popo
 import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
 import { DevSessionTabs, type DevSessionTab, type DevSessionTabPane } from './session-tabs'
+import { ExecutionModeMark, type ExecutionModeDescription } from '../execution-mode'
 import { NewSessionMenu, type NewSessionModeMenu } from './new-session-menu'
 import { ProjectLocationIcon } from './project-location-icon'
 import { clampProjectName } from './project-picker-model'
@@ -2679,6 +2680,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     closeSheet()
     startFirstSessionIfEmpty(project)
   }
+  /**
+   * How a session's leaf runs, for its mark: the same description on a horizontal tab and a
+   * vertical sidebar row. Undefined for a leaf with no session on this computer.
+   */
+  const leafExecution = (leafId: string): ExecutionModeDescription | undefined => {
+    const target = source().targets.get(leafId)
+    if (!target || target.sessions.length === 0) return undefined
+    const mode = sessionTabMode(target.sessions[0]?.executionMode, target.worktree?.kind)
+    if (!mode) return undefined
+    const branch = target.worktree?.branchRef ?? target.worktree?.headRef
+    return {
+      mode,
+      machine: 'This computer',
+      environment: branch ? displayBranch(branch) : undefined,
+    }
+  }
   const sessionTabs = createMemo<readonly DevSessionTab[]>(() => {
     const project = selectedNavProject()
     if (!project) return []
@@ -2706,19 +2723,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         }
       })
       const label = leafLabel(leaf, project)
-      const mode = sessionTabMode(target?.sessions[0]?.executionMode, target?.worktree?.kind)
-      const branch = target?.worktree?.branchRef ?? target?.worktree?.headRef
+      const execution = leafExecution(leaf.id)
       return {
         id: leaf.id,
-        ...(mode
-          ? {
-              execution: {
-                mode,
-                machine: 'This computer',
-                environment: branch ? displayBranch(branch) : undefined,
-              },
-            }
-          : {}),
+        ...(execution ? { execution } : {}),
         // The tab is named for its focused pane, unless the person named the session.
         label: renamed.has(leaf.id) ? label : (panes[0]?.name ?? label),
         status: leaf.status,
@@ -2907,6 +2915,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                         : undefined
                     }
                     onLeafMenuAction={leafAction}
+                    leafMark={(leaf) => {
+                      // A vertical session row leads its name with the mode, as a tab does.
+                      const execution = leafExecution(leaf.id)
+                      return execution ? (
+                        <ExecutionModeMark {...execution} tooltip={!context.mobile} />
+                      ) : undefined
+                    }}
                     projectsLeading={
                       production() && worktreesOn() && activeProjects().length > 0
                         ? newWorktreeRow()

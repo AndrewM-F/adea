@@ -1327,6 +1327,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       sbxExecutable: () => findSbx(),
     })
     registerSandboxRuntime({ authority: input.authority, sessions: sandboxSessions })
+    // Half-made sandboxes a failed create could not remove (#336 Q15) are removed on start.
+    void execution.sandbox.reconcile().catch(() => undefined)
   }
 
   // Files/search + local git (#399): the providers consume the worktree

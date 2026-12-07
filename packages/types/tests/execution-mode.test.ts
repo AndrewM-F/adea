@@ -13,7 +13,6 @@ import {
   LOCAL_SHARED_FOLDER_NOTE,
   legacyWorktreesFor,
   machineDefaultExecutionMode,
-  planExecutionModeMigration,
   resolveExecutionMode,
   routableExecutionContext,
   sessionExecutionMode,
@@ -108,49 +107,6 @@ describe('legacy Worktrees migration', () => {
     expect(legacyWorktreesFor('local')).toBe('off')
     expect(legacyWorktreesFor('worktree')).toBe('on')
     expect(legacyWorktreesFor('sandbox')).toBeUndefined()
-  })
-
-  test('conflicting workspace choices become project overrides', () => {
-    const choices = [
-      { workspaceId: 'home', preference: 'off', projectIds: ['a', 'b'] },
-      { workspaceId: 'team', preference: 'on', projectIds: ['c', 'b'] },
-    ] as const
-    const plan = planExecutionModeMigration({
-      storedDefault: null,
-      host: mac,
-      currentWorkspaceId: 'home',
-      choices,
-      existingOverrides: new Set(),
-    })
-    expect(plan.machineDefault).toBe('local')
-    expect(plan.projectOverrides).toEqual([
-      { projectId: 'c', mode: 'worktree' },
-      { projectId: 'b', mode: 'worktree' },
-    ])
-    // Applied once, it plans nothing new.
-    const again = planExecutionModeMigration({
-      storedDefault: 'local',
-      host: mac,
-      currentWorkspaceId: 'home',
-      choices,
-      existingOverrides: new Set(['b', 'c']),
-    })
-    expect(again).toEqual({ projectOverrides: [] })
-  })
-
-  test('without a current workspace the most common meaning wins, Worktree on a tie', () => {
-    const plan = planExecutionModeMigration({
-      storedDefault: null,
-      host: mac,
-      choices: [
-        { workspaceId: 'a', preference: 'off', projectIds: ['x'] },
-        { workspaceId: 'b', preference: 'on', projectIds: ['y'] },
-      ],
-      existingOverrides: new Set(),
-    })
-    expect(plan.machineDefault).toBe('worktree')
-    expect(plan.projectOverrides).toEqual([{ projectId: 'x', mode: 'local' }])
-    for (const override of plan.projectOverrides) expect(override.mode).not.toBe('sandbox')
   })
 })
 

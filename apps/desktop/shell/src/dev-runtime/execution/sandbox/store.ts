@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path'
 
 /**
- * - `creating`: `sbx create` may have run; nothing is known about the guest yet.
+ * - `creating`: `sbx create` may have run; nothing is known about the guest yet. A failed create
+ *   whose removal could not be proven stays `creating` until the provider's `reconcile` removes it.
  * - `running`: ready, and ADEA expects it to be running.
  * - `stopped`: ADEA stopped it (stop or archive).
  * - `removed`: deleted; the record stays only until the session is forgotten.
