@@ -166,6 +166,64 @@ describe('session branch coordinator', () => {
     expect(commits).toEqual([{ branch: 'adea/solo', paths: ['made-by-shell.txt'] }])
   })
 
+  // adea#327: a raw shell or a TUI agent reports no tool locations and has no turns, so what it
+  // writes cannot be told apart from another session's unclaimed changes. Adea does not guess.
+  test("another session's terminal input keeps unclaimed changes uncommitted", async () => {
+    let dirty: string[] = []
+    let clock = 1_000_000
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => cli,
+      now: () => new Date(clock),
+    })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Agent' })
+    await coordinator.turnStarted('a')
+    await edit(coordinator, 'a', 'a-1', '/repo/src/a.ts')
+    // Session b's shell (no harness, so no branch of its own) runs a command in the same folder.
+    coordinator.terminalActivity({ sessionId: 'b', repoRoot: '/repo' })
+    dirty = ['src/a.ts', 'from-b-shell.txt']
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      paths: ['src/a.ts'],
+    })
+    expect(commits).toEqual([{ branch: 'adea/agent', paths: ['src/a.ts'] }])
+
+    // A TUI agent prompted just before a's next turn may still be writing during it.
+    clock += 60_000
+    coordinator.terminalActivity({ sessionId: 'b', repoRoot: '/repo' })
+    clock += 1_000
+    dirty = ['from-b-shell.txt']
+    await coordinator.turnStarted('a')
+    dirty = ['from-b-shell.txt', 'from-b-tui.txt']
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    expect(commits).toHaveLength(1)
+  })
+
+  test("a session's own terminal and another checkout's terminals do not block it", async () => {
+    let dirty: string[] = []
+    let clock = 5_000_000
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => cli,
+      now: () => new Date(clock),
+    })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Agent' })
+    // Long-past input from a peer no longer counts.
+    coordinator.terminalActivity({ sessionId: 'c', repoRoot: '/repo' })
+    clock += 11 * 60_000
+    coordinator.terminalActivity({ sessionId: 'a', repoRoot: '/repo' })
+    coordinator.terminalActivity({ sessionId: 'b', repoRoot: '/other' })
+    await coordinator.turnStarted('a')
+    dirty = ['made-by-a.txt']
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      paths: ['made-by-a.txt'],
+    })
+    expect(commits).toEqual([{ branch: 'adea/agent', paths: ['made-by-a.txt'] }])
+  })
+
   test('a read-only turn on a file dirty before it commits nothing', async () => {
     const dirty = ['preexisting.txt']
     const { cli, commits } = fakeCli(() => dirty)

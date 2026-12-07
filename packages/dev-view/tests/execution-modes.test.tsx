@@ -38,6 +38,7 @@ const {
 const { createPrerequisiteFleet, fleetMachinePrerequisites, machinePrerequisiteSnapshot } =
   await import('../src/prerequisites')
 const { newSessionExecution, sessionTabMode } = await import('../src/sidebar/session-execution')
+const { modeChoiceNote } = await import('../src/sidebar/new-session-menu')
 const { executionModeText } = await import('../src/execution-mode')
 const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
 
@@ -416,6 +417,16 @@ describe("a new session's mode in the sidebar", () => {
     expect(execution.capabilities.local.state).toBe('ready')
     expect(execution.capabilities.worktree.state).toBe('unsupported')
     expect(execution.capabilities.sandbox.state).toBe('unsupported')
+  })
+
+  // adea#327: Local's sessions and panes share one folder; the menu says so on the Local row.
+  test('Local warns that its sessions share the folder', () => {
+    const execution = newSessionExecution({ gitbutler: undefined, worktreesOff: true })
+    expect(modeChoiceNote(execution.capabilities.local)).toBe(
+      "Sessions share this folder and see each other's changes."
+    )
+    expect(modeChoiceNote(execution.capabilities.worktree)).toBeUndefined()
+    expect(modeChoiceNote(execution.capabilities.sandbox)).toBeUndefined()
   })
 
   test("a tab's mode is the recorded one, else its checkout's", () => {

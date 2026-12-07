@@ -236,6 +236,8 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
   discardPrepared: (
     repo: Parameters<WorktreeService['discardPreparedWorktrees']>[0]
   ) => Promise<void>
+  /** Where `dev.worktree.create` puts a repository's worktrees (the execution providers' rule too). */
+  baseDirFor: (repo: { id: string; canonicalRoot: string; layout?: string }) => string
 } {
   const service =
     input.service ??
@@ -802,5 +804,6 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
     registeredCommands,
     prepare,
     discardPrepared,
+    baseDirFor: createBaseDir,
   }
 }

@@ -184,6 +184,52 @@ Remote is a location, not a mode. The shared contract is
   resource and a generation. Routing a command uses only that context
   (`routableExecutionContext`): it never falls back to another host or mode.
 
+### Local and Worktree providers (adea#327, adea#328)
+
+The desktop host registers one provider per mode it serves
+(`apps/desktop/shell/src/dev-runtime/execution/`), both over the one #165
+worktree service, and both only for this host: a request naming another
+machine is `unsupported_mode`, and a context whose host or mode differs from
+the provider's is `immutable_execution`.
+
+- **Local** prepares on the project's primary worktree record: every Local
+  session, and every pane of each, gets the same `checkout` resource. Nothing
+  in the checkout is created, reset or moved; stopping, archiving and removing
+  a Local session end its GitButler claims and never delete the checkout. Its
+  capability carries the shared-folder note (`LOCAL_SHARED_FOLDER_NOTE`, also
+  the Local row's tooltip in New session) and recommends GitButler while it is
+  absent. Both providers read this host's #330 prerequisite service through
+  `MachinePrerequisites` (`execution/prerequisites.ts`): a mode needs setup
+  only for a prerequisite it requires (`PREREQUISITE_MODE_REQUIREMENTS`), so
+  Local runs without Git or GitButler and Worktree needs Git. Installing
+  GitButler takes an explicit `{ approved: true }` and starts the same approved
+  job as Settings › Machines › Execution. Local is supported on every
+  platform; on Windows it runs without GitButler, which is unsupported there.
+- With GitButler managing the checkout, each session keeps its own GitButler
+  branch and turn-end commits (`gitbutler/session-branches.ts`). GitButler
+  branches separate commits, not files. A change no tool call claimed is
+  committed to a session's branch only when no other session's turn
+  overlapped and no other session typed into a terminal in that checkout
+  during the turn or in the 10 minutes before it (`terminalActivity`, fed by
+  `onSessionInput`): a raw shell or TUI agent reports no tool locations, so
+  its writes are left uncommitted for the person rather than guessed.
+- **Worktree** creates one managed worktree per session from the chosen ref
+  (else the project's `defaultBaseRef`, else the repository's default branch)
+  in the worktree register's base directory, with idempotency key
+  `execution-session:<sessionId>` so a retry reuses it; or adopts an existing
+  worktree (`adoptPath`). Panes attach with leases owned by
+  `session:<sessionId>/<kind>:<id>`, all on the one path; stopping the session
+  (closing its tab) releases its leases and the startup lease. A failed
+  include copy or bootstrap returns a `failed` context on the kept worktree;
+  `retrySetup` reruns the bound bootstrap. Archive is lossless. Remove plans
+  the service's cleanup (quarantine, unregister, delete quarantine; never the
+  branch) and refuses with `provider_failed`, `providerCode: cleanup_blocked`
+  and the blocker codes (`dirty`, `unpushed`, `leased`, ...) while any hold;
+  an adopted worktree is let go and nothing is deleted. `resume` returns the
+  exact recorded worktree or `failed`; it never substitutes the base
+  checkout. `handoff` reports branch, base and head for merge-back or a merge
+  request through the existing `dev.worktree.merge*` operations.
+
 ## Stable identifiers
 
 All externally visible IDs are opaque lowercase UUIDs unless an upstream

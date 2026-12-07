@@ -268,6 +268,12 @@ export type ExecutionHostFacts = Readonly<{
 }>
 
 /**
+ * Said wherever Local is offered (adea#327): its sessions and panes share one folder, so they see
+ * each other's changes as they happen. GitButler branches keep commits apart, not files.
+ */
+export const LOCAL_SHARED_FOLDER_NOTE = "Sessions share this folder and see each other's changes."
+
+/**
  * Each mode's capability on a machine, as far as the shipped providers go: this computer runs
  * Local and Worktree on every OS (GitButler only improves Local, and only where it runs); SSH and directly paired machines run Local in their
  * approved roots; Sandbox needs a registered provider. Unknown capability is never "ready".
@@ -292,7 +298,7 @@ export function executionCapabilities(
     return { local: offline('local'), worktree: offline('worktree'), sandbox: offline('sandbox') }
   if (parsed?.kind === 'local') {
     return {
-      local: { mode: 'local', state: 'ready' },
+      local: { mode: 'local', state: 'ready', note: LOCAL_SHARED_FOLDER_NOTE },
       worktree: facts.gitButlerMode
         ? {
             mode: 'worktree',
@@ -305,7 +311,7 @@ export function executionCapabilities(
     }
   }
   return {
-    local: { mode: 'local', state: 'ready' },
+    local: { mode: 'local', state: 'ready', note: LOCAL_SHARED_FOLDER_NOTE },
     worktree: {
       mode: 'worktree',
       state: 'unsupported',
