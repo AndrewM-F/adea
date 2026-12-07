@@ -1,0 +1,397 @@
+/*
+ * The selected session's execution context, as Dev view routes every tool through it (adea#338).
+ *
+ * The context is read from the host, never made up from a client path: the session record names
+ * the session's machine and mode, and the machine's own worktree list (`dev.worktree.list`, the
+ * read the Files and Source Control panes already share) names the resource and its generation.
+ * A session whose worktree the host does not list as ready resolves to a non-ready context, so
+ * no tool falls back to the project's checkout or to another worktree.
+ *
+ * `createSessionContextResolver` keeps one resolve per selected session, latest wins: a session
+ * switch aborts the read in flight, and a reply for a session or generation that is no longer
+ * selected is discarded. `createSessionRoutedRuntime` is the command boundary: a session-scoped
+ * command for the selected session goes only to that session's resource on its machine, and is
+ * refused with the tool's label otherwise.
+ */
+import type { DevCommand, DevErrorCode, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import {
+  executionModeOfWorktreeKind,
+  type ExecutionContextState,
+  type ExecutionMode,
+  type SessionExecutionContext,
+  type SessionExecutionResource,
+} from '@adea-ai/types/execution-mode'
+import { deviceFolderHostId, type FolderHostId } from '@adea-ai/types/machine-host'
+import {
+  refuseOffRouteCommand,
+  sessionToolOfOperation,
+  type SessionRoutingAuthority,
+  type SessionToolAvailability,
+  type SessionToolUnavailableReason,
+} from '@adea-ai/types/session-execution-routing'
+
+import type { DevRuntimeService } from '../platform'
+import { readLiveWorktrees } from '../worktree-list'
+
+/** The session record fields the context is read from (`DevNavSession`, `LocalRuntimeSession`). */
+export type SessionExecutionRecord = Readonly<{
+  id: string
+  worktreeId?: string
+  state: string
+  generation?: number
+  executionMode?: ExecutionMode
+  hostId?: FolderHostId
+}>
+
+type WorktreeItem = Readonly<{
+  id: string
+  kind: 'primary' | 'managed' | 'external'
+  lifecycle: string
+  archived: boolean
+  canonicalRoot: string
+  generation: number
+}>
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function worktreeItem(value: unknown): WorktreeItem | undefined {
+  if (!isRecord(value)) return undefined
+  const { id, kind, lifecycle, archived, canonicalRoot, generation } = value
+  if (typeof id !== 'string' || typeof lifecycle !== 'string') return undefined
+  if (kind !== 'primary' && kind !== 'managed' && kind !== 'external') return undefined
+  if (typeof canonicalRoot !== 'string' || !Number.isSafeInteger(generation)) return undefined
+  return {
+    id,
+    kind,
+    lifecycle,
+    archived: archived === true,
+    canonicalRoot,
+    generation: generation as number,
+  }
+}
+
+const ENDED_SESSION_STATES: Readonly<Record<string, ExecutionContextState>> = {
+  archived: 'archived',
+  failed: 'failed',
+  preparing: 'preparing',
+}
+
+const PREPARING_LIFECYCLES = new Set(['discovered', 'authorizing', 'creating', 'bootstrapping'])
+const ENDING_LIFECYCLES = new Set([
+  'archived',
+  'cleanup_planned',
+  'quiescing',
+  'teardown',
+  'deleting',
+  'unregistered',
+])
+
+/** A worktree's lifecycle as a context state: only `ready` is ready, as the panes always read it. */
+function worktreeState(item: WorktreeItem): ExecutionContextState {
+  if (item.archived || ENDING_LIFECYCLES.has(item.lifecycle)) return 'archived'
+  if (item.lifecycle === 'ready') return 'ready'
+  if (PREPARING_LIFECYCLES.has(item.lifecycle)) return 'preparing'
+  if (item.lifecycle === 'quarantined') return 'failed'
+  return 'unknown'
+}
+
+/**
+ * The context for one session from what its host reported: the session record and the host's
+ * worktree list (undefined when the list could not be read). Never ready without a listed,
+ * ready worktree of the session's own; a sandbox session has no host worktree and waits for its
+ * provider (#329), so it is never ready here.
+ */
+export function sessionExecutionContextOf(input: {
+  projectId: string
+  session: SessionExecutionRecord
+  /** The host id of the runtime that reported the session. */
+  runtimeHostId: FolderHostId
+  runtimeReady: boolean
+  worktrees: readonly unknown[] | undefined
+}): SessionExecutionContext {
+  const { session } = input
+  const hostId = session.hostId ?? input.runtimeHostId
+  const base = { sessionId: session.id, projectId: input.projectId, hostId }
+  const generation = session.generation ?? 0
+  if (session.executionMode === 'sandbox') {
+    return {
+      ...base,
+      mode: 'sandbox',
+      resource: {
+        kind: 'sandbox',
+        sandboxId: session.worktreeId ?? session.id,
+        name: '',
+        guestPath: '',
+      },
+      state: input.runtimeReady ? (ENDED_SESSION_STATES[session.state] ?? 'unknown') : 'offline',
+      generation,
+    }
+  }
+  const unresolved = (state: ExecutionContextState): SessionExecutionContext => ({
+    ...base,
+    mode: session.executionMode ?? 'worktree',
+    resource: { kind: 'worktree', worktreeId: session.worktreeId ?? '', path: '' },
+    state,
+    generation,
+  })
+  if (!input.runtimeReady) return unresolved('offline')
+  const ended = ENDED_SESSION_STATES[session.state]
+  if (ended) return unresolved(ended)
+  if (!session.worktreeId || !input.worktrees) return unresolved('unknown')
+  let item: WorktreeItem | undefined
+  for (const raw of input.worktrees) {
+    const candidate = worktreeItem(raw)
+    if (candidate?.id === session.worktreeId) {
+      item = candidate
+      break
+    }
+  }
+  // The list holds live worktrees only: a session's worktree missing from it is gone or archived.
+  if (!item) return unresolved('unknown')
+  const mode = session.executionMode ?? executionModeOfWorktreeKind(item.kind)
+  const resource: SessionExecutionResource =
+    item.kind === 'primary'
+      ? { kind: 'checkout', worktreeId: item.id, path: item.canonicalRoot }
+      : { kind: 'worktree', worktreeId: item.id, path: item.canonicalRoot }
+  // A Local session lives in the checkout, a Worktree session in its own worktree; a record that
+  // says otherwise is not this session's resource and nothing routes to it.
+  const consistent = mode === 'local' ? item.kind === 'primary' : item.kind !== 'primary'
+  return {
+    ...base,
+    mode,
+    resource,
+    state: consistent ? worktreeState(item) : 'unknown',
+    generation: item.generation,
+  }
+}
+
+/** Reads the session's context from its host now. */
+export async function readSessionExecutionContext(
+  runtime: DevRuntimeService,
+  scope: Scope,
+  projectId: string,
+  session: SessionExecutionRecord
+): Promise<SessionExecutionContext> {
+  const runtimeReady = runtime.state().status === 'ready'
+  const worktrees =
+    runtimeReady && session.executionMode !== 'sandbox'
+      ? await readLiveWorktrees(runtime, scope).catch(() => undefined)
+      : undefined
+  return sessionExecutionContextOf({
+    projectId,
+    session,
+    runtimeHostId: deviceFolderHostId(scope.runtimeNodeId),
+    runtimeReady,
+    worktrees,
+  })
+}
+
+/** One selected session to resolve; undefined when no session is selected. */
+export type SessionContextRequest = Readonly<{
+  /** Changes whenever the selection, the session's binding or the runtime changes. */
+  key: string
+  sessionId: string
+  resolve: (signal: AbortSignal) => Promise<SessionExecutionContext>
+}>
+
+export type SessionContextResolver = Readonly<{
+  /** Starts resolving the request (aborting any other in flight); the same key is a no-op. */
+  select(request: SessionContextRequest | undefined): void
+  /** The current request's context once resolved; undefined with no session selected. */
+  current(): SessionExecutionContext | undefined
+  /**
+   * The current request's context, waiting for it. Rejects with `stale` when the selection
+   * moved on before it resolved, so a caller never acts on another session's context.
+   */
+  settled(): Promise<SessionExecutionContext | undefined>
+  /** The selected session id, resolved or not. */
+  selectedSessionId(): string | undefined
+  dispose(): void
+}>
+
+export class SessionContextChangedError extends Error {
+  constructor() {
+    super('The selected session changed while its context was read.')
+    this.name = 'SessionContextChangedError'
+  }
+}
+
+/**
+ * Latest-wins resolution of the selected session's context. `onChange` hears every published
+ * context, so a store can mirror it into a signal.
+ */
+export function createSessionContextResolver(
+  onChange: (context: SessionExecutionContext | undefined) => void = () => {}
+): SessionContextResolver {
+  let request: SessionContextRequest | undefined
+  let controller: AbortController | undefined
+  let pending: Promise<SessionExecutionContext | undefined> = Promise.resolve(undefined)
+  let resolved: SessionExecutionContext | undefined
+  let token = 0
+  let disposed = false
+
+  function publish(context: SessionExecutionContext | undefined) {
+    resolved = context
+    onChange(context)
+  }
+
+  function select(next: SessionContextRequest | undefined): void {
+    if (disposed) return
+    if (next?.key !== undefined && next.key === request?.key) return
+    controller?.abort()
+    controller = undefined
+    request = next
+    const mine = ++token
+    // What the previous session resolved to is never shown for the next one.
+    publish(undefined)
+    if (!next) {
+      pending = Promise.resolve(undefined)
+      return
+    }
+    const abort = new AbortController()
+    controller = abort
+    pending = next.resolve(abort.signal).then(
+      (context) => {
+        if (mine !== token || abort.signal.aborted) throw new SessionContextChangedError()
+        // A reply for another session is not this one's context.
+        const fitting: SessionExecutionContext =
+          context.sessionId === next.sessionId ? context : { ...context, state: 'unknown' }
+        publish(fitting)
+        return fitting
+      },
+      () => {
+        if (mine !== token || abort.signal.aborted) throw new SessionContextChangedError()
+        const failed: SessionExecutionContext = {
+          sessionId: next.sessionId,
+          projectId: '',
+          hostId: 'local',
+          mode: 'worktree',
+          resource: { kind: 'worktree', worktreeId: '', path: '' },
+          state: 'unknown',
+          generation: 0,
+        }
+        publish(failed)
+        return failed
+      }
+    )
+    // Nobody may be waiting; an aborted read is not an unhandled failure.
+    pending.catch(() => undefined)
+  }
+
+  return {
+    select,
+    current: () => resolved,
+    settled: () => pending,
+    selectedSessionId: () => request?.sessionId,
+    dispose() {
+      disposed = true
+      controller?.abort()
+      token += 1
+    },
+  }
+}
+
+/** The runtime refusal a client-side routing refusal is reported as. */
+const REFUSAL_CODES: Readonly<Record<SessionToolUnavailableReason, DevErrorCode>> = {
+  unsupported: 'capability_unavailable',
+  sandbox_unavailable: 'capability_unavailable',
+  offline: 'runtime_node_unavailable',
+  starting: 'unavailable',
+  failed: 'invalid_state',
+  archived: 'invalid_state',
+  unknown: 'invalid_state',
+  stale: 'stale_generation',
+  revoked: 'runtime_node_revoked',
+  read_only: 'capability_denied',
+  wrong_host: 'identity_mismatch',
+  other_resource: 'identity_mismatch',
+}
+
+function refusal(
+  command: DevCommand,
+  result: Extract<SessionToolAvailability, { state: 'unavailable' }>
+): DevReply {
+  return {
+    schemaVersion: 1,
+    operation: command.operation,
+    requestId: command.requestId,
+    ok: false,
+    error: {
+      code: REFUSAL_CODES[result.reason],
+      retryable: result.retryable,
+      message: result.label,
+      observedAt: new Date().toISOString(),
+    },
+  }
+}
+
+/** The worktree a command acts on: its resource, else the `worktreeId` its body names. */
+function commandWorktree(command: DevCommand): string | undefined {
+  if (command.resource?.kind === 'worktree') return command.resource.id
+  const id = (command.body as Record<string, unknown>).worktreeId
+  return typeof id === 'string' ? id : undefined
+}
+
+export type SessionRouting = Readonly<{
+  resolver: SessionContextResolver
+  authority: () => SessionRoutingAuthority
+}>
+
+/**
+ * The runtime the selected session's tools use. A session-scoped operation that names the
+ * selected session or a worktree waits for the session's context and goes only when the context
+ * routes that tool to that exact worktree; otherwise it is refused before it leaves the client,
+ * labelled, and never redirected. Everything else (workspace-wide reads, other sessions'
+ * commands, projections) passes through unchanged.
+ */
+export function createSessionRoutedRuntime(
+  runtime: DevRuntimeService,
+  routing: SessionRouting
+): DevRuntimeService {
+  async function execute(command: DevCommand): Promise<DevReply> {
+    const sessionId = routing.resolver.selectedSessionId()
+    if (!sessionId || !sessionToolOfOperation(command.operation)) return runtime.execute(command)
+    const worktreeId = commandWorktree(command)
+    const named = (command.body as Record<string, unknown>).runtimeSessionId
+    // Another session's command (a kept pane ending its terminal) is fenced by its own ids.
+    if (typeof named === 'string' && named !== sessionId) return runtime.execute(command)
+    if (named !== sessionId && worktreeId === undefined) return runtime.execute(command)
+    let context: SessionExecutionContext | undefined
+    try {
+      context = await routing.resolver.settled()
+    } catch {
+      context = undefined
+    }
+    // The selection moved while the context was read: this command was for a session that is
+    // no longer selected, and its own fence decides; it is never sent under the new one.
+    if (routing.resolver.selectedSessionId() !== sessionId || !context)
+      return refusal(command, {
+        state: 'unavailable',
+        tool: sessionToolOfOperation(command.operation)!,
+        reason: 'stale',
+        label: 'Session changed',
+        retryable: true,
+      })
+    const refused = refuseOffRouteCommand(
+      context,
+      {
+        operation: command.operation,
+        ...(worktreeId !== undefined ? { resource: { kind: 'worktree', id: worktreeId } } : {}),
+      },
+      routing.authority()
+    )
+    if (refused?.state === 'unavailable') return refusal(command, refused)
+    return runtime.execute(command)
+  }
+  return new Proxy(runtime, {
+    get(target, property, receiver) {
+      if (property === 'execute') return execute
+      const value = Reflect.get(target, property, receiver) as unknown
+      return typeof value === 'function'
+        ? (value as (...args: unknown[]) => unknown).bind(target)
+        : value
+    },
+  })
+}

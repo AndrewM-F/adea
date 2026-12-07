@@ -183,6 +183,31 @@ Remote is a location, not a mode. The shared contract is
   session's `SessionExecutionContext`, which carries the exact host, mode,
   resource and a generation. Routing a command uses only that context
   (`routableExecutionContext`): it never falls back to another host or mode.
+- Every session-scoped Dev tool routes through the selected session's context
+  (adea#338, [`session-execution-routing.ts`](../../packages/types/src/session-execution-routing.ts)):
+  terminals, harnesses (TUI and chat), files, search, source control, Git
+  writes, watchers, dev servers, port forwarding and previews. A tool goes to
+  the session's machine by its route (`runtime` for this or a bound device's
+  runtime, `machine` for an SSH machine's `dev.machine.*` surface, `peer` for a
+  paired machine's `PEER_DEV_OPERATIONS`, `guest` for a sandbox's guest bridge)
+  with the session's worktree as the command resource. A tool the machine or
+  mode does not offer, a context that is not ready, a revoked grant, a
+  view-only peer grant or a client bound to another machine is refused with a
+  short label (`SESSION_TOOL_UNAVAILABLE_LABELS`), never redirected. Sandbox
+  tools reach the guest only through `SandboxGuestBridge`; until #329 registers
+  one, every sandbox tool is "Unavailable in Sandbox". Dev view reads the
+  context from the session record and the host's worktree list, re-reads it on
+  every switch (aborting the read in flight) and refuses, at its command
+  boundary, a session command aimed at any other worktree. A reconnect
+  continues only with the exact session, host, mode and resource; pane ids
+  bound to that resource come back. Closing a pane, disconnecting a client,
+  stopping, archiving and deleting are distinct (`SESSION_LIFECYCLE_EFFECTS`);
+  only deleting removes the resource, and it is blocked while the resource is
+  dirty, unpushed or unproven unless the person confirmed the loss. The
+  desktop host applies these through `applySessionLifecycle` on the session's
+  own Local or Worktree provider: closing a pane and disconnecting never reach
+  a provider, stopping releases claims or leases, archiving keeps the resource,
+  and deleting calls the provider's `remove` only once the plan allows it.
 
 ### Local and Worktree providers (adea#327, adea#328)
 

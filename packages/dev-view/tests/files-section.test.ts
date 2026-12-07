@@ -55,17 +55,38 @@ describe('the folder the Files section shows', () => {
     ).toBe('checkout-b')
   })
 
-  test("a selected session shows its own worktree, else the project's checkout", () => {
+  test("a session's own worktree, else with no session the project's checkout", () => {
     expect(
       filesSectionWorktreeId({ sessionWorktreeId: 'worktree-a1', projectCheckoutId: 'checkout-a' })
     ).toBe('worktree-a1')
     // A project with no session yet: its folder, without waiting on one.
     expect(filesSectionWorktreeId({ projectCheckoutId: 'checkout-a' })).toBe('checkout-a')
-    // A selected session whose worktree is not known: still this project's folder, never the
-    // first ready worktree on the node.
-    expect(
-      filesSectionWorktreeId({ sessionWorktreeId: undefined, projectCheckoutId: 'checkout-a' })
-    ).toBe('checkout-a')
     expect(filesSectionWorktreeId({})).toBeUndefined()
+  })
+
+  test('a selected session whose worktree is not known shows nothing, not the checkout', () => {
+    // adea#338: the session's tools run in its own context only.
+    expect(
+      filesSectionWorktreeId({
+        sessionSelected: true,
+        sessionWorktreeId: undefined,
+        projectCheckoutId: 'checkout-a',
+      })
+    ).toBeUndefined()
+    expect(
+      filesSectionWorktreeId({
+        sessionSelected: true,
+        sessionWorktreeId: 'worktree-a1',
+        projectCheckoutId: 'checkout-a',
+      })
+    ).toBe('worktree-a1')
+    // A clicked project row is the person browsing the project, not the session.
+    expect(
+      filesSectionWorktreeId({
+        browsedCheckoutId: 'checkout-a',
+        sessionSelected: true,
+        sessionWorktreeId: undefined,
+      })
+    ).toBe('checkout-a')
   })
 })

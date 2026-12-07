@@ -171,6 +171,7 @@
         "./machine-harness": "client",
         "./machine-host": "client",
         "./execution-mode": "client",
+        "./session-execution-routing": "client",
         "./machine-prerequisites": "client",
         "./project-binding": "client",
         "./project-folders": "client",

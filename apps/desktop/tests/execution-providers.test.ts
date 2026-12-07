@@ -733,6 +733,68 @@ describe('Worktree provider (#328)', () => {
     }
   })
 
+  test('close, disconnect, stop, archive and delete do different things (adea#338)', async () => {
+    const f = fixture()
+    try {
+      await f.registerRepo()
+      const context = await worktreeProvider(f).prepare({
+        sessionId: 's-1',
+        projectId: projectIdA,
+        hostId,
+        basePath: f.repoPath,
+        baseRef: 'main',
+      })
+      const execution = createHostExecutionProviders({
+        scope,
+        platform: 'linux',
+        worktrees: f.service,
+        baseDirFor: () => f.workspace,
+      })
+      const session = {
+        id: 's-1',
+        projectId: projectIdA,
+        hostId,
+        executionMode: 'worktree' as const,
+        worktreeId: (context.resource as { worktreeId: string }).worktreeId,
+        folderPath: pathOf(context),
+      }
+      // Closing a pane and disconnecting a client leave the session's leases alone.
+      for (const action of ['close_pane', 'detach_client'] as const) {
+        const result = await execution.applySessionLifecycle(action, session)
+        expect(result.plan.state).toBe('ready')
+        expect(result.context).toBeUndefined()
+        expect(liveLeases(f.service, context)).toBe(true)
+      }
+      // Deleting with unsaved or unproven work is refused before any provider runs.
+      for (const work of [
+        undefined,
+        { dirty: true, unpushed: false },
+        { dirty: false, unpushed: true },
+      ]) {
+        const blocked = await execution.applySessionLifecycle(
+          'delete_environment',
+          session,
+          work ? { work } : {}
+        )
+        expect(blocked.plan.state).toBe('blocked')
+        expect(existsSync(pathOf(context))).toBe(true)
+        expect(liveLeases(f.service, context)).toBe(true)
+      }
+      // Stopping releases the leases and keeps the worktree; archiving keeps it too.
+      const stopped = await execution.applySessionLifecycle('stop_session', session)
+      expect(stopped.context).toBeDefined()
+      expect(liveLeases(f.service, context)).toBe(false)
+      expect(existsSync(pathOf(context))).toBe(true)
+      const archived = await execution.applySessionLifecycle('archive_session', session)
+      expect(archived.context?.state).toBe('archived')
+      expect(existsSync(pathOf(context))).toBe(true)
+      // The base checkout was never touched.
+      expect(git(f.repoPath, ['status', '--porcelain']).stdout.trim()).toBe('')
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('GitButler managing the checkout refuses new worktrees instead of falling back', async () => {
     const f = fixture()
     try {

@@ -20,8 +20,13 @@ const NOT_READY_RETRY_MAX_MS = 15_000
 
 export type WorktreePaneContextOptions = Readonly<{
   runtime: DevRuntimeService
-  /** The selected session's worktree; undefined takes the first ready one. */
+  /** The selected session's worktree; undefined takes the first ready one, unless `strict`. */
   worktreeId: () => string | undefined
+  /**
+   * True while a session is selected: its worktree is then the only answer, and none known is
+   * the not-ready state rather than the first ready worktree on the node (adea#338).
+   */
+  strict?: () => boolean
   /** Drops everything the pane held for the previous worktree. */
   reset: () => void
   /**
@@ -104,6 +109,11 @@ export function createWorktreePaneContext(
     const scope = runtime.preferenceScope?.()
     if (!scope || runtime.state().status !== 'ready') return
     wirePush(scope)
+    if (worktreeId === undefined && options.strict?.()) {
+      setWorktree(undefined)
+      options.onMissing?.()
+      return
+    }
     try {
       const context = await resolveWorktreeContext(runtime, scope, worktreeId)
       if (!isLatest()) return
@@ -134,6 +144,7 @@ export function createWorktreePaneContext(
   createEffect(
     () => ({
       worktreeId: options.worktreeId(),
+      strict: options.strict?.() ?? false,
       version: version(),
       ready: runtime.state().status === 'ready',
     }),

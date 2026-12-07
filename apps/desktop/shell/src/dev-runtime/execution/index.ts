@@ -7,6 +7,12 @@ import {
   type SessionExecutionContext,
 } from '../../../../../../packages/types/src/execution-mode'
 import type { MachinePrerequisites } from '../../../../../../packages/types/src/machine-prerequisites'
+import {
+  planSessionLifecycle,
+  type SessionLifecycleAction,
+  type SessionLifecyclePlan,
+  type SessionWorkState,
+} from '../../../../../../packages/types/src/session-execution-routing'
 import type { DevScope } from '../authority'
 import type { GitButlerHost } from '../../gitbutler/host'
 import type { RepoRecord, WorktreeService } from '../worktrees/service'
@@ -32,6 +38,22 @@ export type HostExecutionProviders = Readonly<{
     session: Parameters<typeof storedSessionContext>[0],
     worktreeKind?: 'primary' | 'managed' | 'external'
   ): Promise<SessionExecutionContext | undefined>
+  /**
+   * One of the five session lifecycle actions (adea#338), on the session's own provider. Closing
+   * a pane and disconnecting a client never reach a provider; stopping releases claims or leases;
+   * archiving keeps the resource; deleting removes it only when `planSessionLifecycle` allows
+   * (never while it is dirty, unpushed or unproven, unless the loss was confirmed), and the
+   * provider's own cleanup checks still apply.
+   */
+  applySessionLifecycle(
+    action: SessionLifecycleAction,
+    session: Parameters<typeof storedSessionContext>[0],
+    options?: Readonly<{
+      worktreeKind?: 'primary' | 'managed' | 'external'
+      work?: SessionWorkState
+      confirmedLoss?: boolean
+    }>
+  ): Promise<Readonly<{ plan: SessionLifecyclePlan; context?: SessionExecutionContext }>>
 }>
 
 export function createHostExecutionProviders(
@@ -84,6 +106,18 @@ export function createHostExecutionProviders(
       } catch {
         return undefined
       }
+    },
+    async applySessionLifecycle(action, session, options = {}) {
+      const plan = planSessionLifecycle(action, options.work, options.confirmedLoss)
+      if (plan.state === 'blocked' || action === 'close_pane' || action === 'detach_client')
+        return { plan }
+      const context = storedSessionContext(session, input.scope, options.worktreeKind)
+      if (!context) return { plan }
+      const provider = registry.get(context.mode)
+      if (action === 'stop_session') return { plan, context: await provider.stop(context) }
+      if (action === 'archive_session') return { plan, context: await provider.archive(context) }
+      await provider.remove(context)
+      return { plan }
     },
   }
 }

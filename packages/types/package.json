@@ -51,6 +51,11 @@
       "development": "./src/execution-mode.ts",
       "import": "./dist/execution-mode.js"
     },
+    "./session-execution-routing": {
+      "types": "./dist/session-execution-routing.d.ts",
+      "development": "./src/session-execution-routing.ts",
+      "import": "./dist/session-execution-routing.js"
+    },
     "./machine-prerequisites": {
       "types": "./dist/machine-prerequisites.d.ts",
       "development": "./src/machine-prerequisites.ts",

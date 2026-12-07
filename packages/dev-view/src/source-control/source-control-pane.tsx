@@ -234,6 +234,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const { worktree, refresh } = createWorktreePaneContext({
     runtime: props.runtime,
     worktreeId: () => props.worktreeId,
+    strict: () => props.runtimeSessionId !== undefined,
     reset: resetForWorktree,
     onInvalidate: scheduleStatusRefresh,
     onError: (reply) => setNotice(describeError(reply)),

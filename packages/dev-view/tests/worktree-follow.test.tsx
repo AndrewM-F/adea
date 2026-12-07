@@ -209,6 +209,32 @@ describe('panes follow the selected worktree', () => {
     expect(targets(calls, 'dev.files.list')).toEqual([])
   })
 
+  test('with a session selected and its worktree unknown, Files and Git read no other tree', async () => {
+    // adea#338: a session's tools run in its own context only. Without its worktree known they
+    // show nothing, never the first ready worktree on the node (here the project checkout).
+    const { runtime, calls } = fakeRuntime(() => [{ id: 'wt-primary', lifecycle: 'ready' }])
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(
+        () => (
+          <>
+            <FilesPane runtime={runtime} sessionScoped />
+            <SourceControlPane runtime={runtime} runtimeSessionId="session-1" />
+          </>
+        ),
+        container
+      )
+    )
+    await promisesSettled()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await promisesSettled()
+    expect(container.textContent).not.toContain('wt-primary')
+    expect(targets(calls, 'dev.files.list')).toEqual([])
+    expect(targets(calls, 'dev.git.status')).toEqual([])
+    expect(calls.filter((call) => call.operation === 'dev.worktree.list')).toEqual([])
+  })
+
   test('Source Control reads status for the newly selected worktree', async () => {
     const { runtime, calls } = fakeRuntime(() => [
       { id: 'wt-a', lifecycle: 'ready' },
