@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { feed, installerPlan, releaseIdentity, repository } from './github-installer-plan.mjs'
+import { feed, installerReceipt, releaseIdentity, repository } from './github-installer-plan.mjs'
 
 const repoApi = `https://api.github.com/repos/${repository}`
 const timeout = () => AbortSignal.timeout(300_000)
@@ -43,7 +43,7 @@ async function download(url, file, asset) {
   )
 }
 
-export async function mirrorPublish({ tag, source, assets, gh, upload, prepare }) {
+export async function mirrorPublish({ tag, source, assets, receipt, gh, upload, prepare }) {
   const marker = `<!-- adea-gitlab-installer-mirror:${source} -->`
   const commit = await gh('GET', `/commits/${tag}`)
   assert(commit?.sha === source, 'GitHub has not mirrored the exact protected GitLab tag')
@@ -85,6 +85,14 @@ export async function mirrorPublish({ tag, source, assets, gh, upload, prepare }
     'Refusing to modify a GitHub release not owned by this mirror job'
   )
   const expected = new Map(assets.map((a) => [a.name, a]))
+  if (receipt) {
+    assert(
+      receipt.asset.name === `Adea-${tag}-installer-receipt.json` &&
+        !expected.has(receipt.asset.name),
+      'Invalid installer receipt asset'
+    )
+    expected.set(receipt.asset.name, receipt.asset)
+  }
   const checkRemote = async () => {
     const rows = await gh('GET', `/releases/${row.id}/assets?per_page=100`)
     assert(Array.isArray(rows) && rows.length < 100, 'Unbounded GitHub asset list')
@@ -105,7 +113,7 @@ export async function mirrorPublish({ tag, source, assets, gh, upload, prepare }
   }
   const existing = await checkRemote()
   if (row.draft === false) {
-    assert(existing.size === assets.length, 'Published GitHub release is incomplete')
+    assert(existing.size === expected.size, 'Published GitHub release is incomplete')
     return
   }
   assert(row.draft === true && row.prerelease === true, 'Unexpected release publication state')
@@ -114,9 +122,10 @@ export async function mirrorPublish({ tag, source, assets, gh, upload, prepare }
   for (const a of assets) {
     if (!existing.has(a.name)) prepared.push([a, await prepare(a)])
   }
+  if (receipt && !existing.has(receipt.asset.name)) prepared.push([receipt.asset, receipt.file])
   for (const [a, file] of prepared) await upload(row.id, a, file)
   assert(
-    (await checkRemote()).size === assets.length,
+    (await checkRemote()).size === expected.size,
     'GitHub has not verified the full installer set'
   )
   assert((await gh('GET', `/commits/${tag}`))?.sha === source, 'GitHub tag changed during upload')
@@ -141,7 +150,15 @@ async function main() {
       json(feed + path, { cache: 'no-store' })
     )
   )
-  const assets = installerPlan({ tag, source, gate, ledger, daily, release })
+  const metadata = installerReceipt({
+    tag,
+    source,
+    gate,
+    ledger,
+    daily,
+    release,
+    pipelineId: process.env.CI_PIPELINE_ID,
+  })
   const headers = {
     authorization: `Bearer ${token}`,
     accept: 'application/vnd.github+json',
@@ -149,10 +166,19 @@ async function main() {
   }
   const scratch = await mkdtemp(join(tmpdir(), 'adea-github-publish.'))
   try {
+    const name = `Adea-${tag}-installer-receipt.json`
+    const receiptPath = join(scratch, name)
+    const bytes = Buffer.from(`${JSON.stringify(metadata)}\n`)
+    await writeFile(receiptPath, bytes, { flag: 'wx', mode: 0o600 })
+    const receipt = {
+      file: receiptPath,
+      asset: { name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') },
+    }
     await mirrorPublish({
       tag,
       source,
-      assets,
+      assets: metadata.assets,
+      receipt,
       gh: async (method, path, body, optional = false) => {
         const r = await request(repoApi + path, {
           method,
@@ -174,7 +200,8 @@ async function main() {
           method: 'POST',
           headers: {
             ...headers,
-            'content-type': 'application/octet-stream',
+            'content-type':
+              a.name === receipt.asset.name ? 'application/json' : 'application/octet-stream',
             'content-length': String(a.size),
           },
           body: Bun.file(file),
