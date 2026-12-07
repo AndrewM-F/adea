@@ -444,7 +444,11 @@ describe('lanes that load the guard', () => {
 
   test('every probe that reads a database or acceptance target checks it first', async () => {
     const probes: [string, string, string][] = [
-      ['scripts/database-health.mjs', './test-target-guard.mjs', 'process.env.DATABASE_URL'],
+      [
+        'scripts/database/database-health.mjs',
+        '../test-target-guard.mjs',
+        'process.env.DATABASE_URL',
+      ],
       ['scripts/test-integration.mjs', './test-target-guard.mjs', 'process.env.DATABASE_URL'],
       ['scripts/e2e-setup.mjs', './test-target-guard.mjs', 'process.env.DATABASE_URL'],
       [

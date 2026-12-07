@@ -83,7 +83,7 @@ async function child(command: string, args: string[]) {
 try {
   await createCanonicalDatabase(admin, urlFor, name)
   phase = 'database-health'
-  await child('node', ['scripts/database-health.mjs'])
+  await child('node', ['scripts/database/database-health.mjs'])
   phase = 'verify-migrations'
   await child('bun', [
     '--no-env-file',

@@ -6,7 +6,7 @@ import {
   renamePlan,
   renameStatements,
   rewriteLocalUrls,
-} from './rename-local-database.mjs'
+} from './database/rename-local-database.mjs'
 
 const legacyRoles = [LEGACY_NAMES.admin, LEGACY_NAMES.app, LEGACY_NAMES.migration]
 const adeaRoles = [ADEA_NAMES.admin, ADEA_NAMES.app, ADEA_NAMES.migration]
@@ -88,7 +88,7 @@ describe('rename execution through the local database boundary', () => {
     const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
-    const { renameLocalDatabase } = await import('./rename-local-database.mjs')
+    const { renameLocalDatabase } = await import('./database/rename-local-database.mjs')
     const root = mkdtempSync(join(tmpdir(), 'adea-rename-test-'))
     const web = join(root, 'apps/web')
     mkdirSync(web, { recursive: true })
@@ -142,7 +142,7 @@ describe('rename execution through the local database boundary', () => {
 })
 
 test('refuses an occupied legacy database before executing changes and closes the connection', async () => {
-  const { renameLocalDatabase } = await import('./rename-local-database.mjs')
+  const { renameLocalDatabase } = await import('./database/rename-local-database.mjs')
   let closed = false
   let writes = 0
   const client = Object.assign(
@@ -172,7 +172,7 @@ test('refuses an occupied legacy database before executing changes and closes th
 })
 
 test('fails closed when neither local administrator can authenticate', async () => {
-  const { renameLocalDatabase } = await import('./rename-local-database.mjs')
+  const { renameLocalDatabase } = await import('./database/rename-local-database.mjs')
   const attempted: string[] = []
   await expect(
     renameLocalDatabase({

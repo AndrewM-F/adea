@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { inspectDatabaseConfiguration } from './database-config.mjs'
+import { inspectDatabaseConfiguration } from './database/database-config.mjs'
 
 const localEnvironment = {
   DATABASE_URL: 'postgresql://adea_local_app:local-password@127.0.0.1:55432/adea?sslmode=disable',

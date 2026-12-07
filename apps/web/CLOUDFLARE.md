@@ -120,7 +120,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    fronts the Railway-managed PostgreSQL. Hyperdrive provides the pooling, so
    the origin is the database's own direct endpoint. The intended runtime role
    follows the `_app` naming convention and has no schema or database `CREATE`
-   privileges or elevated attributes. The repository's `database-health.mjs`
+   privileges or elevated attributes. The repository's `bun run db:health`
    check validates those rules; application startup does not. Repository files
    cannot confirm which principal or grants are currently configured in
    Cloudflare, so verify the deployed binding through the approved operations
