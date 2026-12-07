@@ -1,5 +1,6 @@
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import { createSignal, getOwner, onCleanup } from 'solid-js'
+import { isExecutionMode } from '@adea-ai/types/execution-mode'
 import type { MigrationSnapshotSection } from '@adea-ai/types'
 import {
   captureNativeSessionSection,
@@ -1158,6 +1159,7 @@ export function toProjection(
         ? { generation: raw.generation }
         : {}),
       ...(typeof raw.hasActivity === 'boolean' ? { hasActivity: raw.hasActivity } : {}),
+      ...(isExecutionMode(raw.executionMode) ? { executionMode: raw.executionMode } : {}),
     })
     sessionsByProject.set(projectId, sessions)
   }
@@ -1171,6 +1173,7 @@ export function toProjection(
         source: projectSource(raw),
         ...(localProjectName(raw) ? { localName: localProjectName(raw) } : {}),
         ...(typeof raw.version === 'number' ? { version: raw.version } : {}),
+        ...(isExecutionMode(raw.executionMode) ? { executionMode: raw.executionMode } : {}),
         sessions: sessionsByProject.get(id) ?? [],
       }
     }),

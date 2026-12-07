@@ -1,0 +1,760 @@
+// Settings › Machines (adea#337): Your machines, Execution, Harnesses and Permissions &
+// capabilities, each about one machine. The sticky machine target names that machine on every page,
+// starts on This computer, and keeps its choice while the person moves between the pages; it never
+// switches the active workspace, project or controlling client. Reads and writes are keyed by the
+// machine's stable id (its folder host id), an answer for a machine that is no longer selected is
+// dropped, and a machine that cannot be reached is shown read-only with the reason instead of
+// accepting a write that would not land.
+import { ExecutionModeIcon } from '@adea-ai/dev-view/execution-mode'
+import {
+  createMachineFence,
+  executionAccess,
+  findMachineTarget,
+  listMachineHarnesses,
+  listMachineRoots,
+  listMachines,
+  listProjectOverrides,
+  machineAccess,
+  machineTargets,
+  readMachineExecution,
+  setProjectOverride,
+  withPrerequisites,
+  writeMachineDefault,
+  type LocalExecutionPreferences,
+  type MachineExecutionSnapshot,
+  type MachineTarget,
+} from '@adea-ai/dev-view/machine-execution'
+import {
+  machineSettingsTarget,
+  machineSetupMode,
+  selectMachineSettingsTarget,
+} from '@adea-ai/dev-view/machine-settings-target'
+import { createGitButlerClient } from '@adea-ai/dev-view/gitbutler'
+import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import {
+  createPrerequisiteFleet,
+  fleetMachinePrerequisites,
+  machinePrerequisitePort,
+  machinePrerequisiteSnapshot,
+  MachinePrerequisiteList,
+  type PrerequisiteFleet,
+} from '@adea-ai/dev-view/prerequisites'
+import type { MachineHarness, MachineRoot, Project } from '@adea-ai/types/dev-runtime'
+import {
+  executionCapabilities,
+  EXECUTION_MODE_DESCRIPTIONS,
+  EXECUTION_MODE_LABELS,
+  EXECUTION_MODES,
+  type ExecutionMode,
+  type ExecutionModeCapability,
+} from '@adea-ai/types/execution-mode'
+import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
+import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { Text } from '@adea-ai/ui/components/ui/typography'
+import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
+import { Check, ChevronDown } from '@lucide/solid'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  Loading,
+  onCleanup,
+  onSettled,
+  Show,
+} from 'solid-js'
+import { type JSX } from '@solidjs/web'
+
+import type { MachineScopedSettingsSection, SettingsSection as Section } from './settings-section'
+
+// Your machines (#331) and the per-machine harness inventory (#332) are Dev view's; each loads
+// with its page only.
+const MachinesSettings = lazy(() =>
+  import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachinesSettings }))
+)
+const MachineHarnessesPanel = lazy(() =>
+  import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachineHarnessesPanel }))
+)
+
+export type MachineSettingsProps = {
+  section: MachineScopedSettingsSection
+  runtime?: DevRuntimeService
+  /** This computer's execution preferences (the device's settings provider). */
+  local: LocalExecutionPreferences
+  /** This computer's stored default, so a save elsewhere refreshes the page. */
+  localExecutionMode: ExecutionMode | null
+  /** Project names by id, for the project overrides. */
+  projectNames?: ReadonlyMap<string, string>
+  /** The prerequisite fleet (#330); by default one over the runtime, each machine in its scope. */
+  prerequisites?: PrerequisiteFleet
+  /** This computer's rows on the Execution page: default shell and worktree folder. */
+  localExecutionRows?: () => JSX.Element
+  /** This computer's OS grants and capabilities (the Permissions pane). */
+  localPermissions?: () => JSX.Element
+  onSelectSection: (section: Section) => void
+}
+
+/** The readiness list's mode switcher: every mode, ready or not, so its needs can be read. */
+const readinessOptions = () =>
+  EXECUTION_MODES.map((mode) => ({
+    value: mode,
+    label: EXECUTION_MODE_LABELS[mode],
+    icon: <ExecutionModeIcon mode={mode} class="size-3.5" />,
+  }))
+
+/** A mode's capability in words: ready, or why not. */
+const capabilityText = (capability: ExecutionModeCapability) =>
+  capability.state === 'ready' ? 'Available.' : capability.hint
+
+const runtimeReady = (runtime: DevRuntimeService | undefined) =>
+  runtime?.state().status === 'ready' && runtime.preferenceScope?.() !== undefined
+
+const errorText = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message ? error.message : fallback
+
+/** The Machines pages over the selected machine. */
+/** A rows body's loading line: padded like its rows, announced while it reads. */
+function SectionLoading(props: { label: string }) {
+  return (
+    <EmptyDescription role="status">
+      <Spinner size="sm" label={props.label} />
+    </EmptyDescription>
+  )
+}
+
+export function MachineSettings(props: MachineSettingsProps) {
+  const [listed, setListed] = createSignal<readonly MachineTarget[]>()
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  const reload = async () => {
+    const found = runtimeReady(props.runtime)
+      ? await listMachines(props.runtime).catch(() => ({ ssh: [], direct: [], peers: [] }))
+      : { ssh: [], direct: [], peers: [] }
+    if (disposed) return
+    setListed(
+      machineTargets({
+        ...found,
+        ...(typeof navigator !== 'undefined' ? { localPlatform: navigator.platform } : {}),
+      })
+    )
+  }
+  onSettled(() => void reload())
+  const targets = () => listed() ?? machineTargets({})
+  const selected = createMemo(() => findMachineTarget(targets(), machineSettingsTarget()))
+  const fleet = createMemo(
+    () =>
+      props.prerequisites ??
+      createPrerequisiteFleet({
+        port: (machineId) =>
+          runtimeReady(props.runtime) && props.runtime
+            ? machinePrerequisitePort(props.runtime, machineId)
+            : undefined,
+      })
+  )
+  /** Your machines' Execution and Agents links: switch the shared target, then the page. */
+  const openMachinePage = (machineId: string, page: 'execution' | 'agents') => {
+    const target = findMachineTarget(targets(), machineId)
+    selectMachineSettingsTarget(target?.id ?? (machineId as MachineTarget['id']))
+    props.onSelectSection(page === 'execution' ? 'machine-execution' : 'machine-agents')
+  }
+  const access = () => machineAccess(selected(), runtimeReady(props.runtime))
+  const readOnlyReason = () => {
+    const current = access()
+    return current.writable ? undefined : current.why
+  }
+  return (
+    <>
+      {/* Your machines lists every machine; the pages after it are about the selected one. */}
+      <Show when={props.section !== 'machines'}>
+        <MachineTarget
+          targets={targets()}
+          selected={selected()}
+          missing={listed() !== undefined && !selected()}
+          onSelect={(target) => selectMachineSettingsTarget(target.id)}
+        />
+        <Show when={readOnlyReason()}>
+          {(why) => (
+            <Alert variant="warning" data-slot="machine-read-only">
+              <AlertDescription>{why()}</AlertDescription>
+            </Alert>
+          )}
+        </Show>
+      </Show>
+      <Show when={props.section === 'machines'}>
+        <Loading fallback={<SectionLoading label="Loading machines" />}>
+          <MachinesSettings runtime={props.runtime} onOpenMachinePage={openMachinePage} />
+        </Loading>
+      </Show>
+      <Show when={props.section === 'machine-execution' && selected()} keyed>
+        {(target) => (
+          <MachineExecution
+            target={target}
+            access={access()}
+            runtime={props.runtime}
+            local={props.local}
+            localExecutionMode={props.localExecutionMode}
+            projectNames={props.projectNames}
+            fleet={fleet()}
+            localRows={props.localExecutionRows}
+            onSaved={() => void reload()}
+            onOpenSourceControl={() => props.onSelectSection('source-control')}
+          />
+        )}
+      </Show>
+      <Show when={props.section === 'machine-agents' && selected()} keyed>
+        {(target) => <MachineHarnesses target={target} runtime={props.runtime} />}
+      </Show>
+      <Show when={props.section === 'machine-permissions' && selected()} keyed>
+        {(target) => (
+          <MachinePermissions
+            target={target}
+            runtime={props.runtime}
+            local={props.localPermissions}
+          />
+        )}
+      </Show>
+    </>
+  )
+}
+
+/**
+ * The sticky machine identity on every machine page, patterned on the workspace target: the
+ * selected machine, its state, and Change machine.
+ */
+function MachineTarget(props: {
+  targets: readonly MachineTarget[]
+  selected: MachineTarget | undefined
+  missing: boolean
+  onSelect: (target: MachineTarget) => void
+}) {
+  return (
+    <div
+      class="sticky -top-4 z-10 -mt-4 bg-background pb-3 pt-4"
+      data-slot="settings-machine-target-band"
+    >
+      <div
+        class="flex items-center gap-3 rounded-lg border border-border bg-muted px-3 py-2"
+        data-slot="settings-machine-target"
+        data-machine-id={props.selected?.id}
+      >
+        <span class="flex shrink-0 items-center text-muted-foreground">
+          <HostKindIcon kind={props.selected?.kind} off={props.selected?.off} class="size-4" />
+        </span>
+        <span class="flex min-w-0 flex-1 flex-col">
+          <span class="truncate">
+            <Text as="span" variant="label">
+              {props.selected
+                ? `Settings for ${props.selected.title}`
+                : props.missing
+                  ? 'That machine is no longer listed'
+                  : 'Settings for This computer'}
+            </Text>
+          </span>
+          <Show when={props.selected?.descriptor}>
+            {(descriptor) => (
+              <span class="truncate text-xs text-muted-foreground">{descriptor()}</span>
+            )}
+          </Show>
+        </span>
+        <DropdownMenu placement="bottom-end" gutter={4}>
+          <DropdownMenuTrigger as={Button} type="button" variant="outline" size="sm">
+            Change machine
+            <ChevronDown aria-hidden="true" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent hideArrow>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Machines</DropdownMenuLabel>
+              <For each={props.targets} keyed={(target) => target.id}>
+                {(target) => (
+                  <DropdownMenuItem
+                    data-machine-target={target().id}
+                    onSelect={() => props.onSelect(target())}
+                  >
+                    <span
+                      class={target().off ? 'flex text-destructive' : 'flex text-muted-foreground'}
+                    >
+                      <HostKindIcon kind={target().kind} off={target().off} />
+                    </span>
+                    <span class="truncate">{target().title}</span>
+                    <Show when={target().id === props.selected?.id}>
+                      <Check class="ms-auto size-4" aria-hidden="true" />
+                      <span class="sr-only">(selected)</span>
+                    </Show>
+                  </DropdownMenuItem>
+                )}
+              </For>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  )
+}
+
+type ProjectOverrideChoice = ExecutionMode | 'default'
+
+/** Execution: the machine's default mode, its readiness, project overrides and host options. */
+function MachineExecution(props: {
+  target: MachineTarget
+  access: ReturnType<typeof machineAccess>
+  runtime?: DevRuntimeService
+  local: LocalExecutionPreferences
+  localExecutionMode: ExecutionMode | null
+  projectNames?: ReadonlyMap<string, string>
+  fleet: PrerequisiteFleet
+  localRows?: () => JSX.Element
+  onSaved: () => void
+  onOpenSourceControl: () => void
+}) {
+  const local = () => props.target.id === LOCAL_FOLDER_HOST_ID
+  /** Whether this computer stores the target's default (an account machine keeps its own). */
+  const access = () => executionAccess(props.target, props.access)
+  const prerequisites = fleetMachinePrerequisites(props.fleet)
+  const fence = createMachineFence()
+  const [snapshot, setSnapshot] = createSignal<MachineExecutionSnapshot>()
+  const [readFailed, setReadFailed] = createSignal(false)
+  const [saving, setSaving] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  /** What each mode can do there, with what the machine still lacks (#330). */
+  const capabilities = () => {
+    const current = snapshot()
+    if (!current) return undefined
+    const report = props.fleet.state(props.target.id).report
+    return withPrerequisites(
+      current.capabilities,
+      report ? machinePrerequisiteSnapshot(props.target.id, report) : undefined
+    )
+  }
+  const [readinessMode, setReadinessMode] = createSignal<ExecutionMode>()
+  /** The mode whose readiness shows: the one picked here, a shortcut's, else the default. */
+  const shownMode = (): ExecutionMode =>
+    readinessMode() ?? machineSetupMode() ?? snapshot()?.defaultMode ?? 'local'
+  const gitbutler = createMemo(() =>
+    runtimeReady(props.runtime) && props.runtime ? createGitButlerClient(props.runtime) : undefined
+  )
+  const read = async () => {
+    const request = fence.begin(props.target.id)
+    try {
+      const client = gitbutler()
+      const next = await readMachineExecution(props.target, {
+        local: props.local,
+        ...(client ? { gitbutlerStatus: () => client.status() } : {}),
+        ...(typeof navigator !== 'undefined' ? { browserPlatform: navigator.platform } : {}),
+      })
+      if (request.current()) {
+        setSnapshot(next)
+        setReadFailed(false)
+      }
+    } catch {
+      if (request.current()) setReadFailed(true)
+    }
+  }
+  onSettled(() => {
+    void read()
+    // A read only: installs are the person's click in the readiness list.
+    void prerequisites.read(props.target.id).catch(() => undefined)
+  })
+  createEffect(
+    () => props.localExecutionMode,
+    () => void read(),
+    { defer: true }
+  )
+  const choose = async (mode: ExecutionMode) => {
+    const current = snapshot()
+    if (!current || saving()) return
+    setSaving(true)
+    setError(undefined)
+    try {
+      await writeMachineDefault(
+        props.target,
+        mode,
+        current,
+        { local: props.local, ...(props.runtime ? { runtime: props.runtime } : {}) },
+        access()
+      )
+      props.onSaved()
+      await read()
+    } catch (failure) {
+      setError(errorText(failure, 'The default could not be saved.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const options = () =>
+    EXECUTION_MODES.map((mode) => ({
+      value: mode,
+      label: EXECUTION_MODE_LABELS[mode],
+      icon: <ExecutionModeIcon mode={mode} class="size-3.5" />,
+      disabled: capabilities()?.[mode].state === 'unsupported',
+    }))
+  const hints = () =>
+    EXECUTION_MODES.flatMap((mode) => {
+      const capability = capabilities()?.[mode]
+      return capability && capability.state !== 'ready' ? [{ mode, hint: capability.hint }] : []
+    })
+  return (
+    <>
+      <SettingsSection title="Default execution mode" bodyLayout="content">
+        <Show
+          when={snapshot()}
+          fallback={
+            <Show
+              when={readFailed()}
+              fallback={<Spinner size="sm" label="Reading execution settings" />}
+            >
+              <EmptyDescription role="status">
+                This machine's execution settings aren't available right now.
+              </EmptyDescription>
+            </Show>
+          }
+        >
+          {(current) => (
+            <div class="flex flex-col gap-2" data-slot="machine-default-mode-picker">
+              <ChoiceGroup
+                aria-label="Default execution mode"
+                value={current().defaultMode}
+                options={options()}
+                disabled={!access().writable || saving()}
+                onChange={(mode) => void choose(mode)}
+              />
+              <Text tone="muted">{EXECUTION_MODE_DESCRIPTIONS[current().defaultMode]}</Text>
+              <Show when={current().origin === 'legacy' && local()}>
+                <Text tone="muted">From your earlier Worktrees setting.</Text>
+              </Show>
+              <Text tone="muted">New sessions use it. Open sessions keep their mode.</Text>
+              <For each={hints()}>
+                {(entry) => (
+                  <p class="flex items-center gap-2 text-xs text-muted-foreground">
+                    <ExecutionModeIcon mode={entry.mode} class="size-3.5" />
+                    <span>
+                      {EXECUTION_MODE_LABELS[entry.mode]}: {entry.hint}
+                    </span>
+                  </p>
+                )}
+              </For>
+            </div>
+          )}
+        </Show>
+        <Show when={error()}>
+          {(message) => (
+            <p class="text-xs text-destructive" role="alert">
+              {message()}
+            </p>
+          )}
+        </Show>
+      </SettingsSection>
+      <SettingsSection title="Readiness" bodyLayout="content">
+        <div class="flex flex-col gap-3" data-slot="machine-readiness">
+          <ChoiceGroup
+            aria-label="Readiness for"
+            size="xs"
+            value={shownMode()}
+            options={readinessOptions()}
+            onChange={(mode) => setReadinessMode(mode)}
+          />
+          <MachinePrerequisiteList
+            fleet={props.fleet}
+            machineId={props.target.id}
+            mode={shownMode()}
+            {...(props.access.writable ? {} : { readOnlyReason: props.access.why })}
+          />
+        </div>
+      </SettingsSection>
+      <Show when={local()}>
+        <ProjectOverrides
+          runtime={props.runtime}
+          projectNames={props.projectNames}
+          machineDefault={snapshot()?.defaultMode}
+          capabilities={capabilities()}
+        />
+        <SettingsSection title="This computer">
+          {props.localRows?.()}
+          <SettingsRow label="GitButler" description="Branch manager for Local sessions.">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => props.onOpenSourceControl()}
+            >
+              Open Source control
+            </Button>
+          </SettingsRow>
+        </SettingsSection>
+      </Show>
+    </>
+  )
+}
+
+/** Each project on this computer: Use machine default, or its own mode. */
+function ProjectOverrides(props: {
+  runtime?: DevRuntimeService
+  projectNames?: ReadonlyMap<string, string>
+  machineDefault?: ExecutionMode
+  capabilities?: MachineExecutionSnapshot['capabilities']
+}) {
+  const [projects, setProjects] = createSignal<readonly Project[]>()
+  const [error, setError] = createSignal<string>()
+  const [saving, setSaving] = createSignal<string>()
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  const read = async () => {
+    if (!runtimeReady(props.runtime)) {
+      setProjects([])
+      return
+    }
+    try {
+      const listed = await listProjectOverrides(props.runtime)
+      if (!disposed) setProjects(listed)
+    } catch {
+      if (!disposed) setProjects([])
+    }
+  }
+  onSettled(() => void read())
+  const nameOf = (project: Project) =>
+    props.projectNames?.get(project.id)?.trim() || project.id.split('-')[0] || project.id
+  const choose = async (project: Project, choice: ProjectOverrideChoice) => {
+    if (saving()) return
+    setSaving(project.id)
+    setError(undefined)
+    try {
+      const updated = await setProjectOverride(
+        props.runtime,
+        project,
+        choice === 'default' ? null : choice
+      )
+      if (!disposed)
+        setProjects((current) =>
+          (current ?? []).map((entry) => (entry.id === updated.id ? updated : entry))
+        )
+    } catch (failure) {
+      if (!disposed) setError(errorText(failure, 'The project could not be changed.'))
+      await read()
+    } finally {
+      if (!disposed) setSaving(undefined)
+    }
+  }
+  const options = () => [
+    {
+      value: 'default' as const,
+      label: props.machineDefault
+        ? `Default (${EXECUTION_MODE_LABELS[props.machineDefault]})`
+        : 'Default',
+    },
+    ...EXECUTION_MODES.map((mode) => ({
+      value: mode,
+      label: EXECUTION_MODE_LABELS[mode],
+      disabled: props.capabilities?.[mode].state === 'unsupported',
+    })),
+  ]
+  return (
+    <SettingsSection title="Projects" help="A project can use its own mode on this computer.">
+      <Show
+        when={(projects()?.length ?? 0) > 0}
+        fallback={
+          <Show when={projects()} fallback={<SectionLoading label="Reading projects" />}>
+            <EmptyDescription>No projects on this computer yet.</EmptyDescription>
+          </Show>
+        }
+      >
+        <For each={projects() ?? []} keyed={(project) => project.id}>
+          {(project) => (
+            <SettingsRow
+              label={nameOf(project())}
+              data-project-override={project().id}
+              description={project().executionMode ? 'Own mode' : 'Uses the machine default'}
+            >
+              <ChoiceGroup
+                aria-label={`Execution mode for ${nameOf(project())}`}
+                size="xs"
+                value={project().executionMode ?? 'default'}
+                options={options()}
+                disabled={saving() !== undefined}
+                onChange={(choice) => void choose(project(), choice)}
+              />
+            </SettingsRow>
+          )}
+        </For>
+      </Show>
+      <Show when={error()}>
+        {(message) => (
+          <p class="px-4 py-2 text-xs text-destructive" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+    </SettingsSection>
+  )
+}
+
+/**
+ * Harnesses on the selected machine (#332): the per-machine inventory for this computer and every
+ * paired or account machine. An SSH-only machine has no ADEA of its own to ask, so it lists what
+ * `dev.machine.harnesses` finds there instead.
+ */
+function MachineHarnesses(props: { target: MachineTarget; runtime?: DevRuntimeService }) {
+  const sshOnly = () => (props.target.id.startsWith('ssh:') ? props.target.ssh : undefined)
+  return (
+    <Show
+      when={sshOnly()}
+      fallback={
+        <Loading fallback={<SectionLoading label="Reading harnesses" />}>
+          <MachineHarnessesPanel machineId={props.target.id} runtime={props.runtime} />
+        </Loading>
+      }
+    >
+      {(machine) => (
+        <RemoteHarnesses machine={machine()} target={props.target} runtime={props.runtime} />
+      )}
+    </Show>
+  )
+}
+
+function RemoteHarnesses(props: {
+  machine: string
+  target: MachineTarget
+  runtime?: DevRuntimeService
+}) {
+  const [harnesses, setHarnesses] = createSignal<readonly MachineHarness[]>()
+  const [failed, setFailed] = createSignal<string>()
+  const fence = createMachineFence()
+  onSettled(() => {
+    const request = fence.begin(props.target.id)
+    void listMachineHarnesses(props.runtime, props.machine).then(
+      (found) => {
+        if (request.current()) setHarnesses(found)
+      },
+      (error: unknown) => {
+        if (request.current()) setFailed(errorText(error, "Couldn't read the harnesses."))
+      }
+    )
+  })
+  return (
+    <SettingsSection title="Harnesses">
+      <Show
+        when={harnesses()}
+        fallback={
+          <Show when={failed()} fallback={<SectionLoading label="Reading harnesses" />}>
+            {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
+          </Show>
+        }
+      >
+        {(found) => (
+          <For each={found()} keyed={(harness) => harness.family}>
+            {(harness) => (
+              <SettingsRow
+                label={harness().family}
+                description={harness().path ?? 'Not installed'}
+                data-machine-harness={harness().family}
+              >
+                <Badge variant={harness().path ? 'success' : 'secondary'} size="sm">
+                  {harness().path ? 'Installed' : 'Missing'}
+                </Badge>
+              </SettingsRow>
+            )}
+          </For>
+        )}
+      </Show>
+    </SettingsSection>
+  )
+}
+
+/** Permissions & capabilities on the selected machine. */
+function MachinePermissions(props: {
+  target: MachineTarget
+  runtime?: DevRuntimeService
+  local?: () => JSX.Element
+}) {
+  const sandbox = () =>
+    executionCapabilities({ hostId: props.target.id, reachable: !props.target.off }).sandbox
+  return (
+    <>
+      <SettingsSection title="Isolation">
+        <SettingsRow label="Sandboxes" description={capabilityText(sandbox())}>
+          <ExecutionModeIcon mode="sandbox" class="size-4 text-muted-foreground" />
+        </SettingsRow>
+      </SettingsSection>
+      <Show
+        when={props.target.id !== LOCAL_FOLDER_HOST_ID}
+        fallback={
+          <Show
+            when={props.local}
+            fallback={
+              <EmptyDescription role="status">
+                Permissions need the ADEA desktop app on this computer.
+              </EmptyDescription>
+            }
+          >
+            {(render) => render()()}
+          </Show>
+        }
+      >
+        <SettingsSection title="System access">
+          <SettingsRow
+            label="OS permissions"
+            description={`Granted on ${props.target.title} itself, not from here.`}
+          />
+        </SettingsSection>
+        <Show when={props.target.ssh}>
+          {(machine) => (
+            <ApprovedFolders machine={machine()} target={props.target} runtime={props.runtime} />
+          )}
+        </Show>
+      </Show>
+    </>
+  )
+}
+
+function ApprovedFolders(props: {
+  machine: string
+  target: MachineTarget
+  runtime?: DevRuntimeService
+}) {
+  const [roots, setRoots] = createSignal<readonly MachineRoot[]>()
+  const fence = createMachineFence()
+  onSettled(() => {
+    const request = fence.begin(props.target.id)
+    void listMachineRoots(props.runtime, props.machine).then(
+      (found) => {
+        if (request.current()) setRoots(found)
+      },
+      () => {
+        if (request.current()) setRoots([])
+      }
+    )
+  })
+  return (
+    <SettingsSection title="Approved folders" help="ADEA works only inside folders you approve.">
+      <Show when={roots()} fallback={<SectionLoading label="Reading folders" />}>
+        {(found) => (
+          <Show
+            when={found().length > 0}
+            fallback={<EmptyDescription>No approved folders yet.</EmptyDescription>}
+          >
+            <For each={found()} keyed={(root) => root.id}>
+              {(root) => <SettingsRow label={root().label} description={root().path} />}
+            </For>
+          </Show>
+        )}
+      </Show>
+    </SettingsSection>
+  )
+}

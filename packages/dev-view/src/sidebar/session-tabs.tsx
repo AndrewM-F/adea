@@ -7,8 +7,10 @@
 // for that pane unless the person named the session. A session that needs the person puts a dot
 // over the tiles; one at work shows three dots where the close button sits, and the close button
 // shows only while the pointer is on the tab. Hovering a tab lists its panes.
-// In a project with more than one folder, New session is a split button: the + starts at once in
-// the folder used last, and the chevron beside it opens "Start in", every folder of the project.
+// New session is a split button (adea#325): the + starts at once in the inherited execution mode
+// and the folder used last; the chevron beside it starts one in another mode, lists "Start in" for a
+// project with more than one folder, and opens Execution settings. Each tab leads with its session's
+// execution mode, then its harness tiles, then its title: [mode][harness][title].
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 import {
@@ -18,14 +20,6 @@ import {
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from '@adea-ai/ui/components/ui/dropdown-menu'
-import {
   EntityIconStack,
   type EntityIconStackItem,
 } from '@adea-ai/ui/components/ui/entity-icon-stack'
@@ -34,14 +28,15 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@adea-ai/ui/compo
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
-import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Check, ChevronDown, Pencil, Plus, X } from '@lucide/solid'
+import { Pencil, Plus, X } from '@lucide/solid'
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { ExecutionModeMark, type ExecutionModeDescription } from '../execution-mode'
 import { HarnessTile } from '../harness-mark'
+import { NewSessionMenu, type NewSessionModeMenu } from './new-session-menu'
 import type { CliAgent } from '../terminal/agents'
 
 export type DevSessionTab = Readonly<{
@@ -53,6 +48,8 @@ export type DevSessionTab = Readonly<{
   detail?: string
   /** The CLI agent running in one of the session's terminals, when one is. */
   agent?: CliAgent
+  /** How the session runs, fixed when it was created; renaming never changes it. */
+  execution?: ExecutionModeDescription
   /**
    * The session's terminal panes, the focused one first, as it last showed them. Empty for a
    * session not shown since the app started: its tab then shows its agent's mark, or a terminal.
@@ -94,6 +91,8 @@ export type DevSessionTabsProps = Readonly<{
   startFolders?: readonly NavMenuChoice[]
   /** Starts a session in the folder picked (by its value) and remembers it. */
   onNewIn?: (folderId: string) => void
+  /** The execution modes the chevron beside New session offers. */
+  modeMenu?: NewSessionModeMenu
 }>
 
 /** How long a picked tab shows selected without the host following it. */
@@ -198,6 +197,9 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                         onPointerEnter={() => props.onIntent?.(tab().id)}
                         onFocus={() => props.onIntent?.(tab().id)}
                       >
+                        <Show when={tab().execution}>
+                          {(execution) => <ExecutionModeMark {...execution()} />}
+                        </Show>
                         <EntityIconStack
                           items={tiles(tab())}
                           dot={tab().status === 'needs_you'}
@@ -271,75 +273,18 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
             >
               <Plus aria-hidden="true" />
             </ActionButton>
-            <Show
-              when={
-                props.onNewIn && (props.startFolders?.length ?? 0) > 1
-                  ? { pick: props.onNewIn, folders: props.startFolders! }
-                  : undefined
-              }
-            >
-              {(picker) => <StartInMenu folders={picker().folders} onPick={picker().pick} />}
+            <Show when={props.modeMenu || (props.onNewIn && (props.startFolders?.length ?? 0) > 1)}>
+              <NewSessionMenu
+                narrow
+                modes={props.modeMenu}
+                folders={props.onNewIn ? props.startFolders : undefined}
+                onPickFolder={props.onNewIn}
+              />
             </Show>
           </span>
         )}
       </Show>
     </div>
-  )
-}
-
-/** The chevron beside New session: "Start in", each folder with its machine's mark and name. */
-function StartInMenu(props: {
-  folders: readonly NavMenuChoice[]
-  onPick: (folderId: string) => void
-}): JSX.Element {
-  return (
-    <DropdownMenu placement="bottom-end" gutter={4}>
-      <DropdownMenuTrigger
-        as={ActionButton}
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        class="w-4"
-        tooltip="Start in"
-        aria-label="Choose where New session starts"
-        data-dev-session-tab-start-in=""
-      >
-        <ChevronDown aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent hideArrow>
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Start in</DropdownMenuLabel>
-          <For each={props.folders} keyed={(folder) => folder.value}>
-            {(folder) => (
-              <DropdownMenuItem
-                data-dev-session-start-folder={folder().value}
-                data-checked={folder().checked ? '' : undefined}
-                onSelect={() => props.onPick(folder().value)}
-              >
-                <Show when={folder().host}>
-                  {(host) => (
-                    <span
-                      class={host().off ? 'flex text-destructive' : 'flex text-muted-foreground'}
-                      title={host().label}
-                    >
-                      <HostKindIcon kind={host().kind} off={host().off} />
-                    </span>
-                  )}
-                </Show>
-                <span class="truncate">{folder().label}</span>
-                <Show when={folder().detail}>
-                  <span class="ps-2 text-muted-foreground">{folder().detail}</span>
-                </Show>
-                <Show when={folder().checked}>
-                  <Check class="ms-auto size-4" aria-hidden="true" />
-                  <span class="sr-only">(last used)</span>
-                </Show>
-              </DropdownMenuItem>
-            )}
-          </For>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

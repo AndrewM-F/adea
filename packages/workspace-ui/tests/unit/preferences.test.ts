@@ -30,6 +30,7 @@ describe('workspace preferences boundary', () => {
       windowTransparency: 0.9,
       windowGlass: 0.6,
       worktrees: 'auto',
+      executionMode: null,
       worktreeCopyEnv: true,
       worktreeFolder: '',
       version: 1,
@@ -56,12 +57,21 @@ describe('workspace preferences boundary', () => {
       windowTransparency: null,
       windowGlass: null,
       worktrees: 'off',
+      executionMode: 'local',
       worktreeCopyEnv: false,
       worktreeFolder: '/Users/x/Worktrees',
       version: 1,
     })
     expect(await provider.load()).toEqual(saved)
     expect([...values.values()].join('')).not.toContain('credential')
+  })
+
+  test('the execution mode keeps a known mode and drops anything else (adea#325)', () => {
+    expect(normalizeWorkspacePreferences({ executionMode: 'worktree' }).executionMode).toBe(
+      'worktree'
+    )
+    for (const executionMode of [undefined, null, 'remote', 'on', 3])
+      expect(normalizeWorkspacePreferences({ executionMode }).executionMode).toBeNull()
   })
 
   test('an unknown or missing app icon falls back to the white default', () => {

@@ -8,6 +8,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import { devOperationCapabilities } from '@adea-ai/types/dev-runtime-operation-metadata'
+import type { ExecutionMode } from '@adea-ai/types/execution-mode'
 
 /** Which piece of the system keyring is missing, when that is why the runtime cannot start (Linux). */
 export type DevKeyringProblem =
@@ -50,6 +51,8 @@ export type DevWorkspaceProjection = Readonly<{
      */
     localName?: string
     version?: number
+    /** The project's execution mode override; absent uses the machine default (adea#325). */
+    executionMode?: ExecutionMode
     sessions: readonly Readonly<{
       id: string
       title: string
@@ -85,6 +88,8 @@ export type DevWorkspaceProjection = Readonly<{
        * does not need the person.
        */
       hasActivity?: boolean
+      /** How the session runs, as the host recorded it (`RuntimeSession.executionMode`). */
+      executionMode?: ExecutionMode
     }>[]
   }>[]
 }>

@@ -5,13 +5,18 @@ import type { WorkspaceSettingsSection } from './workspace-settings-section'
  * navigation, `#settings/<section>` deep links and the Appearance section; these
  * are the app-owned destinations it lists. Terminal and Code sit beside Appearance and, like
  * it, open the Appearance panel on their tab. App-wide and account settings come
- * first; the Workspaces group holds the directory of the member's workspaces and
+ * first; the Machines group configures one machine at a time (its execution mode, harnesses and
+ * permissions); the Workspaces group holds the directory of the member's workspaces and
  * the selected workspace's own settings (identity, Providers, Machines, Connections, Memory).
  */
 export const settingsSections = [
   'account',
   'terminal',
   'code',
+  'machines',
+  'machine-execution',
+  'machine-agents',
+  'machine-permissions',
   'workspaces',
   'workspace-general',
   'workspace-providers',
@@ -52,8 +57,31 @@ export function isWorkspaceScopedSection(
   return Object.hasOwn(workspaceScopedSettingsSections, section)
 }
 
+/**
+ * The Machines group (adea#337): sections about one machine, the one the sticky machine target
+ * names. Choosing a target never changes the active workspace, project or controlling client.
+ */
+export const machineScopedSettingsSections = [
+  'machines',
+  'machine-execution',
+  'machine-agents',
+  'machine-permissions',
+] as const satisfies readonly SettingsSection[]
+
+export type MachineScopedSettingsSection = (typeof machineScopedSettingsSections)[number]
+
+export function isMachineScopedSection(
+  section: SettingsSection
+): section is MachineScopedSettingsSection {
+  return (machineScopedSettingsSections as readonly string[]).includes(section)
+}
+
 export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = {
   account: 'Account',
+  machines: 'Machines',
+  'machine-execution': 'Machines',
+  'machine-agents': 'Machines',
+  'machine-permissions': 'Machines',
   workspaces: 'Workspaces',
   'workspace-general': 'Workspaces',
   'workspace-providers': 'Workspaces',
@@ -76,6 +104,10 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
 
 export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = {
   account: 'Account & app',
+  machines: 'Your machines',
+  'machine-execution': 'Execution',
+  'machine-agents': 'Harnesses',
+  'machine-permissions': 'Permissions & capabilities',
   agents: 'Agents',
   'source-control': 'Source control',
   'input-notifications': 'Input & notifications',

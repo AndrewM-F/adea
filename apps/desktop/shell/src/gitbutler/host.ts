@@ -17,6 +17,11 @@ import type {
   GitButlerMetricsChoice,
   GitButlerState,
 } from '../../../../../packages/types/src/dev-runtime-gitbutler'
+import {
+  isExecutionMode,
+  legacyWorktreesFor,
+  type ExecutionMode,
+} from '../../../../../packages/types/src/execution-mode'
 import { createButCli, type ButCli } from './cli'
 import compat from './compat.json'
 import { detectGitButler, type GitButlerDetection } from './detect'
@@ -42,29 +47,56 @@ export class GitButlerHostError extends Error {
   }
 }
 
-/** The effective switch. Windows forces worktrees on. */
+/**
+ * The effective switch. 'auto' turns worktrees off for a GitButler Adea can drive and keeps them
+ * on otherwise. Windows has no GitButler integration, so 'auto' there stays on; 'off' (Local, the
+ * shared base checkout) is honoured on Windows like everywhere (adea#325).
+ */
 export function effectiveWorktrees(
   preference: WorktreesPreference,
   installation: GitButlerInstallation,
   platform: NodeJS.Platform
 ): boolean {
-  if (platform === 'win32') return true
   if (preference === 'on') return true
   if (preference === 'off') return false
-  // 'auto' turns worktrees off only for a GitButler Adea can drive; an older `but` keeps them on.
+  if (platform === 'win32') return true
+  // An older `but` keeps worktrees on.
   return !(installation.state === 'installed' && installation.supported)
 }
 
+/**
+ * The switch as this machine applies it. The machine's default execution mode (Settings ›
+ * Machines › Execution, adea#325) is canonical once chosen: Local is OFF and Worktree is ON. Until
+ * one is chosen the legacy `worktrees` value stands, so nothing changes for anyone who never opens
+ * the new settings.
+ */
 export function readWorktreesPreference(dataDir: string): WorktreesPreference {
   try {
     const raw = JSON.parse(
       readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8')
     ) as {
       worktrees?: unknown
+      executionMode?: unknown
+    }
+    if (isExecutionMode(raw.executionMode)) {
+      const legacy = legacyWorktreesFor(raw.executionMode)
+      if (legacy) return legacy
     }
     return raw.worktrees === 'on' || raw.worktrees === 'off' ? raw.worktrees : 'auto'
   } catch {
     return 'auto'
+  }
+}
+
+/** The machine's stored default execution mode, when one was chosen (adea#325). */
+export function readExecutionModePreference(dataDir: string): ExecutionMode | undefined {
+  try {
+    const raw = JSON.parse(
+      readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8')
+    ) as { executionMode?: unknown }
+    return isExecutionMode(raw.executionMode) ? raw.executionMode : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -132,6 +164,7 @@ export type GitButlerHostInput = Readonly<{
   detect?: () => Promise<GitButlerDetection>
   installer?: GitButlerInstaller
   readPreference?: () => WorktreesPreference
+  readExecutionMode?: () => ExecutionMode | undefined
   /** Opens GitButler.app (macOS `open -a`). */
   launchApp?: () => Promise<void>
   /** How long a detection result is reused. */
@@ -152,6 +185,8 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
     input.detect ??
     (() => detectGitButler({ platform, installRecordPath: installRecordPath(root) }))
   const readPreference = input.readPreference ?? (() => readWorktreesPreference(input.dataDir))
+  const readExecutionMode =
+    input.readExecutionMode ?? (() => readExecutionModePreference(input.dataDir))
   const installer =
     input.installer ??
     createGitButlerInstaller({
@@ -243,6 +278,7 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
   function snapshot(): GitButlerState {
     const installation = toInstallation(detection ?? { state: 'missing' })
     const persisted = readPersisted()
+    const executionMode = readExecutionMode()
     return {
       gitbutler: installation,
       testedVersion: compat.tested,
@@ -250,7 +286,9 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
       installSource,
       install: progress,
       worktrees: effectiveWorktrees(readPreference(), installation, platform),
-      worktreesLocked: platform === 'win32',
+      // No platform forces worktrees any more: Local runs on Windows too (adea#325).
+      worktreesLocked: false,
+      ...(executionMode !== undefined ? { executionMode } : {}),
       consent: persisted.consent,
       // Asked only about a GitButler Adea drives: an older `but` is never run.
       ...(installation.state === 'installed' && installation.supported
@@ -354,7 +392,7 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
         action === 'commit' ? 'commits' : action === 'checkout' ? 'new worktrees' : 'merge-back'
       throw new GitButlerHostError(
         'invalid_state',
-        `GitButler manages this checkout, so ADEA doesn't make ${what} here. Turn Worktrees on in Settings › Source control to use them.`
+        `GitButler manages this checkout, so ADEA doesn't make ${what} here. Choose Worktree in Settings › Machines › Execution to use them.`
       )
     },
     cli: () => cli,

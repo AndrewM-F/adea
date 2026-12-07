@@ -1,4 +1,5 @@
 import { defaultAppIcon, isAppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
+import { isExecutionMode } from '@adea-ai/types/execution-mode'
 import { normalizeNotificationPreferences } from '@adea-ai/types/notification-preferences'
 
 import {
@@ -38,6 +39,7 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
       : 'system',
     windowTransparency: normalizeWindowTransparency(candidate.windowTransparency),
     windowGlass: normalizeWindowGlass(candidate.windowGlass),
+    executionMode: isExecutionMode(candidate.executionMode) ? candidate.executionMode : null,
     worktrees:
       candidate.worktrees === 'on' || candidate.worktrees === 'off' ? candidate.worktrees : 'auto',
     worktreeCopyEnv:

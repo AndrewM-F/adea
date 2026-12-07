@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import {
   appearanceSettingsPlacement,
+  isMachineScopedSection,
   isWorkspaceScopedSection,
   settingsSectionForWorkspaceSection,
   settingsSectionGroups,
@@ -29,6 +30,10 @@ describe('Adea settings sections', () => {
       'account',
       'terminal',
       'code',
+      'machines',
+      'machine-execution',
+      'machine-agents',
+      'machine-permissions',
       'workspaces',
       'workspace-general',
       'workspace-providers',
@@ -78,6 +83,26 @@ describe('Adea settings sections', () => {
     expect(settingsSections.at(-1)).toBe('archived-sessions')
   })
 
+  test('the Machines group sits near the top, after Account, with its four pages (adea#337)', () => {
+    expect(settingsSections.filter((section) => isMachineScopedSection(section))).toEqual([
+      'machines',
+      'machine-execution',
+      'machine-agents',
+      'machine-permissions',
+    ])
+    for (const section of [
+      'machines',
+      'machine-execution',
+      'machine-agents',
+      'machine-permissions',
+    ] as const)
+      expect(settingsSectionGroups[section]).toBe('Machines')
+    expect(settingsSectionLabels.machines).toBe('Your machines')
+    expect(settingsSectionLabels['machine-execution']).toBe('Execution')
+    expect(isMachineScopedSection('workspace-machines')).toBe(false)
+    expect(settingsSectionHash('machine-execution')).toBe('#settings/machine-execution')
+  })
+
   test('Source control sits in Workflows, after Agents', () => {
     expect(settingsSectionGroups['source-control']).toBe('Workflows')
     expect(settingsSectionLabels['source-control']).toBe('Source control')
@@ -94,7 +119,7 @@ describe('Adea settings sections', () => {
 
   test('groups the sections in their listed order', () => {
     const groups = [...new Set(settingsSections.map((section) => settingsSectionGroups[section]))]
-    expect(groups).toEqual(['Account', 'Workspaces', 'Workflows', 'Data & access'])
+    expect(groups).toEqual(['Account', 'Machines', 'Workspaces', 'Workflows', 'Data & access'])
     expect(settingsSections).not.toContain('updates')
   })
 

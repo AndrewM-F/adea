@@ -15,7 +15,13 @@ import type {
   RemoteRuntimeSession,
   AnyRuntimeSession,
   Scope,
+  Worktree,
 } from '../../../../../../packages/types/src/dev-runtime'
+import {
+  executionModeOfWorktreeKind,
+  isExecutionMode,
+  type ExecutionMode,
+} from '../../../../../../packages/types/src/execution-mode'
 import {
   decodeRuntimeSession,
   deviceFolderHostId,
@@ -157,6 +163,8 @@ type ProjectBinding = Readonly<{
   defaultBaseRef?: string
   bootstrapWorkflowId?: string
   defaultHarnessId?: string
+  /** The project's execution mode override (adea#325); absent uses the machine default. */
+  executionMode?: ExecutionMode
   lifecycle: Project['lifecycle']
   version: number
 }>
@@ -346,7 +354,8 @@ function validateStoredRecord(record: AuthorityRecord): void {
       project.repoIds.some((id) => typeof id !== 'string') ||
       (project.repos !== undefined && !Array.isArray(project.repos)) ||
       !PROJECT_STATES.has(project.lifecycle) ||
-      !positive(project.version)
+      !positive(project.version) ||
+      (project.executionMode !== undefined && !isExecutionMode(project.executionMode))
     )
       throw fail()
   }
@@ -372,7 +381,8 @@ function validateStoredRecord(record: AuthorityRecord): void {
       !SESSION_PROJECTIONS.has(session.projection) ||
       !positive(session.version) ||
       !positive(session.generation) ||
-      !inScope(session.scope)
+      !inScope(session.scope) ||
+      (session.executionMode !== undefined && !isExecutionMode(session.executionMode))
     )
       throw fail()
   }
@@ -390,6 +400,44 @@ function validateStoredRecord(record: AuthorityRecord): void {
       !inScope(archive.scope)
     )
       throw fail()
+  }
+}
+
+/**
+ * The execution mode a new session records: the one its checkout proves (the project's own
+ * checkout is Local, a worktree is Worktree). A requested mode that the checkout does not prove is
+ * refused rather than recorded, and Sandbox needs a sandbox provider, which this register has not.
+ */
+export function sessionCreateExecutionMode(
+  requested: ExecutionMode | undefined,
+  worktreeKind: Worktree['kind'] | undefined
+): ExecutionMode | undefined {
+  if (requested === 'sandbox')
+    throw devError('capability_unavailable', 'sandbox sessions are not available on this machine')
+  const proven = worktreeKind ? executionModeOfWorktreeKind(worktreeKind) : undefined
+  if (requested !== undefined && proven !== undefined && requested !== proven)
+    throw devError(
+      'identity_mismatch',
+      `a ${requested} session cannot start in a ${worktreeKind} checkout`
+    )
+  return proven ?? requested
+}
+
+/**
+ * A binding with `changes` applied and its execution mode override set (a mode), cleared (null:
+ * "Use machine default") or left as it was (undefined).
+ */
+function withExecutionMode(
+  binding: ProjectBinding,
+  mode: ExecutionMode | null | undefined,
+  changes: Partial<ProjectBinding>
+): ProjectBinding {
+  const next: ProjectBinding = { ...binding, ...changes }
+  if (mode === undefined) return next
+  const entries = Object.entries(next).filter(([key]) => key !== 'executionMode')
+  return {
+    ...(Object.fromEntries(entries) as ProjectBinding),
+    ...(mode !== null ? { executionMode: mode } : {}),
   }
 }
 
@@ -518,7 +566,7 @@ export function registerProjectSessionRuntime(input: {
     projectId: string
     repoId: string
     worktreeId: string
-  }) => void | Readonly<{ folderPath?: string }>
+  }) => void | Readonly<{ folderPath?: string; worktreeKind?: Worktree['kind'] }>
   /**
    * Fail-closed import hook (#398): the composition resolves an authorized
    * root bookmark through the roots authority and returns its canonical
@@ -1178,6 +1226,7 @@ export function registerProjectSessionRuntime(input: {
         defaultBaseRef?: string
         bootstrapWorkflowId?: string
         defaultHarnessId?: string
+        executionMode?: ExecutionMode | null
       }
       requireProjectResource(command, projectId)
       const project = findBinding(projectId)
@@ -1187,8 +1236,7 @@ export function registerProjectSessionRuntime(input: {
           'invalid_state',
           `project ${project.projectId} is archived; unarchive it before editing`
         )
-      const next: ProjectBinding = {
-        ...project,
+      const next: ProjectBinding = withExecutionMode(project, patch.executionMode, {
         ...(patch.preferredRuntimeNodeId !== undefined
           ? { preferredRuntimeNodeId: patch.preferredRuntimeNodeId }
           : {}),
@@ -1200,7 +1248,7 @@ export function registerProjectSessionRuntime(input: {
           ? { defaultHarnessId: patch.defaultHarnessId }
           : {}),
         version: project.version + 1,
-      }
+      })
       replaceBinding(next)
       save()
       const projected = toProject(next)
@@ -1350,7 +1398,10 @@ export function registerProjectSessionRuntime(input: {
         agentProfileId?: string
         agentProfileVersion?: number
         harnessInstallationId?: string
+        executionMode?: ExecutionMode
       }
+      if (body.executionMode !== undefined && !isExecutionMode(body.executionMode))
+        throw devError('invalid_state', 'session create names an unknown execution mode')
       const key = command.idempotencyKey
       if (key !== undefined && !/^[\x20-\x7e]{1,128}$/.test(key))
         throw devError('invalid_state', 'session create idempotency key is invalid')
@@ -1364,6 +1415,7 @@ export function registerProjectSessionRuntime(input: {
           agentProfileId: body.agentProfileId,
           agentProfileVersion: body.agentProfileVersion,
           harnessInstallationId: body.harnessInstallationId,
+          executionMode: body.executionMode,
         })
       )
       const retained = (record.sessionCreates ?? []).filter(
@@ -1394,6 +1446,9 @@ export function registerProjectSessionRuntime(input: {
       // Where the session's folder is, recorded once: this runtime's own device and the worktree's
       // root. A session continued from another machine still knows where its files are.
       const folderPath = proven ? proven.folderPath : undefined
+      // How it runs, recorded once and never changed (adea#325): the mode its checkout proves.
+      // A requested mode must match that checkout; nothing is silently swapped for another mode.
+      const executionMode = sessionCreateExecutionMode(body.executionMode, proven?.worktreeKind)
       const created: RuntimeSession = {
         id: randomUUID(),
         scope: input.scope,
@@ -1417,6 +1472,7 @@ export function registerProjectSessionRuntime(input: {
           : {}),
         hostId: deviceFolderHostId(input.scope.runtimeNodeId),
         ...(folderPath ? { folderPath } : {}),
+        ...(executionMode ? { executionMode } : {}),
       }
       record = {
         ...record,
@@ -1734,6 +1790,7 @@ export function registerProjectSessionRuntime(input: {
         ...(project.defaultHarnessId !== undefined
           ? { defaultHarnessId: project.defaultHarnessId }
           : {}),
+        ...(project.executionMode !== undefined ? { executionMode: project.executionMode } : {}),
         lifecycle: project.lifecycle,
         version: project.version,
       }

@@ -79,6 +79,7 @@ import { startDevTiming } from './start-timing'
 import { localOsName, navHostOf, resolveHostDisplay } from '../machines/host-display'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
 import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
+import type { MachinePrerequisiteSnapshot } from '@adea-ai/types/machine-prerequisites'
 import {
   buildDevNavSource,
   fixtureRuns,
@@ -113,6 +114,14 @@ import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popo
 import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
 import { DevSessionTabs, type DevSessionTab, type DevSessionTabPane } from './session-tabs'
+import { NewSessionMenu, type NewSessionModeMenu } from './new-session-menu'
+import { newSessionExecution, sessionTabMode } from './session-execution'
+import { openMachineSettings } from '../machines/machine-settings-target'
+import {
+  EXECUTION_MODE_LABELS,
+  EXECUTION_MODES,
+  type ExecutionMode,
+} from '@adea-ai/types/execution-mode'
 import {
   chosenStartFolder,
   folderName,
@@ -589,8 +598,67 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const worktreesOff = () => worktreeMode() === 'off'
   /** Worktrees ON, and known to be: the New worktree row, buttons and shortcut. */
   const worktreesOn = () => worktreeMode() === 'on'
+  /**
+   * Where a new session in `project` runs (adea#325): the New session menu's one-shot choice, else
+   * the project's override, else This computer's default.
+   */
+  const executionFor = (project: NavProject, sessionOverride?: ExecutionMode) =>
+    newSessionExecution({
+      gitbutler: gitButler(),
+      worktreesOff: worktreesOff(),
+      projectOverride: source().projects.get(project.id)?.binding?.executionMode,
+      sessionOverride,
+      browserPlatform: typeof navigator === 'undefined' ? undefined : navigator.platform,
+      prerequisites: localPrerequisites(),
+    })
+  /** The New session menu's modes for `project`, on This computer. */
+  const modeMenuFor = (project: NavProject): NewSessionModeMenu | undefined => {
+    if (!production() || project.machine || source().peerProjects.has(project.id)) return undefined
+    const execution = executionFor(project)
+    return {
+      modes: EXECUTION_MODES.map((mode) => execution.capabilities[mode]),
+      defaultMode: execution.projectDefault,
+      onStart: (mode) => newSession(project, undefined, mode),
+      onSetup: (mode) => openMachineSettings('machine-execution', LOCAL_FOLDER_HOST_ID, mode),
+      onOpenSettings: () => openMachineSettings('machine-execution', LOCAL_FOLDER_HOST_ID),
+    }
+  }
 
   const production = () => !props.fixture && Boolean(props.scope)
+  /**
+   * This computer's prerequisites (#330), read once per scope so the New session menu shows a
+   * mode that still lacks one as Set up. A read only: nothing installs from here.
+   */
+  const [localPrerequisites, setLocalPrerequisites] = createSignal<MachinePrerequisiteSnapshot>()
+  createEffect(
+    () => (production() ? props.scope : undefined),
+    (scope) => {
+      if (!scope) return
+      let live = true
+      const runtime = props.runtime
+      void import('../prerequisites')
+        .then(({ createPrerequisiteFleet, fleetMachinePrerequisites, runtimePrerequisitePort }) =>
+          fleetMachinePrerequisites(
+            createPrerequisiteFleet({
+              port: () =>
+                runtimePrerequisitePort({
+                  execute: (command) => runtime.execute(command),
+                  scope: () => scope,
+                }),
+            })
+          ).read(LOCAL_FOLDER_HOST_ID)
+        )
+        .then(
+          (snapshot) => {
+            if (live) setLocalPrerequisites(snapshot)
+          },
+          () => undefined
+        )
+      return () => {
+        live = false
+      }
+    }
+  )
   const activeWorkspaceId = () =>
     props.host?.activeWorkspaceId ?? props.scope?.workspaceId ?? 'dev-workspace'
   const groupBy = useWorkspaceState(
@@ -1497,9 +1565,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   /**
    * New session: starts at once in the folder last used for the project (its main folder until
-   * another is picked). Picking a folder (`folderId`) starts there and remembers it.
+   * another is picked). Picking a folder (`folderId`) starts there and remembers it. `mode` is the
+   * New session menu's choice for this session only.
    */
-  const newSession = (project: NavProject, folderId?: string) => {
+  const newSession = (project: NavProject, folderId?: string, mode?: ExecutionMode) => {
     const folders = startFoldersOf(project)
     if (folderId !== undefined && folders.some((folder) => folder.id === folderId)) {
       writeNewSessionFolder(project.id, folderId)
@@ -1507,7 +1576,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     const folder = chosenStartFolder(folders, folderId ?? readNewSessionFolder(project.id))
     if (!folder || folder.main) {
-      createLeaf(project)
+      createLeaf(project, false, undefined, mode)
       return
     }
     if (folder.location) {
@@ -1515,7 +1584,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       props.onSelectLocation?.(folder.location)
       return
     }
-    createLeaf(project, false, folder.repoId)
+    createLeaf(project, false, folder.repoId, mode)
   }
 
   /** What a new worktree in `project` branches from, or why it cannot be made. */
@@ -1608,7 +1677,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return true
   }
 
-  const createLeaf = (project: NavProject, afterReload = false, repoId?: string) => {
+  const createLeaf = (
+    project: NavProject,
+    afterReload = false,
+    repoId?: string,
+    mode?: ExecutionMode
+  ) => {
     if (createPeerLeaf(project)) return
     const next = newWorktreeFor(project, repoId)
     if (!next) {
@@ -1628,7 +1702,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         whileStarting(project.id, async () => {
           await readBindingsAndWorktrees()
           const current = activeProjects().find((candidate) => candidate.id === project.id)
-          createLeaf(current ?? project, true, repoId)
+          createLeaf(current ?? project, true, repoId, mode)
         })
         return
       }
@@ -1652,14 +1726,23 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return
     }
     // A remote-only project has no checkout to share; it keeps its worktrees.
-    if (worktreesOff() && source().projects.get(project.id)?.binding?.source !== 'remote_only') {
+    const remoteOnly = source().projects.get(project.id)?.binding?.source === 'remote_only'
+    const execution = executionFor(project, mode)
+    const capability = execution.capabilities[execution.mode]
+    if (execution.mode === 'sandbox' || (!remoteOnly && capability.state !== 'ready')) {
+      const hint = capability.state === 'ready' ? '' : ` ${capability.hint}`
+      fail(`${EXECUTION_MODE_LABELS[execution.mode]} can't start in ${project.name}.${hint}`)
+      return
+    }
+    if (execution.mode === 'local' && !remoteOnly) {
       whileStarting(project.id, () => startSessionInCheckout(project, repoId))
       return
     }
-    // Worktrees ON: New session starts at once on a fresh worktree with a suggested branch name,
-    // and its first terminal opens into the default harness. Naming a branch first is what the
-    // New worktree row is for.
-    whileStarting(project.id, () => startSessionInNewWorktree(next))
+    // Worktree: New session starts at once on a fresh worktree with a suggested branch name, and
+    // its first terminal opens into the default harness. Naming a branch first is what the New
+    // worktree row is for. Only a Worktree the person picked for this session refuses the
+    // fall-back to the project's own folder.
+    whileStarting(project.id, () => startSessionInNewWorktree(next, execution.source !== 'session'))
   }
 
   const takenBranchNames = (projectId: string) =>
@@ -1669,7 +1752,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       .filter((ref): ref is string => typeof ref === 'string')
 
   const startSessionInNewWorktree = async (
-    state: Extract<DialogState, { kind: 'new-worktree' }>
+    state: Extract<DialogState, { kind: 'new-worktree' }>,
+    fallBack = true
   ): Promise<void> => {
     const branchName = suggestWorktreeName(takenBranchNames(state.project.id))
     const mark = startDevTiming('new session (worktree)')
@@ -1680,6 +1764,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     // the repository) or that the project cannot have (a plain folder) is skipped: the session
     // starts in the project's own checkout, as it does with worktrees off.
     if (
+      fallBack &&
       sessionFallsBackToCheckout(problem.code) &&
       primaryCheckout(state.project.id, state.repoId)
     ) {
@@ -2325,8 +2410,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         }
       })
       const label = leafLabel(leaf, project)
+      const mode = sessionTabMode(target?.sessions[0]?.executionMode, target?.worktree?.kind)
+      const branch = target?.worktree?.branchRef ?? target?.worktree?.headRef
       return {
         id: leaf.id,
+        ...(mode
+          ? {
+              execution: {
+                mode,
+                machine: 'This computer',
+                environment: branch ? displayBranch(branch) : undefined,
+              },
+            }
+          : {}),
         // The tab is named for its focused pane, unless the person named the session.
         label: renamed.has(leaf.id) ? label : (panes[0]?.name ?? label),
         status: leaf.status,
@@ -2498,6 +2594,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     createDisabledReason="Start the runtime to add projects."
                     onProjectMenuAction={projectRowAction}
                     onCreateLeaf={(project) => newSession(project)}
+                    projectCreateMenu={
+                      production()
+                        ? (project) => (
+                            <Show when={modeMenuFor(project)}>
+                              {(modes) => (
+                                <NewSessionMenu
+                                  size="icon-xs"
+                                  modes={modes()}
+                                  folders={startFolderChoices(project)}
+                                  onPickFolder={(folderId) => newSession(project, folderId)}
+                                />
+                              )}
+                            </Show>
+                          )
+                        : undefined
+                    }
                     onLeafMenuAction={leafAction}
                     projectsLeading={
                       production() && worktreesOn() && activeProjects().length > 0
@@ -2558,6 +2670,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     onNew: () => newSession(selectedNavProject()!),
                     startFolders: startFolderChoices(selectedNavProject()!),
                     onNewIn: (folderId: string) => newSession(selectedNavProject()!, folderId),
+                    ...(modeMenuFor(selectedNavProject()!)
+                      ? { modeMenu: modeMenuFor(selectedNavProject()!)! }
+                      : {}),
                   }
                 : {})}
             />

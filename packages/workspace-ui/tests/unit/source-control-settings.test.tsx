@@ -1,7 +1,8 @@
 // Settings › Source control, driven through a fake GitButler client the way a person uses it:
 // each installation state reads as its badges, caption and button, an install shows progress and
-// lands on the installed row, the Worktrees switch writes an explicit preference and re-reads the
-// runtime, its extra rows show only while it is on, and Windows keeps it on and locked. The DOM is
+// lands on the installed row, the Execution mode row names this computer's mode and links to
+// Settings › Machines › Execution (adea#325), the worktree rows show only for Worktree, Windows
+// keeps Worktree, and the worktree folder (now on the Execution page) authorizes a path. The DOM is
 // registered before the components load because Solid's browser build decides what it is when it
 // is imported.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
@@ -22,7 +23,8 @@ const { recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
-const { SourceControlSettings } = await import('../../src/source-control-settings')
+const { SourceControlSettings, WorktreeFolderSetting, effectiveWorktreesOn } =
+  await import('../../src/source-control-settings')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 
 const disposers: Array<() => void> = []
@@ -71,8 +73,9 @@ const missingState: GitButlerState = {
 const windowsState: GitButlerState = {
   ...installedState,
   gitbutler: { state: 'unavailable', reason: 'unsupported_platform' },
+  // 'auto' on Windows stays Worktree (no GitButler); Local is still selectable there (adea#325).
   worktrees: true,
-  worktreesLocked: true,
+  worktreesLocked: false,
 }
 
 function fakeGitButler(initial: GitButlerState, script: { installSteps?: GitButlerState[] } = {}) {
@@ -129,34 +132,49 @@ const browseButton = (container: HTMLElement) =>
 const toggle = (container: HTMLElement, label: string) =>
   container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
 
-const OFF = 'Off. All work stays in the main checkout, on GitButler branches.'
-const ON = 'On. Each session can get its own worktree folder.'
+const modeRow = (container: HTMLElement) =>
+  [...container.querySelectorAll('[data-slot="settings-row"]')].find((row) =>
+    row.textContent?.startsWith('Execution mode')
+  )?.textContent ?? text(container)
+const LOCAL = 'Local. Set per machine in Machines › Execution.'
+const WORKTREE = 'Worktree. Set per machine in Machines › Execution.'
 
 /** The panel over a fake client, with the preferences held the way the settings panel holds them. */
 function panel(
   gitbutler: SourceControlGitButler | undefined,
-  initial: Partial<Pick<WorkspacePreferences, 'worktrees' | 'worktreeCopyEnv'>> = {},
-  pickFolder?: () => Promise<string | null>
+  initial: Partial<
+    Pick<WorkspacePreferences, 'worktrees' | 'worktreeCopyEnv' | 'executionMode'>
+  > = {}
 ) {
-  const [worktrees, setWorktrees] = createSignal<WorkspacePreferences['worktrees']>(
-    initial.worktrees ?? 'auto'
-  )
   const [copyEnv, setCopyEnv] = createSignal(initial.worktreeCopyEnv ?? true)
-  const [folder, setFolder] = createSignal('')
   const writes: unknown[] = []
+  const opened: string[] = []
   const container = mount(() => (
     <SourceControlSettings
       gitbutler={gitbutler}
-      worktrees={worktrees()}
+      executionMode={initial.executionMode ?? null}
+      worktrees={initial.worktrees ?? 'auto'}
       worktreeCopyEnv={copyEnv()}
-      onWorktreesChange={(value) => {
-        writes.push({ worktrees: value })
-        setWorktrees(value)
-      }}
       onWorktreeCopyEnvChange={(value) => {
         writes.push({ worktreeCopyEnv: value })
         setCopyEnv(value)
       }}
+      onOpenExecution={() => opened.push('execution')}
+    />
+  ))
+  return { container, writes, opened }
+}
+
+/** The worktree folder row over a fake client, holding the folder the way Settings does. */
+function folderSetting(
+  gitbutler: SourceControlGitButler,
+  pickFolder?: () => Promise<string | null>
+) {
+  const [folder, setFolder] = createSignal('')
+  const writes: unknown[] = []
+  const container = mount(() => (
+    <WorktreeFolderSetting
+      gitbutler={gitbutler}
       worktreeFolder={folder()}
       onWorktreeFolderChange={(value) => {
         writes.push({ worktreeFolder: value })
@@ -271,74 +289,78 @@ describe('source control settings', () => {
     await waitFor(() => failed.calls.includes('install'), 'a retried install')
   })
 
-  test('the Worktrees switch reads its caption, writes an explicit choice and re-reads status', async () => {
-    const { gitbutler, calls } = fakeGitButler(installedState)
-    const { container, writes } = panel(gitbutler)
+  test('the Execution mode row names the mode, links to Execution, and shows worktree rows for Worktree', async () => {
+    const { gitbutler } = fakeGitButler(installedState)
+    const { container, writes, opened } = panel(gitbutler)
     await waitFor(() => status(container) === 'Ready', 'the Ready chip')
-    // 'auto' with GitButler installed is off: no worktree rows.
-    expect(toggle(container, 'Worktrees')?.checked).toBe(false)
-    expect(text(container)).toContain(OFF)
-    expect(text(container)).not.toContain('Worktree folder')
+    // 'auto' with GitButler installed is Local: no worktree rows, and no Worktrees switch.
+    expect(modeRow(container)).toContain(LOCAL)
+    expect(toggle(container, 'Worktrees')).toBeNull()
     expect(text(container)).not.toContain('New worktree')
     expect(toggle(container, 'Copy into new worktrees')).toBeNull()
+    button(container, 'Open Execution')!.click()
+    expect(opened).toEqual(['execution'])
 
-    const reads = calls.filter((call) => call === 'status').length
-    toggle(container, 'Worktrees')!.click()
-    await waitFor(() => text(container).includes(ON), 'the On caption')
-    expect(writes).toEqual([{ worktrees: 'on' }])
-    await waitFor(
-      () => calls.filter((call) => call === 'status').length > reads,
-      'a status re-read'
-    )
-    expect(text(container)).toContain('New worktree')
-    expect(text(container)).toContain('Creates a worktree and starts a session.')
+    const worktree = panel(fakeGitButler(installedState).gitbutler, { executionMode: 'worktree' })
+    await waitFor(() => status(worktree.container) === 'Ready', 'the Ready chip')
+    expect(modeRow(worktree.container)).toContain(WORKTREE)
+    expect(text(worktree.container)).toContain('New worktree')
+    expect(text(worktree.container)).toContain('Creates a worktree and starts a session.')
     // The bound chord with the platform's keys: ⌘⇧N on Apple, Alt+Shift+N elsewhere.
     expect(
-      [...container.querySelectorAll('[data-slot="kbd-group"] [data-slot="kbd"]')].map(
+      [...worktree.container.querySelectorAll('[data-slot="kbd-group"] [data-slot="kbd"]')].map(
         (cap) => cap.textContent
       )
     ).toEqual(platformModifierKey() === '⌘' ? ['⌘', '⇧', 'N'] : ['⇧', 'Alt', 'N'])
-    expect(container.querySelector('[data-slot="worktree-folder"]')?.textContent).toBe(
-      '<project folder>/adea-worktrees/<repo>/<name>'
-    )
-    expect(browseButton(container)).toBeNull()
-    expect(text(container)).toContain('.env, .env.local and .worktreeinclude')
-    expect(toggle(container, 'Copy into new worktrees')?.checked).toBe(true)
-    toggle(container, 'Copy into new worktrees')!.click()
-    expect(writes).toEqual([{ worktrees: 'on' }, { worktreeCopyEnv: false }])
-
-    toggle(container, 'Worktrees')!.click()
-    await waitFor(() => text(container).includes(OFF), 'the Off caption')
-    expect(writes.at(-1)).toEqual({ worktrees: 'off' })
-    expect(text(container)).not.toContain('Worktree folder')
+    expect(text(worktree.container)).toContain('.env, .env.local and .worktreeinclude')
+    expect(toggle(worktree.container, 'Copy into new worktrees')?.checked).toBe(true)
+    toggle(worktree.container, 'Copy into new worktrees')!.click()
+    expect(worktree.writes).toEqual([{ worktreeCopyEnv: false }])
+    expect(writes).toEqual([])
   })
 
-  test('an explicit preference wins over the runtime default', async () => {
-    const { gitbutler } = fakeGitButler(missingState)
-    const { container } = panel(gitbutler, { worktrees: 'off' })
+  test('a chosen execution mode wins over the legacy switch and the runtime default', async () => {
+    const { container } = panel(fakeGitButler(missingState).gitbutler, {
+      worktrees: 'on',
+      executionMode: 'local',
+    })
     await waitFor(() => status(container) === 'Not installed', 'the Not installed badge')
-    expect(toggle(container, 'Worktrees')?.checked).toBe(false)
-    expect(text(container)).toContain(OFF)
+    expect(modeRow(container)).toContain(LOCAL)
+    expect(text(container)).not.toContain('New worktree')
   })
 
-  test('Windows keeps worktrees on and locked, with no install', async () => {
-    const { gitbutler } = fakeGitButler(windowsState)
-    const { container } = panel(gitbutler, { worktrees: 'off' })
+  test('Windows runs Worktree by default without GitButler, and Local when chosen', async () => {
+    const { container } = panel(fakeGitButler(windowsState).gitbutler)
     await waitFor(() => status(container) === 'Not available on Windows', 'the Windows badge')
-    expect(text(container)).toContain('Windows keeps worktrees on.')
     expect(button(container, 'Install')).toBeUndefined()
-    const worktrees = toggle(container, 'Worktrees')!
-    expect(worktrees.checked).toBe(true)
-    expect(worktrees.disabled).toBe(true)
-    expect(text(container)).toContain(ON)
-    expect(text(container)).toContain('Worktree folder')
+    expect(modeRow(container)).toContain(WORKTREE)
+    const local = panel(fakeGitButler(windowsState).gitbutler, { executionMode: 'local' })
+    await waitFor(() => status(local.container) === 'Not available on Windows', 'the badge')
+    expect(modeRow(local.container)).toContain(LOCAL)
+    expect(text(local.container)).not.toContain('New worktree')
   })
 
-  test('without a runtime the switch follows auto as on', () => {
+  test('without a runtime auto reads as Worktree', () => {
     const { container } = panel(undefined)
     expect(text(container)).toContain('Available in the ADEA desktop app.')
-    expect(toggle(container, 'Worktrees')?.checked).toBe(true)
-    expect(text(container)).toContain(ON)
+    expect(modeRow(container)).toContain(WORKTREE)
+  })
+
+  test('effectiveWorktreesOn: the mode, then the legacy switch, then the runtime, on every OS', () => {
+    expect(
+      effectiveWorktreesOn({ executionMode: 'local', worktrees: 'on', state: windowsState })
+    ).toBe(false)
+    expect(
+      effectiveWorktreesOn({ executionMode: null, worktrees: 'auto', state: windowsState })
+    ).toBe(true)
+    expect(effectiveWorktreesOn({ executionMode: 'local', worktrees: 'on' })).toBe(false)
+    expect(effectiveWorktreesOn({ executionMode: 'worktree', worktrees: 'off' })).toBe(true)
+    expect(effectiveWorktreesOn({ executionMode: 'sandbox', worktrees: 'on' })).toBe(false)
+    expect(effectiveWorktreesOn({ executionMode: null, worktrees: 'off' })).toBe(false)
+    expect(
+      effectiveWorktreesOn({ executionMode: null, worktrees: 'auto', state: installedState })
+    ).toBe(false)
+    expect(effectiveWorktreesOn({ executionMode: null, worktrees: 'auto' })).toBe(true)
   })
 
   test('the Settings panel saves the Source control preferences', async () => {
@@ -372,19 +394,18 @@ describe('source control settings', () => {
       />
     ))
     await waitFor(() => toggle(container, 'Copy into new worktrees') !== null, 'the loaded panel')
+    expect(toggle(container, 'Worktrees')).toBeNull()
     toggle(container, 'Copy into new worktrees')!.click()
     await waitFor(() => updates.length === 1, 'a saved preference')
     expect(updates).toEqual([{ worktreeCopyEnv: false }])
-    toggle(container, 'Worktrees')!.click()
-    await waitFor(() => updates.length === 2, 'the worktrees choice')
-    expect(updates[1]).toEqual({ worktrees: 'off' })
-    await waitFor(() => text(container).includes(OFF), 'the Off caption')
   })
 
   test('Browse picks a folder, has the runtime authorize it, and saves it; Reset restores the default', async () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
-    const { container, writes } = panel(gitbutler, {}, async () => '/Users/x/Worktrees')
-    await waitFor(() => text(container).includes(ON), 'the On caption')
+    const { container, writes } = folderSetting(gitbutler, async () => '/Users/x/Worktrees')
+    expect(container.querySelector('[data-slot="worktree-folder"]')?.textContent).toBe(
+      '<project folder>/adea-worktrees/<repo>/<name>'
+    )
     browseButton(container)!.click()
     await waitFor(() => writes.length > 0, 'the folder saved')
     expect(calls).toContain('authorize:/Users/x/Worktrees')
@@ -402,8 +423,7 @@ describe('source control settings', () => {
 
   test('a cancelled pick saves nothing', async () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
-    const { container, writes } = panel(gitbutler, {}, async () => null)
-    await waitFor(() => text(container).includes(ON), 'the On caption')
+    const { container, writes } = folderSetting(gitbutler, async () => null)
     browseButton(container)!.click()
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(writes).toEqual([])
@@ -412,8 +432,7 @@ describe('source control settings', () => {
 
   test('a folder typed into the path field is authorized and saved on Enter', async () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
-    const { container, writes } = panel(gitbutler)
-    await waitFor(() => text(container).includes(ON), 'the On caption')
+    const { container, writes } = folderSetting(gitbutler)
     const field = container.querySelector<HTMLInputElement>('input[aria-label="Worktree folder"]')!
     expect(field.getAttribute('role')).toBe('combobox')
     field.focus()

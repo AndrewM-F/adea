@@ -138,6 +138,7 @@ export {
   type ProjectFolderTarget,
 } from './project-folders'
 import { PROJECT_FOLDER_LABEL_MAX, type ProjectFolder } from './project-folders'
+import { EXECUTION_MODES, type ExecutionMode } from './execution-mode'
 import { parsePeerResource, PEER_DEV_MAX_BODY_BYTES, peerJsonBytes } from './peer-dev'
 import {
   isFolderHostId,
@@ -1053,6 +1054,11 @@ export type LocalRuntimeSession = Readonly<{
   hostId?: FolderHostId
   /** The folder the session works in on that machine (its worktree's root), when it was created. */
   folderPath?: string
+  /**
+   * How the session runs (adea#325), recorded by the host when it was created and never changed.
+   * Sessions created before modes were have none; their checkout says (`sessionExecutionMode`).
+   */
+  executionMode?: ExecutionMode
   projection: 'structured' | 'authenticated_hook' | 'terminal_fallback'
   generation: number
   version: number
@@ -1134,6 +1140,8 @@ export type Project = Readonly<{
   defaultBaseRef?: string
   bootstrapWorkflowId?: string
   defaultHarnessId?: string
+  /** The project's execution mode override; absent uses the machine's default (adea#325). */
+  executionMode?: ExecutionMode
   lifecycle: 'importing' | 'cloning' | 'scanning' | 'ready' | 'archived' | 'failed'
   version: number
 }>
@@ -1777,6 +1785,8 @@ export type MachineDescription = Readonly<{
   kind?: MachineKind
   /** Which way control goes, as chosen when it was added. */
   direction?: MachineDirection
+  /** The machine's default execution mode for new sessions, when one was chosen (adea#325). */
+  executionMode?: ExecutionMode
 }>
 
 /** An SSH machine this runtime node can run terminals, programs and file edits on. */
@@ -3017,7 +3027,7 @@ function decodeResourcePreferenceFields(value: unknown, path: string, stored: bo
   }
 }
 
-const MACHINE_DESCRIPTION_KEYS = ['nickname', 'kind', 'direction'] as const
+const MACHINE_DESCRIPTION_KEYS = ['nickname', 'kind', 'direction', 'executionMode'] as const
 
 /** A machine's nickname, kind and direction, each optional, each checked when present. */
 function machineDescription(item: Record<string, unknown>, path: string): void {
@@ -3036,6 +3046,8 @@ function machineDescription(item: Record<string, unknown>, path: string): void {
     !(MACHINE_DIRECTIONS as readonly string[]).includes(item.direction as string)
   )
     fail(`${path}.direction`, 'expected a machine direction')
+  if (item.executionMode !== undefined)
+    literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
 }
 
 function folderHostIdValue(value: unknown, path: string): FolderHostId {
@@ -4680,7 +4692,13 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       [],
-      ['preferredRuntimeNodeId', 'defaultBaseRef', 'bootstrapWorkflowId', 'defaultHarnessId'],
+      [
+        'preferredRuntimeNodeId',
+        'defaultBaseRef',
+        'bootstrapWorkflowId',
+        'defaultHarnessId',
+        'executionMode',
+      ],
       path
     )
     for (const key of [
@@ -4690,6 +4708,9 @@ function namedType(name: string, value: unknown, path: string): unknown {
       'defaultHarnessId',
     ] as const)
       if (item[key] !== undefined) stringValue(item[key], `${path}.${key}`, 1)
+    // A mode sets the project's override; null clears it ("Use machine default").
+    if (item.executionMode !== undefined && item.executionMode !== null)
+      literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
     return value
   }
   if (name === 'GitHubPullRequestMutableFields') {
@@ -5916,6 +5937,7 @@ export function decodeRuntimeSession(
       'kind',
       'hostId',
       'folderPath',
+      'executionMode',
     ],
     path
   )
@@ -5957,6 +5979,8 @@ export function decodeRuntimeSession(
   // Where the session's folder is; sessions created before hosts were recorded have neither.
   if (item.hostId !== undefined) folderHostIdValue(item.hostId, `${path}.hostId`)
   if (item.folderPath !== undefined) folderPathValue(item.folderPath, `${path}.folderPath`)
+  if (item.executionMode !== undefined)
+    literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
   return value as RuntimeSession
 }
 

@@ -135,6 +135,9 @@
         "./archived-sessions": "client",
         "./path-picker": "client",
         "./machines": "client",
+        "./execution-mode": "client",
+        "./machine-settings-target": "client",
+        "./machine-execution": "client",
         "./utility-owner": "client",
         "./utility-host": "client"
       }
@@ -167,6 +170,8 @@
         "./dev-runtime": "client",
         "./machine-harness": "client",
         "./machine-host": "client",
+        "./execution-mode": "client",
+        "./machine-prerequisites": "client",
         "./project-folders": "client",
         "./peer-dev-answer": "client",
         "./peer-dev": "client",

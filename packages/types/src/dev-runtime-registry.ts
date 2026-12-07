@@ -1297,7 +1297,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.machine.describe': {
-    body: "{ name?: string(1..32); directId?: string(1..64); nickname?: string(1..64); kind?: 'this-computer'|'laptop'|'desktop'|'server'|'cloud' }",
+    body: "{ name?: string(1..32); directId?: string(1..64); nickname?: string(1..64); kind?: 'this-computer'|'laptop'|'desktop'|'server'|'cloud'; executionMode?: 'local'|'worktree'|'sandbox' }",
     capabilities: ['dev.machine.manage'],
     reply: 'MachineDescription',
     resource: null,
@@ -1906,7 +1906,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.session.create': {
-    body: '{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string }',
+    body: "{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string; executionMode?: 'local'|'worktree'|'sandbox' }",
     capabilities: ['dev.session.manage'],
     reply: 'RuntimeSession',
     resource: null,

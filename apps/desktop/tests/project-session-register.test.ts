@@ -9,6 +9,7 @@ import { DevAuthorityError } from '../shell/src/dev-runtime/authority'
 import { createDurableSqliteStore } from '../shell/src/dev-runtime/host-store'
 import {
   registerProjectSessionRuntime,
+  sessionCreateExecutionMode,
   type ProjectSessionRuntime,
 } from '../shell/src/dev-runtime/project-session/register'
 import type {
@@ -861,6 +862,95 @@ describe('project/session authority store', () => {
       )(command({ projectId: project.id })) as Project
       expect(persisted.defaultBaseRef).toBe('refs/heads/main')
       expect(persisted.version).toBe(updated.version)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a project execution mode override is set, survives a restart, and clears with null (adea#325)', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const runtime = seedRuntime(dataDir)
+      const update = provider(runtime, 'dev.project.update')
+      const set = update(
+        projectCommand(
+          {
+            projectId: project.id,
+            expectedVersion: project.version,
+            patch: { executionMode: 'worktree' },
+          },
+          project.version
+        )
+      ) as Project
+      expect(set.executionMode).toBe('worktree')
+      expect(() =>
+        update(
+          projectCommand(
+            {
+              projectId: project.id,
+              expectedVersion: set.version,
+              patch: { executionMode: 'remote' },
+            },
+            set.version
+          )
+        )
+      ).toThrow()
+
+      const restarted = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      const persisted = provider(
+        restarted,
+        'dev.project.get'
+      )(command({ projectId: project.id })) as Project
+      expect(persisted.executionMode).toBe('worktree')
+
+      const cleared = provider(
+        restarted,
+        'dev.project.update'
+      )(
+        projectCommand(
+          { projectId: project.id, expectedVersion: set.version, patch: { executionMode: null } },
+          set.version
+        )
+      ) as Project
+      expect(cleared).not.toHaveProperty('executionMode')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test("a new session's mode is what its checkout proves, and a mismatch or Sandbox is refused", () => {
+    expect(sessionCreateExecutionMode(undefined, 'primary')).toBe('local')
+    expect(sessionCreateExecutionMode(undefined, 'managed')).toBe('worktree')
+    expect(sessionCreateExecutionMode('worktree', 'external')).toBe('worktree')
+    expect(sessionCreateExecutionMode('local', undefined)).toBe('local')
+    expect(sessionCreateExecutionMode(undefined, undefined)).toBeUndefined()
+    expectCode(() => sessionCreateExecutionMode('local', 'managed'), 'identity_mismatch')
+    expectCode(() => sessionCreateExecutionMode('sandbox', undefined), 'capability_unavailable')
+
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        validateSessionCreation: () => ({ worktreeKind: 'primary' }),
+      })
+      runtime.upsertProject(project)
+      const created = provider(
+        runtime,
+        'dev.session.create'
+      )(
+        command({
+          projectId: project.id,
+          repoId: project.repoIds[0]!,
+          worktreeId: '00000000-0000-4000-8000-000000000052',
+        })
+      ) as RuntimeSession
+      expect(created.executionMode).toBe('local')
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

@@ -83,8 +83,10 @@ function gitSummary(status: MachineGitStatus | string | undefined): string | und
   return changed === 0 ? `${branch}, clean` : `${branch}, ${changed} changed`
 }
 
-/** Where Settings opens on Machines, which lists SSH and paired machines together. */
-const MACHINE_SETTINGS_HASH = '#settings/workspace-machines'
+/** Settings › Machines › Your machines, where SSH and direct machines are managed (adea#337). */
+const MACHINE_SETTINGS_HASH = '#settings/machines'
+/** Settings › Workspaces › Machines, which lists the account-paired machines. */
+const PAIRED_SETTINGS_HASH = '#settings/workspace-machines'
 
 function openMachineSettings(): void {
   if (typeof window !== 'undefined') window.location.hash = MACHINE_SETTINGS_HASH
@@ -101,7 +103,7 @@ function showPairedMachines(): void {
   if (typeof document === 'undefined') return
   const section = document.getElementById(PAIRED_SECTION_ID)
   if (section) section.scrollIntoView({ block: 'start' })
-  else openMachineSettings()
+  else if (typeof window !== 'undefined') window.location.hash = PAIRED_SETTINGS_HASH
 }
 
 /**

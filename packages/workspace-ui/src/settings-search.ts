@@ -109,9 +109,9 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ],
     ['Agent models', ['lead model', 'default model', 'model', 'llm']],
   ],
-  'workspace-machines': [
+  machines: [
     [
-      'SSH and direct',
+      'Your machines',
       [
         'ssh',
         'ssh config',
@@ -123,8 +123,33 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'adea pair',
         'pairing code',
         'direct',
+        'this computer',
       ],
     ],
+  ],
+  'machine-execution': [
+    [
+      'Default execution mode',
+      ['local', 'worktree', 'sandbox', 'isolation', 'worktrees', 'execution', 'new session mode'],
+    ],
+    ['Readiness', ['prerequisites', 'install', 'setup', 'gitbutler', 'requirements']],
+    ['Projects', ['project override', 'project mode', 'per project']],
+    ['Worktree folder', ['worktree location', 'worktree path', 'directory', 'adea-worktrees']],
+    ['Default shell', ['shell', 'zsh', 'bash', 'fish', 'powershell', 'login shell']],
+  ],
+  'machine-agents': [
+    [
+      'Harnesses',
+      ['installed agents', 'claude code', 'codex', 'gemini', 'cli agents'],
+      { title: 'Harnesses on this machine' },
+    ],
+  ],
+  'machine-permissions': [
+    ['Sandboxes', ['isolation', 'sandbox', 'capabilities']],
+    ['Approved folders', ['roots', 'allowed folders', 'access', 'permissions']],
+  ],
+  'workspace-machines': [
+    ['SSH and direct', ['ssh', 'remote machines', 'your machines']],
     ['Paired', ['execution hosts', 'runtimes', 'devices', 'computers', 'this device', 'pair']],
     ['This app', ['relay', 'approve', 'remote access', 'browser']],
   ],
@@ -157,9 +182,8 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       'GitButler',
       ['branch manager', 'branches', 'git', 'but', 'install gitbutler', 'source control', 'vcs'],
     ],
-    ['Worktrees', ['worktree', 'git worktree', 'checkout', 'isolation', 'branches']],
+    ['Execution mode', ['worktrees', 'worktree', 'git worktree', 'checkout', 'local', 'branches']],
     ['New worktree', ['create worktree', 'add worktree', 'shortcut']],
-    ['Worktree folder', ['worktree location', 'worktree path', 'directory', 'adea-worktrees']],
     [
       'Copy into new worktrees',
       ['.env', 'env', 'dotenv', 'environment variables', 'worktreeinclude', 'secrets'],

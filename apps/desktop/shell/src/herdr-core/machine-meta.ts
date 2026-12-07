@@ -1,5 +1,6 @@
 // What Adea knows about a machine beyond its connection: the person's nickname
-// for it, what kind of computer it is, and which way control goes. Herdr Core
+// for it, what kind of computer it is, which way control goes, and the default
+// execution mode for sessions this computer starts there (adea#325). Herdr Core
 // keeps SSH machines by name and the direct-pairing store keeps paired ones by
 // id; neither is changed for this. It lives in a small JSON file beside the
 // approved roots (`<dataDir>/dev-runtime/ssh/machines.json`).
@@ -21,6 +22,7 @@ import {
   type MachineDirection,
   type MachineKind,
 } from '../../../../../packages/types/src/dev-runtime'
+import { isExecutionMode } from '../../../../../packages/types/src/execution-mode'
 
 /** Which store a machine belongs to: an SSH machine by its Core name, a paired one by its id. */
 type MachineRef = Readonly<{ ssh: string }> | Readonly<{ direct: string }>
@@ -69,6 +71,7 @@ function cleanEntry(value: unknown): StoredEntry | undefined {
     ...(nickname !== undefined ? { nickname } : {}),
     ...(isKind(raw.kind) ? { kind: raw.kind } : {}),
     ...(isDirection(raw.direction) ? { direction: raw.direction } : {}),
+    ...(isExecutionMode(raw.executionMode) ? { executionMode: raw.executionMode } : {}),
     ...(typeof raw.host === 'string' && raw.host.length > 0 ? { host: raw.host } : {}),
   }
 }
@@ -83,6 +86,7 @@ function described(entry: StoredEntry | undefined): MachineDescription {
     ...(entry.nickname !== undefined ? { nickname: entry.nickname } : {}),
     ...(entry.kind !== undefined ? { kind: entry.kind } : {}),
     ...(entry.direction !== undefined ? { direction: entry.direction } : {}),
+    ...(entry.executionMode !== undefined ? { executionMode: entry.executionMode } : {}),
   }
 }
 
@@ -155,6 +159,9 @@ export function createMachineMeta(input: { storePath: string; now?: () => number
           : {}),
         ...((patch.direction ?? previous.direction) !== undefined
           ? { direction: patch.direction ?? previous.direction }
+          : {}),
+        ...((patch.executionMode ?? previous.executionMode) !== undefined
+          ? { executionMode: patch.executionMode ?? previous.executionMode }
           : {}),
         ...((patch.host ?? previous.host) !== undefined
           ? { host: patch.host ?? previous.host }

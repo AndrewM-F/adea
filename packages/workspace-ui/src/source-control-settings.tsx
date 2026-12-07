@@ -1,8 +1,9 @@
 // Settings › Source control. The branch manager (GitButler, through the Dev Runtime's
-// `dev.gitbutler.*` client) and the Worktrees switch. With GitButler installed and Worktrees off,
-// every agent session works in the main checkout on its own GitButler branch; with Worktrees on,
-// a session can get its own worktree folder. The switch is the `worktrees` workspace preference
-// ('auto' | 'on' | 'off'); 'auto' follows GitButler, and Windows always keeps worktrees on.
+// `dev.gitbutler.*` client) and what new worktrees get. Whether sessions get worktrees at all is
+// the machine's execution mode (Settings › Machines › Execution, adea#325), which replaced the old
+// Worktrees switch: Local works in the main checkout (on GitButler branches where GitButler is
+// installed), Worktree gives each session its own worktree folder. This panel links there. The
+// worktree folder is a path on this computer, so it is part of that machine's Execution page.
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { GitButlerClient } from '@adea-ai/dev-view/gitbutler'
@@ -13,6 +14,7 @@ import {
   GitButlerMark,
 } from '@adea-ai/dev-view/gitbutler'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
+import { EXECUTION_MODE_LABELS, type ExecutionMode } from '@adea-ai/types/execution-mode'
 import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -49,11 +51,18 @@ export type SourceControlGitButler = Pick<
 export type SourceControlSettingsProps = {
   /** The desktop runtime's GitButler client; omitted on the web, which has no runtime. */
   gitbutler?: SourceControlGitButler
+  /** This computer's default execution mode; null until one is chosen (then `worktrees` holds). */
+  executionMode?: ExecutionMode | null
   worktrees: WorkspacePreferences['worktrees']
   worktreeCopyEnv: boolean
-  /** Saves the explicit Worktrees choice; the panel re-reads GitButler status once it settles. */
-  onWorktreesChange: (value: 'on' | 'off') => Promise<unknown> | void
   onWorktreeCopyEnvChange: (value: boolean) => Promise<unknown> | void
+  /** Opens Settings › Machines › Execution for this computer. */
+  onOpenExecution?: () => void
+}
+
+export type WorktreeFolderSettingProps = {
+  /** Authorizes the picked folder through the runtime; omitted on the web. */
+  gitbutler?: Pick<SourceControlGitButler, 'authorizeWorktreeFolder'>
   /** Where new worktrees go; empty is the default under each project's folder. */
   worktreeFolder: string
   onWorktreeFolderChange: (value: string) => Promise<unknown> | void
@@ -152,50 +161,19 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
   const openApp = () => act((gitbutler) => gitbutler.openApp())
   const setMetrics = (choice: 'off' | 'kept') => act((gitbutler) => gitbutler.setMetrics(choice))
 
-  const locked = () => state()?.worktreesLocked === true
-  /** The switch as it reads: an explicit choice wins, 'auto' follows the runtime (on without one). */
-  const worktreesOn = () => {
-    if (locked()) return true
-    if (props.worktrees !== 'auto') return props.worktrees === 'on'
-    return state()?.worktrees ?? true
-  }
-  const [savingWorktrees, setSavingWorktrees] = createSignal(false)
-  const setWorktrees = async (on: boolean) => {
-    if (locked() || savingWorktrees()) return
-    setSavingWorktrees(true)
-    try {
-      await props.onWorktreesChange(on ? 'on' : 'off')
-    } catch {
-      // The preference saver reverts the switch and reports the failure.
-    } finally {
-      if (!disposed) setSavingWorktrees(false)
-    }
-    await refresh()
-  }
-
-  const folderLabel = () =>
-    props.worktreeFolder ? `${props.worktreeFolder}/<repo>/<name>` : DEFAULT_WORKTREE_FOLDER
-  const [changingFolder, setChangingFolder] = createSignal(false)
-  const [folderError, setFolderError] = createSignal<string | null>(null)
-  /** What the folder field shows while it is typed in, before it is used. */
-  const [typedFolder, setTypedFolder] = createSignal<string>()
-  /** A typed, listed or natively picked folder → the runtime authorizes it → the canonical path
-   *  is saved. */
-  const useFolder = async (picked: string) => {
-    const gitbutler = props.gitbutler
-    if (!gitbutler || changingFolder() || !picked.trim()) return
-    setChangingFolder(true)
-    setFolderError(null)
-    try {
-      const canonical = await gitbutler.authorizeWorktreeFolder(picked.trim())
-      await props.onWorktreeFolderChange(canonical)
-      if (!disposed) setTypedFolder(undefined)
-    } catch (error) {
-      if (!disposed) setFolderError(errorMessage(error, 'That folder could not be used.'))
-    } finally {
-      if (!disposed) setChangingFolder(false)
-    }
-  }
+  /** Whether sessions get worktrees here: the execution mode, else the legacy switch. */
+  const worktreesOn = () =>
+    effectiveWorktreesOn({
+      executionMode: props.executionMode ?? null,
+      worktrees: props.worktrees,
+      ...(state() ? { state: state()! } : {}),
+    })
+  const modeLabel = () =>
+    props.executionMode
+      ? EXECUTION_MODE_LABELS[props.executionMode]
+      : worktreesOn()
+        ? 'Worktree'
+        : 'Local'
 
   const installed = () => {
     const gitbutler = state()?.gitbutler
@@ -396,20 +374,16 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
       <div class="px-5 pb-5">
         <div class="divide-y divide-border rounded-xl border border-border">
           <SettingsRow
-            label="Worktrees"
-            description={
-              worktreesOn()
-                ? 'On. Each session can get its own worktree folder.'
-                : 'Off. All work stays in the main checkout, on GitButler branches.'
-            }
+            label="Execution mode"
+            description={`${modeLabel()}. Set per machine in Machines › Execution.`}
           >
-            <Switch
-              checked={worktreesOn()}
-              disabled={locked() || savingWorktrees()}
-              onChange={(checked: boolean) => void setWorktrees(checked)}
-              aria-label="Worktrees"
-              children={false}
-            />
+            <Show when={props.onOpenExecution}>
+              {(open) => (
+                <Button type="button" variant="outline" size="sm" onClick={() => open()()}>
+                  Open Execution
+                </Button>
+              )}
+            </Show>
           </SettingsRow>
           <Show when={worktreesOn()}>
             <SettingsRow
@@ -421,51 +395,6 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                 <For each={newWorktreeKeys()}>{(key) => <Kbd>{key}</Kbd>}</For>
               </KbdGroup>
             </SettingsRow>
-            <SettingsRow label="Worktree folder">
-              <div class="flex min-w-0 items-center gap-2">
-                <div class="flex min-w-0 flex-col items-end gap-1">
-                  {/* The shared path field: folder typeahead, and Browse for the native panel. */}
-                  <Show when={props.gitbutler}>
-                    <PathPicker
-                      class="w-72 max-w-full"
-                      size="sm"
-                      aria-label="Worktree folder"
-                      placeholder="<project folder>/adea-worktrees"
-                      value={typedFolder() ?? props.worktreeFolder}
-                      disabled={changingFolder()}
-                      onValueChange={setTypedFolder}
-                      onCommit={(path) => void useFolder(path)}
-                      {...(props.browse ? { browse: props.browse } : {})}
-                      {...(props.pickFolder ? { pick: props.pickFolder } : {})}
-                    />
-                  </Show>
-                  <span
-                    class="block min-w-0 max-w-full truncate font-mono text-xs text-muted-foreground"
-                    data-slot="worktree-folder"
-                    title={folderLabel()}
-                  >
-                    {folderLabel()}
-                  </span>
-                </div>
-                <Show when={props.worktreeFolder}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={changingFolder()}
-                    onClick={() => void props.onWorktreeFolderChange('')}
-                  >
-                    Reset
-                  </Button>
-                </Show>
-              </div>
-            </SettingsRow>
-            <Show when={folderError()}>
-              {(message) => (
-                <p class="px-4 py-2 text-xs text-destructive" role="alert">
-                  {message()}
-                </p>
-              )}
-            </Show>
             <SettingsRow
               label="Copy into new worktrees"
               description=".env, .env.local and .worktreeinclude"
@@ -484,6 +413,21 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
   )
 }
 
+/**
+ * Whether sessions on this computer get worktrees, on every OS: a chosen execution mode
+ * decides (Worktree yes, Local and Sandbox no), else the legacy switch, where 'auto' follows the
+ * runtime (on without one).
+ */
+export function effectiveWorktreesOn(input: {
+  executionMode: ExecutionMode | null
+  worktrees: WorkspacePreferences['worktrees']
+  state?: GitButlerState
+}): boolean {
+  if (input.executionMode) return input.executionMode === 'worktree'
+  if (input.worktrees !== 'auto') return input.worktrees === 'on'
+  return input.state?.worktrees ?? true
+}
+
 /** The panel over a Dev Runtime: the GitButler client is built from the runtime when there is one. */
 export function SourceControlPanel(
   props: Omit<SourceControlSettingsProps, 'gitbutler'> & { runtime?: DevRuntimeService }
@@ -491,14 +435,111 @@ export function SourceControlPanel(
   const gitbutler = createMemo(() =>
     props.runtime ? createGitButlerClient(props.runtime) : undefined
   )
-  const browse = createMemo(() => runtimePathBrowse(props.runtime))
   return (
     <SourceControlSettings
       gitbutler={gitbutler()}
+      executionMode={props.executionMode ?? null}
       worktrees={props.worktrees}
       worktreeCopyEnv={props.worktreeCopyEnv}
-      onWorktreesChange={props.onWorktreesChange}
       onWorktreeCopyEnvChange={props.onWorktreeCopyEnvChange}
+      {...(props.onOpenExecution ? { onOpenExecution: props.onOpenExecution } : {})}
+    />
+  )
+}
+
+/**
+ * Where new worktrees go on this computer: a typed, listed or natively picked folder that the
+ * runtime authorizes before its canonical path is saved. Settings › Machines › Execution shows it
+ * for This computer, since the path only means something there.
+ */
+export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  const folderLabel = () =>
+    props.worktreeFolder ? `${props.worktreeFolder}/<repo>/<name>` : DEFAULT_WORKTREE_FOLDER
+  const [changingFolder, setChangingFolder] = createSignal(false)
+  const [folderError, setFolderError] = createSignal<string | null>(null)
+  /** What the folder field shows while it is typed in, before it is used. */
+  const [typedFolder, setTypedFolder] = createSignal<string>()
+  const useFolder = async (picked: string) => {
+    const gitbutler = props.gitbutler
+    if (!gitbutler || changingFolder() || !picked.trim()) return
+    setChangingFolder(true)
+    setFolderError(null)
+    try {
+      const canonical = await gitbutler.authorizeWorktreeFolder(picked.trim())
+      await props.onWorktreeFolderChange(canonical)
+      if (!disposed) setTypedFolder(undefined)
+    } catch (error) {
+      if (!disposed) setFolderError(errorMessage(error, 'That folder could not be used.'))
+    } finally {
+      if (!disposed) setChangingFolder(false)
+    }
+  }
+  return (
+    <>
+      <SettingsRow label="Worktree folder">
+        <div class="flex min-w-0 items-center gap-2">
+          <div class="flex min-w-0 flex-col items-end gap-1">
+            {/* The shared path field: folder typeahead, and Browse for the native panel. */}
+            <Show when={props.gitbutler}>
+              <PathPicker
+                class="w-72 max-w-full"
+                size="sm"
+                aria-label="Worktree folder"
+                placeholder="<project folder>/adea-worktrees"
+                value={typedFolder() ?? props.worktreeFolder}
+                disabled={changingFolder()}
+                onValueChange={setTypedFolder}
+                onCommit={(path) => void useFolder(path)}
+                {...(props.browse ? { browse: props.browse } : {})}
+                {...(props.pickFolder ? { pick: props.pickFolder } : {})}
+              />
+            </Show>
+            <span
+              class="block min-w-0 max-w-full truncate font-mono text-xs text-muted-foreground"
+              data-slot="worktree-folder"
+              title={folderLabel()}
+            >
+              {folderLabel()}
+            </span>
+          </div>
+          <Show when={props.worktreeFolder}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={changingFolder()}
+              onClick={() => void props.onWorktreeFolderChange('')}
+            >
+              Reset
+            </Button>
+          </Show>
+        </div>
+      </SettingsRow>
+      <Show when={folderError()}>
+        {(message) => (
+          <p class="px-4 py-2 text-xs text-destructive" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+    </>
+  )
+}
+
+/** The folder setting over a Dev Runtime: authorization and typeahead go through the runtime. */
+export function WorktreeFolderPanel(
+  props: Omit<WorktreeFolderSettingProps, 'gitbutler' | 'browse'> & { runtime?: DevRuntimeService }
+) {
+  const gitbutler = createMemo(() =>
+    props.runtime ? createGitButlerClient(props.runtime) : undefined
+  )
+  const browse = createMemo(() => runtimePathBrowse(props.runtime))
+  return (
+    <WorktreeFolderSetting
+      gitbutler={gitbutler()}
       worktreeFolder={props.worktreeFolder}
       onWorktreeFolderChange={props.onWorktreeFolderChange}
       {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}

@@ -1152,7 +1152,7 @@
     "dev.machine.describe": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
-      "body": "{ name?: string(1..32); directId?: string(1..64); nickname?: string(1..64); kind?: 'this-computer'|'laptop'|'desktop'|'server'|'cloud' }",
+      "body": "{ name?: string(1..32); directId?: string(1..64); nickname?: string(1..64); kind?: 'this-computer'|'laptop'|'desktop'|'server'|'cloud'; executionMode?: 'local'|'worktree'|'sandbox' }",
       "reply": "MachineDescription"
     },
     "dev.machine.directCheck": {
@@ -1674,7 +1674,7 @@
     "dev.session.create": {
       "capabilities": ["dev.session.manage"],
       "resource": null,
-      "body": "{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string }",
+      "body": "{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string; executionMode?: 'local'|'worktree'|'sandbox' }",
       "reply": "RuntimeSession"
     },
     "dev.session.attachRemote": {
