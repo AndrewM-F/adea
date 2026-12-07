@@ -324,9 +324,9 @@ describe('remaining route files on RequestDatabase', () => {
 // gate through the step helper, the Pi relay connect path through runWriteRequest over
 // RequestDatabase, so its trust read uses the request's client and no Promise scope wraps it.
 describe('worker entry scope', () => {
-  test('the document gate runs through runRequestStep and the relay connect through the boundary', () => {
+  test('the document gate runs through runEffectRequestStep and the relay connect through the boundary', () => {
     const source = readFileSync(join(import.meta.dir, '../src/start/worker.ts'), 'utf8')
-    expect(source).toContain('runRequestStep(() =>')
+    expect(source).toContain('runEffectRequestStep(')
     expect(source).toContain('runWriteRequest(')
     expect(source).toContain('requestDatabaseOpener')
     expect(source).not.toContain('applicationDatabase')

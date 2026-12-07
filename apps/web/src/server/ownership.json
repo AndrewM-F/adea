@@ -46,6 +46,7 @@
   "effect/account.ts": "effect-core",
   "effect/auth-database.ts": "effect-core",
   "effect/auth-delivery.ts": "effect-core",
+  "effect/auth-handler.ts": "effect-core",
   "effect/auth-request-context.ts": "effect-core",
   "effect/boundary.ts": "effect-core",
   "effect/channel-route.ts": "effect-core",

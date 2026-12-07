@@ -3,6 +3,7 @@
 // (adea#286). The access decision is the only seam replaced; the route module, the request scope
 // and runRequest are the real ones.
 import { describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
 
 mock.module('server-only', () => ({}))
 mock.module('@tanstack/solid-router', () => ({
@@ -14,9 +15,9 @@ let next: () => Promise<Access> = async () => 'allowed'
 let reads = 0
 
 mock.module('../src/server/workspace-entry-access', () => ({
-  readWorkspaceEntryAccess: () => {
+  readWorkspaceEntryAccessEffect: () => {
     reads += 1
-    return next()
+    return Effect.promise(() => next())
   },
 }))
 
