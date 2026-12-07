@@ -43,20 +43,20 @@ this computer reaches over SSH (an SSH machine, Herdr Core installed there).
 | Q05 | Local mode: every session and pane in the project folder, never deleted                                              | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | device run 336-twomachine-20261207                |
 | Q06 | Local with GitButler: a branch per session, turn-end commits                                                         | device run 336-mac-20261207               | unsupported: no GitButler on Windows   | pending device run             | pending device run                 | unsupported: GitButler runs on this computer only |
 | Q07 | Worktree mode: one worktree per session from the chosen ref                                                          | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | unsupported: worktrees run on this computer only  |
-| Q08 | Sandbox mode: create from the main checkout, panes in guest tmux, guest reads                                        | device run 336-mac-20261207               | device run 336-windows11-20261207      | pending device run             | device run 336-omarchy-20261207    | unsupported: Sandbox runs on this computer only   |
+| Q08 | Sandbox mode: create from the main checkout, panes in guest tmux, guest reads                                        | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | unsupported: Sandbox runs on this computer only   |
 | Q09 | Sandbox on unsupported hardware or OS                                                                                | unsupported: Intel Mac or macOS before 14 | unsupported: Windows before 11, or Arm | unsupported: no /dev/kvm       | unsupported: no /dev/kvm           | unsupported: Sandbox runs on this computer only   |
 | Q10 | Per-machine default and project override, session choice wins                                                        | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | pending device run                                |
 | Q11 | Multiple agents and panes in one session reach only that session's resource                                          | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | pending device run                                |
 | Q12 | Both tab layouts (horizontal tabs, vertical sidebar)                                                                 | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | device run 336-twomachine-20261207                |
 | Q13 | Migration of the legacy Worktrees switch (`auto`/`on`/`off`, damaged values)                                         | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | n/a: no legacy switch there                       |
 | Q14 | Disconnected host and reconnect: exact session, resource and panes, no fallback                                      | pending device run                        | pending device run                     | pending device run             | device run 336-twomachine-20261207 | device run 336-twomachine-20261207                |
-| Q15 | Host or daemon lost mid-create: one session per key, no half-made resource, no fallback                              | pending device run                        | device run 336-windows11-20261207      | pending device run             | device run 336-omarchy-20261207    | device run 336-twomachine-20261207                |
+| Q15 | Host or daemon lost mid-create: one session per key, no half-made resource, no fallback                              | pending device run                        | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | device run 336-twomachine-20261207                |
 | Q16 | Target-side auth and revoke (pairing grant, SSH key, Docker sign-in) while a session is open                         | pending device run                        | pending device run                     | pending device run             | device run 336-omarchy-20261207    | pending device run                                |
 | Q17 | Install failure, Not now (defer) and resume, per machine                                                             | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | pending device run                                |
-| Q18 | Safe cleanup: dirty, unpushed, leased or adopted work is never deleted silently                                      | device run 336-mac-20261207               | device run 336-windows11-20261207      | pending device run             | device run 336-omarchy-20261207    | pending device run                                |
-| Q19 | Sandbox credential isolation: no SSH agent, token or host env in `sbx` children or panes; telemetry off              | device run 336-mac-20261207               | device run 336-windows11-20261207      | pending device run             | device run 336-omarchy-20261207    | unsupported: Sandbox runs on this computer only   |
-| Q20 | Sandbox filesystem isolation: base checkout read-only to the guest, nothing reaches the host, refs cleaned on delete | device run 336-mac-20261207               | pending device run                     | pending device run             | device run 336-omarchy-20261207    | unsupported: Sandbox runs on this computer only   |
-| Q21 | Docker Sandboxes daemon restart stops every sandbox: session reads stopped with Restart                              | device run 336-mac-20261207               | device run 336-windows11-20261207      | pending device run             | device run 336-omarchy-20261207    | unsupported: Sandbox runs on this computer only   |
+| Q18 | Safe cleanup: dirty, unpushed, leased or adopted work is never deleted silently                                      | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | pending device run                                |
+| Q19 | Sandbox credential isolation: no SSH agent, token or host env in `sbx` children or panes; telemetry off              | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | unsupported: Sandbox runs on this computer only   |
+| Q20 | Sandbox filesystem isolation: base checkout read-only to the guest, nothing reaches the host, refs cleaned on delete | device run 336-mac-20261207               | pending device run                     | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | unsupported: Sandbox runs on this computer only   |
+| Q21 | Docker Sandboxes daemon restart stops every sandbox: session reads stopped with Restart                              | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | unsupported: Sandbox runs on this computer only   |
 | Q22 | #337 Machines settings group with its four pages                                                                     | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | device run 336-twomachine-20261207                |
 | Q23 | #337 shared target selector, This computer first (local-first default)                                               | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | pending device run                                |
 | Q24 | #337 independent host settings (each machine's default stored for that machine)                                      | pending device run                        | device run 336-windows11-20261207      | pending device run             | device run 336-omarchy-20261207    | device run 336-twomachine-20261207                |
@@ -67,7 +67,7 @@ this computer reaches over SSH (an SSH machine, Herdr Core installed there).
 | Q29 | #337 consistency across onboarding, Settings and session or project shortcuts                                        | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | device run 336-twomachine-20261207                |
 | Q30 | #338 every session tool routes through the session's context                                                         | pending device run                        | pending device run                     | pending device run             | device run 336-twomachine-20261207 | device run 336-twomachine-20261207                |
 | Q31 | #338 pane detach and reconnect                                                                                       | pending device run                        | pending device run                     | pending device run             | device run 336-twomachine-20261207 | device run 336-twomachine-20261207                |
-| Q32 | #338 archived and deleted resources                                                                                  | device run 336-mac-20261207               | device run 336-windows11-20261207      | pending device run             | device run 336-omarchy-20261207    | pending device run                                |
+| Q32 | #338 archived and deleted resources                                                                                  | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | pending device run                                |
 | Q33 | #338 permissions: view-only grants read, revoked grants stop every tool                                              | pending device run                        | pending device run                     | pending device run             | device run 336-twomachine-20261207 | device run 336-twomachine-20261207                |
 | Q34 | #338 isolated file, Git and preview operations; cross-host and cross-session sentinels                               | pending device run                        | pending device run                     | pending device run             | device run 336-twomachine-20261207 | device run 336-twomachine-20261207                |
 | Q35 | Chat View first run (#189) does not regress                                                                          | device run 336-mac-20261207               | device run 336-windows11-20261207      | device run 336-ubuntu-20261207 | device run 336-omarchy-20261207    | n/a: Chat View runs in the app                    |
@@ -252,11 +252,18 @@ Linux Ubuntu (device run `336-ubuntu-20261207`, main 5f794813, Ubuntu 26.04 on V
 ran on a private Xvfb display with its own session bus and a throwaway keyring, driven over
 DevTools; no desktop environment.
 
-- Sandbox rows (Q08, Q15, Q19, Q20, Q21 and the Sandbox half of Q18, Q32): pending, blocked. VM
-  103's login keyring stayed locked after a reboot, so every `sbx create` failed ("the OS keychain
-  is locked"), including from a plain shell. ADEA failed closed: no fallback to Local and no
-  half-made sandbox.
-- Q18, Q32: the Worktree half passed (confirm with counts, "Work saved to", handoff, branch kept).
+- Sandbox rows (Q08, Q15, Q19, Q20, Q21 and the Sandbox half of Q18, Q32): first blocked, because
+  VM 103's login keyring stayed locked after a reboot and every `sbx create` failed ("the OS
+  keychain is locked"); ADEA failed closed, with no fallback to Local and no half-made sandbox. With
+  the keyring fixed and Docker Sandboxes signed in again they passed on main 7ca8586c: Q20 with gap
+  G3 noted; Q15's mid-create daemon restart gave "Session didn't start" and left no orphan; Delete
+  exported `untracked.tar` with the guest's untracked file and removed the sandbox, its refs and
+  remote. Notes: a harness launch in the Sandbox session typed the command into the guest instead
+  of refusing it (as on macOS); after Restart only one of two panes came back, and `sbx exec`
+  warned that the `sandbox-<name>` remote was not ready; the archived row labels the session's
+  branch `main`.
+- Q18, Q32: the Worktree half passed too (confirm with counts, "Work saved to", handoff, branch
+  kept).
 - Q06: no GitButler on that host. Q16: skipped (signing back in needs a new device code). Q24:
   pending (no second machine added from VM 103).
 - Q13 without GitButler: `auto` and `true` read Worktree, `off` Local, never Sandbox.
@@ -269,7 +276,11 @@ Q27-Q29 and Q36 passed for vm103. Q17 was skipped (Herdr Core already installed 
 passed, filed as follow-ups:
 
 - Q11 fails: in a vm103 session, selecting the shell's pane tab kept showing OpenCode and sent
-  input there (all panes did run on vm103).
+  input there (all panes did run on vm103). After the fix in !1209 (main 7ca8586c) switching was
+  right every time before a relaunch, but after a relaunch 2 of 32 switches still painted an
+  unselected shell while input went to the selected OpenCode pane; it stays failed until that is
+  fixed. A stale `opencode serve` left by an earlier instance blocked new OpenCode tabs until it was
+  stopped, and Codex on vm103 reported an incomplete local package.
 - Q10: a one-shot Sandbox pick for a vm103 project silently does nothing; Worktree shows This
   computer's GitButler reason.
 - Q23: both chevrons on a vm103 project open Execution for This computer.
