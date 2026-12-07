@@ -1200,7 +1200,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           },
           // A shell (New terminal, or the fallback when a harness is refused) re-proves the root too.
           ...(assertSessionRoot ? { assertWorktreeRoot: assertSessionRoot } : {}),
-          ...(machineRoots ? machineTerminalTargets(machineRoots) : {}),
+          ...(machineRoots ? machineTerminalTargets({ ...machineRoots, meta: machineMeta }) : {}),
           ...(input.shellDetection ? { shellDetection: input.shellDetection } : {}),
           ...(input.harnessInShell !== undefined ? { harnessInShell: input.harnessInShell } : {}),
         })

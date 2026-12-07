@@ -28,6 +28,7 @@ import type {
 import { createSignal, onCleanup } from 'solid-js'
 
 import { createCurrentSignal } from '../current-signal'
+import { createMachineStatusPoll, machineStatusFor } from './machine-status'
 import { createShownResource, sameKey } from '../shown-resource'
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 import {
@@ -227,11 +228,14 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
       const fence = fenceFor(key)
       if (!fence) return { contextKey: undefined, items: [] as readonly Machine[] }
       try {
+        const startedAt = Date.now()
         const page = await readDevUtilityCommand<{ items: readonly Machine[] }>(
           fence,
           'dev.machine.list',
           {}
         )
+        const scope = fence.context.scope
+        if (scope && page) machineStatusFor(scope).observe(page.items, startedAt)
         return { contextKey: key, items: page?.items ?? [] }
       } catch (error) {
         // A host without machine support says so once; the rest of the pane stays usable.
@@ -307,8 +311,37 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
 
   const currentDirect = (): readonly DirectMachine[] =>
     direct()?.contextKey === contextKey() ? (direct()?.items ?? []) : []
-  const currentMachines = (): readonly Machine[] =>
-    machines()?.contextKey === contextKey() ? (machines()?.items ?? []) : []
+  // Each machine's state is the one every surface shows (machine-status.ts, adea#341).
+  const currentMachines = (): readonly Machine[] => {
+    if (machines()?.contextKey !== contextKey()) return []
+    const items = machines()?.items ?? []
+    const scope = context().scope
+    if (!scope) return items
+    const status = machineStatusFor(scope)
+    return items.map((machine) => {
+      const state = status.connectionOf(machine.name)
+      return state === undefined || state === machine.state ? machine : { ...machine, state }
+    })
+  }
+  // While Settings lists a machine, its state is read every few seconds.
+  createMachineStatusPoll({
+    scope: () => (contextKey() ? context().scope : undefined),
+    active: () => (machines()?.items.length ?? 0) > 0,
+    read: async () => {
+      const fence = fences.capture('scope')
+      if (!fence) return undefined
+      try {
+        const page = await readDevUtilityCommand<{ items: readonly Machine[] }>(
+          fence,
+          'dev.machine.list',
+          {}
+        )
+        return page?.items
+      } catch {
+        return undefined
+      }
+    },
+  })
   const currentRoots = (): readonly MachineRoot[] =>
     roots()?.contextKey === contextKey() ? (roots()?.items ?? []) : []
   const readError = (): string | undefined => {
@@ -457,7 +490,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
       } catch (error) {
         // Core is not on the machine: ask before changing it.
         if (!install && typedError(error)?.code === 'capability_unavailable') {
-          missingCore = failureMessage(error, 'Herdr Core is not installed on that machine.')
+          // Core's reason names the whole ssh command it ran; the person knows the host by name.
+          missingCore = `Herdr Core isn't installed on ${draft.host}.`
           return undefined
         }
         throw error

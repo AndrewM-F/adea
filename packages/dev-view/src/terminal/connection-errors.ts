@@ -11,6 +11,9 @@ export function terminalConnectionErrorMessage(code: DevErrorCode): string {
       return 'Terminal access was denied.'
     case 'runtime_node_unavailable':
       return 'The terminal runtime is unavailable.'
+    // The terminal's machine is offline (adea#341): the pane reconnects when it is back.
+    case 'remote_unavailable':
+      return "The machine can't be reached. Reconnect it in Your machines."
     default:
       return 'The terminal connection encountered an error.'
   }

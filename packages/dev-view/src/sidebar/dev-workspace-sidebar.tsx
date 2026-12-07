@@ -108,7 +108,10 @@ import {
   listDevProjectFolders,
   listDevWorktrees,
   readDevDiffSummaries,
+  readDevMachineStates,
+  withMachineStatus,
 } from './dev-nav-runtime'
+import { createMachineStatusPoll, machineStatusFor } from '../machines/machine-status'
 import type { TaskLifecycleState, WorkspaceAccent } from '@adea-ai/types'
 import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
 import { suggestWorktreeName } from './worktree-name'
@@ -573,9 +576,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     equals: samePlainRows,
   })
   const [runs, setRuns] = createSignal<readonly DevNavRun[]>([], { equals: samePlainRows })
-  const [locations, setLocations] = createSignal<readonly DevNavLocation[]>([], {
+  const [listedLocations, setLocations] = createSignal<readonly DevNavLocation[]>([], {
     equals: samePlainRows,
   })
+  // Each machine's connection comes from the one status every surface reads (adea#341), not from
+  // this 30 s read alone: the sidebar, a folder's pane and Settings show the same state.
+  const locations = createMemo(
+    (): readonly DevNavLocation[] => {
+      const scope = props.scope
+      const listed = listedLocations()
+      if (!scope) return listed
+      const status = machineStatusFor(scope)
+      return withMachineStatus(listed, (machine) => status.connectionOf(machine))
+    },
+    { equals: samePlainRows }
+  )
   const [projectFolders, setProjectFolders] = createSignal<readonly DevNavProjectFolder[]>([], {
     equals: samePlainRows,
   })
@@ -989,6 +1004,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // The read-key effect above does the first read; the poll pauses while the
   // window is hidden and catches up once when it comes back.
   createPoll(refresh, () => (production() ? DEV_NAV_POLL_MS : false), { immediate: false })
+  // While a machine is listed, its state alone is read every few seconds (machine-status.ts).
+  createMachineStatusPoll({
+    scope: () => props.scope,
+    active: () => production() && listedLocations().length > 0,
+    read: (scope) => readDevMachineStates(props.runtime, scope),
+  })
 
   // One batched diff read for the worktree rows on screen. The key changes
   // only when the visible set does, so typing, hovering or selecting never

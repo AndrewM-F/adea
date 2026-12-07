@@ -34,6 +34,7 @@ import type { SshAskpass } from '../../herdr-core/askpass'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import { RootError, type MachineRoots, type RootErrorCode } from '../../herdr-core/machine-roots'
 import type { ChannelAuthority } from '../channel/authority'
+import { mapCoreError } from '../terminal/core-terminals'
 
 export type MachinesRuntimeRegistration = Readonly<{
   commands: readonly DevOperation[]
@@ -71,6 +72,59 @@ function devError(code: DevError['code'], message: string, retryable = false): D
   return { code, retryable, message }
 }
 
+/**
+ * The refusal for anything asked of a machine that is not connected, in the words Settings, Your
+ * machines uses for it (adea#341). `name` is what the person calls the machine.
+ */
+export function machineOfflineRefusal(name: string): DevError {
+  return devError(
+    'remote_unavailable',
+    `${name} can't be reached. Reconnect it in Your machines.`,
+    true
+  )
+}
+
+function isTypedRefusal(value: unknown): value is DevError {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { code?: unknown }).code === 'string' &&
+    typeof (value as { retryable?: unknown }).retryable === 'boolean' &&
+    typeof (value as { message?: unknown }).message === 'string'
+  )
+}
+
+/**
+ * Every failure of a machine operation as a typed refusal. A machine that is not connected answers
+ * with the offline line, whatever Core said about it; any other failure keeps its own code. Before
+ * this, a Core error Adea had no code for passed through untyped and the channel reported it as
+ * "command frame was malformed" (adea#341).
+ */
+export async function machineRefusal(
+  error: unknown,
+  machine: string | undefined,
+  input: { machines: Pick<Machines, 'list'>; meta?: Pick<MachineMeta, 'describe'> }
+): Promise<DevError> {
+  const typed = toDevError(error)
+  if (isTypedRefusal(typed) && typed.code !== 'remote_unavailable' && typed.code !== 'timeout')
+    return typed
+  if (machine !== undefined) {
+    const state = await input.machines.list().then(
+      (machines) => machines.find((known) => known.name === machine)?.state,
+      () => undefined
+    )
+    if (state !== undefined && state !== 'connected')
+      return machineOfflineRefusal(input.meta?.describe({ ssh: machine }).nickname ?? machine)
+  }
+  if (isTypedRefusal(typed)) return typed
+  const mapped = mapCoreError(error)
+  return devError(
+    mapped.code as DevError['code'],
+    mapped.message,
+    mapped.code === 'timeout' || mapped.code === 'unavailable'
+  )
+}
+
 /** The typed refusal a machine or root error stands for; anything else is returned as it is. */
 function toDevError(error: unknown): unknown {
   if (error instanceof MachineError) {
@@ -87,8 +141,16 @@ function toDevError(error: unknown): unknown {
  * approved root, and, for a known harness family, where Adea found it on that machine. Both throw
  * the typed refusal, so the terminal register only maps and forwards it.
  */
-export function machineTerminalTargets(input: { machines: Machines; roots: MachineRoots }) {
+export function machineTerminalTargets(input: {
+  machines: Machines
+  roots: MachineRoots
+  meta?: Pick<MachineMeta, 'describe'>
+}) {
   return {
+    /** The typed refusal for a failure on a machine: the offline line while it is not connected. */
+    machineRefusal: (error: unknown, machine: string) => machineRefusal(error, machine, input),
+    machineOfRoot: (rootId: string) =>
+      input.roots.roots().find((root) => root.id === rootId)?.machine,
     isLocationSession: (runtimeSessionId: string) =>
       input.roots.roots().some((root) => root.runtimeSessionId === runtimeSessionId),
     resolveMachineRoot: async (rootId: string, path: string) => {
@@ -120,10 +182,6 @@ export function machineTerminalTargets(input: { machines: Machines; roots: Machi
       }
     },
   }
-}
-
-function failure(error: unknown): never {
-  throw toDevError(error)
 }
 
 function sameScope(left: Scope, right: Scope): boolean {
@@ -169,13 +227,24 @@ export function registerMachinesRuntime(input: {
       throw devError('channel_unauthorized', 'machines are not authorized for this scope')
   }
 
-  async function guarded<T>(run: () => Promise<T>): Promise<T> {
+  /** Runs a machine operation; a failure is always a typed refusal (see machineRefusal). */
+  async function guarded<T>(run: () => Promise<T>, machine?: () => string | undefined): Promise<T> {
     try {
       return await run()
     } catch (error) {
-      return failure(error)
+      let name: string | undefined
+      try {
+        name = machine?.()
+      } catch {
+        name = undefined
+      }
+      throw await machineRefusal(error, name, input)
     }
   }
+  const machineOfRoot = (rootId: unknown) => () =>
+    typeof rootId === 'string'
+      ? input.roots.roots().find((root) => root.id === rootId)?.machine
+      : undefined
 
   const page = <T>(items: readonly T[]) => ({ items, observedAt: new Date(now()).toISOString() })
   const hostOf = (body: Record<string, unknown>) => ({
@@ -307,6 +376,7 @@ export function registerMachinesRuntime(input: {
     'dev.machine.reconnect': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.reconnect'].request(command.body)
+      // Core's own reason stays: Reconnect is where the person acts on it.
       return guarded(async () =>
         describedMachine(await input.machines.reconnect(body.name as string))
       )
@@ -367,24 +437,30 @@ export function registerMachinesRuntime(input: {
     'dev.machine.harnesses': async (command: DevCommand) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.harnesses'].request(command.body)
-      return guarded(async () => {
-        const machine = body.machine as string
-        if (!(await input.machines.list()).some((known) => known.name === machine))
-          throw new MachineError('unknown_machine', `no machine named ${machine}`)
-        return page(await input.machines.harnesses(machine))
-      })
+      return guarded(
+        async () => {
+          const machine = body.machine as string
+          if (!(await input.machines.list()).some((known) => known.name === machine))
+            throw new MachineError('unknown_machine', `no machine named ${machine}`)
+          return page(await input.machines.harnesses(machine))
+        },
+        () => body.machine as string
+      )
     },
 
     'dev.machine.rootAdd': async (command: DevCommand) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.rootAdd'].request(command.body)
       // Only a machine that is added (and so has an approved host key) can hold a root.
-      return guarded(async () => {
-        const machine = body.machine as string
-        if (!(await input.machines.list()).some((known) => known.name === machine))
-          throw new MachineError('unknown_machine', `no machine named ${machine}`)
-        return input.roots.add(machine, body.path as string, body.label as string | undefined)
-      })
+      return guarded(
+        async () => {
+          const machine = body.machine as string
+          if (!(await input.machines.list()).some((known) => known.name === machine))
+            throw new MachineError('unknown_machine', `no machine named ${machine}`)
+          return input.roots.add(machine, body.path as string, body.label as string | undefined)
+        },
+        () => body.machine as string
+      )
     },
 
     'dev.machine.rootRemove': async (command: DevCommand) => {
@@ -396,15 +472,20 @@ export function registerMachinesRuntime(input: {
     'dev.machine.fileList': async (command: DevCommand) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.fileList'].request(command.body)
-      return guarded(async () =>
-        page(await input.roots.listDirectory(body.rootId as string, (body.path as string) ?? ''))
+      return guarded(
+        async () =>
+          page(await input.roots.listDirectory(body.rootId as string, (body.path as string) ?? '')),
+        machineOfRoot(body.rootId)
       )
     },
 
     'dev.machine.fileRead': async (command: DevCommand) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.fileRead'].request(command.body)
-      return guarded(() => input.roots.readFile(body.rootId as string, body.path as string))
+      return guarded(
+        () => input.roots.readFile(body.rootId as string, body.path as string),
+        machineOfRoot(body.rootId)
+      )
     },
 
     'dev.machine.fileWrite': async (command: DevCommand) => {
@@ -413,25 +494,28 @@ export function registerMachinesRuntime(input: {
       return guarded(async () => {
         await input.roots.writeFile(body.rootId as string, body.path as string, body.text as string)
         return { path: body.path as string, bytes: Buffer.byteLength(body.text as string) }
-      })
+      }, machineOfRoot(body.rootId))
     },
 
     'dev.machine.gitStatus': async (command: DevCommand) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.gitStatus'].request(command.body)
-      return guarded(() =>
-        input.roots.gitStatus(body.rootId as string, (body.path as string) ?? '')
+      return guarded(
+        () => input.roots.gitStatus(body.rootId as string, (body.path as string) ?? ''),
+        machineOfRoot(body.rootId)
       )
     },
 
     'dev.machine.gitDiff': async (command: DevCommand) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.gitDiff'].request(command.body)
-      return guarded(() =>
-        input.roots.gitDiff(body.rootId as string, (body.path as string) ?? '', {
-          staged: body.staged === true,
-          ...(body.file !== undefined ? { path: body.file as string } : {}),
-        })
+      return guarded(
+        () =>
+          input.roots.gitDiff(body.rootId as string, (body.path as string) ?? '', {
+            staged: body.staged === true,
+            ...(body.file !== undefined ? { path: body.file as string } : {}),
+          }),
+        machineOfRoot(body.rootId)
       )
     },
   })

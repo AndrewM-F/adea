@@ -52,6 +52,13 @@ const FAMILY_LABEL = {
   auggie: 'Auggie',
 } as const satisfies Record<MachineHarness['family'], string>
 
+/** Why a folder's machine shows no terminal: offline in the words Settings › Your machines uses. */
+export function offlineDetail(machine: string, connection: DevNavMachineConnection): string {
+  return connection === 'unreachable'
+    ? `${machine} can't be reached. Reconnect it in Your machines.`
+    : `${machine} is ${CONNECTION_LABEL[connection].toLowerCase()}. Reconnect it in Your machines.`
+}
+
 export type LocationTerminalPaneProps = Readonly<{
   runtime: DevRuntimeService
   scope: Scope
@@ -136,6 +143,16 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
         </For>
       </Toolbar>
 
+      {/* A start stays visible until it ends: one asked for while the machine is offline waits for
+          it to come back (adea#341). */}
+      <Show when={controller.busy()}>
+        <p role="status" class="px-3 text-xs text-muted-foreground">
+          {connected()
+            ? `Starting on ${props.location.machine}…`
+            : `Waiting for ${props.location.machine} to reconnect…`}
+        </p>
+      </Show>
+
       <Show when={controller.error()}>
         <p role="alert" class="px-3 text-xs">
           {controller.error()}
@@ -150,7 +167,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
             detail={
               connected()
                 ? 'No terminal is open in this folder. Start one to begin.'
-                : `${props.location.machine} is ${CONNECTION_LABEL[props.location.connection].toLowerCase()}. Reconnect it from the Agents pane.`
+                : offlineDetail(props.location.machine, props.location.connection)
             }
             onNewTerminal={
               connected() && props.canManage === true && !controller.busy()
