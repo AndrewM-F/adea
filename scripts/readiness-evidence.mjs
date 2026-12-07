@@ -33,6 +33,7 @@
 //
 // Usage:
 //   node scripts/readiness-evidence.mjs check
+//   node scripts/readiness-evidence.mjs check-receipt
 //   node scripts/readiness-evidence.mjs measure --main <rev> [--candidate <pr>=<rev>]...
 //     [--bundle <bundle.json>] [--axe <axe.json>] [--recorded <runs.json>]
 //     [--run-unit] [--out <file>]
@@ -669,6 +670,16 @@ function readJson(path) {
 
 async function runCli(argv) {
   const [command] = argv
+  if (command === 'check-receipt') {
+    const measurements = readJson(MEASUREMENTS_PATH)
+    if (measurements?.inventorySha256 !== sha256(INVENTORY_PATH)) {
+      console.error('Readiness receipt does not match the committed inventory bytes.')
+      process.exitCode = 1
+      return
+    }
+    console.log('Readiness receipt matches the committed inventory bytes.')
+    return
+  }
   const inventory = readJson(INVENTORY_PATH.slice(ROOT.length + 1))
   if (command === 'check') {
     const errors = inventoryErrors(inventory)
@@ -719,7 +730,9 @@ async function runCli(argv) {
     console.log(`wrote ${out}: ${measurements.results.length} criteria`)
     return
   }
-  console.error('usage: readiness-evidence.mjs check | measure --main <rev> [options]')
+  console.error(
+    'usage: readiness-evidence.mjs check | check-receipt | measure --main <rev> [options]'
+  )
   process.exit(2)
 }
 
