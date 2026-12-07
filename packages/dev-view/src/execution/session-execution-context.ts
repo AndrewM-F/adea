@@ -76,9 +76,21 @@ function worktreeItem(value: unknown): WorktreeItem | undefined {
   }
 }
 
+/**
+ * The session record states that decide a Local or Worktree session's context on their own. A
+ * `preparing` record does not: the host creates every session `preparing` and only a terminal or
+ * input transfer moves it on, so a new session's worktree (listed ready) is what says whether it
+ * can run. Reading `preparing` as the context kept every new Local and Worktree session at
+ * "Session starting" with no terminal (adea#336, on every platform).
+ */
 const ENDED_SESSION_STATES: Readonly<Record<string, ExecutionContextState>> = {
   archived: 'archived',
   failed: 'failed',
+}
+
+/** A Sandbox session's record states, read only while its host's report cannot be. */
+const SANDBOX_RECORD_STATES: Readonly<Record<string, ExecutionContextState>> = {
+  ...ENDED_SESSION_STATES,
   preparing: 'preparing',
 }
 
@@ -129,7 +141,7 @@ export function sessionExecutionContextOf(input: {
         name: '',
         guestPath: '',
       },
-      state: input.runtimeReady ? (ENDED_SESSION_STATES[session.state] ?? 'unknown') : 'offline',
+      state: input.runtimeReady ? (SANDBOX_RECORD_STATES[session.state] ?? 'unknown') : 'offline',
       generation,
     }
   }

@@ -242,7 +242,8 @@ export type WorkspacePreferences = Readonly<{
   worktreeCopyEnv: boolean
   /**
    * Settings › Source control › Worktree folder: new worktrees go in `<folder>/<repo>/<name>`.
-   * Empty means the default, `<project folder>/adea-worktrees/<repo>/<name>`.
+   * Empty means the default, `<folder above the project>/adea-worktrees/<repo>/<name>` (ADEA's
+   * data folder for a project added on its own).
    */
   worktreeFolder: string
   version: 1

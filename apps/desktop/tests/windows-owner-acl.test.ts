@@ -187,3 +187,31 @@ describe('the file secret store on Windows', () => {
     expect(windowsSystemTool('icacls', '')).toBe('C:\\Windows\\System32\\icacls.exe')
   })
 })
+
+describe('the owner of a path', () => {
+  test('is read as a SID, with the path passed outside the command text', () => {
+    const calls: {
+      args: readonly string[]
+      env?: Readonly<Record<string, string>>
+    }[] = []
+    const acl = createWindowsOwnerAcl({
+      run: (command, args, env) => {
+        calls.push({ args, ...(env ? { env } : {}) })
+        return command === 'powershell'
+          ? { status: 0, stdout: `${USER.toLowerCase()}\r\n`, stderr: '' }
+          : { status: 1, stdout: '', stderr: '' }
+      },
+    })
+    const path = "C:\\work\\it's $(here)"
+    expect(acl.owner(path)).toBe(USER)
+    expect(calls[0]!.env).toEqual({ ADEA_ACL_PATH: path })
+    expect(calls[0]!.args.join(' ')).not.toContain('work')
+  })
+
+  test('an owner that cannot be read is an error, never a guess', () => {
+    const acl = createWindowsOwnerAcl({
+      run: () => ({ status: 1, stdout: '', stderr: 'denied' }),
+    })
+    expect(() => acl.owner('C:\\work')).toThrow('its owner cannot be read')
+  })
+})

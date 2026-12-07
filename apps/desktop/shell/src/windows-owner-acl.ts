@@ -133,7 +133,11 @@ type AclCommandRun = Readonly<{
   stdout: string
   stderr: string
 }>
-export type AclCommandRunner = (command: string, args: readonly string[]) => AclCommandRun
+export type AclCommandRunner = (
+  command: string,
+  args: readonly string[],
+  env?: Readonly<Record<string, string>>
+) => AclCommandRun
 
 /**
  * The absolute path of a Windows system tool (whoami, icacls) under %SystemRoot%\System32. A bare
@@ -144,11 +148,28 @@ export function windowsSystemTool(name: string, systemRoot = process.env.SystemR
   return win32.join(systemRoot || 'C:\\Windows', 'System32', `${name}.exe`)
 }
 
-function runAclCommand(command: string, args: readonly string[]): AclCommandRun {
-  const result = spawnSync(windowsSystemTool(command), args, {
+/** Windows PowerShell 5.1, which every Windows 10 and 11 install has, by its absolute path. */
+function windowsPowerShell(systemRoot = process.env.SystemRoot): string {
+  return win32.join(
+    systemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe'
+  )
+}
+
+function runAclCommand(
+  command: string,
+  args: readonly string[],
+  env?: Readonly<Record<string, string>>
+): AclCommandRun {
+  const executable = command === 'powershell' ? windowsPowerShell() : windowsSystemTool(command)
+  const result = spawnSync(executable, args, {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 15_000,
+    ...(env ? { env: { ...process.env, ...env } } : {}),
   })
   return {
     status: result.error ? null : result.status,
@@ -162,6 +183,8 @@ export type WindowsOwnerAcl = Readonly<{
   userSid(): string
   /** The path's access list as SDDL. */
   read(path: string): string
+  /** The SID that owns the path (whoever owns it may rewrite its list). */
+  owner(path: string): string
   /** Replaces the path's access list with an owner-only one, inheritance off. */
   restrict(path: string, kind: 'directory' | 'file'): void
   /** Throws `OwnerOnlyAclError` unless only this user, SYSTEM and Administrators have a grant. */
@@ -218,6 +241,24 @@ export function createWindowsOwnerAcl(
       rmSync(directory, { recursive: true, force: true })
     }
   }
+  const owner = (path: string) => {
+    // icacls has no owner in its saved list; Get-Acl names it as a SID, in any display language.
+    // The path goes in the environment so nothing in it is ever read as PowerShell.
+    const result = run(
+      'powershell',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '(Get-Acl -LiteralPath $env:ADEA_ACL_PATH).GetOwner([Security.Principal.SecurityIdentifier]).Value',
+      ],
+      { ADEA_ACL_PATH: path }
+    )
+    const found = /S-1-[0-9-]+/i.exec(result.stdout)?.[0]
+    if (result.status !== 0 || !found)
+      throw new OwnerOnlyAclError(`${path}: its owner cannot be read`)
+    return found.toUpperCase()
+  }
   const restrict = (path: string, kind: 'directory' | 'file') => {
     const result = run('icacls', [path, ...restrictArguments(userSid(), kind), '/Q'])
     if (result.status !== 0)
@@ -237,6 +278,7 @@ export function createWindowsOwnerAcl(
   return {
     userSid,
     read,
+    owner,
     restrict,
     assert,
     ensureDirectory(path) {

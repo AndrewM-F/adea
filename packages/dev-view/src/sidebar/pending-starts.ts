@@ -132,6 +132,12 @@ export type DevPendingStarts = Readonly<{
   starting: Accessor<ReadonlySet<string>>
   /** Marks a start in flight for the project; the returned function ends it (once). */
   beginStart(projectId: string): () => void
+  /**
+   * Why the project's last session start failed, in one line, until a start begins again: the
+   * center says so instead of "No terminal open" or a start that never ends (adea#336).
+   */
+  failures: Accessor<ReadonlyMap<string, string>>
+  failStart(projectId: string, reason: string): void
 }>
 
 export function createDevPendingStarts(): DevPendingStarts {
@@ -140,6 +146,14 @@ export function createDevPendingStarts(): DevPendingStarts {
   // Starts overlap (an add hands over to its first session's start): each holds its project.
   const [startCounts, setStartCounts] = createSignal<ReadonlyMap<string, number>>(new Map())
   const starting = (): ReadonlySet<string> => new Set(startCounts().keys())
+  const [failures, setFailures] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const clearFailure = (projectId: string) =>
+    setFailures((current) => {
+      if (!current.has(projectId)) return current
+      const next = new Map(current)
+      next.delete(projectId)
+      return next
+    })
   const shift = (projectId: string, by: 1 | -1) =>
     setStartCounts((current) => {
       const next = new Map(current)
@@ -174,6 +188,7 @@ export function createDevPendingStarts(): DevPendingStarts {
     },
     starting,
     beginStart: (projectId) => {
+      clearFailure(projectId)
       shift(projectId, 1)
       let ended = false
       return () => {
@@ -181,6 +196,10 @@ export function createDevPendingStarts(): DevPendingStarts {
         ended = true
         shift(projectId, -1)
       }
+    },
+    failures,
+    failStart: (projectId, reason) => {
+      setFailures((current) => new Map(current).set(projectId, reason))
     },
   }
 }

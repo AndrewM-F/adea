@@ -21,7 +21,7 @@ const { flush } = await import('solid-js')
 const model = await import('../../src/dev-onboarding/model')
 const { noteDevProjects } = await import('../../src/dev-onboarding/progress')
 const { DevOnboarding } = await import('../../src/dev-onboarding/dev-onboarding')
-const { ExecutionStage, executionReadiness } =
+const { ExecutionStage, executionReadiness, modeChoices } =
   await import('../../src/dev-onboarding/execution-stage')
 const { agentStatus, bulkInstallable } = await import('../../src/dev-onboarding/agents-stage')
 const { addProjectAdapter } = await import('../../src/dev-onboarding/first-project')
@@ -334,6 +334,15 @@ describe('How do you want to work? (per-machine failures)', () => {
         { mode: 'sandbox', state: 'unsupported', reason: 'provider_unavailable', hint: 'x' }
       )
     ).toBe('unsupported')
+  })
+
+  test('Windows recommends Worktree and never pairs Local with GitButler (adea#336)', () => {
+    const windows = modeChoices('win32')
+    expect(windows.find((choice) => choice.recommended)?.mode).toBe('worktree')
+    expect(windows.find((choice) => choice.mode === 'local')?.pairs).toBe('With Git')
+    expect(windows.some((choice) => choice.pairs.includes('GitButler'))).toBe(false)
+    for (const platform of ['darwin', 'linux', ''])
+      expect(modeChoices(platform).find((choice) => choice.recommended)?.mode).toBe('local')
   })
 
   test('one machine failing its install keeps its retry; setup continues with the other', async () => {

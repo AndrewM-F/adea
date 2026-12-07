@@ -9,6 +9,7 @@
 import { ExecutionModeIcon } from '@adea-ai/dev-view/execution-mode'
 import {
   executionAccess,
+  localPlatform,
   machineAccess,
   readMachineExecution,
   withPrerequisites,
@@ -69,6 +70,26 @@ export const MODE_CHOICES: readonly Readonly<{
   },
 ]
 
+/**
+ * The choices as This computer offers them: GitButler does not run on Windows, so there Local is
+ * plain git in your folder and Worktree is recommended, as the default `auto` resolves (adea#327).
+ */
+export function modeChoices(platform: string | undefined): typeof MODE_CHOICES {
+  if (platform !== 'win32') return MODE_CHOICES
+  return MODE_CHOICES.map((choice) =>
+    choice.mode === 'local'
+      ? { mode: 'local', pairs: 'With Git', tradeoff: choice.tradeoff }
+      : choice.mode === 'worktree'
+        ? { ...choice, recommended: true as const }
+        : choice
+  )
+}
+
+/** The mode the choices recommend. */
+function recommendedMode(choices: typeof MODE_CHOICES): ExecutionMode {
+  return choices.find((choice) => choice.recommended)?.mode ?? 'local'
+}
+
 const READINESS: Readonly<Record<HostReadiness, { label: string; tone: StatusTone }>> = {
   ready: { label: 'Ready', tone: 'success' },
   needs_setup: { label: 'Needs setup', tone: 'warning' },
@@ -115,7 +136,14 @@ export function ExecutionStage(props: {
   const [saving, setSaving] = createSignal(false)
   const [errors, setErrors] = createSignal<Readonly<Record<string, string>>>({})
   const ids = () => props.targets.map((target) => target.id)
-  const mode = (): ExecutionMode => props.mode ?? 'local'
+  /** This computer's OS: Windows when its runtime says GitButler cannot run there. */
+  const platform = () =>
+    localPlatform(
+      snapshots().local?.gitbutler,
+      typeof navigator !== 'undefined' ? navigator.platform : undefined
+    )
+  const choices = createMemo(() => modeChoices(platform()))
+  const mode = (): ExecutionMode => props.mode ?? recommendedMode(choices())
   const modeOf = (id: string): ExecutionMode => props.overrides[id] ?? mode()
 
   const read = async (target: MachineTarget) => {
@@ -200,8 +228,15 @@ export function ExecutionStage(props: {
           await writeMachineDefault(
             target,
             chosen,
-            snapshot,
-            { local: props.local, ...(props.runtime ? { runtime: props.runtime } : {}) },
+            // What the person sees decides: Sandbox reads its Docker Sandboxes check (adea#336).
+            {
+              ...snapshot,
+              capabilities: capabilities(target.id) ?? snapshot.capabilities,
+            },
+            {
+              local: props.local,
+              ...(props.runtime ? { runtime: props.runtime } : {}),
+            },
             access
           )
         } catch (error) {
@@ -230,7 +265,7 @@ export function ExecutionStage(props: {
         value={mode()}
         onChange={(value) => choose(value as ExecutionMode)}
       >
-        <For each={MODE_CHOICES}>
+        <For each={choices()}>
           {(choice) => (
             <RadioGroupItem
               variant="card"

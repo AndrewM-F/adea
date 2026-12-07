@@ -2323,16 +2323,26 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         projects: projects(),
       }) === 'onboarding'
   )
+  /** Why the selected project's last session start failed, while no start has begun since. */
+  const startFailure = () => {
+    const projectId = selectedProject()
+    return projectId ? pendingStarts.failures().get(projectId) : undefined
+  }
   const centerEmpty = (): JSX.Element => {
     const empty = (
       <DevEmptyView
-        circumstance={selectedProject() ? 'no-session' : 'no-project'}
+        circumstance={
+          startFailure() ? 'start-failed' : selectedProject() ? 'no-session' : 'no-project'
+        }
+        {...(startFailure() ? { detail: startFailure() } : {})}
         onAddProject={addProjectFromEmptyState}
         onNewSession={
           selectedProject() ? () => openNewSessionPanel?.(selectedProject()) : undefined
         }
       />
     )
+    // A start that failed says why, ahead of any first-run page.
+    if (startFailure()) return empty
     // A workspace with no project at all gets the host's Dev view setup once the projects
     // are read (never before, so a person with projects never sees it flash).
     const renderOnboarding = props.renderOnboarding

@@ -7,7 +7,12 @@
 // refused everywhere else; this module is the ONE proof that admits one:
 //
 //   - the managed root is a real, owner-only (0700, current uid) directory
-//     reached from the data dir without a symlinked component;
+//     reached from the data dir without a symlinked component. On Windows,
+//     where mode bits mean nothing (Bun reports every directory 0666), owner-
+//     only is its access list: only this user, SYSTEM and Administrators hold
+//     a grant (windows-owner-acl.ts). A folder made here gets that list as it
+//     is made; an existing one this user owns but that inherited broader grants
+//     (a data dir under C:\work) is given it, and anything else is refused;
 //   - the repository directory is a direct child named `<repoId>.git`;
 //   - it is a real directory carrying a regular `HEAD` file, `objects/` and
 //     `refs/` directories, a regular `config`, and `core.bare=true`;
@@ -19,6 +24,7 @@
 import { lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
+import { OwnerOnlyAclError, windowsOwnerAcl, type WindowsOwnerAcl } from '../../windows-owner-acl'
 import { WorktreeError } from '../worktrees/errors'
 import { runGit } from '../worktrees/git-run'
 import { identityOfPath, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
@@ -45,12 +51,61 @@ function currentUid(): number | undefined {
   return typeof process.getuid === 'function' ? process.getuid() : undefined
 }
 
+/**
+ * The Windows access-list checker owner-only proofs use on Windows, and undefined elsewhere (mode
+ * bits). Callers and tests may pass their own; one passed in is used on any platform.
+ */
+type ManagedAcl = WindowsOwnerAcl | undefined
+
+function platformAcl(acl: ManagedAcl): ManagedAcl {
+  if (acl) return acl
+  return process.platform === 'win32' ? windowsOwnerAcl() : undefined
+}
+
+const WINDOWS_TRUSTED_OWNERS = new Set(['S-1-5-18', 'S-1-5-32-544'])
+
+/**
+ * Windows owner-only: the access list grants nobody but this user, SYSTEM and Administrators. A
+ * managed folder this user (or SYSTEM, or Administrators) owns that inherited broader grants is
+ * made owner-only first when `repair` allows: its owner could rewrite the list anyway, so this
+ * gives nobody anything. One owned by anyone else, or a list that cannot be read, is refused.
+ */
+function proveWindowsOwnerOnly(path: string, label: string, acl: WindowsOwnerAcl, repair: boolean) {
+  const refuse = (detail: string) =>
+    new WorktreeError('dangerous_path', `${label} must be owner-only (${detail})`)
+  let open: OwnerOnlyAclError
+  try {
+    acl.assert(path)
+    return
+  } catch (error) {
+    if (!(error instanceof OwnerOnlyAclError)) throw error
+    if (error.principals.length === 0) throw refuse(error.message)
+    open = error
+  }
+  if (!repair) throw refuse(`open to ${open.principals.join(', ')}`)
+  try {
+    const owner = acl.owner(path)
+    if (owner !== acl.userSid() && !WINDOWS_TRUSTED_OWNERS.has(owner))
+      throw refuse(`owned by ${owner}`)
+    acl.restrict(path, 'directory')
+    acl.assert(path)
+  } catch (error) {
+    if (error instanceof WorktreeError) throw error
+    throw refuse(error instanceof Error ? error.message : 'its access list cannot be checked')
+  }
+}
+
 /** Prove one directory is real (never a symlink) and owner-only. */
-function proveOwnerOnly(path: string, label: string): void {
+function proveOwnerOnly(path: string, label: string, acl?: ManagedAcl, repair = false): void {
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (!stat) throw new WorktreeError('not_found', `${label} is missing`)
   if (stat.isSymbolicLink() || !stat.isDirectory())
     throw new WorktreeError('dangerous_path', `${label} must be a real directory`)
+  const windows = platformAcl(acl)
+  if (windows) {
+    proveWindowsOwnerOnly(path, label, windows, repair)
+    return
+  }
   const uid = currentUid()
   if (uid !== undefined && stat.uid !== uid)
     throw new WorktreeError('dangerous_path', `${label} is not owned by the current user`)
@@ -61,7 +116,8 @@ function proveOwnerOnly(path: string, label: string): void {
 /** Walk `relative` below the data dir component by component: each
  *  component must be a real directory (never a symlink). With `create`,
  *  missing components are created owner-only. Returns the canonical path. */
-function managedDir(dataDir: string, relative: string, create: boolean): string {
+function managedDir(dataDir: string, relative: string, create: boolean, acl?: ManagedAcl): string {
+  const windows = platformAcl(acl)
   const base = realpathSync(dataDir)
   let current = base
   for (const part of relative.split(sep).filter((segment) => segment.length > 0)) {
@@ -70,23 +126,34 @@ function managedDir(dataDir: string, relative: string, create: boolean): string 
     if (!stat) {
       if (!create) throw new WorktreeError('not_found', 'the managed root is missing')
       mkdirSync(current, { mode: 0o700 })
+      // Windows ignores the mode: the folder inherits its parent's list until it gets its own.
+      if (windows) {
+        try {
+          windows.restrict(current, 'directory')
+        } catch (error) {
+          throw new WorktreeError(
+            'dangerous_path',
+            `the managed root must be owner-only (${error instanceof Error ? error.message : 'icacls failed'})`
+          )
+        }
+      }
       continue
     }
     if (stat.isSymbolicLink() || !stat.isDirectory())
       throw new WorktreeError('dangerous_path', 'a managed root component is not a real directory')
   }
-  proveOwnerOnly(current, 'the managed root')
+  proveOwnerOnly(current, 'the managed root', windows, create)
   return current
 }
 
 /** The canonical, owner-only managed bare-clone root (created on demand). */
-export function ensureManagedReposRoot(dataDir: string): string {
-  return managedDir(dataDir, MANAGED_REPOS_DIR, true)
+export function ensureManagedReposRoot(dataDir: string, acl?: WindowsOwnerAcl): string {
+  return managedDir(dataDir, MANAGED_REPOS_DIR, true, acl)
 }
 
 /** The canonical managed bare-clone root, proven but never created. */
-export function provenManagedReposRoot(dataDir: string): string {
-  return managedDir(dataDir, MANAGED_REPOS_DIR, false)
+export function provenManagedReposRoot(dataDir: string, acl?: WindowsOwnerAcl): string {
+  return managedDir(dataDir, MANAGED_REPOS_DIR, false, acl)
 }
 
 function requireRepoId(repoId: string): void {
@@ -103,9 +170,13 @@ export function managedClonePath(managedRoot: string, repoId: string): string {
 /** The owner-only worktree base for one managed repository (created on
  *  demand): `managed-worktrees/<repoId>`. There is no user bookmark above a
  *  managed clone, so this is the only base a managed worktree may use. */
-export function ensureManagedWorktreeBase(dataDir: string, repoId: string): string {
+export function ensureManagedWorktreeBase(
+  dataDir: string,
+  repoId: string,
+  acl?: WindowsOwnerAcl
+): string {
   requireRepoId(repoId)
-  return managedDir(dataDir, join(MANAGED_WORKTREES_DIR, repoId), true)
+  return managedDir(dataDir, join(MANAGED_WORKTREES_DIR, repoId), true, acl)
 }
 
 /** Prove the directory of a registered source checkout without creating or
@@ -117,12 +188,18 @@ export function proveManagedWorktreeRoot(input: {
   name: string
   canonicalRoot: string
   rootIdentity: FileIdentityValue
+  acl?: WindowsOwnerAcl
 }): string {
   requireRepoId(input.repoId)
   const { canonicalRoot, name, rootIdentity } = input
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(name) || !rootIdentity.device || !rootIdentity.inode)
     throw new WorktreeError('identity_mismatch', 'managed worktree has no provable identity')
-  const base = managedDir(input.dataDir, join(MANAGED_WORKTREES_DIR, input.repoId), false)
+  const base = managedDir(
+    input.dataDir,
+    join(MANAGED_WORKTREES_DIR, input.repoId),
+    false,
+    input.acl
+  )
   if (canonicalRoot !== join(base, name))
     throw new WorktreeError('unauthorized_root', 'worktree does not belong to this managed base')
   const stat = lstatSync(canonicalRoot, { throwIfNoEntry: false })
@@ -172,9 +249,10 @@ export async function proveManagedBareRepo(input: {
   repoId?: string
   expectedIdentity?: FileIdentityValue
   git?: typeof runGit
+  acl?: WindowsOwnerAcl
 }): Promise<FileIdentityValue> {
   const git = input.git ?? runGit
-  const root = provenManagedReposRoot(input.dataDir)
+  const root = provenManagedReposRoot(input.dataDir, input.acl)
   const path = input.canonicalRoot
   if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0'))
     throw new WorktreeError('path_escape', 'managed repository path is malformed')
@@ -193,7 +271,7 @@ export async function proveManagedBareRepo(input: {
     throw new WorktreeError('special_file_rejected', 'managed repository must be a directory')
   if (realpathSync(path) !== path)
     throw new WorktreeError('path_escape', 'managed repository path is not canonical')
-  proveOwnerOnly(path, 'the managed repository')
+  proveOwnerOnly(path, 'the managed repository', input.acl)
   proveBareLayout(path)
   const bare = await git(
     ['config', '--file', join(path, 'config'), '--bool', '--get', 'core.bare'],
