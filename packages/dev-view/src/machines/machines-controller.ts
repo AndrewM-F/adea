@@ -20,6 +20,9 @@ import type {
   MachineGitStatus,
   MachineKind,
   MachineRoot,
+  NearbyMachine,
+  NearbyMachines,
+  PeerMachine,
   SshConfigHost,
 } from '@adea-ai/types/dev-runtime'
 import { createSignal, onCleanup } from 'solid-js'
@@ -132,6 +135,19 @@ export function pairNameFor(invite: string, taken: readonly string[] = []): stri
   const first = /@([^,\s]+)/.exec(invite.trim())?.[1] ?? ''
   const host = first.replace(/^\[|\](?=:)|:\d+$/g, '').replace(/\]$/, '')
   return machineNameFor(host || 'machine', taken)
+}
+
+/** A one-time code as `adea pair` shows it: ten symbols, spaces and dashes allowed. */
+export function isPairCode(text: string): boolean {
+  return /^[0-9a-z]{10}$/i.test(text.replace(/[\s-]/g, ''))
+}
+
+/**
+ * The pairing line for a machine seen nearby: the code its person read out, and the routes the
+ * machine advertised. Pairing proves the code; the routes are only where to try.
+ */
+export function nearbyInvite(nearby: Pick<NearbyMachine, 'addresses'>, code: string): string {
+  return `adea-pair:${code.trim().toUpperCase().replace(/\s+/g, '')}@${nearby.addresses.join(',')}`
 }
 
 /** Where the add flow is; the pane renders exactly one step. */
@@ -266,6 +282,28 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     },
     sameKey
   )
+
+  // The person's account machines, for the directory (adea#331); direct ones come from directList.
+  const [peers] = createShownResource(
+    refetchKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return { contextKey: undefined, items: [] as readonly PeerMachine[] }
+      try {
+        const page = await readDevUtilityCommand<{ items: readonly PeerMachine[] }>(
+          fence,
+          'dev.peer.list',
+          {}
+        )
+        return { contextKey: key, items: page?.items ?? [] }
+      } catch {
+        return { contextKey: key, items: [] as readonly PeerMachine[] }
+      }
+    },
+    sameKey
+  )
+  const currentPeers = (): readonly PeerMachine[] =>
+    peers()?.contextKey === contextKey() ? (peers()?.items ?? []) : []
 
   const currentDirect = (): readonly DirectMachine[] =>
     direct()?.contextKey === contextKey() ? (direct()?.items ?? []) : []
@@ -550,6 +588,87 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
       "Couldn't change where agents run."
     )
 
+  // Machines advertising on the LAN, read while something on screen asks for them. The shell
+  // browses only while it is asked and stops a minute after, so nothing multicasts in the
+  // background (lan-discovery.ts).
+  const [nearby, setNearby] = createSignal<NearbyMachines | undefined>()
+  let nearbyWatchers = 0
+  let nearbyTimer: ReturnType<typeof setInterval> | undefined
+  const loadNearby = async () => {
+    const fence = fences.capture('scope')
+    if (!fence) return
+    try {
+      setNearby(await readDevUtilityCommand<NearbyMachines>(fence, 'dev.machine.nearby', {}))
+    } catch (error) {
+      if (isDevUtilityContextChanged(error)) return
+      setNearby({
+        status: 'unavailable',
+        reason: failureMessage(error, 'Local discovery is not available here.'),
+        items: [],
+        observedAt: new Date().toISOString(),
+      })
+    }
+  }
+  /** Reads nearby machines until the returned stop is called. */
+  const watchNearby = () => {
+    nearbyWatchers += 1
+    if (nearbyWatchers === 1) {
+      void loadNearby()
+      nearbyTimer = setInterval(() => void loadNearby(), 3_000)
+    }
+    let stopped = false
+    return () => {
+      if (stopped) return
+      stopped = true
+      nearbyWatchers -= 1
+      if (nearbyWatchers === 0 && nearbyTimer !== undefined) {
+        clearInterval(nearbyTimer)
+        nearbyTimer = undefined
+      }
+    }
+  }
+  onCleanup(() => {
+    if (nearbyTimer !== undefined) clearInterval(nearbyTimer)
+  })
+
+  /**
+   * Pairs a machine seen nearby with the code shown on it. Seeing it trusted nothing: the code
+   * proves the pairing, and a machine whose key does not match the code it advertised is
+   * unpaired again at once.
+   */
+  const pairNearby = async (
+    machine: NearbyMachine,
+    code: string,
+    name: string,
+    options: Readonly<{ direction?: MachineDirection; kind?: MachineKind }> = {}
+  ) => {
+    if (!isPairCode(code)) {
+      setActionError('Type the code shown on that machine.')
+      return undefined
+    }
+    const paired = await pairDirect(nearbyInvite(machine, code), name, options)
+    if (!paired) return undefined
+    if (paired.machineCode !== machine.machineCode) {
+      await removeDirect(paired.id)
+      setActionError(`The machine that answered is not ${machine.label}. Nothing was added.`)
+      return undefined
+    }
+    void loadNearby()
+    return paired
+  }
+
+  /** Reads the account machines again, asking each one (Reconnect on an account machine). */
+  const refreshPeers = async () => {
+    const fence = fences.capture('scope')
+    if (!fence) return
+    try {
+      await readDevUtilityCommand(fence, 'dev.peer.list', { refresh: true })
+    } catch {
+      // The list read next shows whatever is known.
+    }
+    setTick((value) => value + 1)
+  }
+
   /** A read-only look at a root's git state, proven on the machine. */
   const checkGit = async (rootId: string) => {
     const fence = fences.capture('scope')
@@ -569,6 +688,11 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   return {
     machines: currentMachines,
     direct: currentDirect,
+    peers: currentPeers,
+    nearby,
+    watchNearby,
+    pairNearby,
+    refreshPeers,
     roots: currentRoots,
     readError,
     busy,

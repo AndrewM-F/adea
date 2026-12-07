@@ -174,6 +174,72 @@ describe('discovery, as T3 Code does it', () => {
   })
 })
 
+describe('an SSH config fixture with Include, a wildcard Host and ProxyJump (adea#331)', () => {
+  let home: string
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'adea-ssh-fixture-'))
+    mkdirSync(join(home, '.ssh', 'config.d'), { recursive: true })
+    writeFileSync(
+      join(home, '.ssh', 'config'),
+      [
+        'Include config.d/*',
+        'Host lab-*',
+        '  HostName %h.corp.example',
+        '  ProxyJump bastion',
+        'Host lab-a lab-b',
+        '  User builder',
+        'Host bastion',
+        '  HostName 203.0.113.9',
+        'Host *',
+        '  IdentitiesOnly yes',
+      ].join('\n')
+    )
+    writeFileSync(
+      join(home, '.ssh', 'config.d', 'work'),
+      ['Host gpu', '  HostName 10.1.2.3', '  Port 2200', '  ProxyJump bastion'].join('\n')
+    )
+  })
+  afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+  test('lists included hosts first, wildcard-expanded names, and never the patterns', () => {
+    expect(discoverSshHosts({ home, knownHostsPaths: [] })).toEqual([
+      { alias: 'gpu', hostname: '10.1.2.3', port: null, source: 'ssh-config' },
+      { alias: 'lab-a', hostname: 'lab-a.corp.example', port: null, source: 'ssh-config' },
+      { alias: 'lab-b', hostname: 'lab-b.corp.example', port: null, source: 'ssh-config' },
+      { alias: 'bastion', hostname: '203.0.113.9', port: null, source: 'ssh-config' },
+    ])
+  })
+
+  test('where each alias really goes is what ssh -G says, jump hosts included', async () => {
+    const answers: Record<string, string> = {
+      gpu: sshG({ hostname: '10.1.2.3', port: '2200', proxyjump: 'bastion' }),
+      'lab-a': sshG({ hostname: 'lab-a.corp.example', user: 'builder', proxyjump: 'bastion' }),
+      'lab-b': sshG({ hostname: 'lab-b.corp.example', user: 'builder', proxyjump: 'bastion' }),
+      bastion: sshG({ hostname: '203.0.113.9' }),
+    }
+    const machines = createMachines({
+      core: { ready: Promise.resolve() } as unknown as CoreHost,
+      knownHostsPath: join(home, 'adea_known_hosts'),
+      ssh: {
+        aliases: () => [],
+        discover: () => discoverSshHosts({ home, knownHostsPaths: [] }),
+        resolve: async (target) => answers[target.host],
+        findKnown: async () => '',
+      },
+      keyscan: async () => '',
+    })
+    const hosts = await machines.configHosts()
+    expect(
+      hosts.map((host) => [host.alias, host.hostname, host.port, host.proxied ?? false])
+    ).toEqual([
+      ['gpu', '10.1.2.3', 2200, true],
+      ['lab-a', 'lab-a.corp.example', 22, true],
+      ['lab-b', 'lab-b.corp.example', 22, true],
+      ['bastion', '203.0.113.9', 22, false],
+    ])
+  })
+})
+
 describe('what ssh resolves a host to', () => {
   test('reads host name, port and user, and whether a jump host is in the way', () => {
     expect(parseResolvedHost(sshG({ hostname: '10.0.0.4', port: '2222' }))).toEqual({
@@ -279,6 +345,8 @@ describe('machines from the SSH config', () => {
         user: 'me',
         known: false,
         source: 'ssh-config',
+        // ProxyJump, as ssh -G resolved it: the picker says it goes through another host.
+        proxied: true,
       },
     ])
   })

@@ -1659,6 +1659,31 @@ describe('adea commands', () => {
     expect(await runCli(['serve', '--listen', 'all'], terminal)).toBe(2)
   })
 
+  test('serve advertises on the LAN only when asked, and only with a LAN listener (adea#331)', async () => {
+    const seen: Array<{ listen: unknown; advertise: unknown }> = []
+    const terminal = io(scratch(), {
+      serve: (options) => {
+        seen.push({ listen: options.listen, advertise: options.advertise })
+        return {
+          reconcile: async () => 'idle',
+          refreshSession: async () => 'signed_out',
+          stop: async () => true,
+        }
+      },
+      waitForStop: async () => {},
+    })
+    expect(await runCli(['serve', '--listen=lan'], terminal)).toBe(0)
+    expect(await runCli(['serve', '--listen=lan', '--advertise'], terminal)).toBe(0)
+    expect(seen).toEqual([
+      { listen: 'lan', advertise: undefined },
+      { listen: 'lan', advertise: true },
+    ])
+    // mDNS reaches only the LAN: without a LAN listener there is nothing to advertise.
+    expect(await runCli(['serve', '--advertise'], terminal)).toBe(2)
+    expect(await runCli(['serve', '--listen', '--advertise'], terminal)).toBe(2)
+    expect(seen).toHaveLength(2)
+  })
+
   test('serve that cannot bind its listen scope stops and says why', async () => {
     const terminal = io(scratch(), {
       serve: () => {

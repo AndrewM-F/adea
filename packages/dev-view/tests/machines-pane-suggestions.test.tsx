@@ -4,7 +4,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import type { SshConfigHost } from '@adea-ai/types/dev-runtime'
+import type { NearbyMachines, SshConfigHost } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
@@ -95,20 +95,24 @@ async function openMethod(title: string) {
   await settle()
 }
 
-test('the sheet offers four ways in, and SSH and Tailscale only go one way', async () => {
+test('the picker lists this computer first, then the ways in; SSH and Tailscale go one way', async () => {
   const { done } = renderPane({ onPair: noop })
   clickButton('Add machine')
   await settle()
+  const here = document.body.querySelector('[aria-label="This computer"]')!
+  expect(here.textContent).toContain('This computer')
+  expect(here.textContent).toContain('Added')
   const methods = document.body.querySelector('[aria-label="Ways to add a machine"]')!
   expect([...methods.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
-    'Your accountSign in on the other machine.',
     'SSHA host your SSH config knows.',
+    'SSH hostType a host or user@host.',
+    'Your accountSign in on the other machine.',
     'TailscaleA machine on your tailnet.',
     'Pairing codeThe line adea pair prints.',
   ])
   ;[...methods.querySelectorAll('button')][1]!.click()
   await settle()
-  expect(document.body.textContent).toContain('Two-way needs Adea on the host.')
+  expect(document.body.textContent).toContain('Two-way needs ADEA on the host.')
   expect(radio('This machine controls it')?.getAttribute('aria-disabled')).not.toBe('true')
   expect(radio('It controls this machine')?.getAttribute('aria-disabled')).toBe('true')
   expect(radio('Both ways')?.getAttribute('aria-disabled')).toBe('true')
@@ -280,7 +284,7 @@ test('Your account explains where to approve and shows the paired list', async (
   const { done } = renderPane()
   await openMethod('Your account')
   expect(document.body.textContent).toContain(
-    'Sign in to Adea on the other machine with this account, then approve it there.'
+    'Sign in to ADEA on the other machine with this account, then approve it there.'
   )
   clickButton('Show paired machines')
   await settle()
@@ -376,4 +380,116 @@ test('a question ssh asks is answered in a password field that is cleared once s
   ])
   dispose()
   container.remove()
+})
+
+const NEARBY: NearbyMachines = {
+  status: 'on',
+  items: [
+    {
+      id: 'lan:7K2M-9QXA-3HPT-W4DE',
+      label: 'studio',
+      machineCode: '7K2M-9QXA-3HPT-W4DE',
+      hostname: 'studio-7k2m9q',
+      os: 'linux',
+      addresses: ['192.168.1.20:3290'],
+      seenAt: '2026-12-06T00:00:00.000Z',
+    },
+    {
+      id: 'lan:AB12-CD34-EF56-GH78',
+      label: 'mini',
+      machineCode: 'AB12-CD34-EF56-GH78',
+      addresses: ['192.168.1.30:3290'],
+      pairedId: 'direct-1',
+      seenAt: '2026-12-06T00:00:00.000Z',
+    },
+  ],
+  observedAt: '2026-12-06T00:00:00.000Z',
+}
+
+test('Nearby lists ADEA machines on the network; pairing one takes the code shown on it (adea#331)', async () => {
+  const paired: unknown[] = []
+  let watching = 0
+  let stopped = 0
+  const { done } = renderPane({
+    onPair: noop,
+    nearby: NEARBY,
+    watchNearby: () => {
+      watching += 1
+      return () => {
+        stopped += 1
+      }
+    },
+    onPairNearby: (...args) => paired.push(args),
+  })
+  await openMethod('Nearby')
+  // Not read until the list is on screen.
+  expect(watching).toBe(0)
+  clickButton('Continue')
+  await settle()
+  expect(watching).toBe(1)
+  const rows = [...document.body.querySelectorAll('[aria-label="Machines on this network"] > li')]
+  expect(rows.map((row) => row.textContent)).toEqual([
+    'studiostudio-7k2m9q · LinuxCode 7K2M-9QXA-3HPT-W4DEPair',
+    'miniCode AB12-CD34-EF56-GH78Added',
+  ])
+  ;[...document.body.querySelectorAll('button')]
+    .find((button) => button.getAttribute('aria-label') === 'Pair studio')!
+    .click()
+  await settle()
+  const form = document.body.querySelector<HTMLFormElement>('form[aria-label="Pair studio"]')!
+  const submit = [...form.querySelectorAll('button')].find((b) => b.textContent === 'Pair')!
+  // Seeing it is not enough: no code, no pairing.
+  expect(submit.disabled).toBe(true)
+  const code = form.querySelector<HTMLInputElement>('input[name="code"]')!
+  code.value = 'abcde-fghjk'
+  code.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  expect(submit.disabled).toBe(false)
+  form.requestSubmit()
+  await settle()
+  expect(paired).toEqual([
+    [NEARBY.items[0], 'abcde-fghjk', 'studio', { direction: 'this-controls-it', kind: 'server' }],
+  ])
+  // Leaving Nearby stops reading it.
+  ;[...document.body.querySelectorAll('button')]
+    .find((button) => button.getAttribute('aria-label') === 'Back')!
+    .click()
+  await settle()
+  expect(stopped).toBe(1)
+  done()
+})
+
+test('Nearby on a network without multicast says why and points at the other ways', async () => {
+  const { done } = renderPane({
+    onPair: noop,
+    nearby: {
+      status: 'unavailable',
+      reason: 'This network does not allow local discovery.',
+      items: [],
+      observedAt: '2026-12-06T00:00:00.000Z',
+    },
+    watchNearby: () => noop,
+    onPairNearby: noop,
+  })
+  await openMethod('Nearby')
+  clickButton('Continue')
+  await settle()
+  const status = document.body.querySelector('[aria-label="Nearby machines"] [role="status"]')!
+  expect(status.textContent).toBe(
+    'This network does not allow local discovery. Use a pairing code or SSH instead.'
+  )
+  done()
+})
+
+test('an SSH host behind a jump host says so', async () => {
+  const { done } = renderPane({
+    configHosts: [{ alias: 'gpu', hostname: '10.1.2.3', port: 2200, known: false, proxied: true }],
+  })
+  await openMethod('SSH')
+  clickButton('Continue')
+  await settle()
+  expect(document.body.querySelector('[aria-label="SSH hosts"] li')?.textContent).toBe(
+    'gpu10.1.2.3:2200 via jump hostAdd'
+  )
+  done()
 })

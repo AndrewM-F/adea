@@ -17,6 +17,9 @@ import type {
   MachineKind,
   MachineGitStatus,
   MachineRoot,
+  NearbyMachine,
+  NearbyMachines,
+  PeerMachine,
   SshConfigHost,
 } from '@adea-ai/types/dev-runtime'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -29,11 +32,20 @@ import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
-import { For, Show, createSignal, createUniqueId } from 'solid-js'
+import { For, Show, createMemo, createSignal, createUniqueId } from 'solid-js'
 
 import type { PathBrowse } from '../path-picker/path-browser'
 
-import { AddMachineSheet, KindField } from './add-machine-sheet'
+import { KindField, type AddMethod } from './add-machine-picker'
+import { AddMachineSheet } from './add-machine-sheet'
+import {
+  buildMachineDirectory,
+  type DirectoryEntry,
+  type DirectoryRoute,
+  type MachinePage,
+} from './machine-directory'
+import { MachineDirectoryList } from './machine-directory-list'
+import { localOsName } from './host-display'
 import { KindIcon } from './machine-kind'
 import { type AddStep, type MachineDraft, type MachineRef } from './machines-controller'
 
@@ -79,7 +91,7 @@ function openMachineSettings(): void {
 }
 
 const SETTINGS_HELP =
-  'Machines this Mac reaches over SSH, or paired directly with the line adea pair prints there. Adea runs terminals and agents there in the folders you allow.'
+  'This computer and the machines it reaches: over SSH, paired directly or nearby, or on your account. ADEA runs terminals and agents there in the folders you allow.'
 
 /** Where the account-paired machines are listed, beside this section in Settings › Machines. */
 const PAIRED_SECTION_ID = 'machines-paired'
@@ -190,6 +202,32 @@ function AskpassForm(props: {
   )
 }
 
+/** How long a nearby machine stays in the directory after Nearby was last read. */
+const NEARBY_FRESH_MS = 90_000
+
+/** The nearby machines from a recent read: a list nobody refreshed is not shown as current. */
+function freshNearby(nearby: NearbyMachines | undefined): readonly NearbyMachine[] {
+  if (nearby?.status !== 'on') return []
+  return Date.now() - Date.parse(nearby.observedAt) < NEARBY_FRESH_MS ? nearby.items : []
+}
+
+/** This computer's OS, from the browser's platform string. */
+function thisComputerOs(): string | undefined {
+  return localOsName(typeof navigator === 'undefined' ? undefined : navigator.platform)
+}
+
+/** The SSH machine a directory row is reached through, if any. */
+const sshOf = (entry: DirectoryEntry) =>
+  entry.routes.find(
+    (route): route is Extract<DirectoryRoute, { via: 'ssh' }> => route.via === 'ssh'
+  )?.machine
+
+/** The direct pairing a directory row is reached through, if any. */
+const directOf = (entry: DirectoryEntry) =>
+  entry.routes.find(
+    (route): route is Extract<DirectoryRoute, { via: 'direct' }> => route.via === 'direct'
+  )?.machine
+
 export function MachinesPane(props: {
   /**
    * `pane` draws the section with its own heading (the Agents pane, harnesses); `settings` draws it
@@ -237,9 +275,37 @@ export function MachinesPane(props: {
   onAnswerPrompt?: (id: string, secret: string | undefined) => void
   /** Lists folders on this device for the Key file field's typeahead. */
   browse?: PathBrowse
+  /** The person's account machines (`dev.peer.list`), for the directory. */
+  peers?: readonly PeerMachine[]
+  /** Re-reads the account machines (Reconnect on one). */
+  onRefreshPeers?: () => void
+  /** What local discovery sees, and how to keep reading it while Nearby is open. */
+  nearby?: NearbyMachines | undefined
+  watchNearby?: () => () => void
+  onPairNearby?: (
+    machine: NearbyMachine,
+    code: string,
+    name: string,
+    options: { direction: MachineDirection; kind?: MachineKind }
+  ) => void
+  /**
+   * Opens one machine's Execution or Agents page in Settings (adea#337 owns the pages). The id is
+   * the directory's: `local`, `ssh:<name>`, `direct:<id>` or `device:<runtime node>`.
+   */
+  onOpenMachinePage?: (machineId: string, page: MachinePage) => void
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
   const [sheetOpen, setSheetOpen] = createSignal(false)
+  const [sheetMethod, setSheetMethod] = createSignal<AddMethod | undefined>()
+  const directory = createMemo(() =>
+    buildMachineDirectory({
+      thisComputer: thisComputerOs() ? { os: thisComputerOs()! } : {},
+      ssh: props.machines,
+      direct: props.direct ?? [],
+      peers: props.peers ?? [],
+      nearby: freshNearby(props.nearby),
+    })
+  )
   const [rootFor, setRootFor] = createSignal<string | undefined>()
   const [editing, setEditing] = createSignal<string | undefined>()
   const rootsOf = (machine: string) => props.roots.filter((root) => root.machine === machine)
@@ -247,7 +313,8 @@ export function MachinesPane(props: {
     ...props.machines.map((machine) => machine.name),
     ...(props.direct ?? []).map((machine) => machine.name),
   ]
-  const openAdd = () => {
+  const openAdd = (method?: AddMethod) => {
+    setSheetMethod(method)
     setSheetOpen(true)
     props.onOpenAdd?.()
   }
@@ -258,7 +325,7 @@ export function MachinesPane(props: {
       variant="outline"
       size="sm"
       disabled={props.busy || props.add.step !== 'idle'}
-      onClick={openAdd}
+      onClick={() => openAdd()}
     >
       Add machine
     </Button>
@@ -388,6 +455,168 @@ export function MachinesPane(props: {
     </Show>
   )
 
+  /** The folders a person allowed on an SSH machine, and Allow a folder. */
+  const folders = (machine: Machine) => (
+    <>
+      <ul aria-label={`Approved folders on ${machine.name}`}>
+        <For each={rootsOf(machine.name)}>
+          {(root) => (
+            <li class="text-xs">
+              <ListRowControl
+                as="div"
+                description={gitSummary(props.gitStatus(root.id)) ?? root.path}
+                trailing={
+                  <span class="flex gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => props.onCheckGit(root.id)}
+                    >
+                      Git status
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={props.busy}
+                      onClick={() => props.onRemoveRoot(root.id)}
+                    >
+                      Stop allowing
+                    </Button>
+                  </span>
+                }
+              >
+                {root.label}
+              </ListRowControl>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Show
+        when={rootFor() === machine.name}
+        fallback={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={props.busy || machine.state !== 'connected'}
+            onClick={() => setRootFor(machine.name)}
+          >
+            Allow a folder
+          </Button>
+        }
+      >
+        <form
+          aria-label={`Allow a folder on ${machine.name}`}
+          class="flex gap-2 text-xs"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const path = String(new FormData(event.currentTarget).get('path') ?? '').trim()
+            if (path) {
+              props.onAddRoot(machine.name, path)
+              setRootFor(undefined)
+            }
+          }}
+        >
+          <Input
+            name="path"
+            required
+            aria-label={`Folder on ${machine.name}`}
+            placeholder="/home/you/project"
+          />
+          <Button type="submit" size="sm" disabled={props.busy}>
+            Allow
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setRootFor(undefined)}>
+            Cancel
+          </Button>
+        </form>
+      </Show>
+    </>
+  )
+
+  /** Settings: one row per machine, this computer first, with its folders and Edit under it. */
+  const directoryView = () => (
+    <MachineDirectoryList
+      entries={directory()}
+      busy={props.busy}
+      onOpenMachinePage={props.onOpenMachinePage}
+      onReconnect={(route) => {
+        if (route.via === 'ssh') props.onReconnect(route.machine.name)
+        else if (route.via === 'direct') props.onCheckDirect?.(route.machine.id)
+        else if (route.via === 'account') props.onRefreshPeers?.()
+      }}
+      onRemove={(route) => {
+        if (route.via === 'ssh') props.onRemove(route.machine.name)
+        else if (route.via === 'direct') props.onRemoveDirect?.(route.machine.id)
+        else if (route.via === 'account') showPairedMachines()
+      }}
+      {...(props.onPairNearby ? { onPairNearby: () => openAdd('nearby') } : {})}
+      actions={(entry) => {
+        const ssh = sshOf(entry)
+        const direct = directOf(entry)
+        return (
+          <>
+            <Show
+              when={direct && props.onUseDirect && direct.state !== 'revoked' ? direct : undefined}
+            >
+              {(machine) => (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={props.busy}
+                  aria-pressed={machine().runsAgents ? 'true' : 'false'}
+                  onClick={() =>
+                    props.onUseDirect?.(machine().runsAgents ? undefined : machine().id)
+                  }
+                >
+                  {machine().runsAgents ? 'Run locally' : 'Run agents here'}
+                </Button>
+              )}
+            </Show>
+            <Show when={ssh}>{(machine) => editButton(`ssh:${machine().name}`, entry.title)}</Show>
+            <Show when={!ssh && direct}>
+              {(machine) => editButton(`direct:${machine().id}`, entry.title)}
+            </Show>
+          </>
+        )
+      }}
+      details={(entry) => {
+        const ssh = sshOf(entry)
+        const direct = directOf(entry)
+        return (
+          <>
+            <Show when={ssh}>
+              {(machine) => (
+                <>
+                  {describeForm(
+                    `ssh:${machine().name}`,
+                    entry.title,
+                    { name: machine().name },
+                    machine()
+                  )}
+                  <div class="dev-machines-folders">{folders(machine())}</div>
+                </>
+              )}
+            </Show>
+            <Show when={!ssh && direct}>
+              {(machine) =>
+                describeForm(
+                  `direct:${machine().id}`,
+                  entry.title,
+                  { directId: machine().id },
+                  machine()
+                )
+              }
+            </Show>
+          </>
+        )
+      }}
+    />
+  )
+
   const body = () => (
     <>
       <Show when={props.readError}>
@@ -406,6 +635,20 @@ export function MachinesPane(props: {
           inProgress={props.add.step !== 'idle'}
           progress={progress}
           canPair={props.onPair !== undefined}
+          thisComputerOs={thisComputerOs()}
+          {...(sheetMethod() ? { initialMethod: sheetMethod()! } : {})}
+          {...(props.nearby ? { nearby: props.nearby } : {})}
+          {...(props.watchNearby ? { watchNearby: props.watchNearby } : {})}
+          {...(props.onPairNearby
+            ? {
+                onPairNearby: (
+                  machine: NearbyMachine,
+                  code: string,
+                  name: string,
+                  options: { direction: MachineDirection; kind?: MachineKind }
+                ) => props.onPairNearby?.(machine, code, name, options),
+              }
+            : {})}
           {...(props.browse ? { browse: props.browse } : {})}
           onStartAdd={(draft) => props.onStartAdd(draft)}
           onAddAll={(drafts) =>
@@ -420,218 +663,139 @@ export function MachinesPane(props: {
         />
       </Show>
 
-      <Show when={props.machines.length === 0 && (props.direct ?? []).length === 0}>
-        <p class="text-xs text-muted-foreground">No machines yet.</p>
-      </Show>
-      <Show when={props.machines.length > 0}>
-        <ul>
-          <For each={props.machines}>
-            {(machine) => (
-              <li>
-                <ListRowControl
-                  as="div"
-                  leading={<KindIcon kind={machine.kind} />}
-                  description={machine.why ?? machine.hostname}
-                  trailing={
-                    <span class="flex items-center gap-1">
-                      <Show when={machine.temporary}>
-                        <Badge variant="outline">temporary</Badge>
-                      </Show>
-                      <Show when={machine.state !== 'connected'}>
+      <Show when={props.variant !== 'settings'} fallback={directoryView()}>
+        <Show when={props.machines.length === 0 && (props.direct ?? []).length === 0}>
+          <p class="text-xs text-muted-foreground">No machines yet.</p>
+        </Show>
+        <Show when={props.machines.length > 0}>
+          <ul>
+            <For each={props.machines}>
+              {(machine) => (
+                <li>
+                  <ListRowControl
+                    as="div"
+                    leading={<KindIcon kind={machine.kind} />}
+                    description={machine.why ?? machine.hostname}
+                    trailing={
+                      <span class="flex items-center gap-1">
+                        <Show when={machine.temporary}>
+                          <Badge variant="outline">temporary</Badge>
+                        </Show>
+                        <Show when={machine.state !== 'connected'}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={props.busy}
+                            onClick={() => props.onReconnect(machine.name)}
+                          >
+                            Reconnect
+                          </Button>
+                        </Show>
+                        {editButton(`ssh:${machine.name}`, machine.nickname ?? machine.name)}
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           disabled={props.busy}
-                          onClick={() => props.onReconnect(machine.name)}
+                          onClick={() => props.onRemove(machine.name)}
                         >
-                          Reconnect
+                          Remove
                         </Button>
-                      </Show>
-                      {editButton(`ssh:${machine.name}`, machine.nickname ?? machine.name)}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={props.busy}
-                        onClick={() => props.onRemove(machine.name)}
-                      >
-                        Remove
-                      </Button>
-                    </span>
-                  }
-                >
-                  <span class="flex items-center gap-2">
-                    {machine.nickname ?? machine.name}
-                    <StatusChip
-                      label={STATE_LABEL[machine.state]}
-                      tone={STATE_TONE[machine.state]}
-                    />
-                  </span>
-                </ListRowControl>
-                {describeForm(
-                  `ssh:${machine.name}`,
-                  machine.nickname ?? machine.name,
-                  { name: machine.name },
-                  machine
-                )}
-                <ul aria-label={`Approved folders on ${machine.name}`}>
-                  <For each={rootsOf(machine.name)}>
-                    {(root) => (
-                      <li class="text-xs">
-                        <ListRowControl
-                          as="div"
-                          description={gitSummary(props.gitStatus(root.id)) ?? root.path}
-                          trailing={
-                            <span class="flex gap-1">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => props.onCheckGit(root.id)}
-                              >
-                                Git status
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={props.busy}
-                                onClick={() => props.onRemoveRoot(root.id)}
-                              >
-                                Stop allowing
-                              </Button>
-                            </span>
-                          }
-                        >
-                          {root.label}
-                        </ListRowControl>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-                <Show
-                  when={rootFor() === machine.name}
-                  fallback={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={props.busy || machine.state !== 'connected'}
-                      onClick={() => setRootFor(machine.name)}
-                    >
-                      Allow a folder
-                    </Button>
-                  }
-                >
-                  <form
-                    aria-label={`Allow a folder on ${machine.name}`}
-                    class="flex gap-2 text-xs"
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      const path = String(
-                        new FormData(event.currentTarget).get('path') ?? ''
-                      ).trim()
-                      if (path) {
-                        props.onAddRoot(machine.name, path)
-                        setRootFor(undefined)
-                      }
-                    }}
+                      </span>
+                    }
                   >
-                    <Input
-                      name="path"
-                      required
-                      aria-label={`Folder on ${machine.name}`}
-                      placeholder="/home/you/project"
-                    />
-                    <Button type="submit" size="sm" disabled={props.busy}>
-                      Allow
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setRootFor(undefined)}
-                    >
-                      Cancel
-                    </Button>
-                  </form>
-                </Show>
-              </li>
-            )}
-          </For>
-        </ul>
-      </Show>
-      <Show when={(props.direct ?? []).length > 0}>
-        <ul aria-label="Paired directly">
-          <For each={props.direct}>
-            {(machine) => (
-              <li>
-                <ListRowControl
-                  as="div"
-                  leading={<Link aria-label="Paired directly" />}
-                  description={machine.addresses[0]}
-                  trailing={
-                    <span class="flex items-center gap-1">
-                      <Show when={props.onUseDirect && machine.state !== 'revoked'}>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={props.busy}
-                          aria-pressed={machine.runsAgents ? 'true' : 'false'}
-                          onClick={() =>
-                            props.onUseDirect?.(machine.runsAgents ? undefined : machine.id)
-                          }
-                        >
-                          {machine.runsAgents ? 'Run locally' : 'Run agents here'}
-                        </Button>
-                      </Show>
-                      <Show when={machine.state !== 'revoked'}>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={props.busy}
-                          onClick={() => props.onCheckDirect?.(machine.id)}
-                        >
-                          Check
-                        </Button>
-                      </Show>
-                      {editButton(`direct:${machine.id}`, machine.nickname ?? machine.name)}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={props.busy}
-                        onClick={() => props.onRemoveDirect?.(machine.id)}
-                      >
-                        Remove
-                      </Button>
+                    <span class="flex items-center gap-2">
+                      {machine.nickname ?? machine.name}
+                      <StatusChip
+                        label={STATE_LABEL[machine.state]}
+                        tone={STATE_TONE[machine.state]}
+                      />
                     </span>
-                  }
-                >
-                  <span class="flex items-center gap-2">
-                    {machine.nickname ?? machine.name}
-                    <StatusChip
-                      label={DIRECT_LABEL[machine.state]}
-                      tone={DIRECT_TONE[machine.state]}
-                    />
-                    <Show when={machine.runsAgents && machine.state !== 'revoked'}>
-                      <StatusChip label="Runs agents" tone="info" />
-                    </Show>
-                  </span>
-                </ListRowControl>
-                {describeForm(
-                  `direct:${machine.id}`,
-                  machine.nickname ?? machine.name,
-                  { directId: machine.id },
-                  machine
-                )}
-              </li>
-            )}
-          </For>
-        </ul>
+                  </ListRowControl>
+                  {describeForm(
+                    `ssh:${machine.name}`,
+                    machine.nickname ?? machine.name,
+                    { name: machine.name },
+                    machine
+                  )}
+                  {folders(machine)}
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <Show when={(props.direct ?? []).length > 0}>
+          <ul aria-label="Paired directly">
+            <For each={props.direct}>
+              {(machine) => (
+                <li>
+                  <ListRowControl
+                    as="div"
+                    leading={<Link aria-label="Paired directly" />}
+                    description={machine.addresses[0]}
+                    trailing={
+                      <span class="flex items-center gap-1">
+                        <Show when={props.onUseDirect && machine.state !== 'revoked'}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={props.busy}
+                            aria-pressed={machine.runsAgents ? 'true' : 'false'}
+                            onClick={() =>
+                              props.onUseDirect?.(machine.runsAgents ? undefined : machine.id)
+                            }
+                          >
+                            {machine.runsAgents ? 'Run locally' : 'Run agents here'}
+                          </Button>
+                        </Show>
+                        <Show when={machine.state !== 'revoked'}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={props.busy}
+                            onClick={() => props.onCheckDirect?.(machine.id)}
+                          >
+                            Check
+                          </Button>
+                        </Show>
+                        {editButton(`direct:${machine.id}`, machine.nickname ?? machine.name)}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={props.busy}
+                          onClick={() => props.onRemoveDirect?.(machine.id)}
+                        >
+                          Remove
+                        </Button>
+                      </span>
+                    }
+                  >
+                    <span class="flex items-center gap-2">
+                      {machine.nickname ?? machine.name}
+                      <StatusChip
+                        label={DIRECT_LABEL[machine.state]}
+                        tone={DIRECT_TONE[machine.state]}
+                      />
+                      <Show when={machine.runsAgents && machine.state !== 'revoked'}>
+                        <StatusChip label="Runs agents" tone="info" />
+                      </Show>
+                    </span>
+                  </ListRowControl>
+                  {describeForm(
+                    `direct:${machine.id}`,
+                    machine.nickname ?? machine.name,
+                    { directId: machine.id },
+                    machine
+                  )}
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
       </Show>
     </>
   )
@@ -653,11 +817,11 @@ export function MachinesPane(props: {
       }
     >
       <SettingsSection
-        title="SSH and direct"
+        title="Your machines"
         help={SETTINGS_HELP}
         action={addButton()}
         bodyLayout="content"
-        aria-label="SSH and direct machines"
+        aria-label="Your machines"
       >
         <div class="dev-machines dev-machines--settings">{body()}</div>
       </SettingsSection>

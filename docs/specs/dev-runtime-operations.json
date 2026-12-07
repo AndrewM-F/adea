@@ -1203,6 +1203,12 @@
       "body": "{}",
       "reply": "Page<MachineControlLink>"
     },
+    "dev.machine.nearby": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{}",
+      "reply": "NearbyMachines"
+    },
     "dev.machine.fileList": {
       "capabilities": ["dev.machine.read"],
       "resource": null,

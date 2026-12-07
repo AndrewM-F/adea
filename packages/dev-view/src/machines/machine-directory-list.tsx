@@ -1,0 +1,180 @@
+/*
+ * Settings › Machines › Your machines (adea#331): the directory, this computer first. Each row is
+ * one machine however many ways it is reached, with its status, Reconnect while it is not online,
+ * links to its Execution and Agents pages, and Remove or Revoke for the way it was added. Pure
+ * rendering over machine-directory.ts; every action is the caller's.
+ */
+import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+
+import {
+  hasMachinePages,
+  reconnectRoute,
+  routeSummary,
+  type DirectoryEntry,
+  type DirectoryRoute,
+  type DirectoryStatus,
+  type MachinePage,
+} from './machine-directory'
+import { KindIcon } from './machine-kind'
+
+const STATUS_LABEL: Readonly<Record<DirectoryStatus, string>> = {
+  here: 'Ready',
+  online: 'Online',
+  connecting: 'Connecting',
+  unknown: 'Paired',
+  needs_login: 'Needs login',
+  pending: 'Waiting for approval',
+  offline: 'Offline',
+  revoked: 'Revoked',
+  nearby: 'Nearby',
+}
+
+const STATUS_TONE: Readonly<Record<DirectoryStatus, StatusTone>> = {
+  here: 'success',
+  online: 'success',
+  connecting: 'info',
+  unknown: 'info',
+  needs_login: 'warning',
+  pending: 'warning',
+  offline: 'danger',
+  revoked: 'danger',
+  nearby: 'info',
+}
+
+const DIRECTION_LABEL = {
+  'this-controls-it': undefined,
+  'it-controls-this': 'It controls this machine',
+  both: 'Both ways',
+} as const
+
+const PAGE_LABEL: Readonly<Record<MachinePage, string>> = {
+  execution: 'Execution',
+  agents: 'Agents',
+}
+
+export type MachineDirectoryListProps = {
+  entries: readonly DirectoryEntry[]
+  busy: boolean
+  /** Opens a machine's page in Settings; without it the page links are left out. */
+  onOpenMachinePage?: ((machineId: string, page: MachinePage) => void) | undefined
+  onReconnect: (route: DirectoryRoute) => void
+  /** Removes an SSH machine, revokes a direct pairing, or shows where an account machine is managed. */
+  onRemove: (route: DirectoryRoute) => void
+  /** Opens Add machine at Nearby, to pair a machine only seen on the network. */
+  onPairNearby?: () => void
+  /** Extra controls after a row's own (Edit, Run agents here). */
+  actions?: (entry: DirectoryEntry) => JSX.Element
+  /** What goes under a row: folders, the Edit form. */
+  details?: (entry: DirectoryEntry) => JSX.Element
+}
+
+/** What Remove is called for the way a machine was added. */
+export function removeLabel(route: DirectoryRoute): string | undefined {
+  switch (route.via) {
+    case 'ssh':
+      return 'Remove'
+    case 'direct':
+      return 'Revoke'
+    case 'account':
+      return 'Manage'
+    default:
+      return undefined
+  }
+}
+
+export function MachineDirectoryList(props: MachineDirectoryListProps) {
+  return (
+    <ul aria-label="Your machines" class="flex flex-col">
+      <For each={props.entries}>
+        {(entry) => {
+          const removable = () =>
+            entry.routes.find(
+              (route) => removeLabel(route) !== undefined && entry.status !== 'revoked'
+            )
+          return (
+            <li data-machine-id={entry.id}>
+              <ListRowControl
+                as="div"
+                leading={<KindIcon kind={entry.kind} />}
+                description={routeSummary(entry) || undefined}
+                trailing={
+                  <span class="flex flex-wrap items-center justify-end gap-1">
+                    <Show when={reconnectRoute(entry)}>
+                      {(route) => (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={props.busy}
+                          aria-label={`Reconnect ${entry.title}`}
+                          onClick={() => props.onReconnect(route())}
+                        >
+                          Reconnect
+                        </Button>
+                      )}
+                    </Show>
+                    <Show when={entry.status === 'nearby' && props.onPairNearby}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={props.busy}
+                        aria-label={`Pair ${entry.title}`}
+                        onClick={() => props.onPairNearby?.()}
+                      >
+                        Pair
+                      </Button>
+                    </Show>
+                    <Show when={props.onOpenMachinePage && hasMachinePages(entry)}>
+                      <For each={['execution', 'agents'] as const}>
+                        {(page) => (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`${PAGE_LABEL[page]} on ${entry.title}`}
+                            onClick={() => props.onOpenMachinePage?.(entry.id, page)}
+                          >
+                            {PAGE_LABEL[page]}
+                          </Button>
+                        )}
+                      </For>
+                    </Show>
+                    {props.actions?.(entry)}
+                    <Show when={removable()}>
+                      {(route) => (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={props.busy}
+                          aria-label={`${removeLabel(route())} ${entry.title}`}
+                          onClick={() => props.onRemove(route())}
+                        >
+                          {removeLabel(route())}
+                        </Button>
+                      )}
+                    </Show>
+                  </span>
+                }
+              >
+                <span class="flex flex-wrap items-center gap-2">
+                  {entry.title}
+                  <StatusChip label={STATUS_LABEL[entry.status]} tone={STATUS_TONE[entry.status]} />
+                  <Show when={entry.direction ? DIRECTION_LABEL[entry.direction] : undefined}>
+                    {(label) => <StatusChip label={label()} tone="info" />}
+                  </Show>
+                </span>
+              </ListRowControl>
+              {props.details?.(entry)}
+            </li>
+          )
+        }}
+      </For>
+    </ul>
+  )
+}

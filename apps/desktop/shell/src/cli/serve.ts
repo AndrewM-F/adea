@@ -32,6 +32,8 @@ import {
   type RelayApprovalDecision,
 } from '../pi-device/relay-keyring'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
+import { isLanAddress } from '../pi-device/direct-listener'
+import { startLanAdvertiser, type LanAdvert, type LanAdvertiser } from '../lan/lan-discovery'
 import { startDirectService, type DirectService } from './direct'
 import {
   CLI_SHELL_ORIGIN,
@@ -223,6 +225,14 @@ export type ServeOptions = Readonly<{
    * without it nothing listens beyond loopback.
    */
   listen?: DirectListenScope
+  /**
+   * `--advertise`: tell ADEA apps on the LAN that this machine pairs (lan/lan-discovery.ts). Off
+   * unless given, and only with a LAN listener; it advertises the machine code and routes, never
+   * a pairing code, and seeing the advert grants nothing.
+   */
+  advertise?: boolean
+  /** Seam for tests: the system's multicast DNS advertiser otherwise. */
+  startAdvertiser?: typeof startLanAdvertiser
   /**
    * The executable that runs the pi-host bundle. A packaged CLI names the Bun shipped beside it;
    * omitted, the Pi device uses this process's own runtime.
@@ -416,6 +426,51 @@ export function startServe(options: ServeOptions): ServeHandle {
       )
   }
 
+  // The machine code is the fingerprint of the key a pairing proves; worked out once per key.
+  let advertisedKey: string | undefined
+  let advertisedCode: string | undefined
+  const advertCode = (): string | undefined => {
+    const key = manager.localHost()?.pairing.relay.primarySigningPublicKey
+    if (!key) return undefined
+    if (key !== advertisedKey) {
+      advertisedKey = key
+      advertisedCode = undefined
+      void piRelayKeyFingerprint(key).then(
+        (code) => {
+          if (advertisedKey === key) advertisedCode = code
+        },
+        () => undefined
+      )
+    }
+    return advertisedCode
+  }
+  let advertiser: LanAdvertiser | undefined
+  if (options.advertise && direct) {
+    const routes = direct.routes.filter((route) =>
+      isLanAddress(route.slice(0, route.lastIndexOf(':')).replace(/^\[|\]$/g, ''))
+    )
+    const describe = (): LanAdvert | undefined => {
+      const machineCode = advertCode()
+      // A machine serving an account pairs nothing directly, so it does not advertise either.
+      if (!machineCode || wantsHostedPairing() || routes.length === 0) return undefined
+      const os = advertOs()
+      return { label: displayName.slice(0, 63), machineCode, ...(os ? { os } : {}), routes }
+    }
+    if (routes.length === 0) log('--advertise needs a LAN address to advertise; use --listen=lan')
+    else
+      void (options.startAdvertiser ?? startLanAdvertiser)({ describe })
+        .then((started) => {
+          if (stopping) void started.stop()
+          else advertiser = started
+          log('advertising this machine to ADEA apps on the LAN (mDNS); pairing still needs a code')
+        })
+        .catch((error: unknown) =>
+          log(
+            `could not advertise on the LAN (${(error as Error)?.message ?? 'mDNS unavailable'}); pair with adea pair instead`
+          )
+        )
+  }
+
   const refreshSession = async () => {
     let result: Awaited<ReturnType<typeof refreshCliSession>>
     try {
@@ -468,12 +523,21 @@ export function startServe(options: ServeOptions): ServeHandle {
     async stop() {
       stopping = true
       for (const timer of timers) clearInterval(timer)
+      await advertiser?.stop()
       direct?.stop()
       const stopped = await manager.stop()
       if (stopped) report('stopped')
       return stopped
     },
   }
+}
+
+/** The OS an advert names, in the words the picker shows. */
+function advertOs(): LanAdvert['os'] {
+  if (process.platform === 'darwin') return 'macos'
+  if (process.platform === 'win32') return 'windows'
+  if (process.platform === 'linux') return 'linux'
+  return undefined
 }
 
 const WORKSPACE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

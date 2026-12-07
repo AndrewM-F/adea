@@ -55,10 +55,12 @@ Usage:
   adea logout                 sign out of this machine
   adea workspace list         list the workspaces this account belongs to
   adea workspace use [<id>]   serve this workspace from this machine (default: your personal one)
-  adea serve [--port <n>] [--name <label>] [--listen[=lan|all]]
+  adea serve [--port <n>] [--name <label>] [--listen[=lan|all]] [--advertise]
                               run this machine's Pi agent until stopped. --listen also
                               accepts direct pairing, with no account, on this machine's
-                              Tailscale address (lan: its LAN address; all: every interface)
+                              Tailscale address (lan: its LAN address; all: every interface).
+                              --advertise lets ADEA apps on the LAN find it (mDNS); pairing
+                              still needs the code adea pair shows
   adea pair [--view]          show a one-time code another machine's Adea pairs with
                               (--view: that machine only reads history here)
                               (needs adea serve --listen running)
@@ -137,7 +139,7 @@ const COMMAND_SHAPES: Readonly<
   logout: { words: 0 },
   workspace: { words: 2 },
   sync: { words: 2 },
-  serve: { flags: ['port', 'name', 'listen'], words: 0 },
+  serve: { flags: ['port', 'name', 'listen', 'advertise'], words: 0 },
   pair: { flags: ['view'], words: 0 },
   status: { flags: ['json'], words: 0 },
   sessions: { words: 2 },
@@ -485,6 +487,9 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const { cloudOrigin, release } = origin()
         const port = portOption(flags)
         const listen = listenOption(flags)
+        const advertise = flags.get('advertise') === true
+        if (advertise && listen !== 'lan' && listen !== 'all')
+          throw new UsageError('--advertise needs --listen=lan or --listen=all')
         // One serve per data directory: a second one (the service and a manual run) would pair and
         // relay the same machine twice.
         const lock = acquireServeLock(dataDir)
@@ -519,6 +524,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             log: (line) => io.err(stampServeLine(line)),
             fetchImpl: io.fetchImpl,
             ...(listen ? { listen } : {}),
+            ...(advertise ? { advertise } : {}),
           })
         } catch (error) {
           lock.release()

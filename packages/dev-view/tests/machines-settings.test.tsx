@@ -1,4 +1,4 @@
-// Settings › Machines › SSH renders the same machines as the Agents pane, read under the local
+// Settings › Machines › Your machines renders the same machines as the Agents pane, read under the local
 // runtime's preference scope (Settings has no Dev session), with Add machine as its action. The
 // DOM is registered before Solid loads because its browser build decides what it is when imported.
 import { afterAll, expect, test } from 'bun:test'
@@ -27,13 +27,16 @@ const settle = async () => {
   for (let index = 0; index < 6; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-function mount(runtime: DevRuntimeService | undefined) {
+function mount(
+  runtime: DevRuntimeService | undefined,
+  onOpenMachinePage?: (machineId: string, page: 'execution' | 'agents') => void
+) {
   const container = document.createElement('div')
   document.body.append(container)
   const dispose = render(
     () => (
       <Loading fallback={<p>Loading</p>}>
-        <MachinesSettings runtime={runtime} />
+        <MachinesSettings runtime={runtime} {...(onOpenMachinePage ? { onOpenMachinePage } : {})} />
       </Loading>
     ),
     container
@@ -74,9 +77,17 @@ test('lists the runtime’s machines under its preference scope, with Add machin
   } as unknown as DevRuntimeService
   const { container, dispose } = mount(runtime)
   await settle()
-  const section = container.querySelector('[aria-label="SSH and direct machines"]')
+  const section = container.querySelector(
+    'section[aria-label="Your machines"], [aria-label="Your machines"]'
+  )
   expect(section).not.toBeNull()
   expect(section!.textContent).toContain('devbox')
+  // This computer is always first, then the machines.
+  const rows = [...section!.querySelectorAll('ul[aria-label="Your machines"] > li')]
+  expect(rows[0]?.getAttribute('data-machine-id')).toBe('local')
+  expect(rows[0]?.textContent).toContain('This computer')
+  expect(rows[1]?.getAttribute('data-machine-id')).toBe('ssh:devbox')
+  expect(rows[1]?.textContent).toContain('Online')
   expect(
     [...section!.querySelectorAll('button')].some((button) => button.textContent === 'Add machine')
   ).toBe(true)
@@ -90,7 +101,7 @@ test('lists the runtime’s machines under its preference scope, with Add machin
 test('without the local runtime it says so instead of an empty list', async () => {
   const { container, dispose } = mount(undefined)
   await settle()
-  expect(container.textContent).toContain('SSH and direct machines need the local runtime.')
+  expect(container.textContent).toContain('Other machines need the local runtime.')
   dispose()
 })
 
@@ -171,5 +182,116 @@ test('lists who can control this machine, revokes one, and shows the machines it
   )
   expect(section!.textContent).not.toContain('Laptop')
   expect(section!.textContent).toContain('Phone')
+  dispose()
+})
+
+test('Your machines: status, reconnect, revoke and links to a machine’s pages (adea#331)', async () => {
+  const commands: DevCommand[] = []
+  const opened: Array<[string, string]> = []
+  let directState = 'reachable'
+  const runtime = {
+    ready: Promise.resolve(),
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => SCOPE,
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      commands.push(command)
+      if (command.operation === 'dev.machine.directRemove') directState = 'revoked'
+      const value =
+        command.operation === 'dev.machine.list'
+          ? {
+              items: [
+                {
+                  name: 'lab',
+                  hostname: 'lab',
+                  state: 'unreachable',
+                  version: '0.1.16',
+                  temporary: false,
+                },
+              ],
+            }
+          : command.operation === 'dev.machine.directList'
+            ? {
+                items: [
+                  {
+                    id: 'd1',
+                    name: 'studio',
+                    addresses: ['192.168.1.20:3290'],
+                    machineCode: '7K2M-9QXA-3HPT-W4DE',
+                    sessionCode: 'IJKL-MNOP-QRST-VWXY',
+                    pairedAt: '2026-12-01T00:00:00Z',
+                    state: directState,
+                    direction: 'both',
+                  },
+                ],
+              }
+            : command.operation === 'dev.peer.list'
+              ? {
+                  items: [
+                    {
+                      machineId: 'account:node-9',
+                      name: 'mini',
+                      via: 'account',
+                      state: 'unreachable',
+                      grant: 'live',
+                    },
+                  ],
+                }
+              : { items: [] }
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: true,
+        value,
+      } as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const { container, dispose } = mount(runtime, (id, page) => opened.push([id, page]))
+  await settle()
+  const list = container.querySelector('ul[aria-label="Your machines"]')!
+  const rows = () => [...list.querySelectorAll(':scope > li')]
+  expect(rows().map((row) => row.getAttribute('data-machine-id'))).toEqual([
+    'local',
+    'direct:d1',
+    'ssh:lab',
+    'device:node-9',
+  ])
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find(
+      (candidate) => candidate.getAttribute('aria-label') === label
+    )
+  // This computer: ready, its pages, nothing to remove.
+  expect(rows()[0]!.textContent).toContain('Ready')
+  expect(button('Remove This computer')).toBeUndefined()
+  button('Execution on This computer')!.click()
+  button('Agents on studio')!.click()
+  expect(opened).toEqual([
+    ['local', 'execution'],
+    ['direct:d1', 'agents'],
+  ])
+  // The direction chosen when it was added is shown.
+  expect(rows()[1]!.textContent).toContain('Both ways')
+  // Offline machines reconnect on their own route.
+  expect(rows()[2]!.textContent).toContain('Offline')
+  button('Reconnect lab')!.click()
+  await settle()
+  expect(commands.some((command) => command.operation === 'dev.machine.reconnect')).toBe(true)
+  button('Reconnect mini')!.click()
+  await settle()
+  expect(
+    commands.some(
+      (command) =>
+        command.operation === 'dev.peer.list' &&
+        (command.body as { refresh?: boolean }).refresh === true
+    )
+  ).toBe(true)
+  // Revoking a direct pairing revokes it and the row says so.
+  button('Revoke studio')!.click()
+  await settle()
+  expect(commands.some((command) => command.operation === 'dev.machine.directRemove')).toBe(true)
+  await settle()
+  const studio = rows().find((row) => row.getAttribute('data-machine-id') === 'direct:d1')!
+  expect(studio.textContent).toContain('Revoked')
+  expect(button('Agents on studio')).toBeUndefined()
   dispose()
 })
