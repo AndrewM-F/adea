@@ -31,9 +31,9 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { LAUNCH_DEPENDENT_ROW_IDS } from './installed-app-acceptance'
-import { INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS } from './installed-app-optional-view-verdicts'
-import { INSTALLED_APP_UI_ROW_IDS } from './installed-app-ui-rows'
+import { LAUNCH_DEPENDENT_ROW_IDS } from './installed-app/installed-app-acceptance'
+import { INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS } from './installed-app/installed-app-optional-view-verdicts'
+import { INSTALLED_APP_UI_ROW_IDS } from './installed-app/installed-app-ui-rows'
 
 const root = resolve(import.meta.dir, '..')
 const evidenceDirectory = join(

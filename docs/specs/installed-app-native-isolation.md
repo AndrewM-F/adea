@@ -31,7 +31,7 @@ The same patch installs Electrobun's CEF bridges only in the main frame (#1834).
 Upstream 2.0.5 creates them in `OnContextCreated` for every frame, so a
 cross-origin iframe (the hosted Agent Sim) would reach the internal RPC. A
 source check proves the guard; whether a built app really leaves the child frame
-bare is observed by `scripts/installed_app_frame_bridge_probe.py` on the Mac and
+bare is observed by `scripts/installed-app/installed_app_frame_bridge_probe.py` on the Mac and
 is not claimed until that receipt passes.
 
 The separate acceptance-only candidate also refuses a distinct native library

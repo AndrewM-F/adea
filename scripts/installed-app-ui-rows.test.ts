@@ -26,7 +26,7 @@ import {
   runInstalledAppUiRows,
   type UiBrowser,
   type UiRow,
-} from './installed-app-ui-rows'
+} from './installed-app/installed-app-ui-rows'
 
 type View = 'home' | 'chat' | 'dev' | 'library'
 

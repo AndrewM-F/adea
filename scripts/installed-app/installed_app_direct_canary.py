@@ -493,7 +493,7 @@ def _checked_runner_revision() -> str:
     """Bind the executing runner and imported helpers to clean tracked HEAD."""
     import re
 
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[2]
     env = {"PATH": "/usr/bin:/bin", "HOME": "/var/empty", "GIT_CONFIG_NOSYSTEM": "1"}
 
     def git(*args):
@@ -511,12 +511,12 @@ def _checked_runner_revision() -> str:
         raise ValueError("invalid runner revision")
     git("diff", "--quiet", "HEAD", "--")
     modules = {
-        "installed_app_direct_canary": "scripts/installed_app_direct_canary.py",
-        "installed_app_native_lease": "scripts/installed_app_native_lease.py",
-        "installed_app_canary_guardian": "scripts/installed_app_canary_guardian.py",
-        "installed_app_canary_loopback": "scripts/installed_app_canary_loopback.py",
-        "installed_app_package_receipt": "scripts/installed_app_package_receipt.py",
-        "installed_app_package_stage": "scripts/installed_app_package_stage.py",
+        "installed_app_direct_canary": "scripts/installed-app/installed_app_direct_canary.py",
+        "installed_app_native_lease": "scripts/installed-app/installed_app_native_lease.py",
+        "installed_app_canary_guardian": "scripts/installed-app/installed_app_canary_guardian.py",
+        "installed_app_canary_loopback": "scripts/installed-app/installed_app_canary_loopback.py",
+        "installed_app_package_receipt": "scripts/installed-app/installed_app_package_receipt.py",
+        "installed_app_package_stage": "scripts/installed-app/installed_app_package_stage.py",
     }
     for name, relative in modules.items():
         module = (

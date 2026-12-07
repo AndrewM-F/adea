@@ -14,7 +14,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readInheritedNativeLease, verifyNativeLibrary } from './installed-app-native-descriptors'
+import {
+  readInheritedNativeLease,
+  verifyNativeLibrary,
+} from './installed-app/installed-app-native-descriptors'
 
 const PROFILE = '00000000-0000-4000-8000-000000000000'
 const roots: string[] = []

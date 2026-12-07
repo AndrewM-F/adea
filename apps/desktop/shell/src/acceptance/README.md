@@ -35,7 +35,7 @@ source-only `run_with_native_lease` helper creates the lease, passes it to a
 cooperative runner and waits for that runner before closing its own descriptors.
 It preserves the root on success and failure. The runner must wait for its own
 children, which must retain the lease descriptor while using the root. The
-separate `scripts/installed_app_native_runner.py` entry calls this helper and
+separate `scripts/installed-app/installed_app_native_runner.py` entry calls this helper and
 the existing guarded acceptance entry. It strips caller-supplied acceptance
 bindings, including the library digest, then supplies only the digest from a
 receipt checked against a separately supplied receipt hash and source head.
@@ -91,7 +91,7 @@ Windows helpers, and the Linux wrapper's unused handler) installing
 `__electrobunEventBridge`, `__electrobunHostBridge`/`__electrobunBunBridge` and
 `__electrobunInternalBridge` in subframes (#1834): a cross-origin iframe such as
 the hosted Agent Sim must not reach the internal RPC. The installed-app proof is
-`scripts/installed_app_frame_bridge_probe.py` (Mac batch step 09), which needs
+`scripts/installed-app/installed_app_frame_bridge_probe.py` (Mac batch step 09), which needs
 the bridges in the main frame and none in a cross-origin child frame.
 
 A read-only precondition for a future owned source build is:
@@ -123,7 +123,7 @@ the result can be treated as executable acceptance. Hutch must explicitly pin
 Electrobun 2.0.5: the current shell Hutch configuration otherwise resolves a
 floating stable version, even when the Bun dependency is pinned.
 
-`scripts/installed_app_package_stage.py` prepares a private source archive and
+`scripts/installed-app/installed_app_package_stage.py` prepares a private source archive and
 devkit copy, pins the staged Hutch configuration, disables build hooks, builds
 the client before the dev package and checks the packaged client, launcher and
 native wrapper and Core library bytes. The compile observation must contain
@@ -147,7 +147,7 @@ directory and logs in place on success or failure.
 The real filesystem lease controls can be run without an application:
 
 ```sh
-PYTHONPATH=scripts python3 -m unittest installed_app_native_lease_test -v
+PYTHONPATH=scripts/installed-app python3 -m unittest installed_app_native_lease_test -v
 ```
 
 A synthetic child receives the held descriptors, checks the same directory

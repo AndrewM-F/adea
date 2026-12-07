@@ -45,7 +45,7 @@ import {
   type AcceptanceProfile,
   type IsolationEvidence,
   type RunningApp,
-} from './installed-app-acceptance'
+} from './installed-app/installed-app-acceptance'
 import {
   assertRealToolsAdmitted,
   deregisterFromLaunchServices,
@@ -69,7 +69,7 @@ import {
   type NativeTools,
   type SyncOptions,
   type SyncResult,
-} from './installed-app-native-run'
+} from './installed-app/installed-app-native-run'
 
 const scratch: string[] = []
 function scratchDirectory(): string {
