@@ -395,11 +395,10 @@ test.describe('appearance', () => {
     }
 
     // The text (font) settings close the editor's own option list (owner-requested order). The
-    // rows after the shared font group are the app's own, which the editor appends: Tabs, then
-    // Agent view (Agent TUI, the default, or Chat UI; Dec 4, Andrew).
+    // The app appends its own rows after the shared font group: Tabs, Agent view, then Tooltips.
     const stack = editor(panel).locator(':scope > div.divide-y')
     const afterFonts = stack.locator(':scope > .global-appearance-font-settings ~ *')
-    await expect(afterFonts).toHaveCount(2)
+    await expect(afterFonts).toHaveCount(3)
     await expect(afterFonts.nth(0)).toContainText('Tabs')
     await expect(afterFonts.nth(0).getByRole('group', { name: 'Tabs' })).toBeVisible()
     await expect(afterFonts.nth(1)).toContainText('Agent view')
@@ -409,6 +408,15 @@ test.describe('appearance', () => {
       'true'
     )
     await expect(agentView.getByRole('button', { name: 'Chat UI' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    const tooltips = afterFonts.nth(2).getByRole('group', { name: 'Tooltips' })
+    await expect(tooltips.getByRole('button', { name: 'Theme' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await expect(tooltips.getByRole('button', { name: 'Inverted' })).toHaveAttribute(
       'aria-pressed',
       'false'
     )
