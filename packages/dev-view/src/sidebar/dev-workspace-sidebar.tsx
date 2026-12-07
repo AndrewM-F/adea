@@ -336,8 +336,11 @@ export type DevWorkspaceSidebarProps = Readonly<{
    * when the host has one; the typed path input remains the fallback.
    */
   pickFolder?: () => Promise<string | null | undefined>
-  /** Registers an opener so center-pane empty states can start "New project". */
-  registerAddProject?: (open: () => void) => void
+  /**
+   * Registers an opener so center-pane empty states can start "New project". Given an SSH
+   * machine's name it opens that machine's folder step (adea#326) instead of the palette.
+   */
+  registerAddProject?: (open: (machine?: string) => void) => void
   /**
    * Registers the ⌘⇧N handler: it opens the New worktree popover for the selected (or first)
    * project while worktrees are on, and does nothing while they are off.
@@ -1002,7 +1005,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
   )
 
-  onSettled(() => props.registerAddProject?.(() => openNewProject()))
+  onSettled(() =>
+    props.registerAddProject?.((machine) => {
+      if (machine === undefined) openNewProject()
+      else if (production()) setDialog({ kind: 'add-project-machine', machine })
+    })
+  )
   onSettled(() => props.registerNewWorktree?.(() => openNewWorktreeFromShortcut()))
   onSettled(() =>
     props.registerNewSession?.((projectId) => {

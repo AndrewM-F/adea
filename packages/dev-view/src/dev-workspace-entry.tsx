@@ -57,6 +57,7 @@ import { resolveWorktreeContext } from './files/worktree-context'
 import { displayBranch } from './branch-name'
 import { tildePath } from './source-control-app/model/local-clones'
 import { createProjectionLoad } from './projection-load'
+import { centerEmptyChoice } from './center-empty'
 import { DevEmptyView } from './dev-empty-view'
 import { createKeptPanes } from './terminal/kept-panes'
 import { KeyringNotice } from './keyring-notice'
@@ -315,6 +316,24 @@ export type DevWorkspaceEntryProps = Readonly<{
       refresh: () => Promise<unknown>
     }>
   ) => JSX.Element
+  /**
+   * The host's Dev view setup (adea#333-#335), shown in the center while the workspace has no
+   * project at all. Projects without a session keep `renderFirstRun`, so the chat first run is
+   * unchanged. `fallback` is Dev view's own empty state, for a setup that is finished or skipped.
+   */
+  renderOnboarding?: (
+    context: Readonly<{
+      fallback: JSX.Element
+      /**
+       * Opens the add-project picker, or with an SSH machine's name its folder step there
+       * (adea#326). A project added on this computer starts its first session by itself.
+       */
+      onAddProject: (machine?: string) => void
+      refresh: () => Promise<unknown>
+    }>
+  ) => JSX.Element
+  /** Told how many projects the workspace lists, each time that changes once they are read. */
+  onProjectsListed?: (count: number) => void
 }>
 
 /** What a host's harness launch into a new terminal ended with. */
@@ -1936,7 +1955,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     clearRecoveryNotice()
     props.onSelectionChange?.({ projectId, sessionId })
   }
-  let openAddProjectPanel: (() => void) | undefined
+  let openAddProjectPanel: ((machine?: string) => void) | undefined
   /** Registered by the sidebar: ⌘⇧N opens its New worktree popover (no-op with worktrees off). */
   let openNewWorktree: (() => void) | undefined
   const addProjectFromEmptyState = () => openAddProjectPanel?.()
@@ -2141,6 +2160,22 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       {centerEmpty()}
     </Show>
   )
+  createEffect(
+    () => (bindingsLoaded() && !fixtureMode() ? projects().length : undefined),
+    (count) => {
+      if (count !== undefined) props.onProjectsListed?.(count)
+    }
+  )
+  /** The setup shows only with no project at all: a projection re-read never remounts it. */
+  const onboardingShown = createMemo(
+    () =>
+      centerEmptyChoice({
+        onboarding: Boolean(props.renderOnboarding),
+        firstRun: false,
+        loaded: bindingsLoaded(),
+        projects: projects(),
+      }) === 'onboarding'
+  )
   const centerEmpty = (): JSX.Element => {
     const empty = (
       <DevEmptyView
@@ -2151,11 +2186,26 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         }
       />
     )
+    // A workspace with no project at all gets the host's Dev view setup once the projects
+    // are read (never before, so a person with projects never sees it flash).
+    const renderOnboarding = props.renderOnboarding
+    if (renderOnboarding && onboardingShown())
+      return untrack(() =>
+        renderOnboarding({
+          fallback: empty,
+          onAddProject: (machine) => openAddProjectPanel?.(machine),
+          refresh: loadProjection,
+        })
+      )
     // Projects that have no session yet get the host's first run; a workspace with no
     // project at all gets the placeholder alone, so one add-project screen exists.
     return props.renderFirstRun &&
-      projects().length > 0 &&
-      projects().every((project) => project.sessions.length === 0)
+      centerEmptyChoice({
+        onboarding: false,
+        firstRun: true,
+        loaded: true,
+        projects: projects(),
+      }) === 'first-run'
       ? props.renderFirstRun({
           fallback: empty,
           onAddProject: addProjectFromEmptyState,

@@ -121,6 +121,9 @@ const DevSessionChat = lazyComponent(() =>
 const DevFirstRun = lazyComponent(() =>
   import('./dev-session-chat').then((module) => module.DevFirstRun)
 )
+const DevOnboardingEntry = lazyComponent(() =>
+  import('./dev-onboarding-entry').then((module) => module.DevOnboardingEntry)
+)
 const AgentSessionDevView = lazyComponent(() =>
   import('./agent-session-dev-view').then((module) => module.AgentSessionDevView)
 )
@@ -1179,6 +1182,23 @@ function DesktopWorkspace(props: {
               </WithChatModel>
             </Loading>
           ),
+          // The Dev view setup for a workspace with no project; projects without a session keep
+          // the chat first run below.
+          renderOnboarding: (context) => (
+            <Loading fallback={context.fallback}>
+              <DevOnboardingEntry
+                runtime={devRuntime}
+                settings={desktopSettingsProvider}
+                fallback={context.fallback}
+                onAddProject={context.onAddProject}
+                openLink={(url) => void openExternalUrl(url)}
+              />
+            </Loading>
+          ),
+          onProjectsListed: (count) =>
+            void import('@adea-ai/workspace-ui/dev-onboarding-progress').then(
+              ({ noteDevProjects }) => noteDevProjects(count)
+            ),
           renderFirstRun: (context) => (
             <Loading fallback={context.fallback}>
               <WithChatModel fallback={context.fallback}>

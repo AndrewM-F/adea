@@ -265,6 +265,8 @@
         "./tooltip-style": "client",
         "./window-opacity": "client",
         "./appearance-rows": "client",
+        "./dev-onboarding": "client",
+        "./dev-onboarding-progress": "client",
         "./workspace-settings-sections": "client",
         "./start-surface-settings": "client",
         "./conventional-workspace-shell": "client",
