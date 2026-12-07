@@ -181,6 +181,16 @@ export function mapCoreError(error: unknown): { code: string; message: string } 
   return { code: 'unavailable', message: error instanceof Error ? error.message : String(error) }
 }
 
+const ADDRESS_ORDER = new Intl.Collator('en', { numeric: true })
+
+/** Oldest first; terminals made in the same millisecond by Core's address (`t7` before `t10`). */
+function byCreation(left: AdeaTerminal, right: AdeaTerminal): number {
+  return (
+    left.core.created_ms - right.core.created_ms ||
+    ADDRESS_ORDER.compare(left.core.address, right.core.address)
+  )
+}
+
 export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): TerminalBackend {
   const { core, scope } = input
   const generations = new Map<string, number>()
@@ -434,13 +444,17 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       // The new terminal's size is the viewer's, applied when the first viewer attaches.
       return terminal
     },
+    // In the order the terminals were made, not Core's mirror order: the mirror is rebuilt from
+    // Core's snapshot on every (re)connection, and a list in that order changed between reads and
+    // across a relaunch. A location names its terminals by position ("Terminal 1"), so a reorder
+    // renamed them and moved the button under a click (adea#346).
     list: () => {
       const terminals: AdeaTerminal[] = []
       for (const record of core.terminals().values()) {
         const terminal = adopt(record)
         if (terminal) terminals.push(terminal)
       }
-      return terminals
+      return terminals.toSorted(byCreation)
     },
     get: (terminalId) => {
       // The mirror is keyed by Core's address; the Adea id is the Core name.

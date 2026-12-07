@@ -144,6 +144,20 @@ describe('the polled terminal list', () => {
     expect(next).toEqual([b])
     expect(next[0]).toBe(b)
   })
+
+  // adea#346: the buttons are named by position, so a host listing the same terminals in another
+  // order renamed them and moved another terminal's button under the person's click.
+  test('terminals already listed keep their places whatever order the host lists them in', () => {
+    const a = { id: 'a', state: 'running' } as TerminalRecord
+    const b = { id: 'b', state: 'running' } as TerminalRecord
+    const c = { id: 'c', state: 'running' } as TerminalRecord
+    const previous = [a, b, c]
+    expect(reconcileTerminals(previous, [{ ...c }, { ...a }, { ...b }])).toBe(previous)
+    const d = { id: 'd', state: 'running' } as TerminalRecord
+    const next = reconcileTerminals(previous, [{ ...d }, { ...c }, { ...a }])
+    expect(next.map((terminal) => terminal.id)).toEqual(['a', 'c', 'd'])
+    expect(next[0]).toBe(a)
+  })
 })
 
 describe('a location', () => {
