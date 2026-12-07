@@ -227,3 +227,22 @@ test('the font load covers a file-icon glyph, so the bundled symbols face is rea
   expect(TERMINAL_FONT_SAMPLE.codePointAt(1)).toBeGreaterThanOrEqual(0xe000)
   binding.dispose()
 })
+
+test('a font still loading reads as pending until it commits (adea#348 Q36)', async () => {
+  const pending: ((faces: FontFace[]) => void)[] = []
+  const binding = createTerminalFontBinding(
+    {
+      check: (description) => !description.includes('JetBrains'),
+      load: () => new Promise<FontFace[]>((resolve) => pending.push(resolve)),
+    },
+    () => undefined
+  )
+  binding.update({ fontFamily: 'monospace', fontSize: '12px' })
+  expect(binding.pending()).toBe(false)
+  binding.update({ fontFamily: 'JetBrains Mono, monospace', fontSize: '16px' })
+  expect(binding.pending()).toBe(true)
+  pending[0]?.([])
+  await Promise.resolve()
+  expect(binding.pending()).toBe(false)
+  binding.dispose()
+})

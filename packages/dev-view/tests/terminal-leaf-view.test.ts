@@ -5,9 +5,12 @@
 import { describe, expect, test } from 'bun:test'
 import { createEffect, createMemo, createRoot, createSignal, flush } from 'solid-js'
 
+import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
+
 import { resolveDevSelection, sameDevSelection, type DevSelection } from '../src/selection'
 import {
   resolveTerminalLeafView,
+  runTerminalLookupKey,
   sameSessionBinding,
   sameTerminalLeafView,
 } from '../src/terminal/terminal-leaf-view'
@@ -151,5 +154,59 @@ describe('terminal leaf identity', () => {
     expect(sameDevSelection(recovered, { ...recovered })).toBe(true)
     expect(sameDevSelection(recovered, { ...recovered, reason: 'project_missing' })).toBe(false)
     expect(sameDevSelection(recovered, resolved)).toBe(false)
+  })
+})
+
+// #344 Q11: a relaunch lost the session's split panes. While the saved layout loaded, the default
+// single pane got the run's terminal bound into it, and that edit was stored over the saved splits.
+describe('runTerminalLookupKey', () => {
+  const record = { generation: 3, state: 'active' }
+  const unbound: PaneLeaf = { kind: 'leaf', id: 'dev-terminal-1', pane: 'terminal' }
+
+  test('waits while the session saved layout is loading', () => {
+    expect(
+      runTerminalLookupKey({
+        runtimeSessionId: 'rs_1',
+        record,
+        leaves: [unbound],
+        layoutLoading: true,
+      })
+    ).toBeUndefined()
+  })
+
+  test('looks once the layout is read and a pane has nothing to show', () => {
+    expect(
+      runTerminalLookupKey({
+        runtimeSessionId: 'rs_1',
+        record,
+        leaves: [unbound],
+        layoutLoading: false,
+      })
+    ).toBe('rs_1\u00003\u0000active')
+  })
+
+  test('restored split panes bound to their terminals need no lookup', () => {
+    expect(
+      runTerminalLookupKey({
+        runtimeSessionId: 'rs_1',
+        record,
+        leaves: [
+          { kind: 'leaf', id: 'dev-terminal-1', pane: 'terminal', resourceId: 'term_a' },
+          { kind: 'leaf', id: 'dev-terminal-2', pane: 'terminal', resourceId: 'term_b' },
+        ],
+        layoutLoading: false,
+      })
+    ).toBeUndefined()
+  })
+
+  test('a session with a primary terminal fills its unbound pane itself', () => {
+    expect(
+      runTerminalLookupKey({
+        runtimeSessionId: 'rs_1',
+        record: { ...record, terminalId: 'term_primary' },
+        leaves: [unbound],
+        layoutLoading: false,
+      })
+    ).toBeUndefined()
   })
 })

@@ -48,6 +48,7 @@ import { isDevChordInTerminal } from '../keyboard'
 import { isImeComposing, routePaneKey } from './pane-keys'
 import { attachLazyWebgl, createLazySearch } from './lazy-addons'
 import { createRendererPolicy, surfaceShown } from './renderer-policy'
+import { createAttachGate, createTerminalRepaint, logTerminalPaint } from './terminal-paint'
 import {
   createSearchState,
   searchClose,
@@ -212,6 +213,12 @@ export type TerminalPaneProps = {
    * from a shell are found from the command line instead.
    */
   agentProgram?: CliAgent
+  /**
+   * The agent this terminal ran when a pane last showed it. A pane attaching again sees the
+   * screen repainted but none of the shell's reports, so this names the agent until the shell
+   * reports again (#344 Q11: a Codex pane read "Terminal zsh" after it was shown again).
+   */
+  rememberedAgent?: CliAgent
   /** What the terminal's program last reported about itself (OSC 7501). */
   agentStatus?: { state: string; kind?: string }
   /** Voice input and a file picker for the agent toolbar, when the host has them. */
@@ -279,6 +286,11 @@ const appearance = () => toolbarPreferences().appearance
 const PTY_RESIZE_SETTLE_MS = 100
 /** How often a fit held while the view is hidden checks whether it shows again. */
 const HIDDEN_FIT_POLL_MS = 200
+/**
+ * The longest the stream waits for the terminal font and renderer before it attaches anyway: the
+ * replayed history wraps at the grid's width, so it is written once the grid has its real cells.
+ */
+export const ATTACH_SETTLE_MAX_MS = 1000
 /** The longest a launching harness keeps the pane blank: past it the shell shows as it is. */
 export const HARNESS_LAUNCH_COVER_MAX_MS = 8000
 /** How long a launching harness's terminal may go without a shell event before it is shown. */
@@ -343,6 +355,15 @@ export function TerminalPane(props: TerminalPaneProps) {
   })
   const fit = new FitAddon()
   let terminalDisposed = false
+  // A full redraw and a fresh composite when the renderer changes or the surface shows (#346).
+  const repaint = createTerminalRepaint({
+    terminal,
+    frames: {
+      request: (callback) => requestAnimationFrame(callback),
+      cancel: (handle) => cancelAnimationFrame(handle),
+    },
+    isDisposed: () => terminalDisposed,
+  })
 
   // ── Adea view: blocks in the grid, prompt chips, input, agent toolbar ─────
   const blockTracker = createBlockTracker(terminal)
@@ -449,7 +470,9 @@ export function TerminalPane(props: TerminalPaneProps) {
    * the agent in the moment before that report arrives, and for a shell that reports nothing, so
    * the toolbar shows the agent's logo either way.
    */
-  const [hintedAgent, setHintedAgent] = createSignal<CliAgent>()
+  const [hintedAgent, setHintedAgent] = createSignal<CliAgent | undefined>(
+    untrack(() => props.rememberedAgent)
+  )
   let previousBlockState: string | undefined
   createEffect(
     () => (gridBlocks() ? currentBlock()?.state : undefined),
@@ -1098,6 +1121,8 @@ export function TerminalPane(props: TerminalPaneProps) {
   })
 
   let resizeReported = false
+  /** The surface was on screen at the last fit; false until the first. */
+  let surfaceWasShown = false
   // A drag of a split resizes the surface every frame. The refit runs at most
   // once per animation frame, and the PTY hears the size once it settles: each
   // intermediate size made full-screen programs redraw.
@@ -1129,8 +1154,14 @@ export function TerminalPane(props: TerminalPaneProps) {
     // make the program redraw reflowed. The size stays as it was and the fit waits for the view.
     if (element && !surfaceShown(element)) {
       updateFont?.()
+      surfaceWasShown = false
       fitWhenShown()
       return
+    }
+    // Shown again (or for the first time): the compositor may still hold an older picture.
+    if (element && !surfaceWasShown) {
+      surfaceWasShown = true
+      repaint.request()
     }
     const cols = terminal.cols
     const rows = terminal.rows
@@ -1181,7 +1212,12 @@ export function TerminalPane(props: TerminalPaneProps) {
         if (sizeChanged) terminal.options.fontSize = typography.fontSize
       })
     }
-    const fontBinding = createTerminalFontBinding(element.ownerDocument.fonts, applyTypography)
+    // Set below once the stream waits on the font; the binding commits a pending load through it.
+    let fontReady: (() => void) | undefined
+    const fontBinding = createTerminalFontBinding(element.ownerDocument.fonts, (typography) => {
+      applyTypography(typography)
+      fontReady?.()
+    })
     cleanups.push(() => fontBinding.dispose())
     cleanups.push(
       observeTerminalTheme(element, (theme, styles) => {
@@ -1346,7 +1382,22 @@ export function TerminalPane(props: TerminalPaneProps) {
       transport.write(ENCODER.encode(data))
     })
     cleanups.push(() => typedInput.dispose())
-    transport.start(props.fromSequence)
+    // The replay is history written for the PTY's width: it starts once the font and the renderer
+    // have settled the grid's cells, after a last fit (#348 Q36). Input and a resize queue until
+    // then, and a pane that stays hidden attaches after the bound all the same.
+    const fromSequence = props.fromSequence
+    const attachGate = createAttachGate({
+      waitFor: ['font', 'renderer'],
+      maxWaitMs: ATTACH_SETTLE_MAX_MS,
+      start: () => {
+        if (terminalDisposed) return
+        fitAndReportResize()
+        transport.start(fromSequence)
+      },
+    })
+    cleanups.push(() => attachGate.dispose())
+    if (!fontBinding.pending()) attachGate.ready('font')
+    else fontReady = () => attachGate.ready('font')
     // Input queues until the stream opens, so the command reaches the shell once it reads.
     const initialCommand = props.initialCommand
     if (initialCommand && transport.write(ENCODER.encode(`${initialCommand}\r`))) {
@@ -1359,15 +1410,28 @@ export function TerminalPane(props: TerminalPaneProps) {
     )
     if (unsubscribe) cleanups.push(unsubscribe)
     // WebGL is an enhancement over the DOM renderer that is already live: fetch
-    // it only now that the terminal is open, fitted and attached. A failed
-    // import, a failed context or an unmount mid-download leaves DOM drawing.
+    // it only now that the terminal is open and fitted. A failed import, a
+    // failed context or an unmount mid-download leaves DOM drawing. Either way
+    // the renderer is settled, and the stream may start (see the gate above).
     void attachLazyWebgl({
       terminal,
       policy,
       load: () => import('@xterm/addon-webgl'),
       isDisposed: () => terminalDisposed,
-      onPolicyChange: () => setPolicyVersion((version) => version + 1),
-    })
+      onPolicyChange: () => {
+        setPolicyVersion((version) => version + 1)
+        // The canvas took over from the DOM rows (or gave back): draw it all again (#346).
+        repaint.request()
+        logTerminalPaint('renderer', element.ownerDocument, policy.snapshot().active)
+      },
+    }).finally(() => attachGate.ready('renderer'))
+    // The window shows again: the compositor may hold an older frame of the surface.
+    const onVisibility = () => {
+      if (element.ownerDocument.visibilityState === 'visible') repaint.request()
+    }
+    element.ownerDocument.addEventListener('visibilitychange', onVisibility)
+    cleanups.push(() => element.ownerDocument.removeEventListener('visibilitychange', onVisibility))
+    logTerminalPaint('shown', element.ownerDocument, policy.snapshot().active)
     setOpened(true)
     return () => {
       for (const cleanup of cleanups.toReversed()) cleanup()
@@ -1437,6 +1501,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (ptyResizeTimer !== undefined) clearTimeout(ptyResizeTimer)
     if (hiddenFitTimer !== undefined) clearTimeout(hiddenFitTimer)
     observer.disconnect()
+    repaint.dispose()
     transport.dispose()
     terminal.dispose()
   })

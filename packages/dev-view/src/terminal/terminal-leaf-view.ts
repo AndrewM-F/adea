@@ -8,7 +8,9 @@
  * RuntimeTerminalPane, which re-listed, re-attached and replayed the whole
  * scrollback. The renderer now keys on this view, compared structurally.
  */
-import type { Scope } from '@adea-ai/types/dev-runtime'
+import type { PaneLeaf, Scope } from '@adea-ai/types/dev-runtime'
+
+import { isTerminalPlaceholderLeaf } from './terminal-close'
 
 export type TerminalLeafView =
   | Readonly<{ kind: 'no-runtime' | 'no-session' | 'no-worktree' | 'placeholder' | 'unbound' }>
@@ -94,4 +96,30 @@ export function sameSessionBinding<T extends SessionBinding>(
       previous.generation === next.generation &&
       previous.state === next.state)
   )
+}
+
+/**
+ * Whether the session's run terminal should be looked for now, as a key that changes when the
+ * session's run may have changed; undefined when not. Never while the session's saved layout is
+ * still loading: the pane on screen is then the default one, and binding the run's terminal into
+ * it was stored over the saved layout as an edit, so a relaunch lost its split panes (#344 Q11).
+ */
+export function runTerminalLookupKey(input: {
+  runtimeSessionId: string
+  record: Readonly<{ terminalId?: string; generation?: number; state: string }>
+  leaves: readonly PaneLeaf[]
+  /** The session's stored layout is still being read. */
+  layoutLoading: boolean
+}): string | undefined {
+  if (input.layoutLoading) return undefined
+  const empty = input.leaves.some(
+    (leaf) =>
+      leaf.pane === 'terminal' &&
+      (isTerminalPlaceholderLeaf(leaf) ||
+        (leaf.resourceId === undefined && !input.record.terminalId))
+  )
+  if (!empty) return undefined
+  // The record's generation and state move when a run starts or ends: each asks again. A key, so
+  // a layout change that leaves the pane empty does not read the runs again.
+  return `${input.runtimeSessionId}\u0000${input.record.generation ?? ''}\u0000${input.record.state}`
 }
