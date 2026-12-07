@@ -169,7 +169,8 @@ test.describe('the task board survives a transient workspace refetch failure', (
     )
 
     await openSignedInApp(page)
-    const row = page.getByRole('button', { name: 'Board Resilience Lane', exact: true })
+    // The accessible name includes the workspace's unread badge when it is present.
+    const row = page.getByRole('button', { name: /^Board Resilience Lane(?: \d+ unread)?$/ })
     await expect(row).toBeVisible()
     await row.click()
     const composer = page.getByRole('textbox', { name: 'Message' }).first()
