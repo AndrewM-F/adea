@@ -3,7 +3,8 @@
 Adea is a local-first agentic development environment: a Solid web app (TanStack Start and Vite)
 and an Electrobun desktop shell, with Octy as the lead agent. Bun workspaces, `bun.lock`. GitLab
 ([gitlab.com/adea-ai/ade/adea](https://gitlab.com/adea-ai/ade/adea)) is the forge; GitHub is a
-read-only mirror, so never open issues or pull requests there. Nested `AGENTS.md` files and module
+read-only code mirror. Contributors may report issues on Adea's personal GitHub mirror, but pull
+requests are disabled. Open every merge request on GitLab. Nested `AGENTS.md` files and module
 specs take precedence for their directory.
 
 ## Safety
