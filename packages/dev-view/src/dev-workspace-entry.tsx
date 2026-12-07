@@ -89,6 +89,7 @@ import type { LayoutStorage } from './layout/storage'
 import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
 import type { CanonicalRuntimeBinding } from './utility-context'
+import { createRuntimeGuestBridge, restartSandbox } from './execution/sandbox-session'
 import {
   createSessionContextResolver,
   createSessionRoutedRuntime,
@@ -686,12 +687,44 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   >(undefined)
   const sessionContexts = createSessionContextResolver(setSessionExecution)
   onCleanup(() => sessionContexts.dispose())
+  /** A Sandbox session's guest (adea#329): its Files, search and Source control reads. */
+  const sandboxGuest = createRuntimeGuestBridge(props.runtime, () =>
+    props.runtime.preferenceScope?.()
+  )
   const sessionRoutingAuthority = (): SessionRoutingAuthority => {
     const scope = props.runtime.preferenceScope?.()
     const state = props.runtime.state()
     return {
       ...(scope ? { runtimeHostId: deviceFolderHostId(scope.runtimeNodeId) } : {}),
       granted: !(state.status === 'unavailable' && state.reason === 'runtime_node_revoked'),
+      guest: sandboxGuest,
+    }
+  }
+  /** Bumped to read the selected session's context again (a sandbox starting or restarted). */
+  const [contextEpoch, setContextEpoch] = createCurrentSignal(0)
+  /** The selected Sandbox session's guest folder, once its sandbox is ready. */
+  const sandboxGuestPath = () => {
+    const context = sessionExecution()
+    return context?.mode === 'sandbox' &&
+      context.state === 'ready' &&
+      context.resource.kind === 'sandbox'
+      ? context.resource.guestPath
+      : undefined
+  }
+  /** Restart, for a Sandbox session whose sandbox stopped (a Docker Sandboxes restart, say). */
+  const sessionToolAction = (): Readonly<{ label: string; run: () => void }> | undefined => {
+    const context = sessionExecution()
+    const scope = props.runtime.preferenceScope?.()
+    if (context?.mode !== 'sandbox' || context.state !== 'stopped' || !scope) return undefined
+    return {
+      label: 'Restart',
+      run: () => {
+        void restartSandbox(props.runtime, scope, context.sessionId).then(
+          () => setContextEpoch((epoch) => epoch + 1),
+          (reply: { error?: { message?: string } }) =>
+            reportTerminalFailure(reply?.error?.message ?? 'The sandbox could not restart.')
+        )
+      },
     }
   }
   const routedRuntime = createSessionRoutedRuntime(props.runtime, {
@@ -944,6 +977,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           session.state,
           session.executionMode,
           status,
+          contextEpoch(),
         ]),
         scope,
         projectId,
@@ -961,6 +995,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         resolve: () =>
           readSessionExecutionContext(props.runtime, next.scope, next.projectId, next.session),
       })
+    }
+  )
+  // A sandbox still being made is read again until it is ready or failed.
+  createEffect(
+    () => {
+      const context = sessionExecution()
+      return context?.mode === 'sandbox' && context.state === 'preparing'
+    },
+    (preparing) => {
+      if (!preparing) return undefined
+      const timer = setTimeout(() => setContextEpoch((epoch) => epoch + 1), 2_000)
+      return () => clearTimeout(timer)
     }
   )
   // Chat needs a host surface and a selected session; otherwise the session stays a terminal.
@@ -1457,9 +1503,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       setAnnouncement('The default harness is still starting.')
       return
     }
-    const refusedHarness = await sessionToolRefusal('harness_tui')
-    if (refusedHarness) {
-      reportTerminalFailure(refusedHarness)
+    if (await sessionToolRefusal('harness_tui')) {
+      // A context that runs terminals but not harnesses (a Sandbox session) opens a shell; one
+      // that runs neither says so through the terminal's own refusal.
+      await startTerminal('device-default', leafId)
       return
     }
     let fallback = launch === undefined
@@ -2742,6 +2789,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                   const result = sessionTool(tool)
                   return result?.state === 'unavailable' ? result.label : undefined
                 }}
+                sessionToolAction={() =>
+                  browseCheckoutId() || fixtureMode() ? undefined : sessionToolAction()
+                }
+                guestPath={browseCheckoutId() ? undefined : sandboxGuestPath()}
                 sessionWorktreeId={filesWorktreeId()}
                 location={browseCheckoutId() ? undefined : selectedLocation()}
                 scope={activeScope()}
@@ -3103,11 +3154,27 @@ function PaneProviderState(props: {
   )
 }
 
-/** A session tool its context cannot run now, by its label (adea#338). */
-function SessionToolState(props: { label: string }) {
+/** A session tool its context cannot run now, by its label (adea#338), with its one action. */
+function SessionToolState(props: {
+  label: string
+  action?: Readonly<{ label: string; run: () => void }> | undefined
+}) {
   return (
     <div class="dev-pane-state" data-session-tool-state="">
       <p class="dev-pane-state__line">{props.label}</p>
+      <Show when={props.action}>
+        {(action) => (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-session-tool-action=""
+            onClick={() => action().run()}
+          >
+            {action().label}
+          </Button>
+        )}
+      </Show>
     </div>
   )
 }
@@ -3135,6 +3202,13 @@ function FileSourceControlSlot(props: {
    * label instead of reading any other folder.
    */
   sessionToolLabel?: (tool: SessionTool) => string | undefined
+  /** What the person can do about that label (Restart a stopped sandbox), when anything. */
+  sessionToolAction?: () => Readonly<{ label: string; run: () => void }> | undefined
+  /**
+   * A Sandbox session's working folder in its guest, once ready: the bar names it, and nothing
+   * reads the host checkout the session started from.
+   */
+  guestPath?: string | undefined
   /**
    * The open editor file's relative path, when it belongs to the session's
    * worktree — the Files tree marks that row as selected.
@@ -3178,6 +3252,7 @@ function FileSourceControlSlot(props: {
       setBranch(undefined)
       setRoot(undefined)
       if (!scope || !ready || (scoped && worktreeId === undefined)) return
+      if (untrack(() => props.guestPath) !== undefined) return
       void resolveWorktreeContext(props.runtime, scope, worktreeId)
         .then((context) => {
           // The worktree read names the full ref; the bar names the branch as a person reads it.
@@ -3194,6 +3269,7 @@ function FileSourceControlSlot(props: {
   const barLabel = () => {
     const folder = props.location
     if (folder) return `${folder.machine}: ${folder.root.label}`
+    if (props.guestPath !== undefined) return shownPane() === 'files' ? props.guestPath : undefined
     return shownPane() === 'files' ? (root() ?? branch()) : branch()
   }
   const barIcon = () => (props.location || shownPane() === 'files' ? 'folder' : 'branch')
@@ -3227,7 +3303,7 @@ function FileSourceControlSlot(props: {
     }
     const label = pane === 'files' ? filesLabel() : sourceControlLabel()
     if (runtimeReady() && label !== undefined && (pane === 'files' || pane === 'source_control'))
-      return <SessionToolState label={label} />
+      return <SessionToolState label={label} action={props.sessionToolAction?.()} />
     if (pane === 'files') {
       return runtimeReady() ? (
         <FilesPane

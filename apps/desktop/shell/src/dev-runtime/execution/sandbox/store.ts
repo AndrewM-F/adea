@@ -35,6 +35,8 @@ export type SandboxRecord = Readonly<{
   baseSha?: string
   /** The in-guest tmux sessions panes were started in. */
   panes: readonly string[]
+  /** Which host terminal shows which pane, so a pane whose terminal is gone can be reattached. */
+  paneTerminals?: Readonly<Record<string, string>>
   /** Host ports published for the session (`sbx port publish`), host → guest. */
   ports: readonly Readonly<{ hostPort: number; guestPort: number }>[]
   generation: number

@@ -169,7 +169,9 @@ import { createGitRemoteEnvResolver } from './connections/transport-env'
 import { createPiSessionResolver } from './pi-sessions/resolver'
 import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
 import { createHostExecutionProviders, type HostExecutionProviders } from './execution'
-import { createSbxRunner } from './execution/sandbox/sbx'
+import { createSbxRunner, findSbx } from './execution/sandbox/sbx'
+import { registerSandboxRuntime } from './execution/sandbox/register'
+import { createSandboxSessions, type SandboxSessions } from './execution/sandbox/sessions'
 import { fileSandboxStore } from './execution/sandbox/store'
 import { machinePrerequisitesOf } from './execution/prerequisites'
 import type { MachinePrerequisites } from '../../../../../packages/types/src/machine-prerequisites'
@@ -638,8 +640,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     input.scope && input.piHost
       ? createPiSessionResolver({ scope: input.scope, host: input.piHost })
       : undefined
+  // Sandbox sessions (adea#329), late-bound: the Sandbox provider composes with the other
+  // execution providers below, after the session register and the terminal runtime.
+  let sandboxSessions: SandboxSessions | undefined
   const projectSession = input.scope
     ? registerProjectSessionRuntime({
+        sandbox: () => sandboxSessions,
         assertSessionInputAvailable: (id) => harness?.checkpoints.assertInputAvailable(id),
         authority: input.authority,
         dataDir: input.dataDir,
@@ -1070,6 +1076,19 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           scope: input.scope,
           runtimeRoot: input.runtimeRoot,
           resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot ?? null,
+          // A Sandbox session's terminals are panes in its guest (adea#329), never host shells.
+          sandbox: {
+            isSandboxSession: (id) => sandboxSessions?.isSandboxSession(id) === true,
+            launch: (id, terminalId, live) => {
+              if (!sandboxSessions)
+                return Promise.reject({
+                  code: 'capability_unavailable',
+                  retryable: false,
+                  message: 'Sandboxes are not available on this machine.',
+                } satisfies DevError)
+              return sandboxSessions.terminalLaunch(id, terminalId, live)
+            },
+          },
           // A shell (New terminal, or the fallback when a harness is refused) re-proves the root too.
           ...(assertSessionRoot ? { assertWorktreeRoot: assertSessionRoot } : {}),
           ...(machineRoots ? machineTerminalTargets(machineRoots) : {}),
@@ -1299,6 +1318,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           },
         })
       : undefined
+  if (execution?.sandbox && input.scope) {
+    sandboxSessions = createSandboxSessions({
+      provider: execution.sandbox,
+      hostId: deviceFolderHostId(input.scope.runtimeNodeId),
+      session: (id) => projectSession?.getSession(id),
+      basePath: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot,
+      sbxExecutable: () => findSbx(),
+    })
+    registerSandboxRuntime({ authority: input.authority, sessions: sandboxSessions })
+  }
 
   // Files/search + local git (#399): the providers consume the worktree
   // service's canonical roots through the same narrow resolution seam the

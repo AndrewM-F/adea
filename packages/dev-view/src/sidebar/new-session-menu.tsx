@@ -1,7 +1,8 @@
 // The chevron beside New session (adea#325), in both tab orientations: the + starts a session the
 // inherited way (session > project > machine default), and this menu starts one in a chosen mode
-// for that session only. Each mode shows its icon; the default is marked; a mode the machine cannot
-// run is disabled with the reason, and one that needs setup offers it. In a project with more than
+// for that session only. Each mode shows its icon; the default is marked; a mode that cannot start
+// now is disabled with its one-line reason, and one that needs setup is followed by its Set up
+// action (Settings › Machines › Execution, #330). In a project with more than
 // one folder it also lists "Start in". Execution settings opens Settings › Machines › Execution on
 // the project's machine.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -40,16 +41,21 @@ export type NewSessionModeMenu = Readonly<{
   onOpenSettings?: () => void
 }>
 
-/** The row's trailing words: why a mode cannot start, or that it needs setup first. */
+/** The row's trailing words: why a mode cannot start now, in one line. */
 export function modeChoiceDetail(capability: ExecutionModeCapability): string | undefined {
-  if (capability.state === 'unsupported') return capability.hint
-  if (capability.state === 'needs_setup') return 'Set up'
-  return undefined
+  return capability.state === 'ready' ? undefined : capability.hint
 }
 
 /** What a person should know before starting this mode, such as Local's shared folder (#327). */
 export function modeChoiceNote(capability: ExecutionModeCapability): string | undefined {
   return capability.state === 'ready' ? capability.note : undefined
+}
+
+/** The modes that need setup before they can start: each gets its Set up action. */
+export function setupModes(
+  modes: readonly ExecutionModeCapability[]
+): readonly ExecutionModeCapability[] {
+  return modes.filter((capability) => capability.state === 'needs_setup')
 }
 
 export function NewSessionMenu(props: {
@@ -89,14 +95,9 @@ export function NewSessionMenu(props: {
                     data-dev-new-session-mode={capability().mode}
                     data-state={capability().state}
                     title={modeChoiceNote(capability())}
-                    disabled={
-                      capability().state === 'unsupported' ||
-                      (capability().state === 'needs_setup' && !menu().onSetup)
-                    }
+                    disabled={capability().state !== 'ready'}
                     onSelect={() => {
                       if (capability().state === 'ready') menu().onStart(capability().mode)
-                      else if (capability().state === 'needs_setup')
-                        menu().onSetup?.(capability().mode)
                     }}
                   >
                     <ExecutionModeIcon mode={capability().mode} />
@@ -112,6 +113,20 @@ export function NewSessionMenu(props: {
                       <Check class="ms-auto size-4" aria-hidden="true" />
                       <span class="sr-only">(default)</span>
                     </Show>
+                  </DropdownMenuItem>
+                )}
+              </For>
+              <For
+                each={menu().onSetup ? setupModes(menu().modes) : []}
+                keyed={(capability) => capability.mode}
+              >
+                {(capability) => (
+                  <DropdownMenuItem
+                    data-dev-new-session-setup={capability().mode}
+                    onSelect={() => menu().onSetup?.(capability().mode)}
+                  >
+                    <Settings2 aria-hidden="true" />
+                    <span class="truncate">{`Set up ${EXECUTION_MODE_LABELS[capability().mode]}`}</span>
                   </DropdownMenuItem>
                 )}
               </For>

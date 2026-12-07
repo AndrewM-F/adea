@@ -154,7 +154,8 @@ describe('Dev Runtime operation registry', () => {
     // Plain push to any remote (GitLab nested groups included) adds dev.git.pushPlan and pushCommit.
     // Execution prerequisites (adea#330) add dev.prerequisites.status, install, cancel and defer.
     // LAN discovery (adea#331) adds dev.machine.nearby.
-    expect(devOperations).toHaveLength(320)
+    // Sandbox sessions (adea#329) add dev.sandbox.status, restart and guest.
+    expect(devOperations).toHaveLength(323)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

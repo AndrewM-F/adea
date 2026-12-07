@@ -375,6 +375,24 @@ export type SandboxExecutionProvider = ExecutionProvider &
     restart(context: SessionExecutionContext): Promise<SessionExecutionContext>
     /** The `sbx exec -it … tmux new-session -A` a pane runs: attaches when it exists. */
     paneLaunch(context: SessionExecutionContext, paneId: string): SandboxPaneLaunch
+    /**
+     * The pane a new host terminal shows: a pane whose guest tmux session is still running but
+     * whose terminal is gone (an app or terminal host restart) is reattached, else a new one.
+     */
+    claimPane(
+      context: SessionExecutionContext,
+      terminalId: string,
+      liveTerminalIds: readonly string[]
+    ): Promise<SandboxPaneLaunch>
+    /** Why Sandbox can or cannot start on this machine now. */
+    readiness(): Promise<Readonly<{ state: SandboxCapabilityState; hint: string }>>
+    /** Runs one `sh -c` script in the guest's working folder (`$1`); never starts a stopped one. */
+    guestRun(
+      context: SessionExecutionContext,
+      script: string,
+      args?: readonly string[],
+      timeoutMs?: number
+    ): Promise<SbxResult>
     publishPort(context: SessionExecutionContext, guestPort: number): Promise<SandboxPort>
     unpublishPort(context: SessionExecutionContext, hostPort: number): Promise<void>
     workState(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
@@ -730,6 +748,30 @@ export function createSandboxExecutionProvider(
     await input.git(['remote', 'remove', `sandbox-${record.name}`], record.basePath)
   }
 
+  /** The `sbx exec -it … tmux new-session -A` a pane runs. */
+  function launchPane(context: SessionExecutionContext, paneId: string): SandboxPaneLaunch {
+    const record = requireRecord(routableExecutionContext(context))
+    if (record.state !== 'running')
+      throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+    const tmuxSession = safePane(paneId)
+    if (!record.panes.includes(tmuxSession)) save(record, { panes: [...record.panes, tmuxSession] })
+    return {
+      tmuxSession,
+      args: [
+        'exec',
+        '-it',
+        record.name,
+        'tmux',
+        'new-session',
+        '-A',
+        '-s',
+        tmuxSession,
+        '-c',
+        record.guestPath!,
+      ],
+    }
+  }
+
   return {
     mode: 'sandbox',
 
@@ -879,7 +921,13 @@ export function createSandboxExecutionProvider(
     },
 
     async remove(context): Promise<void> {
-      const record = requireRecord(context)
+      let record = requireRecord(context)
+      // `sbx stop` drops the `sandbox-<name>` remote and `sbx run -d` restores it (device run,
+      // sbx 0.55.0): start a stopped sandbox so its branch can be fetched before it goes.
+      if (record.state === 'stopped' && record.source === 'clone') {
+        const started = await sbx(['run', '-d', '--name', record.name], 300_000)
+        if (started.exitCode === 0) record = save(record, {})
+      }
       await exportWork(record)
       const removed = await sbx(['rm', '--force', record.name], 300_000)
       if (removed.exitCode !== 0 && (await listed(record.name)) !== 'missing')
@@ -889,29 +937,47 @@ export function createSandboxExecutionProvider(
       input.store.delete(record.sessionId)
     },
 
-    paneLaunch(context, paneId): SandboxPaneLaunch {
-      const ready = routableExecutionContext(context)
-      const record = requireRecord(ready)
+    paneLaunch: launchPane,
+
+    async claimPane(context, terminalId, liveTerminalIds): Promise<SandboxPaneLaunch> {
+      const record = requireRecord(routableExecutionContext(context))
       if (record.state !== 'running')
         throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
-      const tmuxSession = safePane(paneId)
-      if (!record.panes.includes(tmuxSession))
-        save(record, { panes: [...record.panes, tmuxSession] })
-      return {
-        tmuxSession,
-        args: [
-          'exec',
-          '-it',
-          record.name,
-          'tmux',
-          'new-session',
-          '-A',
-          '-s',
-          tmuxSession,
-          '-c',
-          record.guestPath!,
-        ],
+      const live = new Set(liveTerminalIds)
+      const kept: Record<string, string> = {}
+      for (const [terminal, pane] of Object.entries(record.paneTerminals ?? {}))
+        if (live.has(terminal)) kept[terminal] = pane
+      const shown = new Set(Object.values(kept))
+      const guestPanes = (await tmuxSessions(record.name)) ?? []
+      const orphan = record.panes.find((pane) => guestPanes.includes(pane) && !shown.has(pane))
+      const pane =
+        orphan ?? `p-${createHash('sha256').update(terminalId).digest('hex').slice(0, 12)}`
+      kept[terminalId] = pane
+      // Panes whose guest session is gone are dropped; the claimed one is kept.
+      const panes = record.panes.filter((entry) => guestPanes.includes(entry) || entry === pane)
+      save(record, { paneTerminals: kept, panes: panes.includes(pane) ? panes : [...panes, pane] })
+      return launchPane(context, pane)
+    },
+
+    async readiness() {
+      let status: DockerSandboxesStatus | undefined
+      try {
+        status = await input.docker()
+      } catch {
+        status = undefined
       }
+      return sandboxCapabilityState(status)
+    },
+
+    async guestRun(context, script, args = [], timeoutMs): Promise<SbxResult> {
+      const record = requireRecord(routableExecutionContext(context))
+      if (record.state !== 'running' || !record.guestPath)
+        throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+      // Exec would start a stopped sandbox: a guest read never does that behind the person.
+      const entry = await listed(record.name)
+      if (entry === 'missing' || (entry !== 'unknown' && entry.state !== 'running'))
+        throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+      return guest(record.name, script, [record.guestPath, ...args], timeoutMs)
     },
 
     async publishPort(context, guestPort): Promise<SandboxPort> {

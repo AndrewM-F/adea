@@ -265,7 +265,9 @@ export async function startSessionOn(
   runtime: Execute,
   scope: Scope,
   projectId: string,
-  record: Pick<DevNavWorktreeRecord, 'id' | 'repoId'>
+  record: Pick<DevNavWorktreeRecord, 'id' | 'repoId'>,
+  /** Recorded once on the session; Sandbox (adea#329) starts from the main checkout. */
+  executionMode?: 'sandbox'
 ): Promise<
   DevNavActionResult<
     Readonly<{ id: string; generation: number; worktreeId: string; repoId: string }>
@@ -279,7 +281,12 @@ export async function startSessionOn(
     devOperationMetadataFor_dev_session_create,
     {
       scope,
-      body: { projectId, repoId, worktreeId: record.id },
+      body: {
+        projectId,
+        repoId,
+        worktreeId: record.id,
+        ...(executionMode ? { executionMode } : {}),
+      },
       idempotencyKey: crypto.randomUUID(),
     }
   )

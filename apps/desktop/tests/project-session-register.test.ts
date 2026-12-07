@@ -956,6 +956,73 @@ describe('project/session authority store', () => {
     }
   })
 
+  test('a Sandbox session is created only when the provider is ready, from the main checkout', async () => {
+    // Without a Sandbox provider, and from a worktree, it is refused; with one it is Sandbox.
+    expectCode(() => sessionCreateExecutionMode('sandbox', 'primary'), 'capability_unavailable')
+    expectCode(() => sessionCreateExecutionMode('sandbox', 'managed', true), 'identity_mismatch')
+    expect(sessionCreateExecutionMode('sandbox', 'primary', true)).toBe('sandbox')
+
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      let readiness: 'ready' | 'signed_out' = 'signed_out'
+      const started: string[] = []
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        validateSessionCreation: () => ({ worktreeKind: 'primary' }),
+        sandbox: () => ({
+          async assertReady() {
+            if (readiness !== 'ready')
+              throw {
+                code: 'capability_unavailable',
+                retryable: false,
+                message: 'Sign in to Docker with sbx login.',
+              }
+          },
+          start: (created) => void started.push(created.id),
+        }),
+      })
+      runtime.upsertProject(project)
+      const create = (key: string) =>
+        provider(
+          runtime,
+          'dev.session.create'
+        )(
+          command(
+            {
+              projectId: project.id,
+              repoId: project.repoIds[0]!,
+              worktreeId: '00000000-0000-4000-8000-000000000052',
+              executionMode: 'sandbox',
+            },
+            scope,
+            { idempotencyKey: key }
+          )
+        ) as Promise<RuntimeSession>
+      // Not ready: the capability's own state, and no session (no Local one instead).
+      await expect(create('sandbox-1')).rejects.toMatchObject({
+        code: 'capability_unavailable',
+        message: 'Sign in to Docker with sbx login.',
+      })
+      const listed = () =>
+        (
+          provider(runtime, 'dev.session.list')(command({})) as { items: RuntimeSession[] }
+        ).items.filter((entry) => entry.projectId === project.id)
+      expect(listed()).toEqual([])
+      expect(started).toEqual([])
+
+      readiness = 'ready'
+      const created = await create('sandbox-2')
+      expect(created.executionMode).toBe('sandbox')
+      expect(created.worktreeId).toBe('00000000-0000-4000-8000-000000000052')
+      expect(started).toEqual([created.id])
+      expect(listed().map((entry) => entry.id)).toEqual([created.id])
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('a person closes a session whose generation moved on since the list read it', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {
