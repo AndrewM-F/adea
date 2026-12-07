@@ -240,6 +240,38 @@ describe("a machine's default", () => {
     expect(prefs.writes.length).toBe(2)
   })
 
+  // #336 Q10 (omarchy): with Local the default and GitButler on the checkout, Settings let a
+  // project override pick Worktree, and New session then failed. The override keeps the default,
+  // so GitButler's hold applies to it: Worktree is unavailable there, with its one-line reason.
+  test("a project override can't pick Worktree while GitButler manages the checkout", async () => {
+    const held = await readMachineExecution(local!, {
+      local: localPreferences({ executionMode: 'local', worktrees: 'off' }).local,
+      gitbutlerStatus: async () => gitbutler({ worktrees: false }),
+      browserPlatform: 'Linux x86_64',
+    })
+    expect(held.capabilities.worktree.state).toBe('ready')
+    expect(held.projectCapabilities.worktree).toMatchObject({
+      state: 'unsupported',
+      reason: 'machine_mode',
+      hint: 'GitButler manages this checkout. Make Worktree the default to use worktrees.',
+    })
+    expect(held.projectCapabilities.local.state).toBe('ready')
+    // With Worktree the default, or without GitButler, an override may pick it.
+    for (const [preference, worktrees] of [
+      [{ executionMode: 'worktree', worktrees: 'on' }, true],
+      [{ executionMode: 'local', worktrees: 'off' }, undefined],
+    ] as const) {
+      const free = await readMachineExecution(local!, {
+        local: localPreferences(preference).local,
+        ...(worktrees === undefined
+          ? {}
+          : { gitbutlerStatus: async () => gitbutler({ worktrees }) }),
+        browserPlatform: 'Linux x86_64',
+      })
+      expect(free.projectCapabilities.worktree.state).toBe('ready')
+    }
+  })
+
   test('another machine stores its default through dev.machine.describe; read-only writes nothing', async () => {
     const { runtime, commands } = fakeRuntime()
     const prefs = localPreferences({ executionMode: null, worktrees: 'auto' })

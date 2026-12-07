@@ -1969,7 +1969,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.session.get': {
-    body: '{ runtimeSessionId: string }',
+    body: '{ runtimeSessionId: string; includeWork?: boolean }',
     capabilities: ['dev.session.read'],
     reply: 'RuntimeSession',
     resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },

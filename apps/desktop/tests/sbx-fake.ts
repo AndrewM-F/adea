@@ -73,7 +73,19 @@ export type FakeOptions = {
 export function fakeSbx(options: FakeOptions = {}) {
   const sandboxes = new Map<
     string,
-    { state: 'running' | 'stopped'; tmux: Set<string>; ports: Set<string>; dirty: boolean }
+    {
+      state: 'running' | 'stopped'
+      tmux: Set<string>
+      ports: Set<string>
+      /** A changed tracked file in the guest. */
+      dirty: boolean
+      /** Untracked (not ignored) guest files. */
+      untracked: string[]
+      /** Commits after the start; by default one while dirty, as before. */
+      commits?: number
+      /** Guest export scripts that fail (the guest answers, the export does not). */
+      failing: Set<'status' | 'changes' | 'untracked'>
+    }
   >()
   const calls: string[][] = []
   const guestScripts: { script: string; args: string[] }[] = []
@@ -102,7 +114,14 @@ export function fakeSbx(options: FakeOptions = {}) {
     }
     if (verb === 'create') {
       const name = rest[rest.indexOf('--name') + 1]!
-      sandboxes.set(name, { state: 'stopped', tmux: new Set(), ports: new Set(), dirty: false })
+      sandboxes.set(name, {
+        state: 'stopped',
+        tmux: new Set(),
+        ports: new Set(),
+        dirty: false,
+        untracked: [],
+        failing: new Set(),
+      })
       return ok(`created ${name}`)
     }
     if (verb === 'run') {
@@ -160,9 +179,21 @@ export function fakeSbx(options: FakeOptions = {}) {
       if (script.includes('tmux ls')) return ok([...box.tmux].join('\n'))
       if (script.startsWith('cd "$1" && git rev-parse --show-toplevel')) return ok(`${top}\n`)
       if (script.includes('format-patch')) return ok('Subject: [PATCH] s1\n')
-      if (script.includes('git diff --cached')) return ok(box.dirty ? 'diff --git a/x b/x\n' : '')
-      if (script.includes('git status --porcelain && echo'))
-        return ok(box.dirty ? ' M x\n@@\n1\n' : '@@\n0\n')
+      if (script.includes('git diff --cached')) {
+        if (box.failing.has('changes')) return fail('fatal: unable to write index', 128)
+        const files = [...(box.dirty ? ['x'] : []), ...box.untracked]
+        return ok(files.map((file) => `diff --git a/${file} b/${file}\n`).join(''))
+      }
+      if (script.includes('git ls-files --others')) {
+        if (box.failing.has('untracked')) return fail('tar: not found', 127)
+        return ok(Buffer.from(`tar:${box.untracked.join(',')}`).toString('base64'))
+      }
+      if (script.includes('git status --porcelain --untracked-files=all && echo')) {
+        if (box.failing.has('status')) return fail('fatal: not a git repository', 128)
+        const lines = [...(box.dirty ? [' M x'] : []), ...box.untracked.map((file) => `?? ${file}`)]
+        const commits = box.commits ?? (box.dirty ? 1 : 0)
+        return ok(`${lines.map((line) => `${line}\n`).join('')}@@\n${commits}\n`)
+      }
       const scripted = options.guest?.(script, scriptArgs)
       if (scripted) return scripted
       if (script.includes('ss -ltnH'))

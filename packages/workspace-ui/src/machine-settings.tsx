@@ -334,14 +334,21 @@ function MachineExecution(props: {
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal<string>()
   /** What each mode can do there, with what the machine still lacks (#330). */
-  const capabilities = () => {
-    const current = snapshot()
-    if (!current) return undefined
+  const withReport = (base: MachineExecutionSnapshot['capabilities']) => {
     const report = props.fleet.state(props.target.id).report
     return withPrerequisites(
-      current.capabilities,
+      base,
       report ? machinePrerequisiteSnapshot(props.target.id, report) : undefined
     )
+  }
+  const capabilities = () => {
+    const current = snapshot()
+    return current ? withReport(current.capabilities) : undefined
+  }
+  /** What a project override can choose: Worktree stays off while GitButler manages the checkout. */
+  const projectCapabilities = () => {
+    const current = snapshot()
+    return current ? withReport(current.projectCapabilities) : undefined
   }
   const [readinessMode, setReadinessMode] = createSignal<ExecutionMode>()
   /** The mode whose readiness shows: the one picked here, a shortcut's, else the default. */
@@ -487,7 +494,7 @@ function MachineExecution(props: {
           runtime={props.runtime}
           projectNames={props.projectNames}
           machineDefault={snapshot()?.defaultMode}
-          capabilities={capabilities()}
+          capabilities={projectCapabilities()}
         />
         <SettingsSection title="This computer">
           {props.localRows?.()}
@@ -570,6 +577,14 @@ function ProjectOverrides(props: {
       disabled: props.capabilities?.[mode].state === 'unsupported',
     })),
   ]
+  /** Why a mode the projects cannot pick is off, when the machine's default is the reason. */
+  const heldBack = () =>
+    EXECUTION_MODES.flatMap((mode) => {
+      const capability = props.capabilities?.[mode]
+      return capability?.state === 'unsupported' && capability.reason === 'machine_mode'
+        ? [{ mode, hint: capability.hint }]
+        : []
+    })
   return (
     <SettingsSection title="Projects" help="A project can use its own mode on this computer.">
       <Show
@@ -596,6 +611,19 @@ function ProjectOverrides(props: {
                 onChange={(choice) => void choose(project(), choice)}
               />
             </SettingsRow>
+          )}
+        </For>
+        <For each={heldBack()}>
+          {(entry) => (
+            <p
+              class="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground"
+              data-project-override-hint={entry.mode}
+            >
+              <ExecutionModeIcon mode={entry.mode} class="size-3.5" />
+              <span>
+                {EXECUTION_MODE_LABELS[entry.mode]}: {entry.hint}
+              </span>
+            </p>
           )}
         </For>
       </Show>

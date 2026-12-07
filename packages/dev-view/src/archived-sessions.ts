@@ -1,6 +1,9 @@
 import { createSignal } from 'solid-js'
-import type { Scope } from '@adea-ai/types/dev-runtime'
-import { devOperationMetadataFor_dev_worktree_list } from '@adea-ai/types/dev-runtime-operation-metadata'
+import type { RuntimeSessionWork, Scope } from '@adea-ai/types/dev-runtime'
+import {
+  devOperationMetadataFor_dev_session_get,
+  devOperationMetadataFor_dev_worktree_list,
+} from '@adea-ai/types/dev-runtime-operation-metadata'
 
 import { buildDevCommandFromMetadata } from './browser/command-core'
 
@@ -33,6 +36,11 @@ export type ArchivedSessionsClient = Readonly<{
   branches(): Promise<ReadonlyMap<string, string>>
   restore(item: ArchivedSessionSummary): Promise<void>
   remove(item: ArchivedSessionSummary): Promise<void>
+  /**
+   * What deleting `item` would take out of its own environment (a Sandbox session's guest work),
+   * read before the delete is confirmed; undefined for a session with nothing of its own.
+   */
+  work(item: ArchivedSessionSummary): Promise<RuntimeSessionWork | undefined>
 }>
 
 // Settings and the Dev view share one runtime; a change made here reloads Dev's
@@ -101,7 +109,53 @@ export function createArchivedSessionsClient(runtime: DevRuntimeService): Archiv
         setRevision((value) => value + 1)
       }
     },
+    work: async (item) => {
+      const active = scope()
+      if (!active) return { state: 'unknown' }
+      const reply = await runtime.execute(
+        buildDevCommandFromMetadata(devOperationMetadataFor_dev_session_get, {
+          scope: active,
+          body: { runtimeSessionId: item.id, includeWork: true },
+          resource: { kind: 'runtime_session', id: item.id, generation: item.generation ?? 1 },
+        })
+      )
+      // A session that could not be read is unknown work: the confirmation says so.
+      if (!reply.ok) return { state: 'unknown' }
+      return (reply.value as { work?: RuntimeSessionWork } | null)?.work
+    },
   }
+}
+
+const count = (value: number, word: string) => `${value} ${word}${value === 1 ? '' : 's'}`
+
+/**
+ * What a delete takes out of a sandbox, in one line for its confirmation (#336 Q18): the guest's
+ * uncommitted and untracked files and its commits. ADEA saves them as patches before the sandbox
+ * goes, so the line says where they go. Undefined when nothing would be taken.
+ */
+export function archivedWorkLine(
+  works: readonly (RuntimeSessionWork | undefined)[]
+): string | undefined {
+  if (works.some((work) => work?.state === 'unknown'))
+    return "Its sandbox doesn't answer, so its work can't be counted. ADEA keeps the sandbox until its work is saved."
+  let uncommitted = 0
+  let untracked = 0
+  let commits = 0
+  for (const work of works)
+    if (work?.state === 'read') {
+      uncommitted += work.uncommitted
+      untracked += work.untracked
+      commits += work.commits
+    }
+  const parts = [
+    ...(uncommitted ? [count(uncommitted, 'uncommitted file')] : []),
+    ...(untracked ? [count(untracked, 'untracked file')] : []),
+    ...(commits ? [count(commits, 'commit')] : []),
+  ]
+  if (parts.length === 0) return undefined
+  const list =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+  return `Removes ${list} from the sandbox. ADEA saves them to its handoff folder first.`
 }
 
 const WORKTREE_PAGE_LIMIT = 500

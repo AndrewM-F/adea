@@ -11,6 +11,7 @@ import type {
   Project,
   ProjectRepoBinding,
   RuntimeSession,
+  RuntimeSessionWork,
   LocalRuntimeSession,
   RemoteRuntimeSession,
   AnyRuntimeSession,
@@ -633,6 +634,12 @@ export function registerProjectSessionRuntime(input: {
    * it still exists (#336 Q18/Q32). Absent or undefined for a session with nothing of its own.
    */
   removeSessionEnvironment?: (session: RuntimeSession) => Promise<void> | undefined
+  /**
+   * `dev.session.get { includeWork: true }`: the unsaved work a delete would take out of the
+   * session's own environment (a Sandbox session's guest), for its confirmation (#336 Q18).
+   * Undefined for a session with nothing of its own.
+   */
+  readSessionWork?: (session: RuntimeSession) => Promise<RuntimeSessionWork> | undefined
   /** Restore (`dev.session.unarchive`) takes the session's own environment out of the archive. */
   restoreSessionEnvironment?: (session: RuntimeSession) => Promise<void> | undefined
   /**
@@ -1621,7 +1628,14 @@ export function registerProjectSessionRuntime(input: {
             if (!session) throw new DevAuthorityError('not_found', 'Pi session not found')
             return session
           })
-      return findSession(runtimeSessionId)
+      const session = findSession(runtimeSessionId)
+      if ((command.body as { includeWork?: boolean }).includeWork !== true) return session
+      const reading = input.readSessionWork?.(session)
+      if (!reading) return session
+      return reading.then(
+        (work) => ({ ...session, work }),
+        () => ({ ...session, work: { state: 'unknown' } as const })
+      )
     },
     'dev.session.archive': (command) => {
       requireScope(command, input.scope)

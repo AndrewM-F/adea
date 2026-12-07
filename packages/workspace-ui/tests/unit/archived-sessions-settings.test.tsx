@@ -33,7 +33,7 @@ const row = (id: string, projectId: string, displayName: string, archivedAt: str
   generation: 1,
 })
 
-function fakeRuntime() {
+function fakeRuntime(work: Readonly<Record<string, unknown>> = {}) {
   const rows = [
     row('s1', 'p-adea', 'Fix toasts', '2026-11-10T10:00:00Z'),
     row('s2', 'p-adea', 'Sidebar split', '2026-11-12T10:00:00Z'),
@@ -53,7 +53,14 @@ function fakeRuntime() {
         case 'dev.session.list':
           return { ok: true, value: { items: [...rows] } }
         case 'dev.session.get':
-          return { ok: true, value: found }
+          // `includeWork`: a Sandbox session's unsaved guest work, for the delete confirmation.
+          return {
+            ok: true,
+            value:
+              (body as { includeWork?: boolean }).includeWork && found && work[found.id]
+                ? { ...found, work: work[found.id] }
+                : found,
+          }
         case 'dev.session.unarchive':
           rows.splice(rows.indexOf(found!), 1)
           return {
@@ -174,11 +181,32 @@ test('Unarchive restores a session and Delete asks before removing it', async ()
 
   button(host.querySelector('[data-archived-session="s1"]')!, 'Delete')!.click()
   await dialogAsks('Delete Fix toasts?')
+  await dialogAsks("This can't be undone.")
   expect(commands.some((command) => command.operation === 'dev.session.delete')).toBe(false)
   button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
   await listed(host, 1)
   expect(commands.filter((command) => command.operation === 'dev.session.delete')).toHaveLength(1)
   expect(sessionIds(host)).toEqual(['s3'])
+})
+
+// #336 Q18 (omarchy): deleting an archived Sandbox session said only "This can't be undone", and
+// an untracked guest file was lost. The guest's work is read first and named in the question.
+test("Delete names a sandbox's unsaved work before it can be confirmed", async () => {
+  const { runtime, commands } = fakeRuntime({
+    s1: { state: 'read', uncommitted: 2, untracked: 1, commits: 0 },
+  })
+  const host = mount(runtime)
+  await listed(host, 3)
+  button(host.querySelector('[data-archived-session="s1"]')!, 'Delete')!.click()
+  await dialogAsks(
+    'Removes 2 uncommitted files and 1 untracked file from the sandbox. ADEA saves them to its handoff folder first.'
+  )
+  const read = commands.find((command) => command.operation === 'dev.session.get')
+  expect(read?.body).toEqual({ runtimeSessionId: 's1', includeWork: true })
+  expect(commands.some((command) => command.operation === 'dev.session.delete')).toBe(false)
+  button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
+  await listed(host, 2)
+  expect(commands.filter((command) => command.operation === 'dev.session.delete')).toHaveLength(1)
 })
 
 test('a project Delete all removes only that group; the top Delete all clears the rest', async () => {
@@ -188,6 +216,7 @@ test('a project Delete all removes only that group; the top Delete all clears th
   const adea = host.querySelector('[data-archived-project="p-adea"]')!
   button(adea, 'Delete all')!.click()
   await dialogAsks('Delete 2 archived sessions in adea?')
+  await dialogAsks("This can't be undone.")
   button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
   await listed(host, 1)
   expect(groupTitles(host)).toEqual(['adea-cloud'])
@@ -195,6 +224,7 @@ test('a project Delete all removes only that group; the top Delete all clears th
   const top = host.querySelector('[data-slot="settings-section"]')!
   button(top, 'Delete all')!.click()
   await dialogAsks('Delete 1 archived session?')
+  await dialogAsks("This can't be undone.")
   button(document.querySelector('[role="alertdialog"]')!, 'Delete')!.click()
   await until(() => host.textContent?.includes('No archived sessions.') === true, 'the empty list')
   expect(rows).toEqual([])

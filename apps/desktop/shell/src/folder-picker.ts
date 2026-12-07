@@ -5,11 +5,18 @@
 // loopback API hang, and the app cannot even quit (#243). On macOS the panel therefore runs in its
 // own `osascript` child instead. The shell keeps answering while it is open, a cancelled panel
 // resolves to `[]`, and an abandoned one is closed after a bound and resolves to `[]` too. The
-// starting folder travels as an argument, never inside the script text. Other platforms keep the
-// Electrobun dialog.
+// starting folder travels as an argument, never inside the script text.
+//
+// Linux has the same trap: Electrobun's dialog there is a GTK dialog run on the main thread, so
+// while it is open every dev request, Settings read and terminal hangs (#336, omarchy). Linux runs
+// the chooser in its own child too: `zenity`, else `kdialog`, else a GTK FileChooserNative through
+// `python3` (PyGObject), which goes through the desktop portal where one runs. With none of them
+// the pick answers nothing (the typed path stays the fallback); the GTK dialog never opens on the
+// main thread. Windows keeps the Electrobun dialog.
 import { spawn } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
-import { win32 } from 'node:path'
+import { delimiter, join, win32 } from 'node:path'
 
 export type FolderPickRequest = Readonly<{ startingFolder?: string }>
 
@@ -121,14 +128,134 @@ function nativeFor(
     })
 }
 
+/** Finds an executable on PATH, or undefined. */
+export type ExecutableFinder = (name: string) => string | undefined
+
+const pathFinder: ExecutableFinder = (name) => {
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    if (!dir) continue
+    const candidate = join(dir, name)
+    try {
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // Not here.
+    }
+  }
+  return undefined
+}
+
+/** What a Linux chooser picks: one folder, or files (several at once). */
+type LinuxPickKind = 'folder' | 'files'
+
+// GTK's FileChooserNative: the desktop portal's chooser where one runs, else GTK's own, in this
+// child's main loop, never the app's. Exit 3: PyGObject or GTK is missing.
+const GTK_CHOOSER_SCRIPT = [
+  'import sys',
+  'try:',
+  '    import gi',
+  "    gi.require_version('Gtk', '3.0')",
+  '    from gi.repository import Gtk',
+  'except Exception:',
+  '    sys.exit(3)',
+  "folder = sys.argv[1] == 'folder'",
+  'action = Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN',
+  "title = 'Choose a folder' if folder else 'Choose files'",
+  'chooser = Gtk.FileChooserNative.new(title, None, action, None, None)',
+  'chooser.set_select_multiple(not folder)',
+  'try:',
+  '    chooser.set_current_folder(sys.argv[2])',
+  'except Exception:',
+  '    pass',
+  'if chooser.run() == Gtk.ResponseType.ACCEPT:',
+  "    print('\\n'.join(chooser.get_filenames()))",
+].join('\n')
+
+/** The child that shows a Linux chooser, from the first chooser on PATH; none without one. */
+function linuxChooser(
+  kind: LinuxPickKind,
+  start: string,
+  find: ExecutableFinder
+): Readonly<{ executable: string; argv: readonly string[] }> | undefined {
+  const folder = kind === 'folder'
+  const zenity = find('zenity')
+  if (zenity)
+    return {
+      executable: zenity,
+      argv: [
+        '--file-selection',
+        `--title=${folder ? 'Choose a folder' : 'Choose files'}`,
+        ...(folder ? ['--directory'] : ['--multiple', '--separator=\n']),
+        `--filename=${start.endsWith('/') ? start : `${start}/`}`,
+      ],
+    }
+  const kdialog = find('kdialog')
+  if (kdialog)
+    return {
+      executable: kdialog,
+      argv: folder
+        ? ['--title', 'Choose a folder', '--getexistingdirectory', start]
+        : [
+            '--title',
+            'Choose files',
+            '--getopenfilename',
+            start,
+            '--multiple',
+            '--separate-output',
+          ],
+    }
+  const python = find('python3')
+  if (python) return { executable: python, argv: ['-c', GTK_CHOOSER_SCRIPT, kind, start] }
+  return undefined
+}
+
+/** One Linux chooser at a time, in its own child; a second ask shares the open one. */
+function linuxPicker(
+  kind: LinuxPickKind,
+  options: Readonly<{
+    run?: FolderPickRunner
+    find?: ExecutableFinder
+    home?: string
+    timeoutMs?: number
+  }>
+): (request: FolderPickRequest) => Promise<readonly string[]> {
+  const run = options.run ?? spawnRunner
+  const find = options.find ?? pathFinder
+  const timeoutMs = options.timeoutMs ?? FOLDER_PICK_TIMEOUT_MS
+  let open: Promise<readonly string[]> | undefined
+  let warned = false
+  return (request) => {
+    if (open) return open
+    const home = options.home ?? homedir()
+    const chooser = linuxChooser(kind, expandHome(request.startingFolder ?? '~', home), find)
+    if (!chooser) {
+      if (!warned) console.error('desktop shell: no file chooser (zenity, kdialog or python3)')
+      warned = true
+      return Promise.resolve([])
+    }
+    open = run(chooser.executable, chooser.argv, timeoutMs)
+      .then((result) => {
+        if (!result || result.code !== 0) return []
+        return kind === 'folder' ? pickedFolders(result.stdout) : pickedFiles(result.stdout)
+      })
+      .catch(() => [] as readonly string[])
+      .finally(() => {
+        open = undefined
+      })
+    return open
+  }
+}
+
 export function createFolderPicker(options: {
   platform: NodeJS.Platform
   /** The Electrobun dialog, for platforms whose panel does not block the event loop. */
   native: (request: FolderPickRequest) => Promise<readonly string[]>
   run?: FolderPickRunner
+  find?: ExecutableFinder
   home?: string
   timeoutMs?: number
 }): (request: FolderPickRequest) => Promise<readonly string[]> {
+  if (options.platform === 'linux') return linuxPicker('folder', options)
   if (options.platform !== 'darwin') return nativeFor(options)
   const run = options.run ?? spawnRunner
   const timeoutMs = options.timeoutMs ?? FOLDER_PICK_TIMEOUT_MS
@@ -184,9 +311,11 @@ export function createFilePicker(options: {
   platform: NodeJS.Platform
   native: (request: FolderPickRequest) => Promise<readonly string[]>
   run?: FolderPickRunner
+  find?: ExecutableFinder
   home?: string
   timeoutMs?: number
 }): (request: FolderPickRequest) => Promise<readonly string[]> {
+  if (options.platform === 'linux') return linuxPicker('files', options)
   if (options.platform !== 'darwin') return nativeFor(options)
   const run = options.run ?? spawnRunner
   const timeoutMs = options.timeoutMs ?? FOLDER_PICK_TIMEOUT_MS

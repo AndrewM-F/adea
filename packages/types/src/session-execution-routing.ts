@@ -672,8 +672,18 @@ export const SESSION_LIFECYCLE_EFFECTS: Readonly<
   },
 }
 
-/** What the host last proved about the resource's unsaved work. */
-export type SessionWorkState = Readonly<{ dirty: boolean; unpushed: boolean }>
+/**
+ * What the host last proved about the resource's unsaved work. The counts, when the provider read
+ * them, name it in a delete confirmation (#336 Q18): changed tracked files, untracked files (not
+ * ignored) and commits after the session's start.
+ */
+export type SessionWorkState = Readonly<{
+  dirty: boolean
+  unpushed: boolean
+  uncommitted?: number
+  untracked?: number
+  commits?: number
+}>
 
 export type SessionLifecyclePlan =
   | Readonly<{ action: SessionLifecycleAction; state: 'ready'; effect: SessionLifecycleEffect }>

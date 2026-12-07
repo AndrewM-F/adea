@@ -23,6 +23,7 @@ import {
   type DevError,
   type DevOperation,
   type RuntimeSession,
+  type RuntimeSessionWork,
 } from '../../../../../packages/types/src/dev-runtime'
 import type { ComponentManifest } from '../supervision/component-manifest'
 import { createRecordStore } from '../supervision/records'
@@ -752,6 +753,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         // removed with its remote and refs. Other modes keep their checkout or worktree.
         removeSessionEnvironment: (session) =>
           session.executionMode === 'sandbox' ? removeSessionExecution(session) : undefined,
+        // What a delete would take out of the sandbox, for its confirmation (#336 Q18).
+        readSessionWork: (session) =>
+          session.executionMode === 'sandbox' ? readSandboxWork(session) : undefined,
         // A restored Sandbox session's sandbox is no longer archived; it reads stopped, with Restart.
         restoreSessionEnvironment: (session) =>
           session.executionMode === 'sandbox' ? restoreSessionExecution(session) : undefined,
@@ -1067,6 +1071,20 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   async function removeSessionExecution(session: RuntimeSession): Promise<void> {
     if (!execution?.sandbox) return
     await execution.applySessionLifecycle('delete_environment', session, { confirmedLoss: true })
+  }
+
+  /** A Sandbox session's unsaved guest work, counted; `unknown` when the guest can't be read. */
+  async function readSandboxWork(session: RuntimeSession): Promise<RuntimeSessionWork> {
+    const sandbox = execution?.sandbox
+    const context = sandbox?.storedContext(session.id)
+    const work = sandbox && context ? await sandbox.workBeforeDelete(context) : undefined
+    if (!work) return { state: 'unknown' }
+    return {
+      state: 'read',
+      uncommitted: work.uncommitted ?? (work.dirty ? 1 : 0),
+      untracked: work.untracked ?? 0,
+      commits: work.commits ?? (work.unpushed ? 1 : 0),
+    }
   }
 
   /** Ends the terminals `which` picks, their harness runs first as cancelled. */

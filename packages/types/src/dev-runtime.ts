@@ -1067,6 +1067,11 @@ export type LocalRuntimeSession = Readonly<{
    * Sessions created before modes were have none; their checkout says (`sessionExecutionMode`).
    */
   executionMode?: ExecutionMode
+  /**
+   * A Sandbox session's unsaved guest work, only on `dev.session.get { includeWork: true }`: what
+   * a delete would take out of the sandbox, named in its confirmation (#336 Q18).
+   */
+  work?: RuntimeSessionWork
   projection: 'structured' | 'authenticated_hook' | 'terminal_fallback'
   generation: number
   version: number
@@ -1103,6 +1108,14 @@ export type RemoteRuntimeSession = Readonly<{
   }>
 }>
 /** Existing local operations retain their legacy contract. Remote-aware operations opt in. */
+/**
+ * A sandbox's unsaved work as its guest reports it: changed tracked files, untracked files (not
+ * ignored) and commits after the session's start. `unknown` when the guest could not be read.
+ */
+export type RuntimeSessionWork =
+  | Readonly<{ state: 'read'; uncommitted: number; untracked: number; commits: number }>
+  | Readonly<{ state: 'unknown' }>
+
 export type RuntimeSession = LocalRuntimeSession
 export type AnyRuntimeSession = LocalRuntimeSession | RemoteRuntimeSession
 
@@ -5947,6 +5960,7 @@ export function decodeRuntimeSession(
       'hostId',
       'folderPath',
       'executionMode',
+      'work',
     ],
     path
   )
@@ -5990,7 +6004,21 @@ export function decodeRuntimeSession(
   if (item.folderPath !== undefined) folderPathValue(item.folderPath, `${path}.folderPath`)
   if (item.executionMode !== undefined)
     literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
+  if (item.work !== undefined) decodeRuntimeSessionWork(item.work, `${path}.work`)
   return value as RuntimeSession
+}
+
+function decodeRuntimeSessionWork(value: unknown, path: string): void {
+  const work = record(value, path)
+  literal(work.state, ['read', 'unknown'], `${path}.state`)
+  if (work.state === 'unknown') {
+    exactKeys(work, ['state'], [], path)
+    return
+  }
+  exactKeys(work, ['state', 'uncommitted', 'untracked', 'commits'], [], path)
+  integerValue(work.uncommitted, `${path}.uncommitted`, 0)
+  integerValue(work.untracked, `${path}.untracked`, 0)
+  integerValue(work.commits, `${path}.commits`, 0)
 }
 
 // Success reply decoders, installed by the slice that owns each operation's
