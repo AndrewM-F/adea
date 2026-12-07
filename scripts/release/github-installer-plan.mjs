@@ -112,3 +112,24 @@ export function installerPlan({ tag, source, gate, ledger, daily, release }) {
   )
   return installers.toSorted((a, b) => a.name.localeCompare(b.name))
 }
+
+// Only emitted after installerPlan accepts the protected gate, exact published
+// Daily manifests, and source-bound ledger. The site never selects GitHub latest.
+export function installerReceipt({ tag, source, gate, ledger, daily, release, pipelineId }) {
+  const assets = installerPlan({ tag, source, gate, ledger, daily, release })
+  check(
+    /^[1-9]\d*$/.test(pipelineId ?? '') && Number.isSafeInteger(Number(pipelineId)),
+    'Missing protected GitLab pipeline identity'
+  )
+  return {
+    schema: 'adea/github-installer-receipt/v1',
+    app: 'adea',
+    repository,
+    tag,
+    sourceSha: source,
+    channel: 'daily',
+    pipelineId: Number(pipelineId),
+    publishedAt: new Date(daily.publishedAt).toISOString(),
+    assets,
+  }
+}
