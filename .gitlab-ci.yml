@@ -1290,6 +1290,34 @@ desktop-daily-advance:
       export CI_COMMIT_TAG="${CI_COMMIT_TAG:-}"
       bash scripts/desktop-release.sh advance
 
+# Public installer mirror only. GitLab continues to build, qualify, and own the updater feed.
+# Arm only after a repo-scoped credential is configured for this named environment.
+desktop-github-installers:
+  extends: .adea-linux
+  stage: static
+  tags: [linux-x64, size-small]
+  timeout: 30m
+  interruptible: false
+  resource_group: adea-desktop-release
+  environment:
+    name: github-public-installers
+    action: prepare
+  variables:
+    MISE_DISABLE_TOOLS: java
+    ADEA_RUNNER_SIZE: size-small
+  needs:
+    - job: desktop-daily-advance
+      artifacts: true
+  rules:
+    - !reference [.desktop-not-fleet, rules]
+    - if: $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $ADEA_GITHUB_INSTALLERS_ENABLED == "1"
+      when: on_success
+    - when: never
+  # A distribution mirror failure must not invalidate GitLab's successful release.
+  allow_failure: true
+  script:
+    - bun scripts/release/github-installer-publish.mjs
+
 # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed; otherwise
 # it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true holds it. The package-manager
 # channels are then staged from the exact Stable release the feed serves: a dry run that writes
