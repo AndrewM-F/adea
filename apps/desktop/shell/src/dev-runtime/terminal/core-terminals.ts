@@ -199,6 +199,10 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   const generationObservers = new Set<(terminalId: string, generation: number) => void>()
   const viewers = new Map<string, Set<{ stream: CoreAttachStream; cols: number; rows: number }>>()
   const silent = new Map<string, Promise<CoreAttachStream>>()
+  /** Viewer attaches still waiting for Core's reply, per terminal. */
+  const attaching = new Map<string, Set<Promise<unknown>>>()
+  /** The last write queued per terminal: keystrokes reach Core one after another, in order. */
+  const writes = new Map<string, Promise<void>>()
   // Core has no size at creation; the size the client asked for is applied at attach.
   const sizes = new Map<string, Readonly<{ cols: number; rows: number }>>()
   const pids = new Map<string, number | null | undefined>()
@@ -403,6 +407,25 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     return opening
   }
 
+  /**
+   * The stream a keystroke goes out on: the newest viewer; else a viewer still attaching (a pane
+   * that is opening), once it is up; else a silent one. Waiting for the opening viewer keeps all of
+   * a burst on one Core channel: typed bytes split between a silent attach and the viewer that
+   * came up meanwhile reached the program out of order, which on a machine over SSH (attach takes
+   * seconds) showed as fragments and a lost Enter (adea#342).
+   */
+  async function writerFor(terminal: AdeaTerminal): Promise<CoreAttachStream> {
+    const newest = [...(viewers.get(terminal.terminalId) ?? [])].at(-1)
+    if (newest) return newest.stream
+    const opening = attaching.get(terminal.terminalId)
+    if (opening && opening.size > 0) {
+      await Promise.allSettled(opening)
+      const attached = [...(viewers.get(terminal.terminalId) ?? [])].at(-1)
+      if (attached) return attached.stream
+    }
+    return silentWriter(terminal)
+  }
+
   const backend: TerminalBackend = {
     health: () => {
       const status = core.state().status
@@ -472,7 +495,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         cols: number
         rows: number
       }
-      const attached = await core.connection().attach(
+      const opening = core.connection().attach(
         { terminal: terminal.core.address, cols: view.cols, rows: view.rows },
         {
           onData: handlers.onData,
@@ -482,8 +505,23 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
           },
         }
       )
-      viewer.stream = attached.stream
-      viewerSet(terminalId).add(viewer)
+      // Until Core answers, input for this terminal waits for this viewer (see writerFor).
+      let pending = attaching.get(terminalId)
+      if (!pending) {
+        pending = new Set()
+        attaching.set(terminalId, pending)
+      }
+      pending.add(opening)
+      let attached: Awaited<typeof opening>
+      try {
+        attached = await opening
+        viewer.stream = attached.stream
+        viewerSet(terminalId).add(viewer)
+      } finally {
+        pending.delete(opening)
+        if (pending.size === 0 && attaching.get(terminalId) === pending)
+          attaching.delete(terminalId)
+      }
       return {
         write: (bytes) => attached.stream.write(bytes),
         resize: (cols, rows) => {
@@ -499,9 +537,19 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     },
     async write(terminalId, bytes) {
       const terminal = requireTerminal(terminalId)
-      const newest = [...(viewers.get(terminalId) ?? [])].at(-1)
-      const stream = newest?.stream ?? (await silentWriter(terminal))
-      stream.write(bytes)
+      // Each write starts after the one before it settled, failed or not, so a write that waits
+      // for a stream never lets a later one overtake it.
+      const previous = writes.get(terminalId) ?? Promise.resolve()
+      const next = previous.then(async () => {
+        const stream = await writerFor(terminal)
+        stream.write(bytes)
+      })
+      const settled = next.catch(() => undefined)
+      writes.set(terminalId, settled)
+      void settled.then(() => {
+        if (writes.get(terminalId) === settled) writes.delete(terminalId)
+      })
+      await next
     },
     resize(terminalId, cols, rows) {
       requireTerminal(terminalId)

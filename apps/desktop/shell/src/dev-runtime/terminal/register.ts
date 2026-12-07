@@ -115,6 +115,13 @@ export type RegisterTerminalRuntimeInput = {
    * refusal when it is not installed. A caller never supplies the program to run.
    */
   resolveMachineHarness?: (machine: string, family: string) => Promise<string>
+  /** The machine an approved root is on, without reaching it. */
+  machineOfRoot?: (rootId: string) => string | undefined
+  /**
+   * The typed refusal for a failure on a machine: while it is not connected, the line Settings,
+   * Your machines shows for it, instead of Core's reason or an untyped error (adea#341).
+   */
+  machineRefusal?: (error: unknown, machine: string) => Promise<DevError>
   /**
    * Whether a session id is the location session of an approved machine root. Such a session has no
    * project-session generation: the root's existence is its authority, and the terminal's own
@@ -284,6 +291,12 @@ function coreFailure(error: unknown): DevError {
     mapped.message,
     mapped.code === 'timeout' || mapped.code === 'unavailable'
   )
+}
+
+/** The machine a Core terminal runs on (`machine/t7`), or undefined for one on this computer. */
+function machineOfAddress(address: string): string | undefined {
+  const slash = address.indexOf('/')
+  return slash > 0 ? address.slice(0, slash) : undefined
 }
 
 /** Fixed DevError for a worktree root that no longer exists on disk. */
@@ -670,6 +683,22 @@ export function registerTerminalRuntime(
     }))
   }
 
+  /** A failure as a typed refusal; on a machine, the offline line while it is not connected. */
+  async function failureOn(error: unknown, machine: string | undefined): Promise<DevError> {
+    if (machine !== undefined && input.machineRefusal) {
+      try {
+        return await input.machineRefusal(error, machine)
+      } catch {
+        // Reading the machine's state failed: the failure is reported as it is.
+      }
+    }
+    return isDevError(error) ? error : coreFailure(error)
+  }
+  const machineOfTerminal = (terminalId: string): string | undefined => {
+    const entry = backend.get(terminalId)
+    return entry ? machineOfAddress(entry.core.address) : undefined
+  }
+
   async function createRemoteTerminal(
     operation: 'dev.machine.terminalCreate' | 'dev.machine.harnessLaunch',
     command: DevCommand,
@@ -716,7 +745,7 @@ export function registerTerminalRuntime(
       inputAuthorityFor(terminalId)
       return recordFor(backend.get(terminalId) ?? created)
     } catch (error) {
-      throw isDevError(error) ? error : coreFailure(error)
+      throw await failureOn(error, input.machineOfRoot?.(body.rootId as string))
     }
   }
 
@@ -904,7 +933,7 @@ export function registerTerminalRuntime(
         if (body.signal === 'interrupt') await backend.interrupt(body.terminalId as string)
         else await backend.kill(body.terminalId as string)
       } catch (error) {
-        throw coreFailure(error)
+        throw await failureOn(error, machineOfTerminal(body.terminalId as string))
       }
       return currentRecord(command)
     },
@@ -923,7 +952,7 @@ export function registerTerminalRuntime(
       try {
         await backend.end(entry.terminalId)
       } catch (error) {
-        throw coreFailure(error)
+        throw await failureOn(error, machineOfTerminal(body.terminalId as string))
       }
       releaseTerminal(entry.terminalId, 'terminal terminated')
       return recordFor({ ...entry, core: { ...entry.core, state: 'finished' } })
@@ -962,7 +991,7 @@ export function registerTerminalRuntime(
       try {
         text = await backend.read(body.terminalId as string, 10_000)
       } catch (error) {
-        throw coreFailure(error)
+        throw await failureOn(error, machineOfTerminal(body.terminalId as string))
       }
       const query = (body.query as string).toLowerCase()
       const limit = (body.limit as number | undefined) ?? 100
@@ -1130,9 +1159,9 @@ export function registerTerminalRuntime(
         state.viewer = viewer
         startReadHeartbeat(state)
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         stopReadSession(state, {
-          error: coreFailure(error),
+          error: await failureOn(error, machineOfTerminal(terminalId)),
           close: { code: 'incompatible', reason: 'terminal attach failed' },
         })
       })
@@ -1228,9 +1257,10 @@ export function registerTerminalRuntime(
           // Recording activity never costs the person their input.
         }
       }
-      backend.write(terminalId, frame.bytes).catch((error: unknown) => {
+      backend.write(terminalId, frame.bytes).catch(async (error: unknown) => {
+        const refusal = await failureOn(error, machineOfTerminal(terminalId))
         try {
-          session.send({ type: 'error', error: coreFailure(error) })
+          session.send({ type: 'error', error: refusal })
         } catch {
           writeSessions.delete(grant.grantId)
         }

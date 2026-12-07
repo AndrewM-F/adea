@@ -6,6 +6,7 @@ import { createRoot } from 'solid-js'
 
 import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '../src/platform'
+import { machineStatusFor } from '../src/machines/machine-status'
 import {
   createLocationController,
   reconcileTerminals,
@@ -209,6 +210,50 @@ describe('a location', () => {
       await controller.launchHarness('claude')
       expect(controller.error()).toBe('machine is down')
       expect(controller.busy()).toBe(false)
+    })
+  })
+
+  test('a start shows as busy until it ends, so the pane can say it is waiting (adea#341)', async () => {
+    const state = world()
+    const { runtime } = fakeRuntime(state)
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const slow: DevRuntimeService = {
+      ...runtime,
+      execute: async (command) => {
+        if (command.operation === 'dev.machine.terminalCreate') await gate
+        return runtime.execute(command)
+      },
+    }
+    await createRoot(async (dispose) => {
+      try {
+        const controller = createLocationController({
+          runtime: slow,
+          scope: () => SCOPE,
+          location: () => REF,
+        })
+        await settle()
+        const started = controller.newTerminal()
+        await settle()
+        expect(controller.busy()).toBe(true)
+        release?.()
+        await started
+        expect(controller.busy()).toBe(false)
+        expect(controller.terminals().map((terminal) => terminal.id)).toEqual(['t1'])
+      } finally {
+        dispose()
+      }
+    })
+  })
+
+  test('an offline refusal marks the machine offline for every surface (adea#341)', async () => {
+    const state = world({ failing: new Set(['dev.machine.terminalCreate']) })
+    const status = machineStatusFor(SCOPE)
+    status.observe([{ name: REF.machine, state: 'connected' }], Date.now() - 1_000)
+    await withController(state, async (controller) => {
+      await controller.newTerminal()
+      expect(controller.error()).toBe('machine is down')
+      expect(status.connectionOf(REF.machine)).toBe('unreachable')
     })
   })
 

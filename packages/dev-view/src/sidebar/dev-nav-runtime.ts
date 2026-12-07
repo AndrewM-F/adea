@@ -32,6 +32,7 @@ import {
 } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
 import { readLiveWorktrees } from '../worktree-list'
+import { machineStatusFor } from '../machines/machine-status'
 import {
   DIFF_SUMMARY_BATCH_LIMIT,
   type DevNavLocation,
@@ -255,8 +256,11 @@ export async function listDevLocations(
   runtime: Execute,
   scope: Scope
 ): Promise<DevNavLocation[] | undefined> {
+  const startedAt = Date.now()
   const machines = await readPages(runtime, devOperationMetadataFor_dev_machine_list, scope, {})
   if (!machines) return undefined
+  // Every surface shows the machines' state from one place (machine-status.ts).
+  machineStatusFor(scope).observe(machines.filter(isRecord), startedAt)
   // No machines, no folders on them: the roots and the scope's terminal list are not read (this
   // runs on every sidebar refresh, and most devices have no SSH machine).
   if (machines.length === 0) return []
@@ -309,6 +313,31 @@ export async function listDevLocations(
         ),
       },
     ]
+  })
+}
+
+/** The SSH machines alone (`dev.machine.list`), for the short machine-status poll. */
+export async function readDevMachineStates(
+  runtime: Execute,
+  scope: Scope
+): Promise<Record<string, unknown>[] | undefined> {
+  const machines = await readPages(runtime, devOperationMetadataFor_dev_machine_list, scope, {})
+  return machines?.filter(isRecord)
+}
+
+/**
+ * The locations with each machine's connection as the shared status holds it (machine-status.ts),
+ * so the sidebar, a folder's pane and Settings never disagree about a machine.
+ */
+export function withMachineStatus(
+  locations: readonly DevNavLocation[],
+  connectionOf: (machine: string) => DevNavMachineConnection | undefined
+): DevNavLocation[] {
+  return locations.map((location) => {
+    const connection = connectionOf(location.machine)
+    return connection === undefined || connection === location.connection
+      ? location
+      : { ...location, connection }
   })
 }
 

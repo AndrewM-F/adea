@@ -294,6 +294,9 @@ describe('adding a machine', () => {
       await settle()
       const asked = controller.add()
       expect(asked.step).toBe('install')
+      // The line names the host, never the ssh command Core ran (adea#341).
+      if (asked.step === 'install')
+        expect(asked.why).toBe(`Herdr Core isn't installed on ${DRAFT.host}.`)
       expect(controller.machines()).toEqual([])
       const adds = commands.filter((command) => command.operation === 'dev.machine.add')
       expect(

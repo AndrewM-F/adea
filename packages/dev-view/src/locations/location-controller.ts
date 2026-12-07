@@ -25,6 +25,7 @@ import {
   buildDevCommandFromMetadata,
   type BoundDevOperationMetadata,
 } from '../browser/command-core'
+import { machineStatusFor } from '../machines/machine-status'
 import type { DevRuntimeService } from '../platform'
 import { createLatest, createPoll } from '../polling'
 
@@ -178,6 +179,7 @@ export function createLocationController(input: {
   ): Promise<void> {
     if (busy()) return
     const ref = input.location()
+    const startedAt = Date.now()
     setBusy(true)
     setError(undefined)
     try {
@@ -190,6 +192,10 @@ export function createLocationController(input: {
       setSelectedId(created.id)
       await refresh()
     } catch (caught) {
+      // The runtime refused because the machine is offline: every surface shows that at once.
+      const scope = input.scope()
+      if (scope && (caught as { error?: DevError } | null)?.error?.code === 'remote_unavailable')
+        machineStatusFor(scope).observeOne(ref.machine, 'unreachable', startedAt)
       if (stillHere(ref)) setError(failureMessage(caught, fallback))
     } finally {
       setBusy(false)
