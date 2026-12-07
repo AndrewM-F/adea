@@ -428,6 +428,10 @@ describe('Docker Sandboxes provider', () => {
 
   test('refusals are classified, unknown ones fail', () => {
     expect(classifySbxRefusal('Unauthorized', 'darwin').reason).toBe('sign_in')
+    expect(classifySbxRefusal('error: the OS keychain is locked', 'linux')).toMatchObject({
+      state: 'action_required',
+      message: 'Unlock your login keyring to use Docker Sandboxes.',
+    })
     expect(classifySbxRefusal('Windows Hypervisor Platform is off', 'win32')).toMatchObject({
       reason: 'permission',
       command: expect.stringContaining('HypervisorPlatform'),
@@ -891,6 +895,19 @@ describe('prerequisite service', () => {
     expect(item(report, 'docker-sandboxes').deferred).toBe(false)
     sbx.finish(new PrerequisiteInstallError('cancelled', 'x'))
     await svc.settled()
+  })
+
+  // #344/#348 Q17: installed outside ADEA after Not now, Check again reads Ready and the
+  // deferral leaves prerequisites.json with it.
+  test('Not now is dropped from the store once the prerequisite reads ready', async () => {
+    const sbx = scripted('docker-sandboxes', missing)
+    const { svc, deferrals } = service(sbx.provider)
+    await svc.defer('docker-sandboxes', true)
+    expect([...deferrals.value]).toEqual(['docker-sandboxes'])
+    sbx.set(ready)
+    const report = await svc.status({ refresh: true })
+    expect(item(report, 'docker-sandboxes')).toMatchObject({ state: 'ready', deferred: false })
+    expect([...deferrals.value]).toEqual([])
   })
 
   test('a probe that throws is failed, not ready', async () => {

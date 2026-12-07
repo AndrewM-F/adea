@@ -2476,6 +2476,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     mark?.('worktree created')
     props.announce(`Worktree ${branchName} created in ${state.project.name}.`)
+    // An unreachable remote never blocks a worktree: it starts from the local base (adea#343).
+    const behind = actions.baseNotUpdatedNote(result.value)
+    if (behind) {
+      toast.show({ title: behind, tone: 'info' })
+      props.announce(behind)
+    }
     // "New session" is how a person asks for a terminal: start the session on the worktree just
     // made instead of leaving a session-less worktree to find and click. The worktree list is
     // read beside it, not before it: the session names its worktree by id.

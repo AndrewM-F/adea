@@ -204,7 +204,14 @@ export function createPrerequisiteService(input: PrerequisiteServiceInput): Prer
         entries.get(id)?.job ? undefined : probe(id, refresh)
       )
     )
-    const deferred = input.deferrals.read()
+    // A Not now is answered once the prerequisite is ready: it is dropped from the store, so it
+    // never outlives the thing it deferred (#344, #348 Q17).
+    const stored = input.deferrals.read()
+    const answered = [...stored].filter((id) => entries.get(id)?.probe?.state === 'ready')
+    const deferred = answered.length
+      ? new Set([...stored].filter((id) => !answered.includes(id)))
+      : stored
+    if (answered.length) input.deferrals.write(deferred)
     const prerequisites = [...entries.keys()].map((id) => compose(id, deferred))
     const osVersion = osVersionLabel(input.facts)
     return {

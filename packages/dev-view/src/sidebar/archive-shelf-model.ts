@@ -18,6 +18,8 @@ export type ArchivedSessionSummary = Readonly<{
   generation?: number
   /** The session's worktree, so Settings can name its branch. */
   worktreeId?: string
+  /** The session's own branch when its worktree's is not it (a Sandbox session's guest branch). */
+  branch?: string
   /** How the session last stood before it was archived (`completed`, `failed`, ...). */
   lifecycle?: string
 }>

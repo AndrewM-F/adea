@@ -15,6 +15,7 @@
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 
+import { RUNTIME_SESSION_WORK_FILES_MAX } from '../../../../../../packages/types/src/dev-runtime'
 import type { ExecutionMode } from '../../../../../../packages/types/src/execution-mode'
 import type { DevScope } from '../authority'
 import { WorktreeError } from '../worktrees/errors'
@@ -39,6 +40,7 @@ type WorktreeSessionWork = Readonly<{
   uncommitted: number
   untracked: number
   savedTo: string
+  files?: readonly string[]
 }>
 
 export type WorktreeSessionEnvironmentInput = Readonly<{
@@ -65,13 +67,29 @@ export type WorktreeSessionEnvironment = Readonly<{
   remove(session: WorktreeEnvironmentSession): Promise<{ savedTo: string } | undefined>
 }>
 
-/** `git status --porcelain` counts: tracked changes and untracked (not ignored) files. */
+/**
+ * The paths of `git status --porcelain` lines (a rename names its new path), the first
+ * `RUNTIME_SESSION_WORK_FILES_MAX`, unquoted as git quotes them.
+ */
+export function porcelainPaths(lines: readonly string[]): string[] {
+  return lines.slice(0, RUNTIME_SESSION_WORK_FILES_MAX).map((line) => {
+    const path = line.slice(3)
+    const renamed = path.includes(' -> ') ? path.slice(path.lastIndexOf(' -> ') + 4) : path
+    return renamed.startsWith('"') && renamed.endsWith('"') && renamed.length > 1
+      ? renamed.slice(1, -1).replace(/\\(.)/g, '$1')
+      : renamed
+  })
+}
+
+/** `git status --porcelain` counts: tracked changes and untracked (not ignored) files, with the
+ *  first few paths so a delete's confirm can name them. */
 export function countWorktreeStatus(
   stdout: string
-): Readonly<{ uncommitted: number; untracked: number }> {
+): Readonly<{ uncommitted: number; untracked: number; files?: readonly string[] }> {
   const lines = stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
   const untracked = lines.filter((line) => line.startsWith('?? ')).length
-  return { uncommitted: lines.length - untracked, untracked }
+  const files = porcelainPaths(lines)
+  return { uncommitted: lines.length - untracked, untracked, ...(files.length ? { files } : {}) }
 }
 
 export function createWorktreeSessionEnvironment(

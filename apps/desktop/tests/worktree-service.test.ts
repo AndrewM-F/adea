@@ -584,10 +584,14 @@ describe('create worktree from an updated base', () => {
     // honest without weakening the default for the rest of the suite.
   }, 30_000)
 
-  test('a failing remote fetch fails typed and creates nothing', async () => {
+  // adea#343: offline, or a dead forge, never blocks Worktree mode. The worktree starts from the
+  // local base and the result names the remote it may be behind.
+  test('an unreachable remote starts the worktree from the local base', async () => {
     const dir = scratch('adea-service-badremote-')
     try {
       const primary = initRepo(join(dir, 'workspace', 'primary'))
+      git(primary, ['remote', 'add', 'origin', join(dir, 'no-such-forge.git')])
+      const localSha = git(primary, ['rev-parse', 'main']).stdout.trim()
       const f = fixture()
       const wsBookmark = f.roots.mint({
         scope,
@@ -603,28 +607,52 @@ describe('create worktree from an updated base', () => {
         bookmarkId: wsBookmark.id,
         remote: 'origin',
       })
+      // The default (no updateBase) fetches too: the New session path.
+      const local = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        branchName: 'adea/offline-one',
+        worktreeBaseDir: join(dir, 'workspace'),
+      })
+      expect(local.worktree.baseSha).toBe(localSha)
+      expect(local.baseNotUpdated).toEqual({ remote: 'origin' })
+      // A remote-tracking base the fetch never brought starts from the local branch.
+      const tracking = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'origin/main',
+        branchName: 'adea/offline-two',
+        worktreeBaseDir: join(dir, 'workspace'),
+        updateBase: true,
+      })
+      expect(tracking.worktree.baseSha).toBe(localSha)
+      expect(tracking.baseNotUpdated).toEqual({ remote: 'origin' })
+      // A base that exists nowhere still refuses typed, and creates nothing more.
       const code = await f.service
         .createWorktree({
           scope,
           repoId: repo.id,
           projectId: projectIdA,
-          baseRef: 'origin/main',
+          baseRef: 'origin/no-such-branch',
+          branchName: 'adea/offline-three',
           worktreeBaseDir: join(dir, 'workspace'),
-          updateBase: true,
         })
         .then(
           () => '',
           (error) => (error as WorktreeError).code
         )
-      expect(code).toBe('remote_unavailable')
+      expect(code).toBe('base_not_found')
       expect(managedAndExternal(f.service.listWorktrees({ scope, repoId: repo.id }))).toHaveLength(
-        0
+        2
       )
       f.cleanup()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 30_000)
 
   test('an idempotency key prevents duplicate worktrees after a retry', async () => {
     const f = fixture()

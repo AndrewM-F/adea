@@ -62,6 +62,8 @@ type WorktreeOperationDto = Readonly<{
   step: string
   state: 'not_started' | 'running' | 'completed' | 'failed' | 'cancelled'
   nextRetryAt?: string
+  /** The remote the base could not be updated from: the worktree may be behind it. */
+  baseNotUpdatedFrom?: string
 }>
 
 type RegistrarInput = {
@@ -347,6 +349,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
       worktree: toWorktreeDto(result.worktree),
       step,
       state: result.worktree.lifecycle === 'ready' ? 'completed' : 'running',
+      ...(result.baseNotUpdated ? { baseNotUpdatedFrom: result.baseNotUpdated.remote } : {}),
     }
   }
 

@@ -18,6 +18,7 @@ import {
   sandboxGuestPending,
   sandboxProgressLine,
   sandboxReportLine,
+  sandboxTerminalEndedOnItsOwn,
   waitForSandbox,
 } from '../src/execution/sandbox-session'
 import {
@@ -195,6 +196,23 @@ describe('the context comes from the host report', () => {
     expect(done.state).toBe('ready')
     expect(sleeps).toHaveLength(2)
   })
+})
+
+// #336 Ubuntu run: after a sandbox stopped and was restarted only one of two panes came back. A
+// stopped sandbox ends every pane's terminal: those panes are kept for Restart, and only a
+// terminal that ended while its sandbox runs closes or is replaced.
+test('a terminal ended with its sandbox keeps its pane; one ended on its own does not', async () => {
+  let state: SandboxSessionReport['state'] = 'stopped'
+  const host = fakeHost(() => ({ ...readyReport, state }))
+  expect(await sandboxTerminalEndedOnItsOwn(host.runtime, scope, 'session-1')).toBe(false)
+  state = 'ready'
+  expect(await sandboxTerminalEndedOnItsOwn(host.runtime, scope, 'session-1')).toBe(true)
+  const unreadable = {
+    execute: async () => {
+      throw new Error('host gone')
+    },
+  } as unknown as DevRuntimeService
+  expect(await sandboxTerminalEndedOnItsOwn(unreadable, scope, 'session-1')).toBe(false)
 })
 
 // #336 Q15: a Docker Sandboxes restart mid-create held "preparing" for about a minute over a blank

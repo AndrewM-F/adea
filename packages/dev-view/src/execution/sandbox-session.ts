@@ -27,6 +27,7 @@ import type {
   SandboxResource,
   SessionTool,
 } from '@adea-ai/types/session-execution-routing'
+import { SANDBOX_UNAVAILABLE_LABEL } from '@adea-ai/types/session-execution-routing'
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
@@ -65,6 +66,22 @@ export function readSandboxReport(
   sessionId: string
 ): Promise<SandboxSessionReport> {
   return reportOf(runtime, devOperationMetadataFor_dev_sandbox_status, scope, sessionId)
+}
+
+/**
+ * Whether a Sandbox session's ended terminal ended on its own (`exit`) rather than with its
+ * sandbox: true only while the host reads the sandbox ready. A stopped, missing or unreadable
+ * sandbox keeps the pane, so Restart brings every pane back.
+ */
+export function sandboxTerminalEndedOnItsOwn(
+  runtime: Execute,
+  scope: Scope,
+  sessionId: string
+): Promise<boolean> {
+  return readSandboxReport(runtime, scope, sessionId).then(
+    (report) => report.state === 'ready',
+    () => false
+  )
 }
 
 /** Starts the session's stopped sandbox again; its files are kept, its panes start fresh. */
@@ -271,6 +288,45 @@ export function createRuntimeGuestBridge(
     closePort: async () => undefined,
     closeSession: async () => undefined,
   }
+}
+
+const sandboxPaneRuntimes = new WeakMap<DevRuntimeService, DevRuntimeService>()
+
+/**
+ * The runtime a Sandbox session's terminal pane uses. A harness never runs in the guest
+ * (Unavailable in Sandbox), so the pane's agent menu reads that label instead of the host's
+ * harnesses, and nothing types a harness command into the guest's shell (#344 Q08). Every other
+ * operation passes through unchanged.
+ */
+export function sandboxPaneRuntime(runtime: DevRuntimeService): DevRuntimeService {
+  const known = sandboxPaneRuntimes.get(runtime)
+  if (known) return known
+  const execute = async (command: DevCommand): Promise<DevReply> =>
+    command.operation.startsWith('dev.harness.')
+      ? {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: false,
+          error: {
+            code: 'capability_unavailable',
+            retryable: false,
+            message: SANDBOX_UNAVAILABLE_LABEL,
+            observedAt: new Date().toISOString(),
+          },
+        }
+      : runtime.execute(command)
+  const wrapped = new Proxy(runtime, {
+    get(target, property, receiver) {
+      if (property === 'execute') return execute
+      const value = Reflect.get(target, property, receiver) as unknown
+      return typeof value === 'function'
+        ? (value as (...args: unknown[]) => unknown).bind(target)
+        : value
+    },
+  })
+  sandboxPaneRuntimes.set(runtime, wrapped)
+  return wrapped
 }
 
 /**

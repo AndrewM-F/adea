@@ -105,7 +105,12 @@ describe('a Worktree session owns its worktree on the archive shelf', () => {
       ])
       const work = await environment.readWork(session)
       const savedTo = join(handoffDir, worktree.id)
-      expect(work).toEqual({ uncommitted: 1, untracked: 1, savedTo })
+      expect(work).toEqual({
+        uncommitted: 1,
+        untracked: 1,
+        savedTo,
+        files: ['README.md', 'notes.md'],
+      })
       const indexBefore = git(root, ['diff', '--cached', '--name-only']).stdout
 
       // The worktree is dirty, untracked and unpushed: without the saved work it is refused.
@@ -156,9 +161,11 @@ describe('a Worktree session owns its worktree on the archive shelf', () => {
   })
 
   test('the status count tells tracked changes from untracked files', () => {
-    expect(countWorktreeStatus(' M a\nA  b\n?? c d\nR  e -> f\n')).toEqual({
+    expect(countWorktreeStatus(' M a\nA  b\n?? c d\nR  e -> f\n?? "g\\"h"\n')).toEqual({
       uncommitted: 3,
-      untracked: 1,
+      untracked: 2,
+      // Named for the delete confirm (#344): a rename by its new path, git's quoting undone.
+      files: ['a', 'b', 'c d', 'f', 'g"h'],
     })
     expect(countWorktreeStatus('')).toEqual({ uncommitted: 0, untracked: 0 })
   })

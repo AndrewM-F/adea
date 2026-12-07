@@ -642,6 +642,8 @@ export function registerProjectSessionRuntime(input: {
    * Undefined for a session with nothing of its own.
    */
   readSessionWork?: (session: RuntimeSession) => Promise<RuntimeSessionWork> | undefined
+  /** The branch a session works on when its worktree's is not its own (a Sandbox session's). */
+  sessionBranch?: (session: RuntimeSession) => string | undefined
   /** Restore (`dev.session.unarchive`) takes the session's own environment out of the archive. */
   restoreSessionEnvironment?: (session: RuntimeSession) => Promise<void> | undefined
   /**
@@ -1615,7 +1617,10 @@ export function registerProjectSessionRuntime(input: {
       return page(
         items.map((entry) => {
           const at = entry.archived ? archivedAt.get(entry.id) : undefined
-          return at ? { ...entry, archivedAt: at } : entry
+          const branch = input.sessionBranch?.(entry)
+          return at || branch
+            ? { ...entry, ...(at ? { archivedAt: at } : {}), ...(branch ? { branch } : {}) }
+            : entry
         }),
         nextCursor
       )

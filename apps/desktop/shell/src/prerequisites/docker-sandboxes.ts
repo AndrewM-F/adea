@@ -15,7 +15,11 @@
 // readiness is `sbx ls --json --no-input`: it answers once the person signed in with `sbx login`.
 import type { PrerequisiteInstall } from '../../../../../packages/types/src/dev-runtime-prerequisites'
 import { compareVersions } from '../dev-runtime/discovery/probe'
-import { sbxChildEnv } from '../dev-runtime/execution/sandbox/sbx'
+import {
+  KEYRING_LOCKED_MESSAGE,
+  SBX_KEYRING_LOCKED,
+  sbxChildEnv,
+} from '../dev-runtime/execution/sandbox/sbx'
 import type { RunProcess } from '../gitbutler/install'
 import compat from './compat.json'
 import { wingetArgs, wingetPath } from './git'
@@ -115,6 +119,13 @@ export function classifySbxRefusal(
   output: string,
   platform: NodeJS.Platform
 ): Omit<ProbeResult, 'version' | 'install'> & { command?: string } {
+  // Checked first: the keyring's own words ("login keyring") would read as a sign-in.
+  if (SBX_KEYRING_LOCKED.test(output))
+    return {
+      state: 'action_required',
+      reason: 'permission',
+      message: KEYRING_LOCKED_MESSAGE,
+    }
   if (/log ?in|sign(?:ed)? ?in|not (?:logged|signed)|unauthori[sz]ed|unauthenticated/i.test(output))
     return {
       state: 'action_required',

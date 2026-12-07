@@ -197,7 +197,27 @@ export function archivedWorkLine(
   const branch = withWork.some((work) => work.environment === 'worktree')
     ? ' The branch and its commits stay.'
     : ''
-  return `Removes ${list} from ${environmentNoun(withWork)}. ${saved}${branch}`
+  const names = namedFiles(withWork, uncommitted + untracked)
+  return `Removes ${list} from ${environmentNoun(withWork)}${names ? `: ${names}` : ''}. ${saved}${branch}`
+}
+
+/** How many files a delete's confirm names before it says how many more (#344 Q18). */
+const NAMED_FILES_MAX = 5
+
+/**
+ * The files a delete takes, by name: up to five, then "and N more" of `total`. Empty when the
+ * host named none (an older host answers counts only).
+ */
+function namedFiles(
+  works: readonly Extract<RuntimeSessionWork, { state: 'read' }>[],
+  total: number
+): string {
+  const files = [...new Set(works.flatMap((work) => work.files ?? []))]
+  if (files.length === 0) return ''
+  const shown = files.slice(0, NAMED_FILES_MAX)
+  const more = Math.max(total, files.length) - shown.length
+  if (more > 0) return `${shown.join(', ')} and ${more} more`
+  return shown.length === 1 ? shown[0]! : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
 }
 
 /** The deepest folder every path is inside of (the paths' shared leading segments). */

@@ -108,6 +108,17 @@ export function createWorktree(
   })
 }
 
+/**
+ * The one-line note for a worktree whose base could not be updated from its remote (offline, or a
+ * dead or unreachable forge): it started from the local base, which may be behind (adea#343).
+ */
+export function baseNotUpdatedNote(created: unknown): string | undefined {
+  const remote = (created as { baseNotUpdatedFrom?: unknown } | undefined)?.baseNotUpdatedFrom
+  return typeof remote === 'string' && remote !== ''
+    ? `Started from the local base. It may be behind ${remote}.`
+    : undefined
+}
+
 /** Best effort: the runtime readies a checkout for this repository's next New session. */
 export function prepareWorktree(
   runtime: Execute,

@@ -95,7 +95,7 @@ export function LaunchMenu(
 ): JSX.Element {
   const [open, setOpen] = createSignal(false)
   const [refresh, setRefresh] = createSignal(0)
-  const { harnesses, loading } = createHarnessList(
+  const { harnesses, loading, unavailable } = createHarnessList(
     () => open() && refresh() >= 0,
     () => props.listHarnesses
   )
@@ -193,7 +193,10 @@ export function LaunchMenu(
               when={(harnesses() ?? []).length > 0}
               fallback={
                 <DropdownMenuItem disabled>
-                  <Show when={loading()} fallback="No agents found on this machine">
+                  <Show
+                    when={loading()}
+                    fallback={unavailable() ?? 'No agents found on this machine'}
+                  >
                     <Spinner size="sm" label="Finding agents" />
                   </Show>
                 </DropdownMenuItem>
@@ -217,7 +220,8 @@ export function LaunchMenu(
               </For>
             </Show>
           </DropdownMenuGroup>
-          <Show when={props.installHarness}>
+          {/* A terminal that runs no harnesses offers none to install either. */}
+          <Show when={props.installHarness && !unavailable()}>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               <DropdownMenuLabel>Install</DropdownMenuLabel>

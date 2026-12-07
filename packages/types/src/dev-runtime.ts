@@ -1068,6 +1068,11 @@ export type LocalRuntimeSession = Readonly<{
    */
   executionMode?: ExecutionMode
   /**
+   * The branch a Sandbox session works on in its guest (list replies only): its worktree is the
+   * project's main checkout, whose branch is not the session's (#336 Ubuntu run).
+   */
+  branch?: string
+  /**
    * A Sandbox session's unsaved guest work, only on `dev.session.get { includeWork: true }`: what
    * a delete would take out of the sandbox, named in its confirmation (#336 Q18).
    */
@@ -1114,6 +1119,9 @@ export type RemoteRuntimeSession = Readonly<{
  * `environment` names where it is, `savedTo` the folder ADEA saves it to before the delete.
  * `unknown` when the environment could not be read.
  */
+/** How many of a session's changed files its work names: enough for the confirm's list. */
+export const RUNTIME_SESSION_WORK_FILES_MAX = 20
+
 export type RuntimeSessionWork =
   | Readonly<{
       state: 'read'
@@ -1122,6 +1130,8 @@ export type RuntimeSessionWork =
       commits: number
       environment?: 'sandbox' | 'worktree'
       savedTo?: string
+      /** The changed and untracked files' paths, the first few (#344 Q18): the confirm names them. */
+      files?: readonly string[]
     }>
   | Readonly<{ state: 'unknown'; environment?: 'sandbox' | 'worktree' }>
 
@@ -5969,6 +5979,7 @@ export function decodeRuntimeSession(
       'hostId',
       'folderPath',
       'executionMode',
+      'branch',
       'work',
     ],
     path
@@ -6013,6 +6024,7 @@ export function decodeRuntimeSession(
   if (item.folderPath !== undefined) folderPathValue(item.folderPath, `${path}.folderPath`)
   if (item.executionMode !== undefined)
     literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
+  if (item.branch !== undefined) stringValue(item.branch, `${path}.branch`, 1, 256)
   if (item.work !== undefined) decodeRuntimeSessionWork(item.work, `${path}.work`)
   return value as RuntimeSession
 }
@@ -6029,13 +6041,18 @@ function decodeRuntimeSessionWork(value: unknown, path: string): void {
   exactKeys(
     work,
     ['state', 'uncommitted', 'untracked', 'commits'],
-    ['environment', 'savedTo'],
+    ['environment', 'savedTo', 'files'],
     path
   )
   integerValue(work.uncommitted, `${path}.uncommitted`, 0)
   integerValue(work.untracked, `${path}.untracked`, 0)
   integerValue(work.commits, `${path}.commits`, 0)
   if (work.savedTo !== undefined) stringValue(work.savedTo, `${path}.savedTo`, 1, 4096)
+  if (work.files !== undefined) {
+    if (!Array.isArray(work.files) || work.files.length > RUNTIME_SESSION_WORK_FILES_MAX)
+      fail(`${path}.files`, 'expected a short array')
+    work.files.forEach((file, index) => stringValue(file, `${path}.files[${index}]`, 1, 4096))
+  }
 }
 
 // Success reply decoders, installed by the slice that owns each operation's

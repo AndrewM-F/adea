@@ -73,9 +73,19 @@ export const MODE_CHOICES: readonly Readonly<{
 /**
  * The choices as This computer offers them: GitButler does not run on Windows, so there Local is
  * plain git in your folder and Worktree is recommended, as the default `auto` resolves (adea#327).
+ * Local pairs with GitButler only where GitButler is installed; without it Local is plain git in
+ * your folder, and says so (#348 Q01).
  */
-export function modeChoices(platform: string | undefined): typeof MODE_CHOICES {
-  if (platform !== 'win32') return MODE_CHOICES
+export function modeChoices(
+  platform: string | undefined,
+  gitbutlerInstalled = true
+): typeof MODE_CHOICES {
+  if (platform !== 'win32')
+    return gitbutlerInstalled
+      ? MODE_CHOICES
+      : MODE_CHOICES.map((choice) =>
+          choice.mode === 'local' ? { ...choice, pairs: 'With Git' } : choice
+        )
   return MODE_CHOICES.map((choice) =>
     choice.mode === 'local'
       ? { mode: 'local', pairs: 'With Git', tradeoff: choice.tradeoff }
@@ -142,7 +152,9 @@ export function ExecutionStage(props: {
       snapshots().local?.gitbutler,
       typeof navigator !== 'undefined' ? navigator.platform : undefined
     )
-  const choices = createMemo(() => modeChoices(platform()))
+  /** Whether This computer has GitButler; until its state is read, Local reads as plain git. */
+  const gitbutlerInstalled = () => snapshots().local?.gitbutler?.gitbutler.state === 'installed'
+  const choices = createMemo(() => modeChoices(platform(), gitbutlerInstalled()))
   const mode = (): ExecutionMode => props.mode ?? recommendedMode(choices())
   const modeOf = (id: string): ExecutionMode => props.overrides[id] ?? mode()
 
