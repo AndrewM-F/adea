@@ -301,6 +301,34 @@ describe('prepared worktree pool', () => {
     }
   })
 
+  // #336: the stale registration went only on the next refill (after the project was clicked);
+  // the host now sweeps it on start, without preparing anything.
+  test('a stale locked prepared registration is swept on host start without a refill', async () => {
+    const w = world()
+    try {
+      const repo = await w.register()
+      const left = join(w.baseDir, PREPARED_DIR_NAME, 'aborted')
+      mkdirSync(join(w.baseDir, PREPARED_DIR_NAME), { recursive: true })
+      git(w.repoPath, [
+        'worktree',
+        'add',
+        '--detach',
+        '--no-checkout',
+        '--lock',
+        '--reason',
+        PREPARED_LOCK_REASON,
+        left,
+        'HEAD',
+      ])
+      rmSync(left, { recursive: true, force: true })
+      await w.service.sweepPreparedWorktrees(repo)
+      expect(w.listed().map((item) => item.path)).toEqual([w.repoPath])
+      expect(w.prepared()).toEqual([])
+    } finally {
+      await w.done()
+    }
+  })
+
   test('a fill git refuses to remove leaves no locked registration behind', async () => {
     const w = world()
     try {

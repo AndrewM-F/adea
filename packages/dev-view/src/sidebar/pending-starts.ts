@@ -124,6 +124,21 @@ export function selectableProjectIds(
   return extra.length === 0 ? listed : [...listed, ...extra]
 }
 
+/**
+ * The projects as the selection resolves them while a start has failed: a project whose last start
+ * failed offers no session to fall back to, so its center says "Session didn't start" with the
+ * reason instead of moving to another live session (#336 Q15). A session the person picks clears
+ * the failure. Unchanged (the same array) with no failure.
+ */
+export function withoutFailedStartSessions<
+  P extends Readonly<{ id: string; sessions: readonly unknown[] }>,
+>(projects: readonly P[], failures: ReadonlyMap<string, string>): readonly P[] {
+  if (failures.size === 0) return projects
+  return projects.map((project) =>
+    failures.has(project.id) && project.sessions.length > 0 ? { ...project, sessions: [] } : project
+  )
+}
+
 /** The shared record of what is starting, owned by the Dev entry and written by its sidebar. */
 export type DevPendingStarts = Readonly<{
   projects: Accessor<readonly PendingProject[]>
@@ -145,6 +160,8 @@ export type DevPendingStarts = Readonly<{
    */
   failures: Accessor<ReadonlyMap<string, string>>
   failStart(projectId: string, reason: string): void
+  /** Forgets the project's failed start: the person picked a session (its center shows it again). */
+  clearFailure(projectId: string): void
   /** What a slow start is waiting on, in one line, while it runs (a sandbox being made). */
   progress: Accessor<ReadonlyMap<string, string>>
   noteStart(projectId: string, line: string): void
@@ -226,6 +243,9 @@ export function createDevPendingStarts(): DevPendingStarts {
     failures,
     failStart: (projectId, reason) => {
       setFailures((current) => new Map(current).set(projectId, reason))
+    },
+    clearFailure: (projectId) => {
+      clearFailure(projectId)
     },
     progress,
     noteStart: (projectId, line) => {

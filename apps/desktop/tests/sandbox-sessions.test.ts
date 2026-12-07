@@ -155,6 +155,80 @@ describe('create and start', () => {
   })
 })
 
+// #336 Q15: "Waiting for Docker Sandboxes" showed a few seconds in with nothing restarting. A
+// report still preparing names Docker Sandboxes as the wait only past 15 s, and only while `sbx`
+// does not answer.
+describe('a slow sandbox start names Docker Sandboxes only when it does not answer', () => {
+  test('past 15 s, waitingOn is set while sbx ls fails and absent while it answers', async () => {
+    const { base } = repo()
+    const sbx = fakeSbx({ guestTop: base, guest: guestReads })
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let daemonDown = false
+    const run: typeof sbx.run = async (args, options) => {
+      if (args[0] === 'ls' && daemonDown)
+        return { exitCode: 1, stdout: '', stderr: 'failed to connect to the daemon' }
+      if (args[0] === 'create') await held
+      return sbx.run(args, options)
+    }
+    const provider = createSandboxExecutionProvider({
+      scope,
+      worktrees: worktrees(base),
+      sbx: run,
+      docker: async () => ({ state: 'ready', version: '0.55.0' }),
+      store: memorySandboxStore(),
+      handoffDir: `${base}/../handoff`,
+      git: hostGit().run,
+      freePort: async () => 43_000,
+    })
+    let clock = 1_000_000
+    const session = { id: 'session-1', projectId, worktreeId: WORKTREE, executionMode: 'sandbox' }
+    const sessions = createSandboxSessions({
+      provider,
+      hostId,
+      session: (id) => (id === session.id ? session : undefined),
+      basePath: () => base,
+      sbxExecutable: () => '/opt/sbx/bin/sbx',
+      platform: 'linux',
+      now: () => clock,
+    })
+    sessions.start(session)
+    daemonDown = true
+    clock += 5_000
+    const early = await sessions.status('session-1')
+    expect(early.state).toBe('preparing')
+    expect(early.waitingOn).toBeUndefined()
+    clock += 11_000
+    expect(decodeSandboxSessionReport(await sessions.status('session-1')).waitingOn).toBe(
+      'docker_sandboxes'
+    )
+    daemonDown = false
+    clock += 5_000
+    const answering = await sessions.status('session-1')
+    expect(answering.state).toBe('preparing')
+    expect(answering.waitingOn).toBeUndefined()
+    release()
+    await sessions.settled('session-1')
+  })
+
+  test('a start that fails at once does not stay preparing', async () => {
+    const { provider, session } = setup()
+    const missing = createSandboxSessions({
+      provider,
+      hostId,
+      session: (id) => (id === session.id ? session : undefined),
+      basePath: () => undefined,
+      sbxExecutable: () => '/opt/sbx/bin/sbx',
+      platform: 'linux',
+    })
+    missing.start(session)
+    await missing.settled('session-1')
+    expect((await missing.status('session-1')).state).toBe('failed')
+  })
+})
+
 describe('terminals', () => {
   test('a terminal is a host PTY running sbx exec -it ... tmux new-session -A, without the SSH agent', async () => {
     const { sessions, base } = await started()

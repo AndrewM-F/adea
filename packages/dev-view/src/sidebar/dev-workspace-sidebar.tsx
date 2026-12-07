@@ -2138,7 +2138,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return
     }
     // The new session is drawn and selected at once, so its center says what the sandbox waits
-    // on ("Preparing sandbox", then "Waiting for Docker Sandboxes") instead of the session that
+    // on ("Preparing sandbox"; "Waiting for Docker Sandboxes" past 15 s while it does not answer)
+    // instead of the session that
     // was on show (#336 Q15). Its first terminal opens once the sandbox is ready.
     props.pendingStarts?.noteStart(project.id, sandbox.sandboxProgressLine(0))
     props.onSelectSession(project.id, created.value.id, {
@@ -2151,26 +2152,31 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     })
     const report = await sandbox
       .waitForSandbox(props.runtime, scope, created.value.id, {
-        onProgress: (_report, elapsedMs) =>
-          props.pendingStarts?.noteStart(project.id, sandbox.sandboxProgressLine(elapsedMs)),
+        onProgress: (progress, elapsedMs) =>
+          props.pendingStarts?.noteStart(
+            project.id,
+            sandbox.sandboxProgressLine(elapsedMs, progress)
+          ),
       })
       .catch(() => undefined)
     mark('sandbox ready')
     if (report?.state !== 'ready') {
-      // A session whose sandbox never came up leaves no row: it is removed, with what its create
-      // left in the project, and the center says "Session didn't start" with the reason.
-      if (report?.state === 'failed') {
-        await actions.discardFailedSession(props.runtime, scope, created.value)
-        props.pendingStarts?.dropSession(created.value.id)
-        if (props.selectedSessionId === created.value.id) props.onSelectSession(project.id, null)
-        void props.onBindingsChanged()
-      }
+      // The center says "Session didn't start" with the reason, first: a project whose start failed
+      // resolves to no session, so it never moves to another live session meanwhile (#336 Q15).
       failStart(
         project.id,
         `A sandbox could not start in ${project.name}: ${
           report ? sandbox.sandboxReportLine(report) : 'Docker Sandboxes did not answer.'
         }`
       )
+      // A session whose sandbox never came up leaves no row: it is removed, with what its create
+      // left in the project.
+      if (report?.state === 'failed') {
+        await actions.discardFailedSession(props.runtime, scope, created.value)
+        props.pendingStarts?.dropSession(created.value.id)
+        if (props.selectedSessionId === created.value.id) props.onSelectSession(project.id, null)
+        void props.onBindingsChanged()
+      }
       return
     }
     openCreatedSession(project.id, created.value, mark)

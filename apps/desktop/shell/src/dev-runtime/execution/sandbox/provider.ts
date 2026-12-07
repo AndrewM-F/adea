@@ -390,6 +390,11 @@ export type SandboxExecutionProvider = ExecutionProvider &
     ): Promise<SandboxPaneLaunch>
     /** Why Sandbox can or cannot start on this machine now. */
     readiness(): Promise<Readonly<{ state: SandboxCapabilityState; hint: string }>>
+    /**
+     * Whether Docker Sandboxes answers now (`sbx ls --json` succeeds within a few seconds): false
+     * while its daemon is down or restarting.
+     */
+    answers(): Promise<boolean>
     /** Runs one `sh -c` script in the guest's working folder (`$1`); never starts a stopped one. */
     guestRun(
       context: SessionExecutionContext,
@@ -409,6 +414,9 @@ export type SandboxExecutionProvider = ExecutionProvider &
      */
     reconcile(): Promise<readonly string[]>
   }>
+
+/** How long `answers` waits for `sbx ls` before it reads Docker Sandboxes as not answering. */
+const SBX_ANSWER_TIMEOUT_MS = 5_000
 
 /** A login shell path's program name (`/bin/bash` → `bash`); undefined for anything else. */
 function guestShellName(path: string): string | undefined {
@@ -1050,6 +1058,13 @@ export function createSandboxExecutionProvider(
         status = undefined
       }
       return sandboxCapabilityState(status)
+    },
+
+    async answers() {
+      const result = await input
+        .sbx(['ls', '--json'], { timeoutMs: SBX_ANSWER_TIMEOUT_MS })
+        .catch(() => undefined)
+      return result?.exitCode === 0
     },
 
     async guestRun(context, script, args = [], timeoutMs): Promise<SbxResult> {

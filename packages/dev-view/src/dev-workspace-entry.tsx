@@ -93,6 +93,7 @@ import {
   createRuntimeGuestBridge,
   createSandboxRestartWatch,
   restartSandbox,
+  sandboxGuestPending as sandboxGuestPendingFor,
 } from './execution/sandbox-session'
 import {
   createSessionContextResolver,
@@ -148,6 +149,7 @@ import {
 import {
   createDevPendingStarts,
   selectableProjectIds,
+  withoutFailedStartSessions,
   withStartedSessions,
 } from './sidebar/pending-starts'
 import { TerminalAttaching } from './terminal/terminal-attaching'
@@ -717,6 +719,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       : undefined
   }
   /**
+   * The selected session is a Sandbox session whose guest has not answered yet (just created, or
+   * its context still being read): Files and Source control show loading, never the host folder
+   * the session's worktree id also names (#336 Q08).
+   */
+  const sandboxGuestPending = () => {
+    const sessionId = selectedSession()
+    return (
+      !fixtureMode() &&
+      sandboxGuestPendingFor({
+        sessionId,
+        contextSessionId: sessionExecution()?.sessionId,
+        recordMode: selectedSessionRecord()?.executionMode,
+        guestKnown: Boolean(sessionId) && sandboxGuests().has(sessionId),
+      })
+    )
+  }
+  /**
    * What each Sandbox session's guest was last read as (its folder and login shell), kept per
    * session: its panes are named for the guest's shell, never the host's, and its tab's hover
    * card shows the guest folder (#336 Q11).
@@ -960,21 +979,25 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     (): DevSelection =>
       resolveDevSelection({
         // Only what the sidebar lists: a hidden binding is never selected or recovered to.
-        projects: selectableDevProjects(
-          projects().map((project) => ({
-            id: project.id,
-            sessions: project.sessions.map((session) => ({
-              id: session.id,
-              archived: session.state === 'archived',
-              generation: session.generation,
+        // A project whose last start failed resolves to no session, so its center says why.
+        projects: withoutFailedStartSessions(
+          selectableDevProjects(
+            projects().map((project) => ({
+              id: project.id,
+              sessions: project.sessions.map((session) => ({
+                id: session.id,
+                archived: session.state === 'archived',
+                generation: session.generation,
+              })),
             })),
-          })),
-          fixtureMode()
-            ? undefined
-            : selectableProjectIds(
-                props.workspaceNav?.projects?.map((project) => project.id),
-                pendingStarts.projects()
-              )
+            fixtureMode()
+              ? undefined
+              : selectableProjectIds(
+                  props.workspaceNav?.projects?.map((project) => project.id),
+                  pendingStarts.projects()
+                )
+          ),
+          pendingStarts.failures()
         ),
         requestedProjectId: requestedProjectId(),
         requestedSessionId: requestedSessionId(),
@@ -2160,6 +2183,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   ) => {
     setSelectedLocation(undefined)
     setSelectedPeer(undefined)
+    // A session picked (or just created) shows again in place of the project's failed start.
+    if (sessionId) pendingStarts.clearFailure(projectId)
     // A session just created is drawn and selected before the projection lists it, so its pane and
     // its first terminal open now instead of after the next projection read.
     if (sessionId && options?.session)
@@ -2418,8 +2443,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // A project whose session is being started shows its terminal coming, not a "no session" page.
   const sessionStartingHere = () =>
     Boolean(selectedProject()) && pendingStarts.starting().has(selectedProject())
+  // A start that failed says so at once, even while its cleanup still runs.
   const centerPlaceholder = (): JSX.Element => (
-    <Show when={!sessionStartingHere()} fallback={terminalAttaching()}>
+    <Show when={!sessionStartingHere() || Boolean(startFailure())} fallback={terminalAttaching()}>
       {centerEmpty()}
     </Show>
   )
@@ -2922,6 +2948,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                   browseCheckoutId() || fixtureMode() ? undefined : sessionToolAction()
                 }
                 guestPath={browseCheckoutId() ? undefined : sandboxGuestPath()}
+                guestPending={!browseCheckoutId() && sandboxGuestPending()}
                 sessionWorktreeId={filesWorktreeId()}
                 location={browseCheckoutId() ? undefined : selectedLocation()}
                 scope={activeScope()}
@@ -3339,6 +3366,11 @@ function FileSourceControlSlot(props: {
    */
   guestPath?: string | undefined
   /**
+   * A Sandbox session whose guest has not answered yet: Files and Source control show loading,
+   * and the bar names nothing, until it does (never the host folder, #336 Q08).
+   */
+  guestPending?: boolean
+  /**
    * The open editor file's relative path, when it belongs to the session's
    * worktree — the Files tree marks that row as selected.
    */
@@ -3375,12 +3407,19 @@ function FileSourceControlSlot(props: {
   // A selected session's tools act on its own worktree only: none known is nothing to show.
   const sessionScoped = () => props.runtimeSessionId !== undefined
   createEffect(
-    () => [props.scope, props.sessionWorktreeId, runtimeReady(), sessionScoped()] as const,
-    ([scope, worktreeId, ready, scoped]) => {
+    () =>
+      [
+        props.scope,
+        props.sessionWorktreeId,
+        runtimeReady(),
+        sessionScoped(),
+        props.guestPending === true,
+      ] as const,
+    ([scope, worktreeId, ready, scoped, guestPending]) => {
       const read = ++branchRead
       setBranch(undefined)
       setRoot(undefined)
-      if (!scope || !ready || (scoped && worktreeId === undefined)) return
+      if (!scope || !ready || guestPending || (scoped && worktreeId === undefined)) return
       if (untrack(() => props.guestPath) !== undefined) return
       void resolveWorktreeContext(props.runtime, scope, worktreeId)
         .then((context) => {
@@ -3399,6 +3438,7 @@ function FileSourceControlSlot(props: {
     const folder = props.location
     if (folder) return `${folder.machine}: ${folder.root.label}`
     if (props.guestPath !== undefined) return shownPane() === 'files' ? props.guestPath : undefined
+    if (props.guestPending) return undefined
     return shownPane() === 'files' ? (root() ?? branch()) : branch()
   }
   const barIcon = () => (props.location || shownPane() === 'files' ? 'folder' : 'branch')
@@ -3433,6 +3473,9 @@ function FileSourceControlSlot(props: {
     const label = pane === 'files' ? filesLabel() : sourceControlLabel()
     if (runtimeReady() && label !== undefined && (pane === 'files' || pane === 'source_control'))
       return <SessionToolState label={label} action={props.sessionToolAction?.()} />
+    // A Sandbox session's guest has not answered: nothing is read from the host meanwhile.
+    if (props.guestPending && (pane === 'files' || pane === 'source_control'))
+      return <LoadingIndicator label="Loading" />
     if (pane === 'files') {
       return runtimeReady() ? (
         <FilesPane

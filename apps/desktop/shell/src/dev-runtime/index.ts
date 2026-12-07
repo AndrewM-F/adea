@@ -1316,6 +1316,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       })
     : undefined
   worktreeRuntime = worktrees
+  // Locked prepared registrations a failed or aborted prepare left behind (folder gone) are swept
+  // on start, one repository after another, not only on the next refill (#336).
+  if (worktrees)
+    void (async () => {
+      for (const record of scopedRepos()) await worktrees.sweepPrepared(record)
+    })().catch(() => undefined)
   // Execution providers (adea#327, #328): Local works in the project's own checkout, Worktree in
   // one worktree per session, both through the worktree service above and on this host only.
   const execution =
@@ -1833,6 +1839,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       registeredCommands: 0,
       prepare: async () => false,
       discardPrepared: async () => undefined,
+      sweepPrepared: async () => undefined,
       baseDirFor: () => {
         throw new Error('worktrees need a verified scope')
       },

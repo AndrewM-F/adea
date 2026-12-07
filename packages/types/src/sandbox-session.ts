@@ -58,6 +58,11 @@ export type SandboxSessionReport = Readonly<{
   failure?: Readonly<{ code: string; message: string }>
   /** The guest's login shell its panes run (`bash`), when the guest named it. */
   guestShell?: string
+  /**
+   * `docker_sandboxes`: a sandbox still being made after 15 s while Docker Sandboxes itself does
+   * not answer (its daemon restarting); absent while it answers.
+   */
+  waitingOn?: 'docker_sandboxes'
 }>
 
 export function decodeSandboxSessionReport(
@@ -68,7 +73,7 @@ export function decodeSandboxSessionReport(
   exactKeys(
     item,
     ['runtimeSessionId', 'state', 'sandboxId', 'guestPath', 'generation'],
-    ['stoppedBy', 'lostPanes', 'action', 'failure', 'guestShell'],
+    ['stoppedBy', 'lostPanes', 'action', 'failure', 'guestShell', 'waitingOn'],
     path
   )
   stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`, 1, 256)
@@ -87,6 +92,8 @@ export function decodeSandboxSessionReport(
   }
   if (item.action !== undefined) literal(item.action, ['restart'], `${path}.action`)
   if (item.guestShell !== undefined) stringValue(item.guestShell, `${path}.guestShell`, 1, 32)
+  if (item.waitingOn !== undefined)
+    literal(item.waitingOn, ['docker_sandboxes'], `${path}.waitingOn`)
   if (item.failure !== undefined) {
     const failure = record(item.failure, `${path}.failure`)
     exactKeys(failure, ['code', 'message'], [], `${path}.failure`)

@@ -219,7 +219,10 @@ Remote is a location, not a mode. The shared contract is
 - A failed create removes its half-made sandbox (`sbx rm --force`) and the
   `refs/sandboxes/<name>/*` refs and `sandbox-<name>` remote `sbx create
   --clone` left in the project; Dev view then removes the session, so no row
-  is left, and says "Session didn't start" with the reason. When that
+  is left, and says "Session didn't start" with the reason. That project
+  resolves to no session while its failure stands (until the next start, or a
+  session the person picks), so the center never moves to another live
+  session instead. When that
   removal cannot be proven (Docker Sandboxes gone too), the session's
   `creating` record stays, so ADEA never forgets a sandbox it made: the
   provider's `reconcile`, run when the host starts and before each create,
@@ -227,13 +230,26 @@ Remote is a location, not a mode. The shared contract is
   the same session's next create refuses until it is gone.
 - `dev.sandbox.status` reports the session's sandbox (`preparing`, `ready`
   with its id and guest folder, `stopped` with `stoppedBy` and the `restart`
-  action, `failed` with the provider's code and line). Dev view reads the
-  session's context from it. `dev.sandbox.restart` starts a stopped sandbox
+  action, `failed` with the provider's code and line). A sandbox still
+  `preparing` after 15 s carries `waitingOn: 'docker_sandboxes'` while
+  `sbx ls --json` does not answer within 5 s (its daemon down or restarting);
+  only then does Dev view say "Waiting for Docker Sandboxes", otherwise it
+  keeps "Preparing sandbox". Dev view reads the session's context from it.
+  Until a Sandbox session's own context is read, its Files and Source control
+  show loading and its Files bar names nothing: its worktree id names the host
+  checkout it was cloned from, which is never listed for it.
+  `dev.sandbox.restart` starts a stopped sandbox
   again; its files are kept, its panes start fresh: Dev view launches each
   open terminal pane again once the sandbox reads ready.
 - Archiving a Sandbox session stops its sandbox and keeps it, whatever the
   session's `hasActivity`: closing one never deletes it, and the archive list
   never clears it. Only Delete on the archive shelf removes the sandbox.
+  Archive keeps `refs/sandboxes/<name>/*` in the project too. The
+  `sandbox-<name>` remote and its `refs/remotes/sandbox-<name>/*` go while the
+  sandbox is stopped: that is `sbx stop`'s own behaviour (device run, sbx
+  0.55.0), and `sbx run -d` restores them. A restored session reads stopped
+  with Restart, which runs `sbx run -d`; Delete starts a stopped sandbox the
+  same way before it exports the session's work.
 - `dev.terminal.create` for a Sandbox session runs the provider's pane launch
   on a host PTY (`sbx exec -it <name> tmux new-session -A -s <pane> -c <guest
   folder>`, the SSH agent dropped, never kept as a host shell). A pane whose
@@ -6338,7 +6354,9 @@ and every create schedules a refill. The host also prepares when a repository
 is proven (adopt, authorize, refresh). Prepared checkouts have no worktree
 record, so `dev.worktree.list` never returns them; they stay locked, so git
 never prunes them; they are removed when the repository's project is unbound
-or its registry record is removed. The operation requires
+or its registry record is removed. A locked `.adea-prepared` registration
+whose folder is gone (a prepare that failed or was aborted) is removed before
+every refill and, for every registered repository, when the host starts. The operation requires
 `dev.worktree.manage`, takes no envelope resource, and refuses an unknown
 repository with `not_found`.
 

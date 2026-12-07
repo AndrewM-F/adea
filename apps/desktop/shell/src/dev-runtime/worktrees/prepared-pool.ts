@@ -221,7 +221,7 @@ export function createPreparedWorktreePool(options: {
   /**
    * Registrations the pool locked whose folder is gone (a prepare that failed, was aborted, or
    * whose folder was deleted by hand). `scan` reads folders, so it never sees them; they are
-   * removed here before every refill, the pool's reconciliation after a start.
+   * removed here before every refill, and by `sweep` when the host starts.
    */
   async function sweepRegistrations(repo: PoolRepo): Promise<void> {
     const listed = await git(['worktree', 'list', '--porcelain'], { cwd: repo.canonicalRoot })
@@ -414,10 +414,28 @@ export function createPreparedWorktreePool(options: {
     return removed
   }
 
+  /**
+   * Remove `repo`'s locked prepared registrations whose folder is gone, queued behind any refill
+   * of the repository: the host runs it on start, so a failed or aborted prepare from an earlier
+   * run is gone before the person clicks the project (#336). Never throws.
+   */
+  function sweep(repo: PoolRepo): Promise<void> {
+    if (size === 0) return Promise.resolve()
+    const previous = chains.get(repo.id) ?? Promise.resolve()
+    const next = previous
+      .then(() => sweepRegistrations(repo))
+      .catch((error) => report('refill', repo.id, error))
+    chains.set(repo.id, next)
+    void next.finally(() => {
+      if (chains.get(repo.id) === next) chains.delete(repo.id)
+    })
+    return next
+  }
+
   /** Settles once every queued refill has finished (tests and shutdown). */
   async function idle(): Promise<void> {
     while (chains.size > 0) await Promise.all(chains.values())
   }
 
-  return Object.freeze({ size, schedule, claim, discardAll, idle })
+  return Object.freeze({ size, schedule, sweep, claim, discardAll, idle })
 }

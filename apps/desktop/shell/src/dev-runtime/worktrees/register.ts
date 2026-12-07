@@ -236,6 +236,8 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
   discardPrepared: (
     repo: Parameters<WorktreeService['discardPreparedWorktrees']>[0]
   ) => Promise<void>
+  /** Remove a repository's stale prepared registrations (on host start); never throws. */
+  sweepPrepared: (repo: Parameters<WorktreeService['sweepPreparedWorktrees']>[0]) => Promise<void>
   /** Where `dev.worktree.create` puts a repository's worktrees (the execution providers' rule too). */
   baseDirFor: (repo: { id: string; canonicalRoot: string; layout?: string }) => string
 } {
@@ -319,6 +321,12 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
     repo: Parameters<WorktreeService['discardPreparedWorktrees']>[0]
   ): Promise<void> {
     await service.discardPreparedWorktrees(repo).catch(() => undefined)
+  }
+
+  async function sweepPrepared(
+    repo: Parameters<WorktreeService['sweepPreparedWorktrees']>[0]
+  ): Promise<void> {
+    await service.sweepPreparedWorktrees(repo).catch(() => undefined)
   }
 
   function currentGeneration(worktreeId: string): number {
@@ -804,6 +812,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
     registeredCommands,
     prepare,
     discardPrepared,
+    sweepPrepared,
     baseDirFor: createBaseDir,
   }
 }
