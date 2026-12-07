@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import { HARNESS_CATALOG, harnessCatalogEntry, harnessInstallable } from '../src/harness-catalog'
+import {
+  HARNESS_CATALOG,
+  harnessCatalogEntry,
+  harnessInstallable,
+  harnessInstallCommand,
+} from '../src/harness-catalog'
 
 describe('harness catalog', () => {
   test('Claude Code, Codex and Pi lead, in that order, and only they are preferred', () => {
@@ -39,5 +44,26 @@ describe('harness catalog', () => {
     expect(harnessInstallable('opencode', 'darwin')).toBe(true)
     expect(harnessInstallable('unknown', 'darwin')).toBe(false)
     expect(harnessCatalogEntry('pi')?.install).toMatchObject({ url: 'https://pi.dev/install.sh' })
+  })
+})
+
+describe('install commands for a machine ADEA cannot install on (adea#349)', () => {
+  test("each is the harness's own installer, by the family a machine scan names", () => {
+    expect(harnessInstallCommand('codex')).toBe(
+      'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
+    )
+    expect(harnessInstallCommand('claude')).toBe('curl -fsSL https://claude.ai/install.sh | bash')
+    expect(harnessInstallCommand('gemini')).toBe('npm install -g @google/gemini-cli@latest')
+    expect(harnessInstallCommand('goose')).toBe(
+      'curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash'
+    )
+    expect(harnessInstallCommand('hermes')).toBe(
+      'curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash -s -- --skip-setup'
+    )
+    expect(harnessInstallCommand('cursor-agent')).toBe(
+      'curl -fsSL https://cursor.com/install | bash'
+    )
+    expect(harnessInstallCommand('kiro-cli')).toBe('curl -fsSL https://cli.kiro.dev/install | bash')
+    expect(harnessInstallCommand('unknown')).toBeUndefined()
   })
 })

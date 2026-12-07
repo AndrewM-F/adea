@@ -5,7 +5,7 @@
  * family; the program is the one Adea finds on the machine.
  */
 import '@adea-ai/app-ui/dev-view.css'
-import type { MachineHarness, Scope } from '@adea-ai/types/dev-runtime'
+import type { Scope } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
@@ -14,7 +14,11 @@ import { For, Show, Loading, lazy } from 'solid-js'
 import { DevEmptyView } from '../dev-empty-view'
 import type { DevRuntimeService } from '../platform'
 import type { DevNavLocationTarget, DevNavMachineConnection } from '../sidebar/dev-nav-model'
-import { createLocationController, terminalStatusLabel } from './location-controller'
+import {
+  createLocationController,
+  MACHINE_HARNESS_LABEL,
+  terminalStatusLabel,
+} from './location-controller'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 const RuntimeTerminalPane = lazy(() =>
@@ -35,22 +39,7 @@ const CONNECTION_TONE: Record<DevNavMachineConnection, StatusTone> = {
   needs_login: 'warning',
   unreachable: 'danger',
 }
-const FAMILY_LABEL = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  pi: 'Pi',
-  opencode: 'OpenCode',
-  'cursor-agent': 'Cursor',
-  'kiro-cli': 'Kiro',
-  devin: 'Devin',
-  hermes: 'Hermes',
-  kilo: 'Kilo',
-  gemini: 'Gemini CLI',
-  qwen: 'Qwen Code',
-  goose: 'Goose',
-  copilot: 'Copilot CLI',
-  auggie: 'Auggie',
-} as const satisfies Record<MachineHarness['family'], string>
+const FAMILY_LABEL = MACHINE_HARNESS_LABEL
 
 /** Why a folder's machine shows no terminal: offline in the words Settings › Your machines uses. */
 export function offlineDetail(machine: string, connection: DevNavMachineConnection): string {
@@ -80,6 +69,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
     }),
   })
   const connected = () => props.location.connection === 'connected'
+  // A harness that would exit at once (a partial install) is shown, not offered (adea#349).
   const installed = () => controller.harnesses().filter((harness) => harness.path !== null)
 
   return (
@@ -133,8 +123,17 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               type="button"
               size="sm"
               variant="outline"
-              title={`Start ${FAMILY_LABEL[harness.family]} here; it uses the machine's own login`}
-              disabled={controller.busy() || !connected() || props.canManage !== true}
+              title={
+                harness.problem
+                  ? `${FAMILY_LABEL[harness.family]} needs to be reinstalled on ${props.location.machine}: ${harness.problem}`
+                  : `Start ${FAMILY_LABEL[harness.family]} here; it uses the machine's own login`
+              }
+              disabled={
+                controller.busy() ||
+                !connected() ||
+                props.canManage !== true ||
+                harness.problem !== undefined
+              }
               onClick={() => void controller.launchHarness(harness.family)}
             >
               {FAMILY_LABEL[harness.family]}

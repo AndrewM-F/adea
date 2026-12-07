@@ -206,6 +206,12 @@ export type ExecutionHostFacts = Readonly<{
   sandbox?: ExecutionModeCapability
 }>
 
+/** Why Worktree cannot start on a machine other than this computer. */
+export const WORKTREE_REMOTE_HINT = 'Worktrees run on this computer only for now.'
+
+/** Why Sandbox cannot start on a machine other than this computer (adea#347). */
+export const SANDBOX_REMOTE_HINT = 'Sandboxes run on this computer only for now.'
+
 /**
  * Said wherever Local is offered (adea#327): its sessions and panes share one folder, so they see
  * each other's changes as they happen. GitButler branches keep commits apart, not files.
@@ -227,12 +233,23 @@ export function executionCapabilities(
     reason: 'host_offline',
     hint: 'This machine is offline.',
   })
-  const sandbox: ExecutionModeCapability = facts.sandbox ?? {
-    mode: 'sandbox',
-    state: 'unsupported',
-    reason: 'provider_unavailable',
-    hint: 'Sandboxes are not available on this machine yet.',
-  }
+  // With no provider registered, This computer has none yet; any other machine has none at all,
+  // since the Sandbox provider only runs sandboxes on the computer it runs on (adea#347).
+  const sandbox: ExecutionModeCapability =
+    facts.sandbox ??
+    (parsed?.kind === 'local'
+      ? {
+          mode: 'sandbox',
+          state: 'unsupported',
+          reason: 'provider_unavailable',
+          hint: 'Sandboxes are not available on this machine yet.',
+        }
+      : {
+          mode: 'sandbox',
+          state: 'unsupported',
+          reason: 'host_kind',
+          hint: SANDBOX_REMOTE_HINT,
+        })
   if (!facts.reachable)
     return { local: offline('local'), worktree: offline('worktree'), sandbox: offline('sandbox') }
   if (parsed?.kind === 'local') {
@@ -255,7 +272,7 @@ export function executionCapabilities(
       mode: 'worktree',
       state: 'unsupported',
       reason: 'host_kind',
-      hint: 'Worktrees run on this computer only for now.',
+      hint: WORKTREE_REMOTE_HINT,
     },
     sandbox,
   }

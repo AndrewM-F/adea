@@ -37,6 +37,26 @@ export type LocationRef = Readonly<{
 
 const POLL_MS = 4_000
 const INITIAL_SIZE = { cols: 100, rows: 30 } as const
+/** A harness gone this soon after it started exited on its own: the person is told (adea#349). */
+const QUICK_EXIT_MS = 20_000
+
+/** Each machine harness family's name, as the folder's toolbar and messages say it. */
+export const MACHINE_HARNESS_LABEL = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi',
+  opencode: 'OpenCode',
+  'cursor-agent': 'Cursor',
+  'kiro-cli': 'Kiro',
+  devin: 'Devin',
+  hermes: 'Hermes',
+  kilo: 'Kilo',
+  gemini: 'Gemini CLI',
+  qwen: 'Qwen Code',
+  goose: 'Goose',
+  copilot: 'Copilot CLI',
+  auggie: 'Auggie',
+} as const satisfies Record<MachineHarness['family'], string>
 
 function failureMessage(error: unknown, fallback: string): string {
   const typed = (error as { error?: DevError } | null)?.error
@@ -85,7 +105,11 @@ export function createLocationController(input: {
   runtime: DevRuntimeService
   scope: () => Scope | undefined
   location: () => LocationRef
+  now?: () => number
 }) {
+  const now = input.now ?? Date.now
+  /** The harness started last in this folder, until it has run past a quick exit. */
+  let started: { id: string; family: MachineHarness['family']; at: number } | undefined
   const [terminals, setTerminals] = createSignal<readonly TerminalRecord[]>([])
   const [harnesses, setHarnesses] = createSignal<readonly MachineHarness[]>([])
   const [selectedId, setSelectedId] = createSignal<string | undefined>()
@@ -128,6 +152,18 @@ export function createLocationController(input: {
         untrack(terminals),
         page.items.filter((terminal) => terminal.state !== 'exited')
       )
+      // A harness that ends right after it started (a stale server holding its port, a broken
+      // install) would just vanish; say so, so the tab does not close without a word.
+      if (started) {
+        const launched = started
+        if (now() - launched.at > QUICK_EXIT_MS) started = undefined
+        else if (!live.some((terminal) => terminal.id === launched.id)) {
+          started = undefined
+          setError(
+            `${MACHINE_HARNESS_LABEL[launched.family]} exited right after it started. Open a terminal here and run it to see why.`
+          )
+        }
+      }
       // An unchanged list keeps its array, so the toolbar's buttons (and focus on them) stay put.
       if (live !== untrack(terminals)) setTerminals(live)
       const selected = selectedId()
@@ -157,6 +193,7 @@ export function createLocationController(input: {
     () => {
       setTerminals([])
       setHarnesses([])
+      started = undefined
       setSelectedId(undefined)
       setError(undefined)
       setReadError(undefined)
@@ -175,7 +212,8 @@ export function createLocationController(input: {
   async function open(
     metadata: BoundDevOperationMetadata,
     body: Record<string, unknown>,
-    fallback: string
+    fallback: string,
+    family?: MachineHarness['family']
   ): Promise<void> {
     if (busy()) return
     const ref = input.location()
@@ -189,6 +227,7 @@ export function createLocationController(input: {
         ...body,
       })) as TerminalRecord
       if (!stillHere(ref)) return
+      started = family ? { id: created.id, family, at: now() } : undefined
       setSelectedId(created.id)
       await refresh()
     } catch (caught) {
@@ -216,7 +255,8 @@ export function createLocationController(input: {
       open(
         devOperationMetadataFor_dev_machine_harnessLaunch,
         { family },
-        "Couldn't start that harness."
+        "Couldn't start that harness.",
+        family
       ),
   }
 }

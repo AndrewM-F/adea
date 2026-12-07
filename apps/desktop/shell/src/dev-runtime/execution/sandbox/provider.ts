@@ -41,6 +41,7 @@ import {
   type ExecutionPrepareRequest,
   type ExecutionProvider,
   routableExecutionContext,
+  SANDBOX_REMOTE_HINT,
   type SessionExecutionContext,
 } from '../../../../../../../packages/types/src/execution-mode'
 import type { PrerequisiteStatus } from '../../../../../../../packages/types/src/dev-runtime-prerequisites'
@@ -985,7 +986,7 @@ export function createSandboxExecutionProvider(
           mode: 'sandbox',
           state: 'unsupported',
           reason: 'host_kind',
-          hint: 'Sandboxes run on this computer only for now.',
+          hint: SANDBOX_REMOTE_HINT,
         }
       }
       let status: DockerSandboxesStatus | undefined

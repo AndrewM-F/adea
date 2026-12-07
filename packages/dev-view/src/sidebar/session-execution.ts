@@ -1,9 +1,11 @@
 /*
- * How New session decides where a session runs (adea#325), for the sidebar on This computer:
+ * How New session decides where a session runs (adea#325), for the sidebar:
  * a one-shot choice from the New session menu, else the project's override, else the machine's
  * default. The machine's default is the stored Execution choice, else what the earlier Worktrees
  * switch meant (the host's effective `worktrees`). Whether each mode can start comes from the
- * shared capability rules, so the menu, the + and Settings agree.
+ * shared capability rules, so the menu, the + and Settings agree. A project whose folder is on
+ * another machine (an SSH machine's approved folder) asks that machine's rules instead: Local there,
+ * Worktree and Sandbox unavailable with their reasons, never This computer's (adea#347).
  */
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import {
@@ -14,7 +16,7 @@ import {
   type ExecutionModeCapability,
   type ExecutionModeSource,
 } from '@adea-ai/types/execution-mode'
-import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
+import { LOCAL_FOLDER_HOST_ID, type FolderHostId } from '@adea-ai/types/machine-host'
 
 import type { MachinePrerequisiteSnapshot } from '@adea-ai/types/machine-prerequisites'
 
@@ -52,8 +54,32 @@ export function newSessionExecution(
     browserPlatform?: string | undefined
     /** This computer's prerequisites (#330): a mode still missing one needs setup first. */
     prerequisites?: MachinePrerequisiteSnapshot | undefined
+    /**
+     * The machine the session would start on, when it is not This computer: the machine of the
+     * folder New session starts in, and whether it answers now.
+     */
+    host?: Readonly<{ hostId: FolderHostId; reachable: boolean }> | undefined
   }>
 ): NewSessionExecution {
+  const host = input.host
+  if (host && host.hostId !== LOCAL_FOLDER_HOST_ID) {
+    // A machine's folder runs Local only (its terminals run there); the project's override still
+    // shows as its default, and the menu says why it cannot start.
+    const machineDefault: ExecutionMode = 'local'
+    return {
+      ...resolveExecutionMode({
+        sessionOverride: input.sessionOverride,
+        projectOverride: input.projectOverride,
+        machineDefault,
+      }),
+      machineDefault,
+      projectDefault: resolveExecutionMode({
+        projectOverride: input.projectOverride,
+        machineDefault,
+      }).mode,
+      capabilities: executionCapabilities({ hostId: host.hostId, reachable: host.reachable }),
+    }
+  }
   const machineDefault = localMachineDefault(input.gitbutler, input.worktreesOff)
   const resolved = resolveExecutionMode({
     sessionOverride: input.sessionOverride,

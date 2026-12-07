@@ -17,6 +17,7 @@ import {
 } from '@adea-ai/types/execution-mode'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   AlertDialog,
@@ -177,6 +178,8 @@ export function DevConfirmDialog(props: {
   blockers?: readonly string[]
   /** Read-only preview of what the action removes; never enables the action. */
   consequences?: readonly string[]
+  /** One extra thing the person may choose to do along with it, such as ending terminals. */
+  option?: Readonly<{ label: string; checked: boolean; onChange: (checked: boolean) => void }>
   confirmLabel: string
   destructive?: boolean
   onConfirm: () => Outcome
@@ -219,6 +222,17 @@ export function DevConfirmDialog(props: {
                 )}
               </For>
             </ul>
+          </Show>
+          <Show when={props.option}>
+            {(option) => (
+              <Checkbox
+                checked={option().checked}
+                onChange={option().onChange}
+                label={option().label}
+                disabled={busy()}
+                data-dev-confirm-option
+              />
+            )}
           </Show>
           <Show when={blocked()}>
             <Alert variant="destructive">

@@ -1879,6 +1879,12 @@ const machineHarnessFamilies = [
 export type MachineHarness = Readonly<{
   family: (typeof machineHarnessFamilies)[number]
   path: string | null
+  /**
+   * Found, but it does not start: its own version check failed there, with the last line it
+   * printed (a partial install, such as a launcher whose package is missing). It is not offered
+   * to start until it is repaired (adea#349).
+   */
+  problem?: string
 }>
 
 export type MachineFileEntry = Readonly<{
@@ -5153,10 +5159,11 @@ function namedType(name: string, value: unknown, path: string): unknown {
   }
   if (name === 'MachineHarness') {
     const item = record(value, path)
-    exactKeys(item, ['family', 'path'], [], path)
+    exactKeys(item, ['family', 'path'], ['problem'], path)
     if (!(machineHarnessFamilies as readonly string[]).includes(item.family as string))
       fail(`${path}.family`, 'expected a known harness family')
     if (item.path !== null) stringValue(item.path, `${path}.path`, 1, 4096)
+    if (item.problem !== undefined) stringValue(item.problem, `${path}.problem`, 1, 400)
     return value
   }
   if (name === 'MachineRoot') {

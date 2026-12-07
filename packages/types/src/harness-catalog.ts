@@ -185,3 +185,24 @@ export function harnessInstallable(id: string, platform: string): boolean {
   if (platform === 'win32') return install.kind === 'npm' || install.windowsUrl !== undefined
   return true
 }
+
+/** The catalog id of a family an SSH machine scan names (`claude` is `claude-code` here). */
+const MACHINE_FAMILY_CATALOG_ID: Readonly<Record<string, string>> = {
+  claude: 'claude-code',
+  'cursor-agent': 'cursor',
+  'kiro-cli': 'kiro',
+}
+
+/**
+ * The POSIX command that installs a harness the way its own project documents, for a machine ADEA
+ * cannot install on itself (an SSH machine): the person runs it there. Running it again repairs a
+ * partial install. Undefined when ADEA knows no unattended install.
+ */
+export function harnessInstallCommand(family: string): string | undefined {
+  const install = harnessCatalogEntry(MACHINE_FAMILY_CATALOG_ID[family] ?? family)?.install
+  if (!install) return undefined
+  if (install.kind === 'npm') return `npm install -g ${install.package}@latest`
+  const env = Object.entries(install.env ?? {}).map(([key, value]) => `${key}=${value} `)
+  const args = install.args?.length ? ` -s -- ${install.args.join(' ')}` : ''
+  return `curl -fsSL ${install.url} | ${env.join('')}${install.shell}${args}`
+}

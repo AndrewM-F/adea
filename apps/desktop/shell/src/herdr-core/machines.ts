@@ -172,13 +172,32 @@ export const HARNESS_FAMILIES = [
 ] as const
 type HarnessFamily = (typeof HARNESS_FAMILIES)[number]
 
-type MachineHarness = Readonly<{ family: HarnessFamily; path: string | null }>
+type MachineHarness = Readonly<{ family: HarnessFamily; path: string | null; problem?: string }>
+
+/**
+ * The families whose `--version` is known to answer without starting the program, so a failing one
+ * means the install itself is broken (adea#349: a Codex launcher whose package is missing). The
+ * others are only found, never run, by a scan.
+ */
+export const VERSION_PROBED_FAMILIES: readonly HarnessFamily[] = [
+  'claude',
+  'codex',
+  'opencode',
+  'gemini',
+  'qwen',
+  'copilot',
+]
 
 // Prints "F <family> <absolute path>" for the first executable file of each
 // known harness on the machine's PATH or in the places such tools install to.
 // An ssh command's PATH is the non-interactive one, which often lacks them.
-const HARNESS_SCRIPT = `
+// Each family named as an argument is also asked for its version, bounded by
+// `timeout` where the machine has it; one that fails prints
+// "X <family> <its last line>". A probe that only runs out of time is no
+// verdict: a slow start is not a broken install.
+export const HARNESS_SCRIPT = `
 set -f
+probe=" $* "
 dirs="$PATH:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.npm-global/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:$HOME/.volta/bin:$HOME/.deno/bin:$HOME/go/bin:$HOME/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:/usr/bin"
 # Every installed nvm or mise Node keeps its global npm CLIs in its own bin.
 set +f
@@ -187,12 +206,108 @@ for d in "$HOME"/.nvm/versions/node/*/bin "$HOME"/.local/share/mise/installs/nod
 done
 set -f
 for fam in ${HARNESS_FAMILIES.join(' ')}; do
+  found=
   IFS=:
   for d in $dirs; do
     case $d in /*) ;; *) continue;; esac
-    if [ -f "$d/$fam" ] && [ -x "$d/$fam" ]; then printf 'F %s %s\\n' "$fam" "$d/$fam"; break; fi
+    if [ -f "$d/$fam" ] && [ -x "$d/$fam" ]; then found="$d/$fam"; break; fi
   done
   IFS=' '
+  [ -n "$found" ] || continue
+  printf 'F %s %s\\n' "$fam" "$found"
+  case $probe in *" $fam "*) ;; *) continue;; esac
+  command -v timeout >/dev/null 2>&1 || continue
+  out=$(timeout 5 "$found" --version </dev/null 2>&1)
+  status=$?
+  [ "$status" -eq 0 ] || [ "$status" -eq 124 ] || [ "$status" -eq 137 ] ||
+    printf 'X %s %s\\n' "$fam" "$(printf '%s\\n' "$out" | tr -d '\\r' | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-200)"
+done
+`
+
+/** One printable line of what a broken harness said, or a plain fallback when it said nothing. */
+function problemLine(text: string): string {
+  let line = ''
+  for (const char of text) {
+    const code = char.codePointAt(0)!
+    line += code < 0x20 || code === 0x7f ? ' ' : char
+  }
+  // Escape sequences leave their brackets behind; keep the words.
+  line = line
+    .replace(/\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return line.length > 0 ? line.slice(0, 200) : 'it exited with an error when asked for its version'
+}
+
+/** The scan's output as harnesses, every known family listed once, in catalog order. */
+export function parseHarnessScan(stdout: string): readonly MachineHarness[] {
+  const found = new Map<string, string>()
+  const problems = new Map<string, string>()
+  for (const line of stdout.split('\n')) {
+    const match = /^F (\S+) (\/.*)$/.exec(line)
+    // Only an absolute path of plain characters is ever run later.
+    if (match && !found.has(match[1]!) && isPlainPath(match[2]!)) {
+      found.set(match[1]!, match[2]!)
+      continue
+    }
+    const broken = /^X (\S+) ?(.*)$/.exec(line)
+    if (broken && !problems.has(broken[1]!)) problems.set(broken[1]!, problemLine(broken[2]!))
+  }
+  return HARNESS_FAMILIES.map((family) => {
+    const path = found.get(family) ?? null
+    const problem = path ? problems.get(family) : undefined
+    return problem ? { family, path, problem } : { family, path }
+  })
+}
+
+// Ends OpenCode servers that an earlier ADEA terminal left behind on a Linux machine (adea#349).
+// OpenCode's TUI starts a background `opencode serve --service` and leaves it running; one left
+// by an earlier instance holds its port, and every new OpenCode tab then exits at once. A server
+// is ended only when all of these hold: it is the person's own, it was started from an ADEA
+// terminal (ADEA_PROFILE in its environment), the terminal that started it is gone (it was handed
+// to init or the user's systemd), and no OpenCode client of the person's is running, so nothing
+// still uses it. Prints "K <pid>" for each server it ended. Elsewhere (no /proc) it ends nothing.
+// The first argument names the proc directory, for tests.
+export const STALE_OPENCODE_SCRIPT = `
+proc=\${1:-/proc}
+[ -d "$proc" ] || exit 0
+me=$(id -u)
+clients=0
+stale=
+for d in "$proc"/[0-9]*; do
+  [ -r "$d/environ" ] || continue
+  uid=$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\).*/\\1/p' "$d/status" 2>/dev/null)
+  [ "$uid" = "$me" ] || continue
+  set -f
+  set -- $(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null)
+  set +f
+  [ $# -gt 0 ] || continue
+  case \${1##*/} in opencode|.opencode) ;; *) continue;; esac
+  case " $* " in
+    *" serve "*"--service"*)
+      ppid=$(sed -n 's/^PPid:[[:space:]]*\\([0-9]*\\).*/\\1/p' "$d/status" 2>/dev/null)
+      if [ "$ppid" != 1 ]; then
+        parent=$(cat "$proc/$ppid/comm" 2>/dev/null)
+        case $parent in systemd|init) ;; *) continue;; esac
+      fi
+      tr '\\000' '\\n' < "$d/environ" 2>/dev/null | grep -q '^ADEA_PROFILE=' || continue
+      stale="$stale \${d##*/}";;
+    *) clients=1;;
+  esac
+done
+[ "$clients" = 0 ] || exit 0
+ended=
+for pid in $stale; do
+  kill -TERM "$pid" 2>/dev/null || continue
+  ended="$ended $pid"
+  printf 'K %s\\n' "$pid"
+done
+# Its port is free once it has gone: wait for that, up to about two seconds.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  alive=
+  for pid in $ended; do kill -0 "$pid" 2>/dev/null && alive=1; done
+  [ -n "$alive" ] || break
+  sleep 0.2
 done
 `
 
@@ -404,8 +519,13 @@ export type Machines = {
       env?: Readonly<Record<string, string>>
     }
   ): Promise<ExecOutcome>
-  /** Which of the known harnesses are installed on the machine, and where (found by Adea, never by a caller). */
-  harnesses(name: string): Promise<readonly MachineHarness[]>
+  /**
+   * Which of the known harnesses are installed on the machine, and where (found by Adea, never by a
+   * caller). `probe` names the families whose install is also checked by asking for their version.
+   */
+  harnesses(name: string, probe?: readonly string[]): Promise<readonly MachineHarness[]>
+  /** Ends OpenCode servers an earlier ADEA terminal left behind there; the pids it ended. */
+  clearStaleOpencode(name: string): Promise<readonly number[]>
   readFile(
     name: string,
     path: string,
@@ -831,24 +951,30 @@ export function createMachines(input: {
       }
     },
 
-    async harnesses(name) {
+    async harnesses(name, probe = []) {
+      const families = probe.filter((family) =>
+        (VERSION_PROBED_FAMILIES as readonly string[]).includes(family)
+      )
       const result = await machines.exec(name, {
-        argv: ['/bin/sh', '-c', HARNESS_SCRIPT, 'sh'],
-        timeoutSeconds: 20,
+        argv: ['/bin/sh', '-c', HARNESS_SCRIPT, 'sh', ...families],
+        timeoutSeconds: families.length > 0 ? 45 : 20,
       })
       if (result.code !== 0)
         throw new MachineError(
           'unreachable',
           `could not look for harnesses on ${name} (${result.stderr.trim() || result.code})`
         )
-      const found = new Map<string, string>()
-      for (const line of result.stdout.split('\n')) {
-        const match = /^F (\S+) (\/.*)$/.exec(line)
-        // Only an absolute path of plain characters is ever run later.
-        if (match && !found.has(match[1]!) && isPlainPath(match[2]!))
-          found.set(match[1]!, match[2]!)
-      }
-      return HARNESS_FAMILIES.map((family) => ({ family, path: found.get(family) ?? null }))
+      return parseHarnessScan(result.stdout)
+    },
+
+    async clearStaleOpencode(name) {
+      const result = await machines.exec(name, {
+        argv: ['/bin/sh', '-c', STALE_OPENCODE_SCRIPT, 'sh'],
+        timeoutSeconds: 15,
+      })
+      return result.stdout
+        .split('\n')
+        .flatMap((line) => (/^K (\d+)$/.exec(line) ? [Number(line.slice(2))] : []))
     },
 
     async readFile(name, path, range = {}) {

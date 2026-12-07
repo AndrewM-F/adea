@@ -26,6 +26,7 @@ import {
 import {
   HARNESS_FAMILIES,
   MachineError,
+  VERSION_PROBED_FAMILIES,
   type HostKeyOffer,
   type MachineErrorCode,
   type Machines,
@@ -171,11 +172,20 @@ export function machineTerminalTargets(input: {
       try {
         if (!(HARNESS_FAMILIES as readonly string[]).includes(family))
           throw new MachineError('invalid_target', `unknown harness ${family}`)
-        const found = (await input.machines.harnesses(machine)).find(
+        const found = (await input.machines.harnesses(machine, [family])).find(
           (harness) => harness.family === family
         )
         if (!found?.path)
           throw new MachineError('hc_missing', `${family} is not installed on ${machine}`)
+        // A partial install exits at once with its own error; say so instead of opening a tab
+        // that closes (adea#349).
+        if (found.problem)
+          throw new MachineError(
+            'hc_missing',
+            `${family} on ${machine} needs to be reinstalled: ${found.problem}`
+          )
+        // An OpenCode server an earlier ADEA terminal left there blocks every new OpenCode tab.
+        if (family === 'opencode') await input.machines.clearStaleOpencode(machine).catch(() => [])
         return found.path
       } catch (error) {
         throw toDevError(error)
@@ -442,7 +452,7 @@ export function registerMachinesRuntime(input: {
           const machine = body.machine as string
           if (!(await input.machines.list()).some((known) => known.name === machine))
             throw new MachineError('unknown_machine', `no machine named ${machine}`)
-          return page(await input.machines.harnesses(machine))
+          return page(await input.machines.harnesses(machine, VERSION_PROBED_FAMILIES))
         },
         () => body.machine as string
       )

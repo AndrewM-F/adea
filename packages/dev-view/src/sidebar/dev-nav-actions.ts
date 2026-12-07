@@ -452,6 +452,91 @@ async function endSessionTerminals(runtime: Execute, scope: Scope, runtimeSessio
   )
 }
 
+/** A project's folder on an SSH machine: its terminals belong to the folder's location session. */
+export type MachineFolderRef = Readonly<{
+  rootId: string
+  runtimeSessionId: string
+  /** The machine as the person named it. */
+  machineTitle: string
+}>
+
+/** A live terminal in one of those folders, as `dev.terminal.list` reports it. */
+export type MachineFolderTerminal = Readonly<{
+  id: string
+  generation: number
+  machineTitle: string
+}>
+
+/**
+ * The live terminals of a project's folders on machines (adea#347): a machine folder keeps no
+ * session record, so removing the project would otherwise leave them running there unseen. A
+ * folder whose list cannot be read counts as none; the caller says nothing it cannot back.
+ */
+export async function listMachineFolderTerminals(
+  runtime: Execute,
+  scope: Scope,
+  folders: readonly MachineFolderRef[]
+): Promise<readonly MachineFolderTerminal[]> {
+  const lists = await Promise.all(
+    folders.map(async (folder) => {
+      const listed = await run<{
+        items?: readonly { id?: unknown; generation?: unknown; state?: unknown }[]
+      }>(runtime, devOperationMetadataFor_dev_terminal_list, {
+        scope,
+        body: { worktreeId: folder.rootId, runtimeSessionId: folder.runtimeSessionId, limit: 500 },
+      })
+      if (!listed.ok) return []
+      return (listed.value?.items ?? []).flatMap((terminal): MachineFolderTerminal[] =>
+        typeof terminal.id === 'string' &&
+        typeof terminal.generation === 'number' &&
+        (terminal.state === 'running' || terminal.state === 'detached')
+          ? [
+              {
+                id: terminal.id,
+                generation: terminal.generation,
+                machineTitle: folder.machineTitle,
+              },
+            ]
+          : []
+      )
+    })
+  )
+  const seen = new Set<string>()
+  return lists.flat().filter((terminal) => !seen.has(terminal.id) && Boolean(seen.add(terminal.id)))
+}
+
+/** Ends those terminals; resolves to how many could not be ended. */
+export async function endMachineFolderTerminals(
+  runtime: Execute,
+  scope: Scope,
+  terminals: readonly MachineFolderTerminal[]
+): Promise<number> {
+  const ended = await Promise.all(
+    terminals.map((terminal) =>
+      run(runtime, devOperationMetadataFor_dev_terminal_terminate, {
+        scope,
+        body: {
+          terminalId: terminal.id,
+          expectedGeneration: terminal.generation,
+          confirmationId: `close-${terminal.id}-${terminal.generation}`,
+        },
+        resource: { kind: 'terminal', id: terminal.id, generation: terminal.generation },
+      })
+    )
+  )
+  return ended.filter((result) => !result.ok && result.code !== 'not_found').length
+}
+
+/** "3 terminals on vm103", "1 terminal on vm103 and devbox": what removing a project leaves. */
+export function machineTerminalsSummary(terminals: readonly MachineFolderTerminal[]): string {
+  const machines = [...new Set(terminals.map((terminal) => terminal.machineTitle))]
+  const where =
+    machines.length <= 1
+      ? (machines[0] ?? '')
+      : `${machines.slice(0, -1).join(', ')} and ${machines.at(-1)!}`
+  return `${terminals.length} ${terminals.length === 1 ? 'terminal' : 'terminals'} on ${where}`
+}
+
 /** Name a session (`dev.session.rename`); the name shows wherever the session is listed. */
 export function renameSession(
   runtime: Execute,

@@ -632,7 +632,8 @@ suite('dev.machine.* operations', () => {
     mkdirSync(bin, { recursive: true })
     writeFileSync(
       join(bin, 'claude'),
-      "#!/bin/sh\nprintf '\\033]7501;state=blocked:kind=permission\\007'\necho harness-$((6*7))-$PWD\nsleep 60\n",
+      // Its version answers at once, as a working install's does; the scan asks for it.
+      '#!/bin/sh\n[ "$1" = --version ] && { echo 1.0.0; exit 0; }\nprintf \'\\033]7501;state=blocked:kind=permission\\007\'\necho harness-$((6*7))-$PWD\nsleep 60\n',
       { mode: 0o755 }
     )
     expect(await call('dev.machine.harnesses', { machine: 'nope' })).toMatchObject({

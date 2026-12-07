@@ -73,13 +73,17 @@ import type { DevProjectNames, DevRuntimeService } from '../platform'
 import { createLatest, createPageVisible, createPoll } from '../polling'
 import { ariaKeyshortcuts, effectiveShortcuts, shortcutRows } from '../shortcuts'
 import { openInFileManagerLabel, revealInFileManagerLabel } from './file-manager-label'
-import type { DevCleanupPlan } from './dev-nav-actions'
+import type { DevCleanupPlan, MachineFolderRef, MachineFolderTerminal } from './dev-nav-actions'
 import type { ProjectAddStarted, ProjectCreateOptions } from './project-picker'
 import { withPendingProjects, type DevPendingStarts } from './pending-starts'
 import { startDevTiming } from './start-timing'
 import { localOsName, navHostOf, resolveHostDisplay } from '../machines/host-display'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
-import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
+import {
+  LOCAL_FOLDER_HOST_ID,
+  sshFolderHostId,
+  type FolderHostId,
+} from '@adea-ai/types/machine-host'
 import type { MachinePrerequisiteSnapshot } from '@adea-ai/types/machine-prerequisites'
 import {
   buildDevNavSource,
@@ -426,6 +430,9 @@ type DialogState =
       kind: 'archive-project' | 'delete-project'
       projectId: string
       name: string
+      /** Live terminals in its folders on machines, once read (adea#347), and where they run. */
+      machineTerminals?: readonly MachineFolderTerminal[]
+      machineTerminalsText?: string
     }>
   | Readonly<{
       kind: 'rename-session'
@@ -650,11 +657,31 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     newSessionExecution({
       gitbutler: gitButler(),
       worktreesOff: worktreesOff(),
-      projectOverride: source().projects.get(project.id)?.binding?.executionMode,
+      projectOverride: source().projects.get(ownerRowOf(project).id)?.binding?.executionMode,
       sessionOverride,
       browserPlatform: typeof navigator === 'undefined' ? undefined : navigator.platform,
       prerequisites: localPrerequisites(),
+      host: newSessionHost(project),
     })
+  /**
+   * The machine New session in `project` starts on (adea#347): the machine of the folder it starts
+   * in, when that folder is on an SSH machine; undefined for This computer.
+   */
+  const newSessionHost = (
+    project: NavProject
+  ): Readonly<{ hostId: FolderHostId; reachable: boolean }> | undefined => {
+    folderPicks()
+    const row = otherFolderRow(project)
+    const folder = row
+      ? allStartFoldersOf(ownerRowOf(project)).find((entry) => entry.id === row.folderId)
+      : chosenStartFolder(startFoldersOf(project), readNewSessionFolder(project.id))
+    const location = folder?.location
+    if (!location) return undefined
+    return {
+      hostId: sshFolderHostId(location.machine),
+      reachable: location.connection === 'connected' || location.connection === 'connecting',
+    }
+  }
   /** A project's override and the modes it can pick, for its settings (adea#325). */
   const projectExecution = (project: NavProject, binding: DevNavBinding, version: number) => {
     const execution = executionFor(project)
@@ -665,16 +692,20 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       capabilities: execution.capabilities,
     }
   }
-  /** The New session menu's modes for `project`, on This computer. */
+  /**
+   * The New session menu's modes for `project`, on the machine it starts on: its settings links
+   * open Execution for that machine, not This computer (adea#347 Q23).
+   */
   const modeMenuFor = (project: NavProject): NewSessionModeMenu | undefined => {
     if (!production() || project.machine || source().peerProjects.has(project.id)) return undefined
     const execution = executionFor(project)
+    const hostId = newSessionHost(project)?.hostId ?? LOCAL_FOLDER_HOST_ID
     return {
       modes: EXECUTION_MODES.map((mode) => execution.capabilities[mode]),
       defaultMode: execution.projectDefault,
       onStart: (mode) => newSession(project, undefined, mode),
-      onSetup: (mode) => openMachineSettings('machine-execution', LOCAL_FOLDER_HOST_ID, mode),
-      onOpenSettings: () => openMachineSettings('machine-execution', LOCAL_FOLDER_HOST_ID),
+      onSetup: (mode) => openMachineSettings('machine-execution', hostId, mode),
+      onOpenSettings: () => openMachineSettings('machine-execution', hostId),
     }
   }
 
@@ -1678,12 +1709,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         projectId: project.id,
         name: project.name,
       })
-    else if (id === 'remove')
-      setDialog({
-        kind: 'delete-project',
-        projectId: project.id,
-        name: project.name,
-      })
+    else if (id === 'remove') openProjectConfirm('delete-project', project)
     else projectCheckoutAction(id, project)
   }
 
@@ -1746,12 +1772,52 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const projectAction = (id: NavMenuItemId, project: NavProject) => {
     if (id === 'share') props.host?.onShareProject?.(project.id)
     else if (id === 'archive' || id === 'delete')
-      setDialog({
-        kind: id === 'archive' ? 'archive-project' : 'delete-project',
-        projectId: project.id,
-        name: project.name,
-      })
+      openProjectConfirm(id === 'archive' ? 'archive-project' : 'delete-project', project)
   }
+
+  /** Ends the terminals of the project's machine folders along with it; the dialog's choice. */
+  const [endMachineTerminals, setEndMachineTerminals] = createSignal(true)
+  /**
+   * Asks before archiving or removing a project. Its folders on machines keep no session record,
+   * so their live terminals are read and listed, with an offer to end them (adea#347 Q18/Q32).
+   */
+  const openProjectConfirm = (
+    kind: 'archive-project' | 'delete-project',
+    project: Pick<NavProject, 'id' | 'name'>
+  ) => {
+    setEndMachineTerminals(true)
+    setDialog({ kind, projectId: project.id, name: project.name })
+    const scope = props.scope
+    const folders = machineFoldersOf(project.id)
+    if (!scope || folders.length === 0) return
+    void loadActions()
+      .then(async (actions) => {
+        const terminals = await actions.listMachineFolderTerminals(props.runtime, scope, folders)
+        if (terminals.length === 0) return
+        const text = actions.machineTerminalsSummary(terminals)
+        setDialog((current) =>
+          current?.kind === kind && current.projectId === project.id
+            ? { ...current, machineTerminals: terminals, machineTerminalsText: text }
+            : current
+        )
+      })
+      .catch(() => undefined)
+  }
+  /** The project's folders on SSH machines that this computer lists, with their location sessions. */
+  const machineFoldersOf = (projectId: string): readonly MachineFolderRef[] =>
+    projectFolders().flatMap((folder) => {
+      if (folder.projectId !== projectId || folder.hostId === 'local' || !folder.rootId) return []
+      const target = source().locationTargets.get(folder.rootId)
+      return target
+        ? [
+            {
+              rootId: target.root.id,
+              runtimeSessionId: target.root.runtimeSessionId,
+              machineTitle: target.machineTitle,
+            },
+          ]
+        : []
+    })
 
   /**
    * The project's main checkout (its first repository's, when the project has more than one
@@ -1885,6 +1951,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return
     }
     if (folder.location) {
+      // A machine's folder runs its terminals there, as Local. A one-shot Worktree or Sandbox
+      // cannot start there: say why rather than opening the folder as if it had (adea#347 Q10).
+      const capability = mode ? executionFor(project).capabilities[mode] : undefined
+      if (mode && mode !== 'local' && capability && capability.state !== 'ready') {
+        fail(capability.hint)
+        return
+      }
       setPendingLeafId(undefined)
       props.onSelectLocation?.(folder.location)
       return
@@ -2578,6 +2651,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return message(error, `${state.name} could not be ${archive ? 'archived' : 'removed'}.`)
     }
     await props.onBindingsChanged()
+    // Its terminals on machines end only once the project is gone, and only when asked to.
+    const terminals = state.machineTerminals ?? []
+    if (scope && terminals.length > 0 && endMachineTerminals()) {
+      const actions = await loadActions()
+      const left = await actions.endMachineFolderTerminals(props.runtime, scope, terminals)
+      if (left > 0) {
+        props.announce(
+          `${state.name} ${archive ? 'archived' : 'removed'}. ${left === 1 ? 'A terminal' : `${left} terminals`} on its machines could not be ended.`
+        )
+        return undefined
+      }
+    }
     props.announce(`${state.name} ${archive ? 'archived' : 'removed'}.`)
     return undefined
   }
@@ -3385,6 +3470,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                       ? 'Hidden for everyone. Its sessions are archived and this device stops using its folder. Restore it in Settings. Files aren’t touched.'
                       : 'Removed for everyone in this workspace. Its sessions are archived and this device stops using its folder. Can’t be undone. Files aren’t touched.'
                   }
+                  {...(state.machineTerminalsText
+                    ? {
+                        consequences: [`${state.machineTerminalsText} still running`],
+                        option: {
+                          label: 'End them',
+                          checked: endMachineTerminals(),
+                          onChange: setEndMachineTerminals,
+                        },
+                      }
+                    : {})}
                   confirmLabel={archive ? 'Archive project' : 'Remove project'}
                   destructive={!archive}
                   onConfirm={() => confirmProject(state)}
