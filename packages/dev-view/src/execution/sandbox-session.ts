@@ -133,13 +133,36 @@ export const SANDBOX_SLOW_MS = 15_000
 
 /**
  * The line the center shows while a new session's sandbox is made (#336 Q15). A Docker Sandboxes
- * restart in the middle holds the create for a minute or more: past `SANDBOX_SLOW_MS` the line
- * says what it waits on instead of leaving a blank pane.
+ * restart in the middle holds the create for a minute or more: past `SANDBOX_SLOW_MS`, and only
+ * while the host reports Docker Sandboxes not answering (`waitingOn`), the line says what it waits
+ * on. A start that is merely slow stays "Preparing sandbox".
  */
-export function sandboxProgressLine(elapsedMs: number): string {
-  return elapsedMs < SANDBOX_SLOW_MS
-    ? 'Preparing sandbox'
-    : 'Waiting for Docker Sandboxes. A restart can take a minute.'
+export function sandboxProgressLine(
+  elapsedMs: number,
+  report?: Pick<SandboxSessionReport, 'waitingOn'>
+): string {
+  return elapsedMs >= SANDBOX_SLOW_MS && report?.waitingOn === 'docker_sandboxes'
+    ? 'Waiting for Docker Sandboxes. A restart can take a minute.'
+    : 'Preparing sandbox'
+}
+
+/**
+ * Whether the selected session's Files and Source control wait on its guest (#336 Q08): a Sandbox
+ * session (by its record, or a guest read for it before) whose own context has not been read yet.
+ * Its worktree id names the host checkout it was cloned from, so reading meanwhile listed the host
+ * folder, `.env` and all. Once its own context is read, that context decides.
+ */
+export function sandboxGuestPending(
+  input: Readonly<{
+    sessionId: string | undefined
+    /** The session the context on hand was read for. */
+    contextSessionId: string | undefined
+    recordMode: string | undefined
+    guestKnown: boolean
+  }>
+): boolean {
+  if (!input.sessionId || input.contextSessionId === input.sessionId) return false
+  return input.recordMode === 'sandbox' || input.guestKnown
 }
 
 /** One line for a report that is not ready, as the person reads it. */

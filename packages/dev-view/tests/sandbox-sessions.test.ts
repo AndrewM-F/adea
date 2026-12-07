@@ -15,6 +15,7 @@ import {
   createRuntimeGuestBridge,
   createSandboxRestartWatch,
   SANDBOX_SLOW_MS,
+  sandboxGuestPending,
   sandboxProgressLine,
   sandboxReportLine,
   waitForSandbox,
@@ -197,7 +198,8 @@ describe('the context comes from the host report', () => {
 })
 
 // #336 Q15: a Docker Sandboxes restart mid-create held "preparing" for about a minute over a blank
-// pane. The wait reports each step, and past a few seconds the line says what it waits on.
+// pane. The wait reports each step, and past 15 s, while Docker Sandboxes does not answer, the line
+// says what it waits on.
 describe('a slow sandbox start says what it waits on', () => {
   test('each report still preparing is heard with the time waited', async () => {
     const states: SandboxSessionReport['state'][] = ['preparing', 'preparing', 'ready']
@@ -210,9 +212,17 @@ describe('a slow sandbox start says what it waits on', () => {
       onProgress: (_report, elapsed) => void heard.push(elapsed),
     })
     expect(heard).toEqual([0, 15_000])
-    expect(sandboxProgressLine(heard[0]!)).toBe('Preparing sandbox')
-    expect(sandboxProgressLine(heard[1]!)).toContain('Docker Sandboxes')
-    expect(sandboxProgressLine(SANDBOX_SLOW_MS - 1)).toBe('Preparing sandbox')
+    const down = { waitingOn: 'docker_sandboxes' as const }
+    expect(sandboxProgressLine(heard[0]!, down)).toBe('Preparing sandbox')
+    expect(sandboxProgressLine(heard[1]!, down)).toContain('Docker Sandboxes')
+    expect(sandboxProgressLine(SANDBOX_SLOW_MS - 1, down)).toBe('Preparing sandbox')
+  })
+
+  // #336 Q15 round 4: the line named Docker Sandboxes with nothing restarting. A slow start whose
+  // host reports Docker Sandboxes answering stays "Preparing sandbox".
+  test('a slow start says Preparing sandbox while Docker Sandboxes answers', () => {
+    expect(sandboxProgressLine(SANDBOX_SLOW_MS * 4)).toBe('Preparing sandbox')
+    expect(sandboxProgressLine(SANDBOX_SLOW_MS * 4, {})).toBe('Preparing sandbox')
   })
 })
 
@@ -420,5 +430,32 @@ describe('the New session menu', () => {
       setupModes([modes.local, modes.worktree, modes.sandbox]).map((mode) => mode.mode)
     ).toEqual(['sandbox'])
     for (const line of [modes.sandbox].map(modeChoiceDetail)) expect(line).not.toContain('—')
+  })
+})
+
+// #336 Q08: right after a Sandbox session was created, Files listed the HOST folder (.env and all)
+// until the first guest read. Its Files and Source control wait on the guest instead.
+describe("a new Sandbox session's Files wait on its guest", () => {
+  const base = { sessionId: 's1', recordMode: 'sandbox', guestKnown: false }
+  test('waits while its own context is not read yet, whatever context is on hand', () => {
+    expect(sandboxGuestPending({ ...base, contextSessionId: undefined })).toBe(true)
+    expect(sandboxGuestPending({ ...base, contextSessionId: 'other-session' })).toBe(true)
+    expect(
+      sandboxGuestPending({
+        ...base,
+        recordMode: undefined,
+        guestKnown: true,
+        contextSessionId: '',
+      })
+    ).toBe(true)
+  })
+  test('its own context decides once read; other sessions never wait', () => {
+    expect(sandboxGuestPending({ ...base, contextSessionId: 's1' })).toBe(false)
+    expect(
+      sandboxGuestPending({ ...base, recordMode: 'worktree', contextSessionId: undefined })
+    ).toBe(false)
+    expect(
+      sandboxGuestPending({ ...base, sessionId: undefined, contextSessionId: undefined })
+    ).toBe(false)
   })
 })

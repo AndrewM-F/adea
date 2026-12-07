@@ -41,6 +41,8 @@ export type SandboxSessionsInput = Readonly<{
   /** The `sbx` executable on this machine, found on each call. */
   sbxExecutable: () => string | undefined
   platform?: NodeJS.Platform
+  /** Milliseconds now (tests). */
+  now?: () => number
 }>
 
 type SandboxTerminalLaunch = Readonly<{
@@ -110,9 +112,40 @@ export function sandboxDevError(error: unknown): DevError {
 
 const REPORT_STATES = new Set(['preparing', 'ready', 'stopped', 'failed', 'archived', 'unknown'])
 
+/**
+ * How long a sandbox may be made before its report asks whether Docker Sandboxes answers at all
+ * (#336 Q15): only a daemon that does not answer reads as the wait's cause.
+ */
+const SANDBOX_SLOW_MS = 15_000
+/** How long one answer from Docker Sandboxes stands before it is asked again. */
+const ANSWER_FRESH_MS = 4_000
+
 export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessions {
   const pending = new Map<string, Promise<void>>()
   const failures = new Map<string, Readonly<{ code: string; message: string }>>()
+  const now = input.now ?? (() => Date.now())
+  /** When each sandbox still being made started. */
+  const startedAt = new Map<string, number>()
+  /** The last answer from Docker Sandboxes, shared by every report that asks within a few seconds. */
+  let answer: Readonly<{ at: number; answers: Promise<boolean> }> | undefined
+
+  function dockerSandboxesAnswers(): Promise<boolean> {
+    if (answer && now() - answer.at < ANSWER_FRESH_MS) return answer.answers
+    const answers = input.provider.answers().catch(() => false)
+    answer = { at: now(), answers }
+    return answers
+  }
+
+  /** A sandbox still being made: past `SANDBOX_SLOW_MS`, says when Docker Sandboxes is the wait. */
+  async function preparing(sessionId: string): Promise<SandboxSessionReport> {
+    const since = startedAt.get(sessionId)
+    const slow = since !== undefined && now() - since >= SANDBOX_SLOW_MS
+    const waiting = slow && !(await dockerSandboxesAnswers())
+    return report(sessionId, undefined, {
+      state: 'preparing',
+      ...(waiting ? { waitingOn: 'docker_sandboxes' as const } : {}),
+    })
+  }
 
   function sandboxSession(sessionId: string): SandboxSessionRecord {
     const session = input.session(sessionId)
@@ -151,7 +184,7 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
 
   async function status(sessionId: string): Promise<SandboxSessionReport> {
     sandboxSession(sessionId)
-    if (pending.has(sessionId)) return report(sessionId, undefined, { state: 'preparing' })
+    if (pending.has(sessionId)) return preparing(sessionId)
     const failure = failures.get(sessionId)
     if (failure) return report(sessionId, undefined, { state: 'failed', failure })
     const context = await resumed(sessionId)
@@ -186,7 +219,8 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       if (pending.has(session.id)) return
       failures.delete(session.id)
       const basePath = input.basePath(session.worktreeId)
-      const run = (async () => {
+      // Deferred a turn, so a start that fails at once still finds itself pending and clears it.
+      const run = Promise.resolve().then(async () => {
         try {
           if (!basePath) throw devError('not_found', "the project's main checkout is not listed")
           await input.provider.prepare({
@@ -204,8 +238,10 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
           failures.set(session.id, { code, message: refused.message })
         } finally {
           pending.delete(session.id)
+          startedAt.delete(session.id)
         }
-      })()
+      })
+      startedAt.set(session.id, now())
       pending.set(session.id, run)
     },
 

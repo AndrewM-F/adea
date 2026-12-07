@@ -1023,6 +1023,19 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     })
   }
 
+  /** Remove a repository's stale prepared registrations (folder gone, still locked): run when
+   *  the host starts. Never touches a user worktree. */
+  async function sweepPreparedWorktrees(
+    repo: Pick<RepoRecord, 'id' | 'canonicalRoot' | 'layout'>
+  ): Promise<void> {
+    if (!preparedPool) return
+    await preparedPool.sweep({
+      id: repo.id,
+      canonicalRoot: repo.canonicalRoot,
+      commonDir: repoCommonDirFor(repo),
+    })
+  }
+
   async function createWorktreeLocked(
     input: CreateWorktreeInput,
     repo: RepoRecord
@@ -2392,6 +2405,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     createWorktree,
     prepareWorktrees,
     discardPreparedWorktrees,
+    sweepPreparedWorktrees,
     preparedIdle: () => preparedPool?.idle() ?? Promise.resolve(),
     adoptWorktree,
     listWorktrees,

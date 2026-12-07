@@ -10,6 +10,7 @@ import {
   createDevPendingStarts,
   selectableProjectIds,
   unlistedStarts,
+  withoutFailedStartSessions,
   withPendingProjects,
   withStartedSessions,
   type StartedSession,
@@ -133,6 +134,39 @@ describe('started sessions', () => {
       expect(pending.addSession(started())).toBeUndefined()
       expect(pending.addProject({ id: 'p', name: 'p' })).toBeUndefined()
       expect(pending.removeProject('p')).toBeUndefined()
+      dispose()
+    })
+  })
+})
+
+// #336 Q15: a Sandbox start that failed moved the center to another live session of the project,
+// so "Session didn't start" never showed. A project whose start failed resolves to no session
+// until a start begins again or the person picks a session.
+describe('a failed start keeps its project on "Session didn’t start"', () => {
+  test('the project offers no session to fall back to while its failure stands', () => {
+    const projects = [
+      { id: 'p1', sessions: [{ id: 'live', archived: false }] },
+      { id: 'p2', sessions: [{ id: 'other', archived: false }] },
+    ]
+    expect(withoutFailedStartSessions(projects, new Map())).toBe(projects)
+    const shown = withoutFailedStartSessions(projects, new Map([['p1', 'Sandbox failed']]))
+    expect(shown[0]!.sessions).toEqual([])
+    expect(shown[1]).toBe(projects[1])
+  })
+
+  test('a new start or a picked session clears the failure', () => {
+    createRoot((dispose) => {
+      const pending = createDevPendingStarts()
+      pending.failStart('p1', 'Sandbox failed')
+      flush()
+      expect(pending.failures().get('p1')).toBe('Sandbox failed')
+      pending.clearFailure('p1')
+      flush()
+      expect(pending.failures().has('p1')).toBe(false)
+      pending.failStart('p1', 'again')
+      pending.beginStart('p1')
+      flush()
+      expect(pending.failures().has('p1')).toBe(false)
       dispose()
     })
   })

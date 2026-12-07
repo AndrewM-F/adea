@@ -345,14 +345,20 @@ describe('lifecycle through applySessionLifecycle', () => {
 
   // #336 Q18: an archived session's sandbox is recorded archived; a restored one is not, and reads
   // stopped with Restart rather than archived.
+  // `sbx stop` drops the `sandbox-<name>` remote and `refs/remotes/sandbox-<name>/*`; `sbx run -d`
+  // puts them back. Restart after a restore is that `run -d`.
   test('restoring an archived session takes its sandbox out of the archive, still stopped', async () => {
-    const { providers, base, session } = host()
+    const { providers, sbx, base, session } = host()
     await providers.sandbox!.prepare(request(base))
     const archived = await providers.applySessionLifecycle('archive_session', session)
     expect(archived.context?.state).toBe('archived')
     const restored = await providers.sandbox!.unarchive(archived.context!)
     expect(restored.state).toBe('stopped')
     expect(providers.sandbox!.storedContext(session.id)?.state).not.toBe('archived')
+    const before = sbx.calls.length
+    const restarted = await providers.sandbox!.restart(restored)
+    expect(sbx.calls.slice(before)[0]).toEqual(['run', '-d', '--name', sandboxName('session-1')])
+    expect(restarted.state).toBe('ready')
   })
 
   test('delete is blocked while the guest holds unsaved work, unless the loss was confirmed', async () => {
