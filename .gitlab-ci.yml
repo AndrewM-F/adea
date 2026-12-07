@@ -946,6 +946,8 @@ desktop-daily-linux:
   variables:
     ADEA_RUNNER_SIZE: size-medium-plus
     MISE_DISABLE_TOOLS: java
+    # The pinned Framework builds the patched Linux CEF helper with CMake.
+    DESKTOP_EXTRA_PACKAGES: cmake libgtk-3-0t64
   # After the macOS daily whatever its outcome: both publish into the tag's release and rewrite the
   # feed's shared index, so they never run at once. A broken macOS lane never holds back Linux.
   needs:
@@ -1043,6 +1045,8 @@ desktop-daily-linux-catch-up:
   variables:
     ADEA_RUNNER_SIZE: size-medium-plus
     MISE_DISABLE_TOOLS: java
+    # The pinned Framework builds the patched Linux CEF helper with CMake.
+    DESKTOP_EXTRA_PACKAGES: cmake libgtk-3-0t64
   needs:
     - job: desktop-daily-linux-formats
       artifacts: false
