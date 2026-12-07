@@ -60,6 +60,8 @@ export type NavLeafTreeProps = {
   tooltips?: boolean
   /** Replaces a leaf row's leading icon when it returns an element; see `WorkspaceNavProps`. */
   leafLeading?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
+  /** A mark before a leaf row's name when it returns an element; see `WorkspaceNavProps`. */
+  leafMark?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
   /** Replaces a project row's leading icon when it returns an element; see `WorkspaceNavProps`. */
   projectLeading?: (project: NavProject, expanded: boolean) => JSX.Element | undefined
   /** Rows drawn like the Files tree's; see `WorkspaceNavProps`. */
@@ -314,6 +316,21 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           />
         ))
     )
+    const mark = createMemo(() => props.leafMark?.(leaf(), project()))
+    // The name, led by the host's mark when it gives one (Dev: the session's execution mode).
+    const name = () => (
+      <Show
+        when={mark()}
+        fallback={<RowName text={label().text} mono={label().mono} fileRows={props.fileRows} />}
+      >
+        {(leafMark) => (
+          <span class="flex min-w-0 items-center gap-1.5" data-slot="workspace-nav-leaf-marked">
+            {leafMark()}
+            <RowName text={label().text} mono={label().mono} fileRows={props.fileRows} />
+          </span>
+        )}
+      </Show>
+    )
     const trailing = (
       <>
         <Show when={isCheckoutRow()} fallback={<LeafMeta leaf={leaf()} />}>
@@ -416,15 +433,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         leading={leading()}
         trailing={trailing}
       >
-        <Show
-          when={leaf().secondaryLine}
-          fallback={<RowName text={label().text} mono={label().mono} fileRows={props.fileRows} />}
-        >
+        <Show when={leaf().secondaryLine} fallback={name()}>
           {(line) => (
             <span class="flex min-w-0 flex-col" data-slot="workspace-nav-leaf-lines">
-              <span class="truncate">
-                <RowName text={label().text} mono={label().mono} fileRows={props.fileRows} />
-              </span>
+              <span class="truncate">{name()}</span>
               <span class="truncate" data-slot="workspace-nav-leaf-secondary">
                 <Text variant="code" tone="muted">
                   {line()}

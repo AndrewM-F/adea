@@ -2,6 +2,7 @@
 // against the scripted `sbx`:
 // - the Docker sign-in is revoked between the readiness check and the create;
 // - Docker Sandboxes stops answering in the middle of a create;
+// - Docker Sandboxes stays gone for the cleanup too: the record is kept until removal is proven;
 // - the Docker sign-in is revoked while a session is open, then restored;
 // - a pane's host launch on Windows (no `env -u` wrapper) and on Linux carries no host value.
 // None of them may fall back to another mode, start a sandbox on its own, or leave a half-made
@@ -34,9 +35,13 @@ const SIGNED_OUT: SbxResult = {
 function gatedSbx() {
   const { base } = repo()
   const sbx = fakeSbx({ guestTop: base })
-  const gate: { mode: 'up' | 'signed_out' | 'gone'; failOn?: string } = { mode: 'up' }
+  const gate: { mode: 'up' | 'signed_out' | 'gone'; failOn?: string | readonly string[] } = {
+    mode: 'up',
+  }
   const run: SbxRun = async (args, options) => {
-    const hit = gate.failOn === undefined || gate.failOn === args[0]
+    const hit =
+      gate.failOn === undefined ||
+      (typeof gate.failOn === 'string' ? gate.failOn === args[0] : gate.failOn.includes(args[0]!))
     if (hit && gate.mode === 'signed_out') {
       sbx.calls.push([...args])
       return SIGNED_OUT
@@ -114,6 +119,81 @@ describe('a create that loses its target', () => {
     gate.mode = 'up'
     expect((await sessions.status('session-1')).state).toBe('failed')
     expect(sbx.calls.filter((call) => call[0] === 'create')).toHaveLength(1)
+  })
+})
+
+describe('a create whose cleanup fails too', () => {
+  test('the half-made sandbox keeps its record until reconcile proves it removed', async () => {
+    const { sbx, gate, store, provider, sessions, session } = setup()
+    const name = sandboxName('session-1')
+    // `create` made the sandbox; the daemon is gone for the detach, the cleanup and the listing.
+    gate.mode = 'gone'
+    gate.failOn = ['run', 'rm', 'ls']
+    sessions.start(session)
+    await sessions.settled('session-1')
+    expect(await sessions.status('session-1')).toMatchObject({
+      state: 'failed',
+      failure: { code: 'sbx_unavailable' },
+    })
+    expect(sbx.sandboxes.has(name)).toBe(true)
+    // ADEA still names the sandbox it made, marked as a create to clean up.
+    expect(store.get('session-1')).toMatchObject({ name, state: 'creating' })
+
+    // While Docker Sandboxes does not answer, reconcile removes nothing and keeps the record.
+    expect(await provider.reconcile()).toEqual([])
+    expect(store.get('session-1')).toMatchObject({ name, state: 'creating' })
+
+    // `rm` still fails, but the listing answers and names the sandbox: still kept.
+    gate.failOn = ['rm']
+    expect(await provider.reconcile()).toEqual([])
+    expect(store.get('session-1')?.state).toBe('creating')
+
+    // Once it answers, reconcile removes the sandbox and only then drops the record.
+    gate.mode = 'up'
+    expect(await provider.reconcile()).toEqual([name])
+    expect(sbx.sandboxes.has(name)).toBe(false)
+    expect(store.get('session-1')).toBeUndefined()
+    expect(sbx.calls.filter((call) => call[0] === 'create')).toHaveLength(1)
+  })
+
+  test('a record whose sandbox is already gone is dropped without another rm', async () => {
+    const { sbx, gate, store, provider, sessions, session } = setup()
+    const name = sandboxName('session-1')
+    gate.mode = 'gone'
+    gate.failOn = ['run', 'rm', 'ls']
+    sessions.start(session)
+    await sessions.settled('session-1')
+    expect(store.get('session-1')?.state).toBe('creating')
+    // Removed outside ADEA meanwhile; `sbx ls --json` no longer lists it.
+    sbx.sandboxes.delete(name)
+    gate.mode = 'up'
+    const before = sbx.calls.length
+    expect(await provider.reconcile()).toEqual([name])
+    expect(sbx.calls.slice(before)).toEqual([['ls', '--json']])
+    expect(store.get('session-1')).toBeUndefined()
+  })
+
+  test('the next create of the session refuses while the earlier sandbox cannot be removed', async () => {
+    const { sbx, gate, store, sessions, session } = setup()
+    const name = sandboxName('session-1')
+    gate.mode = 'gone'
+    gate.failOn = ['run', 'rm', 'ls']
+    sessions.start(session)
+    await sessions.settled('session-1')
+    // The daemon answers listings again, but `rm` still fails: no second create over it.
+    gate.failOn = ['rm']
+    sessions.start(session)
+    await sessions.settled('session-1')
+    expect((await sessions.status('session-1')).state).toBe('failed')
+    expect(sbx.calls.filter((call) => call[0] === 'create')).toHaveLength(1)
+    expect(store.get('session-1')).toMatchObject({ name, state: 'creating' })
+    // Once removal works, the session starts over from a clean sandbox.
+    gate.mode = 'up'
+    sessions.start(session)
+    await sessions.settled('session-1')
+    expect((await sessions.status('session-1')).state).toBe('ready')
+    expect(sbx.calls.filter((call) => call[0] === 'create')).toHaveLength(2)
+    expect(store.get('session-1')?.state).toBe('running')
   })
 })
 

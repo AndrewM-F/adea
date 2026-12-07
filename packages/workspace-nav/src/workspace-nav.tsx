@@ -96,6 +96,11 @@ export type WorkspaceNavProps = {
    */
   leafLeading?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
   /**
+   * A mark before a leaf row's name, after its leading icon, when it returns an element (Dev: the
+   * session's execution mode, as its horizontal tab leads with it); undefined draws the name alone.
+   */
+  leafMark?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
+  /**
    * Replaces a project row's leading icon when it returns an element (Dev: the Files tree's folder,
    * open while the project is expanded); undefined keeps the project glyph.
    */
@@ -295,6 +300,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             portalMount={props.portalMount}
             tooltips={props.tooltips}
             leafLeading={props.leafLeading}
+            leafMark={props.leafMark}
             projectLeading={props.projectLeading}
             fileRows={props.fileRows}
             projectActions={props.projectActions}

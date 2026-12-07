@@ -397,6 +397,13 @@ export type SandboxExecutionProvider = ExecutionProvider &
     unpublishPort(context: SessionExecutionContext, hostPort: number): Promise<void>
     workState(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
     handoff(context: SessionExecutionContext): Promise<SandboxHandoff>
+    /**
+     * Retries the removal of sandboxes a failed create left behind (records still `creating`
+     * that no create is running for), checked against `sbx ls --json`. A record is dropped only
+     * once its sandbox is proven gone; while Docker Sandboxes does not answer, every record stays.
+     * Resolves with the names it proved gone.
+     */
+    reconcile(): Promise<readonly string[]>
   }>
 
 /** The record as running again: whoever stopped it no longer matters. */
@@ -434,6 +441,8 @@ export function createSandboxExecutionProvider(
   const hostId = ownHostId(input.scope)
   const now = input.now ?? (() => new Date())
   const freePort = input.freePort ?? defaultFreePort
+  /** Sessions whose create is running in this process: reconcile leaves their records alone. */
+  const inFlight = new Set<string>()
 
   function save(record: SandboxRecord, changes: Partial<SandboxRecord>): SandboxRecord {
     const next: SandboxRecord = { ...record, ...changes, updatedAt: now().toISOString() }
@@ -503,6 +512,38 @@ export function createSandboxExecutionProvider(
     }
     if (result.exitCode !== 0) return 'unknown'
     return parseSbxList(result.stdout).find((entry) => entry.name === name) ?? 'missing'
+  }
+
+  /** `sbx rm --force`, then proof: true only when the sandbox is gone. */
+  async function removeHalfMade(name: string): Promise<boolean> {
+    const removed = await input.sbx(['rm', '--force', name]).catch(() => undefined)
+    if (removed?.exitCode === 0) return true
+    return (await listed(name)) === 'missing'
+  }
+
+  async function reconcile(): Promise<readonly string[]> {
+    const pending = input.store
+      .list()
+      .filter((record) => record.state === 'creating' && !inFlight.has(record.sessionId))
+    if (pending.length === 0) return []
+    let result: SbxResult
+    try {
+      result = await input.sbx(['ls', '--json'])
+    } catch {
+      return []
+    }
+    if (result.exitCode !== 0) return []
+    const present = new Set(parseSbxList(result.stdout).map((entry) => entry.name))
+    const gone: string[] = []
+    for (const record of pending) {
+      if (inFlight.has(record.sessionId)) continue
+      if (present.has(record.name) && !(await removeHalfMade(record.name))) continue
+      // Checked again: a create may have started for this session while `sbx` answered.
+      if (inFlight.has(record.sessionId)) continue
+      input.store.delete(record.sessionId)
+      gone.push(record.name)
+    }
+    return gone
   }
 
   async function guestTopLevel(name: string, path: string): Promise<string | undefined> {
@@ -854,22 +895,32 @@ export function createSandboxExecutionProvider(
         generation: 1,
         updatedAt: now().toISOString(),
       }
-      // A create a crash interrupted left a half-made sandbox under this name: start over.
-      if (existing?.state === 'creating')
-        await input.sbx(['rm', '--force', name]).catch(() => undefined)
+      // Half-made sandboxes other failed creates left behind, while Docker Sandboxes answers.
+      await reconcile()
+      // A create a crash or a failed cleanup interrupted left a half-made sandbox under this
+      // name: start over only once it is proven gone, else keep its record and refuse.
+      if (input.store.get(request.sessionId)?.state === 'creating' && !(await removeHalfMade(name)))
+        throw failure('sbx_failed', 'an earlier sandbox for this session could not be removed')
       // Recorded before anything runs, so a crash leaves a sandbox ADEA can name.
       input.store.put(record)
+      inFlight.add(request.sessionId)
       try {
         request.signal?.throwIfAborted()
         const ready = await provision(record, repo.remote)
         return contextOf(ready, 'ready')
       } catch (error) {
-        // Nothing was done in it yet: remove it rather than leave a half-made sandbox.
-        await input.sbx(['rm', '--force', name]).catch(() => undefined)
-        input.store.delete(request.sessionId)
+        // Nothing was done in it yet: remove it rather than leave a half-made sandbox. When the
+        // removal cannot be proven (Docker Sandboxes gone too), the `creating` record stays so
+        // `reconcile` and the next create of this session remove it later: ADEA never forgets
+        // a sandbox it created.
+        if (await removeHalfMade(name)) input.store.delete(request.sessionId)
         throw error
+      } finally {
+        inFlight.delete(request.sessionId)
       }
     },
+
+    reconcile,
 
     resume,
 

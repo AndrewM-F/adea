@@ -124,18 +124,28 @@ Deterministic tests per row (fakes and fixtures, no device):
 
 These are not failures of a device run; they are open items the matrix makes visible.
 
-- Q12: the session tab shows the mode mark only in the horizontal layout
-  (`packages/dev-view/src/sidebar/session-tabs.tsx`); vertical sidebar session rows have none.
 - Q08, Q11: harnesses, opening a file's bytes, writes, staging, commits, watchers and the port
   forwarding UI are "Unavailable in Sandbox" (adea#329 scope); a Sandbox session runs shells only.
-- Q15: when Docker Sandboxes stops answering mid-create and the cleanup `sbx rm --force` fails as
-  well, the provider still drops its record, so a half-made `adea-<hash>` sandbox can stay behind
-  with nothing in ADEA naming it (`apps/desktop/shell/src/dev-runtime/execution/sandbox/provider.ts`,
-  `prepare`). Resources does not list sandboxes yet.
+- Q15: Resources does not list sandboxes yet. A sandbox with no record at all (for example after an
+  unreadable store file) is never removed by ADEA: another ADEA profile on the same computer may
+  own it.
 - Q19 on Windows: a pane's host launch has no `env -u` wrapper there; the device run checks that
   no SSH agent reaches the guest (`sbx` forwards the creating client's agent).
 - Q16 on Windows: `sbx` reads its Docker sign-in only from the interactive desktop session, so a
   device run drives it through a scheduled task in that session, never over SSH.
-- Q10, Q24: the planner for folding per-workspace legacy choices into project overrides
-  (`planExecutionModeMigration`) is tested but not called by the app yet; the shipped migration is
-  the lazy, per-machine read.
+
+Closed since mapping:
+
+- Q15: when Docker Sandboxes stops answering mid-create and the cleanup `sbx rm --force` fails as
+  well, the provider now keeps the session's `creating` record. `reconcile` (on start and before
+  each create) removes the half-made `adea-<hash>` sandbox once `sbx ls --json` answers, and drops
+  the record only when the sandbox is proven gone; the same session's next create refuses until
+  then (`apps/desktop/tests/sandbox-failure-paths.test.ts`).
+- Q12: vertical sidebar session rows lead their name with the same mode mark as the horizontal
+  session tab (`ExecutionModeMark`, through `WorkspaceNav`'s `leafMark`;
+  `packages/dev-view/tests/sidebar-first-render.test.tsx`).
+- Q10, Q13, Q24: the unused planner `planExecutionModeMigration` was deleted. It folded
+  per-workspace legacy choices into project overrides, but the legacy Worktrees switch is stored
+  once per device (`desktop-state/preferences.json`, or one browser storage key), so there are no
+  per-workspace choices to fold. The migration is the lazy per-machine read
+  (`machineDefaultExecutionMode`), which never rewrites the file.
