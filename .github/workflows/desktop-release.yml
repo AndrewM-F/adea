@@ -1,0 +1,107 @@
+name: Desktop release build
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact GitLab qualified tag
+        required: true
+        type: string
+      source_sha:
+        description: Exact GitLab qualified source commit
+        required: true
+        type: string
+      gitlab_pipeline_id:
+        description: Qualified GitLab pipeline ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  SOURCE_SHA: ${{ inputs.source_sha }}
+  GITLAB_PIPELINE_ID: ${{ inputs.gitlab_pipeline_id }}
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require an exact tag ref before checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ ${#RELEASE_TAG} -le 50 && "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITLAB_PIPELINE_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.5'
+      - run: bun scripts/release/hosted-desktop-evidence.mjs preflight
+
+  build:
+    name: Build Adea ${{ matrix.platform }}
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, runner: ubuntu-24.04 }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+          - { platform: macos-arm64, runner: macos-15 }
+          - { platform: macos-x64, runner: macos-15-intel }
+          - { platform: windows-x64, runner: windows-2025 }
+    env:
+      DESKTOP_PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.5'
+      - name: Install Linux build prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential cmake dpkg-dev file pkg-config xz-utils zstd \
+            libx11-dev libxrandr-dev libxfixes-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev \
+            libxrender-dev libxtst-dev libasound2-dev libnss3-dev libgbm-dev libgtk-3-0t64 \
+            libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libatk1.0-0t64 libatspi2.0-0t64 xvfb xauth
+          test -x /usr/bin/dpkg-query
+      - name: Verify macOS build prerequisites
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          for tool in cmake zstd codesign hdiutil; do command -v "$tool"; done
+      - name: Build and verify staged desktop files
+        shell: bash
+        run: bash scripts/release/build-hosted-desktop.sh
+      - name: Encrypt complete staging output to the admitted GitLab recipient
+        run: bun scripts/release/hosted-desktop-transport.mjs
+      - name: Hand off only ciphertext for protected qualification
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: desktop-hosted-ciphertext/*.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

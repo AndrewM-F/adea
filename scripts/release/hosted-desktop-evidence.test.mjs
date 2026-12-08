@@ -1,0 +1,229 @@
+import { expect, test } from 'bun:test'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  assertReleasePlan,
+  expectedAssets,
+  readDispatch,
+  seal,
+  verifyGitlabTag,
+  verifyGitlabAdmission,
+} from './hosted-desktop-evidence.mjs'
+import {
+  previewExpiresAt,
+  previewReleasePolicy,
+} from '../../apps/desktop/scripts/github-release-config.mjs'
+import { assertCiphertextOutput } from './hosted-desktop-transport.mjs'
+
+const source = 'a'.repeat(40)
+const env = {
+  RELEASE_TAG: 'v1.2.3',
+  SOURCE_SHA: source,
+  GITLAB_PIPELINE_ID: '7',
+  GITHUB_SHA: source,
+  GITHUB_REF: 'refs/tags/v1.2.3',
+  GITHUB_EVENT_NAME: 'workflow_dispatch',
+  GITHUB_REPOSITORY: 'AndrewM-F/adea',
+  GITHUB_RUN_ID: '9',
+  GITHUB_RUN_ATTEMPT: '1',
+  DESKTOP_PLATFORM: 'linux-arm64',
+}
+
+test('the public runner artifact directory only accepts the exact age envelopes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'adea-desktop-cipher-tests-'))
+  try {
+    const required = ['candidate.exe']
+    const artifact = join(dir, 'candidate.exe.age')
+    await writeFile(join(dir, 'desktop-build.json.age'), 'age-encryption.org/v1\nfixture')
+    await writeFile(artifact, 'not an encrypted file')
+    await expect(assertCiphertextOutput(dir, required)).rejects.toThrow('not an age envelope')
+    await writeFile(artifact, 'age-encryption.org/v1\nfixture')
+    await assertCiphertextOutput(dir, required)
+    await writeFile(join(dir, 'desktop-build.json'), 'plaintext')
+    await expect(assertCiphertextOutput(dir, required)).rejects.toThrow('unexpected file set')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('dispatch requires one canonical tag, the exact source, repo and GitLab pipeline', () => {
+  expect(readDispatch(env)).toEqual({ tag: 'v1.2.3', sourceSha: source, gitlabPipelineId: '7' })
+  for (const override of [
+    { RELEASE_TAG: 'v01.2.3' },
+    { GITHUB_REF: 'refs/heads/main' },
+    { GITHUB_EVENT_NAME: 'push' },
+    { GITHUB_REPOSITORY: 'someone/adea' },
+    { SOURCE_SHA: 'b'.repeat(40) },
+    { GITLAB_PIPELINE_ID: '../../1' },
+  ])
+    expect(() => readDispatch({ ...env, ...override })).toThrow()
+})
+
+test('only the matching protected GitLab tag admits a source', async () => {
+  const identity = readDispatch(env)
+  const tag = { name: identity.tag, protected: true, commit: { id: identity.sourceSha } }
+  await verifyGitlabTag(identity, async (url, options) => {
+    expect(url).toBe('https://gitlab.com/api/v4/projects/88672280/repository/tags/v1.2.3')
+    expect(options.redirect).toBe('error')
+    return Response.json(tag)
+  })
+  await expect(
+    verifyGitlabTag(identity, async () => Response.json({ ...tag, protected: false }))
+  ).rejects.toThrow('protected tag')
+  await expect(
+    verifyGitlabTag(identity, async () => Response.json({ ...tag, commit: { id: 'b'.repeat(40) } }))
+  ).rejects.toThrow('protected tag')
+  await expect(
+    verifyGitlabTag(identity, async () => new Response(null, { status: 404 }))
+  ).rejects.toThrow('Cannot verify')
+})
+
+test('only the completed required admission job can start a hosted build', async () => {
+  const identity = readDispatch(env)
+  const pipeline = { id: 7, project_id: 88672280, ref: identity.tag, sha: identity.sourceSha }
+  const job = {
+    id: 101,
+    name: 'desktop-github-release-admission',
+    status: 'success',
+    allow_failure: false,
+    pipeline: { id: 7 },
+    commit: { id: identity.sourceSha },
+    artifacts: [{ file_type: 'archive' }],
+  }
+  const receipt = {
+    schema: 'adea/hosted-desktop-admission/v1',
+    app: 'adea',
+    tag: identity.tag,
+    sourceSha: identity.sourceSha,
+    projectId: 88672280,
+    pipelineId: 7,
+    jobId: 101,
+    qualification: 'passed',
+    qualificationPipelineId: 15,
+    artifactRecipient: 'age1pq1' + 'q'.repeat(1952),
+    releasePolicy: previewReleasePolicy,
+    previewExpiresAt,
+  }
+  const fake =
+    (jobs, run = pipeline, evidence = receipt) =>
+    async (url) => {
+      if (url.includes('/artifacts/')) {
+        expect(url).toEndWith('/jobs/101/artifacts/desktop-release-admission.json')
+        return Response.json(evidence)
+      }
+      return Response.json(url.includes('/jobs?') ? jobs : run)
+    }
+  const before = Date.parse('2026-12-08T09:00:00Z')
+  expect(await verifyGitlabAdmission(identity, fake([job]), before)).toEqual(receipt)
+  await expect(
+    verifyGitlabAdmission(identity, fake([job]), Date.parse(previewExpiresAt))
+  ).rejects.toThrow('expired')
+  for (const invalid of [
+    { ...receipt, pipelineId: 8 },
+    { ...receipt, jobId: 102 },
+    { ...receipt, sourceSha: 'b'.repeat(40) },
+    { ...receipt, qualification: 'failed' },
+    { ...receipt, artifactRecipient: 'AGE-SECRET-KEY-1INVALID' },
+    { ...receipt, artifactRecipient: 'age1pq1' + 'q'.repeat(1951) },
+  ])
+    await expect(verifyGitlabAdmission(identity, fake([job], pipeline, invalid))).rejects.toThrow(
+      'did not bind this exact source and encryption recipient'
+    )
+  for (const jobs of [
+    [],
+    [job, job],
+    [{ ...job, allow_failure: true }],
+    [{ ...job, status: 'running' }],
+    [{ ...job, artifacts: [] }],
+  ]) {
+    await expect(verifyGitlabAdmission(identity, fake(jobs))).rejects.toThrow('Required GitLab')
+  }
+  await expect(
+    verifyGitlabAdmission(identity, fake([job], { ...pipeline, ref: 'main' }))
+  ).rejects.toThrow('is not the admitted')
+})
+
+function testVoicePin(platform) {
+  return {
+    file: 'voice-' + platform + '.tar.gz',
+    codeSha256: source + 'b'.repeat(24),
+    sha256: 'c'.repeat(64),
+  }
+}
+
+test('cannot silently drop an architecture, installer type, or pinned Intel helper', () => {
+  const platforms = ['linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64']
+  const cfg = {
+    dailyReleaseProfile: 'desktop-v2',
+    platforms: Object.fromEntries(
+      platforms.map((p) => {
+        const assets = expectedAssets('{tag}', p)
+        return [
+          p,
+          [
+            assets.find((n) => /(?:\.dmg|-Setup\.exe|-Setup\.tar\.gz)$/.test(n)),
+            assets.find((n) => n.endsWith('.tar.zst')),
+          ],
+        ]
+      })
+    ),
+    commandArtifacts: {
+      cli: {
+        platforms: Object.fromEntries(platforms.map((p) => [p, 'adea-cli-{tag}-' + p + '.tar.gz'])),
+      },
+    },
+  }
+  const voice = {
+    helpers: Object.fromEntries(
+      ['adea-voice-helper', 'adea-transcribe-helper'].map((h) => [
+        h,
+        { 'macos-arm64': testVoicePin('macos-arm64'), 'macos-x64': testVoicePin('macos-x64') },
+      ])
+    ),
+  }
+  expect(() => assertReleasePlan(cfg, voice, '1.2.3', 'v1.2.3')).not.toThrow()
+  expect(() => assertReleasePlan(cfg, voice, '1.2.4', 'v1.2.3')).toThrow('version differ')
+  expect(() => assertReleasePlan({ ...cfg, platforms: {} }, voice, '1.2.3', 'v1.2.3')).toThrow(
+    'release platforms'
+  )
+  expect(() =>
+    assertReleasePlan({ ...cfg, dailyReleaseProfile: 'desktop-v1' }, voice, '1.2.3', 'v1.2.3')
+  ).toThrow('download policy')
+  delete voice.helpers['adea-voice-helper']['macos-x64']
+  expect(() => assertReleasePlan(cfg, voice, '1.2.3', 'v1.2.3')).toThrow('macos-x64')
+})
+
+test('seal matches the exact stage and runner, and rejects an unexpected file or symlink', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'adea-hosted-test.'))
+  const names = expectedAssets(env.RELEASE_TAG, env.DESKTOP_PLATFORM)
+  const host = { platform: 'linux', arch: 'arm64' }
+  try {
+    await expect(seal(dir, env, host)).rejects.toThrow('Incomplete')
+    for (const name of names) await writeFile(join(dir, name), name)
+    await expect(seal(dir, env, { ...host, arch: 'x64' })).rejects.toThrow('natively')
+    await writeFile(join(dir, 'extra'), 'extra')
+    await expect(seal(dir, env, host)).rejects.toThrow('unexpected')
+    await rm(join(dir, 'extra'))
+    await rm(join(dir, names[0]))
+    await symlink(names[1], join(dir, names[0]))
+    await expect(seal(dir, env, host)).rejects.toThrow('Invalid release artifact')
+    await rm(join(dir, names[0]))
+    await writeFile(join(dir, names[0]), names[0])
+    await seal(dir, env, host)
+    const receipt = JSON.parse(await readFile(join(dir, 'desktop-build.json'), 'utf8'))
+    expect(receipt).toMatchObject({
+      schema: 'adea/hosted-desktop-build/v1',
+      app: 'adea',
+      sourceSha: source,
+      githubRunId: '9',
+      githubRunAttempt: '1',
+      releaseAuthorized: false,
+      platform: 'linux-arm64',
+    })
+    expect(receipt.assets.map((a) => a.name)).toEqual(names)
+    expect(receipt.assets.every((a) => a.size > 0 && /^[0-9a-f]{64}$/.test(a.sha256))).toBe(true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

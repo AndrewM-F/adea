@@ -142,6 +142,7 @@
     "iconutil",
     "gpg",
     "dpkg-deb",
+    "dpkg-query",
     "gsettings",
     "reg",
   ],
