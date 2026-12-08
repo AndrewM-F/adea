@@ -9,6 +9,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type {
   DevCommand,
+  GitButlerState,
   HostPrerequisiteReport,
   PrerequisiteStatus,
 } from '@adea-ai/types/dev-runtime'
@@ -24,7 +25,8 @@ const { DevOnboarding } = await import('../../src/dev-onboarding/dev-onboarding'
 const { ExecutionStage, executionReadiness, modeChoices } =
   await import('../../src/dev-onboarding/execution-stage')
 const { agentStatus, bulkInstallable } = await import('../../src/dev-onboarding/agents-stage')
-const { addProjectAdapter } = await import('../../src/dev-onboarding/first-project')
+const { addProjectAdapter, firstProjectCaption } =
+  await import('../../src/dev-onboarding/first-project')
 const { createPrerequisiteFleet } = await import('@adea-ai/dev-view/prerequisites')
 
 const disposers: Array<() => void> = []
@@ -193,9 +195,13 @@ describe('a project listed finishes the setup', () => {
   })
 })
 
-function setup(storage: ReturnType<typeof memoryStorage>, extra: { opened?: string[] } = {}) {
+function setup(
+  storage: ReturnType<typeof memoryStorage>,
+  extra: { opened?: string[]; gitbutler?: GitButlerState } = {}
+) {
   const { local } = localPrefs()
   const opened = extra.opened ?? []
+  const gitbutler = extra.gitbutler
   return mount(() => (
     <DevOnboarding
       local={local}
@@ -204,8 +210,21 @@ function setup(storage: ReturnType<typeof memoryStorage>, extra: { opened?: stri
       firstProject={addProjectAdapter({ onAddProject: () => opened.push('picker') })}
       listTargets={async () => [target('local'), target('ssh:devbox')]}
       prerequisites={createPrerequisiteFleet({ port: () => undefined })}
+      {...(gitbutler ? { gitbutlerStatus: async () => gitbutler } : {})}
     />
   ))
+}
+
+/** This computer without GitButler, never asked about it. */
+const noGitButler: GitButlerState = {
+  gitbutler: { state: 'missing' },
+  testedVersion: '0.23.2',
+  downloadMb: 60,
+  install: { state: 'idle' },
+  worktrees: true,
+  worktreesLocked: false,
+  consent: 'pending',
+  sessionBranches: [],
 }
 
 describe('the setup screen', () => {
@@ -278,12 +297,52 @@ describe('the setup screen', () => {
     })
     const opened: string[] = []
     const container = setup(storage, { opened })
-    expect(container.textContent).toContain('No sign-in or agent needed.')
+    expect(container.textContent).toContain(
+      'Your default agent opens in it, or a terminal if none is installed.'
+    )
+    expect(container.textContent).not.toContain('GitButler')
     click(container, 'Choose a folder')
     expect(opened).toEqual(['picker'])
     expect(storage.saved().status).toBe('opening_project')
     noteDevProjects(1, storage)
     expect(storage.saved().status).toBe('completed')
+  })
+
+  // #348 Q01: with no GitButler the stage said "a terminal opens", but Codex (the default agent)
+  // opened, and then the GitButler install offer.
+  test('the last stage says the default agent opens, then names the GitButler offer', async () => {
+    const storage = memoryStorage({
+      ...model.initialDevOnboarding,
+      status: 'in_progress',
+      stage: 'project',
+      execution: { mode: 'local', overrides: {} },
+    })
+    const container = setup(storage, { gitbutler: noGitButler })
+    const caption = () =>
+      container.querySelector('[data-onboarding-project-caption]')?.textContent ?? ''
+    await waitFor(() => caption().includes('GitButler'), 'the GitButler offer named')
+    expect(caption()).toBe(
+      'Your default agent opens in it, or a terminal if none is installed. ADEA then offers to install GitButler.'
+    )
+    expect(caption()).not.toContain(String.fromCharCode(0x2014))
+  })
+
+  test('the GitButler offer is named only where Dev view makes it', () => {
+    const opens = 'Your default agent opens in it, or a terminal if none is installed.'
+    const offer = `${opens} ADEA then offers to install GitButler.`
+    expect(firstProjectCaption('local', noGitButler)).toBe(offer)
+    expect(firstProjectCaption('local', undefined)).toBe(opens)
+    // Answered before, installed, or not available (Windows): no offer.
+    expect(firstProjectCaption('local', { ...noGitButler, consent: 'skipped' })).toBe(opens)
+    expect(firstProjectCaption('local', { ...noGitButler, consent: 'accepted' })).toBe(opens)
+    expect(
+      firstProjectCaption('local', {
+        ...noGitButler,
+        gitbutler: { state: 'unavailable', reason: 'unsupported_platform' },
+      })
+    ).toBe(opens)
+    // An SSH machine's project never gets This computer's offer.
+    expect(firstProjectCaption('ssh:devbox', noGitButler)).toBe(opens)
   })
 
   test('Skip on the last stage finishes the setup with the empty Dev view', () => {

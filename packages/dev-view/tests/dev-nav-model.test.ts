@@ -15,6 +15,7 @@ import {
   type DevNavInput,
   type DevNavWorktreeRecord,
 } from '../src/sidebar/dev-nav-model'
+import { locationFolderLabel, locationMachineName } from '../src/locations/location-label'
 import { stabilizeNavTree } from '@adea-ai/workspace-nav/model'
 import { startCpuBound } from '../../types/tests/support/cpu-time'
 
@@ -604,6 +605,25 @@ describe('Dev NavTree builder: machine locations', () => {
     expect(machineFolderLeaf(two, targets, 'root-b')?.id).toBe('root-b')
     expect(machineFolderLeaf(two, targets, 'gone')?.id).toBe('root-a')
     expect(machineFolderLeaf({ leaves: [] }, targets)).toBeUndefined()
+  })
+
+  // The files and changes panes named a folder by Core's id for the machine ("192-168-4-37: proj"),
+  // not by the name the person gave it, as the folder pane's badge already does (!1221).
+  test("a folder's pane label names the machine by its nickname, else its name, never Core's id", () => {
+    const source = buildDevNavSource(
+      input({
+        locations: [
+          { ...location('192-168-4-37', 'connected'), nickname: 'Studio box' },
+          location('lab', 'connected'),
+        ],
+      })
+    )
+    const named = source.locationTargets.get('root-192-168-4-37')!
+    expect(locationMachineName(named)).toBe('Studio box')
+    expect(locationFolderLabel(named)).toBe('Studio box: app')
+    expect(locationFolderLabel(source.locationTargets.get('root-lab')!)).toBe('lab: app')
+    // A target without a title falls back to the machine's name.
+    expect(locationFolderLabel({ machine: 'vps', root: { label: 'site' } })).toBe('vps: site')
   })
 
   test('no locations leaves the tree as it was', () => {

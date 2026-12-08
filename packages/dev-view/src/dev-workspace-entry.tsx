@@ -61,6 +61,7 @@ import { centerEmptyChoice } from './center-empty'
 import { DevEmptyView } from './dev-empty-view'
 import { createKeptPanes } from './terminal/kept-panes'
 import { KeyringNotice } from './keyring-notice'
+import { locationFolderLabel } from './locations/location-label'
 import {
   closePane,
   countLeaves,
@@ -3467,7 +3468,7 @@ function FileSourceControlSlot(props: {
   )
   const barLabel = () => {
     const folder = props.location
-    if (folder) return `${folder.machine}: ${folder.root.label}`
+    if (folder) return locationFolderLabel(folder)
     if (props.guestPath !== undefined) return shownPane() === 'files' ? props.guestPath : undefined
     if (props.guestPending) return undefined
     return shownPane() === 'files' ? (root() ?? branch()) : branch()
@@ -3477,7 +3478,7 @@ function FileSourceControlSlot(props: {
     const folder = props.location
     const scope = props.scope
     if (runtimeReady() && folder && scope && (pane === 'files' || pane === 'source_control')) {
-      const label = `${folder.machine}: ${folder.root.label}`
+      const label = locationFolderLabel(folder)
       return (
         <Loading fallback={<LoadingIndicator label="Loading" />}>
           <Show
