@@ -28,6 +28,7 @@ import {
   type PrerequisiteFleet,
 } from '@adea-ai/dev-view/prerequisites'
 import { ExecutionModeIcon } from '@adea-ai/dev-view/execution-mode'
+import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { EXECUTION_MODE_LABELS, type ExecutionMode } from '@adea-ai/types/execution-mode'
 import { LOCAL_FOLDER_HOST_ID, type FolderHostId } from '@adea-ai/types/machine-host'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -51,7 +52,7 @@ import { type JSX } from '@solidjs/web'
 import { AgentsStage } from './agents-stage'
 import { announceDevDiscovery } from './progress'
 import { ExecutionStage } from './execution-stage'
-import type { FirstProjectAdapter } from './first-project'
+import { firstProjectCaption, type FirstProjectAdapter } from './first-project'
 import { MachinesStage } from './machines-stage'
 import {
   advanceDevOnboarding,
@@ -89,6 +90,8 @@ export type DevOnboardingProps = Readonly<{
   listTargets?: () => Promise<readonly MachineTarget[]>
   prerequisites?: PrerequisiteFleet
   harnesses?: MachineHarnessesController
+  /** Override for tests: This computer's GitButler state. */
+  gitbutlerStatus?: () => Promise<GitButlerState>
 }>
 
 const TITLES: Readonly<Record<DevOnboardingStage, string>> = {
@@ -181,6 +184,11 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
   const gitbutler = createMemo(() =>
     runtimeReady(props.runtime) && props.runtime ? createGitButlerClient(props.runtime) : undefined
   )
+  const gitbutlerStatus = (): (() => Promise<GitButlerState>) | undefined => {
+    if (props.gitbutlerStatus) return props.gitbutlerStatus
+    const client = gitbutler()
+    return client ? () => client.status() : undefined
+  }
 
   const advance = (outcome: 'done' | 'skipped') =>
     update((current) => advanceDevOnboarding(current, outcome))
@@ -262,7 +270,7 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
                 {...(props.runtime ? { runtime: props.runtime } : {})}
                 local={props.local}
                 fleet={fleet()}
-                {...(gitbutler() ? { gitbutlerStatus: () => gitbutler()!.status() } : {})}
+                {...(gitbutlerStatus() ? { gitbutlerStatus: gitbutlerStatus()! } : {})}
                 mode={state().execution.mode}
                 overrides={state().execution.overrides}
                 onChange={(mode, overrides) =>
@@ -319,6 +327,7 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
                 targets={selectedTargets()}
                 state={state()}
                 adapter={props.firstProject}
+                {...(gitbutlerStatus() ? { gitbutlerStatus: gitbutlerStatus()! } : {})}
                 onOpen={(machineId) => {
                   update(openingFirstProject)
                   props.firstProject.open(machineId)
@@ -364,12 +373,15 @@ function Welcome(props: { onStart: () => void }): JSX.Element {
 
 /**
  * Open your first project: the machine (one the adapter can open a project on), its mode, and
- * the folder picker. The session starts in the mode the machine resolves, with a terminal.
+ * the folder picker. The session starts in the mode the machine resolves, in the default agent
+ * (a terminal where none is installed); the caption says so, and names the GitButler offer only
+ * where Dev view will make it (#348 Q01).
  */
 function ProjectStage(props: {
   targets: readonly MachineTarget[]
   state: DevOnboardingState
   adapter: FirstProjectAdapter
+  gitbutlerStatus?: () => Promise<GitButlerState>
   onOpen: (machineId: FolderHostId) => void
   onSkip: () => void
   onBack: () => void
@@ -379,6 +391,20 @@ function ProjectStage(props: {
   const machine = () => openable().find((target) => target.id === chosen()) ?? openable()[0]
   const mode = (target: MachineTarget): ExecutionMode | undefined =>
     modeFor(props.state, target.id) ?? target.storedMode
+  const [gitbutlerState, setGitbutlerState] = createSignal<GitButlerState>()
+  let stageGone = false
+  onCleanup(() => {
+    stageGone = true
+  })
+  onSettled(() => {
+    const read = untrack(() => props.gitbutlerStatus)
+    if (!read) return
+    void read()
+      .then((state) => {
+        if (!stageGone) setGitbutlerState(() => state)
+      })
+      .catch(() => undefined)
+  })
   return (
     <div class="flex flex-col gap-4" data-onboarding-project>
       <Show
@@ -412,8 +438,8 @@ function ProjectStage(props: {
             )}
           </For>
         </RadioGroup>
-        <Text variant="caption" tone="muted">
-          A terminal opens in it. No sign-in or agent needed.
+        <Text variant="caption" tone="muted" data-onboarding-project-caption>
+          {firstProjectCaption(machine()?.id, gitbutlerState())}
         </Text>
       </Show>
       <StageActions

@@ -19,6 +19,7 @@ import {
   MACHINE_HARNESS_LABEL,
   terminalStatusLabel,
 } from './location-controller'
+import { locationFolderLabel, locationMachineName } from './location-label'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 const RuntimeTerminalPane = lazy(() =>
@@ -70,12 +71,12 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
   })
   const connected = () => props.location.connection === 'connected'
   // The machine as the person named it (its nickname, else its name), never Core's id for it.
-  const machineName = () => props.location.machineTitle || props.location.machine
+  const machineName = () => locationMachineName(props.location)
   // A harness that would exit at once (a partial install) is shown, not offered (adea#349).
   const installed = () => controller.harnesses().filter((harness) => harness.path !== null)
 
   return (
-    <section class="dev-location" aria-label={`${machineName()}: ${props.location.root.label}`}>
+    <section class="dev-location" aria-label={locationFolderLabel(props.location)}>
       <header class="flex flex-wrap items-center gap-2 px-3 py-2">
         <Badge variant="outline" title="The machine this folder is on">
           {machineName()}
@@ -183,7 +184,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               runtimeSessionId={props.location.root.runtimeSessionId}
               worktreeId={props.location.root.id}
               terminalId={terminalId()}
-              worktreeLabel={`${machineName()}: ${props.location.root.label}`}
+              worktreeLabel={locationFolderLabel(props.location)}
               machineTitle={machineName()}
               capabilityStatus={props.capabilityStatus}
               canAttach={props.canAttach}
