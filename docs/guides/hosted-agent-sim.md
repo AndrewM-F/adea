@@ -114,7 +114,7 @@ live session on its next asset read, and a revocation that commits while a read 
 refuses the bytes already read. The private lookup and body read have a 15-second deadline and a
 16 MiB per-file limit; the chosen export must fit that limit.
 
-The [approved service composition](../plans/hosted-sim-approved-service-composition.md) records the
+The approved service composition records the
 route wiring and remaining deployment prerequisites. Migrations 0059 and 0064
 remain source only; no test grant, host, binding, or live asset location is
 created by this change.
@@ -227,9 +227,9 @@ Virtual as online-only. See the decisions table in the approved service composit
 
 The local reference stores and entitlement fixture are not production substitutes.
 
-The earlier [hosted Sim bridge follow-up](../plans/hosted-sim-bridge-follow-up.md)
+The earlier hosted Sim bridge follow-up
 records the coordination proposal; merged PR #1450 supplies the bridge contract.
-The [parent-save evidence](../evidence/hosted-sim-parent-save-local-2026-10-17.md)
+The parent-save evidence
 records the actual-client designer round trips and fresh installed payload proof.
-The [production composition proposal](../plans/hosted-sim-production-composition.md)
+The production composition proposal
 specifies the remaining entitlement, storage, runtime policy, and live authority decisions.

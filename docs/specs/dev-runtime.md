@@ -12,9 +12,9 @@ Read this page before touching any routed Dev Runtime path in `AGENTS.md`.
 - Durable workspace events: [workspace events](./workspace-events.md)
 - Donor boundary: [source audit](../research/dev-view-donor-audit.md)
 - Exact command registry: [Dev Runtime operations](./dev-runtime-operations.json)
-- Browser caller and frame-transport boundary: [browser caller gaps](../research/dev-browser-caller-gaps.md)
+- Browser caller and frame-transport boundary: the browser caller gap note
 - Threat model: [Dev View threat model](../security/dev-view-threat-model.md)
-- Delivery order: [M12 implementation plan](../plans/m12-dev-view.md)
+- Delivery order: the M12 implementation plan
 - Redesign in progress: [ADR 0011](https://adea.dev/docs/reference/adea/).
   The sections below stay normative until each change lands with its
   amendment. The device workspace scope (the Dev scope bound to the selected
@@ -7870,7 +7870,7 @@ element role, accessible name, and bounds. Selector-based DOM inspection is
 separate from screenshot display, coordinate annotation, and live frame
 subscription. Results are cleared when the lane, target, selector, or emulated
 viewport changes. The current caller/transport gap and bounded amendment are
-recorded in the [browser caller gap note](../research/dev-browser-caller-gaps.md).
+recorded in the browser caller gap note.
 
 The BrowserPane screenshot action binds `dev.browser.screenshot` to the
 selected lane generation and current page target. It may display only metadata
@@ -11628,7 +11628,7 @@ module that imports it (`scripts/skills-upstream-boundary.test.ts`): it loads th
 first skills operation, refuses any other version, and forces telemetry off on every call without
 touching the process environment, which every spawned harness inherits. Only the public API is
 used. `update` and `check` exist only in the package's CLI, which needs Node, so ADEA never runs
-it. The Bun compatibility record is [skills-upstream-runtime.md](../evidence/skills-upstream-runtime.md).
+it. The Bun compatibility record is the skills upstream runtime record.
 
 All of these are local reads under `dev.harness.read` with no account behind them. Contracts live in
 `packages/types/src/dev-runtime-skills.ts`.

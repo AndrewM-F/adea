@@ -36,7 +36,7 @@
 //
 // The qualification is offline and synthetic. It proves what the implemented contract does; it does not claim that any
 // task cache is portable in general, and it does not stand in for the client's own export and import, which do not
-// exist (see docs/evidence/vp-r2-cache-transport-2026-10-19.md).
+// exist (see the R2 cache transport qualification, M18).
 import { createHash, randomUUID } from 'node:crypto'
 
 import {

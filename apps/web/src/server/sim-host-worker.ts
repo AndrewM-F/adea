@@ -7,7 +7,7 @@ import { createSimHostService, type SimHostServiceOptions } from './sim-host-ser
  * Nothing here names a storage engine, a hostname, a binding or a credential, and no deployment
  * configuration points at this module. The default export composes nothing, so every request is
  * `503 not_configured` and no private object is read. An operator who has made the decisions in
- * docs/plans/hosted-sim-approved-service-composition.md supplies a composition that turns the
+ * The approved hosted Sim composition supplies a composition that turns the
  * Worker environment into the service ports.
  */
 

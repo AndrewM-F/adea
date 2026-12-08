@@ -36,7 +36,7 @@ export type SkillRoot = Readonly<{
  * `.agents/skills`; Codex reads `.agents/skills` and its legacy `$CODEX_HOME/skills`; Claude Code
  * reads only `.claude` folders. Project rules apply to every folder from the project up to its git
  * root, which is how each of them walks a project's ancestry. Checked against real runs of Pi 1.6.1,
- * Codex 0.172.0 and Claude Code 2.1.332 (docs/evidence/skills-harness-interop.md).
+ * Codex 0.172.0 and Claude Code 2.1.332.
  */
 export const MANAGED_SKILL_PATHS: readonly SkillPathRule[] = Object.freeze([
   { harness: 'pi', scope: 'global', base: 'piAgent', segments: ['skills'], depth: 3 },

@@ -99,6 +99,6 @@
   review of `ac73452e`; upstream itself is unchanged, so handing it a Git source again would bring
   the risk back.
 - Real runs that load an installed skill are retained for new Pi, Codex and Claude Code processes
-  on Linux ([skills-harness-interop.md](../evidence/skills-harness-interop.md)). The installed
+  on Linux (the harness interop record). The installed
   macOS app is not covered yet. See
-  [the release evidence](../evidence/skills-manager-release-evidence.md).
+  the release evidence.

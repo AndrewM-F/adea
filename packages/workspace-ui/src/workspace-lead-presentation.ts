@@ -6,7 +6,7 @@ import type { ApiModelConnectionsResponse } from '@adea-ai/api-client/model-conn
  * records only:
  * - audience: the lead record's membership-gated visibility, plus the rule that
  *   each conversation's audience is its own participants (docs/evidence/
- *   pi-durable-foundations.md). Workspace membership alone grants no topic history.
+ *   durable workspace leads). Workspace membership alone grants no topic history.
  * - placement: the execution target the host supplies in the model-connections
  *   inventory. It is never inferred from a selected model, a lead default, or an
  *   operator environment variable. Without a bound target the placement is unknown.
