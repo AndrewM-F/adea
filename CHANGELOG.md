@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.153.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.152.0...v0.153.0) (2026-12-08)
+
+
+### Features
+
+* **release:** prepare the native GitHub desktop build matrix ([c3514a3](https://gitlab.com/adea-ai/ade/adea/commit/c3514a3e1da5d3b63f4203b0b7b9634c27e6c5fe))
+* **release:** stage protected Adea GitHub unsigned preview ([a46c5b4](https://gitlab.com/adea-ai/ade/adea/commit/a46c5b44d98c18d49d326f59505729249363dc7b))
+
+
+### Bug Fixes
+
+* **dev-view:** machine display names in folder panes, first project step copy ([b64581f](https://gitlab.com/adea-ai/ade/adea/commit/b64581f43991e993985c631b0a3a10aeb24f5e04))
+
 ## [0.152.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.151.0...v0.152.0) (2026-12-08)
 
 
