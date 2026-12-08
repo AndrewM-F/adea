@@ -73,6 +73,9 @@ export type TerminalRuntimeConnection = Readonly<{
   ) => TerminalStreamSocket
 }>
 
+/** A grid dimension the resize operation accepts. */
+const validSize = (value: number): boolean => Number.isInteger(value) && value >= 1 && value <= 1000
+
 class ConnectionFailure extends Error {
   constructor(readonly error: Pick<DevError, 'code' | 'retryable' | 'message'>) {
     super(error.message)
@@ -612,6 +615,36 @@ export function createTerminalRuntimeConnection(
     }
   }
 
+  /**
+   * Gives the terminal the pane's size before the read stream attaches. Herdr Core replays the
+   * screen at the size a viewer attaches with, and a terminal nobody views sits at Core's headless
+   * size (200x120), as after a quit and relaunch. Attaching there and resizing after the replay
+   * drew a 200-column screen into the pane's grid and then made the shell redraw its prompt over
+   * earlier output (#348 Q36). Best effort: a refusal here surfaces again on the attach.
+   */
+  async function sizeBeforeAttach(
+    selected: TerminalRecord,
+    resource: { kind: string; id: string; generation: number },
+    size: TerminalAttachContext['size']
+  ): Promise<void> {
+    if (!size || !validSize(size.cols) || !validSize(size.rows)) return
+    try {
+      await execute(
+        'dev.terminal.resize',
+        {
+          terminalId: selected.id,
+          expectedGeneration: selected.generation,
+          cols: size.cols,
+          rows: size.rows,
+        },
+        resource,
+        selected
+      )
+    } catch {
+      // The attach that follows reports a real failure; the resize after it retries the size.
+    }
+  }
+
   function flushResize(attempt: Attempt): void {
     if (resizeInFlight || !pendingResize || !isCurrent(attempt) || !attempt.ready) return
     void runResize(attempt)
@@ -753,6 +786,8 @@ export function createTerminalRuntimeConnection(
           id: selected.id,
           generation: selected.generation,
         }
+        await sizeBeforeAttach(selected, resource, context.size)
+        if (!isCurrent(attempt)) return
         const readValue = await execute(
           'dev.terminal.attach',
           {

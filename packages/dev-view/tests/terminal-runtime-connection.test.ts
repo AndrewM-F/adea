@@ -14,6 +14,7 @@ import {
   createTerminalRuntimeConnection,
   type TerminalRuntimeConnectionOptions,
 } from '../src/terminal/runtime-connection'
+import type { TerminalAttachContext } from '../src/terminal/transport'
 
 const scope: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -171,7 +172,10 @@ function makeHarness(options: HarnessOptions = {}) {
   return { adapter, commands, sockets, frames, runtime }
 }
 
-function connect(harness: ReturnType<typeof makeHarness>, context = { fromSequence: '0' }) {
+function connect(
+  harness: ReturnType<typeof makeHarness>,
+  context: TerminalAttachContext = { fromSequence: '0' }
+) {
   const socket = harness.adapter.connect(
     {
       onFrame: (frame) => harness.frames.push(frame),
@@ -216,6 +220,57 @@ describe('terminal runtime grant connection', () => {
       { type: 'ack', throughSequence: '0', availableCreditBytes: 1 },
     ])
     expect(harness.sockets.find(({ direction }) => direction === 'write')?.sent).toEqual([])
+  })
+
+  // #348 Q36: after a quit and relaunch the terminal sits at Core's headless size (200x120), and
+  // Core replays the screen at the size the read stream attaches with. The pane's size goes first.
+  test('gives the terminal the pane size before minting the read grant', async () => {
+    const harness = makeHarness()
+    connect(harness, { fromSequence: '0', size: { cols: 100, rows: 30 } })
+    await settle()
+
+    expect(harness.commands.map(({ operation }) => operation)).toEqual([
+      'dev.terminal.resize',
+      'dev.terminal.attach',
+      'dev.terminal.input',
+    ])
+    expect(harness.commands[0]?.body).toEqual({
+      terminalId: terminal().id,
+      expectedGeneration: 3,
+      cols: 100,
+      rows: 30,
+    })
+    expect(harness.commands[0]?.resource).toEqual({
+      kind: 'terminal',
+      id: terminal().id,
+      generation: 3,
+    })
+    expect(harness.frames[0]?.type).toBe('opened')
+  })
+
+  test('attaches anyway when the size before the attach is refused or unknown', async () => {
+    const refused = makeHarness({
+      resizeReply: () => {
+        throw new Error('resize refused')
+      },
+    })
+    connect(refused, { fromSequence: '0', size: { cols: 100, rows: 30 } })
+    await settle()
+    expect(refused.commands.map(({ operation }) => operation)).toEqual([
+      'dev.terminal.resize',
+      'dev.terminal.attach',
+      'dev.terminal.input',
+    ])
+    expect(refused.frames[0]?.type).toBe('opened')
+
+    // A hidden pane has not measured its grid: no size, no resize.
+    const unmeasured = makeHarness()
+    connect(unmeasured, { fromSequence: '0', size: { cols: 0, rows: 30 } })
+    await settle()
+    expect(unmeasured.commands.map(({ operation }) => operation)).toEqual([
+      'dev.terminal.attach',
+      'dev.terminal.input',
+    ])
   })
 
   test('owns contiguous input byte offsets and continues them only within the same generation', async () => {

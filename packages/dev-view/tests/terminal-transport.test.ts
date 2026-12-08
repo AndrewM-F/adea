@@ -206,6 +206,25 @@ describe('terminal transport', () => {
     harness.transport.dispose()
   })
 
+  // #348 Q36: Core replays the screen at the size a viewer attaches with. The pane fits before it
+  // starts the stream, so the attach carries that size instead of resizing after the replay.
+  test('the attach carries the size the pane reported before it started, and the newest after', async () => {
+    const harness = makeHarness()
+    harness.transport.resize(100, 30)
+    harness.transport.start('0')
+    expect(harness.contexts).toEqual([{ fromSequence: '0', size: { cols: 100, rows: 30 } }])
+    await Bun.sleep(5)
+    harness.transport.resize(90, 20)
+    harness.server!.close(1006, 'network flap')
+    await waitFor(() => harness.contexts.length === 2, 'the reconnect')
+    expect(harness.contexts[1]).toEqual({
+      fromSequence: '0',
+      generation: 1,
+      size: { cols: 90, rows: 20 },
+    })
+    harness.transport.dispose()
+  })
+
   test('reconnect supplies the accepted cursor and last verified generation', async () => {
     const harness = makeHarness()
     harness.transport.start('10')

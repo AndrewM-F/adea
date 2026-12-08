@@ -319,6 +319,8 @@ function folderExists(path: string): boolean {
 
 /** Every attach starts from Core's first paint; the stream cursor counts chunks from there. */
 const FIRST_PAINT_SEQUENCE = '0'
+/** Scrollback lines Core replays above the screen on attach: the pane's own scrollback (xterm's 1000). */
+const REPLAY_HISTORY_LINES = 1000
 
 /**
  * Reads one input chunk for a submitted line of text: Enter (CR or LF) after printable input that
@@ -1086,8 +1088,9 @@ export function registerTerminalRuntime(
       // The terminal starts in its worktree's root, so the Files tree can follow `cd`.
       entry.core.cwd
     )
-    // Core repaints only the screen on attach: the shell's state goes first, so a reattached pane
-    // shows its folder, branch and prompt mode before the shell next reports them.
+    // Core repaints the scrollback and the screen on attach, not the shell's state: that goes
+    // first, so a reattached pane shows its folder, branch and prompt mode before the shell next
+    // reports them.
     const knownState = shellStateFor(entry)
     if (knownState && knownState.size > 0) {
       const sequence = state.nextSequence.toString()
@@ -1115,42 +1118,48 @@ export function registerTerminalRuntime(
       }
     }
     void backend
-      .attach(terminalId, {
-        onData: (bytes) => {
-          if (readSessions.get(grant.grantId) !== state) return
-          const current = backend.get(terminalId)
-          if (!current || current.generation !== state.generation) {
+      .attach(
+        terminalId,
+        {
+          onData: (bytes) => {
+            if (readSessions.get(grant.grantId) !== state) return
+            const current = backend.get(terminalId)
+            if (!current || current.generation !== state.generation) {
+              stopReadSession(state, {
+                error: devError('stale_generation', 'terminal output identity changed'),
+                close: { code: 'stale_generation', reason: 'terminal output identity changed' },
+              })
+              return
+            }
+            const sequence = state.nextSequence.toString()
+            state.nextSequence += 1n
+            try {
+              state.session.send({ type: 'data', sequence, bytes: shellEvents.filter(bytes) })
+            } catch {
+              stopReadSession(state)
+            }
+          },
+          onClose: (close) => {
+            if (readSessions.get(grant.grantId) !== state) return
+            state.viewer = undefined
+            const exited = close.reason === 'exited' || close.reason === 'killed'
             stopReadSession(state, {
-              error: devError('stale_generation', 'terminal output identity changed'),
-              close: { code: 'stale_generation', reason: 'terminal output identity changed' },
+              close: {
+                // Only an exit ends the terminal for the renderer. Any other close of Core's stream
+                // (a dropped connection, a lost viewer) is retryable, so the pane attaches again.
+                code: exited ? 'normal' : 'expired',
+                reason: exited ? 'terminal exited' : `terminal stream closed: ${close.reason}`,
+              },
+              ...(close.reason === 'disconnected'
+                ? { error: devError('unavailable', 'Herdr Core disconnected', true) }
+                : {}),
             })
-            return
-          }
-          const sequence = state.nextSequence.toString()
-          state.nextSequence += 1n
-          try {
-            state.session.send({ type: 'data', sequence, bytes: shellEvents.filter(bytes) })
-          } catch {
-            stopReadSession(state)
-          }
+          },
         },
-        onClose: (close) => {
-          if (readSessions.get(grant.grantId) !== state) return
-          state.viewer = undefined
-          const exited = close.reason === 'exited' || close.reason === 'killed'
-          stopReadSession(state, {
-            close: {
-              // Only an exit ends the terminal for the renderer. Any other close of Core's stream
-              // (a dropped connection, a lost viewer) is retryable, so the pane attaches again.
-              code: exited ? 'normal' : 'expired',
-              reason: exited ? 'terminal exited' : `terminal stream closed: ${close.reason}`,
-            },
-            ...(close.reason === 'disconnected'
-              ? { error: devError('unavailable', 'Herdr Core disconnected', true) }
-              : {}),
-          })
-        },
-      })
+        // A relaunched pane starts empty: Core replays the history above the screen as well, or
+        // the output that scrolled off the screen before the quit was gone (#348 Q36).
+        { history: REPLAY_HISTORY_LINES }
+      )
       .then((viewer) => {
         if (readSessions.get(grant.grantId) !== state) {
           viewer.detach()

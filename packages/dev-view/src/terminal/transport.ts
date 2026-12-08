@@ -27,6 +27,12 @@ export type TerminalAttachContext = Readonly<{
   fromSequence: string
   /** Last generation authenticated by an opened frame; absent on first attach. */
   generation?: number
+  /**
+   * The grid's size, once the pane has reported one. Herdr Core replays the screen at the size a
+   * viewer attaches with, so the stream attaches at this size rather than resizing after the
+   * replay (#348 Q36).
+   */
+  size?: Readonly<{ cols: number; rows: number }>
 }>
 
 export type TerminalStreamHandlers = Readonly<{
@@ -586,6 +592,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
     const context: TerminalAttachContext = {
       fromSequence: nextOutputSeq.toString(),
       ...(lastVerifiedGeneration === undefined ? {} : { generation: lastVerifiedGeneration }),
+      ...(lastSentResize === null ? {} : { size: { ...lastSentResize } }),
     }
     const connection: ActiveConnection = {
       context,

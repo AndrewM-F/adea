@@ -526,6 +526,39 @@ describe('real Herdr Core', () => {
     connection.close()
   })
 
+  // adea#348 Q36, Core's side: the last viewer's detach (an app quit) resizes the PTY to Core's
+  // headless size, so the shell redraws its prompt for 200 columns with nobody watching and a
+  // relaunched viewer that attaches at Core's size gets a 200x120 first paint. The app attaches at
+  // its pane's size instead (runtime-connection.ts). When Core keeps the last viewer's size, this
+  // test fails: drop the workaround's comments with it.
+  test('the last viewer detaching returns the terminal to the headless 200x120', async () => {
+    const connection = await openSession(scratch)
+    const created = await connection.request<CoreTerminal>('terminal.run', {
+      argv: ['sleep', '30'],
+      cwd: tmpdir(),
+    })
+    const sizeOf = async () => {
+      const listed = await connection.request<{ terminals: CoreTerminal[] }>('terminal.list', {})
+      const entry = listed.terminals.find((record) => record.address === created.address)
+      return entry ? `${entry.cols}x${entry.rows}` : undefined
+    }
+    const viewer = await connection.attach(
+      { terminal: created.address, cols: 100, rows: 30 },
+      { onData: () => undefined, onClose: () => undefined }
+    )
+    expect(await sizeOf()).toBe('100x30')
+    viewer.stream.detach()
+    const deadline = Date.now() + 10_000
+    let size = await sizeOf()
+    while (size !== '200x120' && Date.now() < deadline) {
+      await Bun.sleep(25)
+      size = await sizeOf()
+    }
+    expect(size).toBe('200x120')
+    await connection.request('terminal.kill', { terminal: created.address })
+    connection.close()
+  })
+
   test('the host keeps a live mirror and reports a kill as a finished terminal', async () => {
     const host = createCoreHost({ open: () => openSession(scratch) })
     hosts.push(host)
