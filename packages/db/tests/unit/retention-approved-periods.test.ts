@@ -10,7 +10,7 @@ import {
 } from '../../src/retention-policy'
 
 /**
- * The periods selected for general release (#1221, docs/decisions/0017-retention-periods.md).
+ * The periods selected for general release (#1221, https://adea.dev/docs/decisions/adea/adr-050-retention-periods/).
  * Subjects, holds and the clock are disposable fixtures.
  */
 

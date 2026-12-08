@@ -1,7 +1,7 @@
 // Workspace entry for both lanes. The desktop runtime renders the same
 // navigation component from the shell session bootstrap; the browser renders
 // it from the cookie bootstrap. See
-// docs/decisions/0006-browser-lanes-and-desktop-shell.md.
+// https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/.
 import { createApiClient } from '@adea-ai/api-client'
 import { settledData, useWorkspaceBootstrapQuery } from '@adea-ai/data'
 import { useWorkspaceState } from '@adea-ai/state'

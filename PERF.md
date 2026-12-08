@@ -164,7 +164,7 @@ phase names and durations only.
 ## Renderer change (2026-11-25)
 
 macOS now draws the window with the system webview; Windows and Linux bundle
-CEF ([ADR 0006](docs/decisions/0006-browser-lanes-and-desktop-shell.md),
+CEF ([ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/),
 "Renderer change (2026-11-25)"). The baselines above were measured on the CEF
 build, so re-measure warm boot, RSS and the scene budgets on WKWebView before
 comparing against them.

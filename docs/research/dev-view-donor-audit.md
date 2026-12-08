@@ -4,7 +4,7 @@
 - Audit date: 2026-09-14
 - Tracks: [#394](https://github.com/adea-ai/adea/issues/394), milestone [M12](https://github.com/adea-ai/adea/milestone/23)
 - Product authority: the owner's Apple Note **“Adea Dev View”**
-- Normative decisions: [ADR 0009](../decisions/0009-dev-view-control-plane.md)
+- Normative decisions: [ADR 0009](https://adea.dev/docs/decisions/adea/adr-041-dev-view/)
 - Exact machine-readable sources: [source manifest](./dev-view-source-manifest.json)
 - Normative implementation contract: [Dev Runtime spec](../specs/dev-runtime.md)
 
@@ -152,7 +152,7 @@ Do not inherit:
 The observed behaviors are real, including pane operations, command-palette
 composition, DCS hooks, blocks, pinned content, bottom input, and block filters.
 The relevant implementation is AGPL. Adea's implementer must derive models and
-tests from [ADR 0009](../decisions/0009-dev-view-control-plane.md) and the
+tests from [ADR 0009](https://adea.dev/docs/decisions/adea/adr-041-dev-view/) and the
 [Dev Runtime spec](../specs/dev-runtime.md), not Warp's symbols, source
 structure, tests, or fixtures. OSC 133 and OSC 7 are public protocol-level
 requirements only; Adea's authenticated wrapper is independently named and

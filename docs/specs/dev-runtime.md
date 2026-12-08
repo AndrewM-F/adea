@@ -5,8 +5,8 @@ harness sessions, browser/device lanes, resources, usage, archive, and cleanup.
 Read this page before touching any routed Dev Runtime path in `AGENTS.md`.
 
 - Status: Proposed normative contract for acceptance in #394
-- Decision: [ADR 0009](../decisions/0009-dev-view-control-plane.md)
-- Browser authority: [ADR 0006](../decisions/0006-browser-lanes-and-desktop-shell.md)
+- Decision: [ADR 0009](https://adea.dev/docs/decisions/adea/adr-041-dev-view/)
+- Browser authority: [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/)
 - Runtime-node identity: [runtime nodes](./runtime-nodes.md)
 - Private local storage: [local content](./local-content.md)
 - Durable workspace events: [workspace events](./workspace-events.md)

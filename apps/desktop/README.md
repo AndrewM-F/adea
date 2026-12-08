@@ -37,7 +37,7 @@ bun run shell:dev
 bun run desktop:live            # or `bun run desktop:live --hosted` for https://octy.ink
 ```
 
-See `docs/releasing.md` ("Live development desktop") for what the live desktop runs.
+See [Running the shell from a checkout](https://adea.dev/docs/reference/adea/releasing/#running-the-shell-from-a-checkout) for what the live desktop runs.
 
 `shell:client:build` runs `apps/web`'s `desktop:build` with
 `ADEA_DESKTOP_CLOUD_ORIGIN` resolved by `apps/desktop/scripts/cloud-config.mjs`, and records
@@ -168,7 +168,7 @@ The shell updates itself through the shared app-framework update system: it
 discovers its channel's Ed25519-signed release descriptor, verifies the archive
 against it, stages the swap and relaunches through the framework's post-exit
 helper. See [the updater spec](../../docs/specs/updater.md) and
-[the releasing guide](../../docs/releasing.md) for the release workflows
+[Releasing Adea](https://adea.dev/docs/reference/adea/releasing/) for the release workflows
 (`bun run build:release` and the `release:*` scripts here). Apple signing
 and notarization are still pending, and the live `adea://` URL-scheme
 registration for the auth callback still needs an installed bundle.

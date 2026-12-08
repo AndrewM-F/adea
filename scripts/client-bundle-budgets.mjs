@@ -2,7 +2,7 @@ import path from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 // Route-aware limits are based on the production workspace build recorded in
-// docs/decisions/0010-performance-budgets-and-gates.md. The aggregate cap still
+// https://adea.dev/docs/decisions/adea/adr-042-performance-budgets/. The aggregate cap still
 // catches total payload growth; the startup and view caps stop lazy features
 // from consuming startup headroom without being downloaded on initial load.
 export const CLIENT_BUNDLE_BUDGETS = {

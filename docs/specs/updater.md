@@ -6,7 +6,7 @@ contract to read before touching the updater wiring in
 `apps/desktop/shell/src/bun/index.ts` (the framework's `desktop-updater`),
 the `desktop_update_*` command family in `apps/desktop/shell/src/commands.ts`,
 `apps/desktop/release-config.json` or the desktop release workflows. The release
-lane itself is described in [the releasing guide](../releasing.md).
+lane itself is described in [the releasing guide](https://adea.dev/docs/reference/adea/releasing/).
 
 The update machinery (descriptor discovery and verification, download, staged
 swap, the post-exit helper) belongs to the framework and is tested there. Adea
@@ -15,7 +15,7 @@ tree, and how manager states reach the version dialog.
 
 > **Implementation note:** the desktop shell is Electrobun (Bun; the
 > system webview on macOS, CEF on Windows and Linux); see
-> [ADR 0006](../decisions/0006-browser-lanes-and-desktop-shell.md). Apple code
+> [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/). Apple code
 > signing and notarization are still pending, and the bundle is published and
 > installed **unsigned** (ad-hoc) — see
 > [Install the bundle as shipped](#install-the-bundle-as-shipped) for why it

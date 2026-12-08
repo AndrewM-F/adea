@@ -209,7 +209,7 @@ unit:
 # too. When a pin changes, every target is downloaded again and its checksum compared with the pin
 # and with upstream's own (Herdr's release feed): a version whose checksums disagree fails here.
 # ccusage's package.json/bun.lock (installed by the Usage app on first enable) gets a frozen,
-# script-free install and a run of the binary. docs/releasing.md, Bundled pins.
+# script-free install and a run of the binary. https://adea.dev/docs/reference/adea/releasing/, Bundled pins.
 bundled-pins:
   extends: .adea-linux
   stage: static
