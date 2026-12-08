@@ -7,7 +7,7 @@ const TERMINAL_SEARCH_KEY = process.platform === 'darwin' ? 'Meta+f' : 'Control+
 /*
  * M12 #541 manual keyboard + screen-reader-semantics certification (2026-10-06).
  *
- * The automated axe pass (docs/evidence/m12-426-a11y-2026-09-22.md) covered
+ * The automated axe pass (M12.426) covered
  * static WCAG scanning; the release gate kept manual keyboard/AT
  * certification as the accepted v1 gap. This spec is the certification
  * harness: keyboard-only reachability and operability for the Dev View owner

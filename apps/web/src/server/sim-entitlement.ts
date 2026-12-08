@@ -15,7 +15,7 @@ import type { SimAssetContext } from './sim-host'
  *
  * Nothing in this module is wired into a production route. The production composition supplies the
  * principal resolver, the workspace authorizer and the policy; see
- * docs/plans/hosted-sim-production-composition.md.
+ * the hosted Sim production composition.
  */
 
 export type SimEntitlementScope = Readonly<{

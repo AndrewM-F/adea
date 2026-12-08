@@ -14,7 +14,7 @@ import type { SimPrivateAssetStore } from './sim-private-assets'
  *
  * What this module does not decide: whether the bucket is private. The access control list, the
  * absence of an `r2.dev` or custom-domain alias, and who else can read the objects are deployment
- * prerequisites listed in docs/plans/hosted-sim-approved-service-composition.md. Nothing here
+ * prerequisites of the approved hosted Sim composition. Nothing here
  * proves them, and local tests with a fake bucket cannot either.
  */
 

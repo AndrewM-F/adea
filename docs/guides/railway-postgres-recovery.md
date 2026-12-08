@@ -20,7 +20,7 @@ so no legacy artifact, no fallback provider and no compatibility path is
 named, required or kept. The repository's historical records of the legacy
 environment are kept as non-operational evidence; nothing here reads,
 restores or depends on a running legacy environment, and it is not a recovery
-target: see [Railway cutover checklist](railway-cutover-checklist.md).
+target: see the Railway cutover checklist.
 
 ## The proved artifact
 

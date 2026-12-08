@@ -15,7 +15,7 @@
 // (the canonical lead-turn cancel path, caller-supplied) is distinct from
 // stopping the SESSION run (`dev.session.cancelHarness` on the bound run),
 // which is distinct from job/descendant cancellation (Control Plane
-// contracts, absent here). See docs/plans/m14-1177-handoff-boundary.md.
+// contracts, absent here).
 import type { AgentLifecycleState } from '@adea-ai/types'
 import type { ChatConversation } from './types'
 import {

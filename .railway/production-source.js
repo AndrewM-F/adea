@@ -9,9 +9,9 @@
 // are provider configuration rather than domain identifiers, and this
 // repository does not record them (docs/architecture/diagram-sources.md). It
 // does not establish that a Railway deployment exists either:
-// docs/guides/railway-cost-week-plan.md records that whether a Railway
+// The Railway cost week record holds that whether a Railway
 // deployment of the auth service exists is not established, and
-// docs/guides/railway-cutover-checklist.md records that this repository holds
+// The Railway cutover record holds that this repository holds
 // no live deployment inventory. A declaration naming an identity the
 // repository cannot stand behind would be a claim, and a plan that agreed with
 // a claim would be worth nothing.

@@ -16,7 +16,7 @@
 // entry key, the task fingerprint key and the entry value, plus the output archive as an opaque blob.
 //
 // The wire protocol is the one the pinned client speaks, observed against the client and recorded in
-// docs/evidence/vp-r2-cache-transport-2026-10-19.md:
+// the R2 cache transport qualification:
 //   POST <base>/fetch    application/cbor   { key, secondary_key }  -> { kind, key, secondary_key, value, blob_id }
 //   POST <base>/store    multipart/form-data  parts `metadata` (application/cbor) and `blob` (application/octet-stream)
 //   GET  <base>/blob/<blob_id>                                          -> the archive bytes

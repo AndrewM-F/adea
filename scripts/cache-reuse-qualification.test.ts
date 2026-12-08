@@ -1,7 +1,7 @@
 // Cache correctness and reuse qualification for adea-ai/adea#1565.
 //
 // The current cache inventory and hosted qualification contract are documented in
-// `docs/vite-plus-proof.md`; workflow configuration is the authoritative hosted key definition.
+// the task-cache qualification; workflow configuration is the authoritative hosted key definition.
 //
 // What this file qualifies is the correctness and reuse behaviour those inventories describe:
 //

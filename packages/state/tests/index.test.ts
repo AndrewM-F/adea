@@ -20,7 +20,7 @@ function current(): WorkspaceState {
 }
 
 test('the store keeps only ephemeral UI and Dev selection state', () => {
-  // The boundary contract (docs/architecture/state-and-data-boundaries.md):
+  // The state and data boundary contract (#302):
   // deep-linkable selection lives in the router's search params, so this list
   // pins exactly the fields that remain — layout, presentation hints, and the
   // Dev View selection family the router cannot reach. A selection fact that

@@ -29,5 +29,5 @@ Normative design and implementation constraints are in:
 
 - [`../../docs/specs/dev-runtime.md`](../../docs/specs/dev-runtime.md)
 - [`../../docs/specs/dev-runtime-operations.json`](../../docs/specs/dev-runtime-operations.json)
-- [`../../docs/guides/dev-view-implementation.md`](../../docs/guides/dev-view-implementation.md)
+- [`../../AGENTS.md`](../../AGENTS.md)
 - [`../../docs/research/dev-view-source-manifest.json`](../../docs/research/dev-view-source-manifest.json)

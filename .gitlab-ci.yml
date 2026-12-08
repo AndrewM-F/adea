@@ -108,7 +108,7 @@ release:
 # rebuilt the whole graph: 0% cache hits in build, static, unit, the E2E shards and the preview guard,
 # about 8 runner-minutes per train car of repeated package builds. Vite Task fingerprints each task's
 # command, environment and the files it reads, and replays only an exact match, so an entry from an
-# older commit is a miss, never a stale result (docs/vite-plus-proof.md). With it, build's
+# older commit is a miss, never a stale result (see the task-cache qualification). With it, build's
 # `vp run orch:build` replays 14/14 tasks and the job takes 24 s instead of 114 s.
 #
 # Each job keeps its own archive (the key's prefix names the job). An archive is the whole

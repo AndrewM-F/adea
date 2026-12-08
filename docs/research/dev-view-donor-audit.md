@@ -861,7 +861,7 @@ Adea `ChatTranscript` mounts the shared keyed renderer through
 row IDs and canonical session/generation reset scope. Rows backed by opaque runtime payloads
 stay visible and unfolded: the production native harness has no structured
 assistant/tool event producer that proves call identity, phase, synthesis or
-final-answer boundaries. See the [runtime event boundary](../evidence/donor-ui-runtime-event-boundary.md)
+final-answer boundaries. See the runtime event boundary record
 for the source evidence and #717's remaining native/real-session gates. The
 source manifest retains the exact donor units and nearest tests, while the
 selected-unit inventory separates library readiness from consumer acceptance.
