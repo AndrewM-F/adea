@@ -35,10 +35,10 @@ test('returns the loaded module unchanged', async () => {
 test('explains how to build a known workspace dependency when its dist is missing locally', async () => {
   addWorkspacePackage()
   const result = await importAfterWorkspaceBuild(failingImport(new Error(missingModule)), {}, root)
-  expect(result.module).toBeUndefined()
-  expect(result.unbuilt).toContain('@adea-ai/local-fixture is not built')
-  expect(result.unbuilt).toContain('packages/local-fixture/dist is absent')
-  expect(result.unbuilt).toContain('vp run orch:build')
+  expect(result).toEqual({
+    unbuilt:
+      '@adea-ai/local-fixture is not built (packages/local-fixture/dist is absent); run `vp run orch:build` first, as the unit lane does',
+  })
 })
 
 test('recognizes an unresolved package as well as an unresolved module', async () => {
@@ -63,8 +63,9 @@ test('does not hide a broken import from a workspace package with a dist directo
 })
 
 test('does not suggest a build when the workspace package does not exist', async () => {
-  const error = new Error(missingModule)
-  await expect(importAfterWorkspaceBuild(failingImport(error), {}, root)).rejects.toBe(error)
+  for (const error of [new Error(missingModule), "Cannot find package '@adea-ai/unknown'"]) {
+    await expect(importAfterWorkspaceBuild(failingImport(error), {}, root)).rejects.toBe(error)
+  }
 })
 
 test('preserves an unrelated module initialization error', async () => {
