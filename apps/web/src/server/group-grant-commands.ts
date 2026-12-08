@@ -32,7 +32,7 @@
  * store's own exports, so this surface cannot drift from the behaviour it
  * wraps and it imports no database. The `revocations` and `shares` channel
  * routes compose these commands with the store and resolve the grant from the
- * member they name (see docs/guides/group-authorization-contract.md).
+ * member they name (see https://adea.dev/docs/reference/adea/groups/).
  */
 import type {
   AgentHqDatabase,

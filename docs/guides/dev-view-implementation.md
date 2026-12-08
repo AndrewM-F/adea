@@ -2,7 +2,7 @@
 
 This is the execution handoff for milestone
 [M12](https://github.com/adea-ai/adea/milestone/23). Follow it in dependency
-order with [ADR 0009](../decisions/0009-dev-view-control-plane.md), the
+order with [ADR 0009](https://adea.dev/docs/decisions/adea/adr-041-dev-view/), the
 [normative runtime spec](../specs/dev-runtime.md), the
 [donor audit](../research/dev-view-donor-audit.md), and the
 [task plan](../plans/m12-dev-view.md).

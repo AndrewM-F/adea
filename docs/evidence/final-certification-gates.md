@@ -33,15 +33,15 @@ kept: exact versions, no silent failover, E2E privacy, restart and recovery,
 evidence on packaged builds. The retired components are not certified because
 they are gone.
 
-| Original text                                                       | What it means now                                                                                                                       |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent HQ                                                            | Adea: the desktop app, web, mobile and the `adea` CLI. Octy is the built-in lead.                                                       |
-| Self-hosted Control Plane reference deployment, `remote_host`       | A VPS running the Local composition with `adea serve` ([VPS guide](../guides/vps-headless.md)), enrolled as one of the user's machines. |
-| Remote Runtime Gateway, RuntimeConnection through the Control Plane | Removed. The E2E relay (Worker and Durable Object) carries sealed commands to the chosen machine.                                       |
-| Single-node Restate                                                 | Removed. The device Pi host uses embedded SQLite.                                                                                       |
-| RemoteContentEnvelope, HPKE (#189)                                  | Relay envelopes sealed to the device and the workspace content key, under a signed keyring.                                             |
-| Agent HQ Cloud relay                                                | The adea Worker and relay Durable Object, which hold routing metadata and ciphertext only.                                              |
-| Live Cortana or context-provider certification                      | A post-MVP add-on (#478). The MVP gate is the no-provider baseline and conforming fakes.                                                |
+| Original text                                                       | What it means now                                                                                                                                               |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent HQ                                                            | Adea: the desktop app, web, mobile and the `adea` CLI. Octy is the built-in lead.                                                                               |
+| Self-hosted Control Plane reference deployment, `remote_host`       | A VPS running the Local composition with `adea serve` ([VPS guide](https://adea.dev/docs/cookbook/run-adea-on-a-vps/)), enrolled as one of the user's machines. |
+| Remote Runtime Gateway, RuntimeConnection through the Control Plane | Removed. The E2E relay (Worker and Durable Object) carries sealed commands to the chosen machine.                                                               |
+| Single-node Restate                                                 | Removed. The device Pi host uses embedded SQLite.                                                                                                               |
+| RemoteContentEnvelope, HPKE (#189)                                  | Relay envelopes sealed to the device and the workspace content key, under a signed keyring.                                                                     |
+| Agent HQ Cloud relay                                                | The adea Worker and relay Durable Object, which hold routing metadata and ciphertext only.                                                                      |
+| Live Cortana or context-provider certification                      | A post-MVP add-on (#478). The MVP gate is the no-provider baseline and conforming fakes.                                                                        |
 
 Each machine runs its own durable Pi agent with its own keys, vault and
 provider keys. The hosted side holds accounts, configuration and relay

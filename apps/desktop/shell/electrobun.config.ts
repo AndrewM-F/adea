@@ -11,8 +11,8 @@ const version = process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version
 if (!isReleaseVersion(version)) throw new Error('Invalid desktop release version')
 
 // Adea desktop shell: Bun main process. The window renderer is the system webview on macOS
-// (WKWebView) and the bundled CEF on Windows and Linux
-// (docs/decisions/0006-browser-lanes-and-desktop-shell.md, "Renderer change (2026-11-25)";
+// (WKWebView), WebView2 on Windows, and the bundled CEF on Linux
+// (https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/, "Renderer change (2026-11-25)";
 // src/desktop-renderer.ts). Each platform's fragment sets bundleCEF and the default renderer
 // (installer qualification checks the packaged build.json for exactly this); where CEF is
 // bundled it keeps Chromium's security-relaxing flags off.

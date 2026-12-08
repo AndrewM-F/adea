@@ -14,7 +14,7 @@ membership-checked device workspace scope for the Dev runtime (see
 sign-in handoff below.
 
 > **Implementation note (2026-09-13):** the desktop shell is Electrobun (Bun;
-> the system webview on macOS, CEF on Windows and Linux); see [ADR 0006](../decisions/0006-browser-lanes-and-desktop-shell.md).
+> the system webview on macOS, CEF on Windows and Linux); see [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/).
 > Rust module paths below refer to the previous shell. The shell implements the
 > auth command family in `apps/desktop/shell/src/commands.ts`
 > (`desktop_auth_start` opens the URL in the system browser;

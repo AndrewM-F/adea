@@ -3,7 +3,7 @@
 - Milestone: [#23](https://github.com/adea-ai/adea/milestone/23)
 - Status at planning acceptance: 12 open, 0 closed
 - Product authority: Apple Note **“Adea Dev View”**
-- Architecture: [ADR 0009](../decisions/0009-dev-view-control-plane.md)
+- Architecture: [ADR 0009](https://adea.dev/docs/decisions/adea/adr-041-dev-view/)
 - Runtime contract: [Dev Runtime spec](../specs/dev-runtime.md) and [exact operation registry](../specs/dev-runtime-operations.json)
 - Donor evidence/provenance: [source audit](../research/dev-view-donor-audit.md)
 - Exact donor checkout/source/test map: [source manifest](../research/dev-view-source-manifest.json)

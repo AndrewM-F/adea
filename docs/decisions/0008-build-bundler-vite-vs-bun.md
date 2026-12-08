@@ -43,4 +43,4 @@ candidate commit; old benchmark results do not qualify a new toolchain.
 
 The application framework decision remains in
 [ADR 0007](https://adea.dev/docs/reference/adea/), and the desktop shell contract remains in
-[ADR 0006](0006-browser-lanes-and-desktop-shell.md).
+[ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/).

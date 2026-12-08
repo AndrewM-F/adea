@@ -2,7 +2,7 @@
 
 - Status: M12 design threat model; controls marked **required** are not existing
   implementation until their tests land.
-- Scope: [ADR 0009](../decisions/0009-dev-view-control-plane.md),
+- Scope: [ADR 0009](https://adea.dev/docs/decisions/adea/adr-041-dev-view/),
   [Dev Runtime spec](../specs/dev-runtime.md), and the planned paths routed to
   that spec in `AGENTS.md`.
 - Assumption validation: the owner requires a packaged macOS app plus authorized
@@ -165,7 +165,7 @@ flowchart LR
 | project/worktree/files/git     | selected/cloned attacker repository        | host → OS/git                        | `docs/specs/dev-runtime.md` Worktree/Files sections                                    |
 | terminal sidecar/protocol      | attach/input, PTY bytes, OSC, shell hooks  | UI/harness → process                 | `docs/specs/dev-runtime.md` Terminal/Event sections                                    |
 | harness ACP/native/hook        | discovered executable and run stream       | external process → canonical session | `docs/specs/dev-runtime.md` Harness section                                            |
-| browser/CDP/navigation/cookies | URL, preview port, takeover/import         | web origin/profile → host            | `docs/decisions/0006-browser-lanes-and-desktop-shell.md`                               |
+| browser/CDP/navigation/cookies | URL, preview port, takeover/import         | web origin/profile → host            | `https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/`        |
 | computer-use lanes             | consented capture/input over the M10 gate  | agent harness → host desktop         | `docs/specs/dev-runtime.md` Computer use section                                       |
 | device tools                   | simulator/ADB inventory and actions        | UI → external CLI/device             | `docs/specs/dev-runtime.md` Browser/device section                                     |
 | GitHub/usage HTTP              | API host, redirect, remote text            | provider → host/UI                   | `docs/specs/dev-runtime.md` GitHub/Usage sections                                      |

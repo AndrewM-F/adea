@@ -571,7 +571,7 @@ as `adea-cli-<tag>-<platform>.tar.gz` for macOS arm64, Windows x64 and Linux x64
 exact staged archive (`--version`, `status`, a short `serve` stopped by SIGTERM, from a clean home
 with the file store), and signs `cli-<channel>-<platform>.json` descriptors under the
 `dev.adea.cli` identity with the desktop release key. `ADEA_INSTALL=cli` makes `install.sh` and
-`install.ps1` install it and put `adea` on PATH ([releasing](../releasing.md#terminal-install)).
+`install.ps1` install it and put `adea` on PATH ([releasing](https://adea.dev/docs/reference/adea/releasing/#terminal-install)).
 
 ## Update
 

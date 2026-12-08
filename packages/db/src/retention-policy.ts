@@ -134,7 +134,7 @@ export const UNSET_RETENTION_PERIODS: RetentionPeriods = Object.freeze({
 export const MAX_RETENTION_PERIOD_DAYS = 36_500
 
 /**
- * The periods selected for general release (docs/decisions/0017-retention-periods.md).
+ * The periods selected for general release (https://adea.dev/docs/decisions/adea/adr-050-retention-periods/).
  * Messages and contexts keep 30 days, receipts and logs 90, backups expire after 35.
  * Native transcripts, artifacts and memory are user-owned and stay unset, so the
  * gate keeps refusing their deletion by period. An active hold, including a legal

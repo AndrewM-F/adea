@@ -1,12 +1,21 @@
-# Adea docs
+# Adea repository docs
 
-The [central docs repository](https://gitlab.com/adea-ai/misc/docs) owns Adea's guides, specs
-and decisions. Start with the [Adea reference](https://gitlab.com/adea-ai/misc/docs/-/tree/main/src/content/docs/reference/adea).
+Adea's documentation lives at [adea.dev/docs](https://adea.dev/docs/), from
+[adea-ai/misc/docs](https://gitlab.com/adea-ai/misc/docs). Guides, specs, decisions and the
+product README live there. Write new ones there, in their own merge request.
 
-This directory still contains module specs, decisions, plans, evidence and runbooks. Some are
-inputs to tests, scripts and release checks. Before removing a page, verify what reads it and
-merge its replacement in the docs repository first. Keep [AGENTS.md](../AGENTS.md) and the
-documentation checks in sync when you move a module spec.
+This directory holds three kinds of file, and nothing else.
 
-The management operations record now lives in the
-[central management reference](https://gitlab.com/adea-ai/misc/docs/-/blob/main/src/content/docs/reference/adea/management-operations.md).
+| Kind             | What it is                                                                                                        | Files                                                                                                                                                                                                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Machine input    | A file a script, test or CI job reads. Change it only with the code that reads it                                 | `privacy.md` (parsed by `scripts/check-privacy.ts`), `specs/*.md` and `specs/dev-runtime-operations.json` (the module contracts `AGENTS.md` routes to), `guides/packaged-desktop-acceptance-runbook.md`, `plans/m18-evidence-manifest.json`, `plans/m18-readiness-*.json`, `research/dev-view-source-manifest.json` |
+| Audit record     | Evidence bound to the head or date it records, kept for the open certification and release issues                 | `evidence/`, `plans/m18-*`, `research/dev-view-donor-audit.md`, `architecture/state-and-data-boundaries.md`, `architecture/diagram-sources.md`, `guides/chat-certification-evidence-map.md`                                                                                                                         |
+| Internal runbook | Operational detail that must not be published: production topology, credentials, threat models and recovery steps | `database-operations.md`, `control-plane-credentials.md`, `railway-*.md`, `guides/railway-*.md`, `guides/fresh-postgres-acceptance.md`, `guides/hosted-agent-sim.md`, `security/`                                                                                                                                   |
+
+`decisions/0008-build-bundler-vite-vs-bun.md` stays because `scripts/build-bundler-boundary.test.ts`
+asserts against it and the README links to it. Its canonical copy is
+[ADR-040](https://adea.dev/docs/decisions/adea/adr-040-build-and-bundler-ownership/); update both if
+the decision changes.
+
+Do not add a page here. If a fact is not read by a script and not part of an audit, it belongs in
+the docs repository.

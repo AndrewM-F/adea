@@ -108,7 +108,7 @@ export function leadIntentEvidence(
     // travels beside the intent in the handover, and the session adds it to the intent as
     // `conversationProjectId` only for a machine that advertises it takes one: hosts before that
     // refuse the field, and Adea cannot read which host a machine runs. See
-    // docs/model-connections.md.
+    // https://adea.dev/docs/reference/adea/model-connections/.
     projectId: null,
     messageRef: `message:${product.messageId}`,
     authorityRevision: product.channelVersion,
