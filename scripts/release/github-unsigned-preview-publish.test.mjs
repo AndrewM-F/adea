@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict'
+import { createHash, generateKeyPairSync } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import * as signer from '@adea-ai/app-framework/signed-release'
+import {
+  authorizePreview,
+  publishPreview,
+  stagePreview,
+} from './github-unsigned-preview-publish.mjs'
+
+const tag = 'v0.152.0'
+const source = 'a'.repeat(40)
+const env = {
+  GITLAB_CI: 'true',
+  CI_PROJECT_ID: '88672280',
+  CI_COMMIT_REF_PROTECTED: 'true',
+  CI_JOB_NAME: 'desktop-github-publish',
+  CI_COMMIT_TAG: tag,
+  CI_COMMIT_SHA: source,
+  CI_PIPELINE_ID: '1003',
+}
+const at = Date.parse('2026-12-08T09:00:00Z')
+const admission = {
+  schema: 'adea/hosted-desktop-admission/v1',
+  app: 'adea',
+  projectId: 88672280,
+  tag,
+  sourceSha: source,
+  pipelineId: 1003,
+  jobId: 2003,
+  qualificationPipelineId: 3030,
+  qualification: 'passed',
+  releasePolicy: 'github-unsigned-preview',
+  previewExpiresAt: '2026-12-08T14:00:00Z',
+}
+const platforms = {
+  'linux-x64': ['.AppImage', '.deb', '.tar.zst'],
+  'linux-arm64': ['.AppImage', '.deb', '.tar.zst'],
+  'macos-arm64': ['.dmg', '.app.tar.zst'],
+  'macos-x64': ['.dmg', '.app.tar.zst'],
+  'windows-x64': ['-Setup.exe', '.tar.zst'],
+}
+const assetBody = (name) => Buffer.from('fixture bytes for ' + name)
+const fixture = {
+  schema: 'adea/hosted-desktop-intake/v1',
+  app: 'adea',
+  sourceSha: source,
+  tag,
+  gitlabPipelineId: 1003,
+  gitlabAdmissionJobId: 2003,
+  githubRunId: 3003,
+  githubRunAttempt: 1,
+  releaseAuthorized: false,
+  artifacts: Object.fromEntries(
+    Object.keys(platforms).map((platform, i) => [
+      platform,
+      { id: i + 1, jobId: i + 20, size: 20, digest: 'sha256:' + 'b'.repeat(64) },
+    ])
+  ),
+  assets: Object.entries(platforms).flatMap(([platform, exts]) =>
+    exts.map((ext) => {
+      const name = `Adea-${tag}-${platform}${ext}`
+      const bytes = assetBody(name)
+      return { name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
+    })
+  ),
+}
+
+test('rejects missing exact protected admission, incomplete matrix, other jobs and expired preview', () => {
+  assert.equal(authorizePreview(env, admission, fixture, at).updates.size, 5)
+  for (const timestamp of ['2026-12-08T01:59:59Z', '2026-12-08T14:00:00Z'])
+    assert.throws(
+      () => authorizePreview(env, admission, fixture, Date.parse(timestamp)),
+      /approval is not active/
+    )
+  for (const partial of [
+    { ...fixture, gitlabAdmissionJobId: 99 },
+    { ...fixture, releaseAuthorized: true },
+    { ...fixture, assets: fixture.assets.slice(1) },
+    { ...fixture, assets: [...fixture.assets, { ...fixture.assets[0], name: 'not-a-build' }] },
+  ])
+    assert.throws(() => authorizePreview(env, admission, partial, at))
+  assert.throws(() =>
+    authorizePreview({ ...env, CI_JOB_NAME: 'desktop-github-intake' }, admission, fixture, at)
+  )
+  assert.throws(() =>
+    authorizePreview(env, { ...admission, qualification: 'skipped' }, fixture, at)
+  )
+})
+
+test('rehashes bytes, signs five real Framework descriptors, and never writes an untrusted release', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'preview-signer-'))
+  try {
+    const stage = join(root, 'stage')
+    const out = join(root, 'signed')
+    await Promise.all([mkdir(stage), mkdir(out)])
+    await writeFile(join(stage, 'hosted-intake.json'), JSON.stringify(fixture))
+    for (const { name } of fixture.assets) await writeFile(join(stage, name), assetBody(name))
+    const context = authorizePreview(env, admission, fixture, at)
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+    const pub = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64')
+    const wrong = generateKeyPairSync('ed25519').privateKey
+    const config = {
+      appId: 'dev.adea.desktop',
+      repository: 'adea-ai/adea',
+      releaseFeed: { base: 'https://adea.dev/releases/', app: 'adea' },
+      releaseSigningKeys: { 'fixture-updater': pub },
+    }
+    const unwanted = join(stage, fixture.assets[0].name)
+    await writeFile(unwanted, 'x'.repeat(fixture.assets[0].size))
+    await assert.rejects(
+      stagePreview(context, stage, out, signer, config, privateKey),
+      /changed after intake/
+    )
+    await writeFile(unwanted, assetBody(fixture.assets[0].name))
+    await assert.rejects(stagePreview(context, stage, out, signer, config, wrong), /not trusted/)
+    const prepared = await stagePreview(context, stage, out, signer, config, privateKey)
+    assert.equal(prepared.assets.length, 17)
+    for (const file of prepared.assets.filter((asset) => asset.name.endsWith('.json'))) {
+      const doc = JSON.parse(await readFile(join(out, file.name), 'utf8'))
+      assert(doc.descriptor.asset.url.startsWith('https://adea.dev/releases/adea/' + tag + '/'))
+      assert.equal(doc.descriptor.sourceSha, source)
+      assert.equal(doc.descriptor.channel, 'daily')
+    }
+    const remote = new Map()
+    const writes = []
+    let release = null
+    let replaceId = false
+    const opts = {
+      context,
+      prepared,
+      active: () => {},
+      async gh(method, path, body) {
+        if (method !== 'GET') writes.push([method, path, body])
+        if (path === `/commits/${tag}`) return { sha: source }
+        if (path === `/git/ref/tags/${tag}`)
+          return { ref: `refs/tags/${tag}`, object: { type: 'commit', sha: source } }
+        if (path === `/releases/tags/${tag}`) return release
+        if (path === '/releases?per_page=100&page=1') return []
+        if (path === '/releases' && method === 'POST') return (release = { ...body, id: 55 })
+        if (path === '/releases/55/assets?per_page=100') return [...remote.values()]
+        if (path === '/releases/55' && method === 'PATCH')
+          return (release = { ...release, ...body })
+        assert.fail('unexpected GitHub call')
+      },
+      async upload(releaseId, asset) {
+        assert.equal(releaseId, 55)
+        remote.set(asset.name, {
+          ...asset,
+          id: remote.size + 1,
+          state: 'uploaded',
+          digest: 'sha256:' + asset.sha256,
+        })
+      },
+      async publicRead() {
+        const assets = [...remote.values()]
+        if (replaceId) assets[0] = { ...assets[0], id: 500 }
+        return { ...release, assets }
+      },
+    }
+    const result = await publishPreview(opts)
+    assert.equal(result.releaseId, 55)
+    assert.equal(result.assets.length, 17)
+    assert.deepEqual(
+      writes.map(([method, _path, payload]) => [
+        method,
+        payload.draft,
+        payload.prerelease,
+        payload.make_latest,
+      ]),
+      [
+        ['POST', true, true, 'false'],
+        ['PATCH', false, true, 'false'],
+      ]
+    )
+    replaceId = true
+    await assert.rejects(publishPreview(opts), /visible without/)
+    assert.equal(writes.length, 2)
+    release = { ...release, prerelease: false }
+    await assert.rejects(publishPreview(opts), /Stable or foreign/)
+    assert.equal(writes.length, 2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
