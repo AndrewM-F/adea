@@ -88,13 +88,13 @@
     "vite-plus": "1.8.0"
   },
   "overrides": {
-    "@capacitor/android": "8.6.3",
-    "@capacitor/cli": "8.6.3",
-    "@capacitor/core": "8.6.3",
-    "@capacitor/ios": "8.6.3",
+    "@capacitor/android": "9.0.0",
+    "@capacitor/cli": "9.0.0",
+    "@capacitor/core": "9.0.0",
+    "@capacitor/ios": "9.0.0",
     "brace-expansion": "5.1.0",
     "esbuild": "^0.28.0",
-    "glob": "14.0.6",
+    "glob": "15.0.0",
     "minimatch": "11.0.10",
     "open": "11.0.4",
     "seroval": "1.8.2",
