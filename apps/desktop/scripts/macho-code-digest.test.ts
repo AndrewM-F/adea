@@ -5,6 +5,12 @@ import { describe, expect, test } from 'bun:test'
 import { macho } from '../tests/fixtures/macho'
 import { machoCodeDigest } from './macho-code-digest.mjs'
 
+const intel = (signature?: Buffer) => {
+  const binary = macho(signature ? { signature } : {})
+  binary.writeUInt32LE(0x01000007, 4)
+  return binary
+}
+
 describe('machoCodeDigest', () => {
   test('is the same for an unsigned binary and the same code signed, even with a bigger signature', () => {
     const unsigned = machoCodeDigest(macho({}))
@@ -12,6 +18,16 @@ describe('machoCodeDigest', () => {
     expect(machoCodeDigest(macho({ signature: Buffer.alloc(300, 1) }))).toBe(unsigned)
     expect(machoCodeDigest(macho({ signature: Buffer.alloc(1200, 2) }))).toBe(unsigned)
     expect(machoCodeDigest(macho({ unsignedPadding: 6 }))).toBe(unsigned)
+  })
+
+  test('requires the requested CPU type on Intel and Apple Silicon', () => {
+    expect(machoCodeDigest(intel(), 'x64')).toMatch(/^[0-9a-f]{64}$/)
+    expect(machoCodeDigest(intel(Buffer.alloc(300, 1)), 'x64')).toBe(
+      machoCodeDigest(intel(), 'x64')
+    )
+    expect(machoCodeDigest(intel(), 'arm64')).toBeUndefined()
+    expect(machoCodeDigest(macho({}), 'x64')).toBeUndefined()
+    expect(machoCodeDigest(macho({}), 'arm64')).toBeDefined()
   })
 
   test('changes with any byte of code or of the tables', () => {

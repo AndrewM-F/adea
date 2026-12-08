@@ -22,13 +22,14 @@ import {
 import { machoCodeDigest } from './macho-code-digest.mjs'
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
-const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64', 'linux-arm64']
+const PLATFORMS = ['macos-arm64', 'macos-x64', 'windows-x64', 'linux-x64', 'linux-arm64']
 
 // The window renderer each platform ships (shell/src/desktop-renderer.ts): the system webview on
 // macOS (WKWebView) and Windows (WebView2), so their archives must not carry CEF at all, and CEF
 // on Linux.
 export const PLATFORM_RENDERER = Object.freeze({
   'macos-arm64': 'native',
+  'macos-x64': 'native',
   'windows-x64': 'native',
   'linux-x64': 'cef',
   'linux-arm64': 'cef',
@@ -63,6 +64,12 @@ const ANY_CEF_RUNTIME =
 // (macho-code-digest.mjs) of electrobun-core-darwin-arm64's libNativeWrapper.dylib at v2.0.5.
 export const STOCK_NATIVE_WRAPPER_CODE_DIGEST =
   'daf31d69916da4735742bc5953f4084d88809e58502fd3aee2200692942ff328'
+// The same digest of the official v2.0.5 electrobun-core-darwin-x64 archive (outer SHA-256:
+// c0367a7d4d5a5470b44c462a78a4841bd12ed040fdc2502a86364875de4ca0df).
+const STOCK_INTEL_NATIVE_WRAPPER_CODE_DIGEST =
+  'd466c9fc8bef75a2aa047a5b8a917fe35f9a7b78121373be735d7e261c6b4eee'
+const macWrapperArch = (platform) =>
+  platform === 'macos-arm64' ? 'arm64' : platform === 'macos-x64' ? 'x64' : undefined
 const NATIVE_WRAPPER = 'Adea.app/Contents/MacOS/libNativeWrapper.dylib'
 
 // The same gap on WebView2: stock Electrobun 2.0.5's Windows native wrapper adds its preload, with
@@ -160,15 +167,15 @@ function assertNoCef(platform, paths) {
 /** The environment variable the framework's patched macOS wrapper gates developer extras on. */
 const WEBKIT_DEVELOPER_EXTRAS_VARIABLE = 'ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS'
 
-function assertMainFrameOnlyNativeWrapper(archive, entries, stock, patched) {
+function assertMainFrameOnlyNativeWrapper(archive, entries, stock, patched, arch) {
   const entry = entries.find((path) => path.replace(/^\.\//, '') === NATIVE_WRAPPER)
   if (!entry) throw new Error(`The app archive is missing ${NATIVE_WRAPPER}`)
   const bytes = tar(['-xOf', archive, entry], 'buffer')
-  // A wrapper this digest cannot read (universal, 32-bit, not Mach-O) is not the arm64 build the
+  // A wrapper this digest cannot read (universal, 32-bit, not Mach-O) is not the matching native build the
   // framework produces, so it fails here rather than falling back to the file's own sha256.
-  const digest = machoCodeDigest(bytes)
+  const digest = machoCodeDigest(bytes, arch)
   if (!digest)
-    throw new Error('The app archive ships a WKWebView wrapper that is not a thin arm64 Mach-O')
+    throw new Error(`The app archive ships a WKWebView wrapper that is not a thin ${arch} Mach-O`)
   if (digest === stock)
     throw new Error(
       'The app archive ships the stock Electrobun 2.0.5 WKWebView wrapper, which exposes the native bridges to every frame'
@@ -186,7 +193,7 @@ function assertMainFrameOnlyNativeWrapper(archive, entries, stock, patched) {
     throw new Error(
       "The macOS release check needs the framework's patched WKWebView wrapper to compare against"
     )
-  const expected = machoCodeDigest(patched)
+  const expected = machoCodeDigest(patched, arch)
   if (!expected || digest !== expected)
     throw new Error(
       "The app archive's WKWebView wrapper is not the framework's patched build for this release"
@@ -256,7 +263,7 @@ function assertSingleInstanceLauncher(platform, archive, resources, entries, opt
  * framework's gate extracts and checks them; the app build signed them again, so it compares the
  * signature-independent code digest, not the file sha256.
  */
-function assertPinnedVoiceHelpers(archive, entries, resources, options) {
+function assertPinnedVoiceHelpers(archive, entries, resources, platform, options) {
   const prefix = `${resources}/app/voice-helpers/`
   if (!entries.some((entry) => entry.replace(/^\.\//, '').startsWith(prefix)))
     throw new Error('The app archive is missing the Voice helpers (voice-helpers)')
@@ -264,7 +271,7 @@ function assertPinnedVoiceHelpers(archive, entries, resources, options) {
     appRoot: options.voiceAppRoot ?? dirname(dirname(fileURLToPath(import.meta.url))),
     archive,
     appName: resources.split('.app/')[0],
-    target: 'macos-arm64',
+    target: platform,
     env: archiveEnv,
   })
 }
@@ -278,7 +285,7 @@ function assertPinnedVoiceHelpers(archive, entries, resources, options) {
  */
 export function verifyReleasePayload(platform, archive, options = {}) {
   if (!PLATFORMS.includes(platform)) throw new Error('Unsupported release platform')
-  const mac = platform === 'macos-arm64'
+  const mac = macWrapperArch(platform)
   const resources = mac ? 'Adea.app/Contents/Resources' : 'Adea/Resources'
   const required = [
     // The single-UI client and the build target recorded beside it.
@@ -313,8 +320,12 @@ export function verifyReleasePayload(platform, archive, options = {}) {
     ? assertMainFrameOnlyNativeWrapper(
         archive,
         entries,
-        options.stockNativeWrapperDigest ?? STOCK_NATIVE_WRAPPER_CODE_DIGEST,
-        options.patchedNativeWrapper
+        options.stockNativeWrapperDigest ??
+          (mac === 'x64'
+            ? STOCK_INTEL_NATIVE_WRAPPER_CODE_DIGEST
+            : STOCK_NATIVE_WRAPPER_CODE_DIGEST),
+        options.patchedNativeWrapper,
+        mac
       )
     : platform === 'windows-x64'
       ? assertMainFrameOnlyWindowsWrapper(
@@ -336,7 +347,9 @@ export function verifyReleasePayload(platform, archive, options = {}) {
   const clientTarget = assertReleaseTarget(
     tar(['-xOf', archive, `${resources}/app/client/adea-desktop-target.json`])
   )
-  const voiceHelpers = mac ? assertPinnedVoiceHelpers(archive, entries, resources, options) : 0
+  const voiceHelpers = mac
+    ? assertPinnedVoiceHelpers(archive, entries, resources, platform, options)
+    : 0
   const singleInstance = assertSingleInstanceLauncher(
     platform,
     archive,
@@ -361,16 +374,18 @@ export function verifyReleasePayload(platform, archive, options = {}) {
  * when the build has not produced it.
  */
 export async function nativeWrapperProvenanceBytes(platform, env = process.env) {
-  if (platform !== 'macos-arm64' && platform !== 'windows-x64') return undefined
+  const mac = macWrapperArch(platform)
+  if (!mac && platform !== 'windows-x64') return undefined
   const hook = await import('@adea-ai/app-framework/desktop-build-hook')
-  const provenance =
-    platform === 'macos-arm64'
-      ? hook.patchedNativeWrapperProvenance
-      : hook.patchedWindowsNativeWrapperProvenance
-  const { path, sha256 } = await provenance(env)
+  const provenance = mac
+    ? hook.patchedNativeWrapperProvenance
+    : hook.patchedWindowsNativeWrapperProvenance
+  const { path, sha256 } = await provenance(mac ? { ...env, ELECTROBUN_ARCH: mac } : env)
   const bytes = await readFile(path)
   if (createHash('sha256').update(bytes).digest('hex') !== sha256)
     throw new Error('The framework changed its patched native wrapper while it was read')
+  if (mac && !machoCodeDigest(bytes, mac))
+    throw new Error(`The framework did not provide a thin ${mac} WKWebView wrapper`)
   return bytes
 }
 

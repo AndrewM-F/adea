@@ -12,15 +12,26 @@ const MH_MAGIC_64 = 0xfeedfacf
 const LC_SEGMENT_64 = 0x19
 const LC_CODE_SIGNATURE = 0x1d
 const HEADER_SIZE = 32
+const CPU_TYPE_ARM64 = 0x0100000c
+const CPU_TYPE_X86_64 = 0x01000007
 const SIGNATURE_COMMAND_SIZE = 16
 
 /**
  * The sha256 (hex) of a thin little-endian 64-bit Mach-O with its code signature left out, or
  * undefined for any other file (universal, 32-bit, not Mach-O, or malformed).
  */
-export function machoCodeDigest(bytes) {
+export function machoCodeDigest(bytes, expectedArch) {
   const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (file.length < HEADER_SIZE || file.readUInt32LE(0) !== MH_MAGIC_64) return undefined
+  if (expectedArch !== undefined) {
+    const expected =
+      expectedArch === 'arm64'
+        ? CPU_TYPE_ARM64
+        : expectedArch === 'x64'
+          ? CPU_TYPE_X86_64
+          : undefined
+    if (expected === undefined || file.readUInt32LE(4) !== expected) return undefined
+  }
   const commandCount = file.readUInt32LE(16)
   const commandsSize = file.readUInt32LE(20)
   if (HEADER_SIZE + commandsSize > file.length) return undefined
