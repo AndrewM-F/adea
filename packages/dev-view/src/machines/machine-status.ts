@@ -23,8 +23,12 @@ const CONNECTIONS: ReadonlySet<string> = new Set([
   'unreachable',
 ])
 
-/** How often a surface that shows a machine reads the machine list (only that list). */
-export const MACHINE_STATUS_POLL_MS = 5_000
+/**
+ * How often a surface that shows a machine reads the machine list (only that list). The list is
+ * answered on this computer: the runtime keeps each machine's liveness current on its own, so a
+ * read is cheap and a drop or a return shows within about a second of the runtime seeing it.
+ */
+export const MACHINE_STATUS_POLL_MS = 1_000
 
 type Observed = Readonly<{ connection: MachineConnection; startedAt: number }>
 

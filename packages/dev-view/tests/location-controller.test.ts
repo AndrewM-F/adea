@@ -342,3 +342,71 @@ describe('what a terminal shows', () => {
     expect(terminalStatusLabel({ state: 'error' })).toBe('Error')
   })
 })
+
+// adea#341: the click that brought Terminal 1 to the front did not hold while OpenCode was busy.
+describe('the terminal in front stays where the person put it', () => {
+  test('a start that answers after the person picked another terminal leaves that one in front', async () => {
+    const state = world({ terminals: [{ id: 't1', worktreeId: 'root-1', state: 'running' }] })
+    const { runtime } = fakeRuntime(state)
+    let release: (() => void) | undefined
+    const slow: DevRuntimeService = {
+      ...runtime,
+      execute: async (command) => {
+        if (command.operation === 'dev.machine.harnessLaunch')
+          await new Promise<void>((resolve) => (release = resolve))
+        return runtime.execute(command)
+      },
+    }
+    await createRoot(async (dispose) => {
+      try {
+        const controller = createLocationController({
+          runtime: slow,
+          scope: () => SCOPE,
+          location: () => REF,
+        })
+        await settle()
+        const launching = controller.launchHarness('claude')
+        await settle()
+        controller.select('t1')
+        release?.()
+        await launching
+        expect(controller.terminals().map((terminal) => terminal.id)).toEqual(['t1', 't2'])
+        expect(controller.selectedId()).toBe('t1')
+      } finally {
+        dispose()
+      }
+    })
+  })
+
+  test('a start the person did not interrupt brings the new terminal to the front', async () => {
+    const state = world({ terminals: [{ id: 't1', worktreeId: 'root-1', state: 'running' }] })
+    await withController(state, async (controller) => {
+      await controller.newTerminal()
+      expect(controller.selectedId()).toBe('t2')
+    })
+  })
+
+  test('one list read that misses the terminal in front does not move the front', async () => {
+    const state = world({
+      terminals: [
+        { id: 't1', worktreeId: 'root-1', state: 'running' },
+        { id: 't2', worktreeId: 'root-1', state: 'running' },
+      ],
+    })
+    await withController(state, async (controller) => {
+      controller.select('t1')
+      const all = state.terminals
+      state.terminals = all.filter((terminal) => terminal.id !== 't1')
+      await controller.refresh()
+      expect(controller.selectedId()).toBe('t1')
+      state.terminals = all
+      await controller.refresh()
+      expect(controller.selectedId()).toBe('t1')
+      // Gone for good: the next read that misses it again moves the front.
+      state.terminals = all.filter((terminal) => terminal.id !== 't1')
+      await controller.refresh()
+      await controller.refresh()
+      expect(controller.selectedId()).toBe('t2')
+    })
+  })
+})

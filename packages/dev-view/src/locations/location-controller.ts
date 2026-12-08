@@ -113,6 +113,19 @@ export function createLocationController(input: {
   const [terminals, setTerminals] = createSignal<readonly TerminalRecord[]>([])
   const [harnesses, setHarnesses] = createSignal<readonly MachineHarness[]>([])
   const [selectedId, setSelectedId] = createSignal<string | undefined>()
+  /**
+   * Counts the person's picks of a terminal. A start that lands after the person picked another
+   * terminal meanwhile does not take the front from it: a harness launch that answered late (a
+   * busy machine) once pulled OpenCode back over the Terminal 1 just clicked, and the next command
+   * typed went to OpenCode (adea#341).
+   */
+  let picks = 0
+  /** List reads in a row that did not list the terminal in front. */
+  let missedSelected = 0
+  const pick = (terminalId: string | undefined) => {
+    picks += 1
+    setSelectedId(terminalId)
+  }
   const [busy, setBusy] = createSignal(false)
   // A failed start stays until the next start; a failed read of the list clears on the next good read.
   const [error, setError] = createSignal<string | undefined>()
@@ -166,9 +179,16 @@ export function createLocationController(input: {
       }
       // An unchanged list keeps its array, so the toolbar's buttons (and focus on them) stay put.
       if (live !== untrack(terminals)) setTerminals(live)
+      // The terminal in front leaves it only when two reads in a row no longer list it: one read
+      // that missed it (a list rebuilt while the machine was busy) moved the front to the newest
+      // terminal under the person's typing (adea#341).
       const selected = selectedId()
-      if (!selected || !live.some((terminal) => terminal.id === selected))
+      const listed = selected !== undefined && live.some((terminal) => terminal.id === selected)
+      missedSelected = listed || !selected ? 0 : missedSelected + 1
+      if (!selected || missedSelected >= 2) {
+        missedSelected = 0
         setSelectedId(live.at(-1)?.id)
+      }
     } catch (caught) {
       if (current() && stillHere(ref))
         setReadError(failureMessage(caught, "Couldn't read this folder's terminals."))
@@ -195,6 +215,7 @@ export function createLocationController(input: {
       setHarnesses([])
       started = undefined
       setSelectedId(undefined)
+      missedSelected = 0
       setError(undefined)
       setReadError(undefined)
       // The reads take the location as it is now; they are not dependencies of this effect.
@@ -218,6 +239,7 @@ export function createLocationController(input: {
     if (busy()) return
     const ref = input.location()
     const startedAt = Date.now()
+    const picksBefore = picks
     setBusy(true)
     setError(undefined)
     try {
@@ -228,7 +250,7 @@ export function createLocationController(input: {
       })) as TerminalRecord
       if (!stillHere(ref)) return
       started = family ? { id: created.id, family, at: now() } : undefined
-      setSelectedId(created.id)
+      if (picks === picksBefore) setSelectedId(created.id)
       await refresh()
     } catch (caught) {
       // The runtime refused because the machine is offline: every surface shows that at once.
@@ -245,7 +267,7 @@ export function createLocationController(input: {
     terminals,
     harnesses,
     selectedId,
-    select: setSelectedId,
+    select: pick,
     busy,
     error: () => error() ?? readError(),
     refresh,

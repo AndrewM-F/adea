@@ -153,6 +153,8 @@ export type TerminalPaneProps = {
   /** Per-worktree identity for the pane header and DOM (tab identity). */
   worktreeId?: string
   worktreeLabel?: string
+  /** The name the person gave the machine this terminal runs on, for its offline line (adea#341). */
+  machineTitle?: string
   /** The branch checked out in this worktree; the branch chip shows it until the shell reports one. */
   branch?: string | undefined
   /**
@@ -579,7 +581,13 @@ export function TerminalPane(props: TerminalPaneProps) {
       if (state === 'closed') props.onConnectionClosed?.()
     },
     onConnectionError: ({ code }) =>
-      setConnectionError({ code, message: terminalConnectionErrorMessage(code) }),
+      setConnectionError({
+        code,
+        message: terminalConnectionErrorMessage(
+          code,
+          untrack(() => props.machineTitle)
+        ),
+      }),
     onSequenceGap: () => transport.resyncFrom('0'),
     onResyncRequired: (checkpointSequence) => transport.resyncFrom(checkpointSequence),
     // The reattached stream opens with Core's repaint of the whole screen.

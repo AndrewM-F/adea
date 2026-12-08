@@ -123,6 +123,11 @@ export type RegisterTerminalRuntimeInput = {
    */
   machineRefusal?: (error: unknown, machine: string) => Promise<DevError>
   /**
+   * Runs the read-only steps before a terminal starts on a machine while it answers: one that is
+   * or goes offline meanwhile waits for it to come back and runs them again (adea#341).
+   */
+  whileMachineReachable?: <T>(machine: string, step: () => Promise<T>) => Promise<T>
+  /**
    * Whether a session id is the location session of an approved machine root. Such a session has no
    * project-session generation: the root's existence is its authority, and the terminal's own
    * generation fences stale writers.
@@ -720,15 +725,22 @@ export function registerTerminalRuntime(
     if (harness && !input.resolveMachineHarness)
       throw devError('capability_unavailable', 'machine harnesses are not available on this host')
     const terminalId = randomUUID()
+    const resolveMachineRoot = input.resolveMachineRoot
     try {
       // The directory is proven on the machine under the approved root; Core never sees a path that was not.
-      const target = await input.resolveMachineRoot(
-        body.rootId as string,
-        (body.path as string) ?? ''
-      )
-      const program = harness
-        ? await input.resolveMachineHarness!(target.machine, harness.family)
-        : undefined
+      const prepare = async () => {
+        const target = await resolveMachineRoot(body.rootId as string, (body.path as string) ?? '')
+        const program = harness
+          ? await input.resolveMachineHarness!(target.machine, harness.family)
+          : undefined
+        return { target, program }
+      }
+      // A machine that stopped answering (or that reads offline) is waited for, not timed out on.
+      const machine = input.machineOfRoot?.(body.rootId as string)
+      const { target, program } =
+        machine !== undefined && input.whileMachineReachable
+          ? await input.whileMachineReachable(machine, prepare)
+          : await prepare()
       const created = await backend.create({
         terminalId,
         binding: {

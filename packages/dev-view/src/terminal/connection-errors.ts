@@ -1,7 +1,10 @@
 import type { DevErrorCode } from '@adea-ai/types/dev-runtime'
 
-/** User-safe copy keyed by the typed error code; host-provided messages stay internal. */
-export function terminalConnectionErrorMessage(code: DevErrorCode): string {
+/**
+ * User-safe copy keyed by the typed error code; host-provided messages stay internal. `machine` is
+ * the name the person gave the machine the terminal runs on, when it runs on one.
+ */
+export function terminalConnectionErrorMessage(code: DevErrorCode, machine?: string): string {
   switch (code) {
     case 'stale_generation':
       return 'Terminal restarted. Queued input was dropped.'
@@ -13,7 +16,7 @@ export function terminalConnectionErrorMessage(code: DevErrorCode): string {
       return 'The terminal runtime is unavailable.'
     // The terminal's machine is offline (adea#341): the pane reconnects when it is back.
     case 'remote_unavailable':
-      return "The machine can't be reached. Reconnect it in Your machines."
+      return `${machine ?? 'The machine'} can't be reached. Reconnect it in Your machines.`
     default:
       return 'The terminal connection encountered an error.'
   }

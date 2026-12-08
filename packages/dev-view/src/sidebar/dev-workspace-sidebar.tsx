@@ -90,6 +90,7 @@ import {
   fixtureRuns,
   isSessionLeafId,
   leafIdForSession,
+  machineFolderLeaf,
   machineProjectId,
   peerSessionLeafId,
   sessionForLeaf,
@@ -2888,6 +2889,27 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       .catch(() => undefined)
   }
 
+  /** The folder each row last opened on a machine, by row id. */
+  const lastFolderByRow = new Map<string, string>()
+  createEffect(
+    () => {
+      const location = selectedLocation()
+      if (!location) return undefined
+      const row = allProjects().find((project) =>
+        project.leaves.some((leaf) => leaf.id === location.leafId)
+      )
+      return row ? { rowId: row.id, leafId: location.leafId } : undefined
+    },
+    (opened) => {
+      if (opened) lastFolderByRow.set(opened.rowId, opened.leafId)
+    }
+  )
+  /**
+   * The folder on a machine a row opens when it is selected: only for a row whose every leaf is
+   * such a folder (a row with this computer's folders keeps selecting its project).
+   */
+  const machineFolderLeafOf = (project: NavProject) =>
+    machineFolderLeaf(project, source().locationTargets, lastFolderByRow.get(project.id))
   /** Selecting a project opens its last (or first) session; with none it selects the project. */
   const selectProject = (project: NavProject, closeSheet: () => void) => {
     // A project on a directly controlled machine opens its first session there, if it has one.
@@ -2901,6 +2923,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       leaves.find((candidate) => candidate.id === lastLeafByProject.get(project.id)) ?? leaves[0]
     if (leaf) {
       selectLeaf(leaf, project, closeSheet)
+      return
+    }
+    // A row whose folders are all on a machine (a project there, or the machine's own row) has no
+    // session here to select: selecting its project id recovered with "That project link is no
+    // longer available" (adea#341). It opens the folder it last showed, else its first.
+    const folder = machineFolderLeafOf(project)
+    if (folder) {
+      selectLeaf(folder, project, closeSheet)
       return
     }
     setPendingLeafId(undefined)
