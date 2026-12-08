@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 
 const repo = 'AndrewM-F/adea'
 const policy = 'github-unsigned-preview'
-const expires = '2026-12-08T14:00:00Z'
+const expires = '2026-12-08T22:00:00Z'
 const windowStart = Date.parse('2026-12-08T02:00:00Z')
 const sha = /^[0-9a-f]{40}$/
 const hash = /^[0-9a-f]{64}$/

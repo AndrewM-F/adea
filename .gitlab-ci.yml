@@ -7,7 +7,7 @@ include:
       - templates/security.yml
       - templates/bun.yml
   - project: adea-ai/misc/ci-templates
-    ref: ea6a72f778dd58f20f3f65a0fa37d309599f321f
+    ref: 5d4e2f65923947df32f000199d4b390899c82f89
     file:
       - templates/release.yml
       - templates/desktop-github-preview.yml
@@ -44,7 +44,7 @@ update-from-main:
 release:
   variables:
     ADEA_RELEASE_TAG_PIPELINE: '1'
-    RELEASE_TOOLING_REF: 'ea6a72f778dd58f20f3f65a0fa37d309599f321f'
+    RELEASE_TOOLING_REF: '5d4e2f65923947df32f000199d4b390899c82f89'
 # Vite Task's cache (node_modules/.vite/task-cache), carried from one job to the next. Every job
 # starts from a clean checkout (GIT_CLEAN_FLAGS -ffdx), so without this every `vp run` in every job
 # rebuilt the whole graph: 0% cache hits in build, static, unit, the E2E shards and the preview guard,
