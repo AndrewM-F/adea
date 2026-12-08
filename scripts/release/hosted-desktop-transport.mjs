@@ -13,13 +13,14 @@ import {
   verifyGitlabTag,
 } from './hosted-desktop-evidence.mjs'
 
-// Vendored verbatim from Test Suite !1093, commit 7b1e2ecb07dc56b3d7293890b13580bb935520d8.
+// Hosted control from Test Suite !1101, commit f58251afb36bfb4f0a1919dbecd2f59ecd53ada8.
+// Envelope and age pins are unchanged from !1093.
 const vendor = fileURLToPath(new URL('./vendor/hosted-desktop/', import.meta.url))
 const envelope = 'hosted_release_envelope.py'
 const pins = 'hosted-release-age.json'
 const sourcePins = {
   [envelope]: '51c79a8a639c2c4bc0251e74bafcb2fdfb250c00a7c69dfeeffdd3bbb4d05fcd',
-  'hosted_desktop_release.py': '75b8b28d0c1528f461febc954a1871175afda97cd0ddf760a9b3e5d17d635261',
+  'hosted_desktop_release.py': '2ddc21830caa1964ce05f15378b34c8cf5d569aa40b7b1dc2e7a7e12376ef243',
   [pins]: 'a14354df43a877b160ddd759d9c8085ffc812d35abcbb4133475d8caab05343e',
 }
 
