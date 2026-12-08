@@ -3,7 +3,7 @@ import { SIM_SURFACES } from './sim-launch-sessions'
 
 /**
  * Request parsing and resolution for the hosted Agent Sim allowlist operator, run through
- * `sim-allowlist-run.ts` by the "Sim allowlist" workflow.
+ * `sim-allowlist-run.ts` by the guarded operator command.
  *
  * It resolves the active workspaces owned by one Better Auth email, narrows them by name when one
  * is given, and grants or revokes the named surfaces through `grantSimAllowlist` and

@@ -209,10 +209,14 @@ failures stay observable.
 The production route uses the existing authenticated principal resolver, workspace
 read authorization, and `createSimAllowlistPolicy` over the app database. Only an
 explicit per-workspace/surface row can entitle; membership alone never does.
-Migrations 0059 and 0064 are applied to production by the Cloudflare DB Migrate
-workflow. An operator adds or withdraws rows with the "Sim allowlist" workflow
-(`.github/workflows/sim-allowlist.yml`), which names the workspace by its owner's
-sign-in email and calls `grantSimAllowlist` or `revokeSimAllowlist`. The browser
+Migrations use the existing protected Local Release `web-db adea` step.
+For an authorized operator, the existing guarded entry point is
+`bun --cwd packages/db --conditions=development src/sim-allowlist-run.ts`
+with the migration-role connection from the approved secret store. The
+operator supplies `SIM_ALLOWLIST_ACTION` and `SIM_ALLOWLIST_OWNER_EMAIL`,
+and sets `SIM_ALLOWLIST_WORKSPACE_NAME` or `SIM_ALLOWLIST_SURFACES` when
+necessary. Never put credentials in the command line or a workflow input.
+The retired GitHub workflow no longer executes. The browser
 acceptance fixture supplies disposable in-memory stores and authority; it never
 targets the application database.
 

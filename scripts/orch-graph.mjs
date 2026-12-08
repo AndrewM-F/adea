@@ -123,7 +123,7 @@ export const PACKAGE_RULES = {
       // `desktop-local-content.test.ts` reads the desktop shell source;
       // `cloudflare-config.test.ts` reads the production workflow.
       'apps/desktop/shell/src/**',
-      '.github/workflows/cloudflare-production.yml',
+      'scripts/fixtures/retired-github-workflows/cloudflare-production.yml',
     ],
   },
   'packages/data': {

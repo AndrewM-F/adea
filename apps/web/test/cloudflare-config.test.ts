@@ -461,7 +461,10 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(engines.node).toContain('^22.23.0')
     const workflow = Bun.YAML.parse(
       await Bun.file(
-        new URL('../../../.github/workflows/cloudflare-production.yml', import.meta.url)
+        new URL(
+          '../../../scripts/fixtures/retired-github-workflows/cloudflare-production.yml',
+          import.meta.url
+        )
       ).text()
     ) as { jobs: { production: { uses: string; with: { runner?: string; mode: string } } } }
     const { uses, with: inputs } = workflow.jobs.production

@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const workflow = Bun.YAML.parse(
-  readFileSync(resolve(import.meta.dirname, '../.github/workflows/visual-lane.yml'), 'utf8')
+  readFileSync(
+    resolve(import.meta.dirname, '../scripts/fixtures/retired-github-workflows/visual-lane.yml'),
+    'utf8'
+  )
 ) as { jobs: { visual: { steps: { name?: string; run?: string }[] } } }
 const command = workflow.jobs.visual.steps.find(
   (step) => step.name === 'Visual regression lane'

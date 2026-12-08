@@ -83,7 +83,7 @@
       "entry": ["src/index.ts"],
     },
     "packages/db": {
-      "entry": ["tests/**/*.{ts,tsx,mjs}"],
+      "entry": ["src/sim-allowlist-run.ts", "tests/**/*.{ts,tsx,mjs}"],
       "project": ["src/**/*.{ts,tsx}"],
     },
     "packages/app-core": { "project": ["src/**/*.{ts,tsx}"] },

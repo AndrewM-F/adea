@@ -68,7 +68,7 @@ describe('build cache routing', () => {
 
 describe('qualified cache publication for validation', () => {
   const workflow = readFileSync(
-    join(root, '.github/workflows/task-cache-qualification.yml'),
+    join(root, 'scripts/fixtures/retired-github-workflows/task-cache-qualification.yml'),
     'utf8'
   )
   const publication = workflow.split('- name: Save qualified tasks for validation readers')[1] ?? ''

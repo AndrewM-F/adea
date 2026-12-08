@@ -25,7 +25,10 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dir, '..')
-const workflow = readFileSync(join(root, '.github/workflows/task-cache-qualification.yml'), 'utf8')
+const workflow = readFileSync(
+  join(root, 'scripts/fixtures/retired-github-workflows/task-cache-qualification.yml'),
+  'utf8'
+)
 const foundryConfig = readFileSync(join(root, '.github/code-foundry.yml'), 'utf8')
 const rootPackage = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
   engines: { node: string }
@@ -202,7 +205,9 @@ describe('the qualification lane’s own key under a prefix restore', () => {
     expect(vitePlus).toMatch(/^\d+\.\d+\.\d+$/)
     expect(stepKey(RESTORE_STEP)).toContain("'package.json'")
     expect(stepKey(RESTORE_STEP)).toContain("'.mise.toml'")
-    expect(stepKey(RESTORE_STEP)).toContain("'.github/workflows/task-cache-qualification.yml'")
+    expect(stepKey(RESTORE_STEP)).toContain(
+      "'scripts/fixtures/retired-github-workflows/task-cache-qualification.yml'"
+    )
     const saved = primaryOf({ ...baseContext, hash: 'previous-toolchain-digest' })
     const current = { ...baseContext, hash: 'current-toolchain-digest', runId: '1002' }
     expect(lookup([{ key: saved, createdAt: 1 }], primaryOf(current), restoreKeysOf(current))).toBe(

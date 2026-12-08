@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 // Compare the manifest, mise tools, workflow installs and repository instructions.
@@ -32,13 +32,16 @@ function miseTools(): Record<string, string> {
 /** Every version a workflow installs, with the file it came from. */
 function workflowPins(): { file: string; name: string; version: string }[] {
   const pins: { file: string; name: string; version: string }[] = []
-  const directory = join(root, '.github', 'workflows')
-  for (const file of readdirSync(directory).filter((name) => name.endsWith('.yml'))) {
-    const text = readFileSync(join(directory, file), 'utf8')
-    for (const match of text.matchAll(
-      /^\s*(bun|node)-version:\s*['"]?([0-9][^'"\s]*)['"]?\s*$/gm
-    )) {
-      pins.push({ file, name: match[1], version: match[2] })
+  for (const base of ['.github/workflows', 'scripts/fixtures/retired-github-workflows']) {
+    const directory = join(root, base)
+    if (!existsSync(directory)) continue
+    for (const name of readdirSync(directory).filter((entry) => entry.endsWith('.yml'))) {
+      const file = base + '/' + name
+      for (const match of read(file).matchAll(
+        /^\s*(bun|node)-version:\s*['"]?([0-9][^'"\s]*)['"]?\s*$/gm
+      )) {
+        pins.push({ file, name: match[1], version: match[2] })
+      }
     }
   }
   return pins
@@ -143,7 +146,7 @@ describe('the native checker and the declaration emit', () => {
 
 /** The task-cache key the Actions qualification lane publishes. */
 const keyTemplate = (): string => {
-  const text = read('.github/workflows/task-cache-qualification.yml')
+  const text = read('scripts/fixtures/retired-github-workflows/task-cache-qualification.yml')
   const match = /key:\s*(production-tasks-[^\n]*)/.exec(text)
   return match?.[1] ?? ''
 }
@@ -233,10 +236,10 @@ describe('the Actions task-cache key', () => {
     const key = keyTemplate()
     expect(key).toContain('production-tasks-v3-')
     expect(key).toContain(
-      "hashFiles('bun.lock', 'vite.config.ts', 'package.json', '.mise.toml', '.github/workflows/task-cache-qualification.yml')"
+      "hashFiles('bun.lock', 'vite.config.ts', 'package.json', '.mise.toml', 'scripts/fixtures/retired-github-workflows/task-cache-qualification.yml')"
     )
     expect(key).not.toMatch(/-(?:node|bun|vp)\d/)
-    const workflow = read('.github/workflows/task-cache-qualification.yml')
+    const workflow = read('scripts/fixtures/retired-github-workflows/task-cache-qualification.yml')
     expect(workflow).toContain('bun-version-file: package.json')
     expect(workflow).toContain('node-version-file: package.json')
     expect(workflow.match(/- '\.mise\.toml'/g)?.length).toBe(2)
@@ -249,14 +252,14 @@ describe('the Actions task-cache key', () => {
   })
 
   test('the restore prefix is the key without the run that wrote it', () => {
-    const text = read('.github/workflows/task-cache-qualification.yml')
+    const text = read('scripts/fixtures/retired-github-workflows/task-cache-qualification.yml')
     const key = keyTemplate()
     const prefix = key.replace(/-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/, '')
     expect(text).toContain(prefix)
   })
 
   test('the restore prefix is published in the restore-keys field itself', () => {
-    const text = read('.github/workflows/task-cache-qualification.yml')
+    const text = read('scripts/fixtures/retired-github-workflows/task-cache-qualification.yml')
     const key = keyTemplate()
     // Read from the field alone: the key line contains the prefix as a substring, so a search over the whole
     // workflow cannot tell a published restore prefix from a missing one.
@@ -265,7 +268,7 @@ describe('the Actions task-cache key', () => {
   })
 
   test('a restore-keys field that is removed or altered fails the guard', () => {
-    const text = read('.github/workflows/task-cache-qualification.yml')
+    const text = read('scripts/fixtures/retired-github-workflows/task-cache-qualification.yml')
     const key = keyTemplate()
     const prefix = key.replace(/-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/, '')
     const mutations: [string, string][] = [

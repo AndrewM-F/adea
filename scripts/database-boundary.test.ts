@@ -87,15 +87,16 @@ describe('database package boundary', () => {
     expect(source).toContain('process.once(signal')
   })
 
-  test('applies reviewed migrations for every Cloudflare Worker deployment', async () => {
-    const workflow = await readFile(
-      join(root, '.github/workflows/cloudflare-db-migrate.yml'),
-      'utf8'
-    )
+  test('documents the guarded production migration path without GitHub Actions', async () => {
+    const docs = await readFile(join(root, 'apps/web/CLOUDFLARE.md'), 'utf8')
+    const target = await readFile(join(root, 'packages/db/src/migration-target.ts'), 'utf8')
+    const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 
-    expect(workflow).toContain('DATABASE_MIGRATION_URL')
-    expect(workflow).toContain('db:verify')
-    expect(workflow).toContain('packages/db/drizzle/**')
+    expect(docs).toContain('Local Release `web-db adea`')
+    expect(docs).toContain('`bun run db:verify`')
+    expect(docs).toContain('successful integration evidence')
+    expect(manifest.scripts['db:verify']).toBe('bun run --cwd packages/db db:verify')
+    expect(target).toContain('DATABASE_MIGRATION_URL')
   })
 
   test('routes both supported migration commands through the guarded runner', async () => {
