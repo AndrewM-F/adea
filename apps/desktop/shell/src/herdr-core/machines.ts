@@ -24,6 +24,7 @@
 // handed to ssh must be free of whitespace; that is checked, not assumed.
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -537,6 +538,13 @@ export type Machines = {
     path: string,
     edits: readonly { old: string; new: string }[]
   ): Promise<void>
+  /**
+   * Whether a TCP connection to the host ssh dials for `host` (an alias or address the person
+   * added) opens within `timeoutMs`: a cheap sign that a machine is back, without ssh or a login.
+   * Undefined when it cannot be told this way (a host reached through another host, or one that
+   * does not resolve to a plain address).
+   */
+  dialable?(host: string, timeoutMs: number): Promise<boolean | undefined>
 }
 
 type CoreMachineView = Readonly<{
@@ -746,8 +754,11 @@ export function createMachines(input: {
       ...(launcher.length > 0 ? (input.askpass?.sshOptions() ?? []) : ['-o', 'BatchMode=yes']),
       '-o',
       'ConnectTimeout=10',
+      // A link that stops answering is given up after 15 s (5 s x 3), not 45 s, so Core redials
+      // sooner. A slow link still answers keepalives; Adea's own liveness probe
+      // (machine-liveness.ts) is what tells the person within seconds (adea#341).
       '-o',
-      'ServerAliveInterval=15',
+      'ServerAliveInterval=5',
       '-o',
       'ServerAliveCountMax=3',
       target.user !== undefined ? `${target.user}@${target.host}` : target.host,
@@ -1000,11 +1011,41 @@ export function createMachines(input: {
     async editFile(name, path, edits) {
       await request('file.edit', { on: name, path, edits })
     },
+
+    async dialable(host, timeoutMs) {
+      if (!isPlainHost(host)) return undefined
+      const cached = dialTargets.get(host)
+      let target = cached && Date.now() - cached.at < DIAL_TARGET_TTL_MS ? cached.target : undefined
+      if (!target) {
+        target = await resolved({ host })
+        dialTargets.set(host, { target, at: Date.now() })
+      }
+      if (target.proxied || !isPlainHost(target.hostname)) return undefined
+      return tcpOpens(target.hostname, target.port, timeoutMs)
+    },
   }
+  /** What ssh dials for a host, kept for a minute: `ssh -G` is a process per call. */
+  const dialTargets = new Map<string, { target: ResolvedSshHost; at: number }>()
   return machines
 }
 
 const CORE_READY_BOUND_MS = 15_000
+const DIAL_TARGET_TTL_MS = 60_000
+
+/** Whether a TCP connection to host:port opens within `timeoutMs`; it is closed at once. */
+function tcpOpens(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host, port })
+    const done = (opened: boolean) => {
+      clearTimeout(timer)
+      socket.destroy()
+      resolve(opened)
+    }
+    const timer = setTimeout(() => done(false), timeoutMs)
+    socket.once('connect', () => done(true))
+    socket.once('error', () => done(false))
+  })
+}
 
 function readyWithin(core: CoreHost, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined

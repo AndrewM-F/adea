@@ -129,5 +129,9 @@ describe('the one machine status', () => {
     expect(terminalConnectionErrorMessage('remote_unavailable')).toBe(
       "The machine can't be reached. Reconnect it in Your machines."
     )
+    // A terminal on a machine names it as the person does (adea#341: it said "The machine").
+    expect(terminalConnectionErrorMessage('remote_unavailable', 'vm103')).toBe(
+      "vm103 can't be reached. Reconnect it in Your machines."
+    )
   })
 })

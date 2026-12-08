@@ -80,6 +80,8 @@ export type RuntimeTerminalPaneProps = Readonly<{
   /** Missing for an unbound split leaf; the primary is resolved by the caller. */
   terminalId?: string
   worktreeLabel?: string
+  /** The name the person gave the machine the terminal runs on, when it runs on one. */
+  machineTitle?: string
   /**
    * Set for a Sandbox session's pane: it runs the guest's shell (`shell`, when the guest named
    * it), never a host shell profile, so the host's default shell never names it (#336 Q11).
@@ -588,6 +590,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                   resizeEnabled={props.canManage === true}
                   worktreeId={shown().terminal.worktreeId}
                   worktreeLabel={props.worktreeLabel}
+                  machineTitle={props.machineTitle}
                   tuiBridgeId={shown().terminal.id}
                   // The pane calls these from its effects; the terminal is read as it is now.
                   onAgent={(agent) => {

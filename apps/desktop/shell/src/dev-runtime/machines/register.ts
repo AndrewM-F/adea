@@ -32,6 +32,7 @@ import {
   type Machines,
 } from '../../herdr-core/machines'
 import type { SshAskpass } from '../../herdr-core/askpass'
+import type { MachineLiveness } from '../../herdr-core/machine-liveness'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import { RootError, type MachineRoots, type RootErrorCode } from '../../herdr-core/machine-roots'
 import type { ChannelAuthority } from '../channel/authority'
@@ -138,6 +139,12 @@ function toDevError(error: unknown): unknown {
 }
 
 /**
+ * How long a terminal asked for on a machine that went offline waits for it to come back, showing
+ * "Waiting for <machine> to reconnect…", before it is refused with the offline line.
+ */
+const TERMINAL_RECONNECT_WAIT_MS = 120_000
+
+/**
  * What the terminal runtime needs to start a program on a machine: the directory proven under an
  * approved root, and, for a known harness family, where Adea found it on that machine. Both throw
  * the typed refusal, so the terminal register only maps and forwards it.
@@ -146,8 +153,26 @@ export function machineTerminalTargets(input: {
   machines: Machines
   roots: MachineRoots
   meta?: Pick<MachineMeta, 'describe'>
+  liveness?: Pick<MachineLiveness, 'whileReachable'>
 }) {
+  const nameOf = (machine: string) => input.meta?.describe({ ssh: machine }).nickname ?? machine
+  const { liveness } = input
   return {
+    /**
+     * Runs the steps before a terminal starts on a machine (they only read it) while it answers.
+     * One that goes offline first, or meanwhile (a link that dropped while the app still read
+     * Connected), waits for it to come back and runs them again, instead of waiting out a 30 s
+     * Core timeout and failing (adea#341). The start itself is never repeated.
+     */
+    ...(liveness
+      ? {
+          whileMachineReachable: <T>(machine: string, step: () => Promise<T>) =>
+            liveness.whileReachable(machine, step, {
+              waitMs: TERMINAL_RECONNECT_WAIT_MS,
+              gaveUp: () => machineOfflineRefusal(nameOf(machine)),
+            }),
+        }
+      : {}),
     /** The typed refusal for a failure on a machine: the offline line while it is not connected. */
     machineRefusal: (error: unknown, machine: string) => machineRefusal(error, machine, input),
     machineOfRoot: (rootId: string) =>

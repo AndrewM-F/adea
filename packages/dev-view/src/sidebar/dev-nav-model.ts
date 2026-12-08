@@ -299,6 +299,22 @@ export type DevNavProjectFolder = Pick<
   | 'instanceId'
 >
 
+/**
+ * The leaf a row opens when the row itself is selected and every leaf on it is a folder on a
+ * machine (a project whose folders are all there, or the machine's own row): the one it last
+ * opened, else its first. Undefined for any other row, which keeps selecting its project
+ * (adea#341: a remote-only row selected its project id, which recovered as a missing project).
+ */
+export function machineFolderLeaf<L extends Readonly<{ id: string }>>(
+  row: Readonly<{ leaves: readonly L[] }>,
+  locationTargets: ReadonlyMap<string, unknown>,
+  lastOpenedId?: string
+): L | undefined {
+  if (row.leaves.length === 0 || !row.leaves.every((leaf) => locationTargets.has(leaf.id)))
+    return undefined
+  return row.leaves.find((leaf) => leaf.id === lastOpenedId) ?? row.leaves[0]
+}
+
 /** The project id a machine's row carries; machine names cannot collide with cloud project ids. */
 export function machineProjectId(machine: string): string {
   return `machine:${machine}`

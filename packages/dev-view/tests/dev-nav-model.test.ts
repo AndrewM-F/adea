@@ -7,6 +7,7 @@ import {
   fixtureRuns,
   isSessionLeafId,
   leafIdForSession,
+  machineFolderLeaf,
   sessionLeafId,
   sessionForLeaf,
   visibleDiffWorktreeIds,
@@ -577,6 +578,32 @@ describe('Dev NavTree builder: machine locations', () => {
     expect(source.targets.has('root-lab')).toBe(false)
     expect(visibleDiffWorktreeIds(source, new Set())).toEqual([])
     expect(leafIdForSession(source, 'session-lab')).toBeUndefined()
+  })
+
+  // adea#341: selecting such a row selected its project id, which no session list has, and Dev
+  // view recovered with "That project link is no longer available".
+  test('a row whose leaves are all folders on a machine opens a folder; any other row does not', () => {
+    const source = buildDevNavSource(
+      input({
+        cloudProjects: [{ id: 'p-a', name: 'Alpha', sortOrder: 0 }],
+        bindings: [binding('p-a')],
+        locations: [location('lab', 'connected')],
+      })
+    )
+    const [alpha, lab] = activeProjects(source)
+    expect(machineFolderLeaf(lab!, source.locationTargets)?.id).toBe('root-lab')
+    expect(machineFolderLeaf(alpha!, source.locationTargets)).toBeUndefined()
+    const two = {
+      leaves: [{ id: 'root-a' }, { id: 'root-b' }],
+    }
+    const targets = new Map([
+      ['root-a', {}],
+      ['root-b', {}],
+    ])
+    expect(machineFolderLeaf(two, targets)?.id).toBe('root-a')
+    expect(machineFolderLeaf(two, targets, 'root-b')?.id).toBe('root-b')
+    expect(machineFolderLeaf(two, targets, 'gone')?.id).toBe('root-a')
+    expect(machineFolderLeaf({ leaves: [] }, targets)).toBeUndefined()
   })
 
   test('no locations leaves the tree as it was', () => {

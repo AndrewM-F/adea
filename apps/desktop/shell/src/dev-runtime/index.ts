@@ -75,6 +75,11 @@ import { createMachineRoots } from '../herdr-core/machine-roots'
 import { createSshAskpass } from '../herdr-core/askpass'
 import { createAskpassNotifier } from '../notifications/askpass-notifications'
 import { chooseKnownHostsPath, createMachines } from '../herdr-core/machines'
+import {
+  machineLivenessFor,
+  withMachineLiveness,
+  type MachineLiveness,
+} from '../herdr-core/machine-liveness'
 import { ADEA_CORE_SESSION } from '../herdr-core/transport'
 import { registerMachineMetaRuntime } from './machines/meta-register'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
@@ -903,8 +908,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             runtime: process.execPath,
           })
           let machines: ReturnType<typeof createMachines>
+          let liveness: MachineLiveness
           try {
-            machines = createMachines({ core: input.core, knownHostsPath, askpass })
+            const core = createMachines({ core: input.core, knownHostsPath, askpass })
+            // Every machine list reads a connected machine that stopped answering as offline
+            // within seconds, not when Core's ssh gives up on it (adea#341).
+            liveness = machineLivenessFor(core, (name) => machineMeta.hostOf(name))
+            machines = withMachineLiveness(core, liveness)
           } catch (error) {
             // A machines setup fault leaves SSH machines off; it never takes the Dev Runtime down.
             console.error(
@@ -926,6 +936,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             askpass,
             notifier,
             machines,
+            liveness,
             roots: createMachineRoots({
               machines,
               storePath: join(input.dataDir, 'dev-runtime', 'ssh', 'roots.json'),

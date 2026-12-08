@@ -69,17 +69,16 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
     }),
   })
   const connected = () => props.location.connection === 'connected'
+  // The machine as the person named it (its nickname, else its name), never Core's id for it.
+  const machineName = () => props.location.machineTitle || props.location.machine
   // A harness that would exit at once (a partial install) is shown, not offered (adea#349).
   const installed = () => controller.harnesses().filter((harness) => harness.path !== null)
 
   return (
-    <section
-      class="dev-location"
-      aria-label={`${props.location.machine}: ${props.location.root.label}`}
-    >
+    <section class="dev-location" aria-label={`${machineName()}: ${props.location.root.label}`}>
       <header class="flex flex-wrap items-center gap-2 px-3 py-2">
         <Badge variant="outline" title="The machine this folder is on">
-          {props.location.machine}
+          {machineName()}
         </Badge>
         <strong>{props.location.root.label}</strong>
         <span class="text-xs text-muted-foreground" title="The folder on the machine">
@@ -125,7 +124,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               variant="outline"
               title={
                 harness.problem
-                  ? `${FAMILY_LABEL[harness.family]} needs to be reinstalled on ${props.location.machine}: ${harness.problem}`
+                  ? `${FAMILY_LABEL[harness.family]} needs to be reinstalled on ${machineName()}: ${harness.problem}`
                   : `Start ${FAMILY_LABEL[harness.family]} here; it uses the machine's own login`
               }
               disabled={
@@ -147,8 +146,8 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
       <Show when={controller.busy()}>
         <p role="status" class="px-3 text-xs text-muted-foreground">
           {connected()
-            ? `Starting on ${props.location.machine}…`
-            : `Waiting for ${props.location.machine} to reconnect…`}
+            ? `Starting on ${machineName()}…`
+            : `Waiting for ${machineName()} to reconnect…`}
         </p>
       </Show>
 
@@ -166,7 +165,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
             detail={
               connected()
                 ? 'No terminal is open in this folder. Start one to begin.'
-                : offlineDetail(props.location.machine, props.location.connection)
+                : offlineDetail(machineName(), props.location.connection)
             }
             onNewTerminal={
               connected() && props.canManage === true && !controller.busy()
@@ -184,7 +183,8 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               runtimeSessionId={props.location.root.runtimeSessionId}
               worktreeId={props.location.root.id}
               terminalId={terminalId()}
-              worktreeLabel={`${props.location.machine}: ${props.location.root.label}`}
+              worktreeLabel={`${machineName()}: ${props.location.root.label}`}
+              machineTitle={machineName()}
               capabilityStatus={props.capabilityStatus}
               canAttach={props.canAttach}
               canInput={props.canInput}
