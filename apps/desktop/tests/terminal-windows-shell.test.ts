@@ -354,6 +354,11 @@ function realPowerShell(): string | undefined {
 }
 
 const powershell = realPowerShell()
+if (!powershell && process.env.ADEA_TERMINAL_REQUIRE_POWERSHELL === '1') {
+  throw new Error(
+    'The Windows desktop release must exercise its terminal wrapper in real PowerShell'
+  )
+}
 
 describe.skipIf(!powershell)('PowerShell wrapper in a real PowerShell', () => {
   test('reports the shell, commands, exit codes and the folder after cd, and leaves no ADEA_ variable', async () => {

@@ -951,38 +951,8 @@ const gitIn = (cwd, args) => {
   return result.stdout.trim()
 }
 
-// The evidence records the SHA it ran at, so a history rewrite orphans the pin until every receipt is
-// regenerated at a new one. These tests run only where the pinned commit is present.
-const pinnedHistoryPresent =
-  spawnSync(
-    'git',
-    [
-      'cat-file',
-      '-e',
-      `${JSON.parse(readFileSync(resolve(root, 'docs/plans/m18-evidence-manifest.json'), 'utf8')).repositories.adea.sourceSha}^{commit}`,
-    ],
-    { cwd: root }
-  ).status === 0
-
-const describePinned = describe.skipIf(!pinnedHistoryPresent)
-
-// A case that serves the authorized read from this repository's own history needs that history to be
-// complete down to its root: a shallow checkout (a CI or container clone with a depth) has the pinned
-// commit but not its root, so a stand-in served from it can only report an incomplete history, never
-// the identity it is meant to check.
-const ownHistoryComplete =
-  spawnSync('git', ['rev-parse', '--is-shallow-repository'], {
-    cwd: root,
-    encoding: 'utf8',
-  }).stdout.trim() === 'false'
-if (pinnedHistoryPresent && !ownHistoryComplete) {
-  console.warn(
-    'skipping the self-served identity check: this checkout is shallow, so its own history cannot stand in for the declared repository'
-  )
-}
-const testOwnHistory = test.skipIf(!ownHistoryComplete)
-
-describePinned('committed manifest at its pinned commit (authorized read)', () => {
+// A shallow CI checkout proves the immutable references through the declared authorized remote.
+describe('committed manifest at its pinned commit (authorized read)', () => {
   const committed = JSON.parse(
     readFileSync(resolve(root, 'docs/plans/m18-evidence-manifest.json'), 'utf8')
   )
@@ -1008,44 +978,6 @@ describePinned('committed manifest at its pinned commit (authorized read)', () =
       io.close()
     }
   }, 180_000)
-
-  testOwnHistory(
-    'a different immutable root is refused by the identity check',
-    () => {
-      const wrongRoot = '7'.repeat(40)
-      const adea = adeaOnly(committed)
-      const mutated = {
-        ...adea,
-        repositories: { adea: { ...adea.repositories.adea, rootCommit: wrongRoot } },
-      }
-      // The local checkout cannot prove a wrong root, so the reader falls back to an authorized
-      // read. Serve that read from this repository's own history (a shared bare clone under the
-      // declared name) rather than from the network: the identity check is what is under test.
-      const scratch = mkdtempSync(join(tmpdir(), 'adea-evidence-authorized-self-'))
-      const remoteRoot = join(scratch, 'remote')
-      const bare = join(remoteRoot, `${name}.git`)
-      mkdirSync(dirname(bare), { recursive: true })
-      gitIn(scratch, ['clone', '-q', '--bare', '--shared', root, bare])
-      gitIn(bare, ['config', 'uploadpack.allowFilter', 'true'])
-      gitIn(bare, ['config', 'uploadpack.allowAnySHA1InWant', 'true'])
-      const io = repositoryIo(
-        { adea: root },
-        { manifest: mutated, authorized: { remoteBase: `file://${remoteRoot}/` } }
-      )
-      try {
-        const report = validateEvidenceManifest(mutated, io)
-        expect(io.sources().adea).toMatch(/^authorized/)
-        expect(report.schemaErrors).toEqual([
-          `local checkout for adea is not adea-ai/adea (root ${wrongRoot} absent)`,
-        ])
-        expect(report.ok).toBe(false)
-      } finally {
-        io.close()
-        rmSync(scratch, { recursive: true, force: true })
-      }
-    },
-    180_000
-  )
 
   test('authorized reads refuse a pin absent from its declared repository and unknown revisions', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-evidence-authorized-identity-'))
@@ -1170,6 +1102,27 @@ describe('shallow checkout with the pinned root absent', () => {
     const checkout = io.checkout('adea')
     expect(checkout.commitExists(src.commits[2])).toBe(true)
     expect(checkout.rootCommits(src.commits[2])).not.toContain(src.commits[0])
+  })
+
+  test('the validator refuses a different immutable root through an authorized read', () => {
+    const src = source()
+    const wrongRoot = '7'.repeat(40)
+    const declared = declaration(src.commits, { rootCommit: wrongRoot })
+    const input = manifest([], { repositories: { adea: declared } })
+    const io = repositoryIo(
+      { adea: shallowClone(src, 'wrong-immutable-root') },
+      { manifest: input, authorized: { remoteBase: src.remoteBase } }
+    )
+    try {
+      const report = validateEvidenceManifest(input, io)
+      expect(io.sources().adea).toMatch(/^authorized/)
+      expect(report.schemaErrors).toEqual([
+        `local checkout for adea is not ${declared.name} (root ${wrongRoot} absent)`,
+      ])
+      expect(report.ok).toBe(false)
+    } finally {
+      io.close()
+    }
   })
 
   test('the authorized read proves the root and binds blobs to the pinned commit', () => {

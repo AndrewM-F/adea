@@ -19,6 +19,9 @@ output="$root/desktop-hosted-output"
 [ ! -e "$output" ] || { echo 'Output must be new' >&2; exit 1; }
 mkdir -m 700 -- "$output"
 bun install --frozen-lockfile
+if [[ "$DESKTOP_PLATFORM" == windows-x64 ]]; then
+  ADEA_TERMINAL_REQUIRE_POWERSHELL=1 bun test apps/desktop/tests/terminal-windows-shell.test.ts
+fi
 git diff --exit-code HEAD --
 [ -z "$(git ls-files --others --exclude-standard)" ] || {
   echo 'Dependency install created unexpected untracked files' >&2; exit 1;
