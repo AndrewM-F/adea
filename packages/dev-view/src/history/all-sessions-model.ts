@@ -18,6 +18,12 @@ export const RESULT_PAGE = 50
 /** The most rows one search shows; a narrower query is the way to the rest. */
 export const RESULT_CAP = 1_000
 const SEARCH_PAGE_LIMIT = 500
+// A scan owns completed, immutable event windows. Keep at most three recent
+// prompt rows per scanned session, only for the lifetime of that scan.
+const recentPromptsByScan = new WeakMap<
+  AllSessionsScan,
+  Map<string, readonly ConversationSearchRow[]>
+>()
 
 type BlockedReason = Exclude<RunHistoryRow['resumeReason'], 'available'>
 
@@ -139,7 +145,21 @@ export function buildAllSessionsView(
   // Recent prompts take each session's latest few, so one busy session cannot
   // push the others out of the list.
   if (!searching) {
-    for (const runtimeSessionId of events.keys()) rows.push(...newestOf(runtimeSessionId, 3))
+    let cached = recentPromptsByScan.get(scan)
+    if (!cached) recentPromptsByScan.set(scan, (cached = new Map()))
+    for (const runtimeSessionId of events.keys()) {
+      // Live overrides are replaced independently from the completed scan.
+      if (overrides?.has(runtimeSessionId)) {
+        rows.push(...newestOf(runtimeSessionId, 3))
+        continue
+      }
+      let recent = cached.get(runtimeSessionId)
+      if (!recent) {
+        recent = newestOf(runtimeSessionId, 3)
+        cached.set(runtimeSessionId, recent)
+      }
+      rows.push(...recent)
+    }
     rows.sort((left, right) => (right.occurredAt ?? '').localeCompare(left.occurredAt ?? ''))
   }
   for (let more = searching; more;) {
