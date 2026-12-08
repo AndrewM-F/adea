@@ -61,7 +61,6 @@ jobs:
           - { platform: linux-x64, runner: ubuntu-24.04 }
           - { platform: linux-arm64, runner: ubuntu-24.04-arm }
           - { platform: macos-arm64, runner: macos-15 }
-          - { platform: macos-x64, runner: macos-15-intel }
           - { platform: windows-x64, runner: windows-2025 }
     env:
       DESKTOP_PLATFORM: ${{ matrix.platform }}
@@ -100,8 +99,56 @@ jobs:
       - name: Hand off only ciphertext for protected qualification
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: desktop-${{ matrix.platform }}
+          name: desktop-${{ env.DESKTOP_PLATFORM }}
           path: desktop-hosted-ciphertext/*.age
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+
+  build_intel:
+    name: Build Adea macos-x64
+    needs: preflight
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    environment: desktop-preview-intel
+    env:
+      DESKTOP_PLATFORM: macos-x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.5'
+      - name: Verify macOS build prerequisites
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          for tool in cmake zstd codesign hdiutil; do command -v "$tool"; done
+      - name: Verify the private Intel Voice input
+        env:
+          INTEL_VOICE_AGE_IDENTITY: ${{ secrets.INTEL_VOICE_AGE_IDENTITY }}
+          INTEL_VOICE_CAPSULE_URL: ${{ vars.INTEL_VOICE_CAPSULE_URL }}
+          INTEL_VOICE_CAPSULE_SHA256: ${{ vars.INTEL_VOICE_CAPSULE_SHA256 }}
+        run: bun scripts/release/hosted-intel-voice.mjs
+      - name: Build and verify staged desktop files
+        shell: bash
+        run: bash scripts/release/build-hosted-desktop.sh
+      - name: Encrypt complete staging output to the admitted GitLab recipient
+        run: bun scripts/release/hosted-desktop-transport.mjs
+      - name: Hand off only ciphertext for protected qualification
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-${{ env.DESKTOP_PLATFORM }}
+          path: desktop-hosted-ciphertext/*.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Remove the private Intel Voice input
+        if: always()
+        run: bun scripts/release/hosted-intel-voice.mjs --cleanup

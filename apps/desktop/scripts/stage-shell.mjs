@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 import { stageAppVoiceHelpers } from '@adea-ai/app-framework/voice-build'
 
+import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.mjs'
 import { readCorePin, stageHerdrCore } from './herdr-core.mjs'
 import { stageVoicePackageHelper as stageVoicePackage } from './voice-package.mjs'
 
@@ -63,11 +64,12 @@ export async function stageVoiceHelpers(env = process.env, stage = stageAppVoice
     mkdirSync(outDir, { recursive: true })
     return { status: 'skipped', reason: `no voice helpers for ${env.ADEA_CORE_TARGET}` }
   }
+  const intel = hostedIntelVoiceRoot(env)
   const result = await stage({
-    appRoot: desktopRoot,
+    appRoot: intel ?? desktopRoot,
     outDir,
     mode: env.ADEA_DESKTOP_RELEASE_BUILD === 'true' ? 'release' : 'development',
-    cacheDir: join(desktopRoot, '.cache', 'voice-helpers'),
+    cacheDir: intel ? join(intel, 'cache') : join(desktopRoot, '.cache', 'voice-helpers'),
     env,
     log: (message) => console.log(`voice helpers: ${message}`),
   })

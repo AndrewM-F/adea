@@ -8,6 +8,12 @@ import {
   githubReleaseConfig,
 } from '../../apps/desktop/scripts/github-release-config.mjs'
 
+import {
+  assertReviewedIntelCapsuleVerifier,
+  hostedIntelVoiceRoot,
+  intelVoicePins,
+} from '../../apps/desktop/scripts/hosted-intel-voice-root.mjs'
+
 const targets = new Map([
   ['linux-x64', 'linux/x64'],
   ['linux-arm64', 'linux/arm64'],
@@ -237,6 +243,21 @@ async function main(args, env) {
     readDesktopManifest('voice-helpers.lock.json'),
     readDesktopManifest('package.json'),
   ])
+  assertReviewedIntelCapsuleVerifier()
+  for (const [helper, expected] of Object.entries(intelVoicePins))
+    voice.helpers[helper]['macos-x64'] = expected
+  if (env.DESKTOP_PLATFORM === 'macos-x64') {
+    const intelRoot = hostedIntelVoiceRoot(env)
+    requireCondition(intelRoot, 'Missing exact verified Intel Voice capsule')
+    const lock = JSON.parse(await readFile(resolve(intelRoot, 'voice-helpers.lock.json'), 'utf8'))
+    for (const [helper, expected] of Object.entries(intelVoicePins)) {
+      const actual = lock.helpers?.[helper]?.['macos-x64']
+      requireCondition(
+        actual && Object.entries(expected).every(([name, value]) => actual[name] === value),
+        'Intel Voice capsule does not match approved executable and archive pins'
+      )
+    }
+  }
   assertReleasePlan(githubReleaseConfig(config), voice, manifest.version, identity.tag)
   await verifyGitlabTag(identity)
   await verifyGitlabAdmission(identity)

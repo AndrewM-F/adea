@@ -27,7 +27,7 @@ function requireCondition(value, message) {
   if (!value) throw new Error(message)
 }
 
-async function verifyVendored() {
+export async function verifyVendored() {
   for (const [name, sha256] of Object.entries(sourcePins)) {
     const bytes = await readFile(join(vendor, name))
     requireCondition(

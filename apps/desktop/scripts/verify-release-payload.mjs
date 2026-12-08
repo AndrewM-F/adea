@@ -19,6 +19,7 @@ import {
   launcherUsesLinuxActivation,
   linuxInstanceActivationBytes,
 } from '../shell/scripts/package-linux-instance-activation'
+import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.mjs'
 import { machoCodeDigest } from './macho-code-digest.mjs'
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
@@ -268,7 +269,10 @@ function assertPinnedVoiceHelpers(archive, entries, resources, platform, options
   if (!entries.some((entry) => entry.replace(/^\.\//, '').startsWith(prefix)))
     throw new Error('The app archive is missing the Voice helpers (voice-helpers)')
   return verifyArchivedVoiceHelpers({
-    appRoot: options.voiceAppRoot ?? dirname(dirname(fileURLToPath(import.meta.url))),
+    appRoot:
+      options.voiceAppRoot ??
+      (platform === 'macos-x64' ? hostedIntelVoiceRoot() : undefined) ??
+      dirname(dirname(fileURLToPath(import.meta.url))),
     archive,
     appName: resources.split('.app/')[0],
     target: platform,
