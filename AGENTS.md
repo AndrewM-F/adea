@@ -17,13 +17,25 @@ specs take precedence for their directory.
 - Never discard or rewrite someone else's changes, and never bypass hooks, tests, or required
   checks. A skipped check is not a passing check; say why it could not run.
 
+<!-- adea-agent-config:docs:start -->
+
 ## Documentation
 
-Guides, specs and decisions live in [adea-ai/misc/docs](https://gitlab.com/adea-ai/misc/docs),
-published at [adea.dev/docs](https://adea.dev/docs/reference/adea/). Write new ones there, in their
-own merge request and following the [writing guide](https://adea.dev/docs/handbook/writing/), not
-as Markdown files or long comments here. The files left in `docs/` are records that tests,
-scripts and release checks read; change one only when the code or check that reads it changes.
+All Adea documentation lives in `adea-ai/misc/docs` and is published at <https://adea.dev/docs/>.
+This repository keeps none of it.
+
+- Do not create a `docs/` directory, a Markdown page, an ADR, a plan or a runbook here. Write the
+  page in the docs repository, in its own merge request, and link it from here.
+- The README says what the repository is, how to build and test it, and links to the docs page that
+  covers it. Nothing else belongs in it.
+- A code comment explains why a line is the way it is when the code cannot say it. Anything longer
+  is a docs page.
+- The only files outside the README are machine-read inputs and dated audit records, and each one
+  names the script, test or issue that reads it. Do not add one otherwise.
+- If a fact is not read by a machine and is not an audit record, do not write it down. Prefer
+  deleting stale documentation to updating it.
+
+<!-- adea-agent-config:docs:end -->
 
 ## Adea repository map
 
