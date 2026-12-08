@@ -228,6 +228,7 @@ describe('verifyReleasePayload', () => {
   test('expects the renderer the shell builds each platform with', () => {
     expect(PLATFORM_RENDERER).toEqual({
       'macos-arm64': DESKTOP_RENDERERS.mac,
+      'macos-x64': DESKTOP_RENDERERS.mac,
       'windows-x64': DESKTOP_RENDERERS.win,
       'linux-x64': DESKTOP_RENDERERS.linux,
       'linux-arm64': DESKTOP_RENDERERS.linux,
@@ -328,6 +329,22 @@ describe('verifyReleasePayload', () => {
       expect(() => verify('macos-arm64', path)).toThrow('libNativeWrapper.dylib')
     )
     expect(STOCK_NATIVE_WRAPPER_CODE_DIGEST).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  test('refuses Intel payloads with Arm wrappers or Arm provenance', () => {
+    const wrapper = 'Contents/MacOS/libNativeWrapper.dylib'
+    withArchive('macos-arm64', {}, (path) =>
+      expect(() => verify('macos-x64', path)).toThrow('not a thin x64 Mach-O')
+    )
+    const intel = Buffer.from(PATCHED_WRAPPER)
+    intel.writeUInt32LE(0x01000007, 4)
+    withArchive('macos-arm64', { replace: { [wrapper]: intel } }, (path) => {
+      expect(() => verify('macos-arm64', path)).toThrow('not a thin arm64 Mach-O')
+      expect(() => verify('macos-x64', path)).toThrow("not the framework's patched build")
+      expect(() => verify('macos-x64', path, { patchedNativeWrapper: intel })).toThrow(
+        /macos-x64|voice-helpers lock/
+      )
+    })
   })
 
   test('refuses a Windows archive whose WebView2 wrapper is not the patched build', () => {
@@ -534,7 +551,7 @@ ${LINUX_ACTIVATION_GUARD}`
   })
 
   test('rejects an unknown platform', () => {
-    expect(() => verify('macos-x64', '/nonexistent')).toThrow('Unsupported release platform')
+    expect(() => verify('macos-armv7', '/nonexistent')).toThrow('Unsupported release platform')
   })
 })
 
