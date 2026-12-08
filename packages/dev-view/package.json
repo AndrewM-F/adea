@@ -191,6 +191,13 @@
       "import": "./dist/terminal/terminal-preferences.js",
       "default": "./dist/terminal/terminal-preferences.js"
     },
+    "./terminal-color-scheme": {
+      "types": "./dist/terminal/color-scheme.d.ts",
+      "solid": "./src/terminal/color-scheme.ts",
+      "development": "./src/terminal/color-scheme.ts",
+      "import": "./dist/terminal/color-scheme.js",
+      "default": "./dist/terminal/color-scheme.js"
+    },
     "./files-preferences": {
       "types": "./dist/files/files-preferences.d.ts",
       "solid": "./src/files/files-preferences.ts",
