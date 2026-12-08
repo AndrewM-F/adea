@@ -6,6 +6,7 @@
   "repositories": {
     "adea": {
       "name": "adea-ai/adea",
+      "remote": "https://gitlab.com/adea-ai/ade/adea.git",
       "rootCommit": "52b1a9c97279925d496f8260f25efc9c968db18b",
       "sourceSha": "13e103ad2f55fc2b64c42a2d1da9a79e40d946af"
     },
