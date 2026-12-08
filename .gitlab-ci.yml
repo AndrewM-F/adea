@@ -754,6 +754,7 @@ mr-smoke:
   variables:
     ADEA_MR_SMOKE: '1'
   script:
+    - bun scripts/check-provenance.mjs
     - bun test --timeout=5000 apps/web/test/bounded-json-body.test.ts
     - node --test scripts/mr-qualification-split.test.mjs
 

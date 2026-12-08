@@ -1,37 +1,276 @@
-Copyright 2026 0xPlayerOne
+Adea
+Copyright (c) 2026 Andrew Mahoney-Fernandes (AndrewM-F)
 
-Adea is distributed under the Apache License, Version 2.0. You may obtain
-a copy of the License at:
+Adea is free software, distributed under the Apache License, Version 2.0. The
+terms are in LICENSE and at https://www.apache.org/licenses/LICENSE-2.0.
 
-https://www.apache.org/licenses/LICENSE-2.0
+This file is the notice Apache-2.0 section 4(d) asks us to carry. It records the
+works Adea contains portions of, who owns them, what licence each one is under,
+and where in this repository the portions live. It grants no rights of its own.
 
-Unless required by applicable law or agreed to in writing, software distributed
-under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-CONDITIONS OF ANY KIND, either express or implied. See the License for the
-specific language governing permissions and limitations under the License.
+--------------------------------------------------------------------------------
+THIRD-PARTY WORKS
 
-Dev View issue #395 contains portions substantially translated and modified from
-KiroCrew (https://github.com/kirodotdev/KiroCrew):
-Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-KiroCrew is licensed under the Apache License, Version 2.0, and includes
-software developed at Amazon.com, Inc. (https://www.amazon.com/).
+Adea contains code translated, ported and adapted from the worlds below. Each
+entry gives the upstream project, its address, the commit the portion was taken
+from where that was captured, the upstream copyright line, the licence, and the
+files here that carry it. Names in brackets are the identifiers used in the
+source comments.
 
-Dev View issue #395 contains portions substantially translated and modified from bb
-(https://github.com/get-bb/bb):
-Copyright (c) 2026 Michael Yong
-Licensed under the MIT License.
+Adea is not affiliated with, endorsed by or sponsored by any of these projects.
+Each one remains the property of its authors.
 
-Dev View issue #395 contains portions substantially translated and modified from Muxy
-(https://github.com/muxy-app/muxy):
-Copyright (c) 2026 Muxy
-Licensed under the MIT License.
+For every entry marked MIT, the permission notice in Appendix A applies,
+together with the copyright line given in that entry. For every entry marked
+Apache-2.0, the Apache License, Version 2.0 applies (LICENSE); where the upstream
+ships a NOTICE file, its attribution is reproduced in Appendix B.
 
-For the bb and Muxy portions, permission is hereby granted, free of charge, to
-any person obtaining a copy of this software and associated documentation files
-(the "Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish, distribute,
-sublicense, and/or sell copies of the Software, and to permit persons to whom
-the Software is furnished to do so, subject to the following conditions:
+1. Orca              MIT
+   https://github.com/stablyai/orca
+   Copyright (c) 2026 Lovecast Inc.
+   Revision d219a087441e7bf0f339d558561082fb8d5cfa54
+   Portions:
+     packages/types/src/machine-host.ts
+       sanitizeMachineLabel, FolderHostId
+     packages/types/src/project-folders.ts
+       ProjectFolder, resolveProjectFolder
+     packages/dev-view/src/machines/host-display.ts
+       resolveHostDisplay
+     packages/dev-view/src/sidebar/scan-preview-model.ts
+       add-repository scan flow, shared with KiroCrew below
+     packages/workspace-nav/src/host-mark.tsx
+       FolderHostMark
+     packages/dev-view/src/permissions/model.ts,
+     packages/dev-view/src/permissions/permissions-pane.tsx
+       permission status model and pane
+     packages/dev-view/src/computeruse/computeruse-model.ts
+       status pane structure and availability strings
+     apps/desktop/shell/src/herdr-core/machine-meta.ts
+       removed-SSH-host tombstones
+     apps/desktop/shell/src/dev-runtime/worktrees/
+       concurrency.ts, identity.ts, name-pool.ts, prepared-pool.ts,
+       retired-names.ts, service.ts, trash.ts
+     apps/desktop/shell/src/dev-runtime/discovery/families.ts,
+     apps/desktop/shell/src/dev-runtime/discovery/probe.ts
+       TUI agent detection, shared with Zeron below
+     apps/desktop/shell/src/dev-runtime/browser/lane-registry.ts,
+     apps/desktop/shell/src/dev-runtime/browser/cookie-import.ts,
+     apps/desktop/shell/src/dev-runtime/browser/screencast.ts
+     apps/desktop/shell/src/dev-runtime/devices/
+       inventory.ts, engine.ts, providers.ts, device-sessions.ts
+     apps/desktop/shell/src/dev-runtime/computeruse/capability.ts,
+     apps/desktop/shell/src/dev-runtime/computeruse/engine.ts
+     apps/desktop/shell/src/desktop-permissions.ts
+
+2. bb                MIT
+   https://github.com/get-bb/bb
+   Copyright (c) 2026 Michael Yong
+   Revisions f5af70c (thread-view), 7d57800665179cc13d3dabe3f7147e6cfea68140
+   (model picker)
+   Portions:
+     packages/dev-view/src/chat/model/work-log.ts,
+     packages/dev-view/src/chat/model/work-view.ts
+       tool-call kinds, titles, grouping and folding, work detail
+     packages/dev-view/src/terminal/transport.ts
+       terminal websocket transport
+     packages/dev-view/src/layout/operations.ts,
+     packages/dev-view/src/layout/persistence.ts
+       layout operations and persistence, shared with Muxy below
+     apps/desktop/shell/src/dev-runtime/worktrees/include-copy.ts,
+     apps/desktop/shell/src/dev-runtime/worktrees/merge.ts
+       .worktreeinclude behaviour
+     the chat view's model selector (harness tabs over a search box and a list
+     of models)
+
+3. t3code            MIT
+   https://github.com/pingdotgg/t3code
+   Copyright (c) 2026 T3 Tools Inc.
+   Revisions 9b419ae7f490f6e7a626c151ea2c251f47e06882 (SSH config),
+   b883156e269de2002873aebdef6019f336b687a7 (new-thread page),
+   63130cf7 (work log), 5211acfe95a0c6d82a60e2524b5e46b47fe67a3e (installers)
+   Portions:
+     apps/web/src/components/dev-session-launch.tsx
+       draft hero, project heading, composer surface, branch toolbar
+     apps/desktop/shell/src/herdr-core/ssh-config.ts
+       SSH host discovery, Include globs and known_hosts reading
+     scripts/install.sh, scripts/install.ps1
+       the terminal installers
+     packages/dev-view/src/browser/
+       browser-pane.tsx, annotation-model.ts, annotation-surface-model.ts,
+       mini-preview-layout.ts, ports-model.ts
+     packages/dev-view/src/sidebar/
+       project-picker.tsx, project-picker-model.ts, t3-browse-path.ts,
+       folder-discovery.ts
+     packages/dev-view/src/editor/
+       file-preview.ts, editor-tabs.ts
+     packages/dev-view/src/files/files-model.ts,
+     packages/dev-view/src/files/files-pane.tsx
+     packages/workspace-nav/src/host-mark.tsx
+       EnvironmentMachineIcon
+     packages/types/src/project-folders.ts
+       canonicalGitRemoteKey
+     apps/desktop/shell/src/dev-runtime/projects/browse.ts,
+     apps/desktop/shell/src/dev-runtime/projects/create-new.ts
+     apps/desktop/shell/src/dev-runtime/browser/port-inventory.ts,
+     apps/desktop/shell/src/dev-runtime/browser/cookie-import.ts
+
+4. KiroCrew          Apache-2.0
+   https://github.com/kirodotdev/KiroCrew
+   Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+   Revision 283e136c0f902e965a535a7c9548c57c7504fed0
+   Portions:
+     apps/web/src/lib/workspace-history.ts
+       routeHistoryPosition
+     apps/desktop/shell/src/dev-runtime/projects/scan.ts
+       project scanning, from project_scan.py
+     packages/dev-view/src/dev-workspace-entry.tsx
+       sidebar and side-panel structure
+     packages/dev-view/src/sidebar/github-import-model.ts,
+     packages/dev-view/src/sidebar/repo-registry-panel.tsx
+       import and registry panels
+     packages/dev-view/src/sidebar/scan-preview-model.ts
+       with Orca above
+     packages/workspace-ui/src/app-library-page.tsx,
+     packages/workspace-ui/src/plugins.ts
+       library pattern and categoryCounts
+     packages/ui/src/styles/conventional-workspace.css
+     the catalog browser: plugins-dialog.tsx injects the verified plugin
+     catalog and install callbacks into @adea-ai/ui's catalog-browser
+     composite. KiroCrew's React/runtime, catalog transport, account and
+     entitlement state, and its installation and execution authority are not
+     part of Adea; Adea keeps catalog verification, permission decisions,
+     installation and activation. KiroCrew's /apps App Library launchpad is
+     not part of this port either: Adea's App Library is its own core view.
+
+5. Muxy              Apache-2.0
+   https://github.com/muxy-app/muxy
+   Copyright (c) 2026 Muxy
+   Portions:
+     packages/dev-view/src/layout/operations.ts,
+     packages/dev-view/src/layout/persistence.ts
+       split-layout model, with bb above
+
+6. Zeron             MIT
+   https://github.com/zeronsh/zeron
+   Copyright (c) 2026 Wing
+   Revision 30a9a9537c5ec96226c87f4bf349b6f77c5dfb59
+   Portions:
+     apps/desktop/shell/src/dev-runtime/discovery/families.ts,
+     apps/desktop/shell/src/dev-runtime/discovery/probe.ts
+       per-driver observation; Rust driver detection from crates/harness
+     packages/workspace-ui/src/appearance-rows.tsx, and the appearance
+     preferences and theme library, which now live in the @adea-ai/ui package
+
+7. Buzz              Apache-2.0
+   https://github.com/block/buzz
+   Copyright (c) 2026 Block, Inc.
+   Revision eed74bde
+   Portions:
+     apps/desktop/shell/src/dev-runtime/browser/screencast.ts
+       bounded screencast handling
+
+8. Terax             Apache-2.0
+   https://github.com/crynta/terax-ai
+   Copyright the Terax authors
+   Revision 8d68145
+   Portions:
+     packages/dev-view/src/file-icons/engine.ts,
+     packages/dev-view/src/file-icons/maps.ts
+     packages/dev-view/src/source-control/source-control-pane.tsx,
+     packages/dev-view/src/source-control/source-control-model.ts
+       commit box, stage boxes, hover discard, list keys
+     packages/ui/src/styles/dev-view.css
+       sidebar rail, Files and Source control switcher
+
+9. ccusage           MIT
+   https://github.com/ccusage/ccusage
+   Copyright (c) 2025 ryoppippi
+   Portions:
+     packages/dev-view/src/usage-app/ccusage-mark.tsx
+     apps/web/public/third-party/ccusage-logo.svg
+     Both are unmodified upstream assets, used to name the tool they mark.
+
+10. Lobe Icons       MIT
+    https://github.com/lobehub/lobe-icons
+    Copyright (c) 2023 LobeHub
+    Portions:
+      packages/dev-view/src/harness-mark-more.ts
+        path data for Cursor, Kiro, Devin, Hermes, Kilo, Gemini CLI, Qwen Code,
+        Goose, Copilot CLI, Amp and Kimi, via @lobehub/icons-static-svg
+      Each mark is the property of its owner and is shown only to name that
+      harness.
+
+11. Catppuccin VS Code icons  MIT
+    https://github.com/catppuccin/vscode-icons
+    Copyright (c) 2023 Catppuccin, Copyright (c) 2023 thang-nm
+    Portions: the file and folder icon artwork, via @iconify-json/catppuccin.
+
+12. Nerd Fonts       MIT
+    https://github.com/ryanoasis/nerd-fonts
+    Copyright (c) 2014 Ryan L McIntyre
+    Portions:
+      apps/web/public/fonts/symbols-nerd-font-mono.ttf
+      Symbols Nerd Font Mono v3.4.0, unmodified. The glyphs it collects keep
+      their own licences, listed at
+      https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE.
+
+13. opencode         MIT
+    https://github.com/opencode-ai/opencode
+    Copyright (c) 2025 Kujtim Hoxha
+    Portions:
+      apps/desktop/tests/fixtures/opencode-plugin-1.19.6.MIT.txt
+      The plugin manifest fixture keeps the upstream licence text.
+
+14. skills           MIT
+    https://github.com/vercel-labs/skills
+    Copyright (c) 2026 Vercel, Inc.
+    Pinned to 1.9.0. Portions:
+      apps/desktop/shell/src/dev-runtime/skills/upstream.ts, digest.ts,
+      locks.ts, lock-writer.ts
+      Adea reimplements the folder digest and lock-file formats so it and
+      `npx skills` agree on the same files. Each skill a person installs keeps
+      its own licence and source, which Adea records and shows separately; this
+      notice grants nothing for those skills.
+
+15. GitButler         logo only
+    https://github.com/gitbutlerapp/gitbutler
+    Copyright 2023-2024 GitButler Inc.
+    Portions:
+      packages/dev-view/src/gitbutler/mark.tsx
+      apps/web/public/third-party/gitbutler-logo.png
+      The mark is used only to credit the tool it names.
+
+Reference only. No code from these was copied: Zed
+(https://github.com/zed-industries/zed, Apache-2.0, Copyright 2022 - 2025 Zed
+Industries, Inc.) for the shape of the git gutter in
+packages/dev-view/src/editor/git-gutter.ts; and the permission tiers in
+packages/types/src/peer-dev.ts, which follow Orca's and t3code's models without
+copying their code.
+
+--------------------------------------------------------------------------------
+APPENDIX A — MIT PERMISSION NOTICE
+
+The permission notice below applies to every portion marked MIT above, together
+with the copyright line given in its entry:
+
+  Copyright (c) 2026 Michael Yong                        (bb)
+  Copyright (c) 2026 T3 Tools Inc.                       (t3code)
+  Copyright (c) 2026 Lovecast Inc.                       (Orca)
+  Copyright (c) 2026 Wing                                (Zeron)
+  Copyright (c) 2025 ryoppippi                           (ccusage)
+  Copyright (c) 2023 LobeHub                             (Lobe Icons)
+  Copyright (c) 2023 Catppuccin                          (Catppuccin VS Code icons)
+  Copyright (c) 2023 thang-nm                            (Catppuccin VS Code icons)
+  Copyright (c) 2014 Ryan L McIntyre                     (Nerd Fonts)
+  Copyright (c) 2025 Kujtim Hoxha                        (opencode)
+  Copyright (c) 2026 Vercel, Inc.                        (skills)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
@@ -44,414 +283,23 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Dev View issue #422 contains portions substantially translated and modified from
-t3code (https://github.com/pingdotgg/t3code):
-Copyright (c) 2026 T3 Tools Inc.
-Licensed under the MIT License.
+--------------------------------------------------------------------------------
+APPENDIX B — UPSTREAM NOTICES REPRODUCED
 
-The terminal installers `scripts/install.sh` and `scripts/install.ps1` are
-modified from t3code's `scripts/install.sh` and `scripts/install.ps1`
-(https://github.com/pingdotgg/t3code) at revision
-`5211acfe95a0c6d82a60e2524b5e46b47fe67a3e`:
-Copyright (c) 2026 T3 Tools Inc.
-Licensed under the MIT License.
+KiroCrew ships this attribution in its NOTICE file, and Apache-2.0 section 4(d)
+requires it to travel with the portions listed under KiroCrew above:
 
-Dev View issue #422 contains portions substantially translated and modified from
-orca (https://github.com/stablyai/orca):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License.
+  KiroCrew
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+  KiroCrew is licensed under the Apache License, Version 2.0, and includes
+  software developed at Amazon.com, Inc. (https://www.amazon.com/).
 
-Dev View issue #422 contains portions published under the Apache License,
-Version 2.0 from Buzz (https://github.com/block/buzz):
-Copyright (c) 2026 Block, Inc.
-Buzz is licensed under the Apache License, Version 2.0.
+Buzz is licensed under the Apache License, Version 2.0. Copyright (c) 2026
+Block, Inc. This notice was not published with a NOTICE file; the Apache-2.0
+attribution above and the licence text in LICENSE apply.
 
-Dev View issue #425 contains portions substantially translated and modified from
-Zeron (https://github.com/zeronsh/zeron):
-Copyright (c) 2026 Wing
-Licensed under the MIT License.
+Terax is licensed under the Apache License, Version 2.0. Copyright the Terax
+authors. Likewise published without a NOTICE file.
 
-Dev View issue #425 contains portions substantially translated and modified from
-KiroCrew (https://github.com/kirodotdev/KiroCrew):
-Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-KiroCrew is licensed under the Apache License, Version 2.0, and includes
-software developed at Amazon.com, Inc. (https://www.amazon.com/).
-
-The shared catalog browser selected for issue #425 translates
-`website/src/pages/apps/DiscoverPage.tsx` and
-`website/src/components/appstore/CategoryRail.tsx` at revision
-`283e136c0f902e965a535a7c9548c57c7504fed0`; the nearest tests are
-`website/playwright/apps.spec.ts` and
-`website/src/test/appstoreCategories.test.ts`. Its public Solid presentation
-lives in `@adea-ai/ui/components/composites/catalog-browser`, and Adea's
-`plugins-dialog.tsx` injects the verified plugin catalog and install callbacks.
-KiroCrew's React/runtime, catalog transport, account/entitlement state, and
-installation/execution authority are excluded. Its `/apps/library` core-app
-launchpad is excluded as well; Adea's #757 App Library remains the separate
-core-view and rail-management flow. Adea retains catalog verification,
-permission decisions, installation, and activation authority.
-
-For the Zeron, t3code, and orca portions, permission is hereby granted, free of
-charge, to any
-person obtaining a copy of this software and associated documentation files
-(the "Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish, distribute,
-sublicense, and/or sell copies of the Software, and to permit persons to whom
-the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-M10 issue #30 contains portions substantially translated and modified from Zeron
-(https://github.com/zeronsh/zeron):
-Copyright (c) 2026 Wing
-Licensed under the MIT License.
-
-M10 issue #30 contains portions substantially translated and modified from Orca
-(https://github.com/stablyai/orca):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License.
-
-For the M10 issue #30 Zeron and Orca portions, permission is hereby granted,
-free of charge, to any person obtaining a copy of this software and associated
-Dev View issue #397 contains portions substantially translated and modified from
-Orca (https://github.com/stablyai/orca):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License.
-
-Dev View issue #397 contains portions substantially translated and modified from bb
-(https://github.com/get-bb/bb):
-Copyright (c) 2026 Michael Yong
-Licensed under the MIT License.
-
-For the Orca and issue-#397 bb portions, permission is hereby granted, free of
-charge, to any person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the Software without
-restriction, including without limitation the rights to use, copy, modify,
-merge, publish, distribute, sublicense, and/or sell copies of the Software, and
-to permit persons to whom the Software is furnished to do so, subject to the
-following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Dev View issue #396 contains portions substantially translated and modified from
-t3code (https://github.com/pingdotgg/t3code):
-Copyright (c) 2026 T3 Tools Inc.
-Licensed under the MIT License.
-
-Dev View issue #396 contains portions substantially translated and modified from bb
-(https://github.com/get-bb/bb):
-Copyright (c) 2026 Michael Yong
-Licensed under the MIT License.
-
-Dev View issue #396 contains portions substantially translated and modified from
-Orca (https://github.com/stablyai/orca):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License.
-
-Dev View issue #396 contains portions substantially translated and modified from
-Buzz (https://github.com/block/buzz):
-Copyright 2026 Block, Inc.
-Licensed under the Apache License, Version 2.0.
-
-For the t3code, bb, and Orca portions, permission is hereby granted, free of
-charge, to any person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the Software without
-restriction, including without limitation the rights to use, copy, modify,
-merge, publish, distribute, sublicense, and/or sell copies of the Software,
-and to permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-For the Buzz portions, the material is used under the Apache License,
-Version 2.0 (the "License"); you may obtain a copy of the License at
-
-http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software distributed
-under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-CONDITIONS OF ANY KIND, either express or implied. See the License for the
-specific language governing permissions and limitations under the License.
-
-Dev View issue #471 contains portions substantially translated and modified from
-Orca (https://github.com/stablyai/orca):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License.
-
-For the issue-#471 Orca portions, permission is hereby granted, free of charge,
-to any person obtaining a copy of this software and associated documentation
-files (the "Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish, distribute,
-sublicense, and/or sell copies of the Software, and to permit persons to whom
-the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Dev View issue #398 contains portions substantially translated and modified from
-KiroCrew (https://github.com/kirodotdev/KiroCrew):
-Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-KiroCrew is licensed under the Apache License, Version 2.0, and includes
-software developed at Amazon.com, Inc. (https://www.amazon.com/).
-
-Dev View issue #398 contains portions substantially translated and modified from
-orca (https://github.com/stablyai/orca):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License.
-
-For the issue-#398 orca portions, permission is hereby granted, free of charge,
-to any person obtaining a copy of this software and associated documentation
-files (the "Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish, distribute,
-sublicense, and/or sell copies of the Software, and to permit persons to whom
-the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-Dev View issue #472 contains portions substantially translated and modified from
-Orca (https://github.com/stablyai/orca):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License.
-
-For the issue-#472 Orca portions, permission is hereby granted, free of charge,
-to any person obtaining a copy of this software and associated documentation
-files (the "Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish, distribute,
-sublicense, and/or sell copies of the Software, and to permit persons to whom
-the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Integrated workspace history (issue #757) contains portions substantially
-translated and modified from KiroCrew routeHistoryPosition.ts and
-NavHistoryArrows.tsx at 283e136c0f902e965a535a7c9548c57c7504fed0.
-Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-Licensed under the Apache License, Version 2.0, with the KiroCrew
-acknowledgments above retained.
-
-Dev View's New Thread page (`apps/web/src/components/dev-session-launch.tsx`)
-contains portions translated to Solid and modified from t3code
-(https://github.com/pingdotgg/t3code) at revision
-`b883156e269de2002873aebdef6019f336b687a7`: `ChatView.tsx` (draft-hero layout),
-`chat/DraftHeroProjectHeading.tsx`, `chat/ComposerSurface.tsx` and
-`BranchToolbar.tsx`:
-Copyright (c) 2026 T3 Tools Inc.
-Licensed under the MIT License; the permission notice given above for the
-t3code portions applies to these portions as well.
-
-SSH host discovery for adding machines
-(`apps/desktop/shell/src/herdr-core/ssh-config.ts`: `parseSshConfigLine`, the
-Include glob, Host rules and `discoverSshHosts` with its known_hosts reading)
-contains portions translated and modified from t3code
-(https://github.com/pingdotgg/t3code) at revision
-`9b419ae7f490f6e7a626c151ea2c251f47e06882`, `packages/ssh/src/config.ts`:
-Copyright (c) 2026 T3 Tools Inc.
-Licensed under the MIT License; the permission notice given above for the
-t3code portions applies to these portions as well.
-
-Machine labels (`sanitizeMachineLabel` in `packages/types/src/machine-host.ts`)
-are translated and modified from Orca (https://github.com/stablyai/orca) at
-revision `d219a087441e7bf0f339d558561082fb8d5cfa54`,
-`src/shared/remote-runtime/pairing/device-key-proof.ts` (`sanitizeDeviceLabel`),
-and removed SSH hosts are remembered after Orca's `RemovedSshTargetTombstone`
-(`apps/desktop/shell/src/herdr-core/machine-meta.ts`):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License; the permission notice given above for the
-Orca portions applies to these portions as well.
-
-Folder hosts and host marks (`FolderHostId` in
-`packages/types/src/machine-host.ts`, `resolveHostDisplay` in
-`packages/dev-view/src/machines/host-display.ts` and `FolderHostMark` in
-`packages/workspace-nav/src/host-mark.tsx`) are translated and modified from
-Orca (https://github.com/stablyai/orca) at revision
-`d219a087441e7bf0f339d558561082fb8d5cfa54`,
-`src/shared/execution-host/execution-host.ts` (`ExecutionHostId`),
-`src/shared/execution-host/host-display-resolution.ts` (`resolveHostDisplay`),
-`src/renderer/src/components/host-picker/host-row-icon.tsx` and
-`src/renderer/src/components/sidebar/workspace-card/identity/worktree-card-header-items.tsx`
-(`WorktreeCardRuntimeHostMark`):
-Copyright (c) 2026 Lovecast Inc.
-Licensed under the MIT License; the permission notice given above for the
-Orca portions applies to these portions as well. The machine kinds the mark
-draws follow t3code's `EnvironmentMachineIcon.tsx`
-(https://github.com/pingdotgg/t3code): Copyright (c) 2026 T3 Tools Inc.,
-licensed under the MIT License; the permission notice given above for the
-t3code portions applies to it as well.
-
-Project folders (`ProjectFolder` and `resolveProjectFolder` in
-`packages/types/src/project-folders.ts`) are translated and modified from Orca
-(https://github.com/stablyai/orca) at revision
-`d219a087441e7bf0f339d558561082fb8d5cfa54`,
-`src/shared/project/project-types.ts` (`ProjectHostSetup`) and
-`src/shared/execution-host/worktree-execution-host-resolution.ts`
-(`resolveWorktreeExecutionHost`): Copyright (c) 2026 Lovecast Inc. Licensed
-under the MIT License; the permission notice given above for the Orca portions
-applies to these portions as well. The repository identity
-(`canonicalGitRemoteKey` in the same file) is translated and modified from
-t3code (https://github.com/pingdotgg/t3code) at revision
-`9b419ae7f490f6e7a626c151ea2c251f47e06882`, `packages/shared/src/git.ts`
-(`parseGitRemoteRepository`, `canonicalRepositoryPath`): Copyright (c) 2026 T3
-Tools Inc. Licensed under the MIT License; the permission notice given above
-for the t3code portions applies to these portions as well.
-
-Dev View file and folder icons (`packages/dev-view/src/file-icons/`) are
-adapted from the Terax explorer icon engine
-(https://github.com/crynta/terax-ai, `src/modules/explorer/lib/iconEngine.ts`,
-`iconResolver.ts` and `FileIcon.tsx`). Licensed under the Apache License,
-Version 2.0. The Files / Source control switcher follows Terax's
-`SidebarRail.tsx`.
-
-The Dev View Source control pane's layout and list model
-(`packages/dev-view/src/source-control/source-control-pane.tsx` and
-`changeEntries` in `source-control-model.ts`: a commit box over one Changes list
-with a stage box per row and one for the list, hover Discard and the list keys)
-are adapted from the Terax source control panel
-(https://github.com/crynta/terax-ai,
-`src/modules/source-control/SourceControlPanel.tsx` and
-`useSourceControlPanel.ts`, revision
-`8d68145`). Copyright the Terax authors. Licensed under the Apache License,
-Version 2.0.
-
-The icons themselves come from the Catppuccin VS Code icon theme
-(https://github.com/catppuccin/vscode-icons), distributed as
-@iconify-json/catppuccin:
-Copyright (c) 2021 Catppuccin
-Licensed under the MIT License; the MIT permission notice given above applies.
-
-The harness marks in `packages/dev-view/src/harness-mark-more.ts` (Cursor, Kiro,
-Devin, Hermes, Kilo, Gemini CLI, Qwen Code, Goose, Copilot CLI, Amp and Kimi)
-are path data from Lobe Icons (https://github.com/lobehub/lobe-icons),
-distributed as @lobehub/icons-static-svg:
-Copyright (c) 2023 LobeHub
-Licensed under the MIT License; the MIT permission notice given above applies.
-Each mark is the property of its owner and is shown only to name that harness.
-
-The chat view's model selector (harness tabs above a search box and a list of
-the selected harness's models) follows bb's `ModelReasoningPicker.tsx`
-(https://github.com/get-bb/bb) at revision
-`7d57800665179cc13d3dabe3f7147e6cfea68140`:
-Copyright (c) 2026 Michael Yong
-Licensed under the MIT License; the MIT permission notice given above applies.
-
-The Dev terminal bundles Symbols Nerd Font Mono from Nerd Fonts
-(https://github.com/ryanoasis/nerd-fonts) v3.4.0, unmodified, as
-apps/web/public/fonts/symbols-nerd-font-mono.ttf:
-Copyright (c) 2014 Ryan L McIntyre
-Licensed under the MIT License (the same terms as the bb and Muxy portions above).
-The glyphs it collects keep their own licenses, listed at
-https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE.
-
-The skills manager (apps/desktop/shell/src/dev-runtime/skills) depends on the `skills` package
-(https://github.com/vercel-labs/skills), pinned to 1.9.0, and reimplements its folder digest and
-its lock file formats so ADEA and `npx skills` agree on the same files (digest.ts, lock-writer.ts,
-locks.ts). The package's license follows. Each skill a person installs keeps its own license and
-source, which ADEA records and shows separately; this notice grants nothing for those skills.
-
-MIT License
-
-Copyright (c) 2026 Vercel, Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-The conversation transcript model in `packages/dev-view/src/chat/model/work-log.ts`
-and `work-view.ts` (tool-call kinds, titles, the grouping and folding of a turn's
-work and output detail; the summary sentences and fold labels themselves are
-drawn by @adea-ai/ui's WorkSummary and TurnFold) contains portions substantially translated and modified from bb
-(https://github.com/get-bb/bb), `packages/thread-view`, at revision `f5af70c`:
-Copyright (c) 2026 Michael Yong
-Licensed under the MIT License.
-
-It also contains portions substantially translated and modified from t3code
-(https://github.com/pingdotgg/t3code),
-`packages/client-runtime/src/work-log/presentation.ts` and
-`packages/shared/src/toolActivity.ts`, at revision `63130cf7`:
-Copyright (c) 2026 T3 Tools Inc.
-Licensed under the MIT License.
-
-For these bb and t3code portions, permission is hereby granted, free of charge,
-to any person obtaining a copy of this software and associated documentation
-files (the "Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish, distribute,
-sublicense, and/or sell copies of the Software, and to permit persons to whom
-the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Muxy is licensed under the Apache License, Version 2.0. Copyright (c) 2026 Muxy.
+Likewise published without a NOTICE file.
