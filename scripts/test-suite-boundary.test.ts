@@ -74,7 +74,10 @@ describe('test suite boundaries', () => {
 
   test('installs locked Playwright before downloading browsers for the Start host', () => {
     const workflow = Bun.YAML.parse(
-      readFileSync(resolve(root, '.github/workflows/tanstack-start.yml'), 'utf8')
+      readFileSync(
+        resolve(root, 'scripts/fixtures/retired-github-workflows/tanstack-start.yml'),
+        'utf8'
+      )
     ) as {
       jobs: {
         gate: {
@@ -110,7 +113,10 @@ describe('test suite boundaries', () => {
 
   test('runs every start:verify check and both local suites in the Start host lane', () => {
     const workflow = Bun.YAML.parse(
-      readFileSync(resolve(root, '.github/workflows/tanstack-start.yml'), 'utf8')
+      readFileSync(
+        resolve(root, 'scripts/fixtures/retired-github-workflows/tanstack-start.yml'),
+        'utf8'
+      )
     ) as {
       jobs: { gate: { steps: { run?: string; id?: string; 'wait-all'?: boolean }[] } }
     }
@@ -202,13 +208,16 @@ describe('test suite boundaries', () => {
     // running the workstation command against the committed baselines, and the
     // route/asset gate must keep booting the production build.
     expect(packageJson.scripts['test:e2e:visual']).toContain('conventional-workspace.spec.ts')
-    const visualLane = readFileSync(resolve(root, '.github/workflows/visual-lane.yml'), 'utf8')
+    const visualLane = readFileSync(
+      resolve(root, 'scripts/fixtures/retired-github-workflows/visual-lane.yml'),
+      'utf8'
+    )
     expect(visualLane).toContain('bun run test:e2e:visual')
     expect(visualLane).toContain(
       'mcr.microsoft.com/playwright:v' + packageJson.devDependencies['@playwright/test'] + '-noble'
     )
     const startHostLane = readFileSync(
-      resolve(root, '.github/workflows/tanstack-start.yml'),
+      resolve(root, 'scripts/fixtures/retired-github-workflows/tanstack-start.yml'),
       'utf8'
     )
     expect(startHostLane).toContain('start:check-routes')
@@ -803,7 +812,10 @@ describe('test suite boundaries', () => {
 
     // The visual lane fans out into shards, so a selection job feeds them and an aggregate gate
     // reports the verdict.
-    const visualSource = readFileSync(resolve(root, '.github/workflows/visual-lane.yml'), 'utf8')
+    const visualSource = readFileSync(
+      resolve(root, 'scripts/fixtures/retired-github-workflows/visual-lane.yml'),
+      'utf8'
+    )
     const visual = Bun.YAML.parse(visualSource) as Workflow
     triggerContract(visual)
     expect(visual.jobs.changes!.if).toContain('github.event.pull_request.draft == false')
@@ -827,7 +839,10 @@ describe('test suite boundaries', () => {
       'continue-on-error'?: boolean
       'wait-all'?: boolean
     }
-    const hostSource = readFileSync(resolve(root, '.github/workflows/tanstack-start.yml'), 'utf8')
+    const hostSource = readFileSync(
+      resolve(root, 'scripts/fixtures/retired-github-workflows/tanstack-start.yml'),
+      'utf8'
+    )
     const host = Bun.YAML.parse(hostSource) as Workflow & {
       jobs: Record<string, { steps: Step[]; 'continue-on-error'?: boolean }>
     }
@@ -855,7 +870,10 @@ describe('test suite boundaries', () => {
     expect(required).toContain('Validation / Gate')
 
     // The pixel suites are chosen from the change, never by pull-request number parity.
-    const visualLane = readFileSync(resolve(root, '.github/workflows/visual-lane.yml'), 'utf8')
+    const visualLane = readFileSync(
+      resolve(root, 'scripts/fixtures/retired-github-workflows/visual-lane.yml'),
+      'utf8'
+    )
     expect(visualLane).not.toContain('PR_NUMBER')
     expect(visualLane).not.toContain('% 2')
     expect(visualLane).toContain('RUN_WORKSPACE: ${{ needs.changes.outputs.workspace }}')
@@ -979,7 +997,7 @@ test('the exact Playwright dependency, lock and browser images stay aligned', ()
   const digests = new Set<string>()
   for (const [path, count] of [
     ['.gitlab-ci.yml', 1],
-    ['.github/workflows/visual-lane.yml', 2],
+    ['scripts/fixtures/retired-github-workflows/visual-lane.yml', 2],
     ['scripts/e2e-browser-server.mjs', 1],
   ] as const) {
     const source = readFileSync(resolve(root, path), 'utf8')

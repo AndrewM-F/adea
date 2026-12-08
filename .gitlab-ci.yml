@@ -467,7 +467,6 @@ cloudflare-preview-guard:
     - !reference [.adea-rules, skip-main-push]
     - changes:
         - .gitlab-ci.yml
-        - .github/workflows/cloudflare-production.yml
         - apps/web/cloudflare.config.ts
         - apps/web/wrangler.config.ts
         - apps/web/wrangler.jsonc

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 const root = new URL('..', import.meta.url).pathname
 const workflow = Bun.YAML.parse(
-  readFileSync(join(root, '.github/workflows/review-policy.yml'), 'utf8')
+  readFileSync(join(root, 'scripts/fixtures/retired-github-workflows/review-policy.yml'), 'utf8')
 ) as Record<string, any>
 // YAML 1.1 reads the unquoted key `on` as the boolean true.
 const triggers = (workflow.on ?? workflow[String(true)]) as Record<string, { types: string[] }>

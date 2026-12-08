@@ -88,7 +88,11 @@ describe('desktop cloud-origin pin', () => {
     // the framework's release-assets workflow and the branch-only Windows
     // installer qualification) marks its bundled client as a release.
     const workflows = join(root, '.github/workflows')
-    for (const name of await readdir(workflows)) {
+    const names = await readdir(workflows).catch((error) => {
+      if (error?.code !== 'ENOENT') throw error
+      return []
+    })
+    for (const name of names) {
       if (!/\.ya?ml$/.test(name)) continue
       const workflow = await readFile(join(workflows, name), 'utf8')
       expect(workflow).not.toContain('ADEA_ALLOW_HOSTED_CLOUD')

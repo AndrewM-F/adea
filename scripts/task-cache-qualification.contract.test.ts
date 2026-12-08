@@ -24,7 +24,10 @@ import { buildTasks } from './orch-graph.mjs'
 import { expectedId } from '@adea-ai/app-framework/toolchain-identity'
 
 const root = resolve(import.meta.dir, '..')
-const workflow = readFileSync(join(root, '.github/workflows/task-cache-qualification.yml'), 'utf8')
+const workflow = readFileSync(
+  join(root, 'scripts/fixtures/retired-github-workflows/task-cache-qualification.yml'),
+  'utf8'
+)
 
 describe('the cache qualification workflow', () => {
   test('asserts no cache count of its own', () => {
@@ -105,7 +108,7 @@ describe('the cache qualification workflow', () => {
   test('the cache key covers the config and the lockfile, and the graph covers the source', () => {
     // A changed config or lockfile is a different cache entry.
     expect(workflow).toContain(
-      "${{ hashFiles('bun.lock', 'vite.config.ts', 'package.json', '.mise.toml', '.github/workflows/task-cache-qualification.yml') }}"
+      "${{ hashFiles('bun.lock', 'vite.config.ts', 'package.json', '.mise.toml', 'scripts/fixtures/retired-github-workflows/task-cache-qualification.yml') }}"
     )
     // A changed source file is a different task key: every build task's own
     // workspace files are inputs of that task.

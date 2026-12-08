@@ -31,7 +31,7 @@
    computed-style e2e in apps/web/e2e/conventional-workspace.spec.ts. The
    cascade position is engine-defined and identical in every browser; the
    2026-10-06 linux/darwin lane divergence was the visual lane's cold-start
-   stylesheet assembly transient (see .github/workflows/visual-lane.yml), not
+   stylesheet assembly transient (see scripts/fixtures/retired-github-workflows/visual-lane.yml), not
    an engine or layer-ordering difference. */
 [role='dialog'][data-variant] [data-slot='sheet-header'],
 [role='dialog'][data-variant] [data-slot='sheet-footer'] {

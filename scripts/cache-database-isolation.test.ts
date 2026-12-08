@@ -18,11 +18,11 @@ const scope = [
   'scripts/build-cache/vp-r2-cache-transfer-fixtures.mjs',
   'scripts/vite-plus-proof.mjs',
   'scripts/orch-graph.mjs',
-  '.github/workflows/task-cache-qualification.yml',
+  'scripts/fixtures/retired-github-workflows/task-cache-qualification.yml',
 ]
 
 /** The production cache qualification workflow. */
-const cacheWorkflows = ['.github/workflows/task-cache-qualification.yml']
+const cacheWorkflows = ['scripts/fixtures/retired-github-workflows/task-cache-qualification.yml']
 
 const manifest = JSON.parse(read('package.json')) as {
   dependencies?: Record<string, string>

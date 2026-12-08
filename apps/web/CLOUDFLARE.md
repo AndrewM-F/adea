@@ -88,7 +88,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
 `apps/web`) still use the built output automatically, and no step rewrites
 `wrangler.jsonc`.
 
-## One-time setup (Worker + GitHub Actions)
+## One-time setup (Worker + release tooling)
 
 1. **Worker name.** `cloudflare.config.ts` sets `octy-web` (renamed from
    `adea-web`, which was renamed from `agent-hq-web`); `wrangler.jsonc` carries
@@ -97,25 +97,13 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    Keep dashboard and config in agreement, otherwise CLI deploys miss the
    Worker. The name
    `adea-web` now belongs to the static company site in `adea-ai/site`.
-2. **GitHub Actions deployment.** The repository-owned
-   `.github/workflows/cloudflare-production.yml` calls the shared Code Foundry
-   Cloudflare workflow; it currently pins `v1.49.0`. Earlier release `v1.36.4` omitted the production Build Output
-   before prebuilt upload and failed with "no root config found" despite a
-   successful Vite build. Configure these repository secrets:
-   - `CLOUDFLARE_API_TOKEN`: scoped to deploy the `octy-web` Worker
-   - `CLOUDFLARE_ACCOUNT_ID`: `aa2dc82d7e02aff12b77800a8201df3f`
-     The workflows pass `deploy-tool: cf`: production runs
-     `cf-wrangler build` + `cf deploy --prebuilt`, previews run
-     `cf-wrangler build --mode preview` + `cf previews deploy --prebuilt`.
-     Verify the PR preview before merging and the production run on the resulting
-     main commit. The required validation checks do not include the post-merge
-     production deployment. After the first successful Actions deployment, disable
-     the old Cloudflare Workers Builds GitHub integration so there is one deploy
-     owner and no duplicate builds.
-     Do NOT use the app's plain `bun run build` for a workflow trigger (it does
-     not stage the workspace dependencies), and do NOT add a `build` block to
-     `wrangler.jsonc` (`no_bundle` is set because Vite already produced a
-     bundled entry).
+2. **Protected deployment.** The GitLab validation pipeline builds the
+   deployable Worker without credentials. The reviewed production path is
+   [Local Release](https://gitlab.com/adea-ai/misc/local-release), step
+   `release-local.sh web adea`. It starts in dry-run mode. Production
+   deployment requires verified GitLab evidence, the scoped Cloudflare
+   credentials and explicit operator activation. The old GitHub Actions
+   workflow is no longer executable.
 3. **Hyperdrive (edge connection pooling).** `adea-db` (id in `wrangler.jsonc`)
    fronts the Railway-managed PostgreSQL. Hyperdrive provides the pooling, so
    the origin is the database's own direct endpoint. The intended runtime role
@@ -223,16 +211,12 @@ subscribes to the router history in `src/start/router.tsx`.
 
 ## Database migrations
 
-- **Cloudflare:** `.github/workflows/cloudflare-db-migrate.yml` runs
-  `bun run db:verify` on pushes to `main` that change
-  `packages/db/drizzle/**`, the verifier, or the workflow. It also supports
-  manual runs and uses the `DATABASE_MIGRATION_URL` repository secret (an
-  unpooled migration role with `sslmode=require`).
-- Migration and production deployment run as independent workflows. The
-  production workflow runs on every push to `main`; it does not wait for the
-  migration workflow, and a migration failure does not automatically fail the
-  deployment. Keep schema changes backward-compatible, and confirm a required
-  migration has completed before relying on code that depends on it.
+- **Cloudflare:** run the protected Local Release `web-db adea` step for
+  reviewed migrations. It calls `bun run db:verify` with the existing
+  migration role and requires successful integration evidence before applying
+  changes. The old GitHub Actions migration workflow is not executable.
+- Keep migrations backward-compatible, and confirm a required migration has
+  completed before deploying code that depends on it.
 - Migrations run ONLY as the migration role (owner first-runs poison object
   ownership and break later migrator runs on `ALTER`). New branches need
   `GRANT CREATE ON DATABASE` for their migration role.

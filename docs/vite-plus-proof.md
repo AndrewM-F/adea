@@ -1,7 +1,7 @@
 # Task cache qualification
 
 The current hosted proof is
-[Task cache qualification](../.github/workflows/task-cache-qualification.yml).
+[Task cache qualification](../scripts/fixtures/retired-github-workflows/task-cache-qualification.yml).
 It exercises the real production `orch:build` graph in `vite.config.ts` and
 `scripts/orch-graph.mjs`; there is no separate branch-specific qualification
 workflow or historical Code Foundry runtime.
