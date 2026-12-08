@@ -110,7 +110,6 @@ jobs:
     needs: preflight
     runs-on: macos-15-intel
     timeout-minutes: 180
-    environment: desktop-preview-intel
     env:
       DESKTOP_PLATFORM: macos-x64
     steps:
@@ -130,11 +129,7 @@ jobs:
         shell: bash
         run: |
           for tool in cmake zstd codesign hdiutil; do command -v "$tool"; done
-      - name: Verify the private Intel Voice input
-        env:
-          INTEL_VOICE_AGE_IDENTITY: ${{ secrets.INTEL_VOICE_AGE_IDENTITY }}
-          INTEL_VOICE_CAPSULE_URL: ${{ vars.INTEL_VOICE_CAPSULE_URL }}
-          INTEL_VOICE_CAPSULE_SHA256: ${{ vars.INTEL_VOICE_CAPSULE_SHA256 }}
+      - name: Verify the production Intel Voice helper asset
         run: bun scripts/release/hosted-intel-voice.mjs
       - name: Build and verify staged desktop files
         shell: bash
@@ -149,6 +144,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - name: Remove the private Intel Voice input
+      - name: Remove the Intel Voice build inputs
         if: always()
         run: bun scripts/release/hosted-intel-voice.mjs --cleanup

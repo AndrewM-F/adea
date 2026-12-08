@@ -12,6 +12,18 @@ include:
       - templates/release.yml
       - templates/desktop-github-preview.yml
 
+# Hosted tag jobs are never part of source qualification. Apply the same fail-closed
+# guard as every other job before any hosted release work can touch external systems.
+desktop-github-release-admission:
+  before_script: &desktop-qualification-guard
+    - !reference [.adea-qualification-guard, script]
+
+desktop-github-dispatch:
+  before_script: *desktop-qualification-guard
+
+desktop-github-publish:
+  before_script: *desktop-qualification-guard
+
 # Drafts have no admission pipeline; the ready queue creates one automatically when a reviewable
 # MR is armed. Do not expose the shared template's manual draft guard or update bridge here.
 # GitLab rejects skipped pipelines; ready merge requests targeting main run the verification checks.
