@@ -34,7 +34,7 @@ const admission = {
   qualificationPipelineId: 3030,
   qualification: 'passed',
   releasePolicy: 'github-unsigned-preview',
-  previewExpiresAt: '2026-12-08T14:00:00Z',
+  previewExpiresAt: '2026-12-08T22:00:00Z',
 }
 const platforms = {
   'linux-x64': ['.AppImage', '.deb', '.tar.zst'],
@@ -71,7 +71,7 @@ const fixture = {
 
 test('rejects missing exact protected admission, incomplete matrix, other jobs and expired preview', () => {
   assert.equal(authorizePreview(env, admission, fixture, at).updates.size, 5)
-  for (const timestamp of ['2026-12-08T01:59:59Z', '2026-12-08T14:00:00Z'])
+  for (const timestamp of ['2026-12-08T01:59:59Z', '2026-12-08T22:00:00Z'])
     assert.throws(
       () => authorizePreview(env, admission, fixture, Date.parse(timestamp)),
       /approval is not active/
