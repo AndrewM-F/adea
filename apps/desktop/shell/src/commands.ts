@@ -70,6 +70,10 @@ import {
 } from './usage-limits'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
+  isTerminalAppearance,
+  setTerminalAppearance,
+} from './dev-runtime/terminal/terminal-appearance'
+import {
   MemoryStoreError,
   assertMemoryWorkspaceId,
   createMemoryStore,
@@ -1048,6 +1052,12 @@ export function createCommandSurface(
       return defaultEditorReply()
     },
     system_theme_snapshot: () => options?.systemTheme?.snapshot() ?? NO_SYSTEM_THEME,
+    // The window's terminals are dark or light: new terminals get it as COLORFGBG.
+    terminal_appearance_set: (args) => {
+      if (!isTerminalAppearance(args?.appearance)) throw new Error('invalid terminal appearance')
+      setTerminalAppearance(args.appearance)
+      return null
+    },
     window_opacity_snapshot: () =>
       options?.windowOpacity?.snapshot() ?? {
         choice: 'system',

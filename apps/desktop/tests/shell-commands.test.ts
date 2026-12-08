@@ -8,6 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createCommandSurface } from '../shell/src/commands'
+import {
+  resetTerminalAppearance,
+  terminalAppearanceEnv,
+} from '../shell/src/dev-runtime/terminal/terminal-appearance'
 import { FileChooserMissingError } from '../shell/src/folder-picker'
 import { SETTINGS_PANES, createMacPermissionService } from '../shell/src/desktop-permissions'
 import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
@@ -750,6 +754,34 @@ describe('desktop shell command surface', () => {
         value: { byExtension: {} },
       })
     } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('terminal_appearance_set gives new terminals COLORFGBG for the reported scheme', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      resetTerminalAppearance()
+      // Before any report, terminals start without the hint.
+      expect(terminalAppearanceEnv()).toEqual({})
+      const invoke = createCommandSurface(dataDir)
+      expect(await invoke('terminal_appearance_set', { appearance: 'light' })).toEqual({
+        ok: true,
+        value: null,
+      })
+      expect(terminalAppearanceEnv()).toEqual({ COLORFGBG: '0;15' })
+      expect(await invoke('terminal_appearance_set', { appearance: 'dark' })).toEqual({
+        ok: true,
+        value: null,
+      })
+      expect(terminalAppearanceEnv()).toEqual({ COLORFGBG: '15;0' })
+      expect(await invoke('terminal_appearance_set', { appearance: 'dim' })).toEqual({
+        error: 'invalid terminal appearance',
+        ok: false,
+      })
+      expect(terminalAppearanceEnv()).toEqual({ COLORFGBG: '15;0' })
+    } finally {
+      resetTerminalAppearance()
       rmSync(dataDir, { force: true, recursive: true })
     }
   })

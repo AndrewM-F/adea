@@ -126,6 +126,7 @@
         "./harness-mark": "client",
         "./harness-install": "client",
         "./terminal-preferences": "client",
+        "./terminal-color-scheme": "client",
         "./files-preferences": "client",
         "./chat/model/thread-title": "client",
         "./shortcuts": "client",

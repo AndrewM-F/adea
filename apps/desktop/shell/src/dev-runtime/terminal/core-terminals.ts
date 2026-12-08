@@ -15,6 +15,7 @@ import {
   type CoreStreamClose,
   type CoreTerminal,
 } from '../../herdr-core'
+import { terminalAppearanceEnv } from './terminal-appearance'
 
 const LABEL = {
   account: 'adea.account',
@@ -457,6 +458,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         labels,
         ...(spec.machine ? { on: spec.machine } : {}),
         env: {
+          ...terminalAppearanceEnv(),
           ...spec.env,
           TERM: 'xterm-256color',
           COLORTERM: 'truecolor',

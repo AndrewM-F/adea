@@ -16,6 +16,7 @@ import {
 } from '@adea-ai/workspace-ui/system-theme'
 import { createEffect, onCleanup } from 'solid-js'
 import { watchDesktopSystemTheme } from '../lib/desktop-system-theme'
+import { watchTerminalAppearance } from '../lib/desktop-terminal-appearance'
 
 /** The theme id to select for a report: the catalogue's, or the mirrored import of its palette. */
 async function themeIdFor(theme: SystemThemeSnapshot): Promise<string | undefined> {
@@ -34,6 +35,8 @@ async function themeIdFor(theme: SystemThemeSnapshot): Promise<string | undefine
 export function SystemThemeSync() {
   const appearance = useTheme()
   onCleanup(watchDesktopSystemTheme())
+  // New terminals start knowing whether they are dark or light (COLORFGBG).
+  onCleanup(watchTerminalAppearance())
   // An import is asynchronous: a newer report or following stopping drops the older result.
   let generation = 0
   // The last report applied, so a repeated report (the same theme published again) changes nothing.

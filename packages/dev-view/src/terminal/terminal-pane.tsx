@@ -98,7 +98,9 @@ import {
   observeTerminalTheme,
   createTerminalFontBinding,
   terminalAllowsTransparency,
+  terminalThemeFromStyles,
 } from './theme-binding'
+import { installColorSchemeReports } from './color-scheme'
 import { withTerminalSelectionPreserved } from './selection-preserver'
 import './terminal-pane.css'
 import { AGENT_PATH_DRAG_TYPE, listenInsertText } from '../insert-text'
@@ -1227,9 +1229,15 @@ export function TerminalPane(props: TerminalPaneProps) {
       fontReady?.()
     })
     cleanups.push(() => fontBinding.dispose())
+    // Agent TUIs theme themselves from the terminal: dark/light queries and switch notifications
+    // (mode 2031), and the real background while the window is layered (color-scheme.ts).
+    const colorReports = installColorSchemeReports(terminal, (data) => terminal.input(data, false))
+    cleanups.push(() => colorReports.dispose())
     cleanups.push(
       observeTerminalTheme(element, (theme, styles) => {
         terminal.options.theme = theme
+        // The theme before a layered window cleared its background: programs are told the real one.
+        colorReports.update(terminalThemeFromStyles(styles))
         fontBinding.update(styles)
         const currentSearch = search()
         const searchAddon = lazySearch.current()
