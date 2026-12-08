@@ -110,6 +110,11 @@ function resumeOf(
   ).groups.find((group) => group.runtimeSessionId === 'a')!.resume
 }
 
+const previews = (view: ReturnType<typeof buildAllSessionsView>) =>
+  Object.fromEntries(
+    view.groups.map((group) => [group.runtimeSessionId, group.rows.map((row) => row.preview)])
+  )
+
 describe('buildAllSessionsView', () => {
   const sessions = [sessionOf('a', { displayName: 'Shell switcher' }), sessionOf('b')]
   const events = {
@@ -162,6 +167,15 @@ describe('buildAllSessionsView', () => {
     const shell = view.groups.find((group) => group.runtimeSessionId === 'a')!
     expect(shell.rows.map((row) => row.preview)).toEqual(['ask 7', 'ask 6', 'ask 5'])
     expect(shell.matches).toBe(3)
+  })
+
+  test('a recent prompt rebuild only replaces the window overridden by live events', () => {
+    const scan = scanOf({ sessions, events })
+    const initial = buildAllSessionsView(scan, '', RESULT_PAGE)
+    const live = new Map([['a', [eventOf('a', 9, { payload: { text: 'live prompt' } })]]])
+    const updated = buildAllSessionsView(scan, '', RESULT_PAGE, live)
+    expect(previews(updated)).toEqual({ a: ['live prompt'], b: ['fix terminal resize'] })
+    expect(previews(buildAllSessionsView(scan, '', RESULT_PAGE))).toEqual(previews(initial))
   })
 
   test('never lists credential-classified events, searching or not', () => {

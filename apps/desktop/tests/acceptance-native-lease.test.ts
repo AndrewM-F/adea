@@ -20,7 +20,11 @@ test.skipIf(process.platform === 'win32')(
       ],
       {
         cwd: root,
-        env: { ...process.env, PYTHONPATH: resolve(root, 'scripts'), PYTHONDONTWRITEBYTECODE: '1' },
+        env: {
+          ...process.env,
+          PYTHONPATH: resolve(root, 'scripts/installed-app'),
+          PYTHONDONTWRITEBYTECODE: '1',
+        },
         stdout: 'pipe',
         stderr: 'pipe',
         timeout: 60_000,

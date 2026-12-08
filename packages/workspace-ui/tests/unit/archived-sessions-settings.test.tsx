@@ -234,7 +234,9 @@ test("Delete names a worktree's handoff folder, and says where the work went", a
     () => recordedToasts.some((entry) => entry.description === `Work saved to ${savedTo}`),
     'the saved folder'
   )
-  expect(recordedToasts.find((entry) => entry.description)?.title).toBe('Deleted Fix toasts')
+  expect(
+    recordedToasts.find((entry) => entry.description === `Work saved to ${savedTo}`)?.title
+  ).toBe('Deleted Fix toasts')
 })
 
 test('a project Delete all removes only that group; the top Delete all clears the rest', async () => {
