@@ -30,6 +30,15 @@ const env = {
   DESKTOP_PLATFORM: 'linux-arm64',
 }
 
+test('only the hosted dispatch and publisher use the scoped GitLab environment', async () => {
+  const ci = Bun.YAML.parse(
+    await readFile(new URL('../../.gitlab-ci.yml', import.meta.url), 'utf8')
+  )
+  for (const name of ['desktop-github-dispatch', 'desktop-github-publish'])
+    expect(ci[name].environment).toEqual({ name: 'github-public-installers', action: 'prepare' })
+  expect(ci['desktop-github-release-admission'].environment).toBeUndefined()
+})
+
 test('the public runner artifact directory only accepts the exact age envelopes', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'adea-desktop-cipher-tests-'))
   try {

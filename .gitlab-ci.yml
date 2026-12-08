@@ -75,9 +75,15 @@ desktop-github-release-admission:
     - !reference [.adea-qualification-guard, script]
 
 desktop-github-dispatch:
+  environment:
+    name: github-public-installers
+    action: prepare
   before_script: *desktop-qualification-guard
 
 desktop-github-publish:
+  environment:
+    name: github-public-installers
+    action: prepare
   before_script: *desktop-qualification-guard
 
 # Drafts have no admission pipeline; the ready queue creates one automatically when a reviewable
