@@ -139,6 +139,11 @@
       "type": "json",
       "path": "packages/spatial/package.json",
       "jsonpath": "$.version"
+    },
+    {
+      "type": "yaml",
+      "path": "CITATION.cff",
+      "jsonpath": "$.version"
     }
   ],
   "draft": true,
