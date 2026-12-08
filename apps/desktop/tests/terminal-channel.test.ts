@@ -639,6 +639,24 @@ describe('terminal runtime over the m10 gate', () => {
     expect(stream.closes).toEqual([])
   })
 
+  // #348 Q36: a pane opened after a relaunch starts empty, and Core repaints only the screen
+  // unless asked for history. The output that scrolled off before the viewer came is replayed too.
+  test('the first paint carries the scrollback above the screen, not only the screen', async () => {
+    const harness = await makeHarness({
+      shell: ({ log }) =>
+        `i=1; while [ $i -le 300 ]; do printf 'line-%d\\n' $i; i=$((i+1)); done\n: > '${log}.done'\nexec cat`,
+    })
+    const terminalId = await harness.createTerminal()
+    // Printed with no viewer, so all 300 lines are Core's before the stream attaches.
+    await until(() => existsSync(`${harness.log}.done`) || undefined, 'the output to finish')
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    await until(
+      () => text.decode(dataBytes(stream.frames)).includes('line-300') || undefined,
+      'first paint'
+    )
+    expect(text.decode(dataBytes(stream.frames))).toContain('line-1\r\n')
+  })
+
   test('a wrapped shell is seeded with its shell and folder, so a late first viewer gets them', async () => {
     // The wrapped shell reports its state at its first prompt, before any viewer attached. The
     // host seeds what it knows at create, so the first viewer's toolbar has a folder (and blocks)

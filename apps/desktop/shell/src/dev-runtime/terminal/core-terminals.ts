@@ -128,8 +128,15 @@ export type TerminalBackend = {
   }): Promise<AdeaTerminal>
   list(): readonly AdeaTerminal[]
   get(terminalId: string): AdeaTerminal | undefined
-  /** Attaches a viewer at the terminal's last requested size; Core paints the current screen first, then streams live output. */
-  attach(terminalId: string, handlers: ViewerHandlers): Promise<TerminalViewer>
+  /**
+   * Attaches a viewer at the terminal's last requested size; Core paints the current screen first
+   * (below `history` lines of scrollback, reflowed to that size), then streams live output.
+   */
+  attach(
+    terminalId: string,
+    handlers: ViewerHandlers,
+    options?: Readonly<{ history?: number }>
+  ): Promise<TerminalViewer>
   /** Sends keystrokes through the newest viewer, opening a silent one when none is attached. */
   write(terminalId: string, bytes: Uint8Array): Promise<void>
   resize(terminalId: string, cols: number, rows: number): void
@@ -487,8 +494,11 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       }
       return undefined
     },
-    async attach(terminalId, handlers) {
+    async attach(terminalId, handlers, options) {
       const terminal = requireTerminal(terminalId)
+      // Core's size for a terminal nobody views is its headless default (200x120), not the size the
+      // last viewer left: after a relaunch only a resize sent before the attach (the pane's own,
+      // see runtime-connection.ts) makes the first paint land at the pane's size (#348 Q36).
       const view = sizes.get(terminalId) ?? { cols: terminal.core.cols, rows: terminal.core.rows }
       const viewer = { cols: view.cols, rows: view.rows } as {
         stream: CoreAttachStream
@@ -496,7 +506,12 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         rows: number
       }
       const opening = core.connection().attach(
-        { terminal: terminal.core.address, cols: view.cols, rows: view.rows },
+        {
+          terminal: terminal.core.address,
+          cols: view.cols,
+          rows: view.rows,
+          ...(options?.history ? { history: options.history } : {}),
+        },
         {
           onData: handlers.onData,
           onClose: (close) => {
