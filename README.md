@@ -124,6 +124,19 @@ more.
 <tr>
 <td width="50%" valign="middle">
 
+### Keep your machine clean
+
+See which dev servers are running, on which ports, and how much memory each one uses. Open one
+to see its command and folder, and stop it in one click.
+
+</td>
+<td width="50%">
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/resources-dark.webp" width="100%" alt="Resources: dev servers on ports 3000 and 8080 with live memory, then one server's command, folder and Stop button." />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Make it yours
 
 Light and dark themes, your system theme (Omarchy included), accent colors, terminal themes,
