@@ -33,7 +33,7 @@
     "@adea-ai/runtime-gateway-protocol": "1.19.6",
     "@adea-ai/types": "workspace:*",
     "@adea-ai/voice": "0.8.11",
-    "skills": "1.9.1"
+    "skills": "1.9.0"
   },
   "devDependencies": {
     "@adea-ai/app-framework-release-tools": "0.16.5"

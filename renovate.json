@@ -110,6 +110,13 @@
       "packageNameTemplate": "adea-ai/ade/control-plane",
       "datasourceTemplate": "gitlab-tags",
       "extractVersionTemplate": "^workspace-v(?<version>\\d+\\.\\d+\\.\\d+)$"
+    },
+    {
+      "description": "skills is pinned exactly: apps/desktop/shell/src/dev-runtime/skills/upstream.ts throws 'skills <installed> is installed; ADEA is pinned to 1.9.0' for any other version, and tests/skills-upstream-contract.test.ts asserts the same version and public API. The grouped non-major branch proposed 1.9.1 on Dec 9 and every skills operation failed with it: about fifty desktop unit tests and the Plugins > Skills end-to-end preview. 1.9.1 exports the same surface, so a bump is a reviewed adapter change made with those pins.",
+      "matchPackageNames": ["skills"],
+      "allowedVersions": "<=1.9.0",
+      "enabled": false,
+      "minimumReleaseAge": null
     }
   ],
   "customDatasources": {
