@@ -8,6 +8,10 @@ const receipt = {
   file: 'receipt.json',
   asset: { name: 'Adea-v1.2.3-installer-receipt.json', size: 10, sha256: '2'.repeat(64) },
 }
+const sbom = {
+  file: 'sbom.cdx.json',
+  asset: { name: 'Adea-v1.2.3-sbom.cdx.json', size: 12, sha256: '3'.repeat(64) },
+}
 
 function fixture(publicChange = (release) => release) {
   const events = []
@@ -58,6 +62,27 @@ test('verifies installers and the receipt in the anonymous release before report
   await mirrorPublish(f.options)
   expect(f.events.at(-1)).toBe('public /releases/tags/' + tag)
   expect(f.events.some((event) => /^(POST|PATCH|upload)/.test(event))).toBe(false)
+})
+
+test('publishes and verifies the SBOM beside the installers', async () => {
+  const f = fixture()
+  await mirrorPublish({ ...f.options, sbom })
+  expect(f.events).toContain('upload ' + sbom.asset.name)
+  expect(f.events.slice(-2)).toEqual(['PATCH /releases/8', 'public /releases/tags/' + tag])
+  // A second run finds every asset already present and uploads nothing.
+  f.events.length = 0
+  await mirrorPublish({ ...f.options, sbom })
+  expect(f.events.some((event) => /^(POST|PATCH|upload)/.test(event))).toBe(false)
+})
+
+test('refuses an SBOM that does not carry the release tag', async () => {
+  const f = fixture()
+  await expect(
+    mirrorPublish({
+      ...f.options,
+      sbom: { ...sbom, asset: { ...sbom.asset, name: 'sbom.cdx.json' } },
+    })
+  ).rejects.toThrow('Invalid SBOM asset')
 })
 
 test('fails for a hidden release, a different release ID, a missing receipt or changed public bytes', async () => {
