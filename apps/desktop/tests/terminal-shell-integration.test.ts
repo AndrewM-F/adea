@@ -118,6 +118,22 @@ describe('shell event filter', () => {
     expect(seen).toEqual(['C:ls -la; echo hi'])
   })
 
+  test('a chunk whose escapes all start something other than a control string passes untouched', () => {
+    // Coloured output and TUI repaints spend their escapes on CSI (ESC [). Rebuilding
+    // such a chunk byte by byte changed nothing, and the filter now returns it as given.
+    const filter = createShellEventFilter(key)
+    const coloured = bytes('\x1b[32mok\x1b[0m \x1b[1mbold\x1b[0m\n')
+    expect(filter.filter(coloured)).toBe(coloured)
+    expect(filter.pending()).toBe(0)
+    // The boundary still belongs to the state machine: a chunk ending on ESC may open a
+    // sequence in the next one, so it is held rather than passed through.
+    const split = createShellEventFilter(key)
+    expect(text(split.filter(bytes('a\x1b')))).toBe('a')
+    expect(split.pending()).toBe(1)
+    expect(text(split.filter(bytes(`]6973;${key};1;C;ls\x07b`)))).toBe('\x1b]6974;C;ls\x07b')
+    expect(split.pending()).toBe(0)
+  })
+
   test('each verified P is followed by a host W event relative to the worktree root', () => {
     const filter = createShellEventFilter(key, undefined, '/repo')
     expect(text(filter.filter(bytes(event(1, 'P', '/repo/src/app'))))).toBe(
