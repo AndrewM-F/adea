@@ -12,7 +12,15 @@
     "threejs",
     "workspace"
   ],
+  "homepage": "https://gitlab.com/adea-ai/ade/adea#readme",
+  "bugs": {
+    "url": "https://gitlab.com/adea-ai/ade/adea/-/issues"
+  },
   "license": "Apache-2.0",
+  "author": {
+    "name": "Andrew Mahoney-Fernandes",
+    "url": "https://github.com/AndrewM-F"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://gitlab.com/adea-ai/ade/adea.git",
