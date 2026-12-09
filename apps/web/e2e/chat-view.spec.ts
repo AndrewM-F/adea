@@ -104,8 +104,16 @@ async function mockBootstrap(page: Page) {
   // API namespace (as the workspace visual/flow gates do) so no unauthenticated
   // request reaches the real backend and logs a console error.
   await page.route('**/api/v1/workspaces/**', (route) => {
-    const path = new URL(route.request().url()).pathname
-    const isList = ['/projects', '/tasks', '/agents', '/channels', '/artifacts'].some((suffix) =>
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    if (path.endsWith('/artifacts')) {
+      const paged = ['limit', 'before', 'ids'].some((parameter) => url.searchParams.has(parameter))
+      return route.fulfill({
+        contentType: 'application/json',
+        json: paged ? { artifacts: [] } : [],
+      })
+    }
+    const isList = ['/projects', '/tasks', '/agents', '/channels'].some((suffix) =>
       path.endsWith(suffix)
     )
     return route.fulfill({ contentType: 'application/json', json: isList ? [] : {} })

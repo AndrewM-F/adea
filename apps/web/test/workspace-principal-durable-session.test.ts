@@ -28,7 +28,8 @@ mock.module('@tanstack/solid-start/server', () => ({
 const actualAuthServer = await import('@adea-ai/auth/server')
 mock.module('@adea-ai/auth/server', () => ({
   ...actualAuthServer,
-  createAuthServerAdapter: () => ({
+  createBetterAuthService: () => ({ auth: {}, close: async () => {} }),
+  createBetterAuthContextAdapter: () => ({
     getSession: async () => {
       reads.cacheable += 1
       return cacheableSession

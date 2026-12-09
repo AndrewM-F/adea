@@ -51,16 +51,20 @@ export async function serveEmptyWorkspaceApi(
     route.fulfill({ json: { conversations: [] } })
   )
   await target.route('**/api/v1/workspaces/**', (route) => {
-    const path = new URL(route.request().url()).pathname
+    const url = new URL(route.request().url())
+    const path = url.pathname
     if (route.request().method() !== 'GET') return route.fulfill({ json: {} })
+    if (path.endsWith('/artifacts')) {
+      const paged = ['limit', 'before', 'ids'].some((parameter) => url.searchParams.has(parameter))
+      return route.fulfill({ json: paged ? { artifacts: [] } : [] })
+    }
     if (path.endsWith('/read-state')) return route.fulfill({ json: { readState: [] } })
     if (path.endsWith('/agents/lead')) return route.fulfill({ json: { lead: null } })
     if (path.endsWith('/lead-turns')) return route.fulfill({ json: { leadTurns: [] } })
     if (path.endsWith('/turns')) return route.fulfill({ json: { nextAfter: null, turns: [] } })
     if (path.endsWith('/messages'))
       return route.fulfill({ json: { messages: [], nextAfterSequence: null } })
-    if (/\/(projects|agents|tasks|artifacts|channels|members)$/.test(path))
-      return route.fulfill({ json: [] })
+    if (/\/(projects|agents|tasks|channels|members)$/.test(path)) return route.fulfill({ json: [] })
     return route.fulfill({ json: {} })
   })
 }

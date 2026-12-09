@@ -194,6 +194,7 @@ async function resolvePrincipal(
       const { createStartRequestContext } = await import('./auth-request-context')
       const account = requestAuthAdapter(
         createStartRequestContext,
+        dependencies.environment,
         dependencies.authConnectionString()
       )
       confirmFresh = () => account.refreshSession()

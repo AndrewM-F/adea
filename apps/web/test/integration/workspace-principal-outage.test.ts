@@ -56,7 +56,8 @@ const readAccountSession = async () => {
 }
 mock.module('@adea-ai/auth/server', () => ({
   ...actualAuthServer,
-  createAuthServerAdapter: () => ({
+  createBetterAuthService: () => ({ auth: {}, close: async () => {} }),
+  createBetterAuthContextAdapter: () => ({
     getSession: readAccountSession,
     refreshSession: readAccountSession,
   }),

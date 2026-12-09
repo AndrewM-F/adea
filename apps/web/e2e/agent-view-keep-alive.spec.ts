@@ -53,6 +53,13 @@ async function openShell(page: Page) {
       return route.fulfill({ contentType: 'application/json', json: {} })
     if (url.pathname.endsWith('/search'))
       return route.fulfill({ contentType: 'application/json', json: { results: [] } })
+    if (url.pathname.endsWith('/artifacts')) {
+      const paged = ['limit', 'before', 'ids'].some((parameter) => url.searchParams.has(parameter))
+      return route.fulfill({
+        contentType: 'application/json',
+        json: paged ? { artifacts: [] } : [],
+      })
+    }
     return route.fulfill({ contentType: 'application/json', json: [] })
   })
   await page.goto('/', { timeout: 60_000 })
