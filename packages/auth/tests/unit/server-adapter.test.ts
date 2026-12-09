@@ -6,7 +6,12 @@ import { describe, expect, mock, test } from 'bun:test'
 
 mock.module('server-only', () => ({}))
 
-const { createAuthServerAdapter, createBetterAuthService } = await import('../../src/server')
+const {
+  createAuthServerAdapter,
+  createBetterAuthService,
+  deliveryFailureResponse,
+  handleAuthRequest,
+} = await import('../../src/server')
 
 const environment = {
   AUTH_BASE_URL: 'http://127.0.0.1:3000',
@@ -39,5 +44,48 @@ describe('the auth adapter over a shared service', () => {
     })
     expect(cleaned).toHaveLength(1)
     await cleaned[0]!()
+  })
+})
+
+describe('request-owned auth responses', () => {
+  test('refuses an untrusted origin without reaching the database and never caches the refusal', async () => {
+    // The configured loopback port cannot serve requests; a handler that reaches it fails the test.
+    const request = new Request(`${environment.AUTH_BASE_URL}/api/auth/sign-in/email`, {
+      headers: { origin: 'https://foreign.example.test' },
+      method: 'POST',
+    })
+    const response = await handleAuthRequest('POST', request, undefined, environment)
+    expect(response.status).toBe(403)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('set-cookie')).toBeNull()
+  })
+
+  test('an email-only transport failure returns a sanitized retryable response', async () => {
+    for (const [path, kind, status] of [
+      ['/request-password-reset', 'password-reset', 200],
+      ['/send-verification-email', 'verification', 500],
+    ] as const) {
+      const request = new Request(`${environment.AUTH_BASE_URL}/api/auth${path}`)
+      const upstream = new Response('synthetic provider detail', { status })
+      const response = deliveryFailureResponse(request, upstream, kind)
+      expect(response?.status).toBe(503)
+      expect(response?.headers.get('retry-after')).toBe('60')
+      expect(response?.headers.get('cache-control')).toBe('no-store')
+      const payload = await response?.json()
+      expect(payload).toMatchObject({ code: 'EMAIL_DELIVERY_FAILED' })
+      expect(JSON.stringify(payload)).not.toContain('synthetic provider detail')
+    }
+  })
+
+  test('leaves successful delivery and definitive application responses unchanged', () => {
+    const reset = new Request(`${environment.AUTH_BASE_URL}/api/auth/request-password-reset`)
+    const signup = new Request(`${environment.AUTH_BASE_URL}/api/auth/sign-up/email`)
+    expect(deliveryFailureResponse(reset, new Response(null, { status: 200 }), null)).toBeNull()
+    expect(
+      deliveryFailureResponse(reset, new Response(null, { status: 429 }), 'password-reset')
+    ).toBeNull()
+    expect(
+      deliveryFailureResponse(signup, new Response(null, { status: 200 }), 'verification')
+    ).toBeNull()
   })
 })
