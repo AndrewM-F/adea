@@ -2,7 +2,7 @@
 
 `m18-evidence-manifest.json` maps the 24 requirement ids and A01–A40 named by
 [#1225](https://github.com/adea-ai/adea/issues/1225) to evidence. The validator is
-`scripts/evidence-manifest.mjs`; run it with `bun run evidence:manifest`.
+`scripts/evidence/evidence-manifest.mjs`; run it with `bun run evidence:manifest`.
 
 - `--strict`: exit non-zero unless every id is candidate-compatible.
 - `--json`: print the full report.
@@ -49,7 +49,7 @@ initialised with the same roles), with `DATABASE_URL`, `DATABASE_URL_UNPOOLED` a
 
 A history rewrite orphans the pin: the receipts record the SHA they ran at, so they all have to be
 regenerated at a new pin, and the manifest's `rootCommit` and the commits named in
-`scripts/evidence-manifest.test.ts` move with it.
+`scripts/evidence/evidence-manifest.test.ts` move with it.
 
 ## Repositories and identity
 

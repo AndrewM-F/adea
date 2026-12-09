@@ -399,7 +399,7 @@ they do not establish the missing SQLite, workspace, health, or rotation behavio
   (The Electrobun lane's equivalent lives in
   `apps/desktop/tests/shell-channel.test.ts`: origin/rebinding refusals,
   bootstrap single use, and content-id traversal rejection.)
-- `scripts/desktop-ipc-boundary.test.ts`: the `local_content_*` and `memory_*`
+- `scripts/checks/desktop-ipc-boundary.test.ts`: the `local_content_*` and `memory_*`
   command surface, its grant, and the client's calls.
 - `apps/desktop/tests/workspace-memory-store.test.ts`: encrypted round trip,
   cross-workspace refusal (including a re-labelled record failing

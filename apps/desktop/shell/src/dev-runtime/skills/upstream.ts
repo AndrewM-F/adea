@@ -6,7 +6,7 @@
 // It loads on the first skills operation, never at shell start, and refuses any other version.
 // Telemetry is off on every call. The process environment is left alone: setting
 // DISABLE_TELEMETRY or DO_NOT_TRACK here would leak into every harness the shell spawns.
-// scripts/skills-upstream-boundary.test.ts keeps every other module from importing the package.
+// scripts/checks/skills-upstream-boundary.test.ts keeps every other module from importing the package.
 import type * as Skills from 'skills'
 
 import { SkillError } from './errors'

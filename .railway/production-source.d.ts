@@ -3,7 +3,7 @@
  *
  * The declaration lives in `.railway/production-source.js` and is a CommonJS
  * module, because the repository's root package declares no module type. The
- * plan in `scripts/railway-production-plan.mjs` reads it and refuses a
+ * plan in `scripts/tooling/railway-production-plan.mjs` reads it and refuses a
  * declaration that does not have this shape.
  */
 

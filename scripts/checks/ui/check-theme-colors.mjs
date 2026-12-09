@@ -6,7 +6,7 @@
 // published-theme generator may contain palette literals. Consumers may alias
 // semantic tokens, but may not define palette values or override shared roles.
 //
-// `scripts/theme-color-boundary.test.ts` runs it in the validation lane and
+// `scripts/checks/theme-color-boundary.test.ts` runs it in the validation lane and
 // exercises the scanner itself, so the gate cannot pass by scanning nothing.
 
 import { readFile, readdir } from 'node:fs/promises'

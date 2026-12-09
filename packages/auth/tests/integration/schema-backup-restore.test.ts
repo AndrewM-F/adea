@@ -85,7 +85,7 @@ const TOOL_ENVIRONMENT_NAMES = ['PATH', 'HOME', 'TMPDIR', 'LANG']
 // the operations its phase can run: the child processes it can start, the
 // statements it can send and the connections it can open. The disposable proof
 // runs this file under a 630000 ms spawnSync ceiling
-// (scripts/disposable-postgres-cli.ts), which kills the whole run at that point,
+// (scripts/database/disposable-postgres-cli.ts), which kills the whole run at that point,
 // so the phases must fit inside it with a margin. A real run takes seconds.
 //
 // The per-operation bounds are the measured ones, and they are bounds and not

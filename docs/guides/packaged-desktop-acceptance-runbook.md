@@ -34,7 +34,7 @@ source-level or build-artifact-level proof exists and passes.
 | --- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------- |
 | A1  | A freshly built macOS bundle registers the `adea` callback scheme and carries a build target               | `bun test tests/packaged-scheme-target.test.ts` (apps/desktop) — inherited from #1486                     | `INHERITED`       |
 | A2  | A release-mode build records the release target, and the release gate accepts only that                    | release-mode client build + `verify-release-target.mjs` (repository root) — inherited from #1486          | `INHERITED`       |
-| A3  | The release lane's own gate refuses a non-release build                                                    | `bun test scripts/release-target-verifier.test.ts` (repository root)                                      | `SOURCE-VERIFIED` |
+| A3  | The release lane's own gate refuses a non-release build                                                    | `bun test scripts/release/release-target-verifier.test.ts` (repository root)                              | `SOURCE-VERIFIED` |
 | A4  | The installer retires only its own payload tar, and never an unsafe path                                   | `bun test tests/native/installer-archive.test.ts` (app-framework)                                         | `SOURCE-VERIFIED` |
 | A5  | The packaged containment lane never reaches the OS credential store                                        | `bun test tests/packaged-worktree-credential-isolation.test.ts` (apps/desktop)                            | `SOURCE-VERIFIED` |
 | A6  | The containment lane's own packaged run (real worktrees, real registrar)                                   | `bun apps/desktop/shell/scripts/packaged-worktree-smoke.ts --app-bundle <Adea-dev.app>` (repository root) | `PENDING`         |
@@ -111,7 +111,7 @@ release check.
 Working directory: **repository root**.
 
 ```sh
-bun test scripts/release-target-verifier.test.ts
+bun test scripts/release/release-target-verifier.test.ts
 ```
 
 It runs the **actual** contents gate the release workflow calls through
@@ -187,7 +187,7 @@ Working directory: **repository root**.
 
 ```sh
 bun run test:packaged:vault
-# -> scripts/test-m10-33-packaged-vault.mjs
+# -> scripts/dev-runtime/test-m10-33-packaged-vault.mjs
 # artifact: artifacts/packaged/m10-33-vault-evidence.json
 ```
 
@@ -197,7 +197,7 @@ it runs inside a packaged bundle's own Bun and drives the production vault
 adapter against the macOS `security` CLI and Bun's native secret slot.
 
 **Service isolation.** The wrapper
-([`test-m10-33-packaged-vault.mjs`](../../scripts/test-m10-33-packaged-vault.mjs))
+([`test-m10-33-packaged-vault.mjs`](../../scripts/dev-runtime/test-m10-33-packaged-vault.mjs))
 mints a **disposable** service id — `com.adea.m10.vault.<UUID>` — and passes it
 to the probe as `ADEA_M10_VAULT_SERVICE_ID`. The probe derives its slots from
 that base (`…journey`, `…denied`, `…locked`, `…mismatch`, plus a `.bun`
@@ -250,11 +250,11 @@ desktop-auth store verification. It is described on its own in A11.
 
 What exists today is source-level only, and is not a substitute:
 
-| Coverage                                                                         | What it is                                                   |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `packages/auth/tests/unit`                                                       | PKCE, origin and codec contract, in memory                   |
-| [`auth-lifecycle.ts`](../../scripts/fresh-postgres-acceptance/auth-lifecycle.ts) | cloud auth lifecycle, with memory-only persistence by design |
-| `apps/desktop/tests/desktop-auth-store.test.ts`                                  | the desktop-auth store, over an **in-memory** keychain port  |
+| Coverage                                                                                  | What it is                                                   |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `packages/auth/tests/unit`                                                                | PKCE, origin and codec contract, in memory                   |
+| [`auth-lifecycle.ts`](../../scripts/database/fresh-postgres-acceptance/auth-lifecycle.ts) | cloud auth lifecycle, with memory-only persistence by design |
+| `apps/desktop/tests/desktop-auth-store.test.ts`                                           | the desktop-auth store, over an **in-memory** keychain port  |
 
 None of them signs in against a real account, and none of them writes the
 `desktop-user-session` entry to the OS credential store. A lane that did would
@@ -417,11 +417,11 @@ used, and no lane that reaches a native credential backend was executed.
 ```sh
 bun install --frozen-lockfile
 bun run build:web-deps
-bun test scripts/docs-boundary.test.ts
-bun test scripts/release-target-verifier.test.ts          # A3
-bun test scripts/desktop-auth-boundary.test.ts
-bun test scripts/desktop-ipc-boundary.test.ts
-bun test scripts/desktop-origin-boundary.test.ts
+bun test scripts/checks/docs-boundary.test.ts
+bun test scripts/release/release-target-verifier.test.ts          # A3
+bun test scripts/checks/desktop-auth-boundary.test.ts
+bun test scripts/checks/desktop-ipc-boundary.test.ts
+bun test scripts/checks/desktop-origin-boundary.test.ts
 ```
 
 Working directory: **apps/desktop**.

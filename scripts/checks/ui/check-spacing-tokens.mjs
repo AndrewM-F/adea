@@ -11,7 +11,7 @@
 // Existing literals are frozen in `scripts/checks/ui/spacing-token-baseline.json` as a
 // per-file ceiling: a file may lose literals but never gain them, and a file
 // not listed may have none. Run with `--write-baseline` to lower the ceilings
-// after converting a file. `scripts/spacing-token-boundary.test.ts` runs this
+// after converting a file. `scripts/checks/spacing-token-boundary.test.ts` runs this
 // in the validation lane and exercises the scanner itself.
 
 import { readFile, readdir, writeFile } from 'node:fs/promises'

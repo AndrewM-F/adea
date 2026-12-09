@@ -396,6 +396,6 @@ live deletion request.
   verifying fingerprint, and refusal after key rotation or expiry while waiting.
 - `apps/web/start/browser/runtime-nodes.e2e.ts`: the whole flow against an
   isolated host and PostgreSQL, including the desktop-origin guard.
-- `scripts/event-stream-authorization-boundary.test.ts`: the stream authorizes
+- `scripts/checks/event-stream-authorization-boundary.test.ts`: the stream authorizes
   with `workspace.events.read` at both the first byte and the mid-stream
   recheck, and every role that can read a workspace holds it.

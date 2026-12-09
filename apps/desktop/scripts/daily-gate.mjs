@@ -44,7 +44,7 @@ export const PENDING = {
 /**
  * Checks whose own installer qualification the gate requires, beyond their files: the evidence
  * file desktop-qualify-linux-formats writes after installing (or unpacking) and launching the
- * exact published package (scripts/desktop-qualify-linux-formats.sh).
+ * exact published package (scripts/desktop/desktop-qualify-linux-formats.sh).
  */
 export const QUALIFIED_CHECKS = {
   'deb-linux-x64': 'qualified-linux-x64-deb.json',

@@ -26,7 +26,7 @@ if (typeof window !== 'undefined') {
   const roomDesigner = params.get('roomDesigner')
   const characterDesigner = params.get('characterDesigner')
   // The dev view keeps its single dynamic boundary in workspace-navigation
-  // (scripts/dev-view-boundary.test.ts), so it is not warmed here.
+  // (scripts/checks/dev-view-boundary.test.ts), so it is not warmed here.
   const preferences = readRailPreferences(() => window.localStorage)
   const requested =
     params.get('app') ??

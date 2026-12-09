@@ -20,7 +20,7 @@ This is a readiness map. It certifies nothing and closes no issue: #1225 and #11
 - **control-plane pin:** `fcddfee084a182f74cb92f8a8f1f174503e73b7c` (`workspace-v10.1.11`, the
   candidate's pi-host), from 2026-11-29.
 - **Manifest:** [docs/plans/m18-evidence-manifest.json](../plans/m18-evidence-manifest.json).
-- **Validator:** [scripts/evidence-manifest.mjs](../../scripts/evidence-manifest.mjs) (merged by
+- **Validator:** [scripts/evidence/evidence-manifest.mjs](../../scripts/evidence/evidence-manifest.mjs) (merged by
   [#1236](https://github.com/adea-ai/adea/pull/1236)), extended here to validate and count
   dispositions.
 - **Requirement and A-id wording:** the #1225 PRD and TDD (Google Docs). They were read to choose
@@ -65,7 +65,7 @@ their databases on a second disposable instance through `MIGRATION_SNAPSHOT_CAPT
 - Receipt counts that grew with main: `pi-device` 61 to 63, `relay-lead-turn` 14 to 15,
   `migration-snapshot-comparator` 106 to 109, `lead-turn-state` 76 to 78.
 
-`node scripts/evidence-manifest.mjs` at the new pin:
+`node scripts/evidence/evidence-manifest.mjs` at the new pin:
 
 ```text
 {"pending":43,"invalid":0,"repo-verified":21,"candidate-compatible":0}
@@ -161,7 +161,7 @@ maps a second repository, `control-plane`, so the cross-repo evidence is receipt
   receipted. It stays `partial` on native harnesses other than Claude, which needs a product
   decision and a live Mac check.
 
-`node scripts/evidence-manifest.mjs` (control-plane read from GitLab):
+`node scripts/evidence/evidence-manifest.mjs` (control-plane read from GitLab):
 
 ```text
 {"pending":39,"invalid":0,"repo-verified":25,"candidate-compatible":0}
@@ -207,7 +207,7 @@ The lead ruled on the two ids the earlier rulings left open
   the real-binary `harness-native-config-isolation.real.test.ts`, are after the pin. They become
   receipts at the next re-pin. The live Mac check is queued with the S1 device run.
 
-`node scripts/evidence-manifest.mjs`:
+`node scripts/evidence/evidence-manifest.mjs`:
 
 ```text
 {"pending":38,"invalid":0,"repo-verified":26,"candidate-compatible":0}
@@ -221,7 +221,7 @@ Re-pinned to `2de0a369c7439373d12c5a696ac3332676a0949b`, GitLab `main` on 2026-1
 ([adea#11](https://gitlab.com/adea-ai/ade/adea/-/work_items/11)). A second history rewrite gave the
 repository the root commit `52b1a9c9…`, and the old pin `2aa27379…` is no longer in it, so the
 committed manifest no longer validated at all ("sourceSha … is not a commit in its local
-checkout") and the four pinned-history tests in `scripts/evidence-manifest.test.ts` were skipped.
+checkout") and the four pinned-history tests in `scripts/evidence/evidence-manifest.test.ts` were skipped.
 The manifest's identity root, the root those tests expect and their "older revision" fixture
 (`8bfe7092…`, the commit that receipted the DB-backed suites) now name commits in the current
 history, and all four run again.
@@ -252,7 +252,7 @@ gone, and `pi-device-local-credentials.test.ts` now shows other providers taken 
 key the host cannot take refused, never sent anywhere. The gap is dropped; both ids keep their
 packaged or live disposition.
 
-`node scripts/evidence-manifest.mjs` at the new pin:
+`node scripts/evidence/evidence-manifest.mjs` at the new pin:
 
 ```text
 {"pending":45,"invalid":0,"repo-verified":19,"candidate-compatible":0}
@@ -315,9 +315,9 @@ The GitLab history rewrite gave the repository a new root commit, `707e40a7…` 
 `663f2bd9…`, with the same subject). The manifest's identity root and the two validator tests that
 named pre-rewrite commits now use the rewritten ones (`707e40a7…`, and `3e3ad172…` for the old
 release commit `34e173df…`). Before this change the validator refused a GitLab checkout with
-"root 663f2bd9… absent", and `scripts/evidence-manifest.test.ts` failed one test on that checkout.
+"root 663f2bd9… absent", and `scripts/evidence/evidence-manifest.test.ts` failed one test on that checkout.
 
-`node scripts/evidence-manifest.mjs --local-only` at the new pin:
+`node scripts/evidence/evidence-manifest.mjs --local-only` at the new pin:
 
 ```text
 {"pending":63,"invalid":0,"repo-verified":1,"candidate-compatible":0}
@@ -385,12 +385,12 @@ its receipt runs from `packages/workspace-ui` like the `packages/data` receipts.
 The pin is a commit that exists only in the integration queue until it lands on `main`. If it is
 landed with a different sha, the receipts must be regenerated at the landed commit; until it is on
 GitHub, the validator needs `--local-only` and the authorized-read test in
-`scripts/evidence-manifest.test.ts` ("a different immutable root is refused by the identity check")
+`scripts/evidence/evidence-manifest.test.ts` ("a different immutable root is refused by the identity check")
 cannot fetch it.
 
 ## Validator counts, before and after
 
-Before: the validator as merged, on the manifest as merged (`node scripts/evidence-manifest.mjs`
+Before: the validator as merged, on the manifest as merged (`node scripts/evidence/evidence-manifest.mjs`
 at `ec8b8dcc`, pin `e8b75daa`):
 
 ```text
@@ -406,7 +406,7 @@ dispositions: {"repo-evidence":33,"needs-live-run":12,"needs-packaged-candidate"
 certification: incomplete (0 of 64 candidate-compatible)
 ```
 
-After the refresh (pin `173b007b`, `node scripts/evidence-manifest.mjs --local-only`):
+After the refresh (pin `173b007b`, `node scripts/evidence/evidence-manifest.mjs --local-only`):
 
 ```text
 {"pending":63,"invalid":0,"repo-verified":1,"candidate-compatible":0}
@@ -754,9 +754,9 @@ bun install --frozen-lockfile
 # workspace packages resolve their built exports in tests
 for p in types state auth api-client data db ui audio spatial workspace-nav app-core dev-view workspace-ui; do (cd packages/$p && bun run build); done
 # each receipt's own command, from docs/plans/m18-evidence-runs/*.execution.json
-node scripts/evidence-manifest.mjs
-node scripts/evidence-manifest.mjs --json
-bun test scripts/evidence-manifest.test.ts
+node scripts/evidence/evidence-manifest.mjs
+node scripts/evidence/evidence-manifest.mjs --json
+bun test scripts/evidence/evidence-manifest.test.ts
 ```
 
 Receipts for `packages/data`, `packages/dev-view` and `packages/db` integration files, and some `packages/workspace-ui` files, were run from their package

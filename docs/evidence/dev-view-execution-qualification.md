@@ -4,7 +4,7 @@ This is the release-gate record for milestone 4 (execution modes, machines, sand
 onboarding: adea#325 to adea#338). It is a work map, not a pass report. A platform cell passes
 only when it names a device run; until then it says `pending device run`. Combinations the product
 does not offer say `unsupported:` (or `n/a:`) with the reason, and are never counted as passing.
-`scripts/dev-view-execution-qualification.test.ts` reads this file and fails when a row loses a
+`scripts/dev-runtime/dev-view-execution-qualification.test.ts` reads this file and fails when a row loses a
 platform cell, a cell claims a result without a run id, or a test it names no longer exists.
 
 - Spec and support matrix: [docs/specs/dev-runtime.md](../specs/dev-runtime.md) ("Execution
@@ -101,7 +101,7 @@ Deterministic tests per row (fakes and fixtures, no device):
 - Q16: `apps/desktop/tests/direct-pairing.test.ts`, `apps/desktop/tests/peer-dev.test.ts`, `apps/desktop/tests/ssh-config.test.ts`, `packages/types/tests/session-execution-routing.test.ts`, `apps/desktop/tests/sandbox-failure-paths.test.ts`
 - Q17: `apps/desktop/tests/prerequisites-service.test.ts`, `packages/dev-view/tests/prerequisites.test.tsx`, `packages/workspace-ui/tests/unit/dev-onboarding.test.tsx`
 - Q18: `apps/desktop/tests/execution-providers.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`, `packages/types/tests/session-execution-routing.test.ts`, `apps/desktop/tests/project-session-register.test.ts`, `packages/workspace-ui/tests/unit/archived-sessions-settings.test.tsx`, `packages/dev-view/tests/archived-sessions.test.ts`
-- Q19: `apps/desktop/tests/sandbox-execution-provider.test.ts`, `apps/desktop/tests/sandbox-sessions.test.ts`, `apps/desktop/tests/sandbox-failure-paths.test.ts`, `scripts/check-privacy-children.test.ts`
+- Q19: `apps/desktop/tests/sandbox-execution-provider.test.ts`, `apps/desktop/tests/sandbox-sessions.test.ts`, `apps/desktop/tests/sandbox-failure-paths.test.ts`, `scripts/checks/check-privacy-children.test.ts`
 - Q20: `packages/dev-view/tests/session-execution-context.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`, `apps/desktop/tests/sandbox-sessions.test.ts`
 - Q21: `apps/desktop/tests/sandbox-sessions.test.ts`, `apps/desktop/tests/sandbox-execution-provider.test.ts`, `packages/dev-view/tests/sandbox-sessions.test.ts`
 - Q22: `packages/workspace-ui/tests/unit/settings-section.test.ts`, `packages/dev-view/tests/machines-settings.test.tsx`

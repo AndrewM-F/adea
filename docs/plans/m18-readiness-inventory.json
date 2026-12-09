@@ -178,7 +178,7 @@
       "threshold": "zero serious or critical axe findings on the scanned surfaces (strict audit contract)",
       "method": {
         "kind": "axe",
-        "command": "bun scripts/audit-a11y-dev-view.mjs --base-url http://127.0.0.1:3123 --artifact artifacts/a11y/axe-dev-view.json --strict",
+        "command": "bun scripts/e2e/audit-a11y-dev-view.mjs --base-url http://127.0.0.1:3123 --artifact artifacts/a11y/axe-dev-view.json --strict",
         "scope": "chat workspace, Dev View, narrow Dev View, Settings tabs (existing M12 audit surfaces)",
         "limit": "Pi Durable changed flows (Agents directory, Conversations inbox, group creation, job approval and cancel) are not on main and are not scanned here"
       }
@@ -192,7 +192,7 @@
       "method": {
         "kind": "e2e",
         "command": "PLAYWRIGHT_HEADLESS=1 bunx playwright test --config=playwright.config.ts apps/web/e2e/dev-view-a11y-certification.spec.ts",
-        "precondition": "scripts/e2e-setup.mjs (docker compose Postgres on 127.0.0.1:55432)"
+        "precondition": "scripts/e2e/e2e-setup.mjs (docker compose Postgres on 127.0.0.1:55432)"
       }
     },
     {
@@ -255,7 +255,7 @@
     {
       "id": "PERF-01",
       "category": "performance",
-      "source": "scripts/client-bundle-budgets.mjs CLIENT_BUNDLE_BUDGETS.total (code is newer than ADR-0010's table)",
+      "source": "scripts/build/client-bundle-budgets.mjs CLIENT_BUNDLE_BUDGETS.total (code is newer than ADR-0010's table)",
       "criterion": "All emitted client JavaScript stays within the aggregate raw, gzip and file-count ceilings.",
       "threshold": "raw <= 3,112,000 B; gzip <= 926 KiB; files <= 162",
       "method": {
@@ -299,7 +299,7 @@
     {
       "id": "PERF-04",
       "category": "performance",
-      "source": "ADR-0010 web budgets table: local TTFB p50, LCP, CLS, interaction proxy (scripts/measure-web-performance.mjs)",
+      "source": "ADR-0010 web budgets table: local TTFB p50, LCP, CLS, interaction proxy (scripts/performance/measure-web-performance.mjs)",
       "criterion": "Local TTFB p50 <= 300 ms; LCP <= 4,000 ms; CLS <= 0.15; worst scripted interaction (INP proxy) <= 500 ms.",
       "threshold": "as stated",
       "method": {
@@ -556,7 +556,7 @@
         "kind": "presence",
         "probes": ["rollout-runbooks"],
         "also": {
-          "command": "node scripts/check-docs.mjs",
+          "command": "node scripts/checks/check-docs.mjs",
           "kind": "unit"
         }
       }

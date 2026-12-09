@@ -29,12 +29,12 @@ on:
       - 'packages/dev-view/src/dev-workspace-entry.tsx'
       - 'packages/dev-view/src/terminal/fixture-terminal-pane.tsx'
       - 'scripts/desktop-*.test.ts'
-      - 'scripts/desktop-shell-changes.mjs'
-      - 'scripts/ci-changed-paths.mjs'
-      - 'scripts/ci-changed-paths.test.ts'
-      - 'scripts/check-desktop-origins.mjs'
-      - 'scripts/check-desktop-client-browser.mjs'
-      - 'scripts/test-suite-boundary.test.ts'
+      - 'scripts/desktop/desktop-shell-changes.mjs'
+      - 'scripts/ci/ci-changed-paths.mjs'
+      - 'scripts/ci/ci-changed-paths.test.ts'
+      - 'scripts/checks/check-desktop-origins.mjs'
+      - 'scripts/checks/check-desktop-client-browser.mjs'
+      - 'scripts/checks/test-suite-boundary.test.ts'
       - 'bun.lock'
       - '.github/workflows/desktop-shell.yml'
   pull_request:
@@ -77,7 +77,7 @@ jobs:
 
       - name: Detect desktop changes
         id: changes
-        run: node scripts/desktop-shell-changes.mjs
+        run: node scripts/desktop/desktop-shell-changes.mjs
 
       - name: Install Bun
         if: steps.changes.outputs.desktop == 'true'
@@ -115,7 +115,7 @@ jobs:
 
       - name: Check packaged client entry and recovery
         if: steps.changes.outputs.desktop == 'true'
-        run: node scripts/check-desktop-client-browser.mjs
+        run: node scripts/checks/check-desktop-client-browser.mjs
 
       # The shell's own workspace ships the Electrobun types the shell
       # typecheck resolves.
@@ -139,10 +139,10 @@ jobs:
         run: |
           set -euo pipefail
           bun test \
-            scripts/desktop-shell-changes.test.ts \
-            scripts/desktop-boot-boundary.test.ts \
-            scripts/desktop-ipc-boundary.test.ts \
-            scripts/desktop-auth-boundary.test.ts \
-            scripts/desktop-origin-boundary.test.ts \
-            scripts/test-suite-boundary.test.ts
-          node scripts/check-desktop-origins.mjs
+            scripts/desktop/desktop-shell-changes.test.ts \
+            scripts/checks/desktop-boot-boundary.test.ts \
+            scripts/checks/desktop-ipc-boundary.test.ts \
+            scripts/checks/desktop-auth-boundary.test.ts \
+            scripts/checks/desktop-origin-boundary.test.ts \
+            scripts/checks/test-suite-boundary.test.ts
+          node scripts/checks/check-desktop-origins.mjs

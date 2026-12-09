@@ -7,7 +7,7 @@
     ".": {
       "entry": [
         "scripts/**/*.{ts,mts,mjs,js}",
-        "!scripts/unit-gate-fixtures/**",
+        "!scripts/fixtures/unit-gate/**",
         ".railway/*.js",
         "fixtures/**/*.js",
         "*.config.ts",
@@ -16,7 +16,7 @@
       // stylesheet compiler in this workspace and expects css in the project globs.
       "project": [
         "scripts/**/*.{ts,mts,mjs,js,css}",
-        "!scripts/unit-gate-fixtures/**",
+        "!scripts/fixtures/unit-gate/**",
         "*.config.ts",
       ],
       "ignoreDependencies": [
@@ -36,8 +36,8 @@
       ],
       "ignoreUnresolved": [
         // Spawned by path from the repository root, not imported.
-        "scripts/evidence-candidate-certification.mjs",
-        "scripts/dev-runtime-terminal-soak.mjs",
+        "scripts/evidence/evidence-candidate-certification.mjs",
+        "scripts/dev-runtime/dev-runtime-terminal-soak.mjs",
       ],
     },
     "apps/web": {
@@ -87,7 +87,7 @@
       "project": ["src/**/*.{ts,tsx}"],
     },
     "packages/app-core": { "project": ["src/**/*.{ts,tsx}"] },
-    // These library packages build through scripts/solid-library-vite-config.mts,
+    // These library packages build through scripts/build/solid-library-vite-config.mts,
     // which imports @solidjs/vite-plugin on their behalf, so knip cannot see their
     // declared dependency on it.
     "packages/audio": {
@@ -122,7 +122,7 @@
     },
   },
   "ignoreIssues": {
-    // scripts/desktop-ipc-boundary.test.ts finds the command list by its
+    // scripts/checks/desktop-ipc-boundary.test.ts finds the command list by its
     // `export const IDENTITY_COMMANDS` text, so it stays exported.
     "apps/desktop/shell/src/dev-runtime/channel/identity-commands.ts": ["exports"],
     // @adea-ai/spatial is published; DEFAULT_CHARACTER_ID stays as a public
@@ -147,7 +147,7 @@
     "reg",
   ],
   "ignore": [
-    // scripts/setup-source-contract-tests.mjs generates this fixture's modules
+    // scripts/orchestration/setup-source-contract-tests.mjs generates this fixture's modules
     // and its zod install before the tests run; a clean checkout lacks them.
     "apps/web/test/fixtures/source-contracts/**",
     // Other threads are changing the relay, Pi device, lead-turn and

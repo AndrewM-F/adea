@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { CurrentSourceLeadTurnProduct } from '@adea-ai/db'
 import { createHash } from 'node:crypto'
-import { verifySourceContractFixture } from '../../../scripts/setup-source-contract-tests.mjs'
+import { verifySourceContractFixture } from '../../../scripts/orchestration/setup-source-contract-tests.mjs'
 import {
   sourceLeadProductSnapshot,
   isSourceLeadPublicationCurrent,

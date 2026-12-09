@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { assertLocalTestTargets } from '../../../scripts/test-target-guard.mjs'
+import { assertLocalTestTargets } from '../../../scripts/orchestration/test-target-guard.mjs'
 
 // Hosted checks for the remaining promotion gates that can be exercised
 // without private provider or Control Plane credentials: desktop device

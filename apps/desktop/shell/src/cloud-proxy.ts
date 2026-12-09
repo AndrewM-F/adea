@@ -3,7 +3,7 @@
 // canonical desktop cloud origin, so the webview never issues a cross-origin
 // API call and every forwarded request still presents the trusted shell origin
 // the cloud's desktop lane requires. The origin literal stays owned by
-// `apps/desktop/scripts/cloud-config.mjs` (scripts/check-desktop-origins.mjs).
+// `apps/desktop/scripts/cloud-config.mjs` (scripts/checks/check-desktop-origins.mjs).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 

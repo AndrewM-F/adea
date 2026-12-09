@@ -292,7 +292,7 @@
     "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
     "dev": "vite build --watch",
     "lint": "oxlint",
-    "test": "bun ../../scripts/dev-view-test-junit.mjs",
+    "test": "bun ../../scripts/ci/dev-view-test-junit.mjs",
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {

@@ -293,7 +293,7 @@ session is refused `unauthenticated`.
 validates it and passes it into the web app's desktop build, which injects it as
 the `__ADEA_DESKTOP_CLOUD_ORIGIN__` build constant that
 `apps/web/src/lib/desktop-runtime.ts` reads for the authorize URL the system
-browser opens. `scripts/check-desktop-origins.mjs` fails the build on any other
+browser opens. `scripts/checks/check-desktop-origins.mjs` fails the build on any other
 origin literal in the scanned desktop client files.
 
 Inside the app the client never talks to the cloud cross-origin: the API client
@@ -483,7 +483,7 @@ attached under. `desktop_auth_start` additionally refuses
 to open any URL that is not a credential-free authorize URL on the canonical
 cloud origin. The client still owns the full `validate_authorization_url`
 check. The registered command set and the commands the client actually
-invokes must match exactly: `scripts/desktop-ipc-boundary.test.ts` fails the
+invokes must match exactly: `scripts/checks/desktop-ipc-boundary.test.ts` fails the
 build otherwise, and `apps/desktop/tests/shell-commands.test.ts` exercises
 the family round-trips over the guarded path, with the channel boundary
 itself pinned by `apps/desktop/tests/shell-channel.test.ts` and the identity
@@ -534,9 +534,9 @@ boundary test bundles the real shell notification entry to check that graph.
 - `apps/desktop/tests/desktop-auth-store.test.ts`: validation on read and write,
   fail-closed store errors, and legacy `*.sealed` migration.
 - `packages/auth/tests/unit`: the default and injected origins are bare origins.
-- `scripts/desktop-origin-boundary.test.ts`: the canonical constant, the derived
+- `scripts/checks/desktop-origin-boundary.test.ts`: the canonical constant, the derived
   call sites, and no stray origin literal.
-- `scripts/desktop-ipc-boundary.test.ts`: the command surface above.
+- `scripts/checks/desktop-ipc-boundary.test.ts`: the command surface above.
 - `apps/desktop/tests/shell-server.test.ts`: the proxy targets the canonical
   origin, presents the trusted shell origin, and drops ambient headers.
 - `apps/desktop/tests/device-workspace-scope.test.ts`: device workspace scope

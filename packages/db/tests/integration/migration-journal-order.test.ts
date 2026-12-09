@@ -11,7 +11,7 @@ import { createDatabase, type DatabaseConnection } from '../../src/connection'
 const repoDrizzle = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'drizzle')
 const connectionUrl = process.env.DATABASE_URL
 // Live replay needs a scratch database, which needs CREATEDB — deliberately
-// absent from the provisioned application roles (see scripts/test-integration.mjs).
+// absent from the provisioned application roles (see scripts/ci/test-integration.mjs).
 // The integration runner provisions a throwaway superuser container per run and
 // exports its admin URL here; without it this proof skips cleanly, exactly like
 // the migration-snapshot capture proofs. The timestamp-order invariant itself is

@@ -4,7 +4,7 @@
 # file-boundary dangling-process sweep never races an exiting child (the
 # intermittent full-suite hang). See tests/fixtures/child-process-guard.ts.
 preload = [
-  "../../scripts/zstd-shim.ts",
+  "../../scripts/tooling/zstd-shim.ts",
   "./tests/fixtures/child-process-guard.ts",
-  "../../scripts/ci-test-timeout.ts",
+  "../../scripts/ci/ci-test-timeout.ts",
 ]

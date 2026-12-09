@@ -48,7 +48,7 @@ import {
   classifyDockerResource,
   classifyLease,
   diskPressureAdmission,
-} from '../integration-resource-lease.mjs'
+} from '../ci/integration-resource-lease.mjs'
 
 /** What may be done with one stale worktree. */
 export const REUSE_DECISION = {

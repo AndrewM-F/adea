@@ -35,7 +35,7 @@ user data, credentials, or deployed or packaged artifacts were read.
   prints `behind: 35` only because this checkout is shallow
   (`git rev-parse --is-shallow-repository` = `true`; local boundary `e00e5b41`,
   `docs(product): … (#1628)`): 35 is the local window, not the history between the two commits.
-- **Validator:** [scripts/evidence-manifest.mjs](../../scripts/evidence-manifest.mjs), merged by
+- **Validator:** [scripts/evidence/evidence-manifest.mjs](../../scripts/evidence/evidence-manifest.mjs), merged by
   [#1236](https://github.com/adea-ai/adea/pull/1236) (merge `40f54c826aa31de022b8596ec9c379bb61c132a8`,
   head `ef8d6b9f8115016d2d6b2361d2604702c48365f8`), last changed by
   [#1550](https://github.com/adea-ai/adea/pull/1550) (`6ae374de95c2ca3b76e8ca8e6c776d365ffb6924`).
@@ -43,7 +43,7 @@ user data, credentials, or deployed or packaged artifacts were read.
   [docs/plans/m18-evidence-manifest.md](../plans/m18-evidence-manifest.md) are unchanged since
   `40f54c82…`.
 - **Runner** for the base readings:
-  [scripts/evidence-candidate-certification.mjs](../../scripts/evidence-candidate-certification.mjs)
+  [scripts/evidence/evidence-candidate-certification.mjs](../../scripts/evidence/evidence-candidate-certification.mjs)
   and [docs/plans/m18-candidate-certification.md](../plans/m18-candidate-certification.md) from
   `6ae374de…` (#1550); readiness provenance
   [docs/plans/m18-readiness-inventory.json](../plans/m18-readiness-inventory.json) (`043425c5…`,
@@ -253,10 +253,10 @@ Nothing here closed or reopened any of these.
 
 ```sh
 git rev-parse HEAD
-node scripts/evidence-manifest.mjs
-node scripts/evidence-manifest.mjs --strict
-bun scripts/evidence-candidate-certification.mjs
-bun scripts/evidence-candidate-certification.mjs --json
+node scripts/evidence/evidence-manifest.mjs
+node scripts/evidence/evidence-manifest.mjs --strict
+bun scripts/evidence/evidence-candidate-certification.mjs
+bun scripts/evidence/evidence-candidate-certification.mjs --json
 git status --porcelain   # must stay empty
 ```
 
@@ -267,7 +267,7 @@ Neither runner executes product tests without `--run`, and `--run` was not used 
 - `bun run format:check`: **pass**, “All matched files use the correct format” (oxfmt, 3203
   files). This file was written, then normalised with
   `oxfmt --write docs/evidence/1225-requirement-evidence-map-2026-10-26.md`.
-- `bun test scripts/docs-boundary.test.ts`: **pass**, 4 pass, 0 fail, 15 expect() calls. The link
+- `bun test scripts/checks/docs-boundary.test.ts`: **pass**, 4 pass, 0 fail, 15 expect() calls. The link
   check first rejected a directory link to `docs/plans/m18-evidence-runs/`; the doc now links T01's
   concrete receipt file instead.
 - Cross-check of this matrix against parent blob `2cca108f…`: **pass**, 15/15: 64 rows (24 REQ +

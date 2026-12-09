@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "issue": 1224,
-  "inventorySha256": "10024e59d5407b54479593567caf0acda0ad99b745c97e84024871f445d6c4e1",
+  "inventorySha256": "f6a908e9b2d6add83a524296d312aadde5e21734b4aed06ee77b26246fdd0623",
   "revisions": {
     "main": "fed9548c5b1f7bbf319872940a0bd7de4055dbde",
     "pr-1548": "5d5a8e42044baab17b30e17c9e76f72cf51e267e",
@@ -35,7 +35,7 @@
       "kind": "axe",
       "revision": "fed9548c5b1f7bbf319872940a0bd7de4055dbde",
       "atMain": true,
-      "command": "timeout 180 node scripts/audit-a11y-dev-view.mjs --base-url http://127.0.0.1:3217 --artifact artifacts/a11y/axe-dev-view.json --strict",
+      "command": "timeout 180 node scripts/e2e/audit-a11y-dev-view.mjs --base-url http://127.0.0.1:3217 --artifact artifacts/a11y/axe-dev-view.json --strict",
       "exitCode": 124,
       "status": "blocked",
       "reason": "The strict axe lane never completes at main. Surfaces 1 and 2 load, but surface 3 (Dev View at 320 px) waits in a page.evaluate until every document animation has stopped, and the fixture's Running worktree row (feature/example) renders a lucide-loader-circle spinner (animate-spin, 1 s, infinite) that never stops. The lane was killed by timeout (exit 124) after 180 s; two earlier attempts (one under bun, one under node) ran for more than 13 and about 8 minutes with the same stall. No artifact was written and no surface counts as scanned. The lane and the fixture were not changed in this record. The 2026-10-10 run completed on a tree that differs from main in 29 app and package files; which change introduced the never-ending animation is not identified here. Browser: Chromium 141.0.7390.37 (the container's 1194 build), not the Playwright build the repository pins."
@@ -1136,7 +1136,7 @@
       "recorded": {
         "revision": "fed9548c5b1f7bbf319872940a0bd7de4055dbde",
         "atMain": true,
-        "command": "node scripts/check-docs.mjs",
+        "command": "node scripts/checks/check-docs.mjs",
         "exitCode": 0,
         "status": "measured",
         "detail": "Docs boundary check passes at main. The rollout and rollback guidance is indexed in docs/plans/m18-rollout-rollback-guidance.md; it is guidance over existing records and decides nothing that is still undecided."

@@ -29,7 +29,7 @@ export const LIVENESS: {
   readonly absent: 'owner_pid_absent'
   readonly notEstablished: 'owner_not_established'
 }
-export { CLEANUP_REFUSAL } from '../integration-resource-lease.mjs'
+export { CLEANUP_REFUSAL } from '../ci/integration-resource-lease.mjs'
 
 /** A lease record as the lane writes it. Every field is optional because a record may be damaged. */
 export interface LeaseRecord {

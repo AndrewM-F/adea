@@ -14,10 +14,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { dockerDaemonAvailable } from '../capture-provisioning.mjs'
+import { dockerDaemonAvailable } from './capture-provisioning.mjs'
 import { runOwnedSmoke } from './capture-provisioning-run.mjs'
 
-const helper = resolve(import.meta.dir, '..', 'capture-provisioning.mjs')
+const helper = resolve(import.meta.dir, 'capture-provisioning.mjs')
 
 // The child names its instance through the register callback, which runs before docker run, so cleanup can remove
 // that exact instance even if the child is killed before it is ready. It then runs one query through the URL the

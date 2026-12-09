@@ -3,8 +3,8 @@
   "extends": ["local>adea-ai/misc/renovate-config"],
   "minimumReleaseAge": "7 days",
   "postUpgradeTasks": {
-    "commands": ["bun scripts/sync-release-package-pins.ts"],
-    "fileFilters": ["scripts/release-package-pins.json"],
+    "commands": ["bun scripts/release/sync-release-package-pins.ts"],
+    "fileFilters": ["scripts/release/release-package-pins.json"],
     "executionMode": "branch"
   },
   "lockFileMaintenance": {
@@ -45,10 +45,11 @@
       "enabled": false
     },
     {
-      "description": "Electrobun stays on 2.0.5 until @adea-ai/app-framework pins a newer one. The framework's desktop build hook pins each Electrobun version's native artifacts (the macOS libNativeWrapper.dylib digest table STOCK_MACOS_NATIVE_WRAPPER_* in app-framework src/native/native-wrapper.ts, the Windows runtime patch and the CEF helper pins) and fails a release build on any other version with 'Unexpected native wrapper digest'. It is held at 2.0.5, not 2.0.6: on 2.0.5 the hook swaps in its patched wrapper, which gates WebKit developer extras (Web Inspector) behind ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS=1, while the stock 2.0.6 wrapper ships as is and enables developer extras on every WKWebView in release builds. scripts/build-windows-electrobun-extractor.mjs pins 2.0.5 too. Bump by hand together with those pins.",
+      "description": "Electrobun stays on 2.0.5 until @adea-ai/app-framework pins a newer one. The framework's desktop build hook pins each Electrobun version's native artifacts (the macOS libNativeWrapper.dylib digest table STOCK_MACOS_NATIVE_WRAPPER_* in app-framework src/native/native-wrapper.ts, the Windows runtime patch and the CEF helper pins) and fails a release build on any other version with 'Unexpected native wrapper digest'. It is held at 2.0.5, not 2.0.6: on 2.0.5 the hook swaps in its patched wrapper, which gates WebKit developer extras (Web Inspector) behind ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS=1, while the stock 2.0.6 wrapper ships as is and enables developer extras on every WKWebView in release builds. scripts/build/build-windows-electrobun-extractor.mjs pins 2.0.5 too. Bump by hand together with those pins.",
       "matchPackageNames": ["electrobun"],
       "allowedVersions": "<=2.0.5",
-      "enabled": false
+      "enabled": false,
+      "minimumReleaseAge": null
     },
     {
       "description": "Voice must match the exact published Framework dependency in both Adea workspaces. Use the reviewed coordinated update, including security fixes immediately without a release-age cutoff; do not repin Voice alone.",

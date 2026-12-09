@@ -35,14 +35,14 @@ import {
   containerRemovalCommand,
   ownedAnonymousVolume,
   type ContainerMount,
-} from '../disposable-postgres-ci'
+} from '../database/disposable-postgres-ci'
 import {
   RESOURCE_STATE,
   classifyContainer,
   classifyVolume,
   cleanupOwnedResources,
   runBounded,
-} from '../disposable-postgres-volume-cleanup.mjs'
+} from '../database/disposable-postgres-volume-cleanup.mjs'
 
 const suffix = randomBytes(6).toString('hex')
 const proofContainer = `adea-ci-volume-proof-${suffix}`

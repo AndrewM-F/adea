@@ -33,7 +33,7 @@
 //
 // A declaration that names no target, names more than one target, contradicts
 // the live read or leaves a required metadata field unstated is refused by
-// scripts/railway-production-plan.mjs rather than planned around.
+// scripts/tooling/railway-production-plan.mjs rather than planned around.
 
 const productionSource = {
   // Whether this repository has configured a production identity. It has not.

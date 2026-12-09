@@ -3,7 +3,7 @@ name: agent-hq
 services:
   postgres:
     # The default is the pinned canonical image. Scripts that retry a rate-limited pull set
-    # ADEA_POSTGRES_IMAGE to the same digest on a fallback registry (scripts/docker-pull-backoff.mjs).
+    # ADEA_POSTGRES_IMAGE to the same digest on a fallback registry (scripts/ci/docker-pull-backoff.mjs).
     image: ${ADEA_POSTGRES_IMAGE:-public.ecr.aws/docker/library/postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5}
     restart: unless-stopped
     environment:

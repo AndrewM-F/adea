@@ -12,7 +12,7 @@ inline CSS and icon actions. Use shared `ActionButton` with a nonblank tooltip
 and `aria-label` for icon-size actions; labelled text buttons may use `Button`.
 Use component variants and documented layout hooks instead of inline style
 props, literal style spreads, or style elements. The real Oxlint CLI regression
-in `scripts/shared-ui-lint-config.test.ts` checks that these rules remain active.
+in `scripts/checks/shared-ui-lint-config.test.ts` checks that these rules remain active.
 The tooltip rule cannot prove dynamic tooltip content or an accessible name;
 verify both in browser coverage rather than treating lint as an exception.
 
@@ -89,7 +89,7 @@ light/dark palette come from the published `@adea-ai/themes` catalogue.
 
 `scripts/checks/ui/check-theme-colors.mjs` enforces the rule across `packages/ui`,
 `packages/workspace-ui`, `packages/dev-view`, and `apps/web/src`;
-`scripts/theme-color-boundary.test.ts` also checks that every source stylesheet
+`scripts/checks/theme-color-boundary.test.ts` also checks that every source stylesheet
 under a `src` directory in `packages` or `apps` is covered by a configured scan root,
 including nested hosts such as `apps/desktop/shell/src`,
 and that each configured root still exists and contains eligible source. A new

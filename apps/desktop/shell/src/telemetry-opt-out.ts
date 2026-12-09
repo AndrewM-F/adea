@@ -8,7 +8,7 @@
 // person starts keeps the person's own settings (Goose's opt-out is the exception, see `childEnv`
 // in dev-runtime/discovery/families.ts).
 //
-// `scripts/check-privacy.ts` fails when a shipped desktop file starts a child process without
+// `scripts/checks/check-privacy.ts` fails when a shipped desktop file starts a child process without
 // either calling `withTelemetryOptOut` or being listed there with the reason it needs none.
 
 /** Each variable is the program's documented opt-out; none changes what the program does. */

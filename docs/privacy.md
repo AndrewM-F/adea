@@ -151,7 +151,7 @@ The Adea cloud at `octy.ink` and the Agent Sim frame host run as Cloudflare Work
 would by default keep an invocation log for every request, with the visitor's country, request
 headers and full URL, and a trace of each subrequest. Both are off in the deploy configs
 (`apps/web/wrangler.jsonc`, `apps/web/cloudflare.config.ts`,
-`scripts/write-sim-host-wrangler-config.mjs`):
+`scripts/build/write-sim-host-wrangler-config.mjs`):
 
 - No invocation logs and no traces.
 - Query strings are redacted from what is kept.
@@ -191,7 +191,7 @@ The code is `apps/desktop/shell/src/network-policy.ts`.
 
 ## The guard
 
-`scripts/check-privacy.ts` runs in `bun run lint`. It fails when:
+`scripts/checks/check-privacy.ts` runs in `bun run lint`. It fails when:
 
 - any `package.json` here depends on an analytics, crash-reporting, session-replay or tracing
   exporter SDK,

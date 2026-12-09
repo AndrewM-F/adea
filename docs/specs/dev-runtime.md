@@ -11150,7 +11150,7 @@ can distinguish intentional spec evolution from drift:
   operation") and its declared reply type — `Page<CleanupJobRecord>` — never
   arrives. This is recorded rather than left implicit because the
   JSON↔generated-types check cannot see it: the operation is pinned by name
-  in `scripts/dev-view-boundary.test.ts`, which fails if a SECOND operation
+  in `scripts/checks/dev-view-boundary.test.ts`, which fails if a SECOND operation
   becomes unimplemented, and requires each unimplemented operation to be
   documented here as typed-unavailable. (`dev.project.clone` was on this
   list until 2026-10-06; it is implemented now, above.)
@@ -11227,7 +11227,7 @@ files in the same commit:
   canonicalized path, idempotent re-authorization), refuses missing or
   non-directory paths before any ledger write, and `dev.project.authorizeRoot`
   serves the add-project surface through the scope-bound channel;
-- `scripts/docs-boundary.test.ts` — this spec is routed and links resolve;
+- `scripts/checks/docs-boundary.test.ts` — this spec is routed and links resolve;
 - clone modes: `apps/desktop/tests/project-registry.test.ts` (#1061's
   checkout clone with the `file://` fixture behind the test flag; the shared
   hardened argv; stderr-typed `remote_unavailable`/`auth_required`; bare exit
@@ -11254,7 +11254,7 @@ files in the same commit:
   `packages/types/tests/dev-runtime.test.ts` (the clone body, the managed
   `ProjectRepoBinding` arm, and the `Repo` layout fact),
   `apps/web/test/session-state-projection.test.ts` (the projection's
-  `source`), and `scripts/dev-view-boundary.test.ts` (clone is no longer in
+  `source`), and `scripts/checks/dev-view-boundary.test.ts` (clone is no longer in
   the typed-unavailable allowlist);
 - ADR 0011 production worktrees: `apps/desktop/tests/worktree-service.test.ts`
   (one primary record per registered git repository with the inspected
@@ -11444,7 +11444,7 @@ files in the same commit:
   SQLite loss refusal, scope filtering, corruption retention, downgrade-visible
   revocation tombstones, and the absence of plaintext or key material from
   SQLite;
-- `scripts/test-m10-33-packaged-vault.mjs` bundles
+- `scripts/dev-runtime/test-m10-33-packaged-vault.mjs` bundles
   `apps/desktop/shell/scripts/packaged-vault-smoke.ts` and executes the real
   adapter with the Bun runtime from a macOS app bundle. Its disposable
   Keychain journey proves legacy-slot retention across upgrade/downgrade and
@@ -11624,7 +11624,7 @@ capped at 2,000 skills and the scan is reused for 30 seconds.
 
 The skills manager builds on the MIT `skills` package (vercel-labs/skills), pinned to exactly 1.9.0
 in `apps/desktop/package.json`. `apps/desktop/shell/src/dev-runtime/skills/upstream.ts` is the only
-module that imports it (`scripts/skills-upstream-boundary.test.ts`): it loads the package on the
+module that imports it (`scripts/checks/skills-upstream-boundary.test.ts`): it loads the package on the
 first skills operation, refuses any other version, and forces telemetry off on every call without
 touching the process environment, which every spawned harness inherits. Only the public API is
 used. `update` and `check` exist only in the package's CLI, which needs Node, so ADEA never runs

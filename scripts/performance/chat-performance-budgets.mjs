@@ -18,7 +18,7 @@
 //
 // The browser's own share of a streamed delta (layout and paint) is measured by
 // apps/web/e2e/agent-view-streaming-performance.spec.ts, and the route's initial module graph is
-// gated by `start:check-bundle` (scripts/client-bundle-budgets.mjs). These numbers are absolute
+// gated by `start:check-bundle` (scripts/build/client-bundle-budgets.mjs). These numbers are absolute
 // timings: run them on a settled machine, as the files/diff budgets in the same lane say.
 import { performance } from 'node:perf_hooks'
 

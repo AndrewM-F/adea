@@ -13,7 +13,7 @@ import { zstdDecompressSync } from 'node:zlib'
 import { tarEnv } from '@adea-ai/app-framework/desktop-build'
 import * as frameworkDesktopHook from '@adea-ai/app-framework/desktop-build-hook'
 import { verifyArchivedVoiceHelpers } from '@adea-ai/app-framework/voice-build'
-import { simPayloadOffenders } from '../../../scripts/check-desktop-sim-payload.mjs'
+import { simPayloadOffenders } from '../../../scripts/checks/check-desktop-sim-payload.mjs'
 import {
   LINUX_ACTIVATION_HELPER,
   launcherUsesLinuxActivation,
