@@ -7,7 +7,7 @@ import type {
   PrincipalRef,
   UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, or, sql } from 'drizzle-orm'
 
 import {
   requireProjectAccessScope,
@@ -391,6 +391,170 @@ export async function listArtifactsForUser(
         // An artifact of a hidden project's task is hidden with it.
         visibleTaskCondition(database, artifacts.taskId, scope),
         ...(options.includeDeleted ? [] : [eq(artifacts.deletionState, 'active')])
+      )
+    )
+    .orderBy(asc(artifacts.createdAt), asc(artifacts.id))
+  return rows.map(summary)
+}
+
+/** The most artifacts one page returns, and the cap a caller may ask for. */
+export const ARTIFACT_PAGE_SIZE = 200
+
+export type ArtifactPage = Readonly<{
+  artifacts: ArtifactSummary[]
+  /** The cursor of the next, older page; absent when this one reached the end. */
+  next?: string
+}>
+
+/** Where a page cursor sits: the last row of the page before it. */
+type ArtifactCursor = Readonly<{ createdAt: string; id: string }>
+
+/**
+ * A cursor's instant, at the database's precision: microseconds, in UTC, in a form PostgreSQL
+ * parses back exactly.
+ *
+ * It is deliberately not a JavaScript `Date`: that carries milliseconds, and a cursor rounded to
+ * the millisecond skips every row sharing the boundary row's millisecond but not its microsecond —
+ * rows the next page still owes.
+ */
+const CURSOR_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/
+
+/** A row's `created_at` at full precision, for the cursor. */
+const cursorInstant = sql<string>`to_char(${artifacts.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+
+/** The cursor for the page after `row`, ordered oldest-last as the paged read is. */
+export function encodeArtifactCursor(row: Readonly<{ createdAt: string; id: string }>): string {
+  return Buffer.from(`${row.createdAt}|${row.id}`, 'utf8').toString('base64url')
+}
+
+/** The position a cursor names, or undefined when it is not one this read issued. */
+export function decodeArtifactCursor(cursor: string): ArtifactCursor | undefined {
+  let text: string
+  try {
+    text = Buffer.from(cursor, 'base64url').toString('utf8')
+  } catch {
+    return undefined
+  }
+  const separator = text.indexOf('|')
+  if (separator <= 0) return undefined
+  const createdAt = text.slice(0, separator)
+  const id = text.slice(separator + 1)
+  if (id.length === 0 || !CURSOR_INSTANT.test(createdAt)) return undefined
+  return { createdAt, id }
+}
+
+/** The filters a page and an id batch share, so both see exactly the same artifacts. */
+function artifactVisibilityConditions(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  scope: Awaited<ReturnType<typeof requireProjectAccessScope>>,
+  includeDeleted: boolean
+) {
+  return [
+    eq(artifacts.workspaceId, workspaceId),
+    // An artifact of a hidden project's task is hidden with it.
+    visibleTaskCondition(database, artifacts.taskId, scope),
+    ...(includeDeleted ? [] : [eq(artifacts.deletionState, 'active')]),
+  ]
+}
+
+/**
+ * One page of a workspace's artifacts, newest first.
+ *
+ * The unpaged read above answered every caller with the whole table, and artifacts accumulate per
+ * task execution: a long-lived workspace paid for its entire history every time a panel opened.
+ * This read is bounded by `ARTIFACT_PAGE_SIZE` and keyset-paged on `(created_at, id)`, so a page
+ * costs the same whatever the history is.
+ */
+export async function listArtifactsForUserPage(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  options: Readonly<{ limit?: number; before?: string; includeDeleted?: boolean }> = {}
+): Promise<ArtifactPage> {
+  await requireMembership(database, workspaceId, principal)
+  const scope = await requireProjectAccessScope(
+    database,
+    workspaceId,
+    principal,
+    'Artifact unavailable'
+  )
+  const limit = Math.min(Math.max(options.limit ?? ARTIFACT_PAGE_SIZE, 1), ARTIFACT_PAGE_SIZE)
+  const before = options.before === undefined ? undefined : decodeArtifactCursor(options.before)
+  if (options.before !== undefined && before === undefined)
+    throw new RangeError('Artifact cursor is not one this read issued')
+  const rows = await database
+    .select({ cursorTime: cursorInstant, row: artifacts })
+    .from(artifacts)
+    .where(
+      and(
+        ...artifactVisibilityConditions(
+          database,
+          workspaceId,
+          scope,
+          options.includeDeleted === true
+        ),
+        ...(before
+          ? [
+              or(
+                sql`${artifacts.createdAt} < ${before.createdAt}::timestamptz`,
+                and(
+                  sql`${artifacts.createdAt} = ${before.createdAt}::timestamptz`,
+                  lt(artifacts.id, before.id)
+                )
+              ),
+            ]
+          : [])
+      )
+    )
+    .orderBy(desc(artifacts.createdAt), desc(artifacts.id))
+    // One extra row answers "is there an older page" without a second query.
+    .limit(limit + 1)
+  const page = rows.slice(0, limit)
+  const last = page.at(-1)
+  return {
+    artifacts: page.map(({ row }) => summary(row)),
+    ...(rows.length > limit && last !== undefined
+      ? { next: encodeArtifactCursor({ createdAt: last.cursorTime, id: last.row.id }) }
+      : {}),
+  }
+}
+
+/**
+ * The named artifacts of a workspace, for the references a page did not cover.
+ *
+ * Pages bound the list; a message can still name an artifact far older than the last page, and the
+ * attachment row must resolve it rather than show it unavailable. Bounded like a page.
+ */
+export async function listArtifactsForUserIds(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  ids: readonly string[],
+  options: Readonly<{ includeDeleted?: boolean }> = {}
+): Promise<ArtifactSummary[]> {
+  if (ids.length === 0) return []
+  if (ids.length > ARTIFACT_PAGE_SIZE)
+    throw new RangeError(`At most ${ARTIFACT_PAGE_SIZE} artifact ids may be read at once`)
+  await requireMembership(database, workspaceId, principal)
+  const scope = await requireProjectAccessScope(
+    database,
+    workspaceId,
+    principal,
+    'Artifact unavailable'
+  )
+  const rows = await database
+    .select()
+    .from(artifacts)
+    .where(
+      and(
+        ...artifactVisibilityConditions(
+          database,
+          workspaceId,
+          scope,
+          options.includeDeleted === true
+        ),
+        inArray(artifacts.id, [...ids])
       )
     )
     .orderBy(asc(artifacts.createdAt), asc(artifacts.id))
