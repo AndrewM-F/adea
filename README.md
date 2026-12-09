@@ -48,12 +48,24 @@
 
 ### Start the day on Home
 
-Today's focus, running sessions and reminders in one place. Ask Octy to plan a change and it
-briefs your agents, follows the work and reports back.
+Today's focus, running sessions and reminders in one place.
 
 </td>
 <td width="50%">
   <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/home-dark.webp" width="100%" alt="Home with today's focus, running agent sessions and reminders." />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Hand the work to Octy
+
+Tell Octy what you need. It writes a brief, starts the right agent on it and keeps you posted
+while the job runs.
+
+</td>
+<td width="50%">
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/agent-dark.webp" width="100%" alt="Octy turning a message into a running researcher job, with the brief it wrote in the side panel." />
 </td>
 </tr>
 <tr>
