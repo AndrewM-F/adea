@@ -7,7 +7,7 @@
 // The production identity is NOT configured in this repository, and this
 // declaration says so rather than guessing one. A Railway project and service
 // are provider configuration rather than domain identifiers, and this
-// repository does not record them (docs/architecture/diagram-sources.md). It
+// repository does not record them. It
 // does not establish that a Railway deployment exists either:
 // The Railway cost week record holds that whether a Railway
 // deployment of the auth service exists is not established, and

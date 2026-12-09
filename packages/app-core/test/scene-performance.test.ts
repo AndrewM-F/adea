@@ -15,7 +15,7 @@ import { cpuBoundMs } from '../../types/tests/support/cpu-time'
  * person keeps open: 60 agents, 200 conversations, 6 recent turns per conversation and 3 child jobs
  * per live turn (about 2,000 entities). Budgets are the slowest acceptable time on a CI runner, kept
  * about 10x above a developer laptop's measurement so they catch a complexity regression (an O(n^2)
- * walk) rather than noise. PERF.md records the measured baselines.
+ * walk) rather than noise.
  */
 export const SCENE_BUDGET = Object.freeze({
   /** A clean load: snapshot to graph to layout. */

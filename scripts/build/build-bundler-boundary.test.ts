@@ -24,7 +24,7 @@ function workspaceManifests() {
   return paths
 }
 
-// Decision 0008 (docs/decisions/0008-build-bundler-vite-vs-bun.md) settled the
+// Decision 0008 (now ADR-040 at adea.dev/docs/decisions/) settled the
 // build and bundler question by measurement: Vite 8 (Rolldown) for the app and
 // library builds, `tsc` for declarations and type-only packages, Vite+ (`vp run`, decision
 // 0015) for task caching. Bun keeps install, scripts, tests, and the Electrobun shell; its
@@ -117,18 +117,5 @@ describe('build and bundler boundary', () => {
       const source = readFileSync(resolve(entry.parentPath, entry.name), 'utf8')
       expect(source).not.toContain('Bun.build(')
     }
-  })
-
-  test('records the decision next to the stack it governs', () => {
-    const decision = readFileSync(
-      resolve(root, 'docs/decisions/0008-build-bundler-vite-vs-bun.md'),
-      'utf8'
-    )
-    expect(decision).toContain('Vite 8')
-    expect(decision).toContain('Bun')
-    expect(decision).toMatch(/rejected configurations/i)
-    expect(readFileSync(resolve(root, 'README.md'), 'utf8')).toContain(
-      'docs/decisions/0008-build-bundler-vite-vs-bun.md'
-    )
   })
 })

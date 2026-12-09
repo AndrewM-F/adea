@@ -244,7 +244,7 @@ device):
 | Resources after 10 workspace switches         | equal to the current scene, no growth (meshes, mixers, listeners, object URLs) |
 
 The host-side budgets (graph, layout, diff) are enforced in
-`packages/app-core/test/scene-performance.test.ts` and recorded in `PERF.md`.
+`packages/app-core/test/scene-performance.test.ts`.
 
 ## Engine checklist (frame side)
 

@@ -179,7 +179,7 @@ launch, session and private-asset boundaries.
 
 - **No engine in the build:** asset sync stages scene manifests only, and
   `/assets/agent-sim/` is not a mount of this app.
-- **Hosted surface:** the HQ, room designer and character designer entries
+- **Hosted surface:** the Agent Sim, room designer and character designer entries
   launch through `POST /api/sim/launch`. Production sets `ADEA_SIM_ORIGIN` to
   the frame Worker `https://agent-sim.adea-ai.workers.dev`. The route issues a
   launch code only to a workspace on the Sim allowlist, so the hostname alone

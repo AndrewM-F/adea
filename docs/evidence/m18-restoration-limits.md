@@ -1,9 +1,7 @@
 # M18 restoration limits for the destructive removals (REQ-177)
 
 Records what can and cannot be restored after the removals that moved lead execution onto the
-device. It closes the REQ-177 gap in the
-[evidence map](1225-local-first-evidence-map-2026-10-31.md) ("no restoration-limits record
-exists"). It authorizes no restore and runs nothing against production.
+device. It closes the REQ-177 gap ("no restoration-limits record exists"). It authorizes no restore and runs nothing against production.
 
 Sources: the merged commits named below, read on 2026-11-11 (adea GitLab `main` `937c3d8f`;
 control-plane `main`).
