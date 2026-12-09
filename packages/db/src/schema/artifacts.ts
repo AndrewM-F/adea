@@ -125,5 +125,14 @@ export const artifacts = appSchema.table(
     index('artifacts_task_idx').on(table.workspaceId, table.taskId),
     index('artifacts_agent_idx').on(table.workspaceId, table.agentId),
     index('artifacts_execution_idx').on(table.workspaceId, table.executionRef),
+    // Workspace search matches an artifact by filename or media type with `ilike('%…%')`, over the
+    // workspace's active artifacts. Artifacts accumulate per task execution, so that read grew
+    // with the workspace's history; trigrams give it an access path.
+    index('artifacts_filename_trgm_idx')
+      .using('gin', sql`${table.filename} gin_trgm_ops`)
+      .where(sql`${table.deletionState} = 'active'`),
+    index('artifacts_media_type_trgm_idx')
+      .using('gin', sql`${table.mediaType} gin_trgm_ops`)
+      .where(sql`${table.deletionState} = 'active'`),
   ]
 )
