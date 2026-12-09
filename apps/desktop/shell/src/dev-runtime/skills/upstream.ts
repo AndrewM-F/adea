@@ -1,4 +1,4 @@
-// The one door to the MIT `skills` package (vercel-labs/skills), pinned to 1.9.1. Only its public
+// The one door to the MIT `skills` package (vercel-labs/skills), pinned to 1.9.0. Only its public
 // API is used: resolveSource, installSkills, listSkills, removeSkills, getSupportedAgents,
 // detectAgents and isDiagnostic. `update` and `check` exist only in its CLI, which needs Node, so
 // ADEA never shells out to it; #276 builds update from resolveSource and digests.
@@ -11,7 +11,7 @@ import type * as Skills from 'skills'
 
 import { SkillError } from './errors'
 
-const SKILLS_UPSTREAM_VERSION = '1.9.1'
+const SKILLS_UPSTREAM_VERSION = '1.9.0'
 
 type SkillsModule = typeof Skills
 

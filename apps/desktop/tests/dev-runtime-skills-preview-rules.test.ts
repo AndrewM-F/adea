@@ -229,7 +229,7 @@ describe('skill preview rules', () => {
       return undefined as never
     }
     const fake = {
-      version: '1.9.1',
+      version: '1.9.0',
       getSupportedAgents: () => [],
       detectAgents: record,
       resolveSource: record,
