@@ -114,6 +114,12 @@ export const channels = appSchema.table(
       table.id
     ),
     index('channels_project_idx').on(table.workspaceId, table.projectId, table.lifecycleState),
+    // Workspace search matches a conversation by title with `ilike('%…%')`, over the channels the
+    // reader may see and only the active ones. Without trigrams that is a scan of the workspace's
+    // whole conversation list per keystroke.
+    index('channels_title_trgm_idx')
+      .using('gin', sql`${table.title} gin_trgm_ops`)
+      .where(sql`${table.lifecycleState} = 'active'`),
   ]
 )
 
