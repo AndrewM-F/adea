@@ -9,7 +9,7 @@ test('the early-access handoff link keeps its external-link icon inline at text 
 }) => {
   await page.goto('/auth/desktop/complete#error=early_access')
   await expect(page.getByRole('button', { name: 'Open ADEA' })).toHaveCount(0)
-  const link = page.getByRole('link', { name: 'ADEA on GitHub' })
+  const link = page.getByRole('link', { name: 'ADEA on GitLab' })
   await expect(link).toBeVisible()
 
   const layout = await link.evaluate((element) => {

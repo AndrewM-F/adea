@@ -12,7 +12,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adea-ai/adea.git",
+    "url": "git+https://gitlab.com/adea-ai/ade/adea.git",
     "directory": "packages/audio"
   },
   "files": [

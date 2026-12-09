@@ -14,10 +14,10 @@ export function EarlyAccessNotice(props: { product?: 'ADEA' | 'Octy' }) {
           {product()} is in early access
         </Heading>
         <p class="auth-introduction" role="status">
-          Please reach out on github if you&apos;d like to contribute.
+          Please open an issue on GitLab if you&apos;d like to contribute.
         </p>
-        <a href="https://github.com/adea-ai/adea" target="_blank" rel="noreferrer">
-          ADEA on GitHub
+        <a href="https://gitlab.com/adea-ai/ade/adea/-/issues" target="_blank" rel="noreferrer">
+          ADEA on GitLab
         </a>
       </section>
     </main>

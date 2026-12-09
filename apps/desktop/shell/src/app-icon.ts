@@ -1,4 +1,4 @@
-// The Dock and desktop icon colourway (https://github.com/adea-ai/brand). The
+// The Dock and desktop icon colourway (https://gitlab.com/adea-ai/design-system/brand). The
 // packaged bundle's own icon is the white colourway (`icon.iconset`); the user
 // can pick white, violet or black in Settings, and the pick is persisted in the
 // workspace preferences next to `windowOpacity`. The web mirrors the pick here
