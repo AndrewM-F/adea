@@ -5293,7 +5293,13 @@ test('repeated Chat and Library transitions release workspace event listeners', 
     })
   })
   await mockWorkspace(page)
-  await page.goto('/?view=agent')
+  // Machine settings installs a single document-lifetime listener when its lazy
+  // chunk loads. Make that load explicit before counting view-owned listeners.
+  await page.goto('/?view=agent#settings/machines')
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(settings.getByRole('heading', { name: 'Your machines', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
   const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
   const cycle = async () => {
     await rail.getByRole('button', { name: 'App Library', exact: true }).click()
@@ -5310,9 +5316,10 @@ test('repeated Chat and Library transitions release workspace event listeners', 
       return read()
     })
   const baseline = await counts()
-  await cycle()
-  await cycle()
-  await expect.poll(counts).toEqual(baseline)
+  for (let check = 0; check < 2; check += 1) {
+    await cycle()
+    await expect.poll(counts).toEqual(baseline)
+  }
 })
 
 test('App Library tiles retain readable content and actions in narrow and enlarged layouts', async ({
