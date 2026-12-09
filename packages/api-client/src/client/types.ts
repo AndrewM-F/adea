@@ -83,6 +83,12 @@ export type ApiArtifactCreateInput = Readonly<{
 }>
 export type ApiArtifactResponse = Readonly<{ artifact: ArtifactSummary }>
 
+/** One page of a workspace's artifacts, newest first; `next` reads the page before it. */
+export type ApiArtifactPage = Readonly<{
+  artifacts: readonly ArtifactSummary[]
+  next?: string
+}>
+
 export type ApiTaskCommand = Readonly<{
   correlationId?: string
   expectedVersion?: number

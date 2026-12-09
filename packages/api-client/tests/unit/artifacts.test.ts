@@ -34,3 +34,57 @@ describe('Artifact API client', () => {
     expect(requests[2]?.headers.get('if-match')).toBe('2')
   })
 })
+
+const clientFor = (requests: Request[], body: unknown) =>
+  new AgentHqApiClient({
+    baseUrl: '/api',
+    fetchImpl: async (input, init) => {
+      requests.push(new Request(`https://test${input}`, init))
+      return Response.json(body)
+    },
+  })
+
+describe('Paged artifact reads', () => {
+  test('pages with limit and cursor as query parameters, and answers the page', async () => {
+    const requests: Request[] = []
+    const client = clientFor(requests, {
+      artifacts: [{ id: 'artifact-1' }],
+      next: 'cursor-2',
+    })
+    const page = await client.listArtifactsPage('workspace-1', { before: 'cursor=1/', limit: 200 })
+
+    const url = new URL(requests[0]?.url ?? '')
+    expect(url.pathname).toBe('/api/v1/workspaces/workspace-1/artifacts')
+    expect(url.searchParams.get('limit')).toBe('200')
+    expect(url.searchParams.get('before')).toBe('cursor=1/')
+    expect(page.next).toBe('cursor-2')
+    expect(page.artifacts.map(({ id }) => id)).toEqual(['artifact-1'])
+  })
+
+  test('asks for no page parameter it was not given', async () => {
+    const requests: Request[] = []
+    const client = clientFor(requests, { artifacts: [] })
+    await client.listArtifactsPage('workspace-1')
+
+    expect(requests[0]?.url).toBe('https://test/api/v1/workspaces/workspace-1/artifacts')
+  })
+
+  test('reads named artifacts by a comma-joined ids parameter', async () => {
+    const requests: Request[] = []
+    const client = clientFor(requests, { artifacts: [{ id: 'artifact-1' }] })
+    const artifacts = await client.listArtifactsByIds('workspace-1', ['artifact-1', 'artifact-2'])
+
+    const url = new URL(requests[0]?.url ?? '')
+    expect(url.pathname).toBe('/api/v1/workspaces/workspace-1/artifacts')
+    expect(url.searchParams.get('ids')).toBe('artifact-1,artifact-2')
+    expect(artifacts.map(({ id }) => id)).toEqual(['artifact-1'])
+  })
+
+  test('reads nothing for no ids instead of asking the server for all of them', async () => {
+    const requests: Request[] = []
+    const client = clientFor(requests, { artifacts: [{ id: 'artifact-1' }] })
+
+    expect(await client.listArtifactsByIds('workspace-1', [])).toEqual([])
+    expect(requests).toHaveLength(0)
+  })
+})

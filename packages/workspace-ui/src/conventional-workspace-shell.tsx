@@ -12,7 +12,7 @@ import {
   untrack,
 } from 'solid-js'
 import { type ComponentProps } from '@solidjs/web'
-import { settledData, usePrefetchChannelMessages } from '@adea-ai/data'
+import { settledData, useArtifactBackfill, usePrefetchChannelMessages } from '@adea-ai/data'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
@@ -247,6 +247,18 @@ export function ConventionalWorkspaceShell(props: {
       ? { selfRelaySession: props.services.selfRelaySession }
       : {}),
   })
+
+  // A file opened from workspace search can be older than the newest page of the artifact list.
+  // Reading its id into the list is what lets the detail pane find it, exactly as a message's
+  // attachment resolves one.
+  useArtifactBackfill(
+    controller.client,
+    () => controller.workspaceId,
+    () => {
+      const artifactId = selectedArtifactId()
+      return artifactId === null ? [] : [artifactId]
+    }
+  )
 
   // Exactly the render condition of the fallback mains below: while it holds,
   // no contextual sidebar is mounted, so a frame top bar has nothing for its

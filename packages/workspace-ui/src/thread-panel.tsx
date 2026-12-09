@@ -1,6 +1,11 @@
 import type { AgentSummary, ArtifactSummary, OpenedMessage, TaskSummary } from '@adea-ai/types'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { settledData, useCreateMessageMutation, useMessageListQuery } from '@adea-ai/data'
+import {
+  settledData,
+  useArtifactBackfill,
+  useCreateMessageMutation,
+  useMessageListQuery,
+} from '@adea-ai/data'
 import { ThreadPanel as SharedThreadPanel } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { MailOpen } from '@lucide/solid'
@@ -104,6 +109,16 @@ export function ThreadPanel(props: {
   )
   const artifactById = createMemo(
     () => new Map(props.artifacts.map((artifact) => [artifact.id, artifact]))
+  )
+  // The thread's own rows resolve their attachments against the page-loaded artifact list, so the
+  // ids this thread names and the page does not hold are read by id and merged into it.
+  useArtifactBackfill(
+    props.client,
+    () => props.workspaceId,
+    () => [
+      ...props.root.artifactIds,
+      ...(settledData(replies)?.messages ?? []).flatMap(({ artifactIds }) => artifactIds),
+    ]
   )
   const taskById = createMemo(() => new Map(props.tasks.map((task) => [task.id, task])))
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))

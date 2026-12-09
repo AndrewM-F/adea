@@ -44,6 +44,7 @@ function mount(initialChannels: readonly ChannelSummary[]) {
     listAgents: async () => [],
     listTasks: async () => [],
     listArtifacts: async () => [],
+    listArtifactsPage: async () => ({ artifacts: [] }),
     getReadState: async () => ({ readState: [] }),
     createGroupChannel: () =>
       new Promise((resolve) => {

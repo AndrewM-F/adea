@@ -9,6 +9,7 @@ import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import {
   settledConversationPage,
+  useArtifactBackfill,
   useCreateMessageMutation,
   useFetchMessagePage,
   useMessageListQuery,
@@ -609,6 +610,17 @@ export function ConversationSurface(props: {
   )
   const artifactById = createMemo(
     () => new Map(props.artifacts.map((artifact) => [artifact.id, artifact]))
+  )
+  // The artifact list is a page now, and this map is how a message's attachments resolve: the ids
+  // these rows name are read by id and merged into that list, so an attachment older than the page
+  // resolves here instead of rendering "Unavailable Artifact".
+  useArtifactBackfill(
+    props.client,
+    () => props.workspaceId,
+    () => [
+      ...rootMessages().flatMap(({ artifactIds }) => artifactIds),
+      ...messages().flatMap(({ artifactIds }) => artifactIds),
+    ]
   )
   const taskById = createMemo(() => new Map(props.tasks.map((task) => [task.id, task])))
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))

@@ -58,6 +58,7 @@ import type {
   ApiAgentResponse,
   ApiArchivedWorkspacesResponse,
   ApiArtifactCreateInput,
+  ApiArtifactPage,
   ApiArtifactResponse,
   ApiChannelResponse,
   ApiClientOptions,
@@ -1246,6 +1247,40 @@ export class AgentHqApiClient {
 
   async listArtifacts(workspaceId: string): Promise<readonly ArtifactSummary[]> {
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`)
+  }
+
+  /**
+   * One page of the workspace's artifacts, newest first — the read a panel wants.
+   *
+   * The unpaged read above answers with the workspace's whole artifact history, which grows with
+   * every task execution. This one is bounded by the server's page size and keyset-paged: `next`
+   * reads the page older than this one.
+   */
+  async listArtifactsPage(
+    workspaceId: string,
+    options: Readonly<{ before?: string; limit?: number }> = {}
+  ): Promise<ApiArtifactPage> {
+    const query = new URLSearchParams()
+    if (options.limit !== undefined) query.set('limit', String(options.limit))
+    if (options.before !== undefined) query.set('before', options.before)
+    const suffix = query.size ? `?${query}` : ''
+    return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts${suffix}`)
+  }
+
+  /**
+   * The named artifacts of a workspace, for references a page did not cover: an attachment older
+   * than the last page still has to resolve. At most a page's worth of ids per call.
+   */
+  async listArtifactsByIds(
+    workspaceId: string,
+    ids: readonly string[]
+  ): Promise<readonly ArtifactSummary[]> {
+    if (ids.length === 0) return []
+    const query = new URLSearchParams({ ids: ids.join(',') })
+    const page = await this.request<Readonly<{ artifacts: readonly ArtifactSummary[] }>>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts?${query}`
+    )
+    return page.artifacts
   }
 
   async getArtifact(workspaceId: string, artifactId: string): Promise<ApiArtifactResponse> {
