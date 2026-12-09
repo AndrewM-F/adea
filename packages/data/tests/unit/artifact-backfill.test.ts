@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { ArtifactSummary } from '@adea-ai/types'
 
 import {
+  appendArtifactPage,
   ARTIFACT_PAGE_LIMIT,
   mergeArtifactPage,
   missingArtifactIds,
@@ -64,4 +65,16 @@ describe('Artifact backfill', () => {
     const merged = mergeArtifactPage([second], [first])
     expect(merged.map(({ id }) => id)).toEqual(['a-2', 'a-1'])
   })
+})
+
+test('appends the older cursor page in server order, without repeating an attachment', () => {
+  const loaded = [newest, older]
+  const oldest = artifact('older-than-backfill', '2025-09-01T00:00:00.000Z')
+  expect(appendArtifactPage(loaded, [middle, older, oldest, oldest])).toEqual([
+    newest,
+    older,
+    middle,
+    oldest,
+  ])
+  expect(appendArtifactPage(loaded, [older])).toBe(loaded)
 })
