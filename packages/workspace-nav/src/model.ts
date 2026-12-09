@@ -450,6 +450,23 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const WEEK = 7 * DAY
+const ENGLISH_SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const
+// For modern instants, local Date fields render the existing en-US month/day
+// format without capturing the machine's default timezone in an Intl object.
+const MODERN_DATES_START = Date.UTC(1900, 0, 2)
 
 function unitLabel(count: number, unit: string): string {
   return `Active ${count} ${count === 1 ? unit : `${unit}s`} ago`
@@ -482,7 +499,11 @@ export function navTimeAgo(iso: string, now: number): NavTimeAgo | undefined {
     const weeks = Math.floor(elapsed / WEEK)
     return { text: `${weeks}w`, label: unitLabel(weeks, 'week') }
   }
-  const date = new Date(then).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const local = new Date(then)
+  const date =
+    then < MODERN_DATES_START
+      ? local.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      : `${ENGLISH_SHORT_MONTHS[local.getMonth()]} ${local.getDate()}`
   return { text: date, label: `Active ${date}` }
 }
 

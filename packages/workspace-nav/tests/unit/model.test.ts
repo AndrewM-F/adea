@@ -204,6 +204,29 @@ describe('navTimeAgo', () => {
     expect(ago(60 * 24 * 60 * minute)?.text).toBe('Aug 6')
   })
 
+  test('stale sidebar rows follow a timezone change without reloading', () => {
+    const model = new URL('../../src/model.ts', import.meta.url).href
+    const child = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        '--conditions=development',
+        '-e',
+        `import { navTimeAgo } from ${JSON.stringify(model)}
+        const date = '2026-08-01T00:02:00Z'
+        const now = Date.parse('2026-10-05T12:00:00Z')
+        const before = navTimeAgo(date, now)
+        process.env.TZ = 'America/Puerto_Rico'
+        console.log(JSON.stringify([before, navTimeAgo(date, now)]))`,
+      ],
+      env: { ...process.env, TZ: 'UTC' },
+    })
+    expect(child.exitCode).toBe(0)
+    expect(JSON.parse(child.stdout.toString())).toEqual([
+      { text: 'Aug 1', label: 'Active Aug 1' },
+      { text: 'Jul 31', label: 'Active Jul 31' },
+    ])
+  })
+
   test('future times read as now; unreadable times show nothing', () => {
     expect(ago(-5 * minute)?.text).toBe('now')
     expect(navTimeAgo('not a date', now)).toBeUndefined()
