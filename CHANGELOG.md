@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.154.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.153.0...v0.154.0) (2026-12-09)
+
+
+### Features
+
+* **release:** emit a CycloneDX SBOM with every release pipeline ([e20eeba](https://gitlab.com/adea-ai/ade/adea/commit/e20eeba985492eb5587db2bf6fd86b5397c2a126))
+* **release:** publish the SBOM as a verified release asset ([2dc3f0f](https://gitlab.com/adea-ai/ade/adea/commit/2dc3f0f99e6daa8cc84c515aa0f1e4b1dacb63fb))
+* **release:** stage verified Intel Voice input for the GitHub preview ([c0d4166](https://gitlab.com/adea-ai/ade/adea/commit/c0d416697ad39d7083e404a5bbdea90639b4e198))
+* **terminal:** tell agent TUIs whether the terminal is dark or light ([ae805d3](https://gitlab.com/adea-ai/ade/adea/commit/ae805d3a345b39f553971ffbeae5a85bef9bcb5c))
+
+
+### Bug Fixes
+
+* **ci:** bind Adea hosted installer credentials ([f64df62](https://gitlab.com/adea-ai/ade/adea/commit/f64df62e40c0c206e930a7168403579ad7761d53))
+* **ci:** bound Dev View memory and require hosted release tags ([b2a2c64](https://gitlab.com/adea-ai/ade/adea/commit/b2a2c6484d503e52e222e5fe34f04dcd12aab60b))
+* **ci:** retain desktop checks after script moves ([be5b0bc](https://gitlab.com/adea-ai/ade/adea/commit/be5b0bca210af72a4c62d519792acaed62a6f26a))
+* **deps:** update adea-ai design system ([3d9ca56](https://gitlab.com/adea-ai/ade/adea/commit/3d9ca566f176d53aa49d162874bf72909ce98a26))
+* **deps:** update dependency @adea-ai/ui to v0.177.18 ([c782711](https://gitlab.com/adea-ai/ade/adea/commit/c782711c730bc2333b4f0ea157265fe1c522e764))
+* **release:** qualify the protected Adea GitHub preview ([a1d9762](https://gitlab.com/adea-ai/ade/adea/commit/a1d9762d1183489177013e82047262aa163c72dc))
+* **release:** use the approved GitHub preview token ([a261d9e](https://gitlab.com/adea-ai/ade/adea/commit/a261d9e28324c9f32e9555e630a96935fe3aa1c2))
+* **release:** use the production Intel Voice input ([19befe7](https://gitlab.com/adea-ai/ade/adea/commit/19befe7596f11be24b8abac33759e4d43c9fe238))
+* repair Adea qualification fixtures and history rebuild cost ([b014b5e](https://gitlab.com/adea-ai/ade/adea/commit/b014b5e80225a7e7cde10b6cb2506cbb37bf8fdb))
+
+
+### Documentation
+
+* add CITATION.cff ([0197c8f](https://gitlab.com/adea-ai/ade/adea/commit/0197c8fcb79e5bc891ea262834049a31007840b0))
+* delete the prose that now lives on the documentation site ([c74431a](https://gitlab.com/adea-ai/ade/adea/commit/c74431afce29e1f1b9e5a351603ac39ece5ef89e))
+* point the docs tree at the documentation site ([14491b0](https://gitlab.com/adea-ai/ade/adea/commit/14491b0fc99dfeb76f6f96a4febfbdad8a6c8011))
+* purge the evidence and plans for closed milestones ([011d7be](https://gitlab.com/adea-ai/ade/adea/commit/011d7beaa80f7490eb48031b423f1b5b20c3de1f))
+
+
+### Tests
+
+* **web:** stabilize desktop and workspace browser fixtures ([77aafc9](https://gitlab.com/adea-ai/ade/adea/commit/77aafc9fc3454eb1aa3f8b70c0752e9cb3becd86))
+
+
+### Maintenance
+
+* Add workspace build prerequisite tests ([ee46647](https://gitlab.com/adea-ai/ade/adea/commit/ee466477f707f97c7b9f92698bf121402e1e4010))
+* Align workspace build qualification tests ([c62c625](https://gitlab.com/adea-ai/ade/adea/commit/c62c625b29b54b06e263cbd7ea5cf3480944e3a1))
+* Apply the approved Adea preview deadline ([2df1cd5](https://gitlab.com/adea-ai/ade/adea/commit/2df1cd5b08e75fd6a562e3d61c4954ae0a12d1ee))
+* **community:** keep CONTRIBUTING where GitLab links it and retire the old handle ([fb2b7b3](https://gitlab.com/adea-ai/ade/adea/commit/fb2b7b3ba3c700be6ab9e9715824ac2369fe8bef))
+* **community:** keep the community files where each forge reads them ([fdfe824](https://gitlab.com/adea-ai/ade/adea/commit/fdfe824c1ad7a4c451097fb11d3ac34653809fb2))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.3.33 ([d7eae5e](https://gitlab.com/adea-ai/ade/adea/commit/d7eae5ef82b9bc3755702750cf16e25e9e227a06))
+* **npm:** point the published package at GitLab ([4ed3621](https://gitlab.com/adea-ai/ade/adea/commit/4ed36215849dad99acb2cec2bcd5639be0d64932))
+* point references at GitLab instead of the retired GitHub organisation ([24c1c48](https://gitlab.com/adea-ai/ade/adea/commit/24c1c488b2c471ab3acdeab35aa5751692b429c8))
+* point the About dialog at the GitLab project ([dacd6d3](https://gitlab.com/adea-ai/ade/adea/commit/dacd6d38c530980ab6d4aaffd2fd7053d8ad9026))
+* retire the old handle ([cab04b7](https://gitlab.com/adea-ai/ade/adea/commit/cab04b700da828eee7ba46d61aa9e993b691eb3a))
+* **scripts:** group scripts by domain ([4773f69](https://gitlab.com/adea-ai/ade/adea/commit/4773f69fed3db97a44825269759afba4f31fa3d2))
+* sync the shared agent configuration ([cbab00d](https://gitlab.com/adea-ai/ade/adea/commit/cbab00d8038fe7573f605dd23de30392983da5e3))
+* sync the shared agent configuration ([7aaf207](https://gitlab.com/adea-ai/ade/adea/commit/7aaf2072856b8fa9a0077e9688095d61dce3b770))
+* sync the shared agent configuration from the template ([327bde9](https://gitlab.com/adea-ai/ade/adea/commit/327bde939d64909c9da7f7c60a5affd1e4bcd81a))
+* **web:** remove dangling CLAUDE.md shim ([71fe15b](https://gitlab.com/adea-ai/ade/adea/commit/71fe15bcc8ed0909cd23fbb3153af958fc47192b))
+
 ## [0.153.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.152.0...v0.153.0) (2026-12-08)
 
 
