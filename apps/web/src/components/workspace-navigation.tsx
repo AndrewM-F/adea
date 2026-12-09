@@ -2626,7 +2626,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         version: props.services.app?.version,
         platform: props.platform,
         copyright: 'Copyright © 2026 0xPlayerOne',
-        sourceUrl: 'https://github.com/adea-ai/adea',
+        sourceUrl: 'https://gitlab.com/adea-ai/ade/adea',
       }}
       runtime={props.platform}
       authenticated={props.account.authenticated}
