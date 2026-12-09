@@ -115,6 +115,13 @@ export const artifacts = appSchema.table(
       table.availability,
       table.createdAt
     ),
+    // The paged list reads a workspace's active artifacts newest first. The lifecycle index
+    // above cannot order that read: `availability` sits between its equality prefix and
+    // `created_at`. This one is the read's own order, so a page costs the page and not the
+    // workspace's history.
+    index('artifacts_workspace_created_idx')
+      .on(table.workspaceId, table.createdAt.desc(), table.id.desc())
+      .where(sql`${table.deletionState} = 'active'`),
     index('artifacts_task_idx').on(table.workspaceId, table.taskId),
     index('artifacts_agent_idx').on(table.workspaceId, table.agentId),
     index('artifacts_execution_idx').on(table.workspaceId, table.executionRef),
