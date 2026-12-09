@@ -38,7 +38,7 @@ run('bun', ['scripts/client.mjs'], resolve(shellRoot, '..'), {
 run('bun', ['install', '--frozen-lockfile'], shellRoot)
 // A release stages the pinned Voice helpers or fails (no development fallback).
 await stageShellBuildInputs({ ...process.env, ADEA_DESKTOP_RELEASE_BUILD: 'true' })
-run('node', [join(repositoryRoot, 'scripts', 'verify-release-toolchain.mjs')], shellRoot)
+run('node', [join(repositoryRoot, 'scripts', 'release', 'verify-release-toolchain.mjs')], shellRoot)
 
 // On macOS, Hutch's built-in release signer gets `-` for an ad-hoc seal unless a
 // Developer ID is explicitly configured; this lane needs no Apple credentials. On
@@ -63,7 +63,12 @@ if (process.platform === 'win32') {
     env.HUTCH_HOME = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), 'adea-hutch-'))
     env.DASH_ARTIFACTS_BASE_URL = canonicalArtifactsBaseUrl
     env.ELECTROBUN_RELEASES_BASE_URL = canonicalReleasesBaseUrl
-    run('node', [join(repositoryRoot, 'scripts', 'hutch-cottontail-preflight.mjs')], shellRoot, env)
+    run(
+      'node',
+      [join(repositoryRoot, 'scripts', 'desktop', 'hutch-cottontail-preflight.mjs')],
+      shellRoot,
+      env
+    )
   }
   // macOS: the disk image is created below with the framework's sized image.
   env.ADEA_RELEASE_EXTERNAL_DMG = '1'
