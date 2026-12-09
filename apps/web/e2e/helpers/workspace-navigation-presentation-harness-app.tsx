@@ -369,6 +369,7 @@ const client = {
   listAgents: async () => [],
   listTasks: async () => [],
   listArtifacts: async () => [],
+  listArtifactsPage: async () => ({ artifacts: [] }),
   getReadState: async () => ({ readState: [] }),
 }
 

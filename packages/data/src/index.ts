@@ -1,9 +1,11 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AccountDirectoryApiClient } from '@adea-ai/api-client/account-directory'
 import type { AccountDirectoryPageInput } from '@adea-ai/types/account-directory'
-import type { AgentSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
+import type { AgentSummary, ArtifactSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
 import { type QueryClient, type QueryFunctionContext, useQueryClient } from '@tanstack/solid-query'
+import { createEffect } from 'solid-js'
 import { useMutation, useQuery } from './use-query'
+import { ARTIFACT_PAGE_LIMIT, mergeArtifactPage, missingArtifactIds } from './artifact-backfill'
 import { readsWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
 import { audienceEpochNow } from './audience-epoch'
 import {
@@ -29,6 +31,7 @@ import {
 } from './query-snapshot'
 
 export * from './query-keys'
+export * from './artifact-backfill'
 
 export { AgentHqQueryProvider, releaseWorkspaceCache } from './provider'
 export {
@@ -211,7 +214,10 @@ export const artifactQueryOptions = {
   }),
   list: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: artifactQueryKeys.list(workspaceId ?? ''),
-    queryFn: () => client.listArtifacts(workspaceId!),
+    // One page, not the workspace's whole artifact history: the list is a lookup table as much as
+    // a list, and `useArtifactBackfill` keeps the rows a message names in it.
+    queryFn: async () =>
+      (await client.listArtifactsPage(workspaceId!, { limit: ARTIFACT_PAGE_LIMIT })).artifacts,
     enabled: Boolean(workspaceId),
   }),
 }
@@ -1410,6 +1416,77 @@ export function useArtifactListQuery(
   workspaceId?: MaybeAccessor<string | undefined>
 ) {
   return useQuery(() => artifactQueryOptions.list(client, resolveAccessor(workspaceId)))
+}
+
+/**
+ * Reads the artifacts the shown messages name but the newest page of the artifact list does not
+ * hold, and merges them into that list.
+ *
+ * The list is one page of `ARTIFACT_PAGE_LIMIT` newest artifacts. It is also the lookup table every
+ * attachment row resolves against — an artifact it does not hold renders "Unavailable Artifact" —
+ * so it cannot be left at whatever the page returned. Reading the named ids and writing them into
+ * the same cache entry keeps one list for every consumer: an attachment older than the page
+ * resolves, and nothing downstream has to learn that a page exists.
+ */
+export function useArtifactBackfill(
+  client: AgentHqApiClient,
+  workspaceId: () => string | undefined,
+  artifactIds: () => readonly string[]
+) {
+  const queryClient = useQueryClient()
+  const list = useArtifactListQuery(client, workspaceId)
+  // Ids a read has been asked for and not merged yet, per workspace: this effect runs again
+  // whenever the transcript or the list changes, and a read already in flight must not be asked
+  // for twice. Per workspace, because the same transcript read elsewhere names another
+  // workspace's artifacts.
+  const inflight = new Map<string, Set<string>>()
+  const inflightIn = (workspace: string) => {
+    const known = inflight.get(workspace)
+    if (known) return known
+    const started = new Set<string>()
+    inflight.set(workspace, started)
+    return started
+  }
+  createEffect(
+    () => {
+      const workspace = workspaceId()
+      const loaded = settledData(list)
+      // Nothing to diff against until the page lands: asking now would request every id the page
+      // is about to bring.
+      if (workspace === undefined || loaded === undefined) return undefined
+      const missing = missingArtifactIds(artifactIds(), loaded)
+      const started = inflight.get(workspace)
+      if (started === undefined || started.size === 0) return { missing, workspace }
+      return { missing: missing.filter((id) => !started.has(id)), workspace }
+    },
+    (backfill) => {
+      if (backfill === undefined || backfill.missing.length === 0) return
+      const { missing, workspace } = backfill
+      const started = inflightIn(workspace)
+      for (const id of missing) started.add(id)
+      // A read names at most a page of ids, like a page holds at most a page of artifacts.
+      for (let start = 0; start < missing.length; start += ARTIFACT_PAGE_LIMIT) {
+        const batch = missing.slice(start, start + ARTIFACT_PAGE_LIMIT)
+        void client
+          .listArtifactsByIds(workspace, batch)
+          .then((artifacts) => {
+            // Nothing this workspace can see: writing the list back unchanged would wake every
+            // reader and ask for the same ids again.
+            if (artifacts.length === 0) return
+            queryClient.setQueryData<readonly ArtifactSummary[]>(
+              artifactQueryKeys.list(workspace),
+              (current) => mergeArtifactPage(current ?? [], artifacts)
+            )
+          })
+          // A read that failed leaves those rows saying "Unavailable Artifact" until the transcript
+          // changes and the diff asks again; that is a row's problem, not the surface's.
+          .catch(() => undefined)
+          .finally(() => {
+            for (const id of batch) started.delete(id)
+          })
+      }
+    }
+  )
 }
 export function useChannelListQuery(
   client: AgentHqApiClient,
