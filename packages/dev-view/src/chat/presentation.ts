@@ -783,39 +783,43 @@ export function redactAssistantDeltaFragments(
   // The raw text on either side of a fragment, across every neighbour in the
   // streak. Secret redaction needs this broad context whatever run each
   // neighbour belongs to.
+  //
+  // Both sides are one bounded window over the streak's concatenation, so each
+  // is a slice of it rather than a rebuild of the whole neighbour chain: walking
+  // up to `MAX_CROSS_DELTA_CONTEXT` characters on each side of every fragment
+  // made a streamed reply quadratic in its own length, on every painted frame.
+  const joined = raw.join('')
+  const starts: number[] = []
+  let total = 0
+  for (const fragment of raw) {
+    starts.push(total)
+    total += fragment?.length ?? 0
+  }
   const neighbours = (index: number) => {
-    let leftRaw = ''
-    for (
-      let cursor = index - 1;
-      cursor >= 0 && leftRaw.length < MAX_CROSS_DELTA_CONTEXT;
-      cursor -= 1
-    ) {
-      const previous = raw[cursor]
-      if (previous === undefined) continue
-      const remaining = MAX_CROSS_DELTA_CONTEXT - leftRaw.length
-      leftRaw = previous.slice(-remaining) + leftRaw
+    const start = starts[index] ?? 0
+    const end = start + (raw[index]?.length ?? 0)
+    return {
+      leftRaw: joined.slice(Math.max(0, start - MAX_CROSS_DELTA_CONTEXT), start),
+      rightRaw: joined.slice(end, end + MAX_CROSS_DELTA_CONTEXT),
     }
-    let rightRaw = ''
-    for (
-      let cursor = index + 1;
-      cursor < raw.length && rightRaw.length < MAX_CROSS_DELTA_CONTEXT;
-      cursor += 1
-    ) {
-      const next = raw[cursor]
-      if (next === undefined) continue
-      const remaining = MAX_CROSS_DELTA_CONTEXT - rightRaw.length
-      rightRaw += next.slice(0, remaining)
-    }
-    return { leftRaw, rightRaw }
   }
 
+  // `splitCrlf` asks for the same two answers on both sides of every fragment
+  // and each answer rescans the fragment's context, so it is read once.
+  const withheldAnswers: Array<boolean | undefined> = []
   const withheld = (index: number) => {
+    const known = withheldAnswers[index]
+    if (known !== undefined) return known
     const fragment = raw[index]
-    if (fragment === undefined) return false
-    const { leftRaw, rightRaw } = neighbours(index)
-    const context =
-      normalize(leftRaw) + normalize(fragment.slice(0, BODY_SCAN_WINDOW)) + normalize(rightRaw)
-    return ambiguous(leftRaw, rightRaw, context)
+    let answer = false
+    if (fragment !== undefined) {
+      const { leftRaw, rightRaw } = neighbours(index)
+      const context =
+        normalize(leftRaw) + normalize(fragment.slice(0, BODY_SCAN_WINDOW)) + normalize(rightRaw)
+      answer = ambiguous(leftRaw, rightRaw, context)
+    }
+    withheldAnswers[index] = answer
+    return answer
   }
 
   // A CRLF split across two fragments is one line feed, but only when both

@@ -44,9 +44,16 @@ export type TuiBufferSource = Readonly<{
 
 type SourceLine = NonNullable<ReturnType<TuiBufferSource['buffer']['active']['getLine']>>
 
+/** A row whose text is only whitespace, which `rowMuted` answers without reading cells. */
+const BLANK_ROW = /^\s*$/
+
 /** Whether every non-blank cell of a row is dim or italic; undefined for a blank row. */
-function rowMuted(line: SourceLine): boolean | undefined {
+function rowMuted(line: SourceLine, text: string): boolean | undefined {
   if (!line.getCell || line.length === undefined) return false
+  // A row with no visible text is the common case in a 1,000-line scrollback and
+  // answering it from the row's text costs one scan instead of a cell lookup,
+  // string and trim per column.
+  if (BLANK_ROW.test(text)) return undefined
   let any = false
   for (let x = 0; x < line.length; x++) {
     const cell = line.getCell(x)
@@ -73,7 +80,7 @@ export function readTuiScreen(source: TuiBufferSource): TuiScreen {
     // Untrimmed, so a space at the wrap point survives the join; each line is trimmed once joined.
     const text = line.translateToString(false)
     const joins = line.isWrapped && lines.length > 0
-    const rowIsMuted = rowMuted(line)
+    const rowIsMuted = rowMuted(line, text)
     if (y === buffer.baseY) top = joins ? lines.length - 1 : lines.length
     if (joins) {
       lines[lines.length - 1] += text

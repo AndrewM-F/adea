@@ -786,9 +786,24 @@ export function createShellIntegration(
 
 const ESC = 0x1b
 const BEL = 0x07
+const OSC = 0x5d
 const PREFIX = [ESC, 0x5d, 0x36, 0x39, 0x37] // ESC ] 6 9 7
 const MAX_SEQUENCE = 4096
 const MAX_PAYLOAD = 2048
+
+/**
+ * Whether a chunk that starts outside a sequence can begin one: an ESC that introduces a
+ * control string, or an ESC in the last position, whose next byte decides in the next chunk.
+ * An ESC that begins anything else (a CSI such as `ESC [32m`) cannot, and passes through whole.
+ */
+function mayStartShellSequence(bytes: Uint8Array): boolean {
+  const last = bytes.length - 1
+  for (let at = bytes.indexOf(ESC); at >= 0; at = bytes.indexOf(ESC, at + 1)) {
+    if (at === last) return true
+    if (bytes[at + 1] === OSC) return true
+  }
+  return false
+}
 
 export type VerifiedShellEvent = Readonly<{ kind: ShellEventKind; payload: string }>
 
@@ -1010,7 +1025,11 @@ export function createShellEventFilter(
   return {
     pending: () => held.length,
     filter(bytes) {
-      if (state === 0 && !bytes.includes(ESC)) return bytes
+      // Outside a sequence nothing but ESC changes the output, and only an ESC that
+      // introduces a control string (ESC ]) can start one. Coloured output and TUI
+      // repaints spend their escapes on CSI (ESC [), so the whole chunk passes
+      // through untouched instead of being rebuilt byte by byte.
+      if (state === 0 && !mayStartShellSequence(bytes)) return bytes
       const out: number[] = []
       const flushHeld = () => {
         for (const byte of held) out.push(byte)

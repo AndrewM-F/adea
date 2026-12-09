@@ -27,14 +27,21 @@ const MAX_EVENT_PAGES = 10
 
 type LeadClient = Pick<AgentHqApiClient, 'getChannelLeadTurns' | 'leadTurnEvents'>
 
-/** Reads every active conversation's waiting lead approvals; a conversation that fails is skipped. */
+/**
+ * Reads every active conversation's waiting lead approvals (or only those in `only`, which a
+ * change-triggered refresh uses); a conversation that fails is skipped.
+ */
 export async function readHomeLeadApprovals(
   client: LeadClient,
   workspaceId: string,
-  channels: readonly Pick<ChannelSummary, 'id' | 'title' | 'lifecycleState' | 'updatedAt'>[]
+  channels: readonly Pick<ChannelSummary, 'id' | 'title' | 'lifecycleState' | 'updatedAt'>[],
+  options: Readonly<{ only?: ReadonlySet<string> }> = {}
 ): Promise<HomeLeadApproval[]> {
   const active = channels
-    .filter((channel) => channel.lifecycleState === 'active')
+    .filter(
+      (channel) =>
+        channel.lifecycleState === 'active' && (!options.only || options.only.has(channel.id))
+    )
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, MAX_CHANNELS)
   const found = await Promise.all(
