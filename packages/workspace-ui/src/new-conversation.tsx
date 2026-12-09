@@ -1,5 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { settledData } from '@adea-ai/data'
+import { settledData, useArtifactOlderPages } from '@adea-ai/data'
 import {
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
@@ -102,6 +102,7 @@ export function NewConversationSurface(props: {
   voice?: VoiceClient
   workspaceId: string
 }) {
+  const artifactPager = useArtifactOlderPages(props.client, () => props.workspaceId)
   const choices = createMemo(() => newConversationAgents(props.agents))
   const [chosenAgentId, setChosenAgentId] = createSignal<string>()
   const agent = createMemo(
@@ -275,6 +276,7 @@ export function NewConversationSurface(props: {
         <MessageComposer
           agents={props.agents}
           artifacts={props.artifacts}
+          artifactPager={artifactPager}
           channelId={NEW_CONVERSATION_DRAFT}
           disabled={!agent()}
           draft={props.draft}

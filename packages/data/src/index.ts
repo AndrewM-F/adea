@@ -1,11 +1,16 @@
-import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { AgentHqApiClient, ApiArtifactPage } from '@adea-ai/api-client'
 import type { AccountDirectoryApiClient } from '@adea-ai/api-client/account-directory'
 import type { AccountDirectoryPageInput } from '@adea-ai/types/account-directory'
 import type { AgentSummary, ArtifactSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
 import { type QueryClient, type QueryFunctionContext, useQueryClient } from '@tanstack/solid-query'
-import { createEffect } from 'solid-js'
-import { useMutation, useQuery } from './use-query'
-import { ARTIFACT_PAGE_LIMIT, mergeArtifactPage, missingArtifactIds } from './artifact-backfill'
+import { createEffect, createMemo, createSignal } from 'solid-js'
+import { useMutation, useQueries, useQuery } from './use-query'
+import {
+  appendArtifactPage,
+  ARTIFACT_PAGE_LIMIT,
+  mergeArtifactPage,
+  missingArtifactIds,
+} from './artifact-backfill'
 import { readsWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
 import { audienceEpochNow } from './audience-epoch'
 import {
@@ -206,6 +211,12 @@ export const readStateMutationOptions = {
   }),
 }
 
+type ArtifactListCache = Readonly<{
+  workspace: string
+  first: ApiArtifactPage
+  named?: readonly ArtifactSummary[]
+}>
+
 export const artifactQueryOptions = {
   detail: (client: AgentHqApiClient, workspaceId?: string, artifactId?: string) => ({
     queryKey: artifactQueryKeys.detail(workspaceId ?? '', artifactId ?? ''),
@@ -214,10 +225,11 @@ export const artifactQueryOptions = {
   }),
   list: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: artifactQueryKeys.list(workspaceId ?? ''),
-    // One page, not the workspace's whole artifact history: the list is a lookup table as much as
-    // a list, and `useArtifactBackfill` keeps the rows a message names in it.
-    queryFn: async () =>
-      (await client.listArtifactsPage(workspaceId!, { limit: ARTIFACT_PAGE_LIMIT })).artifacts,
+    // Keep the server's cursor separate from any named rows resolved for transcript attachments.
+    queryFn: async (): Promise<ArtifactListCache> => ({
+      workspace: workspaceId!,
+      first: await client.listArtifactsPage(workspaceId!, { limit: ARTIFACT_PAGE_LIMIT }),
+    }),
     enabled: Boolean(workspaceId),
   }),
 }
@@ -1415,7 +1427,151 @@ export function useArtifactListQuery(
   client: AgentHqApiClient,
   workspaceId?: MaybeAccessor<string | undefined>
 ) {
-  return useQuery(() => artifactQueryOptions.list(client, resolveAccessor(workspaceId)))
+  return useQuery(() => ({
+    ...artifactQueryOptions.list(client, resolveAccessor(workspaceId)),
+    select: selectArtifactLookup,
+  }))
+}
+
+function selectArtifactLookup(cache: ArtifactListCache) {
+  return mergeArtifactPage(cache.first.artifacts, cache.named ?? [])
+}
+
+export type ArtifactOlderPages = Readonly<{
+  older: readonly ArtifactSummary[]
+  hasOlder: boolean
+  loading: boolean
+  failed: boolean
+  loadOlder: () => Promise<void>
+}>
+
+type ArtifactOlderPage = Readonly<{
+  workspace: string
+  before: string
+  page: ApiArtifactPage
+}>
+
+type ArtifactWalk = Readonly<{
+  workspace: string
+  initialCursor: string
+  cursors: readonly string[]
+}>
+
+/** Only the attachment chooser walks older pages. Transcript lookups stay on the shared head. */
+export function useArtifactOlderPages(
+  client: AgentHqApiClient,
+  workspaceId: () => string | undefined
+): ArtifactOlderPages {
+  const head = useQuery(() => artifactQueryOptions.list(client, workspaceId()))
+  const initialCursor = (workspace: string | undefined) => {
+    const cached = settledData(head)
+    return cached?.workspace === workspace ? cached?.first.next : undefined
+  }
+  const [walk, setWalk] = createSignal<ArtifactWalk>()
+  const activeWalk = () => {
+    const active = walk()
+    if (
+      active?.workspace === workspaceId() &&
+      active?.initialCursor === initialCursor(workspaceId())
+    )
+      return active
+  }
+  // A reconnect may refresh the head without changing its boundary. Keep the walk as long as it
+  // still belongs to the workspace and the same cursor. The older queries revalidate too.
+  createEffect(
+    () => {
+      const workspace = workspaceId()
+      return [workspace, initialCursor(workspace)] as const
+    },
+    ([workspace, before]) => {
+      setWalk((active) =>
+        active?.workspace === workspace && active?.initialCursor === before ? active : undefined
+      )
+    }
+  )
+  const pages = useQueries<ArtifactOlderPage>(() => {
+    const active = activeWalk()
+    return {
+      queries:
+        active?.cursors.map((before) => ({
+          queryKey: [...artifactQueryKeys.all(active.workspace), 'page', before],
+          queryFn: async () => ({
+            workspace: active.workspace,
+            before,
+            page: await client.listArtifactsPage(active.workspace, {
+              before,
+              limit: ARTIFACT_PAGE_LIMIT,
+            }),
+          }),
+          retry: false,
+        })) ?? [],
+    }
+  })
+  const progress = createMemo(() => {
+    const workspace = workspaceId()
+    const cursor = initialCursor(workspace)
+    const active = activeWalk()
+    const loaded: ArtifactSummary[] = []
+    let next = cursor
+    for (const [i, before] of (active?.cursors ?? []).entries()) {
+      // A refreshed predecessor can invalidate the suffix of an older cursor walk.
+      if (before !== next) return { loaded, next, resetAfter: i }
+      const result = pages[i]
+      if (!result || result.isPending || (result.isFetching && !result.isSuccess))
+        return { loaded, next, loading: true }
+      if (result.isError) return { loaded, next, retry: () => result.refetch() }
+      if (result.data?.workspace !== workspace || result.data.before !== before) {
+        return { loaded, next, loading: true }
+      }
+      loaded.push(...result.data.page.artifacts)
+      next = result.data.page.next
+      if (next !== undefined && active?.cursors.slice(0, i + 1).includes(next)) next = undefined
+    }
+    return { loaded, next }
+  })
+  createEffect(
+    () => progress().resetAfter,
+    (resetAfter) => {
+      if (resetAfter !== undefined)
+        setWalk((active) => active && { ...active, cursors: active.cursors.slice(0, resetAfter) })
+    }
+  )
+  const older = createMemo(() => appendArtifactPage([], progress().loaded))
+  return {
+    get older() {
+      return older()
+    },
+    get hasOlder() {
+      return progress().next !== undefined
+    },
+    get loading() {
+      return progress().loading === true
+    },
+    get failed() {
+      return progress().retry !== undefined
+    },
+    async loadOlder() {
+      const state = progress()
+      const workspace = workspaceId()
+      const first = initialCursor(workspace)
+      if (
+        workspace === undefined ||
+        first === undefined ||
+        state.loading ||
+        state.resetAfter !== undefined
+      )
+        return
+      if (state.retry) {
+        await state.retry()
+      } else if (state.next !== undefined) {
+        setWalk({
+          workspace,
+          initialCursor: first,
+          cursors: [...(activeWalk()?.cursors ?? []), state.next],
+        })
+      }
+    },
+  }
 }
 
 /**
@@ -1473,9 +1629,13 @@ export function useArtifactBackfill(
             // Nothing this workspace can see: writing the list back unchanged would wake every
             // reader and ask for the same ids again.
             if (artifacts.length === 0) return
-            queryClient.setQueryData<readonly ArtifactSummary[]>(
+            queryClient.setQueryData<ArtifactListCache>(
               artifactQueryKeys.list(workspace),
-              (current) => mergeArtifactPage(current ?? [], artifacts)
+              (current) => {
+                if (!current) return current
+                const named = mergeArtifactPage(current.named ?? [], artifacts)
+                return named === current.named ? current : { ...current, named }
+              }
             )
           })
           // A read that failed leaves those rows saying "Unavailable Artifact" until the transcript

@@ -10,6 +10,7 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import {
   settledConversationPage,
   useArtifactBackfill,
+  useArtifactOlderPages,
   useCreateMessageMutation,
   useFetchMessagePage,
   useMessageListQuery,
@@ -608,6 +609,7 @@ export function ConversationSurface(props: {
       ? rootMessages().find(({ id }) => id === props.threadRootMessageId)
       : undefined
   )
+  const artifactPager = useArtifactOlderPages(props.client, () => props.workspaceId)
   const artifactById = createMemo(
     () => new Map(props.artifacts.map((artifact) => [artifact.id, artifact]))
   )
@@ -1083,6 +1085,7 @@ export function ConversationSurface(props: {
               <MessageComposer
                 agents={mentionAgents()}
                 artifacts={props.artifacts}
+                artifactPager={artifactPager}
                 channelId={openChannelId()}
                 draft={props.draft}
                 onDraftChange={props.onDraftChange}

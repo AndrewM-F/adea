@@ -1114,6 +1114,94 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   await expect(page.getByRole('button', { name: 'Attach an Artifact' })).toBeVisible()
 })
 
+test('loads older artifacts on demand and still resolves a transcript attachment by id', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  const attached = artifacts[0]!
+  const newest = Array.from({ length: 200 }, (_, index) => ({
+    ...attached,
+    id: `artifact-new-${index}`,
+    filename: `new-document-${index}.md`,
+    createdAt: new Date(Date.parse(attached.createdAt) + (200 - index) * 60_000).toISOString(),
+  }))
+  const older = { ...attached, id: 'artifact-older', filename: 'older-notes.md' }
+  const oldest = { ...attached, id: 'artifact-oldest', filename: 'oldest-report.md' }
+  const firstCursor = 'older=page/1'
+  const lastCursor = 'older=page/2'
+  const pageRequests: Array<{ before: string | null; limit: string | null }> = []
+  const byId: string[] = []
+  let unavailable = true
+  await page.route(/\/api\/v1\/workspaces\/workspace-e2e\/artifacts(?:\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const url = new URL(route.request().url())
+    const ids = url.searchParams.get('ids')
+    if (ids !== null) {
+      byId.push(ids)
+      return route.fulfill({ json: { artifacts: ids === attached.id ? [attached] : [] } })
+    }
+    const before = url.searchParams.get('before')
+    pageRequests.push({ before, limit: url.searchParams.get('limit') })
+    if (before === null) return route.fulfill({ json: { artifacts: newest, next: firstCursor } })
+    if (before === firstCursor) {
+      if (unavailable) {
+        unavailable = false
+        return route.fulfill({ status: 503, json: { error: 'busy' } })
+      }
+      // The transcript already resolved this entry. The chooser must not show it twice.
+      return route.fulfill({ json: { artifacts: [attached, older], next: lastCursor } })
+    }
+    if (before !== lastCursor) return route.fulfill({ status: 400, json: { error: 'bad cursor' } })
+    return route.fulfill({ json: { artifacts: [oldest] } })
+  })
+
+  await page.goto('/?view=agent')
+  await openProjectConversation(page, 'Product')
+  const attachments = page.getByRole('list', { name: 'Attachments' })
+  await expect.poll(() => byId[0]).toBe(attached.id)
+  // Navigation can remount the workspace; a head read is always bounded, with no older cursor.
+  expect(pageRequests[0]).toEqual({ before: null, limit: '200' })
+  expect(pageRequests.every(({ before, limit }) => before === null && limit === '200')).toBe(true)
+  await expect(attachments.getByText(attached.filename, { exact: true })).toBeVisible()
+  await expect(attachments.getByText('Unavailable Artifact')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Attach an Artifact' }).click()
+  const menu = page.getByRole('group', { name: 'Attach Artifact' })
+  const load = menu.getByRole('button', { name: 'Load older', exact: true })
+  await expect(load).toBeInViewport()
+  await expect(menu.getByRole('button', { name: older.filename, exact: true })).toHaveCount(0)
+  expect(pageRequests.filter(({ before }) => before !== null)).toHaveLength(0)
+
+  await load.click()
+  await expect(menu.getByRole('status')).toHaveText('Couldn’t load older artifacts. Try again.')
+  await expect(menu.getByRole('button', { name: 'new-document-0.md' })).toBeVisible()
+  await load.click()
+  const olderOption = menu.getByRole('button', { name: older.filename, exact: true })
+  await expect(olderOption).toBeVisible()
+  await expect(menu.getByRole('button', { name: attached.filename, exact: true })).toHaveCount(1)
+  await expect(menu.getByRole('status')).toHaveCount(0)
+  await olderOption.click()
+  await expect(page.getByLabel('Selected attachments')).toContainText(older.filename)
+
+  expect(pageRequests.some(({ before }) => before === lastCursor)).toBe(false)
+  await load.click()
+  await expect(menu.getByRole('button', { name: oldest.filename, exact: true })).toBeVisible()
+  await expect(load).toHaveCount(0)
+  await expect(olderOption).toHaveAttribute('aria-pressed', 'true')
+  const olderRequests = pageRequests.filter(({ before }) => before !== null)
+  expect(olderRequests.slice(0, 2)).toEqual([
+    { before: firstCursor, limit: '200' },
+    { before: firstCursor, limit: '200' },
+  ])
+  expect(olderRequests).toContainEqual({ before: lastCursor, limit: '200' })
+  expect(
+    olderRequests.every(
+      ({ before, limit }) => limit === '200' && (before === firstCursor || before === lastCursor)
+    )
+  ).toBe(true)
+  expect([...new Set(byId)]).toEqual([attached.id])
+})
+
 test('keeps the project draft and attachments after a failed send, then clears on retry', async ({
   page,
 }) => {

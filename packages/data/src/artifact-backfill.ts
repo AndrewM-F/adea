@@ -64,3 +64,18 @@ export function mergeArtifactPage(
   if (!replaced && added.length === 0) return loaded
   return [...merged, ...added]
 }
+
+/** Append a page in server order, without repeating a previously loaded or by-ID row. */
+export function appendArtifactPage(
+  loaded: readonly ArtifactSummary[],
+  older: readonly ArtifactSummary[]
+): readonly ArtifactSummary[] {
+  if (older.length === 0) return loaded
+  const seen = new Set(loaded.map(({ id }) => id))
+  const added = older.filter(({ id }) => {
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+  return added.length === 0 ? loaded : [...loaded, ...added]
+}

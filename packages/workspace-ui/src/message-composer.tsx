@@ -1,3 +1,4 @@
+import { appendArtifactPage, type ArtifactOlderPages } from '@adea-ai/data'
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
 import { AtSign, Check } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
@@ -20,6 +21,7 @@ import {
 import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
 import { SourceDictationButton } from '@adea-ai/dev-view/dictation'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
+import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
 import { mergeTranscription } from './transcription'
@@ -52,6 +54,7 @@ export function composerFailureMessage(error: unknown): string {
 export function MessageComposer(props: {
   agents: readonly AgentSummary[]
   artifacts: readonly ArtifactSummary[]
+  artifactPager?: ArtifactOlderPages
   channelId: string
   /** Pickers drawn in the composer's bottom bar after the attach button, such as the new-conversation pills. */
   controls?: JSX.Element
@@ -103,6 +106,7 @@ export function MessageComposer(props: {
   const [sending, setSending] = createSignal(false)
   const [submissionError, setSubmissionError] = createSignal<string>()
   let textarea: HTMLTextAreaElement | undefined
+  let composerRegion: HTMLElement | undefined
   let disposed = false
   const submissionIdentity = createComposerSubmissionIdentity(createClientRequestId)
   // A retained submission that arrives after mount restores its attachments too.
@@ -113,10 +117,10 @@ export function MessageComposer(props: {
     },
     { defer: true }
   )
-  const artifactRows = keyedRows(
-    () => props.artifacts,
-    (artifact) => artifact.id
+  const artifacts = createMemo(() =>
+    appendArtifactPage(props.artifacts, props.artifactPager?.older ?? [])
   )
+  const artifactRows = keyedRows(artifacts, (artifact) => artifact.id)
 
   onCleanup(() => {
     disposed = true
@@ -359,6 +363,9 @@ export function MessageComposer(props: {
 
   return (
     <ChatInput
+      ref={(element) => {
+        composerRegion = element
+      }}
       label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}
       inputRef={(element) => {
         textarea = element
@@ -390,7 +397,7 @@ export function MessageComposer(props: {
               {(artifactId) => (
                 <li class="min-w-0">
                   <Attachment
-                    {...artifactAttachment(props.artifacts.find(({ id }) => id === artifactId))}
+                    {...artifactAttachment(artifacts().find(({ id }) => id === artifactId))}
                     onRemove={() => detach(artifactId)}
                   />
                 </li>
@@ -415,8 +422,9 @@ export function MessageComposer(props: {
       }
       leadingActions={
         <>
-          <div class="relative">
-            <ComposerAttachmentButton
+          <Popover open={attachmentsOpen()} onOpenChange={setAttachmentsOpen} placement="top-start">
+            <PopoverTrigger
+              as={ComposerAttachmentButton}
               count={attachmentIds().length}
               open={attachmentsOpen()}
               aria-label={
@@ -424,49 +432,83 @@ export function MessageComposer(props: {
                   ? 'Attach an Artifact'
                   : `${attachmentIds().length} Artifact${attachmentIds().length === 1 ? '' : 's'} attached, add an Artifact`
               }
-              disabled={props.disabled || !props.artifacts.length}
-              onClick={() => setAttachmentsOpen((open) => !open)}
+              disabled={props.disabled || (!artifacts().length && !props.artifactPager?.hasOlder)}
             />
-            <Show when={attachmentsOpen()}>
-              <ComposerMenu label="Attach Artifact" class="absolute bottom-9 left-0 z-(--z-menu)">
-                <div class="text-muted-foreground px-2 py-1 text-2xs font-semibold">
+            <PopoverContent
+              aria-label="Attach Artifact"
+              class="w-64"
+              hideArrow
+              onInteractOutside={(event) => {
+                // A staged chip and the draft still belong to the picker’s composer.
+                const original = event.detail.originalEvent
+                const target =
+                  original instanceof FocusEvent && original.type === 'focusout'
+                    ? (original.relatedTarget ?? original.target)
+                    : original?.target
+                if (target instanceof Node && composerRegion?.contains(target))
+                  event.preventDefault()
+              }}
+            >
+              <div role="group" aria-label="Attach Artifact" class="flex max-h-56 flex-col">
+                <div class="text-muted-foreground px-2 py-1 text-2xs shrink-0 font-semibold">
                   Attach Artifact
                 </div>
-                <For each={artifactRows()}>
-                  {(entry) => {
-                    const attached = () => attachmentIds().includes(entry.item().id)
-                    const attachment = () => artifactAttachment(entry.item())
-                    return (
-                      <ComposerMenuItem
-                        type="button"
-                        aria-pressed={attached() ? 'true' : 'false'}
-                        disabled={attachment().status !== 'ready'}
-                        onClick={() =>
-                          attached()
-                            ? detach(entry.item().id)
-                            : setAttachmentIds((ids) => [...ids, entry.item().id])
-                        }
-                      >
-                        <span class="min-w-0 flex-1 truncate">{attachment().name}</span>
-                        <Show
-                          when={attachment().statusLabel}
-                          fallback={
-                            <Show when={attached()}>
-                              <Check aria-hidden="true" />
-                            </Show>
+                <div class="min-h-0 overflow-y-auto">
+                  <For each={artifactRows()}>
+                    {(entry) => {
+                      const attached = () => attachmentIds().includes(entry.item().id)
+                      const attachment = () => artifactAttachment(entry.item())
+                      return (
+                        <ComposerMenuItem
+                          type="button"
+                          aria-pressed={attached() ? 'true' : 'false'}
+                          disabled={attachment().status !== 'ready'}
+                          onClick={() =>
+                            attached()
+                              ? detach(entry.item().id)
+                              : setAttachmentIds((ids) => [...ids, entry.item().id])
                           }
                         >
-                          {(statusLabel) => (
-                            <small class="text-muted-foreground">{statusLabel()}</small>
-                          )}
-                        </Show>
+                          <span class="min-w-0 flex-1 truncate">{attachment().name}</span>
+                          <Show
+                            when={attachment().statusLabel}
+                            fallback={
+                              <Show when={attached()}>
+                                <Check aria-hidden="true" />
+                              </Show>
+                            }
+                          >
+                            {(statusLabel) => (
+                              <small class="text-muted-foreground">{statusLabel()}</small>
+                            )}
+                          </Show>
+                        </ComposerMenuItem>
+                      )
+                    }}
+                  </For>
+                </div>
+                <Show when={props.artifactPager?.hasOlder ? props.artifactPager : undefined}>
+                  {(pager) => (
+                    <div class="shrink-0">
+                      <Show when={pager().failed}>
+                        <p role="status" class="text-muted-foreground px-2 py-1 text-2xs">
+                          Couldn’t load older artifacts. Try again.
+                        </p>
+                      </Show>
+                      <ComposerMenuItem
+                        type="button"
+                        aria-busy={pager().loading}
+                        disabled={pager().loading}
+                        onClick={() => void pager().loadOlder()}
+                      >
+                        {pager().loading ? 'Loading older…' : 'Load older'}
                       </ComposerMenuItem>
-                    )
-                  }}
-                </For>
-              </ComposerMenu>
-            </Show>
-          </div>
+                    </div>
+                  )}
+                </Show>
+              </div>
+            </PopoverContent>
+          </Popover>
           {props.controls}
         </>
       }

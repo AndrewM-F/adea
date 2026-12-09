@@ -3,6 +3,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import {
   settledData,
   useArtifactBackfill,
+  useArtifactOlderPages,
   useCreateMessageMutation,
   useMessageListQuery,
 } from '@adea-ai/data'
@@ -107,6 +108,7 @@ export function ThreadPanel(props: {
     () => props.workspaceId,
     () => props.channelId
   )
+  const artifactPager = useArtifactOlderPages(props.client, () => props.workspaceId)
   const artifactById = createMemo(
     () => new Map(props.artifacts.map((artifact) => [artifact.id, artifact]))
   )
@@ -162,6 +164,7 @@ export function ThreadPanel(props: {
     <MessageComposer
       agents={props.agents}
       artifacts={props.artifacts}
+      artifactPager={artifactPager}
       channelId={`thread-${props.root.id}`}
       draft={props.draft}
       onDraftChange={props.onDraftChange}
