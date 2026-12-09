@@ -1,0 +1,1 @@
+CREATE INDEX "artifacts_workspace_created_idx" ON "app"."artifacts" USING btree ("workspace_id","created_at" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "app"."artifacts"."deletion_state" = 'active';
