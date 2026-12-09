@@ -208,6 +208,11 @@ export const rotationBridge: DesktopShell = {
         return '0.0.0-fixture'
       case 'system_theme_snapshot':
         return { source: 'none', name: null, appearance: null, palette: null }
+      case 'terminal_appearance_set':
+        // Startup reports light or dark to the shell without touching workspace authority.
+        if (args?.appearance !== 'light' && args?.appearance !== 'dark')
+          return unexpectedOperation('invalid terminal appearance')
+        return null
       case 'window_opacity_snapshot':
         // This startup read is a host appearance probe, not a workspace operation.
         return {
