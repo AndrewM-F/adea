@@ -15,7 +15,7 @@
 // Existing named gates are invoked rather than duplicated, so budget numbers
 // live in exactly one place:
 //   - `bun run --cwd apps/web start:check-bundle` (client JS bytes + file count)
-//   - `node scripts/check-dev-view-bundle.mjs` (the lazy Dev View chunk)
+//   - `node scripts/checks/check-dev-view-bundle.mjs` (the lazy Dev View chunk)
 //
 // Exit codes: 0 = measured and every gate passed; 1 = lane failure; 2 = a
 // budget gate failed.
@@ -29,7 +29,7 @@ import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { writeLaneSummary } from '../dev-runtime/dev-runtime-lane-report.mjs'
-import { assertLocalTestTargets } from '../test-target-guard.mjs'
+import { assertLocalTestTargets } from '../orchestration/test-target-guard.mjs'
 import { measureScriptedInteractions, sampleResponseHeaders } from './web-performance-samplers.mjs'
 
 // An inherited DATABASE_URL must be a local or CI-created target before anything runs.
@@ -339,7 +339,7 @@ async function main() {
     exitCode: bundleGate.status ?? 1,
     report: (bundleGate.stdout ?? '').trim().split('\n').slice(-1)[0],
   }
-  const devViewGate = run('node', ['scripts/check-dev-view-bundle.mjs'], root)
+  const devViewGate = run('node', ['scripts/checks/check-dev-view-bundle.mjs'], root)
   results.gates.devViewChunk = {
     exitCode: devViewGate.status ?? 1,
     report: (devViewGate.stdout ?? '').trim().split('\n').slice(-1)[0],

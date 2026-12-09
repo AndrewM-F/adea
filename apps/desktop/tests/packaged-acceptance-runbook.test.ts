@@ -52,9 +52,9 @@ const REQUIRED_PATHS = [
   'apps/desktop/shell/src/dev-runtime/vault.ts',
   'apps/desktop/scripts/verify-release-target.mjs',
   'apps/desktop/tests/packaged-worktree-credential-isolation.test.ts',
-  'scripts/test-m10-33-packaged-vault.mjs',
-  'scripts/release-target-verifier.test.ts',
-  'scripts/fresh-postgres-acceptance/auth-lifecycle.ts',
+  'scripts/dev-runtime/test-m10-33-packaged-vault.mjs',
+  'scripts/release/release-target-verifier.test.ts',
+  'scripts/database/fresh-postgres-acceptance/auth-lifecycle.ts',
 ]
 
 /** The spec pages the runbook links. The runbook links them doc-relative. */
@@ -65,7 +65,7 @@ const REQUIRED_SPECS = [
 ]
 
 const REQUIRED_SCRIPTS: Record<string, string> = {
-  'test:packaged:vault': 'bun scripts/test-m10-33-packaged-vault.mjs',
+  'test:packaged:vault': 'bun scripts/dev-runtime/test-m10-33-packaged-vault.mjs',
   'test:packaged:owner-journey': 'bun apps/desktop/shell/scripts/packaged-owner-journey.ts',
 }
 

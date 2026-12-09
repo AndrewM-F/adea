@@ -33,7 +33,9 @@ target/
 # Build and test output
 dist/
 dist-cli/
-build/
+**/build/**
+# The repository's own build tooling is source, not output.
+!scripts/build/**
 # Runtime updater locks generated when tests target apps or apps/desktop.
 /.apps.framework-update.lock
 /apps/.desktop.framework-update.lock
@@ -128,7 +130,9 @@ __pycache__/
 target/
 # Build and test output
 dist/
-build/
+**/build/**
+# The repository's own build tooling is source, not output.
+!scripts/build/**
 out/
 coverage/
 htmlcov/
@@ -208,3 +212,7 @@ scripts/soak-browser-devices.ts
 
 # Database Proof receipts written by the GitLab db-proof jobs
 db-proof-receipts/
+
+# The repository's own Vite+ R2 cache tooling is source, not output.
+!scripts/build/cache/
+!scripts/build/cache/**

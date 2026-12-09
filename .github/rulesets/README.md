@@ -25,7 +25,7 @@ A required check must report on every pull request. A workflow-level `paths`
 filter never reports on a pull request that touches none of the paths, so such a
 check would block unrelated pull requests forever. `visual-lane.yml` and
 `tanstack-start.yml` therefore trigger on every ready pull request, a `changes`
-job runs `scripts/ci-lane-selection.mjs` to decide whether the lane applies and
+job runs `scripts/ci/ci-lane-selection.mjs` to decide whether the lane applies and
 which pixel suites the change affects, and a final `gate` job reports:
 
 - pass when the change touches none of the lane's inputs, or the lane passed;

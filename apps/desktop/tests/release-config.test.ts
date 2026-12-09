@@ -87,7 +87,7 @@ test('builds each platform with the renderer installer qualification expects', (
   expect(shell).not.toContain("renderer: 'cef'")
   expect(shell.match(/renderer: desktopRendererFor\(process\.platform\)/g)).toHaveLength(3)
   // The release script qualifies each platform with the renderer it builds.
-  const release = readFileSync(resolve(root, 'scripts/desktop-release.sh'), 'utf8')
+  const release = readFileSync(resolve(root, 'scripts/release/desktop-release.sh'), 'utf8')
   expect(release).toContain('macos-arm64) renderer=native')
   expect(release).toContain('linux-x64) renderer=cef')
   expect(release).toContain('windows-x64) renderer=native')
@@ -220,7 +220,7 @@ test('only desktop:live turns on the WebKit inspector', () => {
     'apps/desktop/scripts/build-release.ts',
     'apps/desktop/shell/electrobun.config.ts',
     'apps/desktop/shell/src/bun/index.ts',
-    'scripts/desktop-release.sh',
+    'scripts/release/desktop-release.sh',
   ]
   const setters = sources.filter((path) =>
     readFileSync(resolve(root, path), 'utf8').includes(`${variable}: '1'`)

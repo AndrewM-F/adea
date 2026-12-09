@@ -38,7 +38,7 @@ const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replace
  * optimizable-entry set, so no optimizeDeps include or discovery can pre-bundle
  * it. The production build never sees the alias: it keeps resolving the `solid`
  * condition directly and tree-shakes the barrel as before. The shim is held in
- * lock-step with the sources by `scripts/lucide-dev-shim.test.ts`.
+ * lock-step with the sources by `scripts/checks/lucide-dev-shim.test.ts`.
  */
 function lucideDevShimAlias() {
   return {

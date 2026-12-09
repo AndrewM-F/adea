@@ -1,7 +1,7 @@
 // Ensure the smoke proof can run independently on a clean Docker host. Pulls
 // use the same pinned digest, fallback policy and total budget as provisioning.
 import { spawnSync } from 'node:child_process'
-import { captureProvisioningImage, startFromCaptureImage } from '../capture-provisioning.mjs'
+import { captureProvisioningImage, startFromCaptureImage } from './capture-provisioning.mjs'
 
 export function ensureSmokeImage({ spawn = spawnSync, start = startFromCaptureImage } = {}) {
   const inspect = spawn('docker', ['image', 'inspect', captureProvisioningImage], {

@@ -1,5 +1,5 @@
 [test]
-preload = ["./scripts/test-target-preload.ts"]
+preload = ["./scripts/orchestration/test-target-preload.ts"]
 coverageThreshold = { lines = 0.8, functions = 0.8 }
 coverageSkipTestFiles = true
 # This lane covers the auth/db/scripts sources its tests execute. Generated

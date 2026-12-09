@@ -13,7 +13,7 @@ import {
   composePostgresImage,
   runWithPullFallback,
   withComposeImage,
-} from '../../../scripts/docker-pull-backoff.mjs'
+} from '../../../scripts/ci/docker-pull-backoff.mjs'
 import { createLoopbackCertificate } from './loopback-tls.mjs'
 import { disconnectStream } from './stream-disconnect-client.mjs'
 

@@ -32,7 +32,7 @@ import {
   assessStreamingAnnouncements,
   buildAuditArtifact,
   summarizeAxe,
-} from '../../../scripts/agent-view-a11y-assessment.mjs'
+} from '../../../scripts/e2e/agent-view-a11y-assessment.mjs'
 import { serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
 
 type Theme = 'light' | 'dark'

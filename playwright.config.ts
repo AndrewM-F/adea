@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
-import { E2E_DEV_SERVER_SPECS } from './scripts/e2e-dev-server-specs.mjs'
-import { assertLocalTestTargets } from './scripts/test-target-guard.mjs'
+import { E2E_DEV_SERVER_SPECS } from './scripts/e2e/e2e-dev-server-specs.mjs'
+import { assertLocalTestTargets } from './scripts/orchestration/test-target-guard.mjs'
 
 // Browser lanes reach only local servers and databases (or the CI-created
 // branch); a base URL or database URL inherited from the shell is checked first.
@@ -24,7 +24,7 @@ const baseURL =
     : `http://127.0.0.1:${isolatedPort ?? 3000}`)
 // The E2E web server boots the app, which needs a migrated database. CI and
 // local shells without DATABASE_URL fall back to the compose Postgres that
-// scripts/e2e-setup.mjs starts (same defaults as test-integration.mjs).
+// scripts/e2e/e2e-setup.mjs starts (same defaults as test-integration.mjs).
 const e2eDatabaseUrl =
   process.env.DATABASE_URL ??
   'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable'
@@ -42,7 +42,7 @@ const e2eDatabaseEnvironment = process.env.DATABASE_URL
 // (`bun run --cwd apps/web build:e2e`, start/build-e2e.mjs) in workerd: no Vite, no module
 // transforms and no warm-up, so a CI shard starts its first test about two minutes sooner, and
 // every shard serves the same files the e2e-build job made once. Specs that import modules from the dev
-// server itself (scripts/e2e-dev-server-specs.mjs) run in the `dev-server` project against a dev
+// server itself (scripts/e2e/e2e-dev-server-specs.mjs) run in the `dev-server` project against a dev
 // server on the next port, started only when the run includes one of them.
 const server = process.env.E2E_SERVER ?? 'dev'
 if (server !== 'dev' && server !== 'build')
@@ -51,7 +51,7 @@ const servesBuild = server === 'build' && !process.env.PERF_BASE_URL
 const port = isolatedPort ?? 3000
 const devServerPort = servesBuild ? port + 1 : port
 const devServerURL = servesBuild ? `http://127.0.0.1:${devServerPort}` : baseURL
-// The specs this run names: scripts/e2e-playwright.mjs passes them in ADEA_E2E_SPECS; a run by
+// The specs this run names: scripts/e2e/e2e-playwright.mjs passes them in ADEA_E2E_SPECS; a run by
 // hand names them on the command line, and a run that names none runs them all.
 const namedSpecs = (
   process.env.ADEA_E2E_SPECS?.split('\n') ?? process.argv.filter((arg) => arg.includes('.spec.ts'))

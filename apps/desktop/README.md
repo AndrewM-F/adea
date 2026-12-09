@@ -51,7 +51,7 @@ targets the local dev server (`http://localhost:3000`) unless `ADEA_CLOUD_ORIGIN
 loopback origin at build time. A hosted origin in a development build needs both
 `ADEA_CLOUD_ORIGIN=<hosted origin>` and `ADEA_ALLOW_HOSTED_CLOUD=true`, and the shell needs the
 same opt-in at run time. At run time `ADEA_CLOUD_ORIGIN` can only restate the recorded origin.
-The shell itself never restates the cloud origin; `scripts/check-desktop-origins.mjs`
+The shell itself never restates the cloud origin; `scripts/checks/check-desktop-origins.mjs`
 enforces that.
 
 `shell:build` copies the SPA output into the application bundle
@@ -158,7 +158,7 @@ remain in the bundled client and work independently of Sim availability.
 The loopback server refuses `/assets/agent-sim/` paths, and the release lane
 never downloads the private engine archive.
 
-The client build runs `node scripts/check-desktop-sim-payload.mjs --client
+The client build runs `node scripts/checks/check-desktop-sim-payload.mjs --client
 apps/web/dist-desktop/client`. The release workflow's contents gate
 (`apps/desktop/scripts/verify-release-payload.mjs`) checks the app archive, rejecting engine
 paths and scene binaries before publication. These checks prove payload exclusion for the artifact inspected;

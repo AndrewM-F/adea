@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
-import { assertLocalTestTargets } from '../../../scripts/test-target-guard.mjs'
+import { assertLocalTestTargets } from '../../../scripts/orchestration/test-target-guard.mjs'
 
 // Hosted acceptance for the account/session flows the migration gates on.
 // Runs against an isolated Worker + external provider branch; never production.

@@ -222,11 +222,11 @@ same commit as the update to this page (see `.github/CONTRIBUTING.md`).
   served from the injected updater.
 - `apps/desktop/tests/release-config.test.ts`: release identity, installer asset
   names, and the offline-launch evidence installer qualification checks.
-- `scripts/release-target-verifier.test.ts`: the app archive contents gate
+- `scripts/release/release-target-verifier.test.ts`: the app archive contents gate
   (bundled update helper, Herdr Core, managed agent archive, release build target).
-- `scripts/desktop-ipc-boundary.test.ts`: the `desktop_update_*` command
+- `scripts/checks/desktop-ipc-boundary.test.ts`: the `desktop_update_*` command
   surface and its grant.
-- `scripts/desktop-origin-boundary.test.ts` and
-  `scripts/desktop-boot-boundary.test.ts`: the baselined GitHub origins.
+- `scripts/checks/desktop-origin-boundary.test.ts` and
+  `scripts/checks/desktop-boot-boundary.test.ts`: the baselined GitHub origins.
 - The framework's own tests: descriptor signing and verification, discovery,
   download, staged swap, the post-exit helper and the release workflows.

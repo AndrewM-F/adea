@@ -21,7 +21,7 @@ import {
 import { findAppBundle, findRunningAppBundle } from '../shell/scripts/packaged-install'
 
 const laneScript = readFileSync(
-  new URL('../../../scripts/test-dev-runtime-packaged.mjs', import.meta.url),
+  new URL('../../../scripts/dev-runtime/test-dev-runtime-packaged.mjs', import.meta.url),
   'utf8'
 )
 const installScript = readFileSync(

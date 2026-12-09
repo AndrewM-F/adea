@@ -77,7 +77,7 @@
 - **Upstream telemetry.** The package is called only through one wrapper that sets
   `telemetry: false` on every call and refuses any version other than 1.9.0. `DISABLE_TELEMETRY`
   and `DO_NOT_TRACK` are not set in the process environment, because every spawned harness
-  inherits it. (`upstream.ts`, `scripts/skills-upstream-boundary.test.ts`)
+  inherits it. (`upstream.ts`, `scripts/checks/skills-upstream-boundary.test.ts`)
 - **A second unrestricted registry.** `dev.skills.*` are registered Dev Runtime operations. Reads
   sit under `dev.harness.read`, plan and apply under `dev.harness.manage`, so they go through the
   existing grants and deny policy. (`register.ts`, `docs/specs/dev-runtime-operations.json`)

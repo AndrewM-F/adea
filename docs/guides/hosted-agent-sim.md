@@ -89,15 +89,15 @@ missing or malformed prefixes refuse configuration before the authority is reach
 must still be private and the selected prefix must contain only a rights-approved export.
 The R2 adapter supplies known MIME types when metadata is absent; unknown types remain octet-stream.
 
-`bun scripts/build-sim-host.ts apps/web/dist-sim-host` builds the dedicated Worker module and
-embeds the public frame bootstrap. `scripts/write-sim-host-wrangler-config.mjs` generates its
+`bun scripts/build/build-sim-host.ts apps/web/dist-sim-host` builds the dedicated Worker module and
+embeds the public frame bootstrap. `scripts/build/write-sim-host-wrangler-config.mjs` generates its
 deployment config. The `sim-frame-host` job in `.gitlab-ci.yml` validates both in every ready
 merge request (helper tests, generated config, build and a Wrangler dry run) and deploys nothing.
 A deploy is a manual release step from `main` with the Cloudflare credentials:
-`node scripts/verify-sim-host-deployment-prerequisites.mjs`, then
-`node scripts/write-sim-host-wrangler-config.mjs`, the build above,
+`node scripts/build/verify-sim-host-deployment-prerequisites.mjs`, then
+`node scripts/build/write-sim-host-wrangler-config.mjs`, the build above,
 `bunx --bun wrangler deploy --config sim-host.deploy.wrangler.json` in `apps/web`, and
-`node scripts/check-sim-host-live.mjs https://agent-sim.adea-ai.workers.dev https://octy.ink`. The frame Worker has no database, Hyperdrive,
+`node scripts/checks/check-sim-host-live.mjs https://agent-sim.adea-ai.workers.dev https://octy.ink`. The frame Worker has no database, Hyperdrive,
 Durable Object or secret. It holds the private R2 export (`SIM_EXPORT`) and one Service Binding,
 `SIM_AUTHORITY`, to the `SimAuthority` entrypoint the app Worker exports
 (`apps/web/src/start/sim-authority-entrypoint.ts`). That entrypoint has no `fetch` handler, so no
@@ -129,9 +129,9 @@ bun test apps/web/test/sim-host-config.test.ts apps/web/test/sim-http.test.ts ap
 bun test apps/web/test/sim-launch-service.test.ts apps/web/test/sim-host-service.test.ts apps/web/test/sim-private-assets.test.ts
 bun test apps/web/test/sim-offload-browser/acceptance.test.ts
 bun test apps/web/test/sim-offload-browser/composition-acceptance.test.ts
-bun scripts/check-hosted-sim-desktop-client.ts
+bun scripts/checks/check-hosted-sim-desktop-client.ts
 ADEA_SIM_TEST_EXPORT=/path/to/existing/private/export \
-  bun scripts/check-hosted-sim-desktop-save.ts
+  bun scripts/checks/check-hosted-sim-desktop-save.ts
 ADEA_SIM_TEST_EXPORT=/path/to/existing/private/export \
   bun test apps/web/test/sim-offload-browser/acceptance.test.ts
 ```

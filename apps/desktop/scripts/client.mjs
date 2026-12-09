@@ -35,7 +35,7 @@ function run(command, args, options = {}) {
 // The web bundle reads the `dist` of the workspace packages that ship no Solid
 // source, and the shell bundled after this client (and its typecheck) reads its
 // own dependencies' `dist`; those are built first. The Solid packages' library
-// builds serve tests only, so this lane leaves them out (scripts/orch-graph.mjs).
+// builds serve tests only, so this lane leaves them out (scripts/orchestration/orch-graph.mjs).
 run('bun', ['run', 'build:desktop-client-deps'], { cwd: repositoryRoot })
 run('bun', ['run', 'desktop:build'], {
   cwd: webRoot,
@@ -44,12 +44,20 @@ run('bun', ['run', 'desktop:build'], {
 const clientRoot = join(webRoot, 'dist-desktop', 'client')
 mkdirSync(clientRoot, { recursive: true })
 writeFileSync(join(clientRoot, DESKTOP_TARGET_FILE), serializeDesktopTarget(target))
-run('node', ['scripts/check-desktop-sim-payload.mjs', '--client', 'apps/web/dist-desktop/client'], {
-  cwd: repositoryRoot,
-})
-run('node', ['scripts/check-client-css-urls.mjs', '--client', 'apps/web/dist-desktop/client'], {
-  cwd: repositoryRoot,
-})
+run(
+  'node',
+  ['scripts/checks/check-desktop-sim-payload.mjs', '--client', 'apps/web/dist-desktop/client'],
+  {
+    cwd: repositoryRoot,
+  }
+)
+run(
+  'node',
+  ['scripts/checks/check-client-css-urls.mjs', '--client', 'apps/web/dist-desktop/client'],
+  {
+    cwd: repositoryRoot,
+  }
+)
 console.log(
   `desktop client: ${clientRoot} (${target.mode} build, cloud origin ${target.cloudOrigin})`
 )

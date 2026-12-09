@@ -15,7 +15,7 @@ concurrency:
 # The host lane always triggers on a pull request and reports `Host gate`, a
 # required check. A workflow-level path filter never reports on a pull request
 # that touches none of its paths, which a required check cannot tolerate, so
-# scripts/ci-lane-selection.mjs decides applicability inside the run instead.
+# scripts/ci/ci-lane-selection.mjs decides applicability inside the run instead.
 #
 # Selection, verification and the verdict share one job. The org's hosted
 # runner pool is saturated, so every extra job is another trip through the
@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 2
       - name: Select whether the host lane applies
         id: select
-        run: node scripts/ci-lane-selection.mjs host
+        run: node scripts/ci/ci-lane-selection.mjs host
       - name: Report an inapplicable change
         if: steps.select.outputs.applicable != 'true'
         run: |

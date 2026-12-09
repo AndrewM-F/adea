@@ -40,7 +40,7 @@ import {
   leaseDirectory,
   processIsAlive,
   scanLeases,
-} from '../integration-resource-lease.mjs'
+} from '../ci/integration-resource-lease.mjs'
 
 /** Reads one Docker listing and carries failures so an empty answer cannot look complete. */
 function dockerLines(args, runCommand = spawnSync) {

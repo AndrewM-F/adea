@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 
-import { startFromCaptureImage } from '../capture-provisioning.mjs'
+import { startFromCaptureImage } from './capture-provisioning.mjs'
 
 export const smokeBounds = Object.freeze({
   dockerCommandMs: 60_000,

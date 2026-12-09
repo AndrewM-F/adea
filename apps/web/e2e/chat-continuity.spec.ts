@@ -40,7 +40,7 @@ import { sealedBody, textOf } from '../test/fixtures/sealed-body'
 
 // Same fallback contract as playwright.config.ts: CI provides DATABASE_URL;
 // local shells fall back to the compose Postgres that `bun run test:e2e`
-// starts (scripts/e2e-setup.mjs).
+// starts (scripts/e2e/e2e-setup.mjs).
 const databaseUrl =
   process.env.DATABASE_URL ??
   'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable'

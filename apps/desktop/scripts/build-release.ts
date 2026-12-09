@@ -14,7 +14,7 @@ import { isReleaseVersion } from '@adea-ai/app-framework/release-version'
 import {
   canonicalArtifactsBaseUrl,
   canonicalReleasesBaseUrl,
-} from '../../../scripts/hutch-cottontail-preflight.mjs'
+} from '../../../scripts/desktop/hutch-cottontail-preflight.mjs'
 import { buildCliArtifact } from './cli.mjs'
 import { shellRoot, stageShellBuildInputs } from './stage-shell.mjs'
 

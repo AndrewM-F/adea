@@ -648,7 +648,7 @@ describe('resource scale seams (100 sessions / 1,000 processes)', () => {
   // sampler, and the returned metrics history — must carry 1,000 processes
   // across 100 sessions with exactly one bounded `ps` observation per pull
   // and history that stays inside the named caps. The measured scale lane
-  // (scripts/test-dev-runtime-scale.mjs) pins the latency budgets on top.
+  // (scripts/dev-runtime/test-dev-runtime-scale.mjs) pins the latency budgets on top.
   const PROCESSES = 1_000
   const SESSIONS = 100
 

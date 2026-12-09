@@ -1,6 +1,6 @@
 // Packaged usage long-task proof (#539, thread 2).
 //
-// The scale lane (`scripts/test-dev-runtime-scale.mjs`, PR #554) measures the
+// The scale lane (`scripts/dev-runtime/test-dev-runtime-scale.mjs`, PR #554) measures the
 // resources surface's budgets: one bounded `ps` observation per pull, the
 // UI-task analog under 16 ms, and the metrics caps binding. #539's remaining
 // gap is that those numbers were never taken on the *packaged* runtime, and

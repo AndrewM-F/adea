@@ -15,7 +15,7 @@ import {
   composePostgresImage,
   runWithPullFallback,
   withComposeImage,
-} from '../../../scripts/docker-pull-backoff.mjs'
+} from '../../../scripts/ci/docker-pull-backoff.mjs'
 
 const start = fileURLToPath(new URL('.', import.meta.url))
 const web = resolve(start, '..')

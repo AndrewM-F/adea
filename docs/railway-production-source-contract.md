@@ -70,8 +70,8 @@ three is refused in full; a partial match never yields a plan.
 
 ## Source ownership and the offline/live boundary
 
-The contract lives in `scripts/railway-production-source-contract.ts` and its
-conformance suite in `scripts/railway-production-source-contract.test.ts`; both
+The contract lives in `scripts/tooling/railway-production-source-contract.ts` and its
+conformance suite in `scripts/tooling/railway-production-source-contract.test.ts`; both
 are offline. The planner that consumes the contract is PR #1559's, and it is
 **offline**: its fixtures are normalized placeholders, not captured provider
 output. This document, the contract and the suite make no claim that a live
@@ -102,7 +102,7 @@ shape check refuses a payload that is not one of them with
 `RAILWAY_PRODUCTION_READ_UNNORMALIZED`, and its content rules refuse a
 deployment that names another project, another service or another environment.
 
-The boundary is **proven, not asserted**: `scripts/railway-production-source-contract.test.ts`
+The boundary is **proven, not asserted**: `scripts/tooling/railway-production-source-contract.test.ts`
 runs the planner over the contract's own output and shows the **genuine
 positive**; the verdict is `planned` and the plan carries no refusal at all,
 not merely the absence of one particular refusal, and alongside it, that the
@@ -115,7 +115,7 @@ aliases with different values is refused instead of resolved.
 ## Reproducing
 
 ```sh
-bun test scripts/railway-production-source-contract.test.ts
+bun test scripts/tooling/railway-production-source-contract.test.ts
 ```
 
 No credential, no Railway call, and no production read is involved in that

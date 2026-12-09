@@ -109,7 +109,7 @@ import {
 // state a previous test left behind.
 //
 // Provisioning: the admin URL comes from MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL, which
-// scripts/test-integration.mjs exports when Docker provisioning succeeds. In CI a
+// scripts/ci/test-integration.mjs exports when Docker provisioning succeeds. In CI a
 // missing URL fails the suite instead of skipping it. Outside CI the suite is skipped
 // without the URL, and it never falls back to the shared DATABASE_URL.
 

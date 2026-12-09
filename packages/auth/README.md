@@ -97,5 +97,5 @@ bun run --cwd packages/auth schema-init -- --apply # runs Better Auth's migratio
   `apply`, `cleanup`). Each message is passed through redaction of the connection string and its password.
   The pool is always released.
 
-`scripts/fresh-postgres-acceptance` uses the same `applyAuthSchema()` for its disposable PostgreSQL
+`scripts/database/fresh-postgres-acceptance` uses the same `applyAuthSchema()` for its disposable PostgreSQL
 journey. Wiring the command into a hosted deploy step remains a separate, owner-approved change.

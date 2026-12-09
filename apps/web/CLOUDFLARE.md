@@ -11,7 +11,7 @@ bun run build:cloudflare          # root: frozen install, workspace builds, vite
 bun run deploy                    # from apps/web: build:cloudflare + cf-wrangler build + cf deploy --prebuilt
 ```
 
-`build:cloudflare` (`scripts/build-cloudflare.mjs`) installs from the root
+`build:cloudflare` (`scripts/build/build-cloudflare.mjs`) installs from the root
 lockfile, builds the workspace packages the app depends on, syncs the scene
 manifests, and runs `vite build`. The build emits the Worker entry at
 `dist/server/index.js` and the browser assets under `dist/client/`.
@@ -60,7 +60,7 @@ No preview is deployed from merge requests: no isolated preview resources
 exist, and creating them is a separate decision.
 
 The GitLab merge request job `cloudflare-preview-guard` (`.gitlab-ci.yml`)
-proves that state with `scripts/preview-availability.mjs`, which applies the
+proves that state with `scripts/desktop/preview-availability.mjs`, which applies the
 same rules as `previewEnv`:
 
 - **Unavailable, no isolated resources** (none of the seven `ADEA_PREVIEW_*`
@@ -189,7 +189,7 @@ launch, session and private-asset boundaries.
   fetch engine code or require credentials, and Chat and Dev do not depend on
   Sim availability.
 
-`scripts/assets/sync-assets.mjs` stages the tracked protocol manifests
+`scripts/build/assets/sync-assets.mjs` stages the tracked protocol manifests
 (`packages/spatial/data`) into the app's public assets directory, so
 plain checkouts build and test with zero setup.
 
@@ -202,7 +202,7 @@ plain checkouts build and test with zero setup.
 
 ## Release attribution (telemetry)
 
-`scripts/build-cloudflare.mjs` stamps `DEPLOY_GIT_COMMIT_SHA` (plus the
+`scripts/build/build-cloudflare.mjs` stamps `DEPLOY_GIT_COMMIT_SHA` (plus the
 `NEXT_PUBLIC_` twin the client bundle reads) from `git rev-parse HEAD`, so scene
 telemetry keeps release labels without a hosting provider. An explicit
 `DEPLOY_GIT_COMMIT_SHA` in the build environment always wins; Workers Builds

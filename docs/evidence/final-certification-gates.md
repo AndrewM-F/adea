@@ -8,16 +8,16 @@ certification report. A gate passes only when every row has evidence from the
 exact candidate, and the live rows have none until the live run happens.
 
 - Machine map: [`final-certification-gates.v1.json`](final-certification-gates.v1.json)
-- Runner: [`scripts/final-certification-gates.mjs`](../../scripts/final-certification-gates.mjs)
-- Runner tests: [`scripts/final-certification-gates.test.ts`](../../scripts/final-certification-gates.test.ts)
+- Runner: [`scripts/evidence/final-certification-gates.mjs`](../../scripts/evidence/final-certification-gates.mjs)
+- Runner tests: [`scripts/evidence/final-certification-gates.test.ts`](../../scripts/evidence/final-certification-gates.test.ts)
 - #536 work map: [`docs/guides/chat-certification-evidence-map.md`](../guides/chat-certification-evidence-map.md)
 
 ```sh
 bun install --frozen-lockfile
-bun scripts/final-certification-gates.mjs check
-CONTROL_PLANE_DIR=../control-plane bun scripts/final-certification-gates.mjs run --out final-certification-receipt.json --logs final-certification-logs
-bun scripts/final-certification-gates.mjs live             # the live-only steps, with commands
-bun scripts/final-certification-gates.mjs run --gate 475   # one gate
+bun scripts/evidence/final-certification-gates.mjs check
+CONTROL_PLANE_DIR=../control-plane bun scripts/evidence/final-certification-gates.mjs run --out final-certification-receipt.json --logs final-certification-logs
+bun scripts/evidence/final-certification-gates.mjs live             # the live-only steps, with commands
+bun scripts/evidence/final-certification-gates.mjs run --gate 475   # one gate
 ```
 
 `run` executes each offline row once, in its package directory, and records
@@ -80,18 +80,18 @@ brokering, and never runs a turn.
 
 ## adea#536 (M22.02): Chat readiness
 
-| Row     | Requirement                                                           | Lane     | Command                                                                                                                                                                                         |
-| ------- | --------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A536-01 | Chat behavior in source                                               | offline  | `packages/dev-view`: `bun test … tests`                                                                                                                                                         |
-| A536-02 | Desktop Chat host, presentation, first run                            | offline  | `apps/web`: `test/desktop-chat-*.test.ts test/desktop-first-run-chat.test.ts`                                                                                                                   |
-| A536-03 | Installed-artifact harness keeps missing native evidence pending      | offline  | `bun test scripts/installed-app/installed-app-acceptance*.test.ts scripts/installed-app-ui-rows.test.ts scripts/visual-lane-evidence.test.ts`                                                   |
-| A536-04 | Desktop auth, IPC and origin boundaries                               | offline  | `bun run test:security`                                                                                                                                                                         |
-| A536-05 | Audit, budget, soak and optional-view verdicts; event log bound       | offline  | `bun test scripts/agent-view-a11y-assessment.test.ts scripts/chat-*-verdict.test.ts scripts/installed-app-optional-view-verdicts.test.ts apps/desktop/tests/dev-runtime-harness-events.test.ts` |
-| A536-L1 | Owner journey and Dev/Chat switching on the installed stable artifact | **live** | `bun run test:packaged:owner-journey`, then the admitted native run                                                                                                                             |
-| A536-L2 | First-install defaults, opt-in views, no Agent Sim before opt-in      | **live** | The A536-L1 installed run, with its UI rows and the 12 optional-view rows (`scripts/installed-app/installed-app-optional-view-rows.ts`)                                                         |
-| A536-L3 | WCAG 2.2 AA of Chat                                                   | **live** | `bun run test:a11y:agent-view`, `node scripts/audit-a11y-dev-view.mjs` and the manual keyboard and VoiceOver pass                                                                               |
-| A536-L4 | Performance budgets and 24-hour soak                                  | **live** | `bun run test:performance:dev-runtime && bun run test:performance:agent-view`, then the soak lane with `ADEA_DEV_RUNTIME_SOAK_DURATION_MS` and `ADEA_CHAT_SOAK_DURATION_MS` at `86400000`       |
-| A536-L5 | Packaged and visual lanes                                             | **live** | `bun run test:packaged && bun run test:e2e:visual:chat`                                                                                                                                         |
+| Row     | Requirement                                                           | Lane     | Command                                                                                                                                                                                                           |
+| ------- | --------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A536-01 | Chat behavior in source                                               | offline  | `packages/dev-view`: `bun test … tests`                                                                                                                                                                           |
+| A536-02 | Desktop Chat host, presentation, first run                            | offline  | `apps/web`: `test/desktop-chat-*.test.ts test/desktop-first-run-chat.test.ts`                                                                                                                                     |
+| A536-03 | Installed-artifact harness keeps missing native evidence pending      | offline  | `bun test scripts/installed-app/installed-app-acceptance*.test.ts scripts/installed-app/installed-app-ui-rows.test.ts scripts/e2e/visual-lane-evidence.test.ts`                                                   |
+| A536-04 | Desktop auth, IPC and origin boundaries                               | offline  | `bun run test:security`                                                                                                                                                                                           |
+| A536-05 | Audit, budget, soak and optional-view verdicts; event log bound       | offline  | `bun test scripts/e2e/agent-view-a11y-assessment.test.ts scripts/chat-*-verdict.test.ts scripts/installed-app/installed-app-optional-view-verdicts.test.ts apps/desktop/tests/dev-runtime-harness-events.test.ts` |
+| A536-L1 | Owner journey and Dev/Chat switching on the installed stable artifact | **live** | `bun run test:packaged:owner-journey`, then the admitted native run                                                                                                                                               |
+| A536-L2 | First-install defaults, opt-in views, no Agent Sim before opt-in      | **live** | The A536-L1 installed run, with its UI rows and the 12 optional-view rows (`scripts/installed-app/installed-app-optional-view-rows.ts`)                                                                           |
+| A536-L3 | WCAG 2.2 AA of Chat                                                   | **live** | `bun run test:a11y:agent-view`, `node scripts/e2e/audit-a11y-dev-view.mjs` and the manual keyboard and VoiceOver pass                                                                                             |
+| A536-L4 | Performance budgets and 24-hour soak                                  | **live** | `bun run test:performance:dev-runtime && bun run test:performance:agent-view`, then the soak lane with `ADEA_DEV_RUNTIME_SOAK_DURATION_MS` and `ADEA_CHAT_SOAK_DURATION_MS` at `86400000`                         |
+| A536-L5 | Packaged and visual lanes                                             | **live** | `bun run test:packaged && bun run test:e2e:visual:chat`                                                                                                                                                           |
 
 ## adea#475 (M23.01): web and mobile remote control on a desktop and a VPS
 
@@ -108,7 +108,7 @@ brokering, and never runs a turn.
 
 ## Recorded offline run (2026-10-31)
 
-Run with `CONTROL_PLANE_DIR=<control-plane checkout> bun scripts/final-certification-gates.mjs run`
+Run with `CONTROL_PLANE_DIR=<control-plane checkout> bun scripts/evidence/final-certification-gates.mjs run`
 at `f110db5f` (base `2a97fafd`) in a Linux x64 container, Bun 1.4.4. It is a
 pre-candidate rehearsal, not exact-candidate evidence. All 22 offline rows
 passed (A42-09 ran the Control Plane's CP74 rows at control-plane `ad05fdba`).
