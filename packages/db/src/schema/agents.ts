@@ -108,14 +108,5 @@ export const agents = appSchema.table(
     ),
     index('agents_workspace_project_idx').on(table.workspaceId, table.projectId),
     index('agents_profile_idx').on(table.profileId, table.profileVersion),
-    // Workspace search matches an Agent by name or role with `ilike('%…%')`, over active Agents.
-    // The btree above orders by name but cannot answer a leading wildcard, so the search scanned
-    // every Agent in the workspace.
-    index('agents_name_trgm_idx')
-      .using('gin', sql`${table.name} gin_trgm_ops`)
-      .where(sql`${table.lifecycleState} = 'active'`),
-    index('agents_role_summary_trgm_idx')
-      .using('gin', sql`${table.roleSummary} gin_trgm_ops`)
-      .where(sql`${table.lifecycleState} = 'active'`),
   ]
 )

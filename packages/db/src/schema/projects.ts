@@ -81,15 +81,6 @@ export const projects = appSchema.table(
     ),
     index('projects_workspace_icon_idx').on(table.workspaceId, table.iconKey),
     index('projects_workspace_visibility_idx').on(table.workspaceId, table.visibility),
-    // Workspace search matches a project by name or icon with `ilike('%…%')`, which no btree can
-    // answer: the leading wildcard leaves every row a candidate. A trigram index is the only
-    // access path for a substring match, and the search only ever looks at active projects.
-    index('projects_name_trgm_idx')
-      .using('gin', sql`${table.name} gin_trgm_ops`)
-      .where(sql`${table.lifecycleState} = 'active'`),
-    index('projects_icon_key_trgm_idx')
-      .using('gin', sql`${table.iconKey} gin_trgm_ops`)
-      .where(sql`${table.lifecycleState} = 'active'`),
   ]
 )
 
