@@ -384,39 +384,6 @@ export type ApiWorkspaceDeleteResponse = Readonly<{
 
 export type ApiWorkspaceUpdateResponse = Readonly<{ workspace: WorkspaceSummary }>
 
-export type ApiMarketplaceCatalogResponse = Readonly<{
-  catalogId: string
-  releaseId: string
-  state: 'ready' | 'stale'
-  /** Absent when the read named this snapshot as already known (`knownCatalogId`). */
-  artifacts?: Readonly<{
-    'catalog.v1.json': string
-    'catalog-latest.v1.json': string
-    'catalog-summary.v1.json': string
-    'categories.v1.json': string
-    'compatibility.v1.json': string
-    'integrity.json': string
-    'sources.lock.json': string
-  }>
-  installations?: readonly Readonly<{
-    pluginId: string
-    releaseId: string
-    canonicalContentDigest: string
-    /** The handle for installation get and uninstall (Control Plane 3.x). */
-    installationId?: string
-    installationInstanceId?: string
-    packageDigest?: string
-    state:
-      | 'pending-authorization'
-      | 'unavailable'
-      | 'rejected-by-policy'
-      | 'installed'
-      | 'superseded'
-  }>[]
-  /** Present while more installations remain; pass `nextCursor` back as `cursor`. */
-  installationsPage?: Readonly<{ nextCursor?: string }>
-}>
-
 export type ApiMarketplaceInstallInput = Readonly<{
   pluginId: string
   releaseId: string

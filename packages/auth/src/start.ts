@@ -47,8 +47,6 @@ export type StartCookieOptions = Readonly<{
   secure?: boolean
 }>
 
-export type RequestContextFramework = string
-
 /**
  * The subset of TanStack Start's per-request helpers this adapter needs. The
  * host app injects them so the package does not depend on a server framework.
