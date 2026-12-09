@@ -78,11 +78,6 @@ export const tasks = appSchema.table(
     index('tasks_workspace_agent_idx').on(table.workspaceId, table.agentId),
     index('tasks_workspace_project_idx').on(table.workspaceId, table.projectId),
     index('tasks_conversation_idx').on(table.workspaceId, table.channelId, table.messageId),
-    // Workspace search matches a task by title or objective with `ilike('%…%')`. Tasks are the
-    // fastest-growing table a workspace has, and the search read every one of them: a trigram
-    // index is the access path a substring match has.
-    index('tasks_title_trgm_idx').using('gin', sql`${table.title} gin_trgm_ops`),
-    index('tasks_objective_trgm_idx').using('gin', sql`${table.objective} gin_trgm_ops`),
   ]
 )
 
