@@ -396,7 +396,8 @@ const publicCatalogFile = (path: string, ref: string) =>
  * to authorize, and Plugins must still open. The marketplace publishes its
  * current `integrity.json` and navigation on `main` and each catalog's index
  * under its own id; the index is accepted only when it matches the digest
- * `integrity.json` states for it and carries the same catalog id. This is for
+ * `integrity.json` states for it and carries the same catalog id; main's own
+ * snapshot of the index is the fallback when the asset branch lacks it. This is for
  * browsing: an install still goes through the verified Control Plane read.
  */
 export async function loadPublicBrowsingCatalog(
@@ -419,7 +420,12 @@ export async function loadPublicBrowsingCatalog(
     const id = /^catalog:([0-9a-f]{64})$/.exec(integrity.catalogId)?.[1]
     const declared = declaredArtifactDigest(integrityText, 'catalog-index.v1.json')
     if (!id || !declared) return undefined
-    const indexText = await read(`catalogs/${id}/catalog-index.v1.json`, 'catalog-assets')
+    // The asset branch keeps every published index by id. When it is missing (never published, or
+    // being republished) main's snapshot carries the same index beside the integrity.json just read;
+    // either copy is accepted only when it matches the declared digest.
+    let indexText = await read(`catalogs/${id}/catalog-index.v1.json`, 'catalog-assets')
+    if (!indexText || (await canonicalDigest(indexText)) !== declared)
+      indexText = await read('generated/catalog-index.v1.json', 'main')
     if (!indexText || (await canonicalDigest(indexText)) !== declared) return undefined
     const catalog = catalogFromIndex(indexText)
     if (!catalog || catalog.catalogId !== integrity.catalogId) return undefined

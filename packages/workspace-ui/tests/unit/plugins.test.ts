@@ -8,6 +8,7 @@ import {
   canonicalJson,
   compiledBrandMarks,
   loadBrowsingCatalog,
+  loadPublicBrowsingCatalog,
   loadRegistryArtifacts,
   MarketplaceCatalogError,
   mapRegistryCatalog,
@@ -856,6 +857,16 @@ describe('compiled brand marks', () => {
   })
 })
 
+// Serves the marketplace's public file API from a map of `ref:path` to body, recording each read.
+const publicFetch = (files: Record<string, string>, fetched: string[]) =>
+  (async (url: string) => {
+    const match = /\/files\/([^/]+)\/raw\?ref=(.+)$/.exec(String(url))
+    const key = match ? `${match[2]}:${decodeURIComponent(match[1]!)}` : String(url)
+    fetched.push(key)
+    const body = files[key]
+    return body === undefined ? new Response('', { status: 404 }) : new Response(body)
+  }) as unknown as typeof fetch
+
 describe('browsing from the published index', () => {
   const release = {
     canonicalContentDigest: `sha256:${'b'.repeat(64)}`,
@@ -950,6 +961,61 @@ describe('browsing from the published index', () => {
         (async () => new Response('{"different":true}', { status: 200 })) as unknown as typeof fetch
       )
     ).toBeUndefined()
+  })
+
+  describe('with no account', () => {
+    const catalogId = `catalog:${'d'.repeat(64)}`
+    const publicIndex = indexText.replace('catalog:abc', catalogId)
+    const integrity = async () =>
+      JSON.stringify({
+        catalogId,
+        files: { 'catalog-index.v1.json': await canonicalDigest(publicIndex) },
+      })
+
+    test('reads the index from the asset branch by catalog id', async () => {
+      const fetched: string[] = []
+      const published = await loadPublicBrowsingCatalog(
+        publicFetch(
+          {
+            'main:generated/integrity.json': await integrity(),
+            [`catalog-assets:catalogs/${'d'.repeat(64)}/catalog-index.v1.json`]: publicIndex,
+          },
+          fetched
+        )
+      )
+      expect(published?.catalog.catalogId).toBe(catalogId)
+      expect(fetched).not.toContain('main:generated/catalog-index.v1.json')
+    })
+
+    test("falls back to main's snapshot when the asset branch is missing", async () => {
+      const fetched: string[] = []
+      const published = await loadPublicBrowsingCatalog(
+        publicFetch(
+          {
+            'main:generated/integrity.json': await integrity(),
+            'main:generated/catalog-index.v1.json': publicIndex,
+          },
+          fetched
+        )
+      )
+      expect(published?.catalog.catalogId).toBe(catalogId)
+      expect(published?.catalog.plugins[0]?.upstreamPluginName).toBe('gmail')
+      expect(fetched).toContain('main:generated/catalog-index.v1.json')
+    })
+
+    test('refuses a fallback index that does not match the declared digest', async () => {
+      expect(
+        await loadPublicBrowsingCatalog(
+          publicFetch(
+            {
+              'main:generated/integrity.json': await integrity(),
+              'main:generated/catalog-index.v1.json': '{"different":true}',
+            },
+            []
+          )
+        )
+      ).toBeUndefined()
+    })
   })
 })
 
