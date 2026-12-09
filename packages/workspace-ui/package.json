@@ -425,7 +425,7 @@
     "@adea-ai/ui": "0.177.25",
     "@adea-ai/workspace-nav": "workspace:*",
     "@jsquash/webp": "1.5.0",
-    "@lucide/solid": "1.81.0",
+    "@lucide/solid": "1.85.0",
     "@solidjs/web": "2.0.4",
     "solid-js": "2.0.4"
   },

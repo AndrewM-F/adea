@@ -48,7 +48,7 @@
   },
   "dependencies": {
     "@adea-ai/types": "workspace:*",
-    "better-auth": "1.7.28",
+    "better-auth": "1.7.29",
     "pg": "8.23.1",
     "server-only": "^0.0.1"
   },

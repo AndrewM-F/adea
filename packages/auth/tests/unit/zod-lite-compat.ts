@@ -139,14 +139,12 @@ export function zodCompatibilityProblems(source: string): string[] {
       const outer = shape && parent(shape)
       if (call.arguments.length || call.typeArguments)
         report(call, 'a field takes arguments or type arguments')
-      if (
-        !(
-          field?.type === 'ObjectProperty' &&
-          field.value === call &&
-          shape?.type === 'ObjectExpression' &&
-          zCall(outer, 'object')
-        )
-      )
+      if (!(
+        field?.type === 'ObjectProperty' &&
+        field.value === call &&
+        shape?.type === 'ObjectExpression' &&
+        zCall(outer, 'object')
+      ))
         report(call, 'a field is chained, stored or used outside z.object({ ... })')
       continue
     }
@@ -225,15 +223,13 @@ export function zodCompatibilityProblems(source: string): string[] {
         if (read === declaration.id) continue
         const property = parent(read)
         const outer = property && parent(property)
-        if (
-          !(
-            property?.type === 'MemberExpression' &&
-            !property.computed &&
-            property.object === read &&
-            (id(property.property, 'success') || id(property.property, 'data')) &&
-            !(outer?.type === 'CallExpression' && outer.callee === property)
-          )
-        )
+        if (!(
+          property?.type === 'MemberExpression' &&
+          !property.computed &&
+          property.object === read &&
+          (id(property.property, 'success') || id(property.property, 'data')) &&
+          !(outer?.type === 'CallExpression' && outer.callee === property)
+        ))
           report(read, `${resultName} is read other than as .success or .data`)
       }
     }

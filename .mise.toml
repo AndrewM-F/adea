@@ -1,5 +1,5 @@
 [tools]
-node = "26.13.1"
+node = "26.14.0"
 bun = "1.4.5"
 java = "21.0.13+9.0.LTS"
 # Linux release lane R2 uploads and feed checks. Runners share one /mise volume, so another project's aws shim is on PATH; without a pin it fails with "No version is set for shim: aws". macOS and Windows runners provide their own aws.
