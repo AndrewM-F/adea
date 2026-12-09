@@ -10,6 +10,6 @@ for setup and review. [AGENTS.md](https://gitlab.com/adea-ai/ade/adea/-/blob/mai
 has the Adea-specific commands and code map. Put new documentation in
 [adea-ai/misc/docs](https://gitlab.com/adea-ai/misc/docs).
 
-Report vulnerabilities privately as described in [SECURITY.md](https://gitlab.com/adea-ai/ade/adea/-/blob/main/SECURITY.md).
-The [code of conduct](https://gitlab.com/adea-ai/ade/adea/-/blob/main/CODE_OF_CONDUCT.md)
+Report vulnerabilities privately as described in [SECURITY.md](https://gitlab.com/adea-ai/ade/adea/-/blob/main/.github/SECURITY.md).
+The [code of conduct](https://gitlab.com/adea-ai/ade/adea/-/blob/main/.github/CODE_OF_CONDUCT.md)
 applies to every project space.
