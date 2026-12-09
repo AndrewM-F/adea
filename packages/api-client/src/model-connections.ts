@@ -145,8 +145,6 @@ export type ApiModelFundingView = Readonly<{
     | Readonly<{ state: 'blocked'; reasonCode: string }>
   )
 export type ApiModelFundingResponse = Readonly<{ funding: ApiModelFundingView }>
-export type ApiModelSelectionFundingBinding = ApiModelFundingBinding
-export type ApiModelSelectionFundingView = ApiModelFundingView
 
 /** Structural port: the machine's model connections over the relay, and AgentHqApiClient. */
 export interface AgentHqModelConnectionsClient {

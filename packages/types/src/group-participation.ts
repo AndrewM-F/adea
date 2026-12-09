@@ -14,8 +14,6 @@
  */
 import type { ConversationParticipantRef, UserPrincipalRef } from './index'
 
-export type GroupParticipantRef = ConversationParticipantRef
-
 /**
  * The stable identity of an Agent inside one owning workspace: a composition
  * of the existing workspace ID and Agent ID types. Two Agents may share a

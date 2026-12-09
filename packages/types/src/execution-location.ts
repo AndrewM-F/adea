@@ -608,21 +608,6 @@ function isValidRerouteAuthorization(
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * The stable public identity of a registered execution host.
- *
- * `controlPlaneRuntimeNodeRefId` is minted once at registration and survives
- * resume, key rotation and revocation; `id` is the Adea UUID of the registered
- * node. Consumers join on these two values, never on a display name, a
- * transport variant, a key or an array position. Possessing either reference
- * grants no authority.
- */
-export type RuntimeNodeExecutionIdentity = Readonly<{
-  controlPlaneRuntimeNodeRefId: string
-  id: string
-  kind: 'local_device'
-}>
-
-/**
  * The stable public identity of one runtime connection.
  *
  * The transport variant is deliberately absent: `direct_local` and
@@ -649,22 +634,6 @@ export type AgentExecutionIdentity = Readonly<{
 // ────────────────────────────────────────────────────────────────────────────
 // Health dimensions (M11 #37)
 // ────────────────────────────────────────────────────────────────────────────
-
-/**
- * The five independent health dimensions of one execution target.
- *
- * They are reported separately because they are separate observations from
- * separate authorities, and one is never inferred from another.
- */
-export const executionHealthDimensions = [
-  'host',
-  'node',
-  'provider',
-  'runtime',
-  'transport',
-] as const
-
-export type ExecutionHealthDimension = (typeof executionHealthDimensions)[number]
 
 /** Adea's own proof-derived health for the registered node. */
 export type ExecutionNodeHealth = 'healthy' | 'stale' | 'unknown'

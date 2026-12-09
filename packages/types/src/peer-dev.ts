@@ -215,17 +215,3 @@ export function parsePeerTerminalChunk(value: unknown): PeerTerminalChunk | unde
   if (closed !== undefined && closed !== 'exited' && closed !== 'lost') return undefined
   return { sequence, nextSequence, data, ...(closed ? { closed } : {}) }
 }
-
-/**
- * Refusals a machine answers in the clear, before or instead of a sealed answer. Grant refusals
- * come only after the envelope's signature verified, so they tell nothing to anyone else.
- */
-export type PeerDevRefusal =
-  | 'CONTROL_GRANT_PENDING'
-  | 'CONTROL_GRANT_REQUIRED'
-  | 'CONTROL_GRANT_REVOKED'
-  | 'CONTROL_GRANT_VIEW_ONLY'
-  | 'CONTROL_GRANTS_UNAVAILABLE'
-  | 'PEER_DEV_INVALID'
-  | 'PEER_DEV_HOST_OFFLINE'
-  | 'PEER_DEV_TOO_LARGE'

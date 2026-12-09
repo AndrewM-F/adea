@@ -15,13 +15,6 @@
 import type { ArtifactSummary } from './index'
 
 /**
- * Which decision entry point produced a result. Publication (the producing
- * workspace announces a reference) and retrieval (the audience workspace
- * pulls against it) are separate gates with separate checks.
- */
-export type ArtifactReferenceStage = 'publication' | 'retrieval'
-
-/**
  * The authority a reference claims. Only `workspace_grant` has a reviewed
  * contract in this slice; a reference claiming group-based authority stays
  * denied until that contract exists.
