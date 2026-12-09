@@ -73,7 +73,7 @@ the packaged scheme entry and the bundle's recorded build target are pinned
 separately, by `apps/desktop/tests/packaged-scheme-target.test.ts`.
 
 **Changelog discipline:** a change to the behaviour described here lands in the
-same commit as the update to this page (see `.github/CONTRIBUTING.md`).
+same commit as the update to this page (see `../../CONTRIBUTING.md`).
 
 ## Device-local identity (guest mode)
 

@@ -210,7 +210,7 @@ only controls patch generation at build time), so the shell retires it at boot
   the staged swap beside the installed bundle; neither is involved.
 
 **Changelog discipline:** a change to the behaviour described here lands in the
-same commit as the update to this page (see `.github/CONTRIBUTING.md`).
+same commit as the update to this page (see `../../CONTRIBUTING.md`).
 
 ## Pinned by
 

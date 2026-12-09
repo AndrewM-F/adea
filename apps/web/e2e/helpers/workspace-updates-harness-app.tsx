@@ -141,7 +141,7 @@ function Harness() {
             icon: '/icon.svg',
             version: '1.0.0',
             platform: 'desktop',
-            copyright: 'Copyright © 2026 0xPlayerOne',
+            copyright: 'Copyright © 2026 Andrew Mahoney-Fernandes',
             sourceUrl: 'https://github.com/adea-ai/adea',
           }}
           runtime="desktop"

@@ -224,7 +224,7 @@ test('about dialog keeps its accessible name and product identity on the shared 
   await expect(dialog.getByRole('heading', { name: 'ADEA', exact: true })).toBeVisible()
   await expect(dialog.locator('img[src="/icon.svg"]')).toBeAttached()
   await expect(dialog.getByText('Version 0.61.7', { exact: true })).toBeVisible()
-  await expect(dialog.getByText('Copyright © 2026 0xPlayerOne')).toBeVisible()
+  await expect(dialog.getByText('Copyright © 2026 Andrew Mahoney-Fernandes')).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Copy version info' })).toBeVisible()
   await expect(dialog.getByRole('link', { name: 'View source' })).toHaveAttribute(
     'href',

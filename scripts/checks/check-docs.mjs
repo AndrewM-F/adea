@@ -15,7 +15,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 
 /** Docs the check reads: the router plus every markdown file it indexes. */
-const DOC_ROOTS = ['docs', 'README.md', 'apps/desktop/README.md', '.github/CONTRIBUTING.md']
+const DOC_ROOTS = ['docs', 'README.md', 'apps/desktop/README.md', 'CONTRIBUTING.md']
 export const SPEC_DIRECTORY = 'docs/specs'
 export const ROUTER = 'AGENTS.md'
 

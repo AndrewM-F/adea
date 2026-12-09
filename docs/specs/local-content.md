@@ -57,7 +57,7 @@ the shared key. These are source-level implementation gaps; the target
 requirements below must not be treated as verified current behavior.
 
 **Changelog discipline:** a change to the behaviour described here lands in the
-same commit as the update to this page (see `.github/CONTRIBUTING.md`).
+same commit as the update to this page (see `../../CONTRIBUTING.md`).
 
 ## Local chat attachment boundary (#1392)
 

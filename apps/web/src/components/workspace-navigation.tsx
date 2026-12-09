@@ -2625,7 +2625,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         icon: OCTY_FACE_SRC,
         version: props.services.app?.version,
         platform: props.platform,
-        copyright: 'Copyright © 2026 0xPlayerOne',
+        copyright: 'Copyright © 2026 Andrew Mahoney-Fernandes',
         sourceUrl: 'https://gitlab.com/adea-ai/ade/adea',
       }}
       runtime={props.platform}

@@ -41,7 +41,7 @@ function Harness() {
         <AboutDialog
           appName="ADEA"
           appIcon="/icon.svg"
-          copyright="Copyright © 2026 0xPlayerOne"
+          copyright="Copyright © 2026 Andrew Mahoney-Fernandes"
           open
           onOpenChange={(next) => {
             if (!next) close()
