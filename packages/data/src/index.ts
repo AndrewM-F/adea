@@ -1443,6 +1443,12 @@ export type ArtifactOlderPages = Readonly<{
   loading: boolean
   failed: boolean
   loadOlder: () => Promise<void>
+  useDraftLookup: (ids: () => readonly string[]) => ArtifactDraftLookup
+}>
+
+type ArtifactDraftLookup = Readonly<{
+  artifacts: readonly ArtifactSummary[]
+  fetching: boolean
 }>
 
 type ArtifactOlderPage = Readonly<{
@@ -1549,6 +1555,37 @@ export function useArtifactOlderPages(
     },
     get failed() {
       return progress().retry !== undefined
+    },
+    useDraftLookup(ids) {
+      // Once a selected row drops out of the picker, resolve only those draft IDs.
+      // The separate query does not put the old rows back into the cursor walk.
+      const result = useQuery(() => {
+        const workspace = workspaceId()
+        const sorted = [...new Set(ids())].toSorted()
+        return {
+          queryKey: [...artifactQueryKeys.all(workspace ?? ''), 'draft', sorted],
+          queryFn: async () => {
+            const batches: Promise<readonly ArtifactSummary[]>[] = []
+            for (let start = 0; start < sorted.length; start += ARTIFACT_PAGE_LIMIT)
+              batches.push(
+                client.listArtifactsByIds(
+                  workspace!,
+                  sorted.slice(start, start + ARTIFACT_PAGE_LIMIT)
+                )
+              )
+            return (await Promise.all(batches)).flat()
+          },
+          enabled: Boolean(workspace && sorted.length),
+        }
+      })
+      return {
+        get artifacts() {
+          return settledData(result) ?? []
+        },
+        get fetching() {
+          return result.isFetching
+        },
+      }
     },
     async loadOlder() {
       const state = progress()

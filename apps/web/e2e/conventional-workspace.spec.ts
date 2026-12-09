@@ -1202,6 +1202,101 @@ test('loads older artifacts on demand and still resolves a transcript attachment
   expect([...new Set(byId)]).toEqual([attached.id])
 })
 
+for (const permitted of [true, false]) {
+  test(`keeps older staged attachments accurate after an artifact refresh (allowed: ${permitted})`, async ({
+    page,
+  }) => {
+    await mockWorkspace(page)
+    const submissions = await captureMessageSubmissions(page)
+    const attached = artifacts[0]!
+    const older = { ...attached, id: 'artifact-boundary-probe', filename: 'boundary-probe.md' }
+    const first = Array.from({ length: 200 }, (_, i) => ({
+      ...attached,
+      id: 'head-' + i,
+      filename: 'head-' + i + '.md',
+    }))
+    const inserted = { ...attached, id: 'head-inserted', filename: 'inserted-remotely.md' }
+    let refresh = false
+    let streams = 0
+    const { promise: event, resolve: releaseStream } = Promise.withResolvers<void>()
+    const olderReads: string[] = []
+    const byIdReads: string[] = []
+    await page.route(/\/api\/v1\/workspaces\/workspace-e2e\/events(?:\?.*)?$/, async (route) => {
+      streams++
+      if (streams !== 1) return route.fulfill({ status: 204 })
+      await event
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body:
+          'event: workspace.event\ndata: ' +
+          JSON.stringify({
+            workspaceSequence: 1,
+            eventType: 'artifact.created',
+            payload: { artifactId: inserted.id },
+          }) +
+          '\n\n',
+      })
+    })
+    await page.route(/\/api\/v1\/workspaces\/workspace-e2e\/artifacts(?:\?.*)?$/, async (route) => {
+      const params = new URL(route.request().url()).searchParams
+      const ids = params.get('ids')
+      if (ids !== null) {
+        byIdReads.push(ids)
+        const rows = permitted ? [attached, older] : [attached]
+        return route.fulfill({
+          json: { artifacts: rows.filter((row) => ids.split(',').includes(row.id)) },
+        })
+      }
+      const before = params.get('before')
+      if (before === null)
+        return route.fulfill({
+          json: refresh
+            ? { artifacts: [inserted, ...first.slice(0, 199)], next: 'cursor-B' }
+            : { artifacts: first, next: 'cursor-A' },
+        })
+      olderReads.push(before)
+      return route.fulfill({ json: { artifacts: [older] } })
+    })
+
+    await page.goto('/?view=agent')
+    await openProjectConversation(page, 'Product')
+    await expect.poll(() => streams).toBeGreaterThan(0)
+    const composer = page.getByRole('textbox', { name: 'Message' }).first()
+    const draft = 'Keep my older file in this draft.'
+    await composer.fill(draft)
+    await page.getByRole('button', { name: 'Attach an Artifact' }).click()
+    const menu = page.getByRole('group', { name: 'Attach Artifact' })
+    await menu.getByRole('button', { name: 'Load older', exact: true }).click()
+    const option = menu.getByRole('button', { name: older.filename, exact: true })
+    await option.click()
+    const chips = page.getByLabel('Selected attachments')
+    await expect(chips).toContainText(older.filename)
+
+    refresh = true
+    releaseStream()
+    await expect(menu.getByRole('button', { name: inserted.filename, exact: true })).toBeVisible()
+    await expect(option).toHaveCount(0)
+    await expect(menu.getByRole('button', { name: 'Load older', exact: true })).toBeVisible()
+    await expect.poll(() => byIdReads.filter((value) => value === older.id)).toHaveLength(1)
+    await expect(chips).toContainText(permitted ? older.filename : 'Unavailable Artifact')
+    if (!permitted) await expect(chips).not.toContainText(older.filename)
+    expect(olderReads[0]).toBe('cursor-A')
+    expect(olderReads).not.toContain('cursor-B')
+
+    await page.keyboard.press('Escape')
+    if (!permitted) {
+      await chips.getByRole('button', { name: /remove/i }).click()
+      await expect(chips).toHaveCount(0)
+    }
+    await composer.press('Enter')
+    await expect.poll(() => submissions.length).toBe(1)
+    expect(submissions[0]).toMatchObject({
+      artifactIds: permitted ? [older.id] : [],
+      bodyText: draft,
+    })
+  })
+}
+
 test('keeps the project draft and attachments after a failed send, then clears on retry', async ({
   page,
 }) => {

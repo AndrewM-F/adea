@@ -121,6 +121,20 @@ export function MessageComposer(props: {
     appendArtifactPage(props.artifacts, props.artifactPager?.older ?? [])
   )
   const artifactRows = keyedRows(artifacts, (artifact) => artifact.id)
+  const visibleArtifacts = createMemo(() => new Map(artifacts().map((row) => [row.id, row])))
+  const missingDraftIds = createMemo(() =>
+    attachmentIds().filter((id) => !visibleArtifacts().has(id))
+  )
+  const draftLookup = props.artifactPager?.useDraftLookup(missingDraftIds)
+  const draftArtifacts = createMemo(
+    () => new Map(draftLookup?.artifacts.map((row) => [row.id, row]))
+  )
+  const draftAttachment = (id: string): ReturnType<typeof artifactAttachment> => {
+    const artifact = visibleArtifacts().get(id) ?? draftArtifacts().get(id)
+    if (!artifact && draftLookup?.fetching)
+      return { kind: 'other', name: 'Checking attachment…', status: 'unavailable' }
+    return artifactAttachment(artifact)
+  }
 
   onCleanup(() => {
     disposed = true
@@ -397,7 +411,7 @@ export function MessageComposer(props: {
               {(artifactId) => (
                 <li class="min-w-0">
                   <Attachment
-                    {...artifactAttachment(artifacts().find(({ id }) => id === artifactId))}
+                    {...draftAttachment(artifactId)}
                     onRemove={() => detach(artifactId)}
                   />
                 </li>
