@@ -26,8 +26,9 @@ This repository keeps none of it.
 
 - Do not add a documentation page, ADR, plan or runbook here. Write it in the docs repository, in
   its own merge request, and link it from here.
-- The README says what the repository is, how to build and test it, and links the docs page that
-  covers it. Nothing else belongs in it.
+- The README is for someone deciding whether to download: an overview, the core features with
+  screenshots, install steps, then short build and contributing notes that link out. Do not
+  commit new images for it: hotlink the site's renders or reuse captures already in the repository.
 - A code comment explains why a line is the way it is when the code cannot say it. Anything longer
   is a docs page.
 - `docs/` may hold machine-read inputs, dated audit records and internal runbooks only. Its
@@ -124,7 +125,7 @@ Run from the repository root unless a package directory is specified.
 ## Module specs: read the spec before touching the subsystem
 
 The hairiest subsystems have a spec page under `docs/specs/`. If you touch the
-code in the left column, read spec Y first — most questions that come up while
+code in the left column, read spec Y first. Most questions that come up while
 editing are already answered there.
 
 | If you touch                                                                                                                                                                            | Read spec first                                                  | It covers                                                                                                                                      |
@@ -161,24 +162,24 @@ and product requirements. The artifact does not replace the rules below.
 The root oxlint config loads `@adea-ai/ui/lint`, the published design system's
 plugin, and keeps these selected consumer rules enabled as errors:
 
-- `adea/no-raw-interactive-elements` — `button`, `input`, `textarea`, `select`,
+- `adea/no-raw-interactive-elements`: `button`, `input`, `textarea`, `select`,
   `option` and `label` are composed from the shared primitives
   (`@adea-ai/ui/components/ui/*`), never written as raw markup. A raw element has
   no keyboard story, no focus behaviour and no token styling; the primitive
   already did that work. When the rule fires, the fix is to use the primitive it
-  names — not to suppress the rule.
-- `adea/no-primitive-library-imports` — Kobalte and the other primitive libraries
+  names, not to suppress the rule.
+- `adea/no-primitive-library-imports`: Kobalte and the other primitive libraries
   are the design system's internal affair. Import the exported component.
-- `adea/no-interactive-wrappers` — do not rebuild controls out of generic
+- `adea/no-interactive-wrappers`: do not rebuild controls out of generic
   elements with click handlers or interactive roles; use the shared primitive.
-- `adea/no-class-list` — Solid's `classList` prop hides conditional classes from
+- `adea/no-class-list`: Solid's `classList` prop hides conditional classes from
   static design-system checks. Use `cn('base', { 'hook--on': condition })` so
   class names stay visible to lint and styling tools. The rule implementation
   belongs to `@adea-ai/ui/lint`; do not duplicate it in app-specific checks.
-- `adea/no-inline-styles` — consumer markup, literal spread props, and style
+- `adea/no-inline-styles`: consumer markup, literal spread props, and style
   elements must not bypass shared styling through inline CSS. Use shared
   variants or the documented layout hooks.
-- `adea/require-action-button-tooltip` — icon-size actions use shared
+- `adea/require-action-button-tooltip`: icon-size actions use shared
   `ActionButton` with a nonblank explanatory tooltip and an accessible name.
   Labelled text buttons may use the shared `Button` directly.
   The published rule checks static tooltip omissions and blank literals;
@@ -206,7 +207,7 @@ source comments so an inline disable cannot silently bypass these checks.
   app-local adapters and `@adea-ai/ui/components` for the published shared
   package, alongside `@adea-ai/workspace-ui`. On those components, `class` may set layout only
   (margin, width, positioning). Appearance changes must come from the
-  component's own variants or `size` props — do not pass padding, color,
+  component's own variants or `size` props. Do not pass padding, color,
   typography, or shape classes.
 - The project's named CSS hooks (`conventional-*`, `dev-*`, `global-*`,
   `plugin-*`, `plugins-*`, `virtual-*`, `workspace-*`, `visually-hidden`,
@@ -227,13 +228,13 @@ source comments so an inline disable cannot silently bypass these checks.
   sheet or a new literal-bearing scanner exemption. Never use raw palette
   classes such as `bg-slate-950` or `text-emerald-700`. Even the
   linter-accepted `white`/`black` should go through the scrim tokens
-  (`bg-scrim/*`, `text-scrim-foreground`, `border-scrim-edge/*`) — they are
+  (`bg-scrim/*`, `text-scrim-foreground`, `border-scrim-edge/*`). They are
   theme-invariant on purpose, not free-form.
 - Overlays stack on the named scale `--z-drawer`/`--z-dialog`/`--z-menu`/
   `--z-tooltip` (theme.css); use `z-(--z-*)`, never a one-off `z-[N]`.
 - This is a Solid codebase: primitives are `@kobalte/core` (+ `@corvu/drawer`).
   `no-restricted-imports` blocks `react`, `@radix-ui/*`, Base UI, Ark, Zag,
-  react-aria, and friends — they will not run here.
+  react-aria, and friends. They will not run here.
 - No arbitrary values (`p-[13px]`), no inline `style` props or `<style>`
   elements, no `space-x-*`/`space-y-*` (use `flex` + `gap-*`), use `size-*`
   when width and height are equal.
@@ -242,7 +243,7 @@ source comments so an inline disable cannot silently bypass these checks.
   To give a Kobalte trigger button styling use its polymorphic
   `as={Button}` + `variant`/`size` props rather than
   `cn(buttonVariants(...), ...)`. For conditional classes use `cn`'s
-  object-key form (`cn('base', { 'hook--on': cond })`) — never `classList`
+  object-key form (`cn('base', { 'hook--on': cond })`), never `classList`
   (invisible to the linter) or `` `base--${value}` `` templates. Genuine
   `props.class` forwarding (e.g. `ModalDialog`) gets a scoped
   `oxlint-disable-next-line` comment explaining why.
@@ -252,7 +253,7 @@ source comments so an inline disable cannot silently bypass these checks.
   `@adea-ai/ui`; do not exempt app adapters as design-system source.
 - Lint is zero-warning: the `suspicious` category and every shadcn rule are
   errors. Newly injected `__DOUBLE_UNDERSCORE__` globals must be added to the
-  `no-underscore-dangle` allow list in `.oxlintrc.json` — they are external
+  `no-underscore-dangle` allow list in `.oxlintrc.json`. They are external
   contracts (vite defines, shell bridge), so name them deliberately.
 
 ## Design canvas sync

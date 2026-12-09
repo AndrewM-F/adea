@@ -10,7 +10,7 @@
  *
  * This is a fixture qualification in happy-dom. It proves the shared read paths, naming,
  * selection, convergence and teardown; frame time, GPU memory and the hosted engine's assets are
- * integrated measurements (PERF.md).
+ * integrated measurements.
  */
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'

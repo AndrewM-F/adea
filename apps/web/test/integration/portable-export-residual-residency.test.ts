@@ -28,9 +28,6 @@
 //   - rejections: wrong-audience and revoked callers, malicious manifests, ordering and collision
 //     errors, and the secret and plaintext canaries.
 //
-// What it does not prove, and what it cannot, is recorded in
-// docs/evidence/m18-02-2-f3-residual-acceptance.md.
-//
 // Boundaries: no live system is read and no production database is touched; every database here is
 // a disposable instance this lane provisions; no product deletion, retention or cleanup path is
 // exercised; no credential is created; no file outside this test and that evidence document is

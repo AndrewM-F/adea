@@ -459,8 +459,7 @@ scope before returning an export or committing a restore. The backup carries a
 passphrase-encrypted projection. The destination validates and reseals it for
 the destination profile and commits the Home records in one transaction. Project
 channel bindings are reminted for the destination scope. Repository authority
-requires a new local grant. Restored lead turns are read-only. See the
-[device-local Home format](../evidence/m18-02-2-portable-format-v2.md#device-local-home-backup).
+requires a new local grant. Restored lead turns are read-only.
 
 ## Encrypted synced-folder change detection
 
