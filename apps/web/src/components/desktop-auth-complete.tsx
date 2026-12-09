@@ -80,7 +80,7 @@ export function DesktopAuthComplete() {
           ADEA is in early access
         </Heading>
         <p class="auth-introduction" role="status">
-          Please reach out on github if you&apos;d like to contribute.
+          Please open an issue on GitLab if you&apos;d like to contribute.
         </p>
         <Show when={callbackUrl()}>
           <Button type="button" onClick={openDesktopApp}>
@@ -92,12 +92,12 @@ export function DesktopAuthComplete() {
             lucide SVGs are display:block at their intrinsic 24px, which dropped
             the mark onto its own line below the label. */}
         <TextLink
-          href="https://github.com/adea-ai/adea"
+          href="https://gitlab.com/adea-ai/ade/adea"
           target="_blank"
           rel="noreferrer"
           class="inline-flex items-center"
         >
-          ADEA on GitHub
+          ADEA on GitLab
           <ExternalLink aria-hidden="true" class="ml-1 size-4 shrink-0" />
         </TextLink>
       </Match>

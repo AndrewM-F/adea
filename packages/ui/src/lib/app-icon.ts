@@ -1,4 +1,4 @@
-// The Adea app icon colourways (https://github.com/adea-ai/brand). The Dock and
+// The Adea app icon colourways (https://gitlab.com/adea-ai/design-system/brand). The Dock and
 // desktop icon is the user's pick, defaulting to white; the icon drawn inside
 // the app is not a pick, it follows light and dark appearance.
 export const appIconVariants = ['white', 'violet', 'black'] as const

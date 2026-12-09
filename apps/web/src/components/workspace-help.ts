@@ -26,18 +26,18 @@ export function workspaceHelpShortcuts(view: WorkspaceView): readonly HelpShortc
 /** The project resources the Help Center links to. */
 export const workspaceHelpLinks: readonly HelpLink[] = [
   {
-    label: 'GitHub project',
+    label: 'GitLab project',
     description: 'Source, releases, and issues.',
-    url: 'https://github.com/adea-ai/adea',
+    url: 'https://gitlab.com/adea-ai/ade/adea',
   },
   {
     label: 'Documentation',
     description: 'Architecture decisions and product guides.',
-    url: 'https://github.com/adea-ai/adea/tree/main/docs',
+    url: 'https://adea.dev/docs/',
   },
   {
     label: 'Release notes',
     description: 'What changed in every shipped version.',
-    url: 'https://github.com/adea-ai/adea/releases',
+    url: 'https://gitlab.com/adea-ai/ade/adea/-/releases',
   },
 ]

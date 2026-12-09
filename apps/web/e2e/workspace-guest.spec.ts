@@ -129,7 +129,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await expect(help).toBeVisible()
   await expect(help.getByRole('heading', { name: 'Keyboard shortcuts' })).toBeVisible()
   await expect(help.getByRole('heading', { name: 'Project links' })).toBeVisible()
-  await expect(help.getByRole('link', { name: 'GitHub project' })).toBeVisible()
+  await expect(help.getByRole('link', { name: 'GitLab project' })).toBeVisible()
   await help.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(help).toBeHidden({ timeout: 20_000 })
   await page.keyboard.press('Escape')
