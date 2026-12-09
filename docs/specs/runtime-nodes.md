@@ -7,7 +7,7 @@ it. This page is the contract to read before touching
 under `apps/web/src/start/routes/api/v1/workspaces/$workspaceId/runtime-nodes/`.
 
 **Changelog discipline:** a change to the behaviour described here lands in the
-same commit as the update to this page (see [CONTRIBUTING.md](../../.github/CONTRIBUTING.md)).
+same commit as the update to this page (see [CONTRIBUTING.md](../../CONTRIBUTING.md)).
 
 ## Scope
 

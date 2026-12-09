@@ -11,7 +11,7 @@ dependency_updater: renovate
 codeql: auto
 dependency_review: auto
 package_manager: bun
-runtime_repository: 0xPlayerOne/code-foundry
+runtime_repository: AndrewM-F/code-foundry
 runtime_ref: a8fcac90f8c96e1f294aecc7f3a2e874803b9c2b
 runner: ubuntu-latest
 ci_runner: ubuntu-latest

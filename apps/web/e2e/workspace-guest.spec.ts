@@ -106,7 +106,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await accountMenu.getByRole('menuitem', { name: 'About' }).click()
   const about = page.getByRole('dialog', { name: 'About ADEA' })
   await expect(about).toBeVisible()
-  await expect(about.getByText('Copyright © 2026 0xPlayerOne')).toBeVisible()
+  await expect(about.getByText('Copyright © 2026 Andrew Mahoney-Fernandes')).toBeVisible()
   // The dialog renders the app package version, which release automation bumps.
   // Match any semver so this gate survives releases (it must still be a real
   // version, never the "Version unavailable" fallback).

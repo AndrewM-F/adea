@@ -7,7 +7,7 @@ contract to read before touching `packages/db/src/event-contract.ts`,
 the workspace events route, or `packages/data/src/events.ts`.
 
 **Changelog discipline:** a change to the behaviour described here lands in the
-same commit as the update to this page (see `.github/CONTRIBUTING.md`).
+same commit as the update to this page (see `../../CONTRIBUTING.md`).
 
 **Projects, not rooms:** [ADR 0011](https://adea.dev/docs/reference/adea/)
 renamed the cloud room entity to projects in one migration (`0030`). The
