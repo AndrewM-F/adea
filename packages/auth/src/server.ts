@@ -32,9 +32,15 @@ export type BetterAuthService = Readonly<{
 
 export type AuthServiceConsumer = Readonly<{
   /**
+   * A service the caller already built and owns for this request. Supplying it shares one
+   * construction (and one pooler connection) between every call site in the request; the
+   * caller that supplies it is the one that registers its teardown.
+   */
+  service?: BetterAuthService
+  /**
    * Registers the service teardown with the caller's request scope so a Worker
    * releases its database socket when the request ends. Without it the caller
-   * owns `close()`.
+   * owns `close()`. Not called when `service` was supplied.
    */
   registerCleanup?: (close: () => Promise<void>) => void
   /**
@@ -95,14 +101,18 @@ export function createAuthServerAdapter(
   environment: AuthEnvironment = process.env,
   consumer: AuthServiceConsumer = {}
 ): AuthAdapter {
-  const service = createBetterAuthService(
-    environment,
-    consumer.delivery,
-    consumer.databaseConnectionString,
-    undefined,
-    consumer.passwordHasher
-  )
-  consumer.registerCleanup?.(service.close)
+  const service =
+    consumer.service ??
+    createBetterAuthService(
+      environment,
+      consumer.delivery,
+      consumer.databaseConnectionString,
+      undefined,
+      consumer.passwordHasher
+    )
+  // A supplied service belongs to whoever built it: registering its teardown here would close
+  // the shared connection out from under the other call sites in the request.
+  if (!consumer.service) consumer.registerCleanup?.(service.close)
   return createBetterAuthContextAdapter(service.auth, context)
 }
 
