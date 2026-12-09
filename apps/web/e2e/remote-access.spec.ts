@@ -90,8 +90,16 @@ async function mockWorkspace(page: Page) {
   await page.route(`${base}/channels/*/messages**`, (route) =>
     route.fulfill(json({ messages: [] }))
   )
-  for (const part of ['agents', 'artifacts', 'tasks'])
+  for (const part of ['agents', 'tasks'])
     await page.route(`${base}/${part}`, (route) => route.fulfill(json([])))
+  await page.route(`${base}/artifacts**`, (route) => {
+    const request = route.request()
+    if (request.method() !== 'GET') return route.fallback()
+    const query = new URL(request.url()).searchParams
+    return route.fulfill(
+      json(query.has('limit') || query.has('before') || query.has('ids') ? { artifacts: [] } : [])
+    )
+  })
   await page.route(`${base}/read-state`, (route) => route.fulfill(json({ readState: [] })))
   await page.route(`${base}/relay/presence`, (route) =>
     route.fulfill(
