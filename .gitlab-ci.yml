@@ -759,6 +759,30 @@ mr-smoke:
     - bun test --timeout=5000 apps/web/test/bounded-json-body.test.ts
     - node --test scripts/ci/mr-qualification-split.test.mjs
 
+# The machine-readable inventory of what a release actually ships. It is built from
+# bun.lock alone, so it needs no install and cannot disagree with the lock: a diff in
+# the artifact is a diff in the dependencies. Tags and the default branch are where a
+# release can be cut, so those are the pipelines that carry it.
+sbom:
+  extends: .adea-linux
+  stage: test
+  needs: []
+  timeout: 5m
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: on_success
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: on_success
+    - when: never
+  script:
+    - bun scripts/release/generate-sbom.mjs --out sbom.cdx.json
+    - test -s sbom.cdx.json
+  artifacts:
+    name: sbom
+    paths:
+      - sbom.cdx.json
+    expire_in: 90 days
+
 sim-frame-host-tests:
   extends: .adea-linux
   stage: test
