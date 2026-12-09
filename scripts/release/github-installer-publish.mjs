@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { buildBom, stripJsonc } from './generate-sbom.mjs'
 import { feed, installerReceipt, releaseIdentity, repository } from './github-installer-plan.mjs'
 
 const repoApi = `https://api.github.com/repos/${repository}`
@@ -48,6 +49,7 @@ export async function mirrorPublish({
   source,
   assets,
   receipt,
+  sbom,
   gh,
   readPublic,
   upload,
@@ -102,6 +104,14 @@ export async function mirrorPublish({
     )
     expected.set(receipt.asset.name, receipt.asset)
   }
+  // The SBOM describes the same build, so it is published and verified with it.
+  if (sbom) {
+    assert(
+      sbom.asset.name === `Adea-${tag}-sbom.cdx.json` && !expected.has(sbom.asset.name),
+      'Invalid SBOM asset'
+    )
+    expected.set(sbom.asset.name, sbom.asset)
+  }
   const verifiedAssets = (rows) => {
     assert(Array.isArray(rows) && rows.length < 100, 'Unbounded GitHub asset list')
     const present = new Set()
@@ -148,6 +158,7 @@ export async function mirrorPublish({
     if (!existing.has(a.name)) prepared.push([a, await prepare(a)])
   }
   if (receipt && !existing.has(receipt.asset.name)) prepared.push([receipt.asset, receipt.file])
+  if (sbom && !existing.has(sbom.asset.name)) prepared.push([sbom.asset, sbom.file])
   for (const [a, file] of prepared) await upload(row.id, a, file)
   assert(
     (await checkRemote()).size === expected.size,
@@ -171,6 +182,8 @@ async function main() {
   const token = process.env.ADEA_GITHUB_RELEASE_TOKEN
   assert(token, 'Missing protected GitHub release credential')
   const gate = JSON.parse(await readFile('desktop-lane/evidence/gate.json', 'utf8'))
+  const lock = JSON.parse(stripJsonc(await readFile('bun.lock', 'utf8')))
+  const pkg = JSON.parse(await readFile('package.json', 'utf8'))
   const [ledger, daily, release] = await Promise.all(
     ['index.json', 'channels/daily.json', `${tag}/release.json`].map((path) =>
       json(feed + path, { cache: 'no-store' })
@@ -200,11 +213,24 @@ async function main() {
       file: receiptPath,
       asset: { name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') },
     }
+    const sbomName = `Adea-${tag}-sbom.cdx.json`
+    const sbomPath = join(scratch, sbomName)
+    const sbomBytes = Buffer.from(`${JSON.stringify(buildBom({ lock, manifest: pkg }), null, 2)}\n`)
+    await writeFile(sbomPath, sbomBytes, { flag: 'wx', mode: 0o600 })
+    const sbom = {
+      file: sbomPath,
+      asset: {
+        name: sbomName,
+        size: sbomBytes.length,
+        sha256: createHash('sha256').update(sbomBytes).digest('hex'),
+      },
+    }
     await mirrorPublish({
       tag,
       source,
       assets: metadata.assets,
       receipt,
+      sbom,
       readPublic: async (path) => {
         // Public success must not depend on the publishing credential.
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -237,7 +263,9 @@ async function main() {
           headers: {
             ...headers,
             'content-type':
-              a.name === receipt.asset.name ? 'application/json' : 'application/octet-stream',
+              a.name === receipt.asset.name || a.name === sbom?.asset.name
+                ? 'application/json'
+                : 'application/octet-stream',
             'content-length': String(a.size),
           },
           body: Bun.file(file),
