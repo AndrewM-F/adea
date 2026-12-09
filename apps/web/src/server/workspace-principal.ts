@@ -1,7 +1,7 @@
 import 'server-only'
 
 import type { AuthResult } from '@adea-ai/auth'
-import { createAuthServerAdapter, DesktopSessionRefusedError } from '@adea-ai/auth/server'
+import { DesktopSessionRefusedError } from '@adea-ai/auth/server'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   claimTemporaryUserSession,
@@ -19,7 +19,8 @@ import {
 } from './desktop-auth'
 import { withDesktopWorkspaceCors } from './desktop-workspace'
 import { resolveOrProvisionDesktopPrincipal } from './desktop-principal'
-import { registerRequestCleanup, RequestAnsweredError } from './request-scope'
+import { requestAuthAdapter } from './auth-service'
+import { RequestAnsweredError } from './request-scope'
 import {
   createTemporaryCredential,
   digestTemporaryCredential,
@@ -191,10 +192,10 @@ async function resolvePrincipal(
       // (same factory, first account call), and non-account paths never
       // evaluate the framework at all.
       const { createStartRequestContext } = await import('./auth-request-context')
-      const account = createAuthServerAdapter(createStartRequestContext, undefined, {
-        registerCleanup: registerRequestCleanup,
-        databaseConnectionString: dependencies.authConnectionString(),
-      })
+      const account = requestAuthAdapter(
+        createStartRequestContext,
+        dependencies.authConnectionString()
+      )
       confirmFresh = () => account.refreshSession()
       // Every branch below authorizes workspace access, so the session comes from the durable row,
       // never from the session-data cookie cache: signing out ends the session's authority at once,

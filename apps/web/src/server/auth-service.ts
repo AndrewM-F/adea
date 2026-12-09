@@ -1,0 +1,36 @@
+import 'server-only'
+
+import { createBetterAuthContextAdapter, createBetterAuthService } from '@adea-ai/auth/server'
+
+import { registerRequestCleanup, requestScopedValue } from './request-scope'
+
+const requestAuthServiceKey = Symbol('authService')
+
+/**
+ * The request's self-hosted Better Auth service, built once per request.
+ *
+ * Building one is not free: the configuration is re-read and re-validated, the pooler
+ * connection is opened, and the `betterAuth()` router is rebuilt before the session row is
+ * even read. A gated page view used to pay that twice — the entry gate and the route each
+ * built their own — so the service lives in the request scope, exactly as the application
+ * database does (`database.ts`), and never crosses a request boundary.
+ *
+ * The connection string comes from the request's environment, so a second call with the same
+ * value is the same service. Outside a request scope (tests, scripts) each call builds its
+ * own, as before.
+ */
+export function requestAuthService(connectionString: string | undefined) {
+  return requestScopedValue(requestAuthServiceKey, () => {
+    const service = createBetterAuthService(process.env, undefined, connectionString)
+    registerRequestCleanup(service.close)
+    return service
+  })
+}
+
+/** The request's auth adapter, over {@link requestAuthService}, for the given request context. */
+export function requestAuthAdapter(
+  context: Parameters<typeof createBetterAuthContextAdapter>[1],
+  connectionString: string | undefined
+) {
+  return createBetterAuthContextAdapter(requestAuthService(connectionString).auth, context)
+}

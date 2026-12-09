@@ -7,7 +7,6 @@ import { createStartRequestContext } from './auth-request-context'
 import { createGateRequestContext, gateScope } from './gate-request-context'
 import { emailAllowlistConfiguredIn, isAllowedEmailIn } from './allowed-emails'
 import type { RuntimeEnvironment } from './effect/runtime-config'
-import { registerRequestCleanup } from './request-scope'
 
 /**
  * What the entry decision reads from outside the module (adea#284 C1). The Worker entry and the
@@ -66,11 +65,15 @@ function entryAccessEffect(
 }
 
 async function readSessionEmail(dependencies: EntryAccessDependencies) {
+  // The request's service is shared with the route that resolves the principal, so a gated
+  // document load opens one pooler connection instead of one per call site. Imported here so
+  // this module's graph stays as it was.
+  const { requestAuthService } = await import('./auth-service')
   const session = await createAuthServerAdapter(
     gateScope() ? createGateRequestContext : createStartRequestContext,
     undefined,
     {
-      registerCleanup: registerRequestCleanup,
+      service: requestAuthService(dependencies.authConnectionString()),
       databaseConnectionString: dependencies.authConnectionString(),
     }
   ).getSession()
