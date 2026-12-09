@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/dev-dark.webp" width="100%" alt="The Dev view: a worktree file tree beside four terminal panes, with Claude Code, Codex, Pi and OpenCode each running a different job at once." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/hero-dark.webp" width="100%" alt="The Dev view in a 2x2 layout: three Pi agents working and a test run, side by side." />
 </p>
 
 ## Why Adea
@@ -46,14 +46,14 @@
 <tr>
 <td width="50%" valign="middle">
 
-### Talk it through with Octy
+### Start the day on Home
 
-Ask Octy to plan a change, then watch it brief your agents and report back. Use the agent's own
-TUI or a chat view, with threads, mentions and approvals inline.
+Today's focus, running sessions and reminders in one place. Ask Octy to plan a change and it
+briefs your agents, follows the work and reports back.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/chat-dark.webp" width="100%" alt="A project conversation where Octy, Codex and you discuss a fix, with a reply thread open." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/home-dark.webp" width="100%" alt="Home with today's focus, running agent sessions and reminders." />
 </td>
 </tr>
 <tr>
@@ -67,7 +67,7 @@ you hand it over.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/dev-dark.webp" width="100%" alt="The Dev view with several agent sessions in split terminal panes." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/dev-dark.webp" width="100%" alt="Switching a session to main, then splitting a pane to run the tests." />
 </td>
 </tr>
 <tr>
@@ -80,7 +80,7 @@ each task.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/tasks-dark.webp" width="100%" alt="The Kanban board: tasks planned, queued, in progress and in review, each with the agent working on it." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/tasks-dark.webp" width="100%" alt="Dragging tasks on the Kanban board from In progress to In review." />
 </td>
 </tr>
 <tr>
@@ -88,12 +88,12 @@ each task.
 
 ### Review and merge in place
 
-Read the diff, leave a comment on a line, check CI and merge the pull request without leaving
-the project.
+Read what an agent changed, stage and commit from the Git panel, check CI and merge the pull
+request without leaving the project.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/source-dark.webp" width="100%" alt="Source control: a pull request opened by an agent, with commits, checks, a review comment on a diff and merge controls." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/source-dark.webp" width="100%" alt="Reviewing an agent's README change, then staging and committing it from the Git panel." />
 </td>
 </tr>
 <tr>
@@ -101,25 +101,12 @@ the project.
 
 ### Plug in the tools you use
 
-Connect GitHub, Slack, Linear, Notion, Google Drive and more, and add skills your agents can
-share.
+Add skills your agents can share, and connect GitHub, Slack, Linear, Notion, Google Drive and
+more.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/plugins-dark.webp" width="100%" alt="The Plugins catalog with GitHub and Slack installed." />
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Keep your machine clean
-
-See the memory, CPU, ports and disk each agent and dev server uses. Spot a leaking server and
-stop it in one click.
-
-</td>
-<td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/resources-dark.webp" width="100%" alt="Runtime resources: memory, CPU, ports and storage per worktree, with a leaking dev server flagged." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/plugins-dark.webp" width="100%" alt="Browsing skills by tag and searching the catalog." />
 </td>
 </tr>
 <tr>
@@ -132,7 +119,7 @@ window opacity and editable shortcuts.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/appearance-dark.webp" width="100%" alt="Appearance settings: theme cards, terminal theme, accent colors and window opacity." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/appearance-dark.webp" width="100%" alt="Previewing themes and accent colors live." />
 </td>
 </tr>
 </table>
