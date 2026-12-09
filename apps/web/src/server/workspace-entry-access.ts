@@ -71,9 +71,9 @@ async function readSessionEmail(dependencies: EntryAccessDependencies) {
   const { requestAuthService } = await import('./auth-service')
   const session = await createAuthServerAdapter(
     gateScope() ? createGateRequestContext : createStartRequestContext,
-    undefined,
+    dependencies.environment,
     {
-      service: requestAuthService(dependencies.authConnectionString()),
+      service: requestAuthService(dependencies.environment, dependencies.authConnectionString()),
       databaseConnectionString: dependencies.authConnectionString(),
     }
   ).getSession()

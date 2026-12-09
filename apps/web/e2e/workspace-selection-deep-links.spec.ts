@@ -82,6 +82,13 @@ async function mockTwoWorkspaceBootstrap(page: Page) {
         contentType: 'application/json',
         json: { results: [] },
       })
+    if (url.pathname.endsWith('/artifacts')) {
+      const paged = ['limit', 'before', 'ids'].some((parameter) => url.searchParams.has(parameter))
+      return route.fulfill({
+        contentType: 'application/json',
+        json: paged ? { artifacts: [] } : [],
+      })
+    }
     return route.fulfill({ contentType: 'application/json', json: [] })
   })
 }

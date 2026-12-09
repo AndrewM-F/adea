@@ -430,6 +430,13 @@ const artifacts = [
     workspaceId: workspace.id,
   },
 ]
+function workspaceArtifactFixture(url: URL, page: typeof artifacts) {
+  const ids = url.searchParams.get('ids')
+  if (ids !== null) return { artifacts: page.filter(({ id }) => ids.split(',').includes(id)) }
+  if (url.searchParams.has('limit') || url.searchParams.has('before')) return { artifacts: page }
+  return page
+}
+
 const messages = [
   {
     artifactIds: [],
@@ -666,7 +673,10 @@ async function mockWorkspace(page: Page, empty = false) {
     if (url.pathname.endsWith('/tasks'))
       return route.fulfill({ contentType: 'application/json', json: empty ? [] : tasks })
     if (url.pathname.endsWith('/artifacts'))
-      return route.fulfill({ contentType: 'application/json', json: empty ? [] : artifacts })
+      return route.fulfill({
+        contentType: 'application/json',
+        json: workspaceArtifactFixture(url, empty ? [] : artifacts),
+      })
     if (url.pathname.endsWith('/channels'))
       return route.fulfill({ contentType: 'application/json', json: empty ? [] : channels })
     // Threads reads the conversation's recent lead turns; none exist in this fixture.
@@ -890,7 +900,10 @@ async function mockConnectedWorkspace(page: Page) {
     if (url.pathname.endsWith('/tasks'))
       return route.fulfill({ contentType: 'application/json', json: tasks })
     if (url.pathname.endsWith('/artifacts'))
-      return route.fulfill({ contentType: 'application/json', json: artifacts })
+      return route.fulfill({
+        contentType: 'application/json',
+        json: workspaceArtifactFixture(url, artifacts),
+      })
     // Threads reads the conversation's recent lead turns; none exist in this fixture.
     if (url.pathname.endsWith('/lead-turns'))
       return route.fulfill({ contentType: 'application/json', json: { leadTurns: [] } })
@@ -1465,6 +1478,53 @@ test('the active workspace accent themes the app and a workspace without one kee
   await expect
     .poll(() => page.evaluate(() => document.body.style.getPropertyValue('--primary').trim()))
     .toBe('')
+})
+
+test('opens a conversation and resolves an attachment older than the newest 200 artifacts', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  const oldArtifact = artifacts[0]!
+  const newest = Array.from({ length: 200 }, (_, index) => ({
+    ...oldArtifact,
+    id: `artifact-new-${index}`,
+    filename: `new-document-${index}.md`,
+    createdAt: new Date(Date.parse(oldArtifact.createdAt) + (200 - index) * 60_000).toISOString(),
+  }))
+  const listRequests: Array<{ ids: string | null; limit: string | null }> = []
+  let releaseRead!: () => void
+  const holdRead = new Promise<void>((resolve) => {
+    releaseRead = resolve
+  })
+  await page.route(/\/api\/v1\/workspaces\/workspace-e2e\/artifacts(?:\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const url = new URL(route.request().url())
+    const ids = url.searchParams.get('ids')
+    const limit = url.searchParams.get('limit')
+    listRequests.push({ ids, limit })
+    if (ids !== null) {
+      await holdRead
+      return route.fulfill({ json: { artifacts: ids === oldArtifact.id ? [oldArtifact] : [] } })
+    }
+    return route.fulfill({ json: { artifacts: newest, next: 'next-older-page' } })
+  })
+
+  try {
+    await page.goto('/?view=agent')
+    await openProjectConversation(page, 'Product')
+    const attachments = page.getByRole('list', { name: 'Attachments' })
+    await expect(attachments.getByText('Unavailable Artifact', { exact: true })).toBeVisible()
+    await expect
+      .poll(() => listRequests.filter(({ ids }) => ids !== null))
+      .toEqual([{ ids: oldArtifact.id, limit: null }])
+    expect(listRequests[0]).toEqual({ ids: null, limit: '200' })
+    releaseRead()
+    await expect(attachments.getByText(oldArtifact.filename, { exact: true })).toBeVisible()
+    await expect(attachments.getByText('Unavailable Artifact', { exact: true })).toHaveCount(0)
+    expect(listRequests.filter(({ ids }) => ids !== null)).toHaveLength(1)
+  } finally {
+    releaseRead()
+  }
 })
 
 test('the artifact detail keeps the surface header composition', async ({ page }) => {

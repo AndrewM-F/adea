@@ -942,7 +942,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
           request.headers,
           url.searchParams.get('includeArchived') === 'true'
         )
-      if (head === 'artifacts' && segments.length === 1 && method === 'GET') return ok(200, [])
+      if (head === 'artifacts' && segments.length === 1 && method === 'GET') {
+        // The local store has no hosted artifacts, but the shared renderer still
+        // distinguishes paged or by-ID reads from the legacy whole-list read.
+        const paged = ['limit', 'before', 'ids'].some((key) => url.searchParams.has(key))
+        return ok(200, paged ? { artifacts: [] } : [])
+      }
       if (head === 'projects')
         return localProjectRequest({
           store,

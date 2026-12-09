@@ -223,9 +223,15 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
       return route.fulfill({ contentType: 'application/json', json: [] })
     if (url.pathname.includes('/read-state'))
       return route.fulfill({ contentType: 'application/json', json: { readState: [] } })
+    if (url.pathname.endsWith('/artifacts')) {
+      const paged = ['limit', 'before', 'ids'].some((parameter) => url.searchParams.has(parameter))
+      return route.fulfill({
+        contentType: 'application/json',
+        json: paged ? { artifacts: [] } : [],
+      })
+    }
     if (
       url.pathname.endsWith('/channels') ||
-      url.pathname.endsWith('/artifacts') ||
       url.pathname.endsWith('/members') ||
       url.pathname.endsWith('/messages')
     )

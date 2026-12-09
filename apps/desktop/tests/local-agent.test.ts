@@ -123,6 +123,12 @@ describe('the local agent routes', () => {
     const local = agent()
     expect(await call(local, 'GET', '/tasks')).toMatchObject({ status: 200, body: [] })
     expect(await call(local, 'GET', '/artifacts')).toMatchObject({ status: 200, body: [] })
+    for (const query of ['limit=200', 'before=older', 'ids=missing']) {
+      expect(await call(local, 'GET', `/artifacts?${query}`)).toMatchObject({
+        status: 200,
+        body: { artifacts: [] },
+      })
+    }
     // An artifact write is not the machine's to answer.
     expect(await local.request({ method: 'POST', path: `${base}/artifacts`, body: {} })).toEqual({
       handled: false,

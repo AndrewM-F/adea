@@ -2,6 +2,7 @@ import 'server-only'
 
 import { createBetterAuthContextAdapter, createBetterAuthService } from '@adea-ai/auth/server'
 
+import type { RuntimeEnvironment } from './effect/runtime-config'
 import { registerRequestCleanup, requestScopedValue } from './request-scope'
 
 const requestAuthServiceKey = Symbol('authService')
@@ -19,9 +20,12 @@ const requestAuthServiceKey = Symbol('authService')
  * value is the same service. Outside a request scope (tests, scripts) each call builds its
  * own, as before.
  */
-export function requestAuthService(connectionString: string | undefined) {
+export function requestAuthService(
+  environment: RuntimeEnvironment,
+  connectionString: string | undefined
+) {
   return requestScopedValue(requestAuthServiceKey, () => {
-    const service = createBetterAuthService(process.env, undefined, connectionString)
+    const service = createBetterAuthService(environment, undefined, connectionString)
     registerRequestCleanup(service.close)
     return service
   })
@@ -30,7 +34,11 @@ export function requestAuthService(connectionString: string | undefined) {
 /** The request's auth adapter, over {@link requestAuthService}, for the given request context. */
 export function requestAuthAdapter(
   context: Parameters<typeof createBetterAuthContextAdapter>[1],
+  environment: RuntimeEnvironment,
   connectionString: string | undefined
 ) {
-  return createBetterAuthContextAdapter(requestAuthService(connectionString).auth, context)
+  return createBetterAuthContextAdapter(
+    requestAuthService(environment, connectionString).auth,
+    context
+  )
 }

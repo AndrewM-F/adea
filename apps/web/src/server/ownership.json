@@ -19,6 +19,7 @@
   "auth-email.ts": "promise-legacy",
   "auth-message-transport.ts": "promise-legacy",
   "auth-request-context.ts": "promise-legacy",
+  "auth-service.ts": "promise-legacy",
   "background-task.ts": "promise-legacy",
   "bounded-request-body.ts": "promise-legacy",
   "channel-message-post.ts": "boundary-route-helper",
