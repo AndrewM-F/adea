@@ -78,7 +78,38 @@ const SYSTEM_PATH_PREFIXES = [
   '/sbin/',
   '/Library/Apple/',
 ]
-const SYSTEM_NAMES = new Set(['kernel_task', 'launchd', 'WindowServer', 'loginwindow'])
+const SYSTEM_NAMES = new Set([
+  // macOS
+  'kernel_task',
+  'launchd',
+  'WindowServer',
+  'loginwindow',
+  // Linux: `comm` carries no path (and at most 15 characters), so the session
+  // services a user owns are named here.
+  'systemd',
+  '(sd-pam)',
+  'dbus-daemon',
+  'dbus-broker',
+  'dbus-broker-lau',
+  'pipewire',
+  'pipewire-pulse',
+  'wireplumber',
+  'Xorg',
+  'Xwayland',
+  'Hyprland',
+  'gnome-shell',
+  'gnome-session-b',
+  'kwin_wayland',
+  'kwin_x11',
+  'plasmashell',
+  'sway',
+  'gnome-keyring-d',
+  'xdg-desktop-por',
+  'xdg-document-po',
+  'xdg-permission-',
+  'at-spi-bus-laun',
+  'at-spi2-registr',
+])
 /** Interactive shells: a process below one inside the Adea tree was started
  * by the user in an Adea terminal, not by Adea itself. */
 const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'fish', 'nu', 'pwsh', 'dash', 'ksh', 'tcsh'])

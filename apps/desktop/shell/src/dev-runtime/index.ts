@@ -1766,7 +1766,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     const resourcePreferences = createResourcePreferenceStore({ dataDir: input.dataDir })
     const runResourceCommand =
       input.runResourceCommand ??
-      (process.platform === 'darwin' ? createCappedCommandRunner() : undefined)
+      (process.platform === 'darwin' || process.platform === 'linux'
+        ? createCappedCommandRunner()
+        : undefined)
     let ownedPids: (() => ReadonlySet<number>) | undefined
     const machine = runResourceCommand
       ? createMachineInventory({

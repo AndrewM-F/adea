@@ -35,7 +35,13 @@ export function createCappedCommandRunner(
     if (argv.length === 0) throw new Error('capped command requires an executable')
     let child: ReturnType<typeof Bun.spawn>
     try {
-      child = Bun.spawn([...argv], { stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' })
+      // The C locale keeps `ps` dates (lstart) in the English form the parsers read.
+      child = Bun.spawn([...argv], {
+        stdout: 'pipe',
+        stderr: 'ignore',
+        stdin: 'ignore',
+        env: { ...process.env, LC_ALL: 'C' },
+      })
     } catch {
       return { exitCode: null, stdout: '', timedOut: false, truncated: false, spawnFailed: true }
     }

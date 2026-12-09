@@ -279,6 +279,27 @@ describe('process listing parser', () => {
     expect(rows[0]?.executableIdentity).toBe('/bin/sleep')
     expect(rows[0]?.startIdentity).toBe(START_NORMALIZED)
   })
+
+  test('reads GNU ps (Linux): bare command names and day-prefixed CPU time', () => {
+    const rows = parseProcessListing(
+      `    1     0     0  7300 00:00:01 ${START} systemd\n` +
+        ` 4242  1200  1000 51200 1-02:03:04 ${START} node\n` +
+        ` 4300  4242  1000  2048 00:00:00 ${START} postgres: walwr\n`
+    )
+    expect(rows.map((row) => row.executableIdentity)).toEqual([
+      'systemd',
+      'node',
+      'postgres: walwr',
+    ])
+    expect(rows[1]).toMatchObject({
+      pid: 4242,
+      ppid: 1200,
+      uid: 1000,
+      residentBytes: 51_200 * 1024,
+      cpuSeconds: 93_784,
+      startIdentity: START_NORMALIZED,
+    })
+  })
 })
 
 describe('classification', () => {
@@ -382,6 +403,17 @@ describe('classification', () => {
         context
       )
     ).toBe('none')
+  })
+
+  test('protection on Linux: session services named without a path stay system', () => {
+    const context = { selfUid: SELF_UID, adeaPids: new Set<number>(), protectedExecutables: [] }
+    for (const name of ['systemd', 'pipewire', 'wireplumber', 'Hyprland', 'Xwayland'])
+      expect(protectionFor({ pid: 900, uid: SELF_UID, executableIdentity: name }, context)).toBe(
+        'system'
+      )
+    expect(protectionFor({ pid: 901, uid: SELF_UID, executableIdentity: 'node' }, context)).toBe(
+      'none'
+    )
   })
 
   test('downsampling keeps the first and last points', () => {
