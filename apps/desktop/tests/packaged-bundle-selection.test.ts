@@ -255,7 +255,7 @@ describe('the packaged lane is bound to the fail-closed decisions', () => {
   test('the lane script selects through the helper and exits through it', () => {
     // The decisions only bind the lane if the lane USES them.
     expect(laneScript).toContain(
-      "from '../apps/desktop/shell/scripts/packaged-bundle-selection.ts'"
+      "from '../../apps/desktop/shell/scripts/packaged-bundle-selection.ts'"
     )
     expect(laneScript).toContain('selectDevAppBundle(')
     expect(laneScript).toContain('packagedLaneExitCode(')
