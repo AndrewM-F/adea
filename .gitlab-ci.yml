@@ -661,6 +661,7 @@ cloudflare-preview-guard:
         - packages/**/*
         - apps/web/**/*
         - scripts/ci/**
+        - scripts/checks/auth/ci-built-worker-desktop-auth*
         - scripts/tsconfig.*
         - scripts/database/fresh-postgres-acceptance/**/*
         - scripts/database/disposable-postgres*
