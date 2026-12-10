@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { configureIntegrationShard } from './integration-shard-entry.mjs'
+import { configureIntegrationShard } from './integration-shard-entry.ts'
 
 describe('integration shard environment', () => {
   it('preserves manual unsharded and explicit invocations', () => {

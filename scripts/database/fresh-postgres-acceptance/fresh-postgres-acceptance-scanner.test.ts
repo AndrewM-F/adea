@@ -7,13 +7,14 @@ import {
   assertRailwaySourceInScope,
   freshAccountOnlyViolations,
   freshAccountScopeFiles,
+  type FreshAccountViolationKind,
   laneSourceFiles,
   railwaySourceViolations,
   normalizeForNeedle,
   scanFreshAccountScope,
   scanRailwaySourceScope,
   stripComments,
-} from './fresh-account-only.mjs'
+} from './fresh-account-only.ts'
 
 // The behavior of the fresh-account rule.
 //
@@ -100,7 +101,7 @@ describe('the fresh-account rule stays linear on adversarial input', () => {
 // runs in a child process with a timeout: a scan that stops making progress is
 // reported as a failed test instead of hanging the runner.
 
-const modulePath = join(import.meta.dir, 'fresh-account-only.mjs')
+const modulePath = join(import.meta.dir, 'fresh-account-only.ts')
 
 function scanInChild(source: string) {
   // The source is given to the child on its standard input. A long source does
@@ -196,7 +197,7 @@ describe('a candidate that matches is reported at once', () => {
   })
 
   test('the first matching copy, environment name and import are reported', () => {
-    const cases: [string, string][] = [
+    const cases: (readonly [string, FreshAccountViolationKind])[] = [
       ["await pool.query('COPY app.users FROM legacy.users')", 'row-copy'],
       ['const url = process.env.LEGACY_AUTH_BASE_URL', 'legacy-environment'],
       ['await importLegacyIdentities(pool)', 'legacy-import'],
@@ -228,7 +229,7 @@ describe('the fresh-account rule reads source the way the language does', () => 
   })
 
   test('every construct the rule refuses is refused', () => {
-    const cases: [string, string][] = [
+    const cases: (readonly [string, FreshAccountViolationKind])[] = [
       ['const url = process.env.LEGACY_AUTH_BASE_URL', 'legacy-environment'],
       ["const host = 'db.legacy-db.example.invalid'", 'legacy-host'],
       ['await importLegacyIdentities(pool)', 'legacy-import'],
@@ -287,8 +288,8 @@ describe('the scope the rule covers', () => {
   test('the acceptance sources are in the scope', () => {
     const files = freshAccountScopeFiles(root)
     expect(files.length).toBeGreaterThan(0)
-    expect(files).toContain('scripts/database/fresh-postgres-acceptance/policy.mjs')
-    expect(files).toContain('scripts/database/fresh-postgres-acceptance/run.mjs')
+    expect(files).toContain('scripts/database/fresh-postgres-acceptance/policy.ts')
+    expect(files).toContain('scripts/database/fresh-postgres-acceptance/run.ts')
   })
 
   test('the named lane files outside the directory are in the scope too', () => {

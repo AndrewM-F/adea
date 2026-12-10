@@ -5,12 +5,12 @@ import { resolve } from 'node:path'
 import {
   runCleanupSteps,
   throwCleanupFailures,
-} from '../database/fresh-postgres-acceptance/acceptance-teardown.mjs'
+} from '../database/fresh-postgres-acceptance/acceptance-teardown.ts'
 import {
   assertFocusedJourneyPassed,
   countSkippedTests,
   parseJourneyReceipt,
-} from '../database/fresh-postgres-acceptance/acceptance-receipt.mjs'
+} from '../database/fresh-postgres-acceptance/acceptance-receipt.ts'
 
 const root = resolve(import.meta.dir, '../..')
 const focused = readFileSync(
@@ -18,7 +18,7 @@ const focused = readFileSync(
   'utf8'
 )
 const runner = readFileSync(
-  resolve(root, 'scripts/database/fresh-postgres-acceptance/run.mjs'),
+  resolve(root, 'scripts/database/fresh-postgres-acceptance/run.ts'),
   'utf8'
 )
 
@@ -95,7 +95,7 @@ describe('the desktop principal acceptance boundary', () => {
     // The policy module is read as text, not imported: importing it would put
     // a module this lane does not exercise into the per-file coverage gate.
     const policy = readFileSync(
-      resolve(root, 'scripts/database/fresh-postgres-acceptance/policy.mjs'),
+      resolve(root, 'scripts/database/fresh-postgres-acceptance/policy.ts'),
       'utf8'
     )
     expect(policy).toContain('fresh-schema provisioning requires a local Docker socket endpoint')
@@ -176,9 +176,9 @@ describe('the dedicated lane fails closed and cleans up after itself', () => {
     // The primary failure is caught and reported, and the cleanup failure is
     // reported next to it: neither hides the other.
     expect(runner).toContain('failed = true')
-    expect(runner).toContain('console.error(error.message)')
+    expect(runner).toContain('console.error(error instanceof Error ? error.message : error)')
     expect(runner).toContain("console.error('owned PostgreSQL cleanup failed')")
-    const primary = runner.indexOf('console.error(error.message)')
+    const primary = runner.indexOf('console.error(error instanceof Error ? error.message : error)')
     const cleanup = runner.indexOf("console.error('owned PostgreSQL cleanup failed')")
     expect(primary).toBeGreaterThanOrEqual(0)
     expect(cleanup).toBeGreaterThan(primary)
@@ -198,10 +198,12 @@ describe('the dedicated lane fails closed and cleans up after itself', () => {
     // is cancelled therefore leaves nothing behind, and a run that fails
     // cleans up after itself.
     const provisioning = readFileSync(
-      resolve(root, 'scripts/smoke/capture-provisioning.mjs'),
+      resolve(root, 'scripts/smoke/capture-provisioning.ts'),
       'utf8'
     )
-    expect(provisioning).toContain('function attachRemoval(handle, manageSignals = true)')
+    expect(provisioning).toMatch(
+      /function attachRemoval\(\s*handle: CaptureProvisioningHandle,\s*manageSignals = true\s*\)/
+    )
     expect(provisioning).toContain("process.on('exit', onExit)")
     expect(provisioning).toContain('process.on(signal, listener)')
     expect(provisioning).toContain('process.kill(process.pid, signal)')

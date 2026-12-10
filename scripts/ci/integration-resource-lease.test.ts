@@ -36,6 +36,7 @@ import {
   diskPressureAdmission,
   leaseDirectory,
   leasePath,
+  leaseRecord,
   listLeases,
   planCleanup,
   processIsAlive,
@@ -48,7 +49,11 @@ import {
   resourceIdentity,
   runTokenFor,
   summariseReceipt,
-} from './integration-resource-lease.mjs'
+  type CleanupReceipt,
+  type LeaseRecord,
+  type ResourceClaim,
+  type SharedResourceClaimResult,
+} from './integration-resource-lease.ts'
 
 // The lease model is exercised entirely with synthetic state. No test here
 // creates a container, a volume, a database or a worktree: the model decides
@@ -74,6 +79,31 @@ afterEach(() => {
 
 const owner = { pid: 4242, hostname: 'synthetic-host', startedAt: '2026-10-21T00:00:00.000Z' }
 
+/** The lease a claim recorded. A claim that was refused before it wrote one carries none. */
+function leaseOf(claim: ResourceClaim): LeaseRecord {
+  const lease = claim.lease
+  if (lease === null) throw new Error('the claim recorded no lease')
+  return lease
+}
+
+/** The token a granted shared claim was given; a refused claim was given none. */
+function grantedToken(claim: SharedResourceClaimResult): string {
+  const record = claim.claim
+  if (record === null) throw new Error('the claim was refused, so it carries no token')
+  return record.token
+}
+
+/**
+ * The cleanup receipt a settled lease holds. A lease record carries its receipt as
+ * `unknown`, so its shape is checked here before the cases read it.
+ */
+function receiptOf(record: LeaseRecord | null): CleanupReceipt {
+  const cleanup = record?.cleanup
+  if (typeof cleanup !== 'object' || cleanup === null || Array.isArray(cleanup))
+    throw new Error('the settled lease holds no cleanup receipt')
+  return cleanup as CleanupReceipt
+}
+
 /** Writes a settled lease record, the way a finished run leaves it. */
 function settledLease(directory: string, runId: string, updatedAt: number) {
   const claim = claimResource({
@@ -87,7 +117,7 @@ function settledLease(directory: string, runId: string, updatedAt: number) {
     directory,
     runId,
     receipt: cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: CLEANUP_DECISION.remove,
       reason: 'disposable-instance-owned-by-this-run',
       resources: [],
@@ -459,7 +489,7 @@ describe('the cleanup plan', () => {
       owner,
     })
     const plan = planCleanup({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       ownership: 'caller',
       ownerPid: owner.pid,
     })
@@ -479,7 +509,7 @@ describe('the cleanup plan', () => {
       owner: { ...owner, pid: 1000 },
     })
     const plan = planCleanup({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       ownerPid: 2000,
       isProcessAlive: (pid) => pid === 1000,
     })
@@ -498,7 +528,7 @@ describe('the cleanup plan', () => {
       owner,
     })
     const plan = planCleanup({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       startedByThisRun: true,
       ownerPid: owner.pid,
       retainedPaths: ['/synthetic/checkout'],
@@ -522,7 +552,7 @@ describe('the cleanup receipt', () => {
     })
     const plan = planCleanup({ lease: claim.lease, startedByThisRun: true, ownerPid: owner.pid })
     const receipt = cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: plan.decision,
       reason: plan.reason,
       resources: plan.resources.map((resource) => ({ ...resource, verifiedAbsent: true })),
@@ -556,7 +586,7 @@ describe('the cleanup receipt', () => {
     })
     const plan = planCleanup({ lease: claim.lease, startedByThisRun: true, ownerPid: owner.pid })
     const receipt = cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: plan.decision,
       reason: plan.reason,
       resources: plan.resources,
@@ -580,7 +610,7 @@ describe('the cleanup receipt', () => {
     })
     const plan = planCleanup({ lease: claim.lease, startedByThisRun: true, ownerPid: owner.pid })
     const receipt = cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: plan.decision,
       reason: plan.reason,
       resources: plan.resources.map((resource) => ({ ...resource, verifiedAbsent: false })),
@@ -603,7 +633,7 @@ describe('the cleanup receipt', () => {
     })
     const plan = planCleanup({ lease: claim.lease, startedByThisRun: true, ownerPid: owner.pid })
     const receipt = cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: plan.decision,
       reason: plan.reason,
       resources: plan.resources,
@@ -612,8 +642,8 @@ describe('the cleanup receipt', () => {
     releaseLease({ directory, runId: 'run-a', receipt })
     const settled = readLease(directory, 'run-a')
     expect(settled?.state).toBe('released')
-    expect(settled?.cleanup?.decision).toBe(CLEANUP_DECISION.remove)
-    expect(settled?.cleanup?.resources).toHaveLength(5)
+    expect(receiptOf(settled).decision).toBe(CLEANUP_DECISION.remove)
+    expect(receiptOf(settled).resources).toHaveLength(5)
     expect(listLeases(directory)).toHaveLength(1)
   })
 
@@ -629,7 +659,7 @@ describe('the cleanup receipt', () => {
     })
     const plan = planCleanup({ lease: claim.lease, startedByThisRun: true, ownerPid: owner.pid })
     const receipt = cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: plan.decision,
       reason: plan.reason,
       resources: plan.resources,
@@ -666,7 +696,12 @@ describe('the lease classification', () => {
       state: 'claimed',
     }
     expect(
-      classifyLease(lease, { expectedIdentity: { label: 'adea-integration-disposable:mine' } })
+      classifyLease(lease, {
+        expectedIdentity: {
+          ...disposableIdentity(),
+          label: 'adea-integration-disposable:mine',
+        },
+      })
     ).toBe(LEASE_STATE.foreign)
   })
 })
@@ -717,13 +752,14 @@ describe('the refusals the plan makes', () => {
       identity: disposableIdentity(),
       owner,
     })
+    const lease = leaseOf(claim)
     const foreign = {
-      ...claim.lease,
-      identity: { ...claim.lease.identity, label: 'adea-integration-disposable:someone-else' },
+      ...lease,
+      identity: { ...lease.identity, label: 'adea-integration-disposable:someone-else' },
     }
     const plan = planCleanup({
       lease: foreign,
-      expectedIdentity: claim.lease.identity,
+      expectedIdentity: lease.identity,
       ownerPid: owner.pid,
     })
     expect(plan.decision).toBe(CLEANUP_DECISION.refuse)
@@ -732,7 +768,16 @@ describe('the refusals the plan makes', () => {
   })
 
   test('a lease that cannot be understood is refused', () => {
-    const plan = planCleanup({ lease: { version: 99 }, ownerPid: owner.pid })
+    const unreadable = {
+      ...leaseRecord({
+        runId: 'run-a',
+        mode: RESOURCE_MODE.disposable,
+        identity: disposableIdentity(),
+        owner,
+      }),
+      version: 99,
+    }
+    const plan = planCleanup({ lease: unreadable, ownerPid: owner.pid })
     expect(plan.decision).toBe(CLEANUP_DECISION.refuse)
     expect(plan.reason).toBe(CLEANUP_REFUSAL.uncertain)
   })
@@ -814,13 +859,12 @@ describe('the reclamation safety of one resource', () => {
 
   test('a resource held by a live run is protected', () => {
     const leases = [
-      {
-        version: 1,
+      leaseRecord({
         runId: 'run-b',
-        identity: { label: identity.label },
-        owner: { pid: 1000 },
-        state: 'claimed',
-      },
+        mode: RESOURCE_MODE.disposable,
+        identity: { ...disposableIdentity(), label: identity.label },
+        owner: { ...owner, pid: 1000 },
+      }),
     ]
     const decision = classifyDockerResource(
       { kind: 'volume', name: identity.volume, label: identity.project },
@@ -833,7 +877,13 @@ describe('the reclamation safety of one resource', () => {
   test('a run that owns no project owns no resource', () => {
     const decision = classifyDockerResource(
       { kind: 'volume', name: 'anything', label: 'anything' },
-      { identity: { project: null, label: 'caller:127.0.0.1:5432/adea' } }
+      {
+        identity: {
+          ...disposableIdentity(),
+          project: null,
+          label: 'caller:127.0.0.1:5432/adea',
+        },
+      }
     )
     expect(decision.disposition).toBe(RESOURCE_DISPOSITION.protected)
   })
@@ -874,7 +924,7 @@ describe('the restart reconciliation', () => {
       directory,
       runId: 'run-old',
       receipt: cleanupReceipt({
-        lease: settled.lease,
+        lease: leaseOf(settled),
         decision: CLEANUP_DECISION.remove,
         reason: 'disposable-instance-owned-by-this-run',
         resources: [],
@@ -1086,7 +1136,7 @@ describe('the shared-resource claim', () => {
       resourceKey: identity.label,
       runId: 'run-b',
       identity,
-      token: claim.claim?.token,
+      token: grantedToken(claim),
     })
     expect(foreign.released).toBe(false)
     const released = releaseSharedResource({
@@ -1094,7 +1144,7 @@ describe('the shared-resource claim', () => {
       resourceKey: identity.label,
       runId: 'run-a',
       identity,
-      token: claim.claim?.token,
+      token: grantedToken(claim),
     })
     expect(released.released).toBe(true)
   })
@@ -1112,14 +1162,15 @@ describe('the shared-resource claim', () => {
     expect(claim.decision).toBe('granted')
     const claimFile = join(directory, 'claims', 'adea-integration-reusable-agent-hq.claim')
     // The same run and the same identity, with no token at all: the run id is
-    // not a process identity, so this proves nothing.
+    // not a process identity, so this proves nothing. A token that is absent is
+    // presented as the empty one, which the release refuses the same way.
     for (const token of [undefined, '', 'not-a-token', 'run-a']) {
       const released = releaseSharedResource({
         directory,
         resourceKey: identity.label,
         runId: 'run-a',
         identity,
-        token,
+        token: token ?? '',
       })
       expect(released.released).toBe(false)
       expect(released.reason).toContain('no valid token')
@@ -1223,7 +1274,7 @@ describe('the run identity', () => {
 })
 
 describe('the claim under real processes', () => {
-  const modelUrl = new URL('./integration-resource-lease.mjs', import.meta.url).href
+  const modelUrl = new URL('./integration-resource-lease.ts', import.meta.url).href
 
   // A helper that claims the shared instance the way the lane does, with the
   // real liveness probe, and holds the claim while it is alive.
@@ -1286,7 +1337,7 @@ if (claim.decision === 'granted') setInterval(() => {}, 1000)
       for (const decision of decisions.filter((entry) => entry.decision === 'refused')) {
         // A loser is refused because the lock is held by a live process, or
         // because it could not read the lock at that moment.
-        expect([CLEANUP_REFUSAL.active, CLEANUP_REFUSAL.uncertain]).toContain(decision.reason)
+        expect([CLEANUP_REFUSAL.active, CLEANUP_REFUSAL.uncertain]).toContain(decision.reason ?? '')
       }
       // Every process named the same resource, so none of them was a different
       // project that happened to lose.
@@ -1455,8 +1506,7 @@ describe('the stale takeover', () => {
     // A reads the stale claim and pauses between its read and its move. The
     // liveness is realistic: the holder of the lock is alive, so a contender
     // cannot break it.
-    let contenderB = null
-    let contenderC = null
+    const contenders: SharedResourceClaimResult[] = []
     const a = claimSharedResource({
       directory,
       resourceKey: identity.label,
@@ -1467,34 +1517,39 @@ describe('the stale takeover', () => {
       afterClaimRead: () => {
         // B reaches for the same stale record. It belongs to another run, so
         // the arbitration cannot be proved and B is refused.
-        contenderB = claimSharedResource({
-          directory,
-          resourceKey: identity.label,
-          runId: 'run-b',
-          identity,
-          owner: { ...owner, pid: 6161 },
-          isProcessAlive: (pid) => pid === 5151,
-        })
+        contenders.push(
+          claimSharedResource({
+            directory,
+            resourceKey: identity.label,
+            runId: 'run-b',
+            identity,
+            owner: { ...owner, pid: 6161 },
+            isProcessAlive: (pid) => pid === 5151,
+          })
+        )
         // C reaches for it as well.
-        contenderC = claimSharedResource({
-          directory,
-          resourceKey: identity.label,
-          runId: 'run-c',
-          identity,
-          owner: { ...owner, pid: 7171 },
-          isProcessAlive: (pid) => pid === 5151,
-        })
+        contenders.push(
+          claimSharedResource({
+            directory,
+            resourceKey: identity.label,
+            runId: 'run-c',
+            identity,
+            owner: { ...owner, pid: 7171 },
+            isProcessAlive: (pid) => pid === 5151,
+          })
+        )
       },
     })
+    const [contenderB, contenderC] = contenders
 
     // Exactly one holder: A, which owns the record it took back. B and C used
     // the same run id as A and are still refused, because the lock is held by
     // a live process and a run id is not a process identity.
     expect(a.decision).toBe('granted')
     expect(contenderB?.decision).toBe('refused')
-    expect([CLEANUP_REFUSAL.active, CLEANUP_REFUSAL.uncertain]).toContain(contenderB?.reason)
+    expect([CLEANUP_REFUSAL.active, CLEANUP_REFUSAL.uncertain]).toContain(contenderB?.reason ?? '')
     expect(contenderC?.decision).toBe('refused')
-    expect([CLEANUP_REFUSAL.active, CLEANUP_REFUSAL.uncertain]).toContain(contenderC?.reason)
+    expect([CLEANUP_REFUSAL.active, CLEANUP_REFUSAL.uncertain]).toContain(contenderC?.reason ?? '')
 
     // The claim on disk is A's, and nobody else's record replaced it.
     const held = JSON.parse(readFileSync(claimFile, 'utf8'))
@@ -1642,7 +1697,7 @@ describe('the receipt and a removal that was not confirmed', () => {
     })
     const plan = planCleanup({ lease: claim.lease, startedByThisRun: true, ownerPid: owner.pid })
     const receipt = cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: plan.decision,
       reason: plan.reason,
       resources: plan.resources.map((resource) => ({ ...resource, verifiedAbsent: false })),
@@ -1663,7 +1718,7 @@ describe('the receipt and a removal that was not confirmed', () => {
     })
     const plan = planCleanup({ lease: claim.lease, startedByThisRun: true, ownerPid: owner.pid })
     const receipt = cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: plan.decision,
       reason: plan.reason,
       resources: plan.resources.map((resource) => ({ ...resource, verifiedAbsent: true })),
@@ -1796,7 +1851,7 @@ describe('the lock and the token', () => {
       isProcessAlive: () => true,
     })
     expect(first.decision).toBe('granted')
-    const firstToken = first.claim?.token
+    const firstToken = grantedToken(first)
     // The claim is released, so the second claim of the same run id can be
     // taken, and it carries a record of its own.
     const released = releaseSharedResource({
@@ -1851,7 +1906,7 @@ describe('the lock and the token', () => {
       resourceKey: identity.label,
       runId: 'run-holder',
       identity,
-      token: claim.claim?.token,
+      token: grantedToken(claim),
     })
     expect(released.released).toBe(true)
     expect(existsSync(claimFile(directory))).toBe(false)
@@ -1888,7 +1943,7 @@ describe('the lock and the token', () => {
       resourceKey: identity.label,
       runId: 'run-holder',
       identity,
-      token: claim.claim?.token,
+      token: grantedToken(claim),
     })
     expect(released.released).toBe(false)
     // The claim is still there, because the release never took the lock.
@@ -1913,7 +1968,7 @@ describe('the pruner and a record replaced under it', () => {
       directory,
       runId: 'run-restart',
       receipt: cleanupReceipt({
-        lease: first.lease,
+        lease: leaseOf(first),
         decision: CLEANUP_DECISION.remove,
         reason: 'disposable-instance-owned-by-this-run',
         resources: [],
@@ -2000,7 +2055,7 @@ function settledLeaseRecord(directory: string, runId: string, updatedAt: number)
     isProcessAlive: () => false,
   })
   const receipt = cleanupReceipt({
-    lease: claim.lease,
+    lease: leaseOf(claim),
     decision: CLEANUP_DECISION.remove,
     reason: 'disposable-instance-owned-by-this-run',
     resources: [],
@@ -2038,7 +2093,7 @@ describe('the pruner and the writers of a record', () => {
     expect(pruned).toEqual([])
     const record = readLease(directory, 'run-settle')
     expect(record?.state).toBe('released')
-    expect(record?.cleanup?.decision).toBe(CLEANUP_DECISION.remove)
+    expect(receiptOf(record).decision).toBe(CLEANUP_DECISION.remove)
   })
 
   test('a record whose lock the pruner cannot take is preserved', () => {
@@ -2076,7 +2131,7 @@ function claimedLease(directory: string, runId: string) {
   return {
     claim,
     receipt: cleanupReceipt({
-      lease: claim.lease,
+      lease: leaseOf(claim),
       decision: CLEANUP_DECISION.remove,
       reason: 'disposable-instance-owned-by-this-run',
       resources: [],

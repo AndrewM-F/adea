@@ -4,7 +4,7 @@ import {
   forbiddenClientModule,
   PRIVATE_ENV_NAMES,
   PUBLIC_ENV_NAMES,
-} from '../start/client-policy.mjs'
+} from '../start/client-policy.ts'
 
 describe('pure browser dependency boundaries', () => {
   test.each([

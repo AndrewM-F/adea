@@ -16,9 +16,13 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
-const nodePath = Bun.which('node')
-if (!nodePath) throw new Error('Node.js is required for the isolated runner VM')
-const runnerPath = fileURLToPath(new URL('./test-integration.mjs', import.meta.url))
+function resolveNodePath(): string {
+  const found = Bun.which('node')
+  if (!found) throw new Error('Node.js is required for the isolated runner VM')
+  return found
+}
+const nodePath = resolveNodePath()
+const runnerPath = fileURLToPath(new URL('./test-integration.ts', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
 
 // Run the production runner in a child VM: all process, Docker, provisioning,
@@ -53,6 +57,7 @@ function exercise(options: {
 }) {
   const child = `
     import vm from 'node:vm'
+    import { stripTypeScriptTypes } from 'node:module'
     import { readFileSync } from 'node:fs'
     import { isAbsolute, resolve } from 'node:path'
     const options = ${JSON.stringify(options)}
@@ -89,7 +94,7 @@ function exercise(options: {
           ADEA_INTEGRATION_LEASE_DIR: '/synthetic/leases',
           ADEA_INTEGRATION_RUN_ID: 'synthetic-run',
         },
-        argv: ['node', 'test-integration.mjs', ...(options.inventory ? ['--inventory'] : [])],
+        argv: ['node', 'test-integration.ts', ...(options.inventory ? ['--inventory'] : [])],
         stdout: { write() {} }, stderr: { write() {} },
       },
     })
@@ -129,7 +134,7 @@ function exercise(options: {
         if (args.includes(options.failAt)) return { status: options.childSignal ? null : 7, signal: options.childSignal }
         return { status: 0, stdout: '' }
       } }),
-      './integration-test-child.mjs': stub({ async runIntegrationTest(command, args, configuration) {
+      './integration-test-child.ts': stub({ async runIntegrationTest(command, args, configuration) {
         suiteAdminUrls.push([configuration?.env?.AUTH_POSTGRES_TEST_URL ?? null, configuration?.env?.SCOPED_MIGRATION_TEST_ADMIN_URL ?? null])
         if (configuration?.env?.DATABASE_URL) databaseEnvironments.push(Object.fromEntries(
           ['DATABASE_URL', 'DATABASE_URL_UNPOOLED', 'DATABASE_MIGRATION_URL'].map(name => [name, configuration.env[name]])
@@ -139,9 +144,9 @@ function exercise(options: {
         if (args.includes(options.failAt)) return { status: options.childSignal ? null : 7, signal: options.childSignal }
         return { status: 0, signal: null }
       } }),
-      '../orchestration/test-target-guard.mjs': stub({ assertLocalTestTargets() {} }),
+      '../orchestration/test-target-guard.ts': stub({ assertLocalTestTargets() {} }),
       // A fixed worker count, so the scenarios do not depend on the host's CPUs.
-      './ci-cpus.mjs': stub({ ciCpus: () => 2 }),
+      './ci-cpus.ts': stub({ ciCpus: () => 2 }),
       '../checks/auth/self-hosted-auth-lifecycle.ts': stub({
         // The qualification is exercised by its own test; here the runner only
         // has to call it, so the stub records the URL it was handed.
@@ -149,11 +154,11 @@ function exercise(options: {
           calls.push(['auth-lifecycle', input.databaseUrl])
         },
       }),
-      './integration-inventory.mjs': stub({
+      './integration-inventory.ts': stub({
         parseIntegrationShard() {}, discoverIntegrationInventory() { return {} },
         planIntegrationRun() { return { packageFiles: options.packageFiles ?? [], routeFiles: [] } },
       }),
-      '../smoke/capture-provisioning.mjs': stub({
+      '../smoke/capture-provisioning.ts': stub({
         captureProvisioningDatabaseUrlVariable: 'SYNTHETIC_UNUSED',
         startCaptureProvisioning(register) {
           if (!options.success && !options.failAt && !options.capturePartial)
@@ -167,7 +172,7 @@ function exercise(options: {
           return handle
         },
       }),
-      './docker-pull-backoff.mjs': stub({
+      './docker-pull-backoff.ts': stub({
         composePostgresImage() { return 'synthetic-unused' }, withComposeImage(env) { return env },
         runWithPullFallback(attempt) { return attempt('synthetic-unused') },
         async captureCommand(command, args, configuration) {
@@ -181,7 +186,7 @@ function exercise(options: {
           return { status: options.failStart ? 1 : 0, stdout: '', stderr: 'synthetic health failure' }
         },
       }),
-      './integration-resource-lease.mjs': stub({
+      './integration-resource-lease.ts': stub({
         CLEANUP_DECISION: { remove: 'remove', stop: 'stop', retain: 'retain', refuse: 'refuse' },
         CLEANUP_REFUSAL: {
           active: 'active',
@@ -341,7 +346,7 @@ function exercise(options: {
         },
         summariseReceipt(receipt) { return 'decision=' + receipt.decision },
       }),
-      '../database/disposable-postgres-volume-cleanup.mjs': stub({
+      '../database/disposable-postgres-volume-cleanup.ts': stub({
         runBounded(command, args) {
           calls.push([command, ...args])
           if (args.includes('--format')) {
@@ -424,7 +429,10 @@ function exercise(options: {
         },
       }),
     }
-    const runner = new vm.SourceTextModule(readFileSync(process.argv[1], 'utf8'), {
+    // The runner is TypeScript now, and the VM evaluates JavaScript only, so the
+    // types are stripped exactly as node does when it runs the file directly.
+    const source = stripTypeScriptTypes(readFileSync(process.argv[1], 'utf8'))
+    const runner = new vm.SourceTextModule(source, {
       context, initializeImportMeta(meta) { meta.dirname = '/synthetic/adea/scripts' },
     })
     await runner.link(specifier => {
@@ -466,6 +474,7 @@ function exercise(options: {
       stopped: string[]
       retained: string[]
       refused: string[]
+      unknown: string[]
       errors: string[]
     }[]
   }
@@ -510,7 +519,7 @@ test('explicit database target never invokes Docker', () => {
   expect(result.failure).toBe('synthetic downstream failure')
 })
 
-for (const failAt of ['scripts/database/database-health.mjs', 'db:verify', 'test']) {
+for (const failAt of ['scripts/database/database-health.ts', 'db:verify', 'test']) {
   test(`cleans up after ${failAt} failure and preserves the primary error`, () => {
     const result = exercise({ mode: 'reusable', failAt, stopFails: true, captureStopFails: true })
     expect(stops(result.calls)).toHaveLength(1)
@@ -632,21 +641,21 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   const ready = join(directory, 'ready')
   const fixtureLog = `import { appendFileSync, writeFileSync } from 'node:fs';
     const log = value => appendFileSync(process.env.FIXTURE_CALLS, value + '\\n');`
-  writeFileSync(moduleAt('ci/test-integration.mjs'), readFileSync(runnerPath))
+  writeFileSync(moduleAt('ci/test-integration.ts'), readFileSync(runnerPath))
   // The ownership model and the scoped teardown are the production modules, so
   // the runner under test decides for itself what it owns and what it removes.
-  for (const module of ['integration-test-child.mjs', 'integration-resource-lease.mjs']) {
+  for (const module of ['integration-test-child.ts', 'integration-resource-lease.ts']) {
     writeFileSync(moduleAt(`ci/${module}`), readFileSync(new URL(module, import.meta.url)))
   }
   writeFileSync(
-    moduleAt('database/disposable-postgres-volume-cleanup.mjs'),
-    readFileSync(new URL('../database/disposable-postgres-volume-cleanup.mjs', import.meta.url))
+    moduleAt('database/disposable-postgres-volume-cleanup.ts'),
+    readFileSync(new URL('../database/disposable-postgres-volume-cleanup.ts', import.meta.url))
   )
   writeFileSync(
-    moduleAt('orchestration/test-target-guard.mjs'),
+    moduleAt('orchestration/test-target-guard.ts'),
     'export function assertLocalTestTargets() {}'
   )
-  writeFileSync(moduleAt('ci/ci-cpus.mjs'), 'export function ciCpus() { return 2 }')
+  writeFileSync(moduleAt('ci/ci-cpus.ts'), 'export function ciCpus() { return 2 }')
   writeFileSync(
     moduleAt('checks/auth/self-hosted-auth-lifecycle.ts'),
     `${fixtureLog}
@@ -656,7 +665,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   `
   )
   writeFileSync(
-    moduleAt('ci/integration-inventory.mjs'),
+    moduleAt('ci/integration-inventory.ts'),
     `
     export function parseIntegrationShard() {}
     export function discoverIntegrationInventory() {}
@@ -664,7 +673,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   `
   )
   writeFileSync(
-    moduleAt('smoke/capture-provisioning.mjs'),
+    moduleAt('smoke/capture-provisioning.ts'),
     `${fixtureLog}
     export const captureProvisioningDatabaseUrlVariable = 'SYNTHETIC_UNUSED';
     export function startCaptureProvisioning(register) {
@@ -674,7 +683,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   `
   )
   writeFileSync(
-    moduleAt('ci/docker-pull-backoff.mjs'),
+    moduleAt('ci/docker-pull-backoff.ts'),
     `${fixtureLog}
     export function composePostgresImage() { return 'synthetic' }
     export function withComposeImage(env) { return env }
@@ -755,7 +764,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   }
   let child: ReturnType<typeof spawn> | undefined
   try {
-    child = spawn(process.execPath, [moduleAt('ci/test-integration.mjs')], {
+    child = spawn(process.execPath, [moduleAt('ci/test-integration.ts')], {
       env: {
         PATH: bin,
         HOME: home,
@@ -863,14 +872,14 @@ async function exerciseRealLifecycle(
   const cleanupEvidence = { requests: 0 }
   const testCleanupEvidence = { requests: 0 }
   for (const [file, source, dir] of [
-    ['test-integration.mjs', './test-integration.mjs', 'ci'],
-    ['integration-test-child.mjs', './integration-test-child.mjs', 'ci'],
-    ['docker-pull-backoff.mjs', './docker-pull-backoff.mjs', 'ci'],
-    ['capture-provisioning.mjs', '../smoke/capture-provisioning.mjs', 'smoke'],
-    ['integration-resource-lease.mjs', './integration-resource-lease.mjs', 'ci'],
+    ['test-integration.ts', './test-integration.ts', 'ci'],
+    ['integration-test-child.ts', './integration-test-child.ts', 'ci'],
+    ['docker-pull-backoff.ts', './docker-pull-backoff.ts', 'ci'],
+    ['capture-provisioning.ts', '../smoke/capture-provisioning.ts', 'smoke'],
+    ['integration-resource-lease.ts', './integration-resource-lease.ts', 'ci'],
     [
-      'disposable-postgres-volume-cleanup.mjs',
-      '../database/disposable-postgres-volume-cleanup.mjs',
+      'disposable-postgres-volume-cleanup.ts',
+      '../database/disposable-postgres-volume-cleanup.ts',
       'database',
     ],
   ]) {
@@ -881,16 +890,16 @@ async function exerciseRealLifecycle(
     readFileSync(new URL('../../compose.yml', import.meta.url))
   )
   writeFileSync(
-    moduleAt('orchestration/test-target-guard.mjs'),
+    moduleAt('orchestration/test-target-guard.ts'),
     'export function assertLocalTestTargets() {}'
   )
-  writeFileSync(moduleAt('ci/ci-cpus.mjs'), 'export function ciCpus() { return 2 }')
+  writeFileSync(moduleAt('ci/ci-cpus.ts'), 'export function ciCpus() { return 2 }')
   writeFileSync(
     moduleAt('checks/auth/self-hosted-auth-lifecycle.ts'),
     'export function proveSelfHostedAuthLifecycle() {}'
   )
   writeFileSync(
-    moduleAt('ci/integration-inventory.mjs'),
+    moduleAt('ci/integration-inventory.ts'),
     `
     export function parseIntegrationShard() {}
     export function discoverIntegrationInventory() {}
@@ -1068,7 +1077,7 @@ async function exerciseRealLifecycle(
   }
   let child: ReturnType<typeof spawn> | undefined
   try {
-    child = spawn(process.execPath, [moduleAt('ci/test-integration.mjs')], {
+    child = spawn(process.execPath, [moduleAt('ci/test-integration.ts')], {
       env: {
         PATH: bin,
         HOME: home,
@@ -1239,8 +1248,9 @@ for (const mode of ['startup', 'backoff', 'capture-signal', 'stalled-child'] as 
     const captureRemovals = result.events.filter(({ event }) => event === 'capture-rm')
     if (mode === 'capture-signal' || mode === 'stalled-child') {
       expect(captures).toHaveLength(1)
+      // A `capture-run` event logs the container name itself; a `capture-rm` logs `{ name }`.
       expect(captureRemovals.map(({ detail }) => (detail as { name: string }).name)).toEqual(
-        captures.map(({ detail }) => detail)
+        captures.map(({ detail }) => detail as string)
       )
       if (mode === 'stalled-child') {
         expect(
@@ -1291,8 +1301,8 @@ test('real lifecycle helpers preserve test failure when both resource teardowns 
   const captureRemovals = result.events.filter(({ event }) => event === 'capture-rm')
   expect(captureRemovals).toHaveLength(2)
   expect(captureRemovals.map(({ detail }) => (detail as { name: string }).name)).toEqual([
-    ...captures.map(({ detail }) => detail),
-    ...captures.map(({ detail }) => detail),
+    ...captures.map(({ detail }) => detail as string),
+    ...captures.map(({ detail }) => detail as string),
   ])
   expect(result.resources).toEqual([])
 }, 15000)

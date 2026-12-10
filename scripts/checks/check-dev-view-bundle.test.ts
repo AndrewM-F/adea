@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
-import { inspectDevViewAssets, inspectDevViewChunks } from './check-dev-view-bundle.mjs'
+import { inspectDevViewAssets, inspectDevViewChunks } from './check-dev-view-bundle.ts'
 
 const maxBytes = 112 * 1024
 const maxGzipBytes = 34 * 1024
@@ -100,9 +100,15 @@ test('allows lazy imports from the initial shell', () => {
       {
         file: 'workspace-navigation-entry-abc.js',
         bytes: 10,
+        gzipBytes: 10,
         source: 'import("./workspace-mount-abc.js");',
       },
-      { file: 'workspace-mount-abc.js', bytes: 10, source: 'import("./src-entry.js");' },
+      {
+        file: 'workspace-mount-abc.js',
+        bytes: 10,
+        gzipBytes: 10,
+        source: 'import("./src-entry.js");',
+      },
     ])
   ).not.toThrow()
 })
@@ -115,9 +121,15 @@ test('rejects an initial shell chunk that statically imports the Dev entry', () 
       {
         file: 'workspace-navigation-entry-abc.js',
         bytes: 10,
+        gzipBytes: 10,
         source: 'import "./workspace-mount-abc.js";',
       },
-      { file: 'workspace-mount-abc.js', bytes: 10, source: 'import "./src-entry.js";' },
+      {
+        file: 'workspace-mount-abc.js',
+        bytes: 10,
+        gzipBytes: 10,
+        source: 'import "./src-entry.js";',
+      },
     ])
   ).toThrow('src-entry.js eagerly imports Dev View entry')
 })

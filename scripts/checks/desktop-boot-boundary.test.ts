@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { BASELINED_ORIGINS } from './check-desktop-origins.mjs'
+import { BASELINED_ORIGINS } from './check-desktop-origins.ts'
 
 const AVATAR_RESOLVER = 'apps/desktop/shell/src/dev-runtime/github/untrusted.ts'
 // Direct pairing dials the machine the person paired with (`adea serve --listen`), at the
@@ -79,7 +79,7 @@ describe('desktop shell boot', () => {
   test('serves every remote URL in the shell from loopback', async () => {
     // The baselined non-cloud origins (the release feed the update check
     // polls) are shell-process endpoints, documented in
-    // `check-desktop-origins.mjs`; nothing here serves them to the webview.
+    // `check-desktop-origins.ts`; nothing here serves them to the webview.
     const violations: string[] = []
     const directPairUrls: string[] = []
     for (const { path, source } of await shellSources()) {
@@ -142,7 +142,7 @@ describe('desktop shell boot', () => {
     expect(existsSync(join(root, 'apps/desktop/vite.config.ts'))).toBe(false)
     expect(existsSync(join(root, 'apps/desktop/src'))).toBe(false)
     expect(existsSync(join(root, 'apps/desktop/index.html'))).toBe(false)
-    const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.mjs'), 'utf8')
+    const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.ts'), 'utf8')
     expect(clientBuild).toContain("'build:desktop-client-deps'")
     expect(clientBuild).toContain("'desktop:build'")
 

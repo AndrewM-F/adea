@@ -96,11 +96,11 @@ Working directory: **repository root**.
 
 ```sh
 ADEA_DESKTOP_RELEASE_BUILD=true bun run --cwd apps/desktop shell:client:build
-node apps/desktop/scripts/verify-release-target.mjs < \
+node apps/desktop/scripts/verify-release-target.ts < \
   apps/web/dist-desktop/client/adea-desktop-target.json
 ```
 
-The gate is [`verify-release-target.mjs`](../../apps/desktop/scripts/verify-release-target.mjs);
+The gate is [`verify-release-target.mjs`](../../apps/desktop/scripts/verify-release-target.ts);
 it accepts only `{"mode":"release","cloudOrigin":"https://octy.ink"}` and
 refuses a local or hosted-development record. A local build must be refused —
 that refusal is the proof that a locally built bundle can never pass the
@@ -115,7 +115,7 @@ bun test scripts/release/release-target-verifier.test.ts
 ```
 
 It runs the **actual** contents gate the release workflow calls through
-`release:inspect` (`apps/desktop/scripts/verify-release-payload.mjs`) against
+`release:inspect` (`apps/desktop/scripts/verify-release-payload.ts`) against
 synthetic app archives. It proves the gate's logic, not the gate against a real
 release artifact. Run on this head.
 
@@ -187,7 +187,7 @@ Working directory: **repository root**.
 
 ```sh
 bun run test:packaged:vault
-# -> scripts/dev-runtime/test-m10-33-packaged-vault.mjs
+# -> scripts/dev-runtime/test-m10-33-packaged-vault.ts
 # artifact: artifacts/packaged/m10-33-vault-evidence.json
 ```
 
@@ -197,7 +197,7 @@ it runs inside a packaged bundle's own Bun and drives the production vault
 adapter against the macOS `security` CLI and Bun's native secret slot.
 
 **Service isolation.** The wrapper
-([`test-m10-33-packaged-vault.mjs`](../../scripts/dev-runtime/test-m10-33-packaged-vault.mjs))
+([`test-m10-33-packaged-vault.ts`](../../scripts/dev-runtime/test-m10-33-packaged-vault.ts))
 mints a **disposable** service id — `com.adea.m10.vault.<UUID>` — and passes it
 to the probe as `ADEA_M10_VAULT_SERVICE_ID`. The probe derives its slots from
 that base (`…journey`, `…denied`, `…locked`, `…mismatch`, plus a `.bun`

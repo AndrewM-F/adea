@@ -1,4 +1,4 @@
-// Types for `dev-resource-reuse.mjs`.
+// Types for `dev-resource-reuse.ts`.
 //
 // Every input of the model is injected and optional, and the `.mjs` source
 // declares them with `null` and `[]` defaults. Inferred from those defaults, a
@@ -29,7 +29,7 @@ export const LIVENESS: {
   readonly absent: 'owner_pid_absent'
   readonly notEstablished: 'owner_not_established'
 }
-export { CLEANUP_REFUSAL } from '../ci/integration-resource-lease.mjs'
+export { CLEANUP_REFUSAL } from '../ci/integration-resource-lease.ts'
 
 /** A lease record as the lane writes it. Every field is optional because a record may be damaged. */
 export interface LeaseRecord {

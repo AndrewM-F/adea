@@ -96,7 +96,7 @@ describe('build and bundler boundary', () => {
     expect(desktopConfig).toContain("from '@tanstack/solid-start/plugin/vite'")
     expect(desktopConfig).toContain('spa:')
 
-    const desktopClient = readFileSync(resolve(root, 'apps/desktop/scripts/client.mjs'), 'utf8')
+    const desktopClient = readFileSync(resolve(root, 'apps/desktop/scripts/client.ts'), 'utf8')
     expect(desktopClient).toContain("'desktop:build'")
     // The desktop lane validates the cloud origin and invokes the web build.
     expect(desktopClient).not.toContain('bun build')

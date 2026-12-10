@@ -4,7 +4,7 @@ import { buildBom, hexFromSri, lockedPackages, npmPurl, stripJsonc } from './gen
 
 const SRI = `sha512-${Buffer.from('a'.repeat(64)).toString('base64')}`
 
-function lock(packages) {
+function lock(packages: Record<string, readonly unknown[]>) {
   return { lockfileVersion: 2, packages }
 }
 
@@ -99,7 +99,7 @@ describe('buildBom', () => {
       purl: 'pkg:npm/effect@4.1.7',
       'bom-ref': 'pkg:npm/effect@4.1.7',
     })
-    expect(bom.components[0].hashes[0].alg).toBe('SHA-512')
+    expect(bom.components[0].hashes?.[0]?.alg).toBe('SHA-512')
   })
 
   test('is deterministic, so the artifact diffs only when the lock changes', () => {

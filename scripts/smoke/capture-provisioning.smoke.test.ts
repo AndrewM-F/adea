@@ -14,10 +14,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { dockerDaemonAvailable } from './capture-provisioning.mjs'
-import { runOwnedSmoke } from './capture-provisioning-run.mjs'
+import { dockerDaemonAvailable } from './capture-provisioning.ts'
+import { runOwnedSmoke } from './capture-provisioning-run.ts'
 
-const helper = resolve(import.meta.dir, 'capture-provisioning.mjs')
+const helper = resolve(import.meta.dir, 'capture-provisioning.ts')
 
 // The child names its instance through the register callback, which runs before docker run, so cleanup can remove
 // that exact instance even if the child is killed before it is ready. It then runs one query through the URL the
@@ -32,8 +32,8 @@ console.log('READY ' + handle.containerName + ' ' + row.ok)
 setInterval(() => {}, 1000)
 `
 
-let workdir
-let childPath
+let workdir: string
+let childPath: string
 
 // What a volume inspection answered: the volume is there, Docker confirmed it
 // is gone, or the answer could not be trusted. Only the confirmed absence is an

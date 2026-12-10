@@ -3,7 +3,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 import { SignInForm } from '../../../components/sign-in-form'
 import { normalizeDesktopAuthorizationReturnTo } from '../../../lib/desktop-auth-navigation'
-import { OCTY_HOME } from '../../http-policy.mjs'
+import { OCTY_HOME } from '../../http-policy.ts'
 
 export const Route = createFileRoute('/auth/sign-in')({
   head: () => ({ meta: [{ title: 'Sign in | Octy' }] }),

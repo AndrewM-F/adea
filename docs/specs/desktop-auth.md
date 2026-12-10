@@ -22,7 +22,7 @@ sign-in handoff below.
 > runs in the shell through `apps/web/src/lib/desktop-runtime.ts` and
 > `apps/web/src/components/desktop-workspace-entry.tsx`; the shell serves the
 > web app's SPA build on loopback
-> (`apps/desktop/scripts/client.mjs` → `apps/web/dist-desktop/client`), and
+> (`apps/desktop/scripts/client.ts` → `apps/web/dist-desktop/client`), and
 > the client's in-app cloud calls ride the shell's same-origin `/api` proxy
 > (`apps/desktop/shell/src/cloud-proxy.ts`). The packaged `adea://auth/callback`
 > receiver is carried by the shell
@@ -288,12 +288,12 @@ session is refused `unauthenticated`.
 
 ## One cloud origin
 
-`apps/desktop/scripts/cloud-config.mjs` owns the origin: `DEFAULT_CLOUD_ORIGIN`
-(`https://octy.ink`) plus `normalizeDesktopCloudOrigin()`. `apps/desktop/scripts/client.mjs`
+`apps/desktop/scripts/cloud-config.ts` owns the origin: `DEFAULT_CLOUD_ORIGIN`
+(`https://octy.ink`) plus `normalizeDesktopCloudOrigin()`. `apps/desktop/scripts/client.ts`
 validates it and passes it into the web app's desktop build, which injects it as
 the `__ADEA_DESKTOP_CLOUD_ORIGIN__` build constant that
 `apps/web/src/lib/desktop-runtime.ts` reads for the authorize URL the system
-browser opens. `scripts/checks/check-desktop-origins.mjs` fails the build on any other
+browser opens. `scripts/checks/check-desktop-origins.ts` fails the build on any other
 origin literal in the scanned desktop client files.
 
 Inside the app the client never talks to the cloud cross-origin: the API client

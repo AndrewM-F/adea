@@ -183,7 +183,7 @@ while (pendingPublishedFiles.length > 0) {
   }
 }
 
-const shimPath = join(root, 'apps/web/start/lucide-solid-dev-shim.jsx')
+const shimPath = join(root, 'apps/web/start/lucide-solid-dev-shim.tsx')
 const shimSource = readFileSync(shimPath, 'utf8')
 const shimExports = new Map<string, string>()
 for (const [, name, file] of shimSource.matchAll(

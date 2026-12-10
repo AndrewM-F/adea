@@ -21,9 +21,32 @@ import {
   lookupEntry,
   publishEntry,
   readBlob,
-} from './vp-r2-cache.mjs'
-import { syntheticEntry, testScope } from './vp-r2-cache-fixtures.mjs'
-import { createR2BindingStore } from './vp-r2-cache-r2-binding.mjs'
+  type CacheStore,
+  type TransportFailure,
+} from './vp-r2-cache.ts'
+import { syntheticEntry, testScope } from './vp-r2-cache-fixtures.ts'
+import { createR2BindingStore as buildBindingStore } from './vp-r2-cache-r2-binding.ts'
+
+/**
+ * The store the adapter builds. `CacheStore` declares `putIfAbsent` optional, because a store
+ * need not offer one; this adapter always does, and the conditional-write cases below prove it.
+ */
+type BindingStore = CacheStore & Required<Pick<CacheStore, 'putIfAbsent'>>
+
+const createR2BindingStore = (bucket: unknown): BindingStore =>
+  buildBindingStore(bucket) as BindingStore
+
+/** The answer a store or the transport gave; a fallback names the category it refused for. */
+function succeeded<T extends { ok: true }>(result: T | TransportFailure): T {
+  if (!result.ok) throw new Error(`the transport fell back on ${result.category}`)
+  return result
+}
+
+/** The fallback a refused call answers with. */
+function failed(result: { ok: true } | TransportFailure): TransportFailure {
+  if (result.ok) throw new Error('the transport answered instead of falling back')
+  return result
+}
 
 const sha256Hex = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
@@ -107,7 +130,8 @@ describe('the store operations over a bucket binding', () => {
     const written = await store.put('blobs/a', bytes)
     expect(written).toEqual({ size: bytes.length, sha256: sha256Hex(bytes) })
     expect(await store.head('blobs/a')).toEqual({ size: bytes.length, sha256: sha256Hex(bytes) })
-    expect((await store.get('blobs/a', { maxBytes: 1_000 }))?.equals(bytes)).toBe(true)
+    const read = await store.get('blobs/a', { maxBytes: 1_000 })
+    expect(read && Buffer.from(read).equals(bytes)).toBe(true)
     await store.delete('blobs/a')
     await store.delete('blobs/a')
     expect(await store.get('blobs/a')).toBeNull()
@@ -246,9 +270,9 @@ describe('the store operations over a bucket binding', () => {
   })
 
   test('the adapter offers no copy: the transport must promote with putIfAbsent', () => {
-    const store = createR2BindingStore(fakeBucket()) as Record<string, unknown>
-    expect(store.copyIfAbsent).toBeUndefined()
-    expect(store.copy).toBeUndefined()
+    const store = createR2BindingStore(fakeBucket())
+    expect('copyIfAbsent' in store).toBe(false)
+    expect('copy' in store).toBe(false)
     expect(typeof store.putIfAbsent).toBe('function')
   })
 })
@@ -261,12 +285,12 @@ describe('the transport over the adapter', () => {
     const store = createR2BindingStore(bucket)
     const published = await publishEntry(store, entry, { scope })
     expect(published.ok).toBe(true)
-    expect(published.created).toBe(true)
+    expect(succeeded(published).created).toBe(true)
     const found = await lookupEntry(store, entry, { scope })
     expect(found.ok).toBe(true)
-    const blob = await readBlob(store, found.envelope.blob_id, { scope })
+    const blob = await readBlob(store, succeeded(found).envelope.blob_id, { scope })
     expect(blob.ok).toBe(true)
-    expect(Buffer.from(entry.blob).equals(blob.bytes)).toBe(true)
+    expect(Buffer.from(entry.blob).equals(succeeded(blob).bytes)).toBe(true)
   })
 
   test('the final objects are written only through the precondition; only staging is written plainly', async () => {
@@ -290,7 +314,7 @@ describe('the transport over the adapter', () => {
     const before = new Map(bucket.objects)
     const again = await publishEntry(store, entry, { scope })
     expect(again.ok).toBe(true)
-    expect(again.duplicate).toBe(true)
+    expect(succeeded(again).duplicate).toBe(true)
     expect(bucket.objects.size).toBe(before.size)
     for (const [key, bytes] of before) expect(bucket.objects.get(key)?.equals(bytes)).toBe(true)
   })
@@ -313,7 +337,7 @@ describe('the transport over the adapter', () => {
     bucket.objects.set(key, Buffer.from('not an envelope'))
     const result = await publishEntry(store, entry, { scope })
     expect(result.ok).toBe(false)
-    expect(result.category).toBe(CATEGORY.integrity)
+    expect(failed(result).category).toBe(CATEGORY.integrity)
     // The foreign object was not overwritten.
     expect(bucket.objects.get(key)?.toString()).toBe('not an envelope')
   })
@@ -326,7 +350,7 @@ describe('eviction and loss are misses, never failures or replays of wrong bytes
     const bucket = fakeBucket()
     const store = createR2BindingStore(bucket)
     const result = await publishEntry(store, entry, { scope })
-    return { bucket, store, result }
+    return { bucket, store, result: succeeded(result) }
   }
 
   test('an evicted entry is a miss', async () => {
@@ -334,7 +358,7 @@ describe('eviction and loss are misses, never failures or replays of wrong bytes
     bucket.objects.delete(result.entryKey)
     const found = await lookupEntry(store, entry, { scope })
     expect(found.ok).toBe(false)
-    expect(found.category).toBe(CATEGORY.notFound)
+    expect(failed(found).category).toBe(CATEGORY.notFound)
   })
 
   test('an evicted archive behind a surviving entry is a miss for the archive, so the client rebuilds', async () => {
@@ -343,7 +367,7 @@ describe('eviction and loss are misses, never failures or replays of wrong bytes
     expect((await lookupEntry(store, entry, { scope })).ok).toBe(true)
     const blob = await readBlob(store, result.envelope.blob_id, { scope })
     expect(blob.ok).toBe(false)
-    expect(blob.category).toBe(CATEGORY.notFound)
+    expect(failed(blob).category).toBe(CATEGORY.notFound)
   })
 
   test('an archive that changed under its digest is refused, not replayed', async () => {
@@ -351,7 +375,7 @@ describe('eviction and loss are misses, never failures or replays of wrong bytes
     bucket.objects.set(result.blobKey, Buffer.from('tampered archive'))
     const blob = await readBlob(store, result.envelope.blob_id, { scope })
     expect(blob.ok).toBe(false)
-    expect(blob.category).toBe(CATEGORY.integrity)
+    expect(failed(blob).category).toBe(CATEGORY.integrity)
   })
 
   test('a publication after the entry was evicted writes it again', async () => {
@@ -359,7 +383,7 @@ describe('eviction and loss are misses, never failures or replays of wrong bytes
     bucket.objects.delete(result.entryKey)
     const again = await publishEntry(store, entry, { scope })
     expect(again.ok).toBe(true)
-    expect(again.created).toBe(true)
+    expect(succeeded(again).created).toBe(true)
     expect((await lookupEntry(store, entry, { scope })).ok).toBe(true)
   })
 
@@ -381,10 +405,10 @@ describe('eviction and loss are misses, never failures or replays of wrong bytes
     const store = createR2BindingStore(failing)
     const found = await lookupEntry(store, entry, { scope })
     expect(found.ok).toBe(false)
-    expect(found.category).toBe(CATEGORY.storeRead)
+    expect(failed(found).category).toBe(CATEGORY.storeRead)
     const result = await publishEntry(store, entry, { scope })
     expect(result.ok).toBe(false)
-    expect(result.category).toBe(CATEGORY.storeWrite)
+    expect(failed(result).category).toBe(CATEGORY.storeWrite)
   })
 })
 

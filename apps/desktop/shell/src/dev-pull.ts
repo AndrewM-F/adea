@@ -1,7 +1,7 @@
 // "Pull latest changes" for the managed developer app.
 //
 // Adea (Dev) runs from a git worktree checked out at `origin/main` that the launcher
-// (`apps/desktop/scripts/live-main.mjs`) refreshes on every launch. This module is the
+// (`apps/desktop/scripts/live-main.ts`) refreshes on every launch. This module is the
 // in-app equivalent: the same fast-forward (`git fetch origin main`, then
 // `git reset --hard origin/main`) without quitting and relaunching the app.
 //

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { buildEntryPointMap, CLASSES, dispositionsOf, workspaceRoots } from './entry-point-map.mjs'
+import { buildEntryPointMap, CLASSES, dispositionsOf, workspaceRoots } from './entry-point-map.ts'
+import type { EntryPointMap } from './entry-point-map.ts'
 
 // adea#287 C1 and A5: every workspace package and every `exports` entry point has one class and one
 // disposition. A package with no disposition, or an export missing from the committed map, fails.
@@ -12,9 +13,9 @@ const checks = JSON.parse(readFileSync(join(root, '.adea/backend-checks.json'), 
   string,
   unknown
 >
-const committed = JSON.parse(readFileSync(join(root, '.adea/entry-points.json'), 'utf8')) as {
-  packages: Record<string, { entries: Record<string, string>; disposition: string }>
-}
+const committed = JSON.parse(
+  readFileSync(join(root, '.adea/entry-points.json'), 'utf8')
+) as EntryPointMap
 
 test('every workspace package has a disposition in backend-checks', () => {
   const unmapped = workspaceRoots(root).filter(

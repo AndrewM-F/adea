@@ -479,8 +479,8 @@ describe('staged Daily: held live objects (adea#290)', () => {
       script.indexOf('if [ "$channel" = advance ]; then'),
       script.indexOf('if [ "$channel" = formats ]; then')
     )
-    expect(advance.indexOf('scripts/daily-gate.mjs')).toBeGreaterThan(-1)
-    expect(advance.indexOf('scripts/daily-gate.mjs')).toBeLessThan(advance.indexOf('upload live'))
+    expect(advance.indexOf('scripts/daily-gate.ts')).toBeGreaterThan(-1)
+    expect(advance.indexOf('scripts/daily-gate.ts')).toBeLessThan(advance.indexOf('upload live'))
     expect(advance).not.toContain('upload content')
     // formats publishes its packages first, then holds its pointers like a daily.
     const formats = script.slice(

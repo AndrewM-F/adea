@@ -14,7 +14,7 @@ import {
   isTransportLoss,
   sendUnderPolicy,
   TransportInconclusiveError,
-} from './better-auth-worker-local.mjs'
+} from './better-auth-worker-local.ts'
 
 // Exercises the composition functions the web route calls, against a disposable
 // loopback PostgreSQL 18 schema. The recording transport is a local fixture; no

@@ -63,7 +63,7 @@ export default {
     views: {},
     // The single-UI client (apps/web's SPA build) is copied into the bundle so
     // the packaged app is self-contained; the shell resolves it next to the
-    // bundled main process. Staged by apps/desktop/scripts/client.mjs.
+    // bundled main process. Staged by apps/desktop/scripts/client.ts.
     copy: {
       '../../web/dist-desktop/client': 'client',
       // The installed changelog shown in the Version & updates dialog is the
@@ -72,7 +72,7 @@ export default {
       '../../../CHANGELOG.md': 'CHANGELOG.md',
       // Herdr Core, the app's only terminal backend: the pinned release binary
       // for the build's platform, staged and checksum-verified by
-      // apps/desktop/scripts/herdr-core.mjs (src/herdr-core/pin.json).
+      // apps/desktop/scripts/herdr-core.ts (src/herdr-core/pin.json).
       'build/herdr-core': 'herdr-core',
       // ccusage's pinned version and lockfile (not the binary): the Usage app installs it into
       // the data folder with this app's Bun the first time the user turns Usage on

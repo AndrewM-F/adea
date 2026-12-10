@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import {
   cancellationNeedsUnconfirmedReceipt,
   runIntegrationTest,
-} from './integration-test-child.mjs'
+} from './integration-test-child.ts'
+import type { RunIntegrationTestOptions } from './integration-test-child.ts'
 
 /** Reads the marker a child writes once it is running, failing by name after five seconds. */
 async function readMarker(path: string): Promise<string> {
@@ -48,8 +49,7 @@ test('cancellation confirms the entire child group after its leader exits', asyn
     } catch (error) {
       // macOS may deny a group-existence probe after the leader exits. That is
       // uncertainty, not evidence of cleanup; the owner must retain resources.
-      expect(error.code).toBe('EPERM')
-      expect(error.childExitUnconfirmed).toBe(true)
+      expect(error).toMatchObject({ code: 'EPERM', childExitUnconfirmed: true })
     }
   } finally {
     controller.abort()
@@ -69,7 +69,12 @@ test('Windows cancellation rejects with unconfirmed tree while ordinary success 
   const directory = mkdtempSync(join(tmpdir(), 'adea-windows-cancel-'))
   const marker = join(directory, 'ready')
   const controller = new AbortController()
-  const options = { cwd: directory, env: process.env, signal: controller.signal, platform: 'win32' }
+  const options: RunIntegrationTestOptions = {
+    cwd: directory,
+    env: process.env,
+    signal: controller.signal,
+    platform: 'win32',
+  }
   const running = runIntegrationTest(
     process.execPath,
     [
@@ -86,7 +91,7 @@ test('Windows cancellation rejects with unconfirmed tree while ordinary success 
       await running
       throw new Error('cancelled Windows child was accepted')
     } catch (error) {
-      expect(error.childExitUnconfirmed).toBe(true)
+      expect(error).toMatchObject({ childExitUnconfirmed: true })
     }
     const normal = new AbortController()
     await expect(

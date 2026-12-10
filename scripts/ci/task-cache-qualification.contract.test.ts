@@ -20,7 +20,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { buildTasks } from '../orchestration/orch-graph.mjs'
+import { buildTasks } from '../orchestration/orch-graph.ts'
 import { expectedId } from '@adea-ai/app-framework/toolchain-identity'
 
 const root = resolve(import.meta.dir, '../..')
@@ -37,9 +37,9 @@ describe('the cache qualification workflow', () => {
   })
 
   test('derives its expectation from the build graph', () => {
-    expect(workflow).toContain('node scripts/orchestration/vite-plus-proof.mjs --print-expectation')
+    expect(workflow).toContain('node scripts/orchestration/vite-plus-proof.ts --print-expectation')
     expect(workflow).toContain(
-      'expected="$(node scripts/orchestration/vite-plus-proof.mjs --print-expectation)"'
+      'expected="$(node scripts/orchestration/vite-plus-proof.ts --print-expectation)"'
     )
   })
 
@@ -53,19 +53,19 @@ describe('the cache qualification workflow', () => {
   })
 
   test('the owned outputs are cleared, so the restored pass measures the restore', () => {
-    expect(workflow).toContain('node scripts/orchestration/vite-plus-proof.mjs --clear-outputs')
+    expect(workflow).toContain('node scripts/orchestration/vite-plus-proof.ts --clear-outputs')
     const clears = workflow.match(/--clear-outputs/g) ?? []
     // Once before the cold baseline and once before the restored pass.
     expect(clears.length).toBeGreaterThanOrEqual(2)
   })
 
   test('the restored outputs are compared with the cold baseline', () => {
-    expect(workflow).toContain('node scripts/orchestration/vite-plus-proof.mjs --print-manifest')
+    expect(workflow).toContain('node scripts/orchestration/vite-plus-proof.ts --print-manifest')
     expect(workflow).toContain(
-      'node scripts/orchestration/vite-plus-proof.mjs --compare-manifest "$RUNNER_TEMP/manifest-cold.txt,$RUNNER_TEMP/manifest-restored.txt"'
+      'node scripts/orchestration/vite-plus-proof.ts --compare-manifest "$RUNNER_TEMP/manifest-cold.txt,$RUNNER_TEMP/manifest-restored.txt"'
     )
     expect(workflow).toContain(
-      'node scripts/orchestration/vite-plus-proof.mjs --compare-manifest "$RUNNER_TEMP/manifest-cold.txt,$RUNNER_TEMP/manifest-warm.txt"'
+      'node scripts/orchestration/vite-plus-proof.ts --compare-manifest "$RUNNER_TEMP/manifest-cold.txt,$RUNNER_TEMP/manifest-warm.txt"'
     )
   })
 
@@ -117,7 +117,10 @@ describe('the cache qualification workflow', () => {
     const tasks = buildTasks(root, expectedId(root))
     const build = tasks['orch:types:build']
     expect(build).toBeDefined()
-    expect(build?.cache?.input).toContain('packages/types/**')
+    // The build is a cached task, so its cache declares the inputs rather than being the uncached `false`.
+    const cache = build?.cache
+    if (cache === false || cache === undefined) throw new Error('the types build declares no cache')
+    expect(cache.input).toContain('packages/types/**')
   })
 
   test('the toolchain invalidates every cached task', () => {

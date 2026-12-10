@@ -11,7 +11,7 @@ import {
   planProductionDeployment,
   readProductionSource,
   refusalEvidenceDigest,
-} from './railway-production-plan.mjs'
+} from './railway-production-plan.ts'
 
 const root = resolve(import.meta.dir, '../..')
 
@@ -49,7 +49,25 @@ type PlanInput = { root?: string; run?: Runner; source?: unknown }
 
 /** The plan, typed for the assertions below. */
 function planFor(input: PlanInput): Plan {
-  return planProductionDeployment(input) as Plan
+  // The planner validates the source it is given and refuses what is not a declaration, which is
+  // what these tests prove, so the fixture hands a caller's value over as a declared one.
+  return planProductionDeployment(input as Parameters<typeof planProductionDeployment>[0]) as Plan
+}
+
+/** The source a read that succeeded carries: the two answers are one, so a success is there. */
+function sourceOf(loaded: ReturnType<typeof readProductionSource>) {
+  if (!loaded.source) throw new Error('the production source could not be read')
+  return loaded.source
+}
+
+/**
+ * The refusal a read that refused carries: the two answers are one, so a refusal is there.
+ *
+ * The module records its evidence as JSON, which is why a refusal's evidence is read as a record.
+ */
+function refusalOf(result: ReturnType<typeof readProductionSource>): Refusal {
+  if (!result.refusal) throw new Error('the production source was read without a refusal')
+  return result.refusal as Refusal
 }
 
 /**
@@ -186,7 +204,7 @@ function refusalFor(plan: Plan, code: string): Refusal {
 function repositoryDeclaring(source: string): string {
   const directory = mkdtempSync(resolve(tmpdir(), 'railway-production-source-'))
   mkdirSync(resolve(directory, '.railway'), { recursive: true })
-  writeFileSync(resolve(directory, '.railway/production-source.js'), source, 'utf8')
+  writeFileSync(resolve(directory, '.railway/production-source.cjs'), source, 'utf8')
   return directory
 }
 
@@ -875,7 +893,7 @@ describe('the Railway production source plan', () => {
     const declarationRead = readProductionSource(resolve(root, 'docs'))
 
     expect(declarationRead.source).toBeNull()
-    expect(declarationRead.refusal.code).toBe(REFUSAL_CODES.sourceUnreadable)
+    expect(refusalOf(declarationRead).code).toBe(REFUSAL_CODES.sourceUnreadable)
   })
 
   test('refuses a plan whose repository declares no production source', () => {
@@ -896,8 +914,8 @@ describe('the Railway production source plan', () => {
       const declarationRead = readProductionSource(directory)
 
       expect(declarationRead.source).toBeNull()
-      expect(declarationRead.refusal.code).toBe(REFUSAL_CODES.sourceInvalid)
-      expect(declarationRead.refusal.evidence.field).toBe('the declaration')
+      expect(refusalOf(declarationRead).code).toBe(REFUSAL_CODES.sourceInvalid)
+      expect(refusalOf(declarationRead).evidence.field).toBe('the declaration')
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -911,8 +929,8 @@ describe('the Railway production source plan', () => {
       const declarationRead = readProductionSource(directory)
 
       expect(declarationRead.source).toBeNull()
-      expect(declarationRead.refusal.code).toBe(REFUSAL_CODES.sourceInvalid)
-      expect(declarationRead.refusal.evidence.field).toBe('pinnedMetadata')
+      expect(refusalOf(declarationRead).code).toBe(REFUSAL_CODES.sourceInvalid)
+      expect(refusalOf(declarationRead).evidence.field).toBe('pinnedMetadata')
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -933,15 +951,15 @@ describe('the Railway production source plan', () => {
     const declarationRead = readProductionSource(root)
 
     expect(declarationRead.refusal).toBeNull()
-    expect(declarationRead.source.environment).toBe('production')
-    expect(declarationRead.source.requiredMetadata).toContain('imageDigest')
-    expect(declarationRead.source.pinnedMetadata).toEqual({})
+    expect(sourceOf(declarationRead).environment).toBe('production')
+    expect(sourceOf(declarationRead).requiredMetadata).toContain('imageDigest')
+    expect(sourceOf(declarationRead).pinnedMetadata).toEqual({})
 
     // The repository has not configured a production identity, and the
     // declaration says so rather than guessing one: it names no target, and it
     // does not claim that a Railway project or service is known.
-    expect(declarationRead.source.configured).toBe(false)
-    expect(declarationRead.source.targets).toEqual([])
+    expect(sourceOf(declarationRead).configured).toBe(false)
+    expect(sourceOf(declarationRead).targets).toEqual([])
 
     // So the plan is fail-closed: it refuses, and it makes no live read at
     // all, because there is no declared target for a read to agree with.
@@ -1036,10 +1054,7 @@ describe('the Railway production source plan', () => {
   })
 
   test('the plan starts no process of its own', () => {
-    const source = readFileSync(
-      resolve(root, 'scripts/tooling/railway-production-plan.mjs'),
-      'utf8'
-    )
+    const source = readFileSync(resolve(root, 'scripts/tooling/railway-production-plan.ts'), 'utf8')
 
     expect(source).not.toContain('child_process')
     expect(source).not.toContain('exec(')

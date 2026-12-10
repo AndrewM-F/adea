@@ -4,7 +4,7 @@ import {
   CLIENT_BUNDLE_BUDGETS,
   assertClientBundleBudgets,
   inspectClientBundle,
-} from './client-bundle-budgets.mjs'
+} from './client-bundle-budgets.ts'
 
 interface ClientChunk {
   file: string
@@ -397,15 +397,15 @@ test('counts a lazy standalone utility host once with its nested panes', () => {
 
 test('measures an approved-folder location pane as its own route, not as a utility pane', () => {
   const report = inspectClientBundle(fixture())
+  // The route is measured only when the build holds a location pane, and this fixture does.
+  const locationPane = report.views.devLocationPane
+  if (locationPane === undefined) throw new Error('the fixture measured no Dev location pane')
 
-  expect(report.views.devLocationPane.files).toEqual([
-    'folder-helper.js',
-    'location-terminal-pane-main.js',
-  ])
-  expect(report.views.devLocationPane).toMatchObject({ rawBytes: 12, gzipBytes: 7 })
-  for (const file of report.views.devLocationPane.files) {
+  expect(locationPane.files).toEqual(['folder-helper.js', 'location-terminal-pane-main.js'])
+  expect(locationPane).toMatchObject({ rawBytes: 12, gzipBytes: 7 })
+  for (const file of locationPane.files) {
     expect(report.views.devUtilityPanes.files).not.toContain(file)
   }
   // The terminal it hosts stays the Dev terminal route's weight, not the pane's.
-  expect(report.views.devLocationPane.files).not.toContain('runtime-terminal-pane-main.js')
+  expect(locationPane.files).not.toContain('runtime-terminal-pane-main.js')
 })

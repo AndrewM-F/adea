@@ -10,10 +10,48 @@ import {
   planWorktrees,
   physicalWorktreePath,
   worktreesOf,
-} from './dev-resource-reuse-report.mjs'
-import { REUSE_DECISION, REUSE_REFUSAL } from './dev-resource-reuse.mjs'
+} from './dev-resource-reuse-report.ts'
+import type { ObservedWorktree } from './dev-resource-reuse-report.ts'
+import { REUSE_DECISION, REUSE_REFUSAL } from './dev-resource-reuse.ts'
 
 const temporaryDirectories: string[] = []
+/** The commit the fixture's origin and its fetched ref both hold. */
+const COMMIT = '1'.repeat(40)
+
+/**
+ * One observed checkout, complete: clean, published, and fresh at the commit the remote holds. The
+ * facts under test are what each case overrides.
+ */
+function observedWorktree({
+  path,
+  physicalPath = path,
+}: {
+  path: string
+  physicalPath?: string
+}): ObservedWorktree {
+  return {
+    path,
+    physicalPath,
+    physicalPathResolved: true,
+    head: COMMIT,
+    branch: 'main',
+    localChanges: false,
+    ignoredUnknown: [],
+    ignoredUnreadable: false,
+    ignoredProofs: {},
+    ignoredContent: {},
+    published: true,
+    origin: {
+      fresh: true,
+      containsHead: true,
+      remoteBranchPresent: true,
+      remoteSha: COMMIT,
+      fetchedSha: COMMIT,
+      bound: true,
+    },
+    sizeBytes: null,
+  }
+}
 
 function temporaryDirectory() {
   const path = mkdtempSync(join(tmpdir(), 'adea-reuse-safety-'))
@@ -48,16 +86,7 @@ describe('reuse safety against path aliases and incomplete inventory', () => {
     expect(isPrimaryWorktreePath(alias, primary)).toBe(true)
     expect(physicalWorktreePath(alias)).toBe(realpathSync(primary))
     const [plan] = planWorktrees(
-      [
-        {
-          path: alias,
-          physicalPath: realpathSync(primary),
-          physicalPathResolved: true,
-          localChanges: false,
-          published: true,
-          origin: { fresh: true, containsHead: true },
-        },
-      ],
+      [observedWorktree({ path: alias, physicalPath: realpathSync(primary) })],
       [claimedLease(primary)],
       { isProcessAlive: () => true, host: 'test-host' }
     )
@@ -72,16 +101,7 @@ describe('reuse safety against path aliases and incomplete inventory', () => {
     const path = join(root, 'checkout')
     mkdirSync(path)
     const [plan] = planWorktrees(
-      [
-        {
-          path,
-          physicalPath: path,
-          physicalPathResolved: true,
-          localChanges: false,
-          published: true,
-          origin: { fresh: true, containsHead: true },
-        },
-      ],
+      [observedWorktree({ path })],
       [claimedLease(join(root, 'missing-checkout'))],
       { isProcessAlive: () => false, host: 'test-host' }
     )

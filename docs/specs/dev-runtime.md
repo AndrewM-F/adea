@@ -4787,7 +4787,7 @@ digest or version differs, and the release-payload verifiers require both files.
 build signs the shipped binary again (ad hoc, hardened runtime, with the build tool's entitlements),
 so the file digest cannot match the staged one; the record therefore also carries `machoCodeSha256`,
 the binary's digest with its code signature, the signature's load command and the `__LINKEDIT` sizes
-left out (`apps/desktop/scripts/macho-code-digest.mjs`), and a macOS app accepts a binary that
+left out (`apps/desktop/scripts/macho-code-digest.ts`), and a macOS app accepts a binary that
 matches either digest. Any other byte of code or data still fails. On Windows the archive also carries a `conpty/` directory (the console host Core uses to open terminals) that must stay beside `herdr-core.exe`; the staging copies the whole directory and the payload verifier requires `conpty/conpty.dll` and `conpty/x64/OpenConsole.exe`.
 
 The app talks to Core through one connection in its own Core session (`adea`):
@@ -11444,7 +11444,7 @@ files in the same commit:
   SQLite loss refusal, scope filtering, corruption retention, downgrade-visible
   revocation tombstones, and the absence of plaintext or key material from
   SQLite;
-- `scripts/dev-runtime/test-m10-33-packaged-vault.mjs` bundles
+- `scripts/dev-runtime/test-m10-33-packaged-vault.ts` bundles
   `apps/desktop/shell/scripts/packaged-vault-smoke.ts` and executes the real
   adapter with the Bun runtime from a macOS app bundle. Its disposable
   Keychain journey proves legacy-slot retention across upgrade/downgrade and

@@ -323,7 +323,7 @@ async function main(): Promise<number> {
         step('browser-cdp', {
           status: 'blocked',
           detail: 'the packaged browser-matrix proof has not been run in this workspace',
-          blocker: `run the packaged lane (bun scripts/dev-runtime/test-dev-runtime-packaged.mjs); its browser-matrix proof writes ${BROWSER_MATRIX_ARTIFACT}`,
+          blocker: `run the packaged lane (bun scripts/dev-runtime/test-dev-runtime-packaged.ts); its browser-matrix proof writes ${BROWSER_MATRIX_ARTIFACT}`,
         })
         step('owner-journey-recording', {
           status: 'blocked',

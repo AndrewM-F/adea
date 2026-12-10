@@ -9,7 +9,7 @@ import {
   protectClientGraph,
   trimZodLocales,
 } from './start/client-bundle.ts'
-import { PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
+import { PUBLIC_ENV_NAMES } from './start/client-policy.ts'
 import { publicFontAssetDirectories } from './start/public-font-assets.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { lucideDevShimCheck } from './start/lucide-dev-shim-check.ts'
@@ -29,7 +29,7 @@ const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replace
  * (hydration then throws "Failed attempt to create new DOM elements during
  * hydration").
  *
- * `start/lucide-solid-dev-shim.jsx` re-exports the icon names required by the
+ * `start/lucide-solid-dev-shim.tsx` re-exports the icon names required by the
  * statically linked app and shared-UI modules, as deep imports. Vite serves the
  * package as ESM, so a root-barrel import links all static re-exports even when
  * the app selects one public name. Literal dynamic imports are preflighted but
@@ -43,7 +43,7 @@ const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replace
 function lucideDevShimAlias() {
   return {
     find: /^@lucide\/solid$/,
-    replacement: fileURLToPath(new URL('./start/lucide-solid-dev-shim.jsx', import.meta.url)),
+    replacement: fileURLToPath(new URL('./start/lucide-solid-dev-shim.tsx', import.meta.url)),
   }
 }
 
@@ -129,7 +129,7 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
     alias: [
       {
         find: /^server-only$/,
-        replacement: fileURLToPath(new URL('./src/start/server-only-shim.mjs', import.meta.url)),
+        replacement: fileURLToPath(new URL('./src/start/server-only-shim.ts', import.meta.url)),
       },
       // Dev-only: route @lucide/solid through the curated dev shim (see
       // lucideDevShimAlias above). The production build keeps the `solid`
@@ -186,7 +186,7 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
     // The same reachable source graph checks the curated dev shim before the
     // web server starts, and again when source or shim files change.
     adeaTailwindSources(root, {
-      watch: ['start/lucide-solid-dev-shim.jsx'],
+      watch: ['start/lucide-solid-dev-shim.tsx'],
       check: lucideDevShimCheck(root),
     }),
     protectClientGraph(),

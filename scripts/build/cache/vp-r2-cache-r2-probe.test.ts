@@ -5,8 +5,8 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
 
-import { runR2AtomicityProbe } from './vp-r2-cache-r2-probe.mjs'
-import probeWorker from './vp-r2-cache-r2-probe-worker.mjs'
+import { runR2AtomicityProbe } from './vp-r2-cache-r2-probe.ts'
+import probeWorker from './vp-r2-cache-r2-probe-worker.ts'
 
 type Faults = Partial<{
   racyConditionalPut: boolean
@@ -18,9 +18,12 @@ type Faults = Partial<{
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
+/** One stored object: its bytes, and the digest the bucket recorded for them. */
+type FakeObject = { bytes: Buffer<ArrayBuffer>; sha256?: ArrayBuffer }
+
 function fakeBucket(faults: Faults = {}) {
-  const objects = new Map<string, { bytes: Buffer; sha256?: ArrayBuffer }>()
-  const meta = (key: string, entry: { bytes: Buffer; sha256?: ArrayBuffer }) => ({
+  const objects = new Map<string, FakeObject>()
+  const meta = (key: string, entry: FakeObject) => ({
     key,
     size: entry.bytes.length,
     checksums: entry.sha256

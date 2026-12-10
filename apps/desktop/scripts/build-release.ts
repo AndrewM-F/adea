@@ -14,9 +14,9 @@ import { isReleaseVersion } from '@adea-ai/app-framework/release-version'
 import {
   canonicalArtifactsBaseUrl,
   canonicalReleasesBaseUrl,
-} from '../../../scripts/desktop/hutch-cottontail-preflight.mjs'
-import { buildCliArtifact } from './cli.mjs'
-import { shellRoot, stageShellBuildInputs } from './stage-shell.mjs'
+} from '../../../scripts/desktop/hutch-cottontail-preflight.ts'
+import { buildCliArtifact } from './cli.ts'
+import { shellRoot, stageShellBuildInputs } from './stage-shell.ts'
 
 const version = process.env.ADEA_APP_RELEASE_VERSION
 if (!isReleaseVersion(version)) throw new Error('build:release requires ADEA_APP_RELEASE_VERSION')
@@ -29,16 +29,16 @@ function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEn
 }
 
 // The client the shell serves, built for the hosted cloud origin
-// (apps/desktop/scripts/cloud-config.mjs), then the shell's own workspace.
+// (apps/desktop/scripts/cloud-config.ts), then the shell's own workspace.
 run('bun', ['run', '--cwd', 'packages/types', 'build'], repositoryRoot)
-run('bun', ['scripts/client.mjs'], resolve(shellRoot, '..'), {
+run('bun', ['scripts/client.ts'], resolve(shellRoot, '..'), {
   ...process.env,
   ADEA_DESKTOP_RELEASE_BUILD: 'true',
 })
 run('bun', ['install', '--frozen-lockfile'], shellRoot)
 // A release stages the pinned Voice helpers or fails (no development fallback).
 await stageShellBuildInputs({ ...process.env, ADEA_DESKTOP_RELEASE_BUILD: 'true' })
-run('node', [join(repositoryRoot, 'scripts', 'release', 'verify-release-toolchain.mjs')], shellRoot)
+run('node', [join(repositoryRoot, 'scripts', 'release', 'verify-release-toolchain.ts')], shellRoot)
 
 // On macOS, Hutch's built-in release signer gets `-` for an ad-hoc seal unless a
 // Developer ID is explicitly configured; this lane needs no Apple credentials. On
@@ -52,7 +52,7 @@ if (process.platform === 'win32') {
   // The Windows npm shim is shell-only. Reuse Bun's resolved native executable.
   run(
     process.execPath,
-    [join(repositoryRoot, 'scripts', 'build', 'build-windows-electrobun-extractor.mjs')],
+    [join(repositoryRoot, 'scripts', 'build', 'build-windows-electrobun-extractor.ts')],
     shellRoot,
     env
   )
@@ -65,7 +65,7 @@ if (process.platform === 'win32') {
     env.ELECTROBUN_RELEASES_BASE_URL = canonicalReleasesBaseUrl
     run(
       'node',
-      [join(repositoryRoot, 'scripts', 'desktop', 'hutch-cottontail-preflight.mjs')],
+      [join(repositoryRoot, 'scripts', 'desktop', 'hutch-cottontail-preflight.ts')],
       shellRoot,
       env
     )

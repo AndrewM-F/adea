@@ -10,7 +10,7 @@ import {
   parseIntegrationShard,
   partitionIntegrationFiles,
   planIntegrationRun,
-} from './integration-inventory.mjs'
+} from './integration-inventory.ts'
 
 const root = resolve(import.meta.dir, '../..')
 
@@ -259,7 +259,7 @@ describe('integration run plan', () => {
 })
 
 describe('integration runner selection', () => {
-  const runnerPath = resolve(root, 'scripts/ci/test-integration.mjs')
+  const runnerPath = resolve(root, 'scripts/ci/test-integration.ts')
   const runPlan = (spec: string | undefined) => {
     const environment: Record<string, string | undefined> = { ...process.env }
     delete environment.ADEA_INTEGRATION_SHARD

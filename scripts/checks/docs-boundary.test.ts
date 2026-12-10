@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
 
-import { ROUTER, SPEC_DIRECTORY, brokenLinks, specCoverage } from './check-docs.mjs'
+import { ROUTER, SPEC_DIRECTORY, brokenLinks, specCoverage } from './check-docs.ts'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 

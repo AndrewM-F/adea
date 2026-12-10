@@ -22,7 +22,7 @@ import tailwindcss from '@tailwindcss/postcss'
 import { build, type InlineConfig, type Manifest, type Plugin } from 'vite'
 import solid from '@solidjs/vite-plugin'
 
-import { PUBLIC_ENV_NAMES } from '../../start/client-policy.mjs'
+import { PUBLIC_ENV_NAMES } from '../../start/client-policy.ts'
 import { solidPlugins } from '../../start/solid-compile'
 import { adeaTailwindSources } from '../../start/tailwind-sources'
 
@@ -76,7 +76,7 @@ function appConfig(root: string, tailwindBase: string): InlineConfig {
     enforce: 'pre',
     resolveId(source) {
       if (source === '@better-auth/core/env')
-        return resolve(root, 'start/better-auth-browser-env.mjs')
+        return resolve(root, 'start/better-auth-browser-env.ts')
       return null
     },
   }
@@ -88,7 +88,7 @@ function appConfig(root: string, tailwindBase: string): InlineConfig {
     resolve: {
       dedupe: ['solid-js'],
       alias: [
-        { find: /^server-only$/, replacement: resolve(root, 'src/start/server-only-shim.mjs') },
+        { find: /^server-only$/, replacement: resolve(root, 'src/start/server-only-shim.ts') },
       ],
     },
     define: {

@@ -13,7 +13,7 @@ import { resolve } from 'node:path'
 // failure rather than a reason to pass quietly.
 
 const root = resolve(import.meta.dir, '../../..')
-const policySuite = 'scripts/database/fresh-postgres-acceptance/policy.test.mjs'
+const policySuite = 'scripts/database/fresh-postgres-acceptance/policy.test.ts'
 
 /**
  * Runs the policy suite under Node.

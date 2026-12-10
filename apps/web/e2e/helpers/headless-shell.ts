@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 
-import { readCorePin, stageHerdrCore } from '../../../desktop/scripts/herdr-core.mjs'
+import { readCorePin, stageHerdrCore } from '../../../desktop/scripts/herdr-core.ts'
 import { dataDirCoreSessionName } from '../../../desktop/shell/src/desktop-profile'
 import { harnessFamilySpecs } from '../../../desktop/shell/src/dev-runtime/discovery/families'
 import { importLoginShellPath } from '../../../desktop/shell/src/dev-runtime/discovery/login-path'

@@ -136,7 +136,7 @@ The Windows release build (`apps/desktop/scripts/build-release.ts`) preserves
 native drive-letter archive paths. When Git for Windows selects GNU tar, it adds
 `--force-local` through `TAR_OPTIONS` so a path such as `D:` is not interpreted
 as a remote archive host. The archive contents gate
-(`apps/desktop/scripts/verify-release-payload.mjs`) applies the same option.
+(`apps/desktop/scripts/verify-release-payload.ts`) applies the same option.
 BSD tar and non-Windows packaging are unchanged. Installer and renderer
 qualification, which the framework's installer commands (`adea-release-step
 qualify` and `qualify-upgrade`) own, still must pass for the exact resulting

@@ -16,7 +16,7 @@
 // that part. The behavior of every status and body is pinned by
 // apps/web/test/isolated/account-effect.test.ts (run by apps/web/test/account-effect.test.ts),
 // and the real guard, 401 gate and 404/503 mappings are exercised with a real
-// database by apps/web/test/integration (run by scripts/ci/test-integration.mjs).
+// database by apps/web/test/integration (run by scripts/ci/test-integration.ts).
 
 import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'

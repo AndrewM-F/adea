@@ -6,7 +6,7 @@ import { getRequestHeader } from '@tanstack/solid-start/server'
 import { EarlyAccessNotice } from '../../components/early-access-notice'
 import { isDesktopRuntime, startRendererStorageCarryOver } from '../../lib/desktop-bridge'
 import { startExternalLinkHandoff } from '../../lib/desktop-external-links'
-import { ENTRY_ACCESS_HEADER } from '../http-policy.mjs'
+import { ENTRY_ACCESS_HEADER } from '../http-policy.ts'
 import { workspaceMount } from '../workspace-mount-lazy'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 

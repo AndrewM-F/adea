@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 const dbRequire = createRequire(new URL('../../../packages/db/package.json', import.meta.url))
-type PostgresFactory = typeof import('postgres').default
+import type { PostgresFactory } from '../../../packages/db/src/proof-driver-types.ts'
 const loadedPostgres = dbRequire('postgres') as PostgresFactory | { default: PostgresFactory }
 const postgres: PostgresFactory =
   typeof loadedPostgres === 'function' ? loadedPostgres : loadedPostgres.default
@@ -28,7 +28,7 @@ import {
   cleanupScratchDatabase,
   throwScratchFailures,
 } from '../../../packages/db/tests/integration/migration-history-preflight-scratch'
-import { assertProvisionedLoopback, fixtureEnvironment } from './policy.mjs'
+import { assertProvisionedLoopback, fixtureEnvironment } from './policy.ts'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const provisioner = assertProvisionedLoopback(process.env.MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL)
@@ -41,7 +41,7 @@ const urlFor = (database: string) => {
 const admin = postgres(provisioner, { max: 1, onnotice: () => {} })
 const runtimeUrl = canonicalUrl(provisioner, name, RUNTIME_ROLE)
 const migrationUrl = canonicalUrl(provisioner, name, MIGRATION_ROLE)
-const childEnvironment = {
+const childEnvironment: Record<string, string | undefined> = {
   ...fixtureEnvironment(provisioner),
   DATABASE_URL: runtimeUrl,
   DATABASE_URL_UNPOOLED: runtimeUrl,
@@ -72,7 +72,9 @@ function withProviderSchema(value: string) {
 async function child(command: string, args: string[]) {
   const result = spawnSync(command, args, {
     cwd: root,
-    env: childEnvironment,
+    // The child env is the fixture's own table. `apps/web/cloudflare-env.d.ts` augments `ProcessEnv`
+    // with the Worker's bindings, which a child process does not carry.
+    env: childEnvironment as NodeJS.ProcessEnv,
     encoding: 'utf8',
     timeout: 60_000,
     killSignal: 'SIGKILL',
@@ -83,7 +85,7 @@ async function child(command: string, args: string[]) {
 try {
   await createCanonicalDatabase(admin, urlFor, name)
   phase = 'database-health'
-  await child('node', ['scripts/database/database-health.mjs'])
+  await child('node', ['scripts/database/database-health.ts'])
   phase = 'verify-migrations'
   await child('bun', [
     '--no-env-file',
@@ -105,8 +107,9 @@ try {
   assert.ok(migrationCount > 0)
   // App migrations may seed configuration; product identities/workspaces must be empty.
   for (const table of ['users', 'auth_identities', 'workspaces']) {
-    const rows = await migrated`SELECT count(*)::int AS count FROM ${migrated('app.' + table)}`
-    assert.equal(rows[0]?.count, 0, 'fresh product table not empty')
+    const counts: readonly { count: number }[] =
+      await migrated`SELECT count(*)::int AS count FROM ${migrated('app.' + table)}`
+    assert.equal(counts[0]?.count, 0, 'fresh product table not empty')
   }
   phase = 'provider-schema'
   await migrated.unsafe('CREATE SCHEMA auth_acceptance AUTHORIZATION ' + MIGRATION_ROLE)

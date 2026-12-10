@@ -139,12 +139,12 @@ describe('desktop packaging and single-UI client boundary', () => {
     const frameworkManifest = JSON.parse(
       await readFile(join(root, 'node_modules/@adea-ai/app-framework/package.json'), 'utf8')
     )
-    const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.mjs'), 'utf8')
-    const shellRunner = await readFile(join(root, 'apps/desktop/scripts/shell.mjs'), 'utf8')
+    const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.ts'), 'utf8')
+    const shellRunner = await readFile(join(root, 'apps/desktop/scripts/shell.ts'), 'utf8')
     const webBuild = await readFile(join(root, 'apps/web/vite.desktop.config.ts'), 'utf8')
 
-    expect(manifest.scripts['shell:client:build']).toBe('bun scripts/client.mjs')
-    expect(manifest.scripts['shell:build']).toBe('bun scripts/shell.mjs build')
+    expect(manifest.scripts['shell:client:build']).toBe('bun scripts/client.ts')
+    expect(manifest.scripts['shell:build']).toBe('bun scripts/shell.ts build')
     // The desktop host depends on the shared app framework, auth, dev view and relay
     // protocol packages and the api client, but it does not own a separate client dependency graph.
     expect(manifest.dependencies).toEqual({
@@ -202,7 +202,7 @@ describe('desktop packaging and single-UI client boundary', () => {
     const result = await Bun.build({
       entrypoints: [entrypoint],
       target: 'bun',
-      write: false,
+      // No `outdir`, so the build stays in memory: `Bun.build` no longer takes `write`.
       plugins: [
         {
           name: 'desktop-notification-host-boundary',

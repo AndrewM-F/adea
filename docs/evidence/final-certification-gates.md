@@ -8,7 +8,7 @@ certification report. A gate passes only when every row has evidence from the
 exact candidate, and the live rows have none until the live run happens.
 
 - Machine map: [`final-certification-gates.v1.json`](final-certification-gates.v1.json)
-- Runner: [`scripts/evidence/final-certification-gates.mjs`](../../scripts/evidence/final-certification-gates.mjs)
+- Runner: [`scripts/evidence/final-certification-gates.ts`](../../scripts/evidence/final-certification-gates.ts)
 - Runner tests: [`scripts/evidence/final-certification-gates.test.ts`](../../scripts/evidence/final-certification-gates.test.ts)
 - #536 work map: [`docs/guides/chat-certification-evidence-map.md`](../guides/chat-certification-evidence-map.md)
 

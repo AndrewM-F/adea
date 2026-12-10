@@ -49,7 +49,7 @@ initialization must not seed legacy identities or sessions.
 ## Disposable local acceptance
 
 Reuse the digest-pinned PostgreSQL provisioner in
-`scripts/smoke/capture-provisioning.mjs`. It owns a randomly named container, random
+`scripts/smoke/capture-provisioning.ts`. It owns a randomly named container, random
 synthetic credentials and an ephemeral `127.0.0.1` port. Remove only that owned
 container. Missing Docker, a failed migration or failed cleanup fails acceptance;
 it must not become a green skipped test.

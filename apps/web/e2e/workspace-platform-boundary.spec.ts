@@ -1,7 +1,7 @@
 import { expect, test } from './support/fixtures'
 
 // Mount the actual web route. Packaged desktop entry/recovery is checked by
-// scripts/checks/check-desktop-client-browser.mjs against the canonical desktop build.
+// scripts/checks/check-desktop-client-browser.ts against the canonical desktop build.
 test('web navigation does not request the native workspace entry', async ({ page }) => {
   const nativeRequests: string[] = []
   page.on('request', (request) => {

@@ -65,7 +65,7 @@ fixtures.
 The migration history preflight integration proof runs in the root
 `bun run test:integration` lane and the package's
 `bun run --cwd packages/db test:integration` script. Both runners use the
-existing `run-with-capture-provisioning.mjs` helper to provision a dedicated
+existing `run-with-capture-provisioning.ts` helper to provision a dedicated
 disposable PostgreSQL instance and set `MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL`;
 running the proof directly without either runner fails explicitly unless a
 dedicated disposable provisioning URL is supplied.

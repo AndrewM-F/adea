@@ -40,7 +40,8 @@ function lease() {
   mkdirSync(root, { mode: 0o700 })
   writeFileSync(lock, '', { mode: 0o600 })
   const fd = { parent: open(parent), root: open(root), lock: open(lock) }
-  const env = (overrides: Record<string, string> = {}): NodeJS.ProcessEnv => ({
+  // A case may clear a variable as well as set one, so an override value may be absent.
+  const env = (overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv => ({
     ADEA_INSTALLED_ACCEPTANCE_PARENT_FD: String(fd.parent),
     ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: String(fd.root),
     ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: String(fd.lock),

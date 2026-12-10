@@ -25,7 +25,7 @@ import {
   shellQuote,
   supervisorScript,
   swapInto,
-} from '../scripts/live-launcher.mjs'
+} from '../scripts/live-launcher.ts'
 
 const hasZsh = spawnSync('zsh', ['-c', 'true']).status === 0
 const hasOsacompile =
@@ -226,14 +226,11 @@ describe('developer app launcher', () => {
         // What `bun run desktop:live` looks like to pgrep: the runner's relative path, run from
         // the checkout. `; true` keeps sh from exec'ing sleep, so the command line keeps the path.
         const startRunner = (cwd: string) => {
-          const runner = Bun.spawn(
-            ['sh', '-c', 'sleep 30; true', 'apps/desktop/scripts/live.mjs'],
-            {
-              cwd,
-              stdout: 'ignore',
-              stderr: 'ignore',
-            }
-          )
+          const runner = Bun.spawn(['sh', '-c', 'sleep 30; true', 'apps/desktop/scripts/live.ts'], {
+            cwd,
+            stdout: 'ignore',
+            stderr: 'ignore',
+          })
           runners.push(runner)
           return Bun.sleep(200)
         }

@@ -19,7 +19,7 @@ import {
   linuxActivationProvenanceBytes,
   nativeWrapperProvenanceBytes,
   verifyReleasePayload,
-} from './verify-release-payload.mjs'
+} from './verify-release-payload.ts'
 
 const [directory, tool, runtime, output, ...extra] = process.argv.slice(2)
 if (!directory || extra.length) throw new Error('Invalid private output arguments')

@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // @ts-expect-error the staging script is plain ESM without declarations
-import { coreTarget, socketSafeTempBase, stageHerdrCore } from '../../scripts/herdr-core.mjs'
+import { coreTarget, socketSafeTempBase, stageHerdrCore } from '../../scripts/herdr-core.ts'
 import { connectCore } from '../../shell/src/herdr-core/connection'
 import { createCoreHost, type CoreHost } from '../../shell/src/herdr-core/host'
 import pin from '../../shell/src/herdr-core/pin.json' with { type: 'json' }

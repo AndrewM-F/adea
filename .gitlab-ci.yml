@@ -165,7 +165,7 @@ unit:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - !reference [.adea-rules, skip-main-push]
-    # A qualification run reports on every suite: scripts/orchestration/unit-qualification.mjs runs each one on
+    # A qualification run reports on every suite: scripts/orchestration/unit-qualification.ts runs each one on
     # its own and keeps going after a failure, where `vp run orch:unit` stops starting suites.
     - if: $SHADOW_EXPECTED_SHA
       variables:
@@ -181,7 +181,7 @@ unit:
     # hundreds of SQLite databases with synchronous=FULL; on the shared builds volume every fsync
     # crossed the Docker VM disk, which made I/O-bound tests 10-20x slower under load.
     ADEA_TMPFS_TMPDIR: '1'
-    # One JUnit file per suite (scripts/orchestration/orch-graph.mjs), for fleet qualification. Absolute, because
+    # One JUnit file per suite (scripts/orchestration/orch-graph.ts), for fleet qualification. Absolute, because
     # each suite runs in its own workspace folder.
     ADEA_JUNIT_DIR: $CI_PROJECT_DIR/junit-reports
   artifacts:
@@ -226,11 +226,11 @@ bundled-pins:
         - apps/desktop/shell/src/herdr-core/pin.json
         - apps/desktop/shell/src/pi-device/pi-host-pin.json
         - apps/desktop/shell/resources/ccusage/*
-        - apps/desktop/scripts/update-pin.mjs
+        - apps/desktop/scripts/update-pin.ts
         - .gitlab-ci.yml
   script:
-    - node apps/desktop/scripts/update-pin.mjs herdr-core --check
-    - node apps/desktop/scripts/update-pin.mjs pi-host --check
+    - node apps/desktop/scripts/update-pin.ts herdr-core --check
+    - node apps/desktop/scripts/update-pin.ts pi-host --check
     - export CCUSAGE_CHECK="$(mktemp -d)"
     - cp apps/desktop/shell/resources/ccusage/package.json apps/desktop/shell/resources/ccusage/bun.lock "$CCUSAGE_CHECK/"
     - printf '[install]\nlinker = "hoisted"\n' > "$CCUSAGE_CHECK/bunfig.toml"
@@ -251,13 +251,13 @@ bundled-pins:
 # cloudflare-preview). They run only in ready merge request pipelines: skip-main-push keeps them off
 # drafts, release merge requests and main pushes, so no test runs twice.
 #
-# Each job asks scripts/ci/ci-lane-selection.mjs first and ends green straight away when the merge
+# Each job asks scripts/ci/ci-lane-selection.ts first and ends green straight away when the merge
 # request changes only prose documentation. A failed change detection runs the full lane.
 
 .adea-tests-selection:
   script:
     - |
-      selection=$(node scripts/ci/ci-lane-selection.mjs tests)
+      selection=$(node scripts/ci/ci-lane-selection.ts tests)
       echo "Lane selection: $selection"
       case "$selection" in
         *'"applicable":false'*)
@@ -270,7 +270,7 @@ bundled-pins:
 .adea-e2e-selection:
   script:
     - |
-      selection=$(node scripts/ci/ci-lane-selection.mjs e2e)
+      selection=$(node scripts/ci/ci-lane-selection.ts e2e)
       echo "Lane selection: $selection"
       case "$selection" in
         *'"applicable":false'*)
@@ -282,12 +282,12 @@ bundled-pins:
 # A PostgreSQL 18 for one job, created with the job and removed with it. The CI containers have no
 # Docker socket, so the lanes cannot start the Compose instance they start locally; they use this
 # instance through their explicit-target path instead. It is the image and digest compose.yml pins.
-# The lanes accept a database without TLS only on loopback, so scripts/ci/ci-postgres-service.mjs
+# The lanes accept a database without TLS only on loopback, so scripts/ci/ci-postgres-service.ts
 # forwards 127.0.0.1:5432 to the service for the rest of the job, then applies the same
 # infra/postgres/init files Compose does. The lanes see the same loopback URLs as a local run.
 # Every PostgreSQL service image comes through the group's Dependency Proxy (a GitLab Free feature;
 # runners log in to it automatically), which caches the Docker Hub image by digest. Pulling from
-# public.ecr.aws hit its anonymous data limit (scripts/ci/docker-pull-backoff.mjs). The ECR mirror and
+# public.ecr.aws hit its anonymous data limit (scripts/ci/docker-pull-backoff.ts). The ECR mirror and
 # Docker Hub serve the same digests, so compose.yml's pin is still the image CI runs.
 .adea-postgres-service:
   services:
@@ -303,13 +303,13 @@ bundled-pins:
     DATABASE_URL_UNPOOLED: postgresql://adea_local_app:adea_local_app@127.0.0.1:5432/adea?sslmode=disable
     DATABASE_MIGRATION_URL: postgresql://adea_local_migration:adea_local_migration@127.0.0.1:5432/adea?sslmode=disable
   script:
-    - bun scripts/ci/ci-postgres-service.mjs forward 5432 postgres > "$TMPDIR/postgres-forward.log" 2>&1 &
-    - bun scripts/ci/ci-postgres-service.mjs init "postgresql://adea_local_admin:adea_local_admin@127.0.0.1:5432/adea?sslmode=disable"
+    - bun scripts/ci/ci-postgres-service.ts forward 5432 postgres > "$TMPDIR/postgres-forward.log" 2>&1 &
+    - bun scripts/ci/ci-postgres-service.ts init "postgresql://adea_local_admin:adea_local_admin@127.0.0.1:5432/adea?sslmode=disable"
 
 # Integration, in two shards on the test runner, each against its own PostgreSQL service.
-# scripts/ci/integration-shard-entry.mjs maps the shard inputs onto the integration inventory. A second
+# scripts/ci/integration-shard-entry.ts maps the shard inputs onto the integration inventory. A second
 # service, forwarded to 127.0.0.1:5433, stands in for the throwaway instance the migration-snapshot
-# capture proofs start with Docker locally (same image and digest as scripts/smoke/capture-provisioning.mjs).
+# capture proofs start with Docker locally (same image and digest as scripts/smoke/capture-provisioning.ts).
 # The self-hosted auth lifecycle is proven against the main service through its administrative URL.
 integration:
   extends: [.adea-linux-tests, .adea-postgres-service]
@@ -329,7 +329,7 @@ integration:
     - job: unit
       optional: true
   # The template's CI image (.adea-linux) carries the PostgreSQL client that
-  # scripts/database/database-health.mjs runs (psql).
+  # scripts/database/database-health.ts runs (psql).
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
@@ -354,7 +354,7 @@ integration:
     MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL: postgresql://postgres:capture@127.0.0.1:5433/postgres?sslmode=disable
     INTEGRATION_SHARD_INDEX: $CI_NODE_INDEX
     INTEGRATION_TOTAL_SHARDS: '2'
-    # One JUnit file per bun test run (scripts/ci/test-integration.mjs), for fleet qualification.
+    # One JUnit file per bun test run (scripts/ci/test-integration.ts), for fleet qualification.
     ADEA_JUNIT_DIR: $CI_PROJECT_DIR/junit-reports
   artifacts:
     when: always
@@ -366,16 +366,16 @@ integration:
     - !reference [.adea-tests-selection, script]
     - bun install --frozen-lockfile
     - !reference [.adea-postgres-service, script]
-    - bun scripts/ci/ci-postgres-service.mjs forward 5433 postgres-capture > "$TMPDIR/postgres-capture-forward.log" 2>&1 &
-    - bun scripts/ci/ci-postgres-service.mjs wait "$MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL"
+    - bun scripts/ci/ci-postgres-service.ts forward 5433 postgres-capture > "$TMPDIR/postgres-capture-forward.log" 2>&1 &
+    - bun scripts/ci/ci-postgres-service.ts wait "$MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL"
   script:
     - mkdir -p "$ADEA_JUNIT_DIR"
     - bun run test:integration
     # Bun exits 0 when it cannot write a report, so in a qualification run a shard that left none
-    # fails. The route flow belongs to shard 1 (scripts/ci/integration-inventory.mjs).
-    - if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/ci/require-junit-reports.mjs "$ADEA_JUNIT_DIR" integration-packages- $([ "${CI_NODE_INDEX:-1}" = 1 ] && echo integration-routes-); fi
+    # fails. The route flow belongs to shard 1 (scripts/ci/integration-inventory.ts).
+    - if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/ci/require-junit-reports.ts "$ADEA_JUNIT_DIR" integration-packages- $([ "${CI_NODE_INDEX:-1}" = 1 ] && echo integration-routes-); fi
 
-# The app the E2E shards test, built once per pipeline (apps/web/start/build-e2e.mjs) instead of a
+# The app the E2E shards test, built once per pipeline (apps/web/start/build-e2e.ts) instead of a
 # Vite dev server booted and warmed in every shard: about 2 m 20 s of each shard's 2 test CPUs went to
 # that before its first test (pipeline 3065617552), and the dev server compiled every module again on
 # its first request. The build runs here on the general runner, beside build, so it costs no test
@@ -408,7 +408,7 @@ e2e-build:
     expire_in: 1 day
 
 # E2E, in four shards on the test runner, against e2e-build's output, inside the Playwright image whose version matches the
-# locked @playwright/test (the browsers come with the image; scripts/e2e/e2e-browser-server.mjs pins the
+# locked @playwright/test (the browsers come with the image; scripts/e2e/e2e-browser-server.ts pins the
 # same digest for local Linux runs). The image runs as root and has no mise, so the job installs
 # mise and the repository's node and bun into folders on the builds volume that only these jobs
 # use, never into the shared /mise volume the `ci` user owns.
@@ -452,7 +452,7 @@ e2e:
     E2E_SERVER: build
     E2E_SHARD_INDEX: $CI_NODE_INDEX
     E2E_TOTAL_SHARDS: '4'
-    # One JUnit file per shard (scripts/e2e/e2e-playwright.mjs), for fleet qualification.
+    # One JUnit file per shard (scripts/e2e/e2e-playwright.ts), for fleet qualification.
     ADEA_JUNIT_DIR: $CI_PROJECT_DIR/junit-reports
     MISE_VERSION: v2026.11.5
     MISE_INSTALL_PATH: $CI_BUILDS_DIR/.playwright-tools/bin/mise
@@ -480,11 +480,11 @@ e2e:
   script:
     - mkdir -p "$ADEA_JUNIT_DIR"
     # Before the tests: a failing shard must still record the revision and the snapshot bytes it used.
-    - node --test scripts/e2e/e2e-source-receipt.test.mjs
-    - node scripts/e2e/e2e-source-receipt.mjs e2e-source-receipts/e2e-source-receipt.json
+    - node --test scripts/e2e/e2e-source-receipt.test.ts
+    - node scripts/e2e/e2e-source-receipt.ts e2e-source-receipts/e2e-source-receipt.json
     - bun run test:e2e
     # A shard that left no report fails in a qualification run.
-    - if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/ci/require-junit-reports.mjs "$ADEA_JUNIT_DIR" e2e-; fi
+    - if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/ci/require-junit-reports.ts "$ADEA_JUNIT_DIR" e2e-; fi
   artifacts:
     when: always
     expire_in: 7 days
@@ -518,7 +518,7 @@ sim-frame-host:
     - !reference [.adea-tests-selection, script]
     - bun install --frozen-lockfile
   script:
-    - node scripts/build/write-sim-host-wrangler-config.mjs
+    - node scripts/build/write-sim-host-wrangler-config.ts
     - bun scripts/build/build-sim-host.ts apps/web/dist-sim-host
     - cd apps/web
     - bunx --bun wrangler deploy --config sim-host.deploy.wrangler.json --dry-run --outdir "$TMPDIR/sim-host-dry-run"
@@ -554,8 +554,8 @@ cloudflare-preview-guard:
         - apps/web/package.json
         - apps/web/src/start/worker.ts
         - apps/web/test/cloudflare-config.test.ts
-        - scripts/build/build-cloudflare.mjs
-        - scripts/desktop/preview-availability.mjs
+        - scripts/build/build-cloudflare.ts
+        - scripts/desktop/preview-availability.ts
         - scripts/desktop/preview-availability.test.ts
         - package.json
         - bun.lock
@@ -567,7 +567,7 @@ cloudflare-preview-guard:
     - !reference [.adea-tests-selection, script]
     - bun install --frozen-lockfile
   script:
-    - bun scripts/desktop/preview-availability.mjs | tee "$TMPDIR/preview-availability.txt"
+    - bun scripts/desktop/preview-availability.ts | tee "$TMPDIR/preview-availability.txt"
     - |
       grep -qx 'Preview availability: unavailable' "$TMPDIR/preview-availability.txt"
     - (cd apps/web && bun run build:cloudflare)
@@ -597,15 +597,15 @@ cloudflare-preview-guard:
 #
 # The three Database Proof lanes, formerly .github/workflows/database-proof.yml. Locally each lane
 # starts and removes its own Docker container; the CI containers have no Docker socket, so each job
-# gets its own PostgreSQL 18 service instead (scripts/database/db-proof-service.mjs). The service makes a
+# gets its own PostgreSQL 18 service instead (scripts/database/db-proof-service.ts). The service makes a
 # one-day self-signed certificate for 127.0.0.1 and starts with TLS on; the job forwards
 # 127.0.0.1:5432 to it, reads the certificate it presents and pins that. The password is a fixed
 # throwaway: the instance is reachable only from this job and is removed with it.
-# A prose-docs-only merge request skips them (ci-lane-selection.mjs database).
+# A prose-docs-only merge request skips them (ci-lane-selection.ts database).
 .adea-db-proof-selection:
   script:
     - |
-      selection=$(node scripts/ci/ci-lane-selection.mjs database)
+      selection=$(node scripts/ci/ci-lane-selection.ts database)
       echo "Lane selection: $selection"
       case "$selection" in
         *'"applicable":false'*)
@@ -667,9 +667,9 @@ cloudflare-preview-guard:
         - scripts/database/disposable-postgres*
         - scripts/database/disposable-postgres*/**/*
         - scripts/checks/auth/built-worker-desktop-auth-cli.ts
-        - scripts/database/db-proof-service.mjs
-        - scripts/smoke/capture-provisioning.mjs
-        - scripts/orchestration/run-with-capture-provisioning.mjs
+        - scripts/database/db-proof-service.ts
+        - scripts/smoke/capture-provisioning.ts
+        - scripts/orchestration/run-with-capture-provisioning.ts
         - scripts/checks/auth/self-hosted-auth-lifecycle.ts
   services:
     - name: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
@@ -698,9 +698,9 @@ cloudflare-preview-guard:
     - !reference [.adea-db-proof-selection, script]
     - bun install --frozen-lockfile
     - export ADEA_DB_PROOF_SERVICE_CERTIFICATE="$TMPDIR/db-proof-service.crt"
-    - bun scripts/ci/ci-postgres-service.mjs forward 5432 postgres > "$TMPDIR/postgres-forward.log" 2>&1 &
-    - bun scripts/ci/ci-postgres-service.mjs wait "postgresql://postgres:$ADEA_DB_PROOF_SERVICE_PASSWORD@127.0.0.1:5432/postgres?sslmode=require"
-    - bun scripts/ci/ci-postgres-service.mjs certificate 5432 "$ADEA_DB_PROOF_SERVICE_CERTIFICATE"
+    - bun scripts/ci/ci-postgres-service.ts forward 5432 postgres > "$TMPDIR/postgres-forward.log" 2>&1 &
+    - bun scripts/ci/ci-postgres-service.ts wait "postgresql://postgres:$ADEA_DB_PROOF_SERVICE_PASSWORD@127.0.0.1:5432/postgres?sslmode=require"
+    - bun scripts/ci/ci-postgres-service.ts certificate 5432 "$ADEA_DB_PROOF_SERVICE_CERTIFICATE"
     - pg_dump --version
 
 # The disposable PostgreSQL proof: TLS, the canonical role boundary, the ordered migration checks,
@@ -717,9 +717,9 @@ db-proof-fresh-account:
   script:
     - bun run --cwd packages/types build
     - bun run --cwd packages/auth build
-    - node scripts/database/fresh-postgres-acceptance/run.mjs > "$TMPDIR/fresh-account-acceptance.out"
+    - node scripts/database/fresh-postgres-acceptance/run.ts > "$TMPDIR/fresh-account-acceptance.out"
     - mkdir -p db-proof-receipts
-    - node scripts/ci/ci-fresh-account-acceptance.mjs "$TMPDIR/fresh-account-acceptance.out" "$CI_COMMIT_SHA" db-proof-receipts/fresh-account-acceptance-receipt.json
+    - node scripts/ci/ci-fresh-account-acceptance.ts "$TMPDIR/fresh-account-acceptance.out" "$CI_COMMIT_SHA" db-proof-receipts/fresh-account-acceptance-receipt.json
     - cat db-proof-receipts/fresh-account-acceptance-receipt.json
   artifacts:
     paths: [db-proof-receipts/]
@@ -734,7 +734,7 @@ db-proof-built-worker:
     - bun run build:web-deps
     - bun scripts/checks/auth/built-worker-desktop-auth-cli.ts > "$TMPDIR/built-worker-desktop-auth.out"
     - mkdir -p db-proof-receipts
-    - node scripts/checks/auth/ci-built-worker-desktop-auth.mjs "$TMPDIR/built-worker-desktop-auth.out" "$CI_COMMIT_SHA" db-proof-receipts/built-worker-desktop-auth-receipt.json
+    - node scripts/checks/auth/ci-built-worker-desktop-auth.ts "$TMPDIR/built-worker-desktop-auth.out" "$CI_COMMIT_SHA" db-proof-receipts/built-worker-desktop-auth-receipt.json
     - cat db-proof-receipts/built-worker-desktop-auth-receipt.json
   artifacts:
     paths: [db-proof-receipts/]
@@ -798,7 +798,7 @@ sim-frame-host-tests:
     - !reference [.adea-linux, before_script]
     - bun install --frozen-lockfile
   script:
-    - node --test scripts/build/write-sim-host-wrangler-config.test.mjs scripts/checks/check-sim-host-live.test.mjs scripts/build/verify-sim-host-deployment-prerequisites.test.mjs
+    - node --test scripts/build/write-sim-host-wrangler-config.test.ts scripts/checks/check-sim-host-live.test.ts scripts/build/verify-sim-host-deployment-prerequisites.test.ts
     - bun test scripts/build/verify-sim-host-fixture-build.test.ts
 
 cloudflare-preview-tests:
@@ -889,37 +889,37 @@ publish:
     - test -f release-out/released.json || { echo "no release"; exit 0; }
     - |
       TMP="$TMPDIR/adea-publish"
-      mkdir -p "$TMP" && cp scripts/release/publish-pending.mjs scripts/release/publish-version.mjs "$TMP/"
+      mkdir -p "$TMP" && cp scripts/release/publish-pending.ts scripts/release/publish-version.ts "$TMP/"
       sha=$(node -e 'const n=(v)=>v.split(".").map(Number),r=JSON.parse(require("fs").readFileSync("release-out/released.json","utf8")).released.sort((a,b)=>{const x=n(a.version),y=n(b.version);return y[0]-x[0]||y[1]-x[1]||y[2]-x[2]});if(r.length)console.log(r[0].sha)')
       if [ -z "$sha" ]; then
         v=$(node -p 'require("./package.json").version')
-        if git rev-parse -q --verify "refs/tags/v$v" >/dev/null && node "$TMP/publish-pending.mjs" "$v"; then
+        if git rev-parse -q --verify "refs/tags/v$v" >/dev/null && node "$TMP/publish-pending.ts" "$v"; then
           sha=$(git rev-list -n1 "v$v"); echo "retrying the unpublished release v$v"
-        elif node "$TMP/publish-pending.mjs" "$v"; then
+        elif node "$TMP/publish-pending.ts" "$v"; then
           sha=$(git rev-parse HEAD); echo "publishing pending shared packages at v$v"
         fi
       fi
       [ -n "$sha" ] || { echo "nothing to publish"; exit 0; }
       git checkout -q "$sha"
       v=$(node -p 'require("./package.json").version')
-      if ! node "$TMP/publish-pending.mjs" "$v"; then
+      if ! node "$TMP/publish-pending.ts" "$v"; then
         echo "skipping $v: every package already has it, or npm latest is newer"; exit 0
       fi
       echo "publishing release $sha ($v)"
     - npm install --prefix "$CI_PROJECT_DIR/.npm" --no-audit --no-fund npm@12.2.0
     - export PATH="$CI_PROJECT_DIR/.npm/node_modules/.bin:$PATH"
     - |
-      if [ ! -f scripts/release/publish-build-plan.mjs ]; then
+      if [ ! -f scripts/release/publish-build-plan.ts ]; then
         echo "historical release: preserving full publication build"
       else
         export NPM_PUBLICATION_PLAN="$CI_PROJECT_DIR/.npm-plan.json"
-        node scripts/release/publish-build-plan.mjs plan "$NPM_PUBLICATION_PLAN"
+        node scripts/release/publish-build-plan.ts plan "$NPM_PUBLICATION_PLAN"
         node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.env.NPM_PUBLICATION_PLAN)).packages.length ? 0 : 1)' || { echo "no public packages need publishing"; exit 0; }
       fi
     - bun install --frozen-lockfile
     - |
       if [ -n "${NPM_PUBLICATION_PLAN:-}" ]; then
-        node scripts/release/publish-build-plan.mjs build "$NPM_PUBLICATION_PLAN"
+        node scripts/release/publish-build-plan.ts build "$NPM_PUBLICATION_PLAN"
       else
         bun run --cwd packages/audio build
         bun run --cwd packages/spatial build
@@ -934,7 +934,7 @@ publish:
             console.log("provenance off: " + f)
           }' "$f"
       done
-    - bun scripts/release/publish-packages.mjs
+    - bun scripts/release/publish-packages.ts
 
 # --- Desktop release lane (tag-triggered) ----------------------------------------------------------
 #
@@ -945,7 +945,7 @@ publish:
 # Staged Daily (adea#290): each platform's daily publishes only the tag's own versioned files and
 # keeps its channel pointers in desktop-lane/held/<platform>; the jobs hand that tree on as job
 # artifacts, so one tag's lane shares it exactly as CircleCI's workspace did. desktop-daily-advance
-# then runs the Daily gate (apps/desktop/scripts/daily-gate.mjs) over the tag's published
+# then runs the Daily gate (apps/desktop/scripts/daily-gate.ts) over the tag's published
 # release.json and desktop-lane/evidence/, and uploads the held pointers only when every required
 # installer is there and Linux qualified. A refused gate leaves the previous complete Daily.
 #
@@ -1263,7 +1263,7 @@ desktop-qualify-linux:
 # renderer come up. The image runs as an unprivileged user, so the .deb is unpacked rather than
 # installed; the receipts record the mode. The CLI is installed with scripts/install.sh
 # (ADEA_INSTALL=cli) and must start adea serve. The Daily gate needs all three receipts
-# (apps/desktop/scripts/daily-gate.mjs QUALIFIED_CHECKS).
+# (apps/desktop/scripts/daily-gate.ts QUALIFIED_CHECKS).
 desktop-qualify-linux-formats:
   extends: [.adea-linux, .desktop-release-lane]
   image:
@@ -1337,7 +1337,7 @@ desktop-daily-macos:
 # Authenticode certificate yet — and has no Windows install proof, so the Daily gate lists the
 # Windows installer as pending, never requires it, and reports Windows as raw and untrusted.
 # ADEA_CI_BUILD_HOST declares the host to the patched-installer build
-# (scripts/build/build-windows-electrobun-extractor.mjs), which refuses an unnamed machine.
+# (scripts/build/build-windows-electrobun-extractor.ts), which refuses an unnamed machine.
 desktop-daily-windows:
   extends: [.desktop-release-lane]
   stage: static

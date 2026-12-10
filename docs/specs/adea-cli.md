@@ -23,7 +23,7 @@ It lives at `apps/desktop/shell/src/cli/` and imports:
 | PKCE sign-in and the session broker        | `@adea-ai/auth/desktop`                                                 |
 | Workspace membership                       | `dev-runtime/channel/identity.ts` (`createCloudIdentityVerifier`)       |
 | macOS keychain                             | `dev-runtime/vault.ts` (`createSystemVaultKeyStore`)                    |
-| Cloud origin and the build target record   | `apps/desktop/scripts/cloud-config.mjs`                                 |
+| Cloud origin and the build target record   | `apps/desktop/scripts/cloud-config.ts`                                  |
 
 The Pi host itself is the Control Plane's `apps/local-control-plane` pi-host bundle, pinned by
 digest. The CLI never edits or forks it.
@@ -538,7 +538,7 @@ approve it, as for a second desktop. `adea status` shows the folder, or `none`.
 
 ## Artifact
 
-`bun run --cwd apps/desktop cli:build [out dir]` (`apps/desktop/scripts/cli.mjs`) builds the CLI for
+`bun run --cwd apps/desktop cli:build [out dir]` (`apps/desktop/scripts/cli.ts`) builds the CLI for
 the platform it runs on, into `apps/desktop/dist-cli/` by default:
 
 ```

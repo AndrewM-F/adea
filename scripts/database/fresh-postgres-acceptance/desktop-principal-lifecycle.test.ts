@@ -1,7 +1,7 @@
 // The focused desktop principal lifecycle test.
 //
 // The real database execution of this phase belongs to the dedicated opt-in
-// lane, `scripts/database/fresh-postgres-acceptance/run.mjs`. That lane validates the
+// lane, `scripts/database/fresh-postgres-acceptance/run.ts`. That lane validates the
 // Docker target, pins its process to a local socket for its whole lifetime,
 // isolates the child environment and provisions the disposable instance. This
 // test only uses the instance that lane hands it: it never starts a container
@@ -19,9 +19,9 @@ import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 
-import { runCleanupSteps } from './acceptance-teardown.mjs'
-import { JOURNEY_RECEIPT_PREFIX } from './acceptance-receipt.mjs'
-import { assertProvisionedLoopback } from './policy.mjs'
+import { runCleanupSteps } from './acceptance-teardown.ts'
+import { JOURNEY_RECEIPT_PREFIX } from './acceptance-receipt.ts'
+import { assertProvisionedLoopback } from './policy.ts'
 import {
   canonicalUrl,
   createCanonicalDatabase,
@@ -45,7 +45,7 @@ import {
 } from './desktop-principal-lifecycle'
 
 const dbRequire = createRequire(new URL('../../../packages/db/package.json', import.meta.url))
-type PostgresFactory = typeof import('postgres').default
+import type { PostgresFactory } from '../../../packages/db/src/proof-driver-types.ts'
 const loadedPostgres = dbRequire('postgres') as PostgresFactory | { default: PostgresFactory }
 const postgres: PostgresFactory =
   typeof loadedPostgres === 'function' ? loadedPostgres : loadedPostgres.default

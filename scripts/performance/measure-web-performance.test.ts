@@ -4,7 +4,7 @@ import {
   measureScriptedInteractions,
   sampleResponseHeaders,
   summarizeInteractionEvidence,
-} from './web-performance-samplers.mjs'
+} from './web-performance-samplers.ts'
 
 test('header timing excludes a slow response body while still draining it', async () => {
   let clock = 0

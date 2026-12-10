@@ -14,7 +14,7 @@ import { createDatabase, type DatabaseConnection } from '../../../packages/db/sr
 import { agents, leadTurnIntents, messages, workspaces } from '../../../packages/db/src/schema'
 
 // Same fallback contract as playwright.config.ts: CI provides DATABASE_URL; local shells fall back
-// to the compose Postgres that `bun run test:e2e` starts (scripts/e2e/e2e-setup.mjs). A missing or
+// to the compose Postgres that `bun run test:e2e` starts (scripts/e2e/e2e-setup.ts). A missing or
 // unreachable database fails the journey; it never skips.
 const databaseUrl =
   process.env.DATABASE_URL ??

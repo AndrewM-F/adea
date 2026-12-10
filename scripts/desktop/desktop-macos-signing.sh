@@ -2,7 +2,7 @@
 # Developer ID signing and notarization for the macOS daily (adea#290), sourced by
 # scripts/desktop-release.sh. Nothing here runs unless the adea-desktop-release CircleCI context
 # supplies the certificate; without it the daily stays ad-hoc signed, as before, and the Daily
-# gate (apps/desktop/scripts/daily-gate.mjs) records it as unsigned.
+# gate (apps/desktop/scripts/daily-gate.ts) records it as unsigned.
 #
 # Environment (CircleCI context adea-desktop-release, added beside the update key):
 #   MACOS_SIGNING_P12_B64        base64 of the "Developer ID Application" certificate and key (.p12)

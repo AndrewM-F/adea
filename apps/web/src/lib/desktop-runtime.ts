@@ -24,8 +24,8 @@ import { untrack } from 'solid-js'
 /**
  * The desktop shell's cloud origin. Injected by
  * `apps/web/vite.desktop.config.ts` from `ADEA_DESKTOP_CLOUD_ORIGIN`, which
- * `apps/desktop/scripts/client.mjs` fills from the canonical
- * `apps/desktop/scripts/cloud-config.mjs` value. Used only for the authorize
+ * `apps/desktop/scripts/client.ts` fills from the canonical
+ * `apps/desktop/scripts/cloud-config.ts` value. Used only for the authorize
  * URL the system browser opens; the in-app client reaches the same origin
  * through the shell's loopback `/api` proxy instead, so the webview never
  * issues a cross-origin API call.

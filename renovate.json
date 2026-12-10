@@ -44,7 +44,7 @@
       "enabled": false
     },
     {
-      "description": "Electrobun stays on 2.0.5 until @adea-ai/app-framework pins a newer one. The framework's desktop build hook pins each Electrobun version's native artifacts (the macOS libNativeWrapper.dylib digest table STOCK_MACOS_NATIVE_WRAPPER_* in app-framework src/native/native-wrapper.ts, the Windows runtime patch and the CEF helper pins) and fails a release build on any other version with 'Unexpected native wrapper digest'. It is held at 2.0.5, not 2.0.6: on 2.0.5 the hook swaps in its patched wrapper, which gates WebKit developer extras (Web Inspector) behind ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS=1, while the stock 2.0.6 wrapper ships as is and enables developer extras on every WKWebView in release builds. scripts/build/build-windows-electrobun-extractor.mjs pins 2.0.5 too. Bump by hand together with those pins.",
+      "description": "Electrobun stays on 2.0.5 until @adea-ai/app-framework pins a newer one. The framework's desktop build hook pins each Electrobun version's native artifacts (the macOS libNativeWrapper.dylib digest table STOCK_MACOS_NATIVE_WRAPPER_* in app-framework src/native/native-wrapper.ts, the Windows runtime patch and the CEF helper pins) and fails a release build on any other version with 'Unexpected native wrapper digest'. It is held at 2.0.5, not 2.0.6: on 2.0.5 the hook swaps in its patched wrapper, which gates WebKit developer extras (Web Inspector) behind ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS=1, while the stock 2.0.6 wrapper ships as is and enables developer extras on every WKWebView in release builds. scripts/build/build-windows-electrobun-extractor.ts pins 2.0.5 too. Bump by hand together with those pins.",
       "matchPackageNames": ["electrobun"],
       "allowedVersions": "<=2.0.5",
       "enabled": false,
@@ -84,7 +84,7 @@
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["herdrdev/herdr-core"],
       "postUpgradeTasks": {
-        "commands": ["node apps/desktop/scripts/update-pin.mjs herdr-core"],
+        "commands": ["node apps/desktop/scripts/update-pin.ts herdr-core"],
         "fileFilters": ["apps/desktop/shell/src/herdr-core/pin.json"],
         "executionMode": "branch"
       }
@@ -94,7 +94,7 @@
       "matchDepNames": ["adea-ai/ade/control-plane"],
       "minimumReleaseAge": null,
       "postUpgradeTasks": {
-        "commands": ["node apps/desktop/scripts/update-pin.mjs pi-host"],
+        "commands": ["node apps/desktop/scripts/update-pin.ts pi-host"],
         "fileFilters": ["apps/desktop/shell/src/pi-device/pi-host-pin.json"],
         "executionMode": "branch"
       }

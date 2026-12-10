@@ -1,6 +1,6 @@
 // #536: the Agent view transcript's streaming render budgets, measured in the browser.
 //
-// scripts/performance/chat-performance-budgets.mjs times the transcript pipeline's JavaScript. This spec
+// scripts/performance/chat-performance-budgets.ts times the transcript pipeline's JavaScript. This spec
 // times what a person waits for: from a streamed event's arrival to the next frame painted with
 // it, through the real ChatView, the real accumulator (one reply streamed far past the
 // 1,000-event window, the `retention-stream` fixture) and the browser's layout and paint.

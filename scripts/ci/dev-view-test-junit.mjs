@@ -2,7 +2,7 @@
 // The complete overlay exhausts the 4 GiB Linux runner when one process keeps every file.
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { parseJunit } from '../evidence/evidence-manifest.mjs'
+import { parseJunit } from '../evidence/evidence-manifest.ts'
 
 export function testCommand(extra, timeout) {
   return [

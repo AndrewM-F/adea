@@ -30,7 +30,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 
-import { ensureSmokeImage } from './disposable-postgres-image.mjs'
+import { ensureSmokeImage } from './disposable-postgres-image.ts'
 import {
   containerRemovalCommand,
   ownedAnonymousVolume,
@@ -42,7 +42,7 @@ import {
   classifyVolume,
   cleanupOwnedResources,
   runBounded,
-} from '../database/disposable-postgres-volume-cleanup.mjs'
+} from '../database/disposable-postgres-volume-cleanup.ts'
 
 const suffix = randomBytes(6).toString('hex')
 const proofContainer = `adea-ci-volume-proof-${suffix}`
@@ -74,7 +74,7 @@ function ownVolume(name: string): string {
 /** What the proof established, published only after the teardown is verified. */
 let proofOutcome: Record<string, boolean> | undefined
 
-function docker(args: string[]) {
+function docker(args: readonly string[]) {
   // A bounded child: a Docker call that outlives its bound is killed and
   // reported, so a hung call can never read as a completed one.
   return runBounded('docker', args, { spawnSync })

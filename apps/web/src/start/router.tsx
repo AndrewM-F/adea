@@ -1,7 +1,7 @@
 import { createRouter } from '@tanstack/solid-router'
 import { onRouterTransitionStart } from '@adea-ai/spatial'
 import { routeTree } from './routeTree.gen'
-import { parseWorkspaceSearch, stringifyWorkspaceSearch } from './search-codec.mjs'
+import { parseWorkspaceSearch, stringifyWorkspaceSearch } from './search-codec.ts'
 
 export function getRouter() {
   const router = createRouter({

@@ -9,7 +9,7 @@
 //
 // Each surface runs axe-core with the WCAG A/AA tags, a scripted Tab traversal (reach, no
 // trap, visible focus, focus not obscured), and, while streaming, a record of every live-region
-// change. The verdicts come from scripts/agent-view-a11y-assessment.mjs. Every surface must pass;
+// change. The verdicts come from scripts/agent-view-a11y-assessment.ts. Every surface must pass;
 // the artifact is written to artifacts/a11y/agent-view.json whatever the outcome.
 //
 //   bun run test:a11y:agent-view            (starts the dev server like the other browser lanes)
@@ -32,7 +32,7 @@ import {
   assessStreamingAnnouncements,
   buildAuditArtifact,
   summarizeAxe,
-} from '../../../scripts/e2e/agent-view-a11y-assessment.mjs'
+} from '../../../scripts/e2e/agent-view-a11y-assessment.ts'
 import { serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
 
 type Theme = 'light' | 'dark'

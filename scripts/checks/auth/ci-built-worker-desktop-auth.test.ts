@@ -12,7 +12,7 @@ import {
   gateBuiltWorkerReceipt,
   main,
   parseBuiltWorkerReceipt,
-} from './ci-built-worker-desktop-auth.mjs'
+} from './ci-built-worker-desktop-auth.ts'
 
 // The CI gate for the built-Worker desktop-auth receipt.
 //
@@ -21,7 +21,7 @@ import {
 // assertion passed and its own cleanup settled, and every way of not being
 // that proof refused.
 
-const scriptPath = resolve(import.meta.dir, 'ci-built-worker-desktop-auth.mjs')
+const scriptPath = resolve(import.meta.dir, 'ci-built-worker-desktop-auth.ts')
 const head = 'a'.repeat(40)
 const other = 'b'.repeat(40)
 
@@ -500,7 +500,7 @@ describe('the gate as the job runs it', () => {
   test('a missing argument exits with the usage', () => {
     const result = runGate([join(tmpdir(), 'nothing.out')])
     expect(result.status).toBe(2)
-    expect(result.stderr).toContain('usage: ci-built-worker-desktop-auth.mjs')
+    expect(result.stderr).toContain('usage: ci-built-worker-desktop-auth.ts')
   })
 
   test('the program reports the exit code the job sees', () => {

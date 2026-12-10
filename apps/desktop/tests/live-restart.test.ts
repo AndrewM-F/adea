@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createRestartPolicy, describeExit } from '../scripts/live-restart.mjs'
+import { createRestartPolicy, describeExit } from '../scripts/live-restart.ts'
 
 function clock(start = 0) {
   let now = start

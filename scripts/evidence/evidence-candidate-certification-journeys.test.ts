@@ -9,17 +9,53 @@ import {
   runDisposableIntegrationJourney,
   runPackageConsumerJourney,
   runCertificationCommand,
-} from './evidence-candidate-certification.mjs'
+  type CertificationCheckout,
+  type CertificationCommandOperations,
+  type CleanCheckoutJourneyOptions,
+  type DeclaredPackage,
+  type Journey,
+} from './evidence-candidate-certification.ts'
 
-function fixture(files, use) {
+/** A committed fixture repository, and the ways a test reads it. */
+interface FixtureRepository {
+  root: string
+  baseHead: string
+  checkout: CertificationCheckout
+  git: (...args: string[]) => string
+}
+
+/** One journey the CLI asked for: its lane, the files it runs and the target it names. */
+interface JourneyRequest {
+  kind?: string
+  files: readonly string[]
+  databaseUrl?: string
+}
+
+/** The one journey call the CLI made for the lane, kind or target the test names. */
+function callFor(
+  calls: readonly JourneyRequest[],
+  match: (call: JourneyRequest) => unknown
+): JourneyRequest {
+  const call = calls.find(match)
+  if (!call) throw new Error('the CLI planned no such journey')
+  return call
+}
+
+/** A path the fixture recorded: a test reads the one it wrote. */
+function recorded(path: string | null | undefined): string {
+  if (typeof path !== 'string') throw new Error('the fixture recorded no path')
+  return path
+}
+
+function fixture<T>(files: Record<string, string>, use: (repository: FixtureRepository) => T): T {
   const root = mkdtempSync(join(tmpdir(), 'adea-journey-unit-'))
-  const git = (...args) => {
+  const git = (...args: string[]): string => {
     const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' })
     if (result.status !== 0) throw new Error(result.stderr)
     return result.stdout.trim()
   }
   try {
-    const contents = {
+    const contents: Record<string, string> = {
       '.gitignore': 'node_modules\n',
       'package.json': JSON.stringify({
         name: 'fixture',
@@ -49,7 +85,10 @@ function fixture(files, use) {
   }
 }
 
-function junit(args, { fail = false, skipped = false } = {}) {
+function junit(
+  args: readonly string[],
+  { fail = false, skipped = false }: { fail?: boolean; skipped?: boolean } = {}
+) {
   const output = args
     .find((arg) => arg.startsWith('--reporter-outfile='))
     ?.split('=')
@@ -90,14 +129,14 @@ test('clean journey executes committed bytes with native preload and records pas
           )
           expect(args).toContain('--conditions=browser')
           expect(args).toContain(join(options.cwd, 'preload.mjs'))
-          expect(options.env.CI).toBe('1')
+          expect(options.env?.CI).toBe('1')
           junit(args)
           return ok
         },
       })
       expect(result.status).toBe('passed')
       expect(result.results[0].passing).toEqual(['observed case'])
-      expect(existsSync(executedRoot)).toBe(false)
+      expect(existsSync(recorded(executedRoot))).toBe(false)
       expect(readFileSync(join(root, 'proof.test.ts'), 'utf8')).toBe('// dirty replacement')
     }
   ))
@@ -132,7 +171,7 @@ for (const scenario of ['failure', 'missing-junit', 'skipped', 'timeout'])
       expect(result.exitCode).toBe(1)
       expect(result.results[0].status).toBe(scenario === 'missing-junit' ? 'skipped' : 'failed')
       if (scenario === 'timeout') expect(result.results[0].timeouts).toBe(1)
-      expect(existsSync(result.checkout)).toBe(false)
+      expect(existsSync(recorded(result.checkout))).toBe(false)
     }))
 
 test('clean journey rejects an archive filtered away from its committed tree before executing', () =>
@@ -152,9 +191,9 @@ test('clean journey rejects an archive filtered away from its committed tree bef
       })
       expect(result.status).toBe('failed')
       expect(result.reason).toContain('exported tree does not match')
-      expect(result.detail.missing).toContain('excluded.txt')
+      expect(result.detail?.missing).toContain('excluded.txt')
       expect(called).toBe(false)
-      expect(existsSync(result.checkout)).toBe(false)
+      expect(existsSync(recorded(result.checkout))).toBe(false)
     }
   ))
 
@@ -170,7 +209,7 @@ const buildFiles = {
 test('clean journey stops before tests on build failure and retains a failed consumer even if tests pass', () =>
   fixture(buildFiles, ({ root, baseHead, checkout }) => {
     let executed = false
-    const common = {
+    const common: CleanCheckoutJourneyOptions = {
       checkout,
       baseHead,
       files: ['proof.test.ts'],
@@ -198,7 +237,14 @@ test('clean journey stops before tests on build failure and retains a failed con
       consumePackage: ({ packageRoot, declared }) => {
         expect(packageRoot).not.toContain(root)
         expect(declared.name).toBe('@adea-ai/probe')
-        return { status: 'failed', reason: 'export absent', package: 'packages/probe' }
+        return {
+          kind: 'package-consumer',
+          package: 'packages/probe',
+          status: 'failed',
+          command: 'bun pm pack',
+          exitCode: 1,
+          reason: 'export absent',
+        }
       },
     })
     expect(executed).toBe(true)
@@ -243,15 +289,15 @@ for (const succeeds of [true, false])
         execute: (_command, args, options) => {
           executedRoot = options.cwd
           expect(args).toContain('--conditions=react-server')
-          expect(options.env.DATABASE_URL_UNPOOLED).toBe(options.env.DATABASE_URL)
-          expect(options.env.DATABASE_MIGRATION_URL).toBe('postgres://localhost:55432/synthetic')
+          expect(options.env?.DATABASE_URL_UNPOOLED).toBe(options.env?.DATABASE_URL)
+          expect(options.env?.DATABASE_MIGRATION_URL).toBe('postgres://localhost:55432/synthetic')
           junit(args, { fail: !succeeds })
           return succeeds ? ok : { status: 1, stderr: 'synthetic failure' }
         },
       })
       expect(result.status).toBe(succeeds ? 'passed' : 'failed')
       expect(result.results[0].passing).toEqual(succeeds ? ['observed case'] : [])
-      expect(existsSync(executedRoot)).toBe(false)
+      expect(existsSync(recorded(executedRoot))).toBe(false)
     }))
 
 test('database journey build failure stops before database test invocation', () =>
@@ -274,8 +320,8 @@ test('database journey build failure stops before database test invocation', () 
   }))
 
 function consumerScenario(
-  mode,
-  declared = {
+  mode: string,
+  declared: DeclaredPackage = {
     name: '@adea-ai/probe',
     version: '1.0.0',
     exports: {
@@ -318,7 +364,7 @@ function consumerScenario(
         return ok
       },
     })
-    expect(existsSync(scratch)).toBe(false)
+    expect(existsSync(recorded(scratch))).toBe(false)
     return { result, calls }
   })
 }
@@ -347,7 +393,7 @@ test('consumer validates conditional/wildcard exports and reports workspace-only
   expect(calls).toBe(1)
 })
 
-function command(root, args, operations = {}) {
+function command(root: string, args: string[], operations: CertificationCommandOperations = {}) {
   let out = '',
     error = ''
   const status = runCertificationCommand(args, {
@@ -420,7 +466,7 @@ test('CLI run partitions native/browser/database lanes and cannot certify unmapp
           repoEvidence: [
             { kind: 'test-reference', repository: 'adea', path, name: 'observed case' },
           ],
-          gaps: [],
+          gaps: [] as string[],
         })),
       }
       manifest.entries.push({
@@ -429,7 +475,7 @@ test('CLI run partitions native/browser/database lanes and cannot certify unmapp
         gaps: ['singular qualification subject'],
       })
       writeFileSync(join(root, 'manifest.json'), JSON.stringify(manifest))
-      const calls = []
+      const calls: JourneyRequest[] = []
       const result = command(
         root,
         [
@@ -444,32 +490,52 @@ test('CLI run partitions native/browser/database lanes and cannot certify unmapp
           'absent.json',
         ],
         {
-          clean: (options) => {
+          clean: (options): Journey => {
             calls.push(options)
             return {
               kind: options.kind ?? 'clean-checkout',
               status: 'passed',
+              command: 'bun test',
+              exitCode: 0,
+              reason: null,
               results: options.files.map((file) => ({
                 file,
+                command: `bun test ${file}`,
+                exitCode: 0,
                 status: 'passed',
+                pass: 1,
+                fail: 0,
+                timeouts: 0,
+                durationMs: 0,
                 passing: ['observed case'],
+                failed: [],
+                stderr: null,
               })),
             }
           },
-          disposable: (options) => {
+          disposable: (options): Journey => {
             calls.push(options)
-            return { kind: 'disposable-integration', status: 'unavailable', results: [] }
+            return {
+              kind: 'disposable-integration',
+              status: 'unavailable',
+              command: null,
+              exitCode: null,
+              reason: 'no disposable database was named',
+              results: [],
+            }
           },
         }
       )
       expect(result.status, result.error).toBe(0)
-      expect(calls.find((call) => call.kind === 'browser-condition').files).toEqual([paths[1]])
-      expect(calls.find((call) => call.databaseUrl).files).toEqual([paths[2]])
-      expect(calls.find((call) => call.kind === 'discovered').files).toContain(
+      expect(callFor(calls, (call) => call.kind === 'browser-condition').files).toEqual([paths[1]])
+      expect(callFor(calls, (call) => call.databaseUrl).files).toEqual([paths[2]])
+      expect(callFor(calls, (call) => call.kind === 'discovered').files).toContain(
         'packages/types/tests/unit/qualifier.test.ts'
       )
       const report = JSON.parse(result.out)
       expect(report.certification.certified).toBe(0)
-      expect(report.entries.find((entry) => entry.id === 'A04').status).toBe('pending')
+      expect(report.entries.find((entry: { id: string }) => entry.id === 'A04').status).toBe(
+        'pending'
+      )
     }
   ))

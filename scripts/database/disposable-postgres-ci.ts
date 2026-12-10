@@ -62,7 +62,7 @@ export type ProofStep =
   | { readonly kind: 'assert-url-present'; readonly name: string }
 
 export const PROOF_MIGRATION_STEPS: readonly ProofStep[] = [
-  { kind: 'command', command: 'node', args: ['scripts/database/database-health.mjs'] },
+  { kind: 'command', command: 'node', args: ['scripts/database/database-health.ts'] },
   {
     kind: 'command',
     command: 'bun',
@@ -104,11 +104,18 @@ export type ProvisionedDatabase = {
   readonly unpooledUrl: string
 }
 
+/** The pending work one auth schema pass found, as the initializer reports it. */
+type AuthSchemaWork = {
+  readonly add: readonly string[]
+  readonly create: readonly string[]
+  readonly indexes: readonly string[]
+}
+
 /** What the merged auth schema initializer reports. */
 export type AuthSchemaResult = {
   readonly applied: boolean
-  readonly before: { readonly add: readonly string[]; readonly create: readonly string[] }
-  readonly after?: { readonly add: readonly string[]; readonly create: readonly string[] }
+  readonly before: AuthSchemaWork
+  readonly after?: AuthSchemaWork
 }
 
 /**
@@ -293,7 +300,7 @@ export type DisposableProofOptions = {
    */
   readonly evidence: 'local-disposable' | 'ci' | 'simulated'
   /**
-   * The CI job's own PostgreSQL service (scripts/database/db-proof-service.mjs), used instead of a container
+   * The CI job's own PostgreSQL service (scripts/database/db-proof-service.ts), used instead of a container
    * where there is no Docker socket. Its administrative URL is the encrypted loopback superuser URL
    * the job's forward serves, and its certificate is the one that server presents. When it is set,
    * no container, Docker command or certificate minting is involved: the service is created for the

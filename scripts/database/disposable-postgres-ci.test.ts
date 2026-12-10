@@ -4,9 +4,9 @@ const BUN_TEST_HEADER = `bun test v${Bun.version}`
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { inspectDatabaseConfiguration } from './database-config.mjs'
-import { assertDatabaseProof, recoveryArtifact } from './fresh-postgres-acceptance/recovery.mjs'
-import { classifyDisposableProofEvidence } from './fresh-postgres-acceptance/evidence.mjs'
+import { inspectDatabaseConfiguration } from './database-config.ts'
+import { assertDatabaseProof, recoveryArtifact } from './fresh-postgres-acceptance/recovery.ts'
+import { classifyDisposableProofEvidence } from './fresh-postgres-acceptance/evidence.ts'
 import { SELF_HOSTED_AUTH_LIFECYCLE_TEST } from '../checks/auth/self-hosted-auth-lifecycle'
 import {
   BACKUP_RESTORE_TEST,
@@ -261,7 +261,7 @@ describe('the disposable PostgreSQL proof', () => {
     await runDisposablePostgresProof(deps, options)
 
     expect(state.commands.map((entry) => entry.args.join(' '))).toEqual([
-      'scripts/database/database-health.mjs',
+      'scripts/database/database-health.ts',
       '--no-env-file run --cwd packages/db db:check',
       '--no-env-file run --cwd packages/db db:verify',
       '--no-env-file --conditions=react-server test packages/db/tests/integration/migrations.test.ts',

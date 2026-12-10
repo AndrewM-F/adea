@@ -10,7 +10,7 @@ import {
   compareReleases,
   main,
   parseRelease,
-} from './live-run-build-check.mjs'
+} from './live-run-build-check.ts'
 
 const SHA = 'a'.repeat(64)
 const repo = mkdtempSync(join(tmpdir(), 'live-run-build-check-'))

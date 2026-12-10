@@ -2,7 +2,7 @@ import 'server-only'
 
 import { createAuthServerAdapter } from '@adea-ai/auth/server'
 import { Effect } from 'effect'
-import { entryAccessResult } from '../lib/entry-access-policy.mjs'
+import { entryAccessResult } from '../lib/entry-access-policy.ts'
 import { createStartRequestContext } from './auth-request-context'
 import { createGateRequestContext, gateScope } from './gate-request-context'
 import { emailAllowlistConfiguredIn, isAllowedEmailIn } from './allowed-emails'

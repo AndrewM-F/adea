@@ -54,6 +54,11 @@ function satisfiesRange(version: string, range: string): boolean {
   )
 }
 
+/** The lowest concrete number a range part names: `x`/`*` and an absent part are 0. */
+function floorOfPart(part: string | undefined): number {
+  return part === undefined || /[xX*]/.test(part) ? 0 : Number(part)
+}
+
 function matchesComparator(version: Version, atom: string): boolean {
   const match = /^(\^|~|>=|<=|>|<|=)?\s*v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?$/.exec(
     atom.trim()
@@ -66,9 +71,8 @@ function matchesComparator(version: Version, atom: string): boolean {
   // The first segment the atom leaves open (3 = fully specified, 0 = "*").
   const unspecifiedAt = rawParts.findIndex((part) => part === undefined || /[xX*]/.test(part))
   const openAt = unspecifiedAt === -1 ? 3 : unspecifiedAt
-  const floor = rawParts.map((part) =>
-    part === undefined || /[xX*]/.test(part) ? 0 : Number(part)
-  ) as Version
+  const floorOf = floorOfPart
+  const floor: Version = [floorOf(match[2]), floorOf(match[3]), floorOf(match[4])]
 
   // A wildcard major ("*", "x") bounds nothing; other operators over it are
   // unknown syntax, so fail closed.

@@ -14,7 +14,7 @@ export type DatabaseEnvironment = Record<string, string | undefined>
 
 // Hosted PostgreSQL must refuse plaintext transport. Loopback is the only host
 // allowed to skip TLS: local development and the disposable CI provisioners
-// (`scripts/database/database-config.mjs` enforces the same rule for the health probe).
+// (`scripts/database/database-config.ts` enforces the same rule for the health probe).
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', '::1', '[::1]', 'localhost'])
 const TLS_REQUIRED_SSL_MODES = new Set(['require', 'verify-ca', 'verify-full'])
 

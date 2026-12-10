@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { isWorktreeOf, updateMainWorktree } from '../scripts/main-worktree.mjs'
+import { isWorktreeOf, updateMainWorktree } from '../scripts/main-worktree.ts'
 import { pullLatestMain } from '../shell/src/dev-pull'
 
 // A runner isolated from this machine's git configuration: the shared agent hooks and any commit

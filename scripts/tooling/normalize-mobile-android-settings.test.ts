@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import {
   normalizeAndroidSettings,
   normalizeMobileAndroidSettings,
-} from './normalize-mobile-android-settings.mjs'
+} from './normalize-mobile-android-settings.ts'
 
 const stable =
   "project(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')"
@@ -36,7 +36,7 @@ describe('portable Capacitor Android settings', () => {
     const manifest = JSON.parse(
       readFileSync(new URL('../../apps/mobile/package.json', import.meta.url), 'utf8')
     )
-    const command = 'node ../../scripts/tooling/normalize-mobile-android-settings.mjs'
+    const command = 'node ../../scripts/tooling/normalize-mobile-android-settings.ts'
     expect(manifest.scripts['capacitor:sync:after']).toBe(command)
     expect(manifest.scripts['capacitor:update:after']).toBe(command)
     expect(

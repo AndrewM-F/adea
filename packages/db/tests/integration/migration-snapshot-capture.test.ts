@@ -40,7 +40,7 @@ import { migrationSnapshotFamilies } from '@adea-ai/types'
 import { sealedBody } from '../fixtures/sealed-body'
 
 // Capture proofs against a disposable PostgreSQL instance dedicated to this
-// run: scripts/ci/test-integration.mjs provisions a throwaway postgres container
+// run: scripts/ci/test-integration.ts provisions a throwaway postgres container
 // and exports its admin URL as MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL. The
 // proofs skip cleanly when that variable is absent and never fall back to the
 // shared DATABASE_URL target. Every proof drives real rows through the domain

@@ -30,7 +30,7 @@ import {
   parseArgs,
   parseVpOutput,
   recordedManifest,
-} from './vite-plus-proof.mjs'
+} from './vite-plus-proof.ts'
 import { expectedId } from '@adea-ai/app-framework/toolchain-identity'
 
 const repoRoot = resolve(import.meta.dir, '../..')
@@ -76,10 +76,11 @@ describe('graphExpectation', () => {
   test('a workspace that gains a build script changes the expectation', () => {
     const fixture = mkdtempSync(join(tmpdir(), 'adea-proof-graph-'))
     try {
-      for (const [name, scripts] of [
+      const workspaces: Array<[string, Record<string, string>]> = [
         ['alpha', { build: 'tsc' }],
         ['beta', {}],
-      ]) {
+      ]
+      for (const [name, scripts] of workspaces) {
         mkdirSync(join(fixture, 'packages', name), { recursive: true })
         writeFileSync(
           join(fixture, 'packages', name, 'package.json'),
@@ -103,42 +104,30 @@ describe('graphExpectation', () => {
 
 describe('matchesPattern', () => {
   test('cold allows no hit and warm needs every task to hit', () => {
-    expect(matchesPattern({ hits: 0, total: 15, missed: [], toolchain: null }, 'cold')).toBe(true)
-    expect(matchesPattern({ hits: 1, total: 15, missed: [], toolchain: null }, 'cold')).toBe(false)
-    expect(matchesPattern({ hits: 15, total: 15, missed: [], toolchain: null }, 'warm')).toBe(true)
-    expect(matchesPattern({ hits: 14, total: 15, missed: [], toolchain: null }, 'warm')).toBe(false)
+    expect(matchesPattern({ hits: 0, total: 15 }, 'cold')).toBe(true)
+    expect(matchesPattern({ hits: 1, total: 15 }, 'cold')).toBe(false)
+    expect(matchesPattern({ hits: 15, total: 15 }, 'warm')).toBe(true)
+    expect(matchesPattern({ hits: 14, total: 15 }, 'warm')).toBe(false)
   })
 
   test('an empty graph is neither cold nor warm', () => {
-    expect(matchesPattern({ hits: 0, total: 0, missed: [], toolchain: null }, 'cold')).toBe(false)
-    expect(matchesPattern({ hits: 0, total: 0, missed: [], toolchain: null }, 'warm')).toBe(false)
+    expect(matchesPattern({ hits: 0, total: 0 }, 'cold')).toBe(false)
+    expect(matchesPattern({ hits: 0, total: 0 }, 'warm')).toBe(false)
   })
 
   test('an expectation makes the run report the graph it ran', () => {
     const graph = { cacheableTasks: 15, totalTasks: 15, taskNames: [] }
     // A run that reports fewer tasks than the graph is not the graph under qualification.
-    expect(
-      matchesPattern({ hits: 15, total: 15, missed: [], toolchain: null }, 'warm', graph)
-    ).toBe(true)
-    expect(
-      matchesPattern({ hits: 14, total: 14, missed: [], toolchain: null }, 'warm', graph)
-    ).toBe(false)
-    expect(matchesPattern({ hits: 0, total: 14, missed: [], toolchain: null }, 'cold', graph)).toBe(
-      false
-    )
+    expect(matchesPattern({ hits: 15, total: 15 }, 'warm', graph)).toBe(true)
+    expect(matchesPattern({ hits: 14, total: 14 }, 'warm', graph)).toBe(false)
+    expect(matchesPattern({ hits: 0, total: 14 }, 'cold', graph)).toBe(false)
   })
 
   test('a partial restore is told apart from a complete one', () => {
     const graph = { cacheableTasks: 15, totalTasks: 15, taskNames: [] }
-    expect(
-      matchesPattern({ hits: 9, total: 15, missed: [], toolchain: null }, 'partial', graph)
-    ).toBe(true)
-    expect(
-      matchesPattern({ hits: 0, total: 15, missed: [], toolchain: null }, 'partial', graph)
-    ).toBe(false)
-    expect(
-      matchesPattern({ hits: 15, total: 15, missed: [], toolchain: null }, 'partial', graph)
-    ).toBe(false)
+    expect(matchesPattern({ hits: 9, total: 15 }, 'partial', graph)).toBe(true)
+    expect(matchesPattern({ hits: 0, total: 15 }, 'partial', graph)).toBe(false)
+    expect(matchesPattern({ hits: 15, total: 15 }, 'partial', graph)).toBe(false)
   })
 })
 
@@ -237,7 +226,7 @@ async function proofEntry(
   args: string[],
   reply: { status: number; stdout: string; stderr: string }
 ) {
-  const script = fileURLToPath(new URL('./vite-plus-proof.mjs', import.meta.url))
+  const script = fileURLToPath(new URL('./vite-plus-proof.ts', import.meta.url))
   const directory = mkdtempSync(join(tmpdir(), 'adea-proof-cli-'))
   const dist = join(repoRoot, 'packages/types/dist')
   const existed = existsSync(dist)
@@ -261,7 +250,7 @@ async function proofEntry(
     ]
     process.env = { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summary }
     process.exitCode = 0
-    await import(`./vite-plus-proof.mjs?entry=${crypto.randomUUID()}`)
+    await import(`./vite-plus-proof.ts?entry=${crypto.randomUUID()}`)
     return {
       status: process.exitCode,
       output: output.mock.calls.flat().join('\n'),

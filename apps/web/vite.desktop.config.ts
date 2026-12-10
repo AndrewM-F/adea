@@ -20,7 +20,7 @@ import {
   protectClientGraph,
   trimZodLocales,
 } from './start/client-bundle.ts'
-import { PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
+import { PUBLIC_ENV_NAMES } from './start/client-policy.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
 
@@ -127,7 +127,7 @@ const livePort = Number(process.env.ADEA_LIVE_VITE_PORT ?? 5179)
  * app. The desktop build retains native workspace components and supplies the
  * cloud origin constant used for its API base and session broker.
  *
- * `ADEA_DESKTOP_CLOUD_ORIGIN` is required: `apps/desktop/scripts/client.mjs`
+ * `ADEA_DESKTOP_CLOUD_ORIGIN` is required: `apps/desktop/scripts/client.ts`
  * validates it from the canonical `cloud-config.mjs` before invoking this
  * config, so no build can silently bake an unapproved origin.
  */
@@ -172,7 +172,7 @@ export default defineConfig(({ command, mode }) => {
       alias: [
         {
           find: /^server-only$/,
-          replacement: fileURLToPath(new URL('./src/start/server-only-shim.mjs', import.meta.url)),
+          replacement: fileURLToPath(new URL('./src/start/server-only-shim.ts', import.meta.url)),
         },
       ],
     },

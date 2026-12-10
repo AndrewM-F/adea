@@ -20,9 +20,9 @@ import {
   dockerCaptureRun,
   dockerDaemonAvailable,
   startCaptureProvisioning,
-} from './capture-provisioning.mjs'
+} from './capture-provisioning.ts'
 
-const helper = resolve(import.meta.dir, 'capture-provisioning.mjs')
+const helper = resolve(import.meta.dir, 'capture-provisioning.ts')
 
 // Records every call to its log, answers the helper's subcommands, and honours SHIM_RM for removal.
 // The hang mode replaces the shell with sleep, so a killed removal leaves no process behind.
@@ -583,7 +583,7 @@ describe('capture provisioning helper', () => {
 
   test('the runner ends by the signal its command ended by, after removing the instance it started', async () => {
     const { environment, log } = environmentFor('ok')
-    const runner = resolve(import.meta.dir, '../orchestration/run-with-capture-provisioning.mjs')
+    const runner = resolve(import.meta.dir, '../orchestration/run-with-capture-provisioning.ts')
     const runnerProcess = Bun.spawn(
       [
         process.execPath,
@@ -631,7 +631,7 @@ describe('startFromCaptureImage deadline', () => {
   }
 
   test('each attempt is told how much of the budget is left, and waits are never longer than that', async () => {
-    const { startFromCaptureImage } = await import('./capture-provisioning.mjs')
+    const { startFromCaptureImage } = await import('./capture-provisioning.ts')
     let clock = 0
     const told: number[] = []
     const slept: number[] = []
@@ -660,7 +660,7 @@ describe('startFromCaptureImage deadline', () => {
   })
 
   test('an exhausted budget stops before the next registry is tried', async () => {
-    const { startFromCaptureImage } = await import('./capture-provisioning.mjs')
+    const { startFromCaptureImage } = await import('./capture-provisioning.ts')
     let clock = 0
     let attempts = 0
     startFromCaptureImage(
@@ -675,6 +675,19 @@ describe('startFromCaptureImage deadline', () => {
     expect(attempts).toBe(2)
   })
 })
+
+/**
+ * The environment an instrumented run gets: exactly `variables`, and nothing inherited.
+ *
+ * The environment is built rather than written as a literal because the generated
+ * `apps/web/cloudflare-env.d.ts` makes six Cloudflare bindings `NodeJS.ProcessEnv`
+ * members, and a clean environment legitimately has none of them.
+ */
+function replacedEnvironment(variables: Record<string, string>): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = { ...process.env }
+  for (const name of Object.keys(environment)) delete environment[name]
+  return Object.assign(environment, variables)
+}
 
 async function withInstrumentedCapture(
   settings: Record<string, string>,
@@ -694,7 +707,7 @@ async function withInstrumentedCapture(
     writeFileSync(log, '')
     writeFileSync(join(directory, 'docker'), script)
     chmodSync(join(directory, 'docker'), 0o755)
-    process.env = {
+    process.env = replacedEnvironment({
       PATH: `${directory}:${pathSuffix}`,
       SHIM_LOG: log,
       SHIM_STATE: join(directory, 'state'),
@@ -702,7 +715,7 @@ async function withInstrumentedCapture(
       SHIM_VOLUME_INSPECT_COUNTER: join(directory, 'volume-inspect-counter'),
       SHIM_RM_COUNTER: join(directory, 'rm-counter'),
       ...settings,
-    }
+    })
     await run(log, (event) =>
       process.listeners(event).filter((listener) => !listeners.get(event)?.has(listener))
     )
@@ -756,6 +769,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
       if (!handle) throw new Error('Stub daemon unavailable')
       try {
         expect(handle.containerName).toBe(registered)
+        if (handle.databaseUrl === null) throw new Error('the handle names no database URL')
         const target = new URL(handle.databaseUrl)
         expect(target.hostname).toBe('127.0.0.1')
         expect(target.port).toBe('54329')
@@ -1321,7 +1335,7 @@ describe('instrumented capture ownership and cleanup with stub Docker', () => {
     const previous = process.env
     let registered = false
     try {
-      process.env = { PATH: noDockerPath }
+      process.env = replacedEnvironment({ PATH: noDockerPath })
       expect(dockerDaemonAvailable()).toBe(false)
       expect(
         startCaptureProvisioning(() => {

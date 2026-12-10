@@ -38,7 +38,7 @@ next to the client, and the shell stops at boot if that record is missing or mal
 release build (`ADEA_DESKTOP_RELEASE_BUILD=true`) targets `https://octy.ink`. Every other build
 targets `http://localhost:3000` unless `ADEA_CLOUD_ORIGIN` names another loopback origin. A
 development build that talks to a hosted origin needs both `ADEA_CLOUD_ORIGIN` and
-`ADEA_ALLOW_HOSTED_CLOUD=true`. `scripts/checks/check-desktop-origins.mjs` enforces this.
+`ADEA_ALLOW_HOSTED_CLOUD=true`. `scripts/checks/check-desktop-origins.ts` enforces this.
 
 ## More
 

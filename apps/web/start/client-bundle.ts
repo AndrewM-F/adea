@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
-import { forbiddenClientModule } from './client-policy.mjs'
+import { forbiddenClientModule } from './client-policy.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url)).replaceAll('\\', '/')
@@ -34,7 +34,7 @@ export const entryFoundationGroups = [
       /\/apps\/web\/src\/lib\/desktop-bridge\.ts$/,
       // Not client.tsx: the entry module stays in the entry chunk, so boot is never the entry itself
       // and the chunks that import boot never import the entry back.
-      /\/apps\/web\/src\/start\/(?:routeTree\.gen\.ts|router\.tsx|search-codec\.mjs)$/,
+      /\/apps\/web\/src\/start\/(?:routeTree\.gen\.ts|router\.tsx|search-codec\.ts)$/,
       BOOT_PAGE_ROUTE_MODULES,
       // The root route's own imports. Left out, they stay in the entry chunk, which imports boot
       // while boot imports them back.
@@ -92,7 +92,7 @@ export const entryFoundationGroups = [
     name: 'mount',
     modules: [
       /\/apps\/web\/src\/components\/workspace-entry\.tsx$/,
-      /\/apps\/web\/src\/start\/(?:workspace-mount\.tsx|workspace-selection\.mjs)$/,
+      /\/apps\/web\/src\/start\/(?:workspace-mount\.tsx|workspace-selection\.ts)$/,
       /\/node_modules\/@adea-ai\/app-framework\/src\/appearance\/(?:appearance-host\.tsx|appearance-preferences\.ts|custom-theme-library\.ts)$/,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/theme\/(?:theme-catalogue-source\.ts|theme-context\.ts|theme-document-core\.ts|theme-persistence\.ts|theme-provider-core\.tsx|theme-provider-lazy\.tsx|theme-provider-value\.ts|theme-state-core\.ts)$/,
       /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:accent-presets\.ts|appearance-font-settings\.ts|font-catalog\.ts|font-zoom\.ts|preference-store\.ts|theme-engine-light\.ts|theme-engine\.ts|theme-surface\.ts)$/,
@@ -230,7 +230,7 @@ export function trimZodLocales(): Plugin {
 // current window origin and same-origin /api/auth path, so give only the
 // client environment an empty public env map. The Worker keeps the real module.
 export function betterAuthBrowserEnv(): Plugin {
-  const shim = fileURLToPath(new URL('./better-auth-browser-env.mjs', import.meta.url))
+  const shim = fileURLToPath(new URL('./better-auth-browser-env.ts', import.meta.url))
   return {
     name: 'adea-better-auth-browser-env',
     enforce: 'pre',
@@ -272,7 +272,7 @@ export const clientCodeSplitting = {
     // browser reaches second runs before zod exists ("is not a constructor"):
     // the relay's sync schemas did, so no sealed message opened and no message
     // could be sent. In a chunk of its own, zod imports nothing of the app and
-    // is always evaluated first. check-client.mjs holds it to that.
+    // is always evaluated first. check-client.ts holds it to that.
     {
       name: 'zod',
       priority: 50,

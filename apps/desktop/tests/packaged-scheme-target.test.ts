@@ -12,7 +12,7 @@
 //      `adea://auth/callback` URL at all.
 //   2. The bundle's embedded `Resources/app/client/adea-desktop-target.json`
 //      is the LOCAL development target the client build records, and the
-//      existing release gate (`apps/desktop/scripts/verify-release-target.mjs`)
+//      existing release gate (`apps/desktop/scripts/verify-release-target.ts`)
 //      REFUSES it: a locally built bundle can never pass the release check.
 //
 // The release branch of the same target contract is proved without a release
@@ -48,7 +48,7 @@ import {
   isLoopbackCloudOrigin,
   parseDesktopTarget,
   serializeDesktopTarget,
-} from '../scripts/cloud-config.mjs'
+} from '../scripts/cloud-config.ts'
 import { findAppBundle } from '../shell/scripts/packaged-install'
 
 const buildRoot = new URL('../shell/build', import.meta.url).pathname
@@ -56,7 +56,7 @@ const buildRoot = new URL('../shell/build', import.meta.url).pathname
 // shared `findAppBundle` is not used to pick it: that helper falls back to
 // any `.app` it finds, which on a stable-only checkout is the stable bundle.
 const DEVELOPMENT_BUNDLE = join('dev-macos-arm64', 'Adea-dev.app')
-const verifierPath = new URL('../scripts/verify-release-target.mjs', import.meta.url).pathname
+const verifierPath = new URL('../scripts/verify-release-target.ts', import.meta.url).pathname
 const shellConfigPath = new URL('../shell/electrobun.config.ts', import.meta.url).pathname
 
 /**

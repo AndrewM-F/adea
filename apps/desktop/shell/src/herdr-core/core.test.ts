@@ -12,8 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-// @ts-expect-error the staging script is plain ESM without declarations
-import { coreTarget, stageHerdrCore } from '../../../scripts/herdr-core.mjs'
+import { coreTarget, stageHerdrCore } from '../../../scripts/herdr-core.ts'
 import {
   CoreError,
   connectCore,

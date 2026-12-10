@@ -3,7 +3,7 @@
 // canonical desktop cloud origin, so the webview never issues a cross-origin
 // API call and every forwarded request still presents the trusted shell origin
 // the cloud's desktop lane requires. The origin literal stays owned by
-// `apps/desktop/scripts/cloud-config.mjs` (scripts/checks/check-desktop-origins.mjs).
+// `apps/desktop/scripts/cloud-config.ts` (scripts/checks/check-desktop-origins.ts).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -11,11 +11,11 @@ import {
   DESKTOP_TARGET_FILE,
   parseDesktopTarget,
   resolveShellCloudOrigin,
-} from '../../scripts/cloud-config.mjs'
+} from '../../scripts/cloud-config.ts'
 
 /**
  * The origin forwarded requests target. It is the origin the client was built
- * for, read from the target record `apps/desktop/scripts/client.mjs` persists
+ * for, read from the target record `apps/desktop/scripts/client.ts` persists
  * next to the client, so one build-time decision drives the client and the
  * shell alike, however the shell is launched. The shell
  * never infers a target from how it was launched:

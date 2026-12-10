@@ -36,7 +36,7 @@ import {
   captureProvisioningImage,
   dockerDaemonAvailable,
   startFromCaptureImage,
-} from '../../smoke/capture-provisioning.mjs'
+} from '../../smoke/capture-provisioning.ts'
 import {
   attachOwnedContainerCleanup,
   authMigrationUrl as authMigrationUrlFor,
@@ -58,10 +58,10 @@ import {
   ensureCanonicalRoles,
 } from '../../../packages/db/tests/fixtures/canonical-boundary'
 import { applyAuthSchema } from '../../../packages/auth/src/schema-init'
-import { classifyDisposableProofEvidence } from '../../database/fresh-postgres-acceptance/evidence.mjs'
-import { pinLocalDockerEndpoint } from '../../database/fresh-postgres-acceptance/policy.mjs'
-import { dbProofService } from '../../database/db-proof-service.mjs'
-import { readCheckoutProvenance } from '../../database/fresh-postgres-acceptance/provenance.mjs'
+import { classifyDisposableProofEvidence } from '../../database/fresh-postgres-acceptance/evidence.ts'
+import { pinLocalDockerEndpoint } from '../../database/fresh-postgres-acceptance/policy.ts'
+import { dbProofService } from '../../database/db-proof-service.ts'
+import { readCheckoutProvenance } from '../../database/fresh-postgres-acceptance/provenance.ts'
 import {
   assertBuiltWorkerDesktopAuthPassed,
   parseAuthLifecycleAssertions,
@@ -287,7 +287,7 @@ async function availablePort(): Promise<number> {
 
 async function main(): Promise<void> {
   // In GitLab CI the job's own TLS PostgreSQL service replaces the container
-  // (scripts/database/db-proof-service.mjs): no Docker command runs, and the database
+  // (scripts/database/db-proof-service.ts): no Docker command runs, and the database
   // connections pin the certificate that service presents. The Worker's own
   // HTTPS certificate is still minted for the run.
   const service = dbProofService(process.env)

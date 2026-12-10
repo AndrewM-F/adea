@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import type { SQL } from 'bun'
 
 import {
   ADEA_NAMES,
@@ -6,7 +7,7 @@ import {
   renamePlan,
   renameStatements,
   rewriteLocalUrls,
-} from './rename-local-database.mjs'
+} from './rename-local-database.ts'
 
 const legacyRoles = [LEGACY_NAMES.admin, LEGACY_NAMES.app, LEGACY_NAMES.migration]
 const adeaRoles = [ADEA_NAMES.admin, ADEA_NAMES.app, ADEA_NAMES.migration]
@@ -88,7 +89,7 @@ describe('rename execution through the local database boundary', () => {
     const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
-    const { renameLocalDatabase } = await import('./rename-local-database.mjs')
+    const { renameLocalDatabase } = await import('./rename-local-database.ts')
     const root = mkdtempSync(join(tmpdir(), 'adea-rename-test-'))
     const web = join(root, 'apps/web')
     mkdirSync(web, { recursive: true })
@@ -114,11 +115,12 @@ describe('rename execution through the local database boundary', () => {
       }
     )
     // SQL uses a callable tagged-template client, including for an IN-list interpolation.
+    // A tagged-template stand-in for Bun's `SQL` class, which a fake cannot be structurally.
     const client = Object.assign(
       (value: TemplateStringsArray | string[]) =>
         Array.isArray(value) && !('raw' in value) ? value : sql(value as TemplateStringsArray),
       { unsafe: sql.unsafe, close: sql.close }
-    )
+    ) as unknown as SQL
     try {
       await renameLocalDatabase({
         port: '55432',
@@ -142,9 +144,10 @@ describe('rename execution through the local database boundary', () => {
 })
 
 test('refuses an occupied legacy database before executing changes and closes the connection', async () => {
-  const { renameLocalDatabase } = await import('./rename-local-database.mjs')
+  const { renameLocalDatabase } = await import('./rename-local-database.ts')
   let closed = false
   let writes = 0
+  // A tagged-template stand-in for Bun's `SQL` class, which a fake cannot be structurally.
   const client = Object.assign(
     (value: TemplateStringsArray | string[]) => {
       if (!('raw' in value)) return value
@@ -163,7 +166,7 @@ test('refuses an occupied legacy database before executing changes and closes th
         closed = true
       },
     }
-  )
+  ) as unknown as SQL
   await expect(
     renameLocalDatabase({ port: '55432', root: '/unused', connect: async () => client })
   ).rejects.toThrow('2 other session(s)')
@@ -172,7 +175,7 @@ test('refuses an occupied legacy database before executing changes and closes th
 })
 
 test('fails closed when neither local administrator can authenticate', async () => {
-  const { renameLocalDatabase } = await import('./rename-local-database.mjs')
+  const { renameLocalDatabase } = await import('./rename-local-database.ts')
   const attempted: string[] = []
   await expect(
     renameLocalDatabase({

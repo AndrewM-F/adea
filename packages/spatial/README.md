@@ -15,7 +15,7 @@ telemetry validation without a rendering engine, binaries, or secrets.
   a separately hosted Agent Sim page. See below.
 - `data/`: tracked scene manifests (`home/`, `work/`), mirrored from the
   engine's `scenes/sim/assets/`; staged into the web public dir by
-  `scripts/build/assets/sync-assets.mjs`.
+  `scripts/build/assets/sync-assets.ts`.
 
 Tracked scene data is a
 public mirror, not proof that every file matches a particular private source

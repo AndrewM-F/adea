@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { machoCodeDigest } from '../../../scripts/macho-code-digest.mjs'
+import { machoCodeDigest } from '../../../scripts/macho-code-digest.ts'
 import { CoreError } from './connection'
 import pin from './pin.json' with { type: 'json' }
 

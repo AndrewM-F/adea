@@ -1,6 +1,6 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
-const { createLiveWorkspaceLifecycle: create } = await import('../scripts/live-workspace.mjs')
+const { createLiveWorkspaceLifecycle: create } = await import('../scripts/live-workspace.ts')
 function fixture(overrides = {}) {
   const events = []
   let callbacks
@@ -112,7 +112,7 @@ test('async shutdown failure is contained, never restarts', async () => {
   assert.deepEqual(f.events.at(-1), ['exit', 1])
   assert.ok(!f.events.includes('install'))
 })
-const { drainProcessGroup } = await import('../scripts/live-workspace.mjs')
+const { drainProcessGroup } = await import('../scripts/live-workspace.ts')
 const missing = () => Object.assign(new Error('gone'), { code: 'ESRCH' })
 test('early leader exit does not release surviving descendant; waits for group after KILL', async () => {
   let time = 0,
@@ -167,7 +167,7 @@ test('absent group completes; EPERM and invalid pid fail closed', async () => {
   )
   await assert.rejects(drainProcessGroup(undefined), /Missing/)
 })
-const { createGroupDrainer, restartLiveShell } = await import('../scripts/live-workspace.mjs')
+const { createGroupDrainer, restartLiveShell } = await import('../scripts/live-workspace.ts')
 test('restart waits for surviving group despite exited leader; removes before replacement', async () => {
   const group = { pid: 42, exitCode: 0 }
   const groups = new Set([group])

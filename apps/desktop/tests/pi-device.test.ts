@@ -67,7 +67,7 @@ import {
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 import { desktopHeaders } from '../shell/src/pi-device/relay-keyring'
 import type { startPiDeviceSync } from '../shell/src/pi-device/sync'
-import { stagePiHostBundle } from '../scripts/stage-shell.mjs'
+import { stagePiHostBundle } from '../scripts/stage-shell.ts'
 
 const WORKSPACE = '3f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'

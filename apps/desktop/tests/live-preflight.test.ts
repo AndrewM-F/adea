@@ -15,7 +15,7 @@ import {
   staleInstancePids,
   targetTracking,
   updateWorkspace,
-} from '../scripts/live-preflight.mjs'
+} from '../scripts/live-preflight.ts'
 
 /** A fake command runner that records calls and answers from a table. */
 function fakeRun(answers = {}) {
@@ -39,7 +39,7 @@ const SHELL =
 const HELPER =
   '/Applications/ADEs/Adea (Dev).app/Contents/Resources/app/herdr-core/herdr-core serve'
 /** The runner owns an instance; without one, whatever the bundle runs is left over. */
-const RUNNER = '/repo/apps/desktop/scripts/live.mjs --hosted'
+const RUNNER = '/repo/apps/desktop/scripts/live.ts --hosted'
 
 describe('developer app preflight', () => {
   describe('target tracking', () => {
@@ -329,7 +329,7 @@ describe('developer app preflight', () => {
   describe('launcher exit', () => {
     test('every bundle pid is reaped on exit, and none is stale while a runner lives', () => {
       const live = psTable(
-        [700, 1, '/repo/apps/desktop/scripts/live.mjs'],
+        [700, 1, '/repo/apps/desktop/scripts/live.ts'],
         [701, 700, SHELL],
         [702, 701, HELPER],
         [900, 1, '/Applications/Adea.app/Contents/MacOS/bun']
@@ -350,7 +350,7 @@ describe('developer app preflight', () => {
         [600, 1, '/Applications/ADEs/Adea (Dev).app/Contents/MacOS/applet'],
         [650, 1, '/bin/zsh -l /Applications/ADEs/Adea (Dev).app/Contents/Resources/run-dev.sh'],
         [660, 1, '/bin/zsh -l /Applications/ADEs/Adea (Dev).app/Contents/MacOS/developer-app'],
-        [700, 650, '/repo/apps/desktop/scripts/live.mjs'],
+        [700, 650, '/repo/apps/desktop/scripts/live.ts'],
         [701, 700, SHELL],
         [702, 701, HELPER]
       )

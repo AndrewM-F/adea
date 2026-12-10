@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test'
 
-import { runOwnedSmoke, smokeBounds } from './capture-provisioning-run.mjs'
+import { runOwnedSmoke, smokeBounds } from './capture-provisioning-run.ts'
 
 const owned = 'adea-capture-prov-0123456789ab'
 // Short bounds keep the timeout paths fast. Every other bound is the real one.

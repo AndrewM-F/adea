@@ -52,7 +52,7 @@ import { sealedMessage } from '../test/fixtures/sealed-body'
 // browser experiences them. What it deliberately does NOT cover: the
 // email-and-password provider sign-in form — that flow needs the hosted auth
 // auth provider and stays in the hosted acceptance lane
-// (apps/web/start/acceptance-sign-in.mjs). The temporary-session class minted
+// (apps/web/start/acceptance-sign-in.ts). The temporary-session class minted
 // here is the only account class the local lane can issue, and it exercises
 // the identical principal resolution the provider sessions flow through.
 //
@@ -64,7 +64,7 @@ import { sealedMessage } from '../test/fixtures/sealed-body'
 
 // Same fallback contract as playwright.config.ts: CI provides DATABASE_URL;
 // local shells fall back to the compose Postgres that `bun run test:e2e`
-// starts (scripts/e2e/e2e-setup.mjs).
+// starts (scripts/e2e/e2e-setup.ts).
 const databaseUrl =
   process.env.DATABASE_URL ??
   'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable'

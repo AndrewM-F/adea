@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { REUSE_DECISION, REUSE_REFUSAL } from '../dev-runtime/dev-resource-reuse.mjs'
+import { REUSE_DECISION, REUSE_REFUSAL } from '../dev-runtime/dev-resource-reuse.ts'
 import {
   dockerResourceInventory,
   ignoredContent,
@@ -24,7 +24,7 @@ import {
   proofForIgnoredPath,
   remoteBranchHeads,
   worktreesOf,
-} from '../dev-runtime/dev-resource-reuse-report.mjs'
+} from '../dev-runtime/dev-resource-reuse-report.ts'
 
 const scratch: string[] = []
 let dockerSequence = 0
@@ -92,7 +92,7 @@ afterAll(() => {
 
 describe('resource report command boundaries', () => {
   test('Docker inventories parse labelled and unlabelled containers and volumes', () => {
-    const calls: string[][] = []
+    const calls: (readonly string[])[] = []
     const inventory = dockerResourceInventory((_command, args) => {
       calls.push(args)
       return args[0] === 'ps'
@@ -342,10 +342,25 @@ describe('resource report command boundaries', () => {
       [
         {
           path: '/unresolvable/checkout',
+          physicalPath: null,
+          physicalPathResolved: false,
           head: 'abc',
+          branch: null,
           localChanges: false,
           ignoredUnknown: [],
-          origin: { fresh: true, containsHead: true },
+          ignoredUnreadable: false,
+          ignoredProofs: {},
+          ignoredContent: {},
+          published: false,
+          sizeBytes: null,
+          origin: {
+            fresh: true,
+            containsHead: true,
+            remoteBranchPresent: true,
+            remoteSha: 'abc',
+            fetchedSha: 'abc',
+            bound: true,
+          },
         },
       ],
       [lease],
@@ -367,7 +382,7 @@ describe('resource report command boundaries', () => {
     mkdirSync(leases)
     const reportPath = join(root, 'docker-report.json')
     const dockerPath = fakeDocker(root, 'exit 7')
-    const reportScript = join(import.meta.dir, '../dev-runtime/dev-resource-reuse-report.mjs')
+    const reportScript = join(import.meta.dir, '../dev-runtime/dev-resource-reuse-report.ts')
     const dockerResult = spawnSync(
       process.execPath,
       [reportScript, '--repo', repo, '--lease-dir', leases, '--report', reportPath],

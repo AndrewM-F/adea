@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { CLIENT_BUNDLE_BUDGETS } from '../build/client-bundle-budgets.mjs'
+import { CLIENT_BUNDLE_BUDGETS } from '../build/client-bundle-budgets.ts'
 import {
   AXE_TAGS,
   INVENTORY_PATH,
@@ -20,17 +20,18 @@ import {
   runUnit,
   summarizeAxe,
   unitVerdict,
-} from './readiness-evidence.mjs'
+  type InventoryMethod,
+} from './readiness-evidence.ts'
 
 const inventory = JSON.parse(readFileSync(INVENTORY_PATH, 'utf8'))
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 const existsAll = () => true
 const RECORDED_PATH = join(ROOT, 'docs/evidence/m18-1224-recorded-runs-2026-10-10.json')
 const BUNDLE_PATH = join(ROOT, 'docs/evidence/m18-1224-client-bundle-main-2026-10-10.json')
-const AUDIT_PATH = join(ROOT, 'scripts/e2e/audit-a11y-dev-view.mjs')
+const AUDIT_PATH = join(ROOT, 'scripts/e2e/audit-a11y-dev-view.ts')
 const VERDICT_STATUSES = ['pass', 'fail', 'partial', 'invalid', 'present', 'absent']
 const CHECK_BUNDLE = 'bun run --cwd apps/web start:check-bundle'
-const AUDIT = 'bun scripts/e2e/audit-a11y-dev-view.mjs --base-url http://127.0.0.1:3217 --strict'
+const AUDIT = 'bun scripts/e2e/audit-a11y-dev-view.ts --base-url http://127.0.0.1:3217 --strict'
 
 type Json = Record<string, unknown>
 type Impact = 'critical' | 'serious' | 'moderate' | 'minor'
@@ -84,7 +85,7 @@ const surfaceEntries = (names: string[], counts = zero(), violations: Json[] = [
     violations,
   }))
 
-/** A complete strict audit artifact with no violations, shaped as scripts/e2e/audit-a11y-dev-view.mjs writes it. */
+/** A complete strict audit artifact with no violations, shaped as scripts/e2e/audit-a11y-dev-view.ts writes it. */
 function auditArtifact(overrides: Json = {}): Json {
   return {
     schemaVersion: 1,
@@ -126,12 +127,17 @@ function withViolation(impact: Impact, nodeCount: number): Json {
   return auditArtifact({ surfaces, totals: counts, blockingViolations: blocking })
 }
 
-const tinyCriterion = (id: string, category: string, method: Json) => ({
+const tinyCriterion = (
+  id: string,
+  category: string,
+  method: Omit<InventoryMethod, 'probes' | 'keys' | 'files'> &
+    Partial<Pick<InventoryMethod, 'probes' | 'keys' | 'files'>>
+) => ({
   id,
   category,
   source: 'test',
   criterion: 'test',
-  method,
+  method: { probes: [], keys: [], files: [], ...method },
 })
 
 function tinyInventory() {
@@ -285,7 +291,7 @@ describe('bundle budgets', () => {
   test('a report at the ceiling passes and one raw byte over fails with that check named', () => {
     const atLimit = evaluateBundle(bundleReport(), ['total', 'startup', 'views.chat'])
     expect(atLimit.map((entry) => entry.status)).toEqual(['pass', 'pass', 'pass'])
-    expect(atLimit[0].headroom.rawBytes).toBe(0)
+    expect(atLimit[0].headroom?.rawBytes).toBe(0)
 
     const over = evaluateBundle(
       bundleReport({ clientJavaScriptBytes: CLIENT_BUNDLE_BUDGETS.total.rawBytes + 1 }),
@@ -351,7 +357,7 @@ describe('axe contract', () => {
         },
       ],
     })
-    expect(summarizeAxe(failed, { exitCode: 0 }).problems.join('\n')).toContain('chat failed')
+    expect(summarizeAxe(failed, { exitCode: 0 }).problems?.join('\n')).toContain('chat failed')
     expect(summarizeAxe(auditArtifact({ strict: false }), { exitCode: 0 }).problems).toContain(
       'the audit must run with --strict'
     )
@@ -398,7 +404,7 @@ describe('axe contract', () => {
       totals: { ...zero(), serious: 1 },
       blockingViolations: 1,
     })
-    expect(summarizeAxe(orphan, { exitCode: 2 }).problems.join('\n')).toContain(
+    expect(summarizeAxe(orphan, { exitCode: 2 }).problems?.join('\n')).toContain(
       'chat counts.serious disagrees with its violations'
     )
     expect(
@@ -419,7 +425,7 @@ describe('axe contract', () => {
           : { surface, url: 'http://127.0.0.1:3217/', counts: zero(), violations: [] }
       ),
     })
-    expect(summarizeAxe(malformed, { exitCode: 0 }).problems.join('\n')).toContain(
+    expect(summarizeAxe(malformed, { exitCode: 0 }).problems?.join('\n')).toContain(
       'chat has a malformed violation'
     )
   })
@@ -432,9 +438,11 @@ describe('axe contract', () => {
     expect(summarizeAxe(auditArtifact()).problems).toContain('exitCode is required')
   })
 
-  test('the scan contract matches scripts/e2e/audit-a11y-dev-view.mjs', () => {
+  test('the scan contract matches scripts/e2e/audit-a11y-dev-view.ts', () => {
     const audit = readFileSync(AUDIT_PATH, 'utf8')
-    expect(audit).toContain(`const WCAG_TAGS = [${AXE_TAGS.map((tag) => `'${tag}'`).join(', ')}]`)
+    // The audit declares the tag list as a `const`, with or without a type annotation.
+    const tags = /const WCAG_TAGS(?:\s*:[^=]+)? = \[([^\]]+)\]/.exec(audit)
+    expect(tags?.[1]).toBe(AXE_TAGS.map((tag) => `'${tag}'`).join(', '))
     for (const line of [
       'schemaVersion: 1,',
       "lane: 'audit-a11y-dev-view',",
@@ -674,7 +682,7 @@ describe('measurement provenance', () => {
           status: 'measured',
           seconds: 12,
           revision: repo.first,
-          command: 'node scripts/checks/check-docs.mjs',
+          command: 'node scripts/checks/check-docs.ts',
           exitCode: 0,
         },
       },

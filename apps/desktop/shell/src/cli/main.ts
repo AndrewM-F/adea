@@ -12,7 +12,7 @@ import {
   parseDesktopTarget,
   resolveCloudOrigin,
   resolveShellCloudOrigin,
-} from '../../../scripts/cloud-config.mjs'
+} from '../../../scripts/cloud-config.ts'
 // Each command loads only the modules it uses (`await import` in its case below): `adea --help`
 // and `adea status` start without the Pi device, the updater or the relay, which `serve` needs.
 import type { CloudWorkspaceEntry } from '../dev-runtime/channel/identity'

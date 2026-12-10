@@ -8,16 +8,16 @@ const read = (path: string) => readFileSync(join(root, path), 'utf8')
 
 /** The files this lane owns. Every one of them is read, so a renamed file cannot slip past the guard. */
 const scope = [
-  'scripts/orchestration/vp-local-run.mjs',
+  'scripts/orchestration/vp-local-run.ts',
   'scripts/orchestration/vp-local-run.test.ts',
-  'scripts/build/cache/vp-r2-cache.mjs',
-  'scripts/build/cache/vp-r2-cache.cbor.mjs',
-  'scripts/build/cache/vp-r2-cache-fixtures.mjs',
-  'scripts/build/cache/vp-r2-cache-replay.mjs',
-  'scripts/build/cache/vp-r2-cache-transfer.mjs',
-  'scripts/build/cache/vp-r2-cache-transfer-fixtures.mjs',
-  'scripts/orchestration/vite-plus-proof.mjs',
-  'scripts/orchestration/orch-graph.mjs',
+  'scripts/build/cache/vp-r2-cache.ts',
+  'scripts/build/cache/vp-r2-cache.cbor.ts',
+  'scripts/build/cache/vp-r2-cache-fixtures.ts',
+  'scripts/build/cache/vp-r2-cache-replay.ts',
+  'scripts/build/cache/vp-r2-cache-transfer.ts',
+  'scripts/build/cache/vp-r2-cache-transfer-fixtures.ts',
+  'scripts/orchestration/vite-plus-proof.ts',
+  'scripts/orchestration/orch-graph.ts',
   'scripts/fixtures/retired-github-workflows/task-cache-qualification.yml',
 ]
 
@@ -71,7 +71,7 @@ describe('the shared R2 transport stays off and local', () => {
   })
 
   test("the transport's fallback is the caller's own local cache, not another service", () => {
-    const transport = read('scripts/build/cache/vp-r2-cache.mjs')
+    const transport = read('scripts/build/cache/vp-r2-cache.ts')
     // Every refusal is a result with a fallback flag, and the caller keeps what it has locally.
     expect(transport).toContain('fallback: true')
     expect(transport).toContain('keeps its local cache')

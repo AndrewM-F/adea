@@ -151,7 +151,7 @@ The Adea cloud at `octy.ink` and the Agent Sim frame host run as Cloudflare Work
 would by default keep an invocation log for every request, with the visitor's country, request
 headers and full URL, and a trace of each subrequest. Both are off in the deploy configs
 (`apps/web/wrangler.jsonc`, `apps/web/cloudflare.config.ts`,
-`scripts/build/write-sim-host-wrangler-config.mjs`):
+`scripts/build/write-sim-host-wrangler-config.ts`):
 
 - No invocation logs and no traces.
 - Query strings are redacted from what is kept.

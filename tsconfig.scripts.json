@@ -1,0 +1,20 @@
+{
+  // The repository's root tooling: operator scripts, release and evidence lanes, fixtures.
+  // No workspace owns these files, so nothing type checked them until this project existed.
+  // `scripts/unit-gate-fixtures` is excluded: those plain-JavaScript fixtures exist to test the
+  // task runner without a build step.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // Keep checking TypeScript callers of the remaining Node-native JavaScript modules.
+    "allowJs": true,
+    // The scripts import each other by their real extension: node and bun run them directly.
+    "allowImportingTsExtensions": true,
+    // ES2024 for `String.prototype.toWellFormed`, which the node 26 runtime has.
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["bun-types"]
+  },
+  // The desktop build tooling lives outside the workspace that owns the shell project.
+  "include": ["scripts/**/*.ts", "apps/desktop/scripts/**/*.ts"],
+  "exclude": ["node_modules", "dist", "scripts/unit-gate-fixtures/**"]
+}

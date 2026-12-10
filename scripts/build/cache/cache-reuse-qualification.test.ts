@@ -52,14 +52,15 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import {
+  type CachePlan,
   ensurePrivateDirectory,
   environmentKey,
   planCache,
   readVitePlusVersion,
   withGitExcludesFile,
-} from '../../orchestration/vp-local-run.mjs'
-import { matchesPattern, parseVpOutput } from '../../orchestration/vite-plus-proof.mjs'
-import { mergeRequestChangedPaths } from '../../ci/ci-changed-paths.mjs'
+} from '../../orchestration/vp-local-run.ts'
+import { matchesPattern, parseVpOutput } from '../../orchestration/vite-plus-proof.ts'
+import { mergeRequestChangedPaths } from '../../ci/ci-changed-paths.ts'
 import { binaryVersion, findPinnedBinary, pinnedVersions } from '../../tooling/pinned-toolchain'
 
 const repoRoot = resolve(import.meta.dirname, '../../..')
@@ -147,7 +148,7 @@ const toolchainMatches = toolchainMismatch().length === 0
  * build and task configuration, and the package manifests the task graph is read from.
  */
 const qualificationInputs = [
-  /^scripts\/(orchestration\/(vp-local-run|vite-plus-proof)|ci\/ci-changed-paths)\.mjs$/,
+  /^scripts\/(orchestration\/(vp-local-run|vite-plus-proof)|ci\/ci-changed-paths)\.ts$/,
   /^scripts\/build\/cache\/cache-reuse-qualification\.test\.ts$/,
   /^\.mise\.toml$/,
   /^bun\.lockb?$/,
@@ -193,7 +194,7 @@ interface Run {
 async function runWrapper(
   root: string,
   cacheHome: string,
-  extraEnv: Record<string, string> = {},
+  extraEnv: Record<string, string | undefined> = {},
   task: string = TASK
 ): Promise<Run> {
   const env = { ...process.env, ...extraEnv }
@@ -209,7 +210,7 @@ async function runWrapper(
   // Asynchronous, so the real cases below can run at the same time: each has its own checkout and
   // cache home, and a blocking spawn would hold every other case's run behind this one.
   const child = await new Promise<{ status: number | null; output: string }>((settle) => {
-    const run = spawn(nodeBinary().path, [join(root, 'scripts', 'orchestration', 'vp-local-run.mjs'), task], {
+    const run = spawn(nodeBinary().path, [join(root, 'scripts', 'orchestration', 'vp-local-run.ts'), task], {
       cwd: root,
       env,
       timeout: 600_000,
@@ -246,8 +247,15 @@ afterAll(() => {
 interface DisposableCheckout {
   path: string
   /** The environment the runs of this checkout need, and nothing more. */
-  env: Record<string, string>
+  env: Record<string, string | undefined>
   remove: () => void
+}
+
+/** The directory a shared cache plan names; a bypass plan names none, and must not pass silently. */
+function directoryOf(plan: CachePlan): string {
+  if (plan.mode === 'bypass')
+    throw new Error(`expected a shared cache plan, not bypass: ${plan.reason}`)
+  return plan.directory
 }
 
 /**
@@ -464,7 +472,7 @@ function assertScanComplete(scan: CacheScan): void {
 describe('which merge requests run the real qualification', () => {
   test('only a change to one of its inputs runs it in a merge request; anything else always runs it', () => {
     const runs = (paths: string[]) => qualificationAffected(() => paths, true)
-    expect(runs(['scripts/orchestration/vp-local-run.mjs'])).toBe(true)
+    expect(runs(['scripts/orchestration/vp-local-run.ts'])).toBe(true)
     expect(runs(['bun.lock'])).toBe(true)
     expect(runs(['packages/types/package.json'])).toBe(true)
     expect(runs(['apps/web/vite.config.ts'])).toBe(true)
@@ -558,8 +566,8 @@ describe('the cache key separates every build-relevant identity', () => {
       const first = planCache(base)
       expect(first.mode).toBe('working')
       const changed = planCache({ ...base, vitePlusVersion: '1.2.9' })
-      expect(changed.directory).not.toBe(first.directory)
-      expect(planCache(base).directory).toBe(first.directory)
+      expect(directoryOf(changed)).not.toBe(directoryOf(first))
+      expect(directoryOf(planCache(base))).toBe(directoryOf(first))
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

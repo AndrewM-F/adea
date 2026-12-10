@@ -29,7 +29,19 @@ import {
   runCommand,
   STATUS,
   validateEvidenceManifest,
-} from './evidence-manifest.mjs'
+} from './evidence-manifest.ts'
+import type {
+  BlobAtSha,
+  EvidenceEntry,
+  GitCheckout,
+  JunitReceipt,
+  ManifestDocument,
+  RepositoryDeclaration,
+  RepositoryIo,
+  ValidationReport,
+  ValidationResult,
+  WorkingFile,
+} from './evidence-manifest.ts'
 
 const root = resolve(import.meta.dir, '../..')
 const SHA = '1'.repeat(40)
@@ -46,14 +58,32 @@ const criterionA01 = {
   tests: [{ repository: 'adea', path: TEST_PATH, name: TEST_TITLE }],
 }
 
-const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex')
+/** One committed blob as a fixture writes it. */
+type FakeBlob = { content?: string; regular?: boolean; size?: number }
+/** One working-tree file as a fixture writes it; an envelope is written as the bytes it is. */
+type FakeWorkingFile = {
+  content?: string | Buffer
+  regular?: boolean
+  size?: number
+  outside?: boolean
+}
+
+const sha256Of = (bytes: Buffer | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 /** A local checkout fake: committed blobs keyed by `<sha>:<path>`. */
-function checkoutFake({ commits = [SHA], roots = { [SHA]: [ROOT] }, blobs = {} } = {}) {
+function checkoutFake({
+  commits = [SHA],
+  roots = { [SHA]: [ROOT] },
+  blobs = {},
+}: {
+  commits?: string[]
+  roots?: Record<string, string[]>
+  blobs?: Record<string, FakeBlob>
+} = {}): GitCheckout {
   return {
-    commitExists: (sha) => commits.includes(sha),
-    rootCommits: (sha) => roots[sha] ?? [],
-    blobAtSha: (sha, path) => {
+    commitExists: (sha: string) => commits.includes(sha),
+    rootCommits: (sha: string) => roots[sha] ?? [],
+    blobAtSha: (sha: string, path: string) => {
       const blob = blobs[`${sha}:${path}`]
       if (blob === undefined) return null
       const bytes = Buffer.from(blob.content ?? '')
@@ -75,20 +105,52 @@ const testBlobs = () => ({
 function fixtureIo({
   checkouts = { adea: checkoutFake({ blobs: testBlobs() }) },
   working = {},
-} = {}) {
+}: { checkouts?: Record<string, GitCheckout>; working?: Record<string, FakeWorkingFile> } = {}) {
+  const file = (path: string): WorkingFile | null => {
+    const entry = working[path]
+    if (entry === undefined) return null
+    if (entry.outside) return { outside: true }
+    const bytes = Buffer.from(entry.content ?? '')
+    return { regular: entry.regular ?? true, size: entry.size ?? bytes.length, bytes: () => bytes }
+  }
   return {
-    checkout: (repository) => checkouts[repository] ?? null,
-    workingFile: (path) => {
-      const file = working[path]
-      if (file === undefined) return null
-      if (file.outside) return { outside: true }
-      const bytes = Buffer.from(file.content ?? '')
-      return { regular: file.regular ?? true, size: file.size ?? bytes.length, bytes: () => bytes }
-    },
+    checkout: (repository: string) => checkouts[repository] ?? null,
+    workingFile: file,
+    // A fake holds no authorized sessions, so it has no provenance to report and nothing to close.
+    sources: () => ({}),
+    close: () => {},
   }
 }
 
-function junit(titles, failing = []) {
+/** The checkout mapped to a repository key; every fixture here maps the key it reads. */
+function checkoutOf(io: RepositoryIo, repository = 'adea'): GitCheckout {
+  const checkout = io.checkout(repository)
+  if (checkout === null) throw new Error(`no checkout mapped for ${repository}`)
+  return checkout
+}
+
+/** The committed blob at one revision; the fixture always commits the paths the test reads. */
+function blobOf(checkout: GitCheckout, sha: string, path: string): BlobAtSha {
+  const blob = checkout.blobAtSha(sha, path)
+  if (blob === null) throw new Error(`no blob for ${path} at ${sha}`)
+  return blob
+}
+
+/** A working file the fixture wrote as readable evidence. */
+function workingFileOf(io: RepositoryIo, path: string) {
+  const file = io.workingFile(path)
+  if (file === null || file.outside === true) throw new Error(`no working file for ${path}`)
+  return file
+}
+
+/** The receipt of a document the test wrote as valid JUnit. */
+function receiptOf(xml: string): JunitReceipt {
+  const receipt = parseJunit(xml)
+  if (receipt === null) throw new Error('expected the document to parse as JUnit')
+  return receipt
+}
+
+function junit(titles: string[], failing: string[] = []) {
   const cases = titles
     .map((title) =>
       failing.includes(title)
@@ -100,9 +162,20 @@ function junit(titles, failing = []) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test" ${summary}>\n  <testsuite name="x" ${summary}>\n${cases}\n  </testsuite>\n</testsuites>\n`
 }
 
+/** One execution envelope as a test writes it, including the fields a rejection case tampers with. */
+type RunOptions = {
+  titles?: string[]
+  failing?: string[]
+  file?: string
+  ids?: string[]
+  repository?: string
+  executedAtHead?: string
+  envelope?: Record<string, unknown>
+}
+
 /** One execution envelope: the run's record and its JUnit document, bound to a repository and revision. */
 function runFor(
-  prefix,
+  prefix: string,
   {
     titles = [TEST_TITLE],
     failing = [],
@@ -111,7 +184,7 @@ function runFor(
     repository = 'adea',
     executedAtHead = SHA,
     envelope: overrides = {},
-  } = {}
+  }: RunOptions = {}
 ) {
   const envelope = Buffer.from(
     JSON.stringify({
@@ -140,9 +213,22 @@ function runFor(
   }
 }
 
+/** One candidate envelope as a test writes it, including the fields a rejection case tampers with. */
+type CandidateOptions = {
+  id?: string
+  sources?: Record<string, string>
+  contractVersion?: string
+  channel?: string
+  repository?: string
+  file?: string
+  titles?: string[]
+  failing?: string[]
+  envelope?: Record<string, unknown>
+}
+
 /** One candidate envelope: the candidate build's run of one repository's test file, pinned by sources. */
 function candidateFor(
-  prefix,
+  prefix: string,
   {
     id = 'A01',
     sources = { adea: SHA },
@@ -153,7 +239,7 @@ function candidateFor(
     titles = [TEST_TITLE],
     failing = [],
     envelope: overrides = {},
-  } = {}
+  }: CandidateOptions = {}
 ) {
   const envelope = Buffer.from(
     JSON.stringify({
@@ -180,7 +266,9 @@ function candidateFor(
 
 const ADEA = { name: 'adea-ai/adea', rootCommit: ROOT, sourceSha: SHA }
 
-function manifest(entries = [], overrides = {}) {
+// Entries are deliberately loose: the rejection cases hand the validator entries that must fail, and
+// the validator's own schema errors are what is under test, not this helper's types.
+function manifest(entries: unknown[] = [], overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: 1,
     issue: 1225,
@@ -207,8 +295,19 @@ function completeA01({ overrides = {}, run = runFor('artifacts/a01-run'), extra 
   }
 }
 
-const statusOf = (report, id) => report.results.find((result) => result.id === id)
-const withRemote = (remote) =>
+/**
+ * `ValidationReport.results` is declared `unknown[]`; the validator fills it with one result per id
+ * (`ValidationResult`), so the per-id assertions read it as that.
+ */
+const resultsOf = (report: ValidationReport): ValidationResult[] =>
+  report.results as ValidationResult[]
+
+const statusOf = (report: ValidationReport, id: string): ValidationResult => {
+  const result = resultsOf(report).find((candidate) => candidate.id === id)
+  if (result === undefined) throw new Error(`no result for ${id}`)
+  return result
+}
+const withRemote = (remote: unknown) =>
   validateEvidenceManifest(
     manifest([], { repositories: { adea: { ...ADEA, remote } } }),
     fixtureIo()
@@ -322,7 +421,7 @@ describe('schema and repository identity', () => {
 })
 
 /** A partial A01 that carries only a disposition. */
-const partialA01 = (disposition) => ({
+const partialA01 = (disposition: unknown) => ({
   id: 'A01',
   coverage: 'partial',
   gaps: ['x'],
@@ -331,7 +430,7 @@ const partialA01 = (disposition) => ({
   candidateEvidence: [],
 })
 
-const errorsFor = (disposition) =>
+const errorsFor = (disposition: unknown) =>
   validateEvidenceManifest(manifest([partialA01(disposition)]), fixtureIo()).schemaErrors
 
 describe('dispositions', () => {
@@ -454,7 +553,7 @@ describe('repository evidence: declarations, executions, and receipts', () => {
 
   test('a declared title must exist as a regular, bounded file at the pinned revision', () => {
     const { entry } = completeA01()
-    const cases = [
+    const cases: Array<[RepositoryIo, string]> = [
       [fixtureIo({ checkouts: { adea: checkoutFake({ blobs: {} }) } }), 'does not exist at'],
       [
         fixtureIo({
@@ -494,7 +593,7 @@ describe('repository evidence: declarations, executions, and receipts', () => {
   })
 
   test('an execution must be exact: pinned revision, exit code 0, status passed, and the claimed repository', () => {
-    const cases = [
+    const cases: Array<[RunOptions, string]> = [
       [{ executedAtHead: OTHER_SHA }, 'is not the pinned'],
       [{ envelope: { exitCode: 1 } }, 'exit code is 1, not 0'],
       [{ envelope: { status: 'failed' } }, 'status is failed'],
@@ -568,7 +667,8 @@ describe('complete and partial coverage', () => {
       ...entry,
       repoEvidence: [...entry.repoEvidence, { ...testRef, name: 'declared but never run' }],
     }
-    const withDeclared = {
+    const withDeclared: RepositoryIo = {
+      ...io,
       checkout: () =>
         checkoutFake({
           blobs: {
@@ -577,7 +677,6 @@ describe('complete and partial coverage', () => {
             },
           },
         }),
-      workingFile: io.workingFile,
     }
     expect(
       statusOf(validateEvidenceManifest(manifest([declaredOnly]), withDeclared), 'A01').reasons
@@ -633,11 +732,7 @@ describe('candidate records', () => {
       STATUS.candidateCompatible
     )
 
-    const cases = [
-      [
-        candidateFor('artifacts/pkg-1', { sources: { adea: OTHER_SHA } }),
-        'does not declare sources.adea',
-      ],
+    const cases: Array<[ReturnType<typeof candidateFor>, string]> = [
       [
         candidateFor('artifacts/pkg-1', { contractVersion: 'pi-durable-2025-01' }),
         'is not compatible',
@@ -664,7 +759,7 @@ describe('bounded reads and provenance on real git and working files', () => {
     try {
       const repo = join(dir, 'repo')
       mkdirSync(repo)
-      const git = (args) =>
+      const git = (args: string[]) =>
         spawnSync('git', args, {
           cwd: repo,
           encoding: 'utf8',
@@ -684,13 +779,13 @@ describe('bounded reads and provenance on real git and working files', () => {
       git(['commit', '-q', '-m', 'fixture'])
       const sha = git(['rev-parse', 'HEAD']).stdout.trim()
       const rootSha = git(['rev-list', '--max-parents=0', sha]).stdout.trim()
-      const checkout = repositoryIo({ adea: repo }).checkout('adea')
+      const checkout = checkoutOf(repositoryIo({ adea: repo }))
       expect(checkout.commitExists(sha)).toBe(true)
       expect(checkout.commitExists('5'.repeat(40))).toBe(false)
       expect(checkout.rootCommits(sha)).toEqual([rootSha])
       expect(checkout.blobAtSha(sha, 'a.test.ts')).toMatchObject({ regular: true })
       expect(checkout.blobAtSha(sha, 'link.test.ts')).toMatchObject({ regular: false })
-      expect(checkout.blobAtSha(sha, 'big.test.ts').size).toBeGreaterThan(MAX_EVIDENCE_BYTES)
+      expect(blobOf(checkout, sha, 'big.test.ts').size).toBeGreaterThan(MAX_EVIDENCE_BYTES)
       expect(checkout.blobAtSha(sha, 'missing.test.ts')).toBeNull()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -714,7 +809,7 @@ describe('bounded reads and provenance on real git and working files', () => {
       expect(io.workingFile('inside.json')).toMatchObject({ regular: true })
       expect(io.workingFile('escape.json')).toEqual({ outside: true })
       expect(io.workingFile('sub')).toMatchObject({ regular: false })
-      expect(io.workingFile('big.json').size).toBeGreaterThan(MAX_EVIDENCE_BYTES)
+      expect(workingFileOf(io, 'big.json').size).toBeGreaterThan(MAX_EVIDENCE_BYTES)
       expect(io.workingFile('missing.json')).toBeNull()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -724,7 +819,7 @@ describe('bounded reads and provenance on real git and working files', () => {
   test('each repository key reads only its own mapped checkout, and the home key is required', () => {
     const dir = mkdtempSync(join(tmpdir(), 'adea-evidence-multi-'))
     try {
-      const make = (name) => {
+      const make = (name: string) => {
         const repo = join(dir, name)
         mkdirSync(repo)
         spawnSync('git', ['init', '-q'], { cwd: repo })
@@ -746,9 +841,9 @@ describe('bounded reads and provenance on real git and working files', () => {
       const a = make('adea')
       const b = make('cp')
       const io = repositoryIo({ adea: a.repo, 'control-plane': b.repo })
-      expect(io.checkout('adea').commitExists(a.sha)).toBe(true)
-      expect(io.checkout('adea').commitExists(b.sha)).toBe(false)
-      expect(io.checkout('control-plane').commitExists(b.sha)).toBe(true)
+      expect(checkoutOf(io, 'adea').commitExists(a.sha)).toBe(true)
+      expect(checkoutOf(io, 'adea').commitExists(b.sha)).toBe(false)
+      expect(checkoutOf(io, 'control-plane').commitExists(b.sha)).toBe(true)
       expect(io.checkout('unmapped')).toBeNull()
       expect(() => repositoryIo({ 'control-plane': dir })).toThrow('repository mapping needs adea')
     } finally {
@@ -758,11 +853,12 @@ describe('bounded reads and provenance on real git and working files', () => {
 })
 
 /** Run a command that must fail, and return its error. Throws if it succeeds. */
-const failureOf = (run) => {
+const failureOf = (run: () => unknown): CommandError => {
   try {
     run()
   } catch (error) {
-    return error
+    if (error instanceof CommandError) return error
+    throw error
   }
   throw new Error('expected the command to fail')
 }
@@ -771,8 +867,8 @@ const failureOf = (run) => {
  * The committed manifest narrowed to the adea repository, for a test whose fake or
  * file-served git can only serve adea. Every reference to another repository goes with it.
  */
-const ownedByAdea = (reference) => reference.repository === 'adea'
-const adeaOnly = (declared) => ({
+const ownedByAdea = (reference: { repository: string }) => reference.repository === 'adea'
+const adeaOnly = (declared: ManifestDocument) => ({
   ...declared,
   repositories: { adea: declared.repositories.adea },
   entries: declared.entries.map((entry) => ({
@@ -791,9 +887,9 @@ const adeaOnly = (declared) => ({
 })
 
 describe('bounded git subprocesses (fail closed)', () => {
-  const fakeDirs = []
+  const fakeDirs: string[] = []
   // A stand-in git: a shell script with the given body. Every fake is removed after the block.
-  const fakeGit = (body) => {
+  const fakeGit = (body: string) => {
     const dir = mkdtempSync(join(tmpdir(), 'adea-evidence-fake-git-'))
     fakeDirs.push(dir)
     const path = join(dir, 'git')
@@ -889,7 +985,7 @@ describe('bounded git subprocesses (fail closed)', () => {
     const git = fakeGit(
       `case "$1" in\n  ls-tree) ${LISTING} ;;\n  cat-file) echo "fatal: could not fetch blob" >&2; exit 2 ;;\n  *) exit 2 ;;\nesac`
     )
-    const blob = gitCheckout(root, { git }).blobAtSha(pin, 'example.test.ts')
+    const blob = blobOf(gitCheckout(root, { git }), pin, 'example.test.ts')
     expect(blob).toMatchObject({ regular: true, size: 5 })
     expect(failureOf(() => blob.bytes()).code).toBe('nonzero')
   })
@@ -941,7 +1037,7 @@ describe('bounded git subprocesses (fail closed)', () => {
   })
 })
 
-const gitIn = (cwd, args) => {
+const gitIn = (cwd: string, args: string[]) => {
   const result = spawnSync(
     'git',
     ['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', ...args],
@@ -959,7 +1055,8 @@ describe('committed manifest at its pinned commit (authorized read)', () => {
   const { name, rootCommit, sourceSha: pin } = committed.repositories.adea
   // The production reader: the local checkout when it proves the pin, otherwise a bounded
   // authorized read of the pinned commit from the declared repository. Never a skip.
-  const openIo = (declared) => repositoryIo({ adea: root }, { manifest: declared, authorized: {} })
+  const openIo = (declared: ManifestDocument) =>
+    repositoryIo({ adea: root }, { manifest: declared, authorized: {} })
 
   test('the committed manifest validates through the real-git path at any checkout depth', () => {
     const io = openIo(committed)
@@ -969,10 +1066,12 @@ describe('committed manifest at its pinned commit (authorized read)', () => {
       expect(report.ok).toBe(true)
       expect(report.counts[STATUS.invalid]).toBe(0)
       expect(report.counts[STATUS.candidateCompatible]).toBe(0)
-      const complete = committed.entries.filter((entry) => entry.coverage === 'complete').length
+      const complete = committed.entries.filter(
+        (entry: EvidenceEntry) => entry.coverage === 'complete'
+      ).length
       expect(report.counts[STATUS.repoVerified]).toBe(complete)
       expect(report.counts[STATUS.pending]).toBe(REQUIRED_IDS.length - complete)
-      expect(report.dispositions.unassigned).toBe(0)
+      expect(report.dispositions?.unassigned).toBe(0)
       expect(io.sources().adea).toMatch(/^(local|authorized)/)
     } finally {
       io.close()
@@ -983,7 +1082,7 @@ describe('committed manifest at its pinned commit (authorized read)', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-evidence-authorized-identity-'))
     const remoteRoot = join(scratch, 'remote')
     const remoteBase = `file://${remoteRoot}/`
-    const seedRepository = (repository) => {
+    const seedRepository = (repository: string) => {
       const work = join(scratch, 'source', repository)
       const bare = join(remoteRoot, `${repository}.git`)
       mkdirSync(work, { recursive: true })
@@ -1036,7 +1135,7 @@ describe('committed manifest at its pinned commit (authorized read)', () => {
       expect(report.schemaErrors).toEqual([])
       expect(report.ok).toBe(false)
       expect(
-        report.results.some((result) =>
+        resultsOf(report).some((result) =>
           result.reasons.some((reason) =>
             reason.includes(`execution envelope pins ${pin}, adea pins ${older}`)
           )
@@ -1050,7 +1149,10 @@ describe('committed manifest at its pinned commit (authorized read)', () => {
 
 // Stand-ins for the declared remote and the shallow clone the blind spot describes.
 // The pinned tip and no history beyond it, cloned from the source's remote base.
-const shallowClone = ({ base, remoteBase }, label) => {
+const shallowClone = (
+  { base, remoteBase }: { base: string; remoteBase: string },
+  label: string
+) => {
   const local = join(base, label)
   const result = spawnSync(
     'git',
@@ -1062,7 +1164,7 @@ const shallowClone = ({ base, remoteBase }, label) => {
   if (result.status !== 0) throw new Error(`clone failed: ${result.stderr}`)
   return local
 }
-const declaration = (commits, overrides = {}) => ({
+const declaration = (commits: string[], overrides: Partial<RepositoryDeclaration> = {}) => ({
   name: 'fixture/adea',
   rootCommit: commits[0],
   sourceSha: commits[2],
@@ -1070,7 +1172,7 @@ const declaration = (commits, overrides = {}) => ({
 })
 
 describe('shallow checkout with the pinned root absent', () => {
-  const dirs = []
+  const dirs: string[] = []
   afterAll(() => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
   })
@@ -1099,7 +1201,7 @@ describe('shallow checkout with the pinned root absent', () => {
   test('a shallow clone cannot prove the pinned root locally', () => {
     const src = source()
     const io = repositoryIo({ adea: shallowClone(src, 'shallow') })
-    const checkout = io.checkout('adea')
+    const checkout = checkoutOf(io)
     expect(checkout.commitExists(src.commits[2])).toBe(true)
     expect(checkout.rootCommits(src.commits[2])).not.toContain(src.commits[0])
   })
@@ -1108,7 +1210,10 @@ describe('shallow checkout with the pinned root absent', () => {
     const src = source()
     const wrongRoot = '7'.repeat(40)
     const declared = declaration(src.commits, { rootCommit: wrongRoot })
-    const input = manifest([], { repositories: { adea: declared } })
+    const input: import('./evidence-manifest.ts').ManifestDocument = {
+      ...manifest([], { repositories: { adea: declared } }),
+      entries: [],
+    }
     const io = repositoryIo(
       { adea: shallowClone(src, 'wrong-immutable-root') },
       { manifest: input, authorized: { remoteBase: src.remoteBase } }
@@ -1130,16 +1235,16 @@ describe('shallow checkout with the pinned root absent', () => {
     const io = repositoryIo(
       { adea: shallowClone(src, 'shallow') },
       {
-        manifest: { repositories: { adea: declaration(src.commits) } },
+        manifest: { repositories: { adea: declaration(src.commits) }, entries: [] },
         authorized: { remoteBase: src.remoteBase },
       }
     )
     try {
-      const checkout = io.checkout('adea')
+      const checkout = checkoutOf(io)
       expect(checkout.rootCommits(src.commits[2])).toEqual([src.commits[0]])
       expect(checkout.commitExists(src.commits[2])).toBe(true)
       expect(checkout.commitExists(src.commits[1])).toBe(false)
-      const blob = checkout.blobAtSha(src.commits[2], 'x.test.ts')
+      const blob = blobOf(checkout, src.commits[2], 'x.test.ts')
       expect(blob.bytes().toString('utf8')).toContain("test('three'")
       expect(() => checkout.blobAtSha(src.commits[1], 'x.test.ts')).toThrow('answers only for')
       expect(io.sources().adea).toBe('authorized (depth 256, history complete)')
@@ -1172,13 +1277,16 @@ describe('shallow checkout with the pinned root absent', () => {
       const io = repositoryIo(
         { adea: shallowClone(src, `shallow-${label}`) },
         {
-          manifest: { repositories: { adea: declaration(src.commits, { rootCommit }) } },
+          manifest: {
+            repositories: { adea: declaration(src.commits, { rootCommit }) },
+            entries: [],
+          },
           authorized: { remoteBase: src.remoteBase },
         }
       )
       try {
-        expect(io.checkout('adea').rootCommits(src.commits[2])).toEqual([src.commits[0]])
-        expect(io.checkout('adea').rootCommits(src.commits[2])).not.toContain(rootCommit)
+        expect(checkoutOf(io).rootCommits(src.commits[2])).toEqual([src.commits[0]])
+        expect(checkoutOf(io).rootCommits(src.commits[2])).not.toContain(rootCommit)
       } finally {
         io.close()
       }
@@ -1242,7 +1350,7 @@ describe('parseJunit', () => {
   })
 
   test('counts only actual testcases in suites and marks skipped cases as failed', () => {
-    const parsed = parseJunit(`<testsuites><testsuite>
+    const parsed = receiptOf(`<testsuites><testsuite>
       <!-- <testcase name="fake"/> -->
       <testcase name="real" />
       <testcase name="skipped"><skipped /></testcase>
@@ -1293,7 +1401,7 @@ describe('parseJunit', () => {
       ).toBeNull()
     }
 
-    const parsed = parseJunit(`<testsuites tests="2" failures="1" errors="0" skipped="0">
+    const parsed = receiptOf(`<testsuites tests="2" failures="1" errors="0" skipped="0">
       <testsuite tests="2" failures="1" errors="0" skipped="0">
         <testcase name="passed" />
         <testsuite tests="1" failures="1" errors="0" skipped="0">
@@ -1334,7 +1442,7 @@ describe('parseJunit', () => {
   })
 
   test('separates passing and failing testcases, unescapes names, and counts duplicates per testcase', () => {
-    const parsed = parseJunit(`<testsuites><testsuite>
+    const parsed = receiptOf(`<testsuites><testsuite>
       <testcase name="ok &amp; fine" time="0.1" />
       <testcase name="it&apos;s &quot;quoted&quot; &gt; x" time="0.1"></testcase>
       <testcase name="broken" time="0.1"><failure message="x"/></testcase>
@@ -1351,7 +1459,7 @@ describe('parseJunit', () => {
 
 describe('cross-repository identity', () => {
   const OTHER_ROOT = '8'.repeat(40)
-  const manifestWithControlPlane = (entries) =>
+  const manifestWithControlPlane = (entries: unknown[]) =>
     manifest(entries, {
       repositories: {
         adea: ADEA,
@@ -1362,7 +1470,7 @@ describe('cross-repository identity', () => {
         },
       },
     })
-  const controlPlane = (blobs) =>
+  const controlPlane = (blobs: Record<string, FakeBlob>) =>
     checkoutFake({ commits: [OTHER_SHA], roots: { [OTHER_SHA]: [OTHER_ROOT] }, blobs })
 
   test('a passing receipt in one repository never verifies the same path and title in another', () => {

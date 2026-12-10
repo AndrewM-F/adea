@@ -10,12 +10,12 @@ import {
 import { installTooltipStyle } from '@adea-ai/workspace-ui/tooltip-style'
 import { onCleanup } from 'solid-js'
 import { WorkspaceEntry } from '../components/workspace-entry'
-import { parseWorkspaceSearch } from './search-codec.mjs'
-import { workspaceSelection } from './workspace-selection.mjs'
+import { parseWorkspaceSearch } from './search-codec.ts'
+import { workspaceSelection } from './workspace-selection.ts'
 
 /**
  * Mounted only inside ClientOnly. Search state is owned by the Start router
- * (see `search-codec.mjs`); this browser-only subtree reads the initial
+ * (see `search-codec.ts`); this browser-only subtree reads the initial
  * selection once and provides the app-level providers.
  * Auth documents are served by the same Start host at /auth/*.
  */

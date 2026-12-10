@@ -19,7 +19,7 @@ import {
   runWithPullBackoff,
   runWithPullFallback,
   withComposeImage,
-} from './docker-pull-backoff.mjs'
+} from './docker-pull-backoff.ts'
 
 // Verbatim signature from the failed Host CI compose pull.
 const rateLimited = { status: 1, stdout: '', stderr: 'postgres toomanyrequests: Rate exceeded' }
@@ -41,11 +41,11 @@ const ecrDataLimitLive = {
 const canonicalImage =
   'public.ecr.aws/docker/library/postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2'
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
-const integrationRunner = fileURLToPath(new URL('./test-integration.mjs', import.meta.url))
-const e2eSetup = fileURLToPath(new URL('../e2e/e2e-setup.mjs', import.meta.url))
-const testLocal = fileURLToPath(new URL('../../apps/web/start/test-local.mjs', import.meta.url))
+const integrationRunner = fileURLToPath(new URL('./test-integration.ts', import.meta.url))
+const e2eSetup = fileURLToPath(new URL('../e2e/e2e-setup.ts', import.meta.url))
+const testLocal = fileURLToPath(new URL('../../apps/web/start/test-local.ts', import.meta.url))
 const disconnectFixture = fileURLToPath(
-  new URL('../../apps/web/start/test-stream-disconnect.mjs', import.meta.url)
+  new URL('../../apps/web/start/test-stream-disconnect.ts', import.meta.url)
 )
 
 type Result = {
@@ -240,7 +240,15 @@ test('interrupting delayed Compose provisioning reaps it before teardown and pre
         signal: controller.signal,
         pull: async () => {
           pullCalls += 1
-          return succeeded
+          // A real pull reports the process bookkeeping; only its outcome is read here.
+          return {
+            ...succeeded,
+            signal: null,
+            cancelled: false,
+            timedOut: false,
+            reaped: true,
+            groupExited: true,
+          }
         },
         log: () => {},
       }
@@ -619,7 +627,7 @@ test('every Postgres entrypoint starts the database through the pull-fallback he
     const source = await readFile(path, 'utf8')
     assert.match(
       source,
-      /import \{[^}]*\brunWithPullFallback\b[^}]*\} from '[\w./-]*docker-pull-backoff\.mjs'/,
+      /import \{[^}]*\brunWithPullFallback\b[^}]*\} from '[\w./-]*docker-pull-backoff\.ts'/,
       path
     )
     assert.match(source, /await runWithPullFallback\(/, path)

@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { ELIGIBILITY, REUSE_DECISION, REUSE_REFUSAL } from './dev-resource-reuse.mjs'
+import { ELIGIBILITY, REUSE_DECISION, REUSE_REFUSAL } from './dev-resource-reuse.ts'
 import {
   collectReport,
   originIsBound,
@@ -12,7 +12,7 @@ import {
   planWorktrees,
   readLeaseEvidence,
   worktreesOf,
-} from './dev-resource-reuse-report.mjs'
+} from './dev-resource-reuse-report.ts'
 
 /**
  * The runner-level regressions.
@@ -25,18 +25,33 @@ import {
 
 const WORKTREE = {
   path: '/tmp/worktrees/runner-case',
+  // These planner-only cases use virtual paths, so no path was resolved when the checkout was read;
+  // the planner below is given the same virtual resolver.
+  physicalPath: null,
+  physicalPathResolved: false,
   head: 'abc123',
   branch: 'codex/example',
   localChanges: false,
   published: true,
   ignoredUnknown: [],
-  origin: { fresh: true, containsHead: true },
+  ignoredUnreadable: false,
+  ignoredProofs: {},
+  ignoredContent: {},
+  origin: {
+    fresh: true,
+    containsHead: true,
+    remoteBranchPresent: true,
+    remoteSha: 'abc123',
+    fetchedSha: 'abc123',
+    bound: true,
+  },
   sizeBytes: 1024,
 }
 // These planner-only cases use virtual paths. Production reports keep the realpath resolver so
 // unresolved filesystem identities still fail closed, and the dedicated alias regression uses
 // actual symlink-backed paths.
-const virtualPathIdentity = (path: string) => path
+const virtualPathIdentity = (path: unknown): string | null =>
+  typeof path === 'string' ? path : null
 
 describe('the report runner plans from what it observed', () => {
   test('a verified origin reaches the planner', () => {
@@ -48,7 +63,19 @@ describe('the report runner plans from what it observed', () => {
 
   test('an origin the runner could not verify is refused', () => {
     const [planned] = planWorktrees(
-      [{ ...WORKTREE, origin: { fresh: false, containsHead: false } }],
+      [
+        {
+          ...WORKTREE,
+          origin: {
+            fresh: false,
+            containsHead: false,
+            remoteBranchPresent: false,
+            remoteSha: null,
+            fetchedSha: null,
+            bound: false,
+          },
+        },
+      ],
       [],
       { physicalPathOf: virtualPathIdentity }
     )
@@ -87,7 +114,7 @@ describe('the report runner plans from what it observed', () => {
 describe('reading the ignored paths of a checkout', () => {
   test('only the ignored entries are read as ignored paths', () => {
     const listing = [
-      ' M scripts/dev-runtime/dev-resource-reuse.mjs',
+      ' M scripts/dev-runtime/dev-resource-reuse.ts',
       '?? scripts/dev-runtime/dev-resource-reuse-report.test.ts',
       '!! node_modules/',
       '!! apps/web/dist/',
@@ -101,10 +128,10 @@ describe('reading the ignored paths of a checkout', () => {
   })
 
   test('a dirty checkout is local work, not an unknown ignored artifact', () => {
-    const listing = [' M scripts/dev-runtime/dev-resource-reuse.mjs', '!! node_modules/'].join('\n')
+    const listing = [' M scripts/dev-runtime/dev-resource-reuse.ts', '!! node_modules/'].join('\n')
     const ignored = parseIgnoredPaths(listing)
     expect(ignored).toEqual(['node_modules/'])
-    expect(ignored).not.toContain('scripts/dev-runtime/dev-resource-reuse.mjs')
+    expect(ignored).not.toContain('scripts/dev-runtime/dev-resource-reuse.ts')
   })
 })
 
@@ -483,7 +510,7 @@ describe('the command itself', () => {
     const result = spawnSync(
       process.execPath,
       [
-        join(import.meta.dir, 'dev-resource-reuse-report.mjs'),
+        join(import.meta.dir, 'dev-resource-reuse-report.ts'),
         '--repo',
         repo,
         '--lease-dir',

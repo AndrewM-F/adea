@@ -7,10 +7,9 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-// @ts-expect-error the staging script is plain ESM without declarations
-import { stagedCompanionDigests } from '../../../scripts/herdr-core.mjs'
+import { stagedCompanionDigests } from '../../../scripts/herdr-core.ts'
 import { macho } from '../../../tests/fixtures/macho'
-import { machoCodeDigest } from '../../../scripts/macho-code-digest.mjs'
+import { machoCodeDigest } from '../../../scripts/macho-code-digest.ts'
 import { PINNED_CORE_VERSION, verifyStagedCore } from './binary'
 import { CoreError } from './connection'
 

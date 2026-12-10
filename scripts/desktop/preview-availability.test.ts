@@ -5,9 +5,9 @@ import { join } from 'node:path'
 import * as urls from 'node:url'
 
 import { PREVIEW_SELECTION } from '../../apps/web/cloudflare.config.ts'
-import { classifyPreviewAvailability } from './preview-availability.mjs'
+import { classifyPreviewAvailability } from './preview-availability.ts'
 
-const script = new URL('./preview-availability.mjs', import.meta.url).pathname
+const script = new URL('./preview-availability.ts', import.meta.url).pathname
 
 const valid = {
   ADEA_PREVIEW_HYPERDRIVE_ID: '11111111111111111111111111111111',
@@ -53,7 +53,7 @@ function runScript(selection: Record<string, string>) {
 
 describe('preview availability', () => {
   test('the seven selection names are the ones cloudflare.config.ts reads', () => {
-    expect(Object.values(PREVIEW_SELECTION).toSorted()).toEqual(Object.keys(valid).toSorted())
+    expect(Object.keys(valid).toSorted()).toEqual(Object.values(PREVIEW_SELECTION).toSorted())
   })
 
   test('no selection is unavailable, a state that exits 0 and names itself', () => {
@@ -131,6 +131,19 @@ describe('preview availability', () => {
   })
 })
 
+/**
+ * The environment the entry runs with: exactly `variables`, and nothing inherited.
+ *
+ * The environment is built rather than written as a literal because the generated
+ * `apps/web/cloudflare-env.d.ts` makes six Cloudflare bindings `NodeJS.ProcessEnv`
+ * members, and a clean environment legitimately has none of them.
+ */
+function replacedEnvironment(variables: Record<string, string>): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = { ...process.env }
+  for (const name of Object.keys(environment)) delete environment[name]
+  return Object.assign(environment, variables)
+}
+
 async function runPreviewEntry(selection: Record<string, string>, files = true) {
   const directory = mkdtempSync(join(tmpdir(), 'adea-preview-entry-'))
   directories.push(directory)
@@ -140,7 +153,7 @@ async function runPreviewEntry(selection: Record<string, string>, files = true) 
   writeFileSync(summary, 'previous-summary\n')
   const previous = { argv: process.argv, env: process.env }
   const entry = crypto.randomUUID()
-  const moduleUrl = new URL(`./preview-availability.mjs?entry=${entry}`, import.meta.url)
+  const moduleUrl = new URL(`./preview-availability.ts?entry=${entry}`, import.meta.url)
   const originalUrl = urls.pathToFileURL
   // Preserve the entry-point comparison for this fresh instrumented module
   // instance; every other URL conversion keeps the original implementation.
@@ -156,14 +169,14 @@ async function runPreviewEntry(selection: Record<string, string>, files = true) 
   })
   try {
     process.argv = [process.execPath, script]
-    process.env = {
+    process.env = replacedEnvironment({
       PATH: process.env.PATH ?? '',
       HOME: directory,
       ...selection,
       ...(files ? { GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary } : {}),
-    }
+    })
     try {
-      await import(`./preview-availability.mjs?entry=${entry}`)
+      await import(`./preview-availability.ts?entry=${entry}`)
     } catch (error) {
       if (error !== exitSignal) throw error
     }

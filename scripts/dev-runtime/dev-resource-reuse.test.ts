@@ -21,7 +21,7 @@ import {
   regenerableKind,
   reuseDiskAdmission,
   unknownIgnoredPaths,
-} from './dev-resource-reuse.mjs'
+} from './dev-resource-reuse.ts'
 import {
   DISK_PRESSURE,
   LEASE_STATE,
@@ -30,7 +30,7 @@ import {
   RESOURCE_KIND,
   RESOURCE_MODE,
   resourceIdentity,
-} from '../ci/integration-resource-lease.mjs'
+} from '../ci/integration-resource-lease.ts'
 
 const identity = resourceIdentity({
   mode: RESOURCE_MODE.disposable,

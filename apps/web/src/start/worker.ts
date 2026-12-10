@@ -31,7 +31,7 @@ import {
   rootDocumentPolicy,
   stripEntryAccessHeader,
   withEntryAccess,
-} from './http-policy.mjs'
+} from './http-policy.ts'
 
 // The router and its route tree are evaluated with this module (adea#292). Start imports them
 // lazily, on the first request an isolate serves, which spent tens of milliseconds of that

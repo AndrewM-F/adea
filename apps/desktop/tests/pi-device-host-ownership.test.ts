@@ -214,14 +214,14 @@ setInterval(() => {}, 1000)
     )
     // Stands in for the shell: starts the host the way startPiHost does, then never exits itself.
     writeFileSync(
-      join(directory, 'shell.mjs'),
+      join(directory, 'shell.ts'),
       `import { writeFileSync } from 'node:fs'
 const child = Bun.spawn([process.execPath, '--preload', ${JSON.stringify(guard)}, ${JSON.stringify(join(directory, 'host.mjs'))}], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
 writeFileSync(${JSON.stringify(childPid)}, String(child.pid))
 setInterval(() => {}, 1000)
 `
     )
-    const shell = Bun.spawn([process.execPath, join(directory, 'shell.mjs')], {
+    const shell = Bun.spawn([process.execPath, join(directory, 'shell.ts')], {
       stdout: 'ignore',
       stderr: 'ignore',
     })

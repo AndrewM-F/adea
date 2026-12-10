@@ -24,7 +24,7 @@ import {
   installPatchedExtractor,
   run,
   validateWindowsDevkitManifest,
-} from './build-windows-electrobun-extractor.mjs'
+} from './build-windows-electrobun-extractor.ts'
 
 const temporaryDirectories: string[] = []
 const repositoryRoot = resolve(import.meta.dir, '../..')
@@ -163,7 +163,7 @@ describe('Windows Electrobun extractor source build', () => {
     expect(ZIG_VERSION).toBe('0.17.0')
     expect(repositoryRoot).toBe(resolve(import.meta.dir, '../..'))
     const builder = readFileSync(
-      resolve(repositoryRoot, 'scripts/build/build-windows-electrobun-extractor.mjs'),
+      resolve(repositoryRoot, 'scripts/build/build-windows-electrobun-extractor.ts'),
       'utf8'
     )
     expect(builder).toContain('b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428')
@@ -295,7 +295,11 @@ describe('Windows Electrobun extractor source build', () => {
     ).toBe('')
     expect(() =>
       run('tool', ['build'], {
-        spawnProcess: () => ({ error: Object.assign(new Error('not found'), { code: 'ENOENT' }) }),
+        // A spawn that never started has no status, exactly as `spawnSync` reports it.
+        spawnProcess: () => ({
+          status: null,
+          error: Object.assign(new Error('not found'), { code: 'ENOENT' }),
+        }),
       })
     ).toThrow('not found')
     expect(() =>

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { describeResponse } from '../integration/response-evidence.mjs'
+import { describeResponse } from '../integration/response-evidence.ts'
 
 const sentinel = 'SENTINEL-SESSION-TOKEN-7f3a9c2e'
 

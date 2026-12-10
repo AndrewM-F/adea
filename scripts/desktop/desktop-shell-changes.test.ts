@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const selector = fileURLToPath(new URL('./desktop-shell-changes.mjs', import.meta.url))
+const selector = fileURLToPath(new URL('./desktop-shell-changes.ts', import.meta.url))
 const zeroSha = '0'.repeat(40)
 const realGitTimeout = 60_000
 
@@ -127,11 +127,11 @@ test(
       ['apps/web/vite.desktop.config.ts', 'export default { build: { target: "desktop" } }\n'],
       ['bun.lock', 'lockfileVersion = 1\n'],
       ['.github/workflows/desktop-shell.yml', 'name: Desktop shell\n'],
-      ['scripts/ci/ci-changed-paths.mjs', 'export const changed = true\n'],
+      ['scripts/ci/ci-changed-paths.ts', 'export const changed = true\n'],
       ['scripts/ci/ci-changed-paths.test.ts', 'test("changed", () => {})\n'],
-      ['scripts/desktop/desktop-shell-changes.mjs', 'export const changed = true\n'],
+      ['scripts/desktop/desktop-shell-changes.ts', 'export const changed = true\n'],
       ['scripts/desktop/desktop-shell-changes.test.ts', 'test("changed", () => {})\n'],
-      ['scripts/checks/check-desktop-client-browser.mjs', 'export const changed = true\n'],
+      ['scripts/checks/check-desktop-client-browser.ts', 'export const changed = true\n'],
       ['packages/dev-view/src/dev-workspace-entry.tsx', 'export const changed = true\n'],
       ['packages/dev-view/src/terminal/fixture-terminal-pane.tsx', 'export const changed = true\n'],
     ] as const

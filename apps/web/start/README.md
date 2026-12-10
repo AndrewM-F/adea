@@ -36,7 +36,7 @@ Worker setup, secrets, and caching.
   settings, plugins, conventional workspace, and optional spatial entry
   points. `src/components/lazy-component.tsx` keeps those entries deferred.
 - Web development startup checks named `@lucide/solid` imports in reachable
-  published shared-UI modules against `start/lucide-solid-dev-shim.jsx` and fails
+  published shared-UI modules against `start/lucide-solid-dev-shim.tsx` and fails
   before serving modules if an export is missing. It follows static ESM imports
   and re-exports: a root-barrel import links every statically re-exported
   component even when the app selects one public name. Direct subpaths stay

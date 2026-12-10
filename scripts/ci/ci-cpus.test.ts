@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { ciCpus } from './ci-cpus.mjs'
+import { ciCpus } from './ci-cpus.ts'
 
 const reported = () => 12
 

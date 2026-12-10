@@ -16,7 +16,7 @@
 # Staged Daily (adea#290): with DESKTOP_RELEASE_HOLD_LIVE=<dir>, `daily` publishes only the
 # tag's own versioned files (and the ledger), verifies them from the feed, and keeps the channel
 # pointers and installers in <dir>/<platform> instead of uploading them. `advance` then runs the
-# Daily gate (apps/desktop/scripts/daily-gate.mjs) on the tag's published release.json and the
+# Daily gate (apps/desktop/scripts/daily-gate.ts) on the tag's published release.json and the
 # lane's evidence, and uploads the held pointers only when every required installer is there. A
 # failed platform or check leaves the previous complete Daily in place for every reader.
 # `formats` adds the .deb and AppImage that desktop-linux-formats.sh built from the tag's published
@@ -263,7 +263,7 @@ if [ "$channel" = advance ]; then
   feed_fetch_manifest "$repo" "$tag" || exit 1
   gate="$work/gate"
   # The gate's verdict and download list are kept beside the evidence for the job's artifacts.
-  if ! bun scripts/daily-gate.mjs release-config.json "$tag" "$out/$repo/$tag/release.json" "$evidence" "$gate"; then
+  if ! bun scripts/daily-gate.ts release-config.json "$tag" "$out/$repo/$tag/release.json" "$evidence" "$gate"; then
     cp "$gate/gate.json" "$evidence/gate.json" 2>/dev/null || true
     exit 1
   fi
