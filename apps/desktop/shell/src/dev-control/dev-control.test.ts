@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  buildDevShimScript,
   callDevControl,
   classifyPullChanges,
   createDevControlHandlers,
   createDevControlUiBridge,
   devControlSocketPath,
+  ensureDevControlShim,
   parseControlRequest,
   pullAndPrepareDevWorktree,
   readDevLogTail,
@@ -210,6 +212,11 @@ describe('serveDevControl + CLI + MCP end-to-end over UDS', () => {
         runtimeSessionId: 'sess_1',
       }),
       dispatchRuntime: async (cmd) => ({ ok: true, operation: cmd.operation, payload: cmd.body }),
+      invokeShell: async (cmd, args) => ({ invoked: cmd, args: args ?? {} }),
+      terminals: {
+        list: () => [{ id: 'term-1', address: 'local/term-1', state: 'live', cwd: dir }],
+        read: async (id, lines) => `screen(${id}, ${lines})`,
+      },
       uiBridge,
     })
 
@@ -223,6 +230,29 @@ describe('serveDevControl + CLI + MCP end-to-end over UDS', () => {
     })
     expect(status.pid).toBe(4242)
     expect((status.herdr as Record<string, unknown>).terminals).toBe(3)
+
+    // One-shot context + runtime discovery + shell invoke + terminal read + shim
+    const ctx = await callDevControl<Record<string, unknown>>(socketPath, 'dev.context')
+    expect((ctx.terminals as unknown[]).length).toBe(1)
+    const runtimeList = await callDevControl<{ total: number }>(socketPath, 'runtime.list', {
+      prefix: 'dev.terminal.',
+    })
+    expect(runtimeList.total).toBeGreaterThan(5)
+    expect(await callDevControl(socketPath, 'shell.invoke', { cmd: 'adea_app_version' })).toEqual({
+      invoked: 'adea_app_version',
+      args: {},
+    })
+    expect(
+      await callDevControl(socketPath, 'terminal.read', { terminalId: 'term-1', lines: 50 })
+    ).toEqual({ terminalId: 'term-1', lines: 50, text: 'screen(term-1, 50)' })
+
+    const shimPath = join(dir, 'bin', 'adea-dev')
+    expect(
+      ensureDevControlShim({ checkout: dir, socketPath, shimPath, bunPath: '/usr/bin/bun' })
+    ).toBe(shimPath)
+    expect(buildDevShimScript({ bunPath: '/usr/bin/bun', checkout: dir, socketPath })).toContain(
+      'dev-control-bin.ts'
+    )
 
     // CLI focus + logs + runtime + ui state
     const out: string[] = []
@@ -252,8 +282,19 @@ describe('serveDevControl + CLI + MCP end-to-end over UDS', () => {
     const uiState = await dispatchDevMcpTool(socketPath, 'adea_dev_ui_state', {})
     expect(uiState).toEqual({ pathname: '/', method: 'ui.state' })
 
-    // Log tail helper
-    expect(readDevLogTail(logPath, 2).lines).toEqual(['line 2', 'line 3'])
+    // Log tail filtering
+    writeFileSync(
+      logPath,
+      '[STRICT_READ_UNTRACKED] noise\nreal error happened\nnormal line\n',
+      'utf8'
+    )
+    expect(readDevLogTail(logPath, { lines: 10, noNoise: true }).lines).toEqual([
+      'real error happened',
+      'normal line',
+    ])
+    expect(readDevLogTail(logPath, { lines: 10, errorsOnly: true }).lines).toEqual([
+      'real error happened',
+    ])
     expect(err).toEqual([])
   })
 })

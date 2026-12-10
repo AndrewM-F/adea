@@ -183,14 +183,30 @@ export function defaultDevLogPath(
 
 const MAX_LOG_READ_BYTES = 256 * 1024
 
+const NOISE_LINE_PATTERNS = [
+  '[STRICT_READ_UNTRACKED]',
+  '[ui-sdk] tooltip#',
+  '  in <StartClient>',
+  '  at ../../node_modules/',
+]
+
+export type ReadDevLogOptions = Readonly<{
+  lines?: number
+  grep?: string
+  errorsOnly?: boolean
+  noNoise?: boolean
+}>
+
 /**
- * Reads the last `lineCount` lines from the Adea (Dev) log file without loading multi-megabyte files.
+ * Reads the last `lineCount` lines from the Adea (Dev) log file without loading multi-megabyte files,
+ * with optional noise filtering and substring/error filtering.
  */
 export function readDevLogTail(
   logPath: string,
-  lineCount: number = 100
+  options: number | ReadDevLogOptions = 100
 ): Readonly<{ path: string; exists: boolean; lines: readonly string[] }> {
-  const clamped = Math.max(1, Math.min(2000, Math.floor(lineCount) || 100))
+  const opts: ReadDevLogOptions = typeof options === 'number' ? { lines: options } : options
+  const clamped = Math.max(1, Math.min(2000, Math.floor(opts.lines ?? 100) || 100))
   if (!existsSync(logPath)) {
     return { path: logPath, exists: false, lines: [] }
   }
@@ -205,9 +221,21 @@ export function readDevLogTail(
     closeSync(fd)
   }
   const text = buffer.toString('utf8')
-  const allLines = text.split('\n')
+  let allLines = text.split('\n')
   if (allLines.length > 0 && allLines[allLines.length - 1] === '') {
     allLines.pop()
+  }
+  if (opts.noNoise) {
+    allLines = allLines.filter((line) => !NOISE_LINE_PATTERNS.some((pat) => line.includes(pat)))
+  }
+  if (opts.errorsOnly) {
+    allLines = allLines.filter((line) =>
+      /error|exception|failed|fatal|crash|unhandled|\[console\.error\]/i.test(line)
+    )
+  }
+  if (opts.grep && opts.grep.trim() !== '') {
+    const needle = opts.grep.toLowerCase()
+    allLines = allLines.filter((line) => line.toLowerCase().includes(needle))
   }
   return {
     path: logPath,
