@@ -173,8 +173,10 @@ test('a set focus keeps the accent, drawn toward the card text for contrast', as
   const css = await Bun.file(
     new URL('../../../ui/src/styles/conventional-workspace.css', import.meta.url)
   ).text()
-  expect(css).toContain(
-    '[data-home-focus-text] {\n  color: color-mix(in oklch, var(--primary) 70%, var(--card-foreground));'
+  expect(css).toContain('[data-home-focus-text] {\n  color: var(--home-focus-foreground);')
+  const theme = await Bun.file(new URL('../../../ui/src/styles/theme.css', import.meta.url)).text()
+  expect(theme).toContain(
+    '[data-home-focus-text] {\n  --home-focus-foreground: color-mix(in oklch, var(--primary) 70%, var(--card-foreground));'
   )
 })
 
