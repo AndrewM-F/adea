@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { contrastRatio } from '@adea-ai/ui/lib/accent-roles'
+import { themeById } from '@adea-ai/ui/lib/themes'
 import { flush } from 'solid-js'
 
 import {
@@ -44,11 +45,11 @@ describe('the Omarchy default themes the catalogue has', () => {
     ['retro-82', 'dark', 'omarchy-retro-82'],
     ['starship', 'dark', 'starship'],
   ] as const)('%s (%s) is %s', (name, appearance, id) => {
-    expect(catalogueThemeForSystem(name, appearance)).toBe(id)
+    expect(catalogueThemeForSystem(name, appearance, themeById)).toBe(id)
   })
 
   test('a community theme named like a catalogue theme matches as it is', () => {
-    expect(catalogueThemeForSystem('dracula', 'dark')).toBe('dracula')
+    expect(catalogueThemeForSystem('dracula', 'dark', themeById)).toBe('dracula')
   })
 
   test('looks up Omarchy-namespaced catalogue entries without a per-theme alias', () => {
@@ -60,8 +61,8 @@ describe('the Omarchy default themes the catalogue has', () => {
   })
 
   test('an uncatalogued Omarchy theme, or the wrong appearance, has no catalogue match', () => {
-    expect(catalogueThemeForSystem('ristretto', 'dark')).toBeUndefined()
-    expect(catalogueThemeForSystem('catppuccin-latte', 'dark')).toBeUndefined()
+    expect(catalogueThemeForSystem('ristretto', 'dark', themeById)).toBeUndefined()
+    expect(catalogueThemeForSystem('catppuccin-latte', 'dark', themeById)).toBeUndefined()
   })
 })
 

@@ -8,6 +8,7 @@ import {
   catalogueThemeForSystem,
   followAfterSelectionChange,
   followSystemTheme,
+  loadThemeLookup,
   setFollowSystemTheme,
   systemTheme,
   systemThemeDocument,
@@ -21,7 +22,7 @@ import { watchTerminalAppearance } from '../lib/desktop-terminal-appearance'
 /** The theme id to select for a report: the catalogue's, or the mirrored import of its palette. */
 async function themeIdFor(theme: SystemThemeSnapshot): Promise<string | undefined> {
   if (theme.source !== 'omarchy' || !theme.name || !theme.appearance) return undefined
-  const catalogue = catalogueThemeForSystem(theme.name, theme.appearance)
+  const catalogue = catalogueThemeForSystem(theme.name, theme.appearance, await loadThemeLookup())
   if (catalogue || !theme.palette) return catalogue
   const { importCustomThemeAtomically } = await import('@adea-ai/app-framework/custom-theme-import')
   const result = await importCustomThemeAtomically(
