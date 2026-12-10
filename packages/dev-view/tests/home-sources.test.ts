@@ -61,6 +61,41 @@ describe('running and recent sessions', () => {
     ])
   })
 
+  test('a terminal agent that says it is working counts as running, with or without a run', () => {
+    const claudeRun = { ...run('s1', 'awaiting_input'), terminalId: 't1' } as unknown as HarnessRun
+    const terminals = [
+      { id: 't1', runtimeSessionId: 's1', state: 'running', agentStatus: { state: 'working' } },
+      {
+        id: 't2',
+        runtimeSessionId: 's2',
+        state: 'running',
+        agentStatus: { state: 'working', app: 'claude' },
+      },
+      { id: 't3', runtimeSessionId: 's9', state: 'running', agentStatus: { state: 'working' } },
+    ]
+    expect(homeRunningRows([claudeRun], catalog, NOW, terminals)).toEqual([
+      {
+        id: 's1',
+        title: 'Usage store refactor',
+        detail: 'adea · feat/usage-store',
+        status: 'Working',
+        tone: 'accent',
+        live: true,
+        meta: '12m',
+      },
+      {
+        id: 's2',
+        title: 'Sidebar overflow fix',
+        detail: 'adea · fix/sidebar',
+        status: 'Working',
+        tone: 'accent',
+        live: true,
+      },
+    ])
+    expect(homeAttentionItems([claudeRun], catalog, terminals)).toEqual([])
+    expect(homeRunningRows([claudeRun], catalog, NOW)).toEqual([])
+  })
+
   test('an untitled session is named after its harness, never the agent profile id', () => {
     const untitled = {
       ...catalog,
