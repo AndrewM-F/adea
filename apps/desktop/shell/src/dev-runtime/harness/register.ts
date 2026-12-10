@@ -840,11 +840,19 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
   }
 
+  /** The harness family's display name for a new run, when the family is a known one. */
+  function harnessNameOf(family: string | undefined): { harnessName?: string } {
+    const name = family ? harnessFamilySpec(family)?.displayName : undefined
+    return name ? { harnessName: name } : {}
+  }
+
   function createRun(params: {
     session: RuntimeSession
     installationId: string
     agentProfileId: string
     agentProfileVersion: number
+    /** The harness the run is in (`Pi`, `Claude Code`): what Home and Resources name the run. */
+    harnessName?: string
     modelId?: string
     effort?: string
     state: HarnessRunState
@@ -867,7 +875,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       agentProfile: {
         id: params.agentProfileId,
         version: params.agentProfileVersion,
-        displayName: params.agentProfileId,
+        // A person reads this (Home's Running now and Needs you, Resources): the harness's name,
+        // never the profile id, which is an opaque `prf_…` key.
+        displayName: params.harnessName ?? params.agentProfileId,
         capabilityPolicyVersion: params.agentProfileVersion,
       },
       ...(params.modelId !== undefined ? { modelId: params.modelId } : {}),
@@ -2000,6 +2010,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       installationId: params.installationId,
       agentProfileId: params.agentProfileId,
       agentProfileVersion: params.agentProfileVersion,
+      ...harnessNameOf(installation.family),
       ...(params.modelId !== undefined ? { modelId: params.modelId } : {}),
       ...(params.effort !== undefined ? { effort: params.effort } : {}),
       ...(spawned
@@ -2781,6 +2792,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         installationId: prior.installationId,
         agentProfileId: prior.agentProfile.id,
         agentProfileVersion: prior.agentProfile.version,
+        ...harnessNameOf(installation.family),
         ...(prior.modelId !== undefined ? { modelId: prior.modelId } : {}),
         ...(prior.effort !== undefined ? { effort: prior.effort } : {}),
         state: 'working',

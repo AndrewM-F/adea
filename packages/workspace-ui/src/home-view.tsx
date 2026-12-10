@@ -1325,10 +1325,16 @@ export function HomeView(props: HomeViewProps) {
       </div>
 
       <div class="flex h-full max-w-3xl flex-col overflow-y-auto ps-14 pe-6 pt-6 pb-6 min-[900px]:overflow-hidden">
+        {/* On a scene the header sits on the widgets' frosted card, a little more opaque, so the
+            clock, greeting and focus read over any art, light or dark. */}
         <header
+          data-home-header
           class={cn(
             'flex min-w-0 flex-col gap-3 min-[900px]:flex-row min-[900px]:items-center min-[900px]:gap-0',
-            { 'text-scrim-foreground': onScene() }
+            {
+              'rounded-2xl border border-foreground/10 bg-card/85 px-5 py-4 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150':
+                onScene(),
+            }
           )}
         >
           <Show when={settings().clock !== 'off'}>
@@ -1386,8 +1392,11 @@ export function HomeView(props: HomeViewProps) {
                     data-home-focus
                     class="group/focus flex min-w-0 flex-1 items-center gap-1 transition-all duration-300 ease-out motion-reduce:transition-none starting:scale-95 starting:opacity-0"
                   >
+                    {/* The accent, drawn 30% toward the card text: AA (4.5:1) on the header's card
+                        for every accent in both themes, whatever the scene behind it. */}
                     <span
-                      class="min-w-0 truncate text-lg font-semibold text-primary"
+                      data-home-focus-text
+                      class="min-w-0 truncate text-lg font-semibold"
                       title={focusText()}
                     >
                       {focusText()}

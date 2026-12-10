@@ -477,6 +477,8 @@ describe('harness preferences and the root default (#400)', () => {
         runtimeSessionId: session.id,
         installationId: shell.piStatus().installationId,
         state: 'starting',
+        // Home and Resources name the run after its harness, never its profile id.
+        agentProfile: { id: 'profile-1', displayName: 'Pi' },
       })
       // Idempotent: the same default on a live run returns that run.
       const again = okValue(

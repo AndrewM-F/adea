@@ -528,8 +528,19 @@
 }
 .conventional-kanban-card__header {
   display: flex;
+  min-width: 0;
   align-items: flex-start;
   gap: 0.5rem;
+}
+/* A card fits its lane at any width (the board holds the card body to one `minmax(0, 1fr)`
+   track): the title wraps, up to three lines, rather than running under the priority badge. */
+.conventional-kanban-card__header > [data-slot='board-card-trigger'] {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .conventional-kanban-card__objective {
   display: -webkit-box;
@@ -549,16 +560,25 @@
   font-size: var(--text-xs);
   line-height: 1.4;
 }
+/* `--warning`, the text tone; `--warning-foreground` is the text on a warning fill and all but
+   vanished on a card. */
 .conventional-kanban-card__run[data-tone='blocked'] {
-  color: var(--warning-foreground, var(--muted-foreground));
+  color: var(--warning, var(--muted-foreground));
 }
 .conventional-kanban-card__tags {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
   gap: 0.25rem;
 }
+.conventional-kanban-card__tags > * {
+  max-width: 100%;
+}
+/* The assignee shrinks (its name ellipsises) and Start wraps below it when the lane is narrow. */
 .conventional-kanban-card__footer {
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   min-height: 1.5rem;
@@ -566,6 +586,7 @@
 .conventional-kanban-card__assignee {
   display: inline-flex;
   min-width: 0;
+  flex: 1 1 auto;
   align-items: center;
   gap: 0.375rem;
   color: var(--muted-foreground);
@@ -1406,6 +1427,11 @@
    Upload button are columns of the same grid). The padding keeps the pick and focus rings, which
    draw outside each tile, clear of the panel's edge. Hover, focus and the pick draw a ring on the
    tile's own rounded box instead of a fill behind it. */
+/* Today's focus keeps the accent, drawn 30% toward the card text: AA (4.5:1) on Home's header
+   card for every accent in both themes, whatever scene sits behind the card. */
+[data-home-focus-text] {
+  color: color-mix(in oklch, var(--primary) 70%, var(--card-foreground));
+}
 [data-home-picker] {
   display: grid;
   grid-auto-flow: column;

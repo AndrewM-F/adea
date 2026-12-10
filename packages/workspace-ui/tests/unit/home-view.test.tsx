@@ -147,6 +147,37 @@ test('a picked scene draws behind Home', async () => {
   expect(document.querySelector('img')?.getAttribute('src')).toBe('/home/rainy-studio.webp')
 })
 
+test('on a scene the header sits on a frosted card in the card text color, not bare over the art', async () => {
+  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(sceneSettings))
+  dispose = render(() => <HomeView />, document.body)
+  await settle()
+  const header = document.querySelector<HTMLElement>('[data-home-header]')!
+  for (const name of ['bg-card/85', 'backdrop-blur-xl', 'text-card-foreground'])
+    expect(header.classList.contains(name)).toBe(true)
+  expect(header.classList.contains('text-scrim-foreground')).toBe(false)
+})
+
+test('a set focus keeps the accent, drawn toward the card text for contrast', async () => {
+  dispose = render(() => <HomeView />, document.body)
+  await settle()
+  const focus = document.querySelector<HTMLInputElement>('#home-focus')!
+  focus.value = 'Ship Home'
+  focus.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await settle()
+  focus.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await settle()
+  const focusText = document.querySelector('[data-home-focus-text]')!
+  expect(focusText.textContent).toBe('Ship Home')
+  // The color is the stylesheet's: no other text color competes with it.
+  expect(focusText.className).not.toMatch(/\btext-(primary|\[)/)
+  const css = await Bun.file(
+    new URL('../../../ui/src/styles/conventional-workspace.css', import.meta.url)
+  ).text()
+  expect(css).toContain(
+    '[data-home-focus-text] {\n  color: color-mix(in oklch, var(--primary) 70%, var(--card-foreground));'
+  )
+})
+
 test('a plain color background shows no scene image', async () => {
   localStorage.setItem(
     HOME_SETTINGS_STORAGE_KEY,
@@ -495,7 +526,7 @@ test('Enter sets Today’s focus as accent text with Edit and Clear', async () =
   await settle()
   expect(document.querySelector('#home-focus')).toBeNull()
   const set = document.querySelector('[data-home-focus]')!
-  expect(set.querySelector('.text-primary')?.textContent).toBe('Ship Home')
+  expect(set.querySelector('[data-home-focus-text]')?.textContent).toBe('Ship Home')
   const day = Object.keys(localStorage).find((key) => key.startsWith('adea:home-focus:v1:'))
   expect(day && localStorage.getItem(day)).toBe('Ship Home')
   button('Edit focus')!.click()
