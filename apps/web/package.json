@@ -19,6 +19,7 @@
     "start:accept:hosted": "node start/acceptance-hosted.ts",
     "start:accept:sign-in": "node start/acceptance-sign-in.ts",
     "start:check-bundle": "node start/check-client.ts",
+    "start:check-desktop-bundle": "node start/check-client.ts --desktop",
     "start:check-routes": "node start/check-routes.ts",
     "start:compare": "node start/compare-hosts.ts",
     "start:e2e": "playwright test --config start/playwright.config.ts",
