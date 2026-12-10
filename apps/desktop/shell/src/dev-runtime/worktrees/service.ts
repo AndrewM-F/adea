@@ -39,6 +39,7 @@ import {
   provenManagedReposRoot,
 } from '../repos/managed'
 import { WorktreeError, type WorktreeErrorCode } from './errors'
+import { mapWithConcurrency } from './concurrency'
 import { runGit, runGitChecked, gitRevParse } from './git-run'
 import {
   directoryIdentity,
@@ -139,6 +140,8 @@ type WorktreeKind = 'primary' | 'managed' | 'external'
 const WORKTREE_TITLE_MAX_LENGTH = 120
 /** `dev.worktree.diffSummary` answers at most this many worktrees per call. */
 const DIFF_SUMMARY_MAX_WORKTREES = 50
+/** Worktrees whose `git diff` runs at once; each is its own git child. */
+const DIFF_SUMMARY_CONCURRENCY = 4
 const DIFF_SUMMARY_TIMEOUT_MS = 10_000
 const DIFF_SUMMARY_MAX_OUTPUT_BYTES = 1024 * 1024
 const GIT_HEAD_READ_TIMEOUT_MS = 10_000
@@ -454,10 +457,13 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
   // The one repository registry (ADR 0011). The former worktree-private
   // `repos.json` beside the worktree stores is left unread.
   const repoRegistry = createRepoRegistryStore(dataDir)
+  // Memoised: every dev.git.* and dev.files.* call resolves its worktree here. Its readers only
+  // replace records (copy-on-write) and never mutate one, so the shared parse is safe.
   const worktreeStore = createDurableJsonStore<WorktreeRecord>({
     file: join(storesDir, 'worktrees.json'),
     schemaVersion: 1,
     label: 'worktree record',
+    memoizeParsed: true,
   })
   const retiredStore = createDurableJsonStore<RetiredNameRegistry & { repoCommonDirHash: string }>({
     file: join(storesDir, 'retired-names.json'),
@@ -1651,39 +1657,44 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       throw new WorktreeError('limit_exceeded', 'too many worktrees in one diff summary')
     }
     const ids = [...new Set(input.worktreeIds)]
-    const records = ids.map((id) => findWorktree(input.scope, id))
-    const results: WorktreeDiffSummary[] = []
-    for (const record of records) {
-      if (
-        record.lifecycle === 'cleaned' ||
-        record.lifecycle === 'quarantined' ||
-        !existsSync(record.canonicalRoot)
+    const records = ids
+      .map((id) => findWorktree(input.scope, id))
+      .filter(
+        (record) =>
+          record.lifecycle !== 'cleaned' &&
+          record.lifecycle !== 'quarantined' &&
+          existsSync(record.canonicalRoot)
       )
-        continue
-      const base = record.baseSha ?? 'HEAD'
-      const result = await runGit(
-        ['diff', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', base, '--'],
-        {
-          cwd: record.canonicalRoot,
-          timeoutMs: DIFF_SUMMARY_TIMEOUT_MS,
-          maxOutputBytes: DIFF_SUMMARY_MAX_OUTPUT_BYTES,
+    // Four checkouts at a time; the answers keep the request order.
+    const summaries = await mapWithConcurrency(
+      records,
+      DIFF_SUMMARY_CONCURRENCY,
+      async (record): Promise<WorktreeDiffSummary | undefined> => {
+        const base = record.baseSha ?? 'HEAD'
+        const result = await runGit(
+          ['diff', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', base, '--'],
+          {
+            cwd: record.canonicalRoot,
+            timeoutMs: DIFF_SUMMARY_TIMEOUT_MS,
+            maxOutputBytes: DIFF_SUMMARY_MAX_OUTPUT_BYTES,
+          }
+        ).catch(() => undefined)
+        if (!result || result.exitCode !== 0) return undefined
+        let added = 0
+        let removed = 0
+        let filesChanged = 0
+        for (const line of result.stdout.split('\n')) {
+          if (line.length === 0) continue
+          const [addedText, removedText] = line.split('\t')
+          filesChanged += 1
+          // Binary files report `-`: counted as a changed file, zero lines.
+          if (addedText !== '-') added += Number(addedText) || 0
+          if (removedText !== '-') removed += Number(removedText) || 0
         }
-      ).catch(() => undefined)
-      if (!result || result.exitCode !== 0) continue
-      let added = 0
-      let removed = 0
-      let filesChanged = 0
-      for (const line of result.stdout.split('\n')) {
-        if (line.length === 0) continue
-        const [addedText, removedText] = line.split('\t')
-        filesChanged += 1
-        // Binary files report `-`: counted as a changed file, zero lines.
-        if (addedText !== '-') added += Number(addedText) || 0
-        if (removedText !== '-') removed += Number(removedText) || 0
+        return { worktreeId: record.id, added, removed, filesChanged }
       }
-      results.push({ worktreeId: record.id, added, removed, filesChanged })
-    }
-    return results
+    )
+    return summaries.filter((summary): summary is WorktreeDiffSummary => summary !== undefined)
   }
 
   // --- leases ---------------------------------------------------------------

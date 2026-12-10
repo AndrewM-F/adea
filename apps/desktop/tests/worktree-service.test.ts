@@ -495,6 +495,63 @@ describe('the primary checkout record (ADR 0011)', () => {
   })
 })
 
+describe('diffSummary fan-out', () => {
+  test('runs at most four checkouts at once and answers in request order', async () => {
+    const f = fixture()
+    const realSpawn = Bun.spawn
+    const diffs = { running: 0, peak: 0, started: 0 }
+    try {
+      const repo = await f.registerRepo()
+      const primary = f.service
+        .listWorktrees({ scope, repoId: repo.id })
+        .find((record) => record.kind === 'primary')!
+      const managed: string[] = []
+      for (let at = 0; at < 5; at += 1) {
+        const { worktree } = await f.service.createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          worktreeBaseDir: f.workspace,
+        })
+        writeFileSync(join(worktree.canonicalRoot, 'README.md'), `# fixture\nedit ${at}\n`)
+        managed.push(worktree.id)
+      }
+      Bun.spawn = ((command: unknown, ...rest: unknown[]) => {
+        const argv = Array.isArray(command) ? command.map(String) : []
+        const proc = (realSpawn as (...args: unknown[]) => ReturnType<typeof realSpawn>)(
+          command,
+          ...rest
+        )
+        if (argv.includes('--numstat')) {
+          diffs.started += 1
+          diffs.running += 1
+          diffs.peak = Math.max(diffs.peak, diffs.running)
+          void proc.exited.finally(() => {
+            diffs.running -= 1
+          })
+        }
+        return proc
+      }) as unknown as typeof Bun.spawn
+      const requested = [...managed.slice(0, 3), primary.id, ...managed.slice(3)]
+      const summaries = await f.service.diffSummary({ scope, worktreeIds: requested })
+      expect(summaries).toEqual(
+        requested.map((worktreeId) =>
+          worktreeId === primary.id
+            ? { worktreeId, added: 0, removed: 0, filesChanged: 0 }
+            : { worktreeId, added: 1, removed: 0, filesChanged: 1 }
+        )
+      )
+      expect(diffs.started).toBe(6)
+      // Four workers start their first diff together, so the bound is reached and never passed.
+      expect(diffs.peak).toBe(4)
+    } finally {
+      Bun.spawn = realSpawn
+      f.cleanup()
+    }
+  }, 60_000)
+})
+
 describe('create worktree from an updated base', () => {
   test('happy path: isolated worktree + terminal lease, primary untouched', async () => {
     const f = fixture()

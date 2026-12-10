@@ -3,8 +3,8 @@
 // bare remote, namespaced checkpoint refs that never dirty the branch, and
 // explicit discard/restore plan-commit pairs. Filenames with leading dashes,
 // spaces, and Unicode stay representable end to end.
-import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -17,11 +17,17 @@ import {
   type DevCommand,
   type DevOperation,
   type FileIdentity,
+  type GitStatus,
   type Scope,
 } from '../../../packages/types/src/dev-runtime'
 
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
-import { buildHunkPatch, registerGitRuntime } from '../shell/src/dev-runtime/git/register'
+import {
+  buildHunkPatch,
+  parseBranchLine,
+  parsePorcelainZ,
+  registerGitRuntime,
+} from '../shell/src/dev-runtime/git/register'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { initRepo, git, scope } from './worktree-fixtures'
 
@@ -1039,6 +1045,190 @@ describe('local git provider', () => {
     // Porcelain UU: unmerged in both the index and the worktree.
     expect(entry).toMatchObject({ staged: 'U', unstaged: 'U', untracked: false })
   }, 30_000)
+})
+
+describe('single-call status shape', () => {
+  /** Records the subcommand of each git child the process spawns (argv only). */
+  function spawnedSubcommands() {
+    const real = Bun.spawn
+    const names: string[] = []
+    Bun.spawn = ((command: unknown, ...rest: unknown[]) => {
+      if (Array.isArray(command) && /(^|\/)git$/.test(String(command[0]))) {
+        const args = command.slice(1).map(String)
+        let at = 0
+        while (args[at] === '-c') at += 2
+        names.push(args[at] ?? '')
+      }
+      return (real as (...args: unknown[]) => unknown)(command, ...rest)
+    }) as unknown as typeof Bun.spawn
+    return {
+      names,
+      restore: () => {
+        Bun.spawn = real
+      },
+    }
+  }
+
+  /** A registrar that serves one worktree at `root`, over the same handshake and proof path. */
+  async function statusAt(root: string, worktreeId: string) {
+    const identity = { ...directoryIdentity(root).identity } as FileIdentity
+    const authority = createChannelAuthority({
+      shellHost: '127.0.0.1',
+      shellOrigin: 'https://127.0.0.1:4789',
+    })
+    const registered = registerGitRuntime({
+      authority,
+      scope,
+      resolveWorktree: (id) =>
+        id === worktreeId
+          ? { canonicalRoot: root, rootIdentity: identity, generation: 2, lifecycle: 'ready' }
+          : undefined,
+    })
+    registrars.push(registered)
+    const channel = handshakeChannel(authority)
+    const spawns = spawnedSubcommands()
+    try {
+      const reply = await execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.git.status',
+          { worktreeId, limit: 500 },
+          { kind: 'worktree', id: worktreeId, generation: 2 }
+        )
+      )
+      expect(reply.ok).toBe(true)
+      if (!reply.ok) throw new Error('status refused')
+      return { value: reply.value as GitStatus, spawns: [...spawns.names] }
+    } finally {
+      spawns.restore()
+    }
+  }
+
+  /** What the status returned before the single-call read: porcelain v1, then rev-parse and
+   *  ls-files one after another, through the same parsers. */
+  function legacyStatus(root: string) {
+    const v1 = git(root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all'])
+    const { branchLine, records } = parsePorcelainZ(v1.stdout)
+    const head = git(root, ['rev-parse', '--verify', '-q', 'HEAD'])
+    const listing = git(root, ['ls-files', '--stage', '-z'])
+    return {
+      headRef: parseBranchLine(branchLine).headRef,
+      headSha: head.code === 0 ? head.stdout.trim() : undefined,
+      indexSha: createHash('sha256').update(listing.stdout, 'utf8').digest('hex'),
+      entries: records.map((record) => ({
+        path: record.path,
+        staged: record.x === ' ' ? '.' : record.x,
+        unstaged: record.y === ' ' ? '.' : record.y,
+        untracked: record.x === '?',
+      })),
+    }
+  }
+
+  function shapeOf(value: {
+    headRef?: string
+    headSha?: string
+    indexSha: string
+    entries: ReadonlyArray<{
+      path: { relativePath: string }
+      staged: string
+      unstaged: string
+      untracked: boolean
+    }>
+  }) {
+    return {
+      headRef: value.headRef,
+      headSha: value.headSha,
+      indexSha: value.indexSha,
+      entries: value.entries.map((entry) => ({
+        path: entry.path.relativePath,
+        staged: entry.staged,
+        unstaged: entry.unstaged,
+        untracked: entry.untracked,
+      })),
+    }
+  }
+
+  test('branch, staged and unstaged renames, untracked files and a conflict come from one git run, as before', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-status-shape-'))
+    scratch.push(base)
+    const root = initRepo(join(base, 'mixed'))
+    for (const name of [
+      'a.txt',
+      'b.txt',
+      'conf.txt',
+      '# hash.txt',
+      'Zed.txt',
+      '\uE000.txt',
+      '😀.txt',
+    ]) {
+      writeFileSync(join(root, name), `base ${name}\n`)
+    }
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-qm', 'base'])
+    git(root, ['checkout', '-q', '-b', 'side'])
+    writeFileSync(join(root, 'conf.txt'), 'side\n')
+    git(root, ['commit', '-qam', 'side'])
+    git(root, ['checkout', '-q', 'main'])
+    writeFileSync(join(root, 'conf.txt'), 'main\n')
+    git(root, ['commit', '-qam', 'main'])
+    expect(git(root, ['merge', '--no-ff', '-q', 'side']).code).not.toBe(0)
+    git(root, ['mv', 'a.txt', 'renamed.txt'])
+    git(root, ['mv', '# hash.txt', 'moved name.txt'])
+    writeFileSync(join(root, 'b.txt'), 'edited\n')
+    // Astral and private-use names: byte order and UTF-16 order disagree on this pair.
+    writeFileSync(join(root, '\uE000.txt'), 'edited\n')
+    writeFileSync(join(root, '\ud83d\ude00.txt'), 'edited\n')
+    writeFileSync(join(root, 'Zed.txt'), 'staged\n')
+    git(root, ['add', 'Zed.txt'])
+    writeFileSync(join(root, 'new.txt'), 'new\n')
+    writeFileSync(join(root, 'Another.txt'), 'new\n')
+
+    const { value, spawns } = await statusAt(root, 'wt-shape-mixed')
+    const legacy = legacyStatus(root)
+    expect(shapeOf(value)).toEqual(legacy)
+    // The rename whose original path reads like a header is an entry, not a header.
+    expect(legacy.entries.map((entry) => entry.path)).toContain('moved name.txt')
+    expect(legacy.entries.find((entry) => entry.path === 'conf.txt')).toMatchObject({
+      staged: 'U',
+      unstaged: 'U',
+    })
+    expect(legacy.entries.filter((entry) => entry.untracked).map((entry) => entry.path)).toEqual([
+      'Another.txt',
+      'new.txt',
+    ])
+    expect(legacy.entries.map((entry) => entry.path)).toContain('\uE000.txt')
+    // One status child and one index listing; no rev-parse or symbolic-ref per read.
+    expect(spawns.filter((name) => name === 'status')).toHaveLength(1)
+    expect(spawns.filter((name) => name === 'ls-files')).toHaveLength(1)
+    expect(spawns.filter((name) => name === 'rev-parse' || name === 'symbolic-ref')).toEqual([])
+  }, 30_000)
+
+  test('a detached HEAD reports no branch and the commit it sits on', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-status-shape-'))
+    scratch.push(base)
+    const root = initRepo(join(base, 'detached'))
+    git(root, ['checkout', '-q', '--detach'])
+    writeFileSync(join(root, 'loose.txt'), 'x\n')
+    const { value } = await statusAt(root, 'wt-shape-detached')
+    expect(value.headRef).toBeUndefined()
+    expect(value.headSha).toMatch(/^[0-9a-f]{40}$/)
+    expect(shapeOf(value)).toEqual(legacyStatus(root))
+    expect(value.entries.map((entry) => entry.path.relativePath)).toEqual(['loose.txt'])
+  })
+
+  test('an unborn branch reports its name and no HEAD commit', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-status-shape-'))
+    scratch.push(base)
+    const root = join(base, 'unborn')
+    mkdirSync(root, { recursive: true })
+    git(root, ['init', '-q', '-b', 'main'])
+    writeFileSync(join(root, 'first.txt'), 'x\n')
+    const { value } = await statusAt(root, 'wt-shape-unborn')
+    expect(value.headRef).toBe('main')
+    expect(value.headSha).toBeUndefined()
+    expect(shapeOf(value)).toEqual(legacyStatus(root))
+  })
 })
 
 void randomUUID

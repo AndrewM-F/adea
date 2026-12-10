@@ -414,6 +414,31 @@ function nativeMutationEvidence(onMutation: () => void) {
   }
 }
 
+/** A `dev.git.stage` command for worktree-relative `paths`, bound to the fixture's root identity. */
+function makeStageCommand(
+  worktreeId: string,
+  generation: number,
+  rootIdentity: FileIdentity,
+  paths: readonly string[]
+): DevCommand {
+  const definition = devOperationDefinitions['dev.git.stage']
+  return {
+    schemaVersion: 1,
+    operation: 'dev.git.stage',
+    requestId: randomUUID(),
+    nonce: Buffer.from(randomBytes(16)).toString('base64url'),
+    issuedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 30_000).toISOString(),
+    scope,
+    capabilities: [...definition.capabilities],
+    resource: { kind: 'worktree', id: worktreeId, generation },
+    body: {
+      worktreeId,
+      paths: paths.map((relativePath) => ({ worktreeId, rootIdentity, relativePath })),
+    },
+  }
+}
+
 function makeStatusCommand(worktreeId: string, generation: number): DevCommand {
   const definition = devOperationDefinitions['dev.git.status']
   return {
@@ -434,10 +459,11 @@ function makeStatusCommand(worktreeId: string, generation: number): DevCommand {
  *  the worktree record mutable so tests can re-fence and close it. */
 function watcherFixture(
   seams: { openWatcher?: OpenWatcher; schedule?: (fn: () => void, ms: number) => () => void } = {},
-  tempRoot = tmpdir()
+  tempRoot = tmpdir(),
+  shape: { repoFor?: (base: string) => string } = {}
 ) {
   const base = mkdtempSync(join(tempRoot, 'adea-watcher-compose-'))
-  const presentedRepoPath = initRepo(join(base, 'worktree'))
+  const presentedRepoPath = shape.repoFor ? shape.repoFor(base) : initRepo(join(base, 'worktree'))
   const identity = directoryIdentity(presentedRepoPath)
   const repoPath = identity.path
   const rootIdentity = { ...identity.identity } as FileIdentity
@@ -493,8 +519,7 @@ function watcherFixture(
     identity: { channelId: handshake.channelId, clientCredentialId: handshake.clientCredentialId },
     secret: Buffer.from(handshake.clientSecret, 'base64url'),
   }
-  const dispatch = async (generation: number): Promise<DevReply> => {
-    const command = makeStatusCommand(WATCHTREE_ID, generation)
+  const dispatchCommand = async (command: DevCommand): Promise<DevReply> => {
     const proof = createHmac('sha256', channel.secret)
       .update(
         devCommandProofMessage({
@@ -515,18 +540,97 @@ function watcherFixture(
       { trusted: true }
     )
   }
+  const dispatch = (generation: number): Promise<DevReply> =>
+    dispatchCommand(makeStatusCommand(WATCHTREE_ID, generation))
   return {
     base,
     repoPath,
     presentedRepoPath,
+    rootIdentity,
     recordedCanonicalRoot: () => record?.canonicalRoot,
     events,
     registered,
     dispatch,
+    dispatchCommand,
     setRecord: (next: typeof record) => {
       record = next
     },
   }
+}
+
+/** Records the subcommand of every git child the process spawns, without changing what it does.
+ *  `holdNextStatus(gate)` withholds the output of the next `status` child until `gate` resolves: the
+ *  child still runs to completion, but its run stays in flight for as long as the test needs. */
+function gitSpawnLog() {
+  const real = Bun.spawn as unknown as (...args: unknown[]) => { stdout: unknown }
+  const subcommands: string[] = []
+  let nextStatusGate: Promise<unknown> | undefined
+  Bun.spawn = ((command: unknown, ...rest: unknown[]) => {
+    let subcommand: string | undefined
+    if (Array.isArray(command) && /(^|\/)git$/.test(String(command[0]))) {
+      const args = command.slice(1).map(String)
+      // `git -c name=value <subcommand>`: the subcommand is the first word after the config pairs.
+      let at = 0
+      while (args[at] === '-c') at += 2
+      subcommand = args[at] ?? ''
+      subcommands.push(subcommand)
+    }
+    const proc = real(command, ...rest)
+    const gate = subcommand === 'status' ? nextStatusGate : undefined
+    if (subcommand === 'status') nextStatusGate = undefined
+    if (!gate) return proc as ReturnType<typeof real>
+    const output = proc.stdout as ReadableStream<Uint8Array>
+    const withheld = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        await gate
+        for await (const chunk of output) controller.enqueue(chunk)
+        controller.close()
+      },
+    })
+    return new Proxy(proc as object, {
+      get(target, key) {
+        if (key === 'stdout') return withheld
+        const value = Reflect.get(target, key, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    }) as ReturnType<typeof real>
+  }) as unknown as typeof Bun.spawn
+  return {
+    count: (subcommand: string) => subcommands.filter((name) => name === subcommand).length,
+    holdNextStatus: (gate: Promise<unknown>) => {
+      nextStatusGate = gate
+    },
+    restore: () => {
+      Bun.spawn = real as unknown as typeof Bun.spawn
+    },
+  }
+}
+
+function deferredGate(): { promise: Promise<void>; open: () => void } {
+  let open: () => void = () => undefined
+  const promise = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { promise, open }
+}
+
+function observedAtOf(reply: DevReply): string {
+  if (!reply.ok) throw new Error(`status refused: ${JSON.stringify(reply.error)}`)
+  return (reply.value as { observedAt: string }).observedAt
+}
+
+function stagedOf(reply: DevReply, relativePath: string): string | undefined {
+  if (!reply.ok) throw new Error(`status refused: ${JSON.stringify(reply.error)}`)
+  const value = reply.value as {
+    entries: ReadonlyArray<{ path: { relativePath: string }; staged: string }>
+  }
+  return value.entries.find((entry) => entry.path.relativePath === relativePath)?.staged
+}
+
+function entryPaths(reply: DevReply): string[] {
+  if (!reply.ok) throw new Error(`status refused: ${JSON.stringify(reply.error)}`)
+  const value = reply.value as { entries: ReadonlyArray<{ path: { relativePath: string } }> }
+  return value.entries.map((entry) => entry.path.relativePath)
 }
 
 describe('production construction (git registrar lane)', () => {
@@ -866,8 +970,8 @@ describe('production construction (git registrar lane)', () => {
   })
 })
 
-describe('build-output filtering (git registrar lane)', () => {
-  test('a tracked dist/ edit keeps invalidating while git-ignored build output is dropped', async () => {
+describe('ignored directories (git registrar lane)', () => {
+  test('a tracked file under an ignored top-level directory keeps invalidating; ignored untracked output is dropped', async () => {
     const clock = manualClock()
     let onEvent: ((filename?: string | Buffer | null) => void) | undefined
     const fixture = watcherFixture({
@@ -879,13 +983,13 @@ describe('build-output filtering (git registrar lane)', () => {
     })
     const repo = fixture.repoPath
     try {
-      // dist/ is ignored, yet dist/index.js is tracked (force-added), so git
-      // status reports its edits; out/dist/ holds only ignored output.
-      writeFileSync(join(repo, '.gitignore'), 'dist/\n')
+      // dist/ is ignored, yet dist/index.js is tracked (force-added), so git status reports its edits.
+      // out/ is ignored and holds only untracked output.
+      writeFileSync(join(repo, '.gitignore'), 'dist/\nout/\n')
       mkdirSync(join(repo, 'dist'))
       writeFileSync(join(repo, 'dist', 'index.js'), 'export {}\n')
-      mkdirSync(join(repo, 'out', 'dist'), { recursive: true })
-      writeFileSync(join(repo, 'out', 'dist', 'bundle.js'), 'built\n')
+      mkdirSync(join(repo, 'out'))
+      writeFileSync(join(repo, 'out', 'bundle.js'), 'built\n')
       git(repo, ['add', '.gitignore'])
       git(repo, ['add', '-f', 'dist/index.js'])
       git(repo, ['commit', '-m', 'track dist/index.js'])
@@ -898,8 +1002,8 @@ describe('build-output filtering (git registrar lane)', () => {
         return changes() > before
       }
       // Ignored output invalidates until git has answered, then drops.
-      expect(invalidates('out/dist/bundle.js')).toBe(true)
-      await waitUntil(() => !invalidates('out/dist/bundle.js'))
+      expect(invalidates('out/bundle.js')).toBe(true)
+      await waitUntil(() => !invalidates('out/bundle.js'))
       // The tracked file: git's answer for dist/ is "not ignored", so every
       // edit invalidates, before and after that answer lands.
       writeFileSync(join(repo, 'dist', 'index.js'), 'export const edited = true\n')
@@ -911,6 +1015,189 @@ describe('build-output filtering (git registrar lane)', () => {
       expect(reply.ok).toBe(true)
       expect(JSON.stringify(reply)).toContain('dist/index.js')
     } finally {
+      fixture.registered.statusWatchers.stopAll()
+      rmSync(fixture.base, { recursive: true, force: true })
+    }
+  }, 20_000)
+})
+
+describe('top-level ignored churn (git registrar lane)', () => {
+  test('gitignored output under any top-level directory is dropped once git answers', async () => {
+    const clock = manualClock()
+    let onEvent: ((filename?: string | Buffer | null) => void) | undefined
+    const fixture = watcherFixture({
+      openWatcher: (handlers) => {
+        onEvent = handlers.onEvent
+        return { close: () => undefined }
+      },
+      schedule: clock.schedule,
+    })
+    const repo = fixture.repoPath
+    try {
+      writeFileSync(join(repo, '.gitignore'), 'coverage/\n')
+      mkdirSync(join(repo, 'coverage'))
+      writeFileSync(join(repo, 'coverage', 'lcov.info'), 'lines\n')
+      git(repo, ['add', '.gitignore'])
+      git(repo, ['commit', '-m', 'ignore coverage'])
+      expect((await fixture.dispatch(1)).ok).toBe(true)
+      const changes = () => fixture.events.filter((event) => event.reason === 'tree_changed').length
+      const invalidates = (filename: string): boolean => {
+        const before = changes()
+        onEvent?.(filename)
+        clock.advance(STATUS_WATCHER_LIMITS.coalesceMs)
+        return changes() > before
+      }
+      // Unknown until git has answered: the event invalidates and asks.
+      expect(invalidates('coverage/lcov.info')).toBe(true)
+      await waitUntil(() => !invalidates('coverage/lcov.info'))
+      // Git's answer for `coverage/` is ignored with nothing tracked under it: dropped from now on.
+      expect(invalidates('coverage/lcov.info')).toBe(false)
+    } finally {
+      fixture.registered.statusWatchers.stopAll()
+      rmSync(fixture.base, { recursive: true, force: true })
+    }
+  }, 20_000)
+})
+
+describe('status reads: single flight, nothing kept (git registrar lane)', () => {
+  test('a read is stateless across time: a change made with no watcher event is seen by the next read', async () => {
+    const clock = manualClock()
+    const handle = recordingWatcher()
+    const fixture = watcherFixture({ openWatcher: handle.open, schedule: clock.schedule })
+    const log = gitSpawnLog()
+    try {
+      expect((await fixture.dispatch(1)).ok).toBe(true)
+      writeFileSync(join(fixture.repoPath, 'appeared.txt'), 'new\n')
+      expect(entryPaths(await fixture.dispatch(1))).toContain('appeared.txt')
+      expect(log.count('status')).toBe(2)
+    } finally {
+      log.restore()
+      fixture.registered.statusWatchers.stopAll()
+      rmSync(fixture.base, { recursive: true, force: true })
+    }
+  })
+
+  test('concurrent reads share the git run in flight, and nothing is kept once it completes', async () => {
+    const clock = manualClock()
+    const handle = recordingWatcher()
+    const fixture = watcherFixture({ openWatcher: handle.open, schedule: clock.schedule })
+    const log = gitSpawnLog()
+    const withheld = deferredGate()
+    try {
+      log.holdNextStatus(withheld.promise)
+      const first = fixture.dispatch(1)
+      await waitUntil(() => log.count('status') === 1)
+      // Reads that arrive while that run is in flight share it: no second git run starts.
+      const joined = [fixture.dispatch(1), fixture.dispatch(1)]
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(log.count('status')).toBe(1)
+      withheld.open()
+      const replies = await Promise.all([first, ...joined])
+      expect(replies.every((reply) => reply.ok)).toBe(true)
+      expect(new Set(replies.map((reply) => observedAtOf(reply))).size).toBe(1)
+      // Once that run has completed, the next read starts a new one.
+      expect((await fixture.dispatch(1)).ok).toBe(true)
+      expect(log.count('status')).toBe(2)
+    } finally {
+      log.restore()
+      fixture.registered.statusWatchers.stopAll()
+      rmSync(fixture.base, { recursive: true, force: true })
+    }
+  })
+
+  test('a movement the watcher reports stops later reads from joining a run already in flight', async () => {
+    const clock = manualClock()
+    const handle = recordingWatcher()
+    const fixture = watcherFixture({ openWatcher: handle.open, schedule: clock.schedule })
+    const log = gitSpawnLog()
+    const withheld = deferredGate()
+    try {
+      log.holdNextStatus(withheld.promise)
+      const first = fixture.dispatch(1)
+      await waitUntil(() => log.count('status') === 1)
+      // A file appears and the watcher reports it: the held run must not be shared with this read.
+      writeFileSync(join(fixture.repoPath, 'late.txt'), 'new\n')
+      handle.fire()
+      const later = await fixture.dispatch(1)
+      expect(log.count('status')).toBe(2)
+      expect(entryPaths(later)).toContain('late.txt')
+      withheld.open()
+      expect((await first).ok).toBe(true)
+    } finally {
+      log.restore()
+      fixture.registered.statusWatchers.stopAll()
+      rmSync(fixture.base, { recursive: true, force: true })
+    }
+  })
+
+  test('a stage through the registrar never joins a read that began before it', async () => {
+    const clock = manualClock()
+    const handle = recordingWatcher()
+    const fixture = watcherFixture({ openWatcher: handle.open, schedule: clock.schedule })
+    const log = gitSpawnLog()
+    const withheld = deferredGate()
+    try {
+      writeFileSync(join(fixture.repoPath, 'staged-now.txt'), 'new\n')
+      log.holdNextStatus(withheld.promise)
+      // A read starts while the file is untracked, and its output is withheld.
+      const read = fixture.dispatch(1)
+      await waitUntil(() => log.count('status') === 1)
+      // The stage writes the index and reads the status itself: it must show the file staged.
+      const stage = await fixture.dispatchCommand(
+        makeStageCommand(WATCHTREE_ID, 1, fixture.rootIdentity, ['staged-now.txt'])
+      )
+      expect(stage.ok).toBe(true)
+      expect(stagedOf(stage, 'staged-now.txt')).toBe('A')
+      expect(log.count('status')).toBe(2)
+      withheld.open()
+      expect((await read).ok).toBe(true)
+    } finally {
+      log.restore()
+      fixture.registered.statusWatchers.stopAll()
+      rmSync(fixture.base, { recursive: true, force: true })
+    }
+  })
+
+  test('a watcher that cannot watch reads stateless too: a change is seen by the next read', async () => {
+    const fixture = watcherFixture({ openWatcher: () => undefined })
+    const log = gitSpawnLog()
+    try {
+      expect((await fixture.dispatch(1)).ok).toBe(true)
+      writeFileSync(join(fixture.repoPath, 'appeared.txt'), 'new\n')
+      expect(entryPaths(await fixture.dispatch(1))).toContain('appeared.txt')
+      expect(log.count('status')).toBe(2)
+    } finally {
+      log.restore()
+      fixture.registered.statusWatchers.stopAll()
+      rmSync(fixture.base, { recursive: true, force: true })
+    }
+  })
+
+  test('a linked worktree reads stateless too: staging made by git itself is seen by the next read', async () => {
+    const clock = manualClock()
+    const handle = recordingWatcher()
+    const fixture = watcherFixture(
+      { openWatcher: handle.open, schedule: clock.schedule },
+      undefined,
+      {
+        repoFor: (base) => {
+          const main = initRepo(join(base, 'main'))
+          const linked = join(base, 'linked')
+          git(main, ['worktree', 'add', '-q', '-b', 'linked-work', linked])
+          return linked
+        },
+      }
+    )
+    const log = gitSpawnLog()
+    try {
+      expect((await fixture.dispatch(1)).ok).toBe(true)
+      // The staging reaches no event in the linked root; the read must still see it.
+      writeFileSync(join(fixture.repoPath, 'staged.txt'), 'new\n')
+      git(fixture.repoPath, ['add', 'staged.txt'])
+      expect(entryPaths(await fixture.dispatch(1))).toContain('staged.txt')
+      expect(log.count('status')).toBe(2)
+    } finally {
+      log.restore()
       fixture.registered.statusWatchers.stopAll()
       rmSync(fixture.base, { recursive: true, force: true })
     }
