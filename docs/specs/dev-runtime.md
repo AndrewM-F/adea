@@ -2059,9 +2059,13 @@ fingerprint, and canonical session ID in the same durable authority snapshot
 as the new session. Within the seven-day result window, a matching retry
 returns that session after a process restart; a changed body refuses with
 `idempotency_conflict`. Chat's `runtime-events-v1` consumer returns read credit
-only after accepting a frame. Replay delivered during stream attach queues
-the acknowledgement until the socket is available; a decode error, sequence
-gap, conflict, or stale generation never acknowledges the rejected frame.
+only after accepting a frame. Its acknowledgements are cumulative: at most one
+per animation frame, carrying the newest accepted `throughSequence` and the summed
+credit (a hidden page flushes on a 100 ms timer, and every pending credit is sent
+before the stream closes). A rejected frame is never acknowledged. Replay delivered
+during stream attach queues the acknowledgement until the socket is available; a
+decode error, sequence gap, conflict, or stale generation never acknowledges the
+rejected frame.
 The Chat surface closes its transcript stream when the selected session or
 generation changes or the view unmounts. A late stream-open response must close
 its own handle without installing a poller or replacing the newer session's
