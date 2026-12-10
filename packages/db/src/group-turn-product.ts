@@ -1,7 +1,7 @@
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
-import type { AgentHqDatabase } from './connection'
+import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { REQUESTED_FUNDING_SOURCES, type RequestedPayer } from './lead-model-selections'
 import { and, eq } from 'drizzle-orm'
 import { groupAddressRequests } from './schema/addressed-agent-turns'
@@ -12,7 +12,9 @@ import {
 } from './group-participation-store'
 import { channels, messages, workspaceMemberships } from './schema'
 import { lockWorkspaceMembership } from './workspaces'
-import { getChannelForUser, readableChannelMessageIdsForUser } from './conversations'
+import { inReadSnapshot } from './transactions'
+import { readableChannelMessageIdsForUser, requireChannelAccess } from './conversations'
+import { requireMembership } from './conversations/shared'
 import { getGroupMessageForUser } from './group-channels'
 import {
   AddressedTurnError,
@@ -263,16 +265,25 @@ export async function readGroupAddressRequest(
   )
 }
 
-/** The group must be an active group the caller can read now; anything else is "unavailable". */
+/**
+ * The group must be an active group the caller can read now; anything else is "unavailable". The gates
+ * are the ones `getChannelForUser` applies (membership, then channel access). Only the channel's kind
+ * and lifecycle decide, so the channel summary that read also builds is not loaded. Given a snapshot,
+ * the check joins it rather than opening its own.
+ */
 async function requireReadableGroup(
-  database: AgentHqDatabase,
+  database: AgentHqDatabase | AgentHqTransaction,
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef
-): Promise<void> {
-  const channel = await getChannelForUser(database, workspaceId, channelId, principal)
-  if (channel.kind !== 'group' || channel.lifecycleState !== 'active')
-    throw new Error('Channel unavailable')
+): Promise<Readonly<{ kind: 'group'; lifecycleState: 'active' }>> {
+  return inReadSnapshot(database, async (snapshot) => {
+    await requireMembership(snapshot, workspaceId, principal)
+    const channel = await requireChannelAccess(snapshot, workspaceId, channelId, principal)
+    if (channel.kind !== 'group' || channel.lifecycleState !== 'active')
+      throw new Error('Channel unavailable')
+    return { kind: channel.kind, lifecycleState: channel.lifecycleState }
+  })
 }
 
 /**
@@ -486,12 +497,25 @@ export type AddressedTurnPage = Readonly<{
  * now. A turn whose trigger message the reader's join point (or lack of a sharing grant) holds back is
  * omitted entirely, so the roster of turns is never a back channel to withheld history.
  */
-export async function listAddressedTurnsForUser(
+export function listAddressedTurnsForUser(
   database: AgentHqDatabase,
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
   options: Options & Readonly<{ after?: string; limit?: number }> = {}
+): Promise<AddressedTurnPage> {
+  // One snapshot holds the group check, every window read and every settle, so a page is one view.
+  return inReadSnapshot(database, (snapshot) =>
+    readAddressedTurnPage(snapshot, workspaceId, channelId, principal, options)
+  )
+}
+
+async function readAddressedTurnPage(
+  database: AgentHqDatabase | AgentHqTransaction,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  options: Options & Readonly<{ after?: string; limit?: number }>
 ): Promise<AddressedTurnPage> {
   await requireReadableGroup(database, workspaceId, channelId, principal)
   const limit = Math.min(options.limit ?? ADDRESSED_TURN_PAGE_LIMIT, ADDRESSED_TURN_PAGE_MAX)

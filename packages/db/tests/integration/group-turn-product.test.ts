@@ -38,6 +38,41 @@ const connectionUrl = process.env.DATABASE_URL
 const ISSUED = '2026-10-01T00:00:00.000Z'
 const NOW = '2026-10-08T12:00:00.000Z'
 
+/** A query builder whose every call returns it again and whose await fails as a lost connection does. */
+function lostWindowRead(): unknown {
+  const lost: unknown = new Proxy(() => undefined, {
+    get(_target, property) {
+      if (property === 'then')
+        return (_resolve: unknown, reject: (error: Error) => void) =>
+          reject(new Error('connection terminated unexpectedly'))
+      return () => lost
+    },
+  })
+  return lost
+}
+
+/** The transaction with its turn reads failing as a lost connection does, after the group check. */
+const failingWindow = (tx: object) =>
+  new Proxy(tx, {
+    get(target, property) {
+      if (property === 'select')
+        return (...args: unknown[]) => {
+          const builder = Reflect.apply(Reflect.get(target, property), target, args) as object
+          return new Proxy(builder, {
+            get(query, method) {
+              if (method !== 'from') return Reflect.get(query, method)
+              return (table: unknown) =>
+                table === schema.addressedAgentTurns
+                  ? lostWindowRead()
+                  : Reflect.apply(Reflect.get(query, method), query, [table])
+            },
+          })
+        }
+      const value = Reflect.get(target, property, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+
 function T(name: string, fn: () => Promise<void>) {
   test(name, fn, 60_000)
 }
@@ -1346,25 +1381,20 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       const f = await fixture()
       const first = await address(f, f.lead.id)
       const second = await address(f, f.helper.id)
-      // Let the group read-proof (transaction 1) pass, then fail every later read snapshot.
-      const flaky = (healthyReads: number) => {
-        let reads = 0
-        return new Proxy(connection.db, {
+      // The group check passes; the first read of the turns then fails, as a lost connection would in
+      // the middle of a replay. Every other statement runs, and the read is one snapshot.
+      const flaky = () =>
+        new Proxy(connection.db, {
           get(target, property) {
             if (property === 'transaction')
-              return (...args: Parameters<typeof target.transaction>) => {
-                reads += 1
-                return reads > healthyReads
-                  ? Promise.reject(new Error('connection terminated unexpectedly'))
-                  : target.transaction(...args)
-              }
+              return (run: (tx: object) => Promise<unknown>, options?: unknown) =>
+                target.transaction((tx) => run(failingWindow(tx)), options as never)
             const value = Reflect.get(target, property, target)
             return typeof value === 'function' ? value.bind(target) : value
           },
         }) as typeof connection.db
-      }
       await expect(
-        listAddressedTurnsForUser(flaky(1), f.workspace.id, f.channelId, f.owner, { limit: 1 })
+        listAddressedTurnsForUser(flaky(), f.workspace.id, f.channelId, f.owner, { limit: 1 })
       ).rejects.toThrow('connection terminated unexpectedly')
       // Deliberate unavailability is still the only thing that omits a turn.
       const healthy = await listAddressedTurnsForUser(
@@ -1383,6 +1413,50 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
         { after: healthy.nextAfter! }
       )
       expect(rest.turns.map((turn) => turn.id)).toEqual([second.turn.id])
+    }
+  )
+
+  T(
+    'a page of turns opens one read snapshot for the group check, every window and every settle',
+    async () => {
+      const f = await fixture()
+      await address(f, f.lead.id)
+      await address(f, f.helper.id)
+      let snapshots = 0
+      const counting = new Proxy(connection.db, {
+        get(target, property) {
+          if (property === 'transaction')
+            return (...args: Parameters<typeof target.transaction>) => {
+              snapshots += 1
+              return target.transaction(...args)
+            }
+          const value = Reflect.get(target, property, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      }) as typeof connection.db
+      // Two pages of two turns: the second page reads a window after the first settled.
+      const first = await listAddressedTurnsForUser(
+        counting,
+        f.workspace.id,
+        f.channelId,
+        f.owner,
+        {
+          limit: 1,
+        }
+      )
+      const second = await listAddressedTurnsForUser(
+        counting,
+        f.workspace.id,
+        f.channelId,
+        f.owner,
+        {
+          after: first.nextAfter!,
+          limit: 1,
+        }
+      )
+      expect(first.turns).toHaveLength(1)
+      expect(second.turns).toHaveLength(1)
+      expect(snapshots).toBe(2)
     }
   )
 
