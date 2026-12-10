@@ -43,8 +43,9 @@ export function FixtureTerminalPane(props: FixtureTerminalPaneProps) {
 
   const transport = createTerminalTransport({
     connect: props.connect,
-    onOutput: (_sequence, bytes) => {
+    onOutput: (_sequence, bytes, parsed) => {
       setOutput((current) => current + new TextDecoder().decode(bytes))
+      parsed()
     },
     onConnectionState: setConnection,
   })

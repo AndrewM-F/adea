@@ -574,9 +574,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const transport = createTerminalTransport({
     connect: untrack(() => props.connect),
     heartbeatMode: untrack(() => props.heartbeatMode),
-    onOutput: (_sequence, bytes) => {
-      terminal.write(bytes)
-    },
+    onOutput: (_sequence, bytes, parsed) => terminal.write(bytes, parsed),
     onConnectionState: (state) => {
       setConnection(state)
       if (state === 'open') setConnectionError(null)
@@ -593,7 +591,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     onSequenceGap: () => transport.resyncFrom('0'),
     onResyncRequired: (checkpointSequence) => transport.resyncFrom(checkpointSequence),
     // The reattached stream opens with Core's repaint of the whole screen.
-    onRepaint: () => terminal.reset(),
+    // Queue reset between the old writes and the repaint, not ahead of the parser.
+    onRepaint: () => terminal.write('', () => terminal.reset()),
     onInputOverflow: () => {
       // Output held for the next frame is written first, so the notice follows it.
       transport.flushOutput()

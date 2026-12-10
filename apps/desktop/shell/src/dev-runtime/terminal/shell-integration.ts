@@ -985,6 +985,8 @@ export function createShellEventFilter(
   worktreeRoot?: string
 ): {
   filter(bytes: Uint8Array): Uint8Array
+  /** Source bytes represented in output, excluding discarded or still-buffered input. */
+  filterWithSource(bytes: Uint8Array): { bytes: Uint8Array; sourceBytes: number }
   /** Bytes still held while a sequence may be ours. */
   pending(): number
 } {
@@ -1022,93 +1024,107 @@ export function createShellEventFilter(
     return both
   }
 
-  return {
-    pending: () => held.length,
-    filter(bytes) {
-      // Outside a sequence nothing but ESC changes the output, and only an ESC that
-      // introduces a control string (ESC ]) can start one. Coloured output and TUI
-      // repaints spend their escapes on CSI (ESC [), so the whole chunk passes
-      // through untouched instead of being rebuilt byte by byte.
-      if (state === 0 && !mayStartShellSequence(bytes)) return bytes
-      const out: number[] = []
-      const flushHeld = () => {
-        for (const byte of held) out.push(byte)
-        held = []
-      }
-      for (let index = 0; index < bytes.length; index++) {
-        const byte = bytes[index]!
-        if (state === 0) {
-          if (byte === ESC) {
-            held = [byte]
-            state = 1
-          } else out.push(byte)
-          continue
-        }
-        if (state === 1) {
-          const position = held.length
-          if (position < PREFIX.length) {
-            if (byte === PREFIX[position]) {
-              held.push(byte)
-              continue
-            }
-          } else if (byte === 0x33 || byte === 0x34) {
-            // ESC ] 6973 or 6974: ours from here on.
-            held.push(byte)
-            state = 2
-            sawEscInside = false
-            continue
-          }
-          // Not ours: give the held bytes back and look at this byte afresh.
-          flushHeld()
-          state = 0
-          index--
-          continue
-        }
-        // Inside (2) or dropping (3) one of our sequences.
-        if (sawEscInside) {
-          sawEscInside = false
-          if (byte === 0x5c) {
-            // ESC \ ends it.
-            const body = held.slice(PREFIX.length)
-            const event = state === 2 ? verify(body) : null
-            if (event) for (const b of event) out.push(b)
-            held = []
-            state = 0
-            continue
-          }
-          // ESC followed by anything else cancels the sequence; that ESC starts a new one.
-          held = [ESC]
+  function filterWithSource(bytes: Uint8Array) {
+    // Outside a sequence nothing but ESC changes the output, and only an ESC that
+    // introduces a control string (ESC ]) can start one. Coloured output and TUI
+    // repaints spend their escapes on CSI (ESC [), so the whole chunk passes
+    // through untouched instead of being rebuilt byte by byte.
+    if (state === 0 && !mayStartShellSequence(bytes)) return { bytes, sourceBytes: bytes.length }
+    const out: number[] = []
+    let sourceBytes = 0
+    const flushHeld = () => {
+      sourceBytes += held.length
+      for (const byte of held) out.push(byte)
+      held = []
+    }
+    for (let index = 0; index < bytes.length; index++) {
+      const byte = bytes[index]!
+      if (state === 0) {
+        if (byte === ESC) {
+          held = [byte]
           state = 1
-          index--
+        } else {
+          out.push(byte)
+          sourceBytes++
+        }
+        continue
+      }
+      if (state === 1) {
+        const position = held.length
+        if (position < PREFIX.length) {
+          if (byte === PREFIX[position]) {
+            held.push(byte)
+            continue
+          }
+        } else if (byte === 0x33 || byte === 0x34) {
+          // ESC ] 6973 or 6974: ours from here on.
+          held.push(byte)
+          state = 2
+          sawEscInside = false
           continue
         }
-        if (byte === BEL) {
+        // Not ours: give the held bytes back and look at this byte afresh.
+        flushHeld()
+        state = 0
+        index--
+        continue
+      }
+      // Inside (2) or dropping (3) one of our sequences.
+      if (sawEscInside) {
+        sawEscInside = false
+        if (byte === 0x5c) {
+          // ESC \ ends it.
           const body = held.slice(PREFIX.length)
           const event = state === 2 ? verify(body) : null
-          if (event) for (const b of event) out.push(b)
-          held = []
-          state = 0
-          continue
-        }
-        if (byte === 0x18 || byte === 0x1a) {
-          // CAN and SUB abort a control string.
-          held = []
-          state = 0
-          continue
-        }
-        if (byte === ESC) {
-          sawEscInside = true
-          continue
-        }
-        if (state === 2) {
-          held.push(byte)
-          if (held.length > MAX_SEQUENCE) {
-            held = PREFIX.slice()
-            state = 3
+          if (event) {
+            sourceBytes += held.length + 2
+            for (const b of event) out.push(b)
           }
+          held = []
+          state = 0
+          continue
+        }
+        // ESC followed by anything else cancels the sequence; that ESC starts a new one.
+        held = [ESC]
+        state = 1
+        index--
+        continue
+      }
+      if (byte === BEL) {
+        const body = held.slice(PREFIX.length)
+        const event = state === 2 ? verify(body) : null
+        if (event) {
+          sourceBytes += held.length + 1
+          for (const b of event) out.push(b)
+        }
+        held = []
+        state = 0
+        continue
+      }
+      if (byte === 0x18 || byte === 0x1a) {
+        // CAN and SUB abort a control string.
+        held = []
+        state = 0
+        continue
+      }
+      if (byte === ESC) {
+        sawEscInside = true
+        continue
+      }
+      if (state === 2) {
+        held.push(byte)
+        if (held.length > MAX_SEQUENCE) {
+          held = PREFIX.slice()
+          state = 3
         }
       }
-      return Uint8Array.from(out)
-    },
+    }
+    return { bytes: Uint8Array.from(out), sourceBytes }
+  }
+
+  return {
+    pending: () => held.length + Number(sawEscInside),
+    filter: (bytes) => filterWithSource(bytes).bytes,
+    filterWithSource,
   }
 }

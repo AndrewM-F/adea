@@ -52,8 +52,8 @@ export type TerminalTransportOptions = {
   ) => TerminalStreamSocket
   /** Read grants receive host heartbeats and may send only acknowledgements. */
   heartbeatMode?: 'bidirectional' | 'server_only'
-  /** Delivers replayed and live output to the renderer, in order. */
-  onOutput: (sequence: string, bytes: Uint8Array) => void
+  /** Delivers ordered writes; each consumer calls `parsed` once the write is processed, in order. */
+  onOutput: (sequence: string, bytes: Uint8Array, parsed: () => void) => void
   onConnectionState?: (state: TerminalConnectionState) => void
   onConnectionError?: (error: Pick<DevError, 'code' | 'retryable' | 'message'>) => void
   /** A gap was detected; the caller must resync from the checkpoint anchor. */
@@ -90,7 +90,10 @@ type ActiveConnection = {
   opened: boolean
   closed: boolean
   pendingAcks: Extract<DevStreamFrame, { type: 'ack' }>[]
-  /** Output taken since the last ack, acknowledged once per microtask. */
+  /** Last parsed output, or the cursor immediately before the first output. */
+  parsedThrough: string
+  unackedBytes: number
+  /** Parsed output awaiting a batched acknowledgement. */
   ackDue: { throughSequence: string; creditBytes: number } | null
   resizePending: boolean
   inputFlushInProgress: boolean
@@ -168,12 +171,12 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
   let drainTimer: ReturnType<typeof setTimeout> | null = null
   const pendingInputs: PendingInput[] = []
   let pendingInputBytes = 0
-  let unackedBytes = 0
   /** Output held for the frame that writes it; undefined when no frame is pending. */
   let cancelOutputFlush: (() => void) | undefined
   let outputBatch: Uint8Array[] = []
   let outputBatchBytes = 0
   let outputBatchSequence = '0'
+  let outputBatchConnection: ActiveConnection | undefined
 
   function setState(next: TerminalConnectionState): void {
     if (state === next) return
@@ -338,7 +341,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
     const due = connection.ackDue
     connection.ackDue = null
     if (!due || !isCurrent(connection)) return
-    unackedBytes = Math.max(0, unackedBytes - due.creditBytes)
+    connection.unackedBytes -= due.creditBytes
     sendAck(connection, {
       type: 'ack',
       throughSequence: due.throughSequence,
@@ -368,9 +371,20 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
    * after it are joined and written when the frame paints, or sooner once they cover
    * OUTPUT_BATCH_MAX_BYTES. Nothing is dropped and the order is kept.
    */
-  function emitOutput(sequence: string, bytes: Uint8Array): void {
+  function writeOutput(connection: ActiveConnection, sequence: string, bytes: Uint8Array): void {
+    let completed = false
+    options.onOutput(sequence, bytes, () => {
+      if (completed || !isCurrent(connection)) return
+      completed = true
+      connection.parsedThrough = sequence
+      scheduleAck(connection, sequence, bytes.byteLength)
+    })
+  }
+
+  function emitOutput(connection: ActiveConnection, sequence: string, bytes: Uint8Array): void {
+    if (outputBatchConnection && outputBatchConnection !== connection) flushOutput()
     if (cancelOutputFlush === undefined) {
-      options.onOutput(sequence, bytes)
+      writeOutput(connection, sequence, bytes)
       cancelOutputFlush = onNextOutputFrame(flushOutput)
       return
     }
@@ -378,13 +392,15 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
     outputBatch.push(bytes.slice())
     outputBatchBytes += bytes.byteLength
     outputBatchSequence = sequence
+    outputBatchConnection = connection
     // A size cap writes what is held but keeps the frame: its later chunks still wait for it.
     if (outputBatchBytes >= OUTPUT_BATCH_MAX_BYTES) writeHeldOutput()
   }
 
   /** Writes the output held back, in order, as one write. The frame stays as it was. */
   function writeHeldOutput(): void {
-    if (outputBatch.length === 0) return
+    const connection = outputBatchConnection
+    if (!connection) return
     const joined = new Uint8Array(outputBatchBytes)
     let offset = 0
     for (const chunk of outputBatch) {
@@ -392,9 +408,10 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       offset += chunk.byteLength
     }
     const sequence = outputBatchSequence
+    outputBatchConnection = undefined
     outputBatch = []
     outputBatchBytes = 0
-    options.onOutput(sequence, joined)
+    writeOutput(connection, sequence, joined)
   }
 
   /** Ends the frame holding output, for a paint, a repaint, a dispose or a direct write. */
@@ -562,8 +579,8 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       // TerminalRecord. Output sequences restart with a fresh terminal
       // generation, so the host's authenticated cursor replaces the old one.
       nextOutputSeq = openedSequence
-      unackedBytes = 0
     }
+    connection.parsedThrough = openedSequence > 0n ? (openedSequence - 1n).toString() : '0'
     connection.opened = true
     connection.generation = frame.generation
     lastVerifiedGeneration = frame.generation
@@ -619,16 +636,15 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
           return
         }
         nextOutputSeq = seq + 1n
-        unackedBytes += frame.bytes.byteLength
+        connection.unackedBytes += frame.bytes.byteLength
         if (repaintPending) {
           repaintPending = false
           // Output taken before the repaint is drawn before the screen resets for it.
           flushOutput()
           options.onRepaint?.()
         }
-        emitOutput(frame.sequence, frame.bytes)
+        emitOutput(connection, frame.sequence, frame.bytes)
         if (!isCurrent(connection)) return
-        scheduleAck(connection, frame.sequence, frame.bytes.byteLength)
         if (pendingInputs.length > 0) {
           drainBackoffMs = DRAIN_POLL_MS
           if (drainTimer !== null) {
@@ -649,7 +665,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         // (no credit) is how a quiet terminal tells the shell relay its page
         // is still here, so the relay does not reclaim the streams as abandoned.
         if (options.heartbeatMode === 'server_only') {
-          scheduleAck(connection, nextOutputSeq === 0n ? '0' : (nextOutputSeq - 1n).toString(), 0)
+          scheduleAck(connection, connection.parsedThrough, 0)
         }
         return
       default:
@@ -671,6 +687,8 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       opened: false,
       closed: false,
       pendingAcks: [],
+      parsedThrough: '0',
+      unackedBytes: 0,
       ackDue: null,
       resizePending: false,
       inputFlushInProgress: false,
@@ -835,7 +853,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         state,
         nextOutputSeq: nextOutputSeq.toString(),
         pendingInputBytes,
-        unackedBytes,
+        unackedBytes: activeConnection?.unackedBytes ?? 0,
         reconnectAttempt,
       }
     },

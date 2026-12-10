@@ -29,6 +29,12 @@ const EVENT_TOKEN_MAX_BYTES = 4 * 1024
 /** Most events one multiplexed stream carries; a page listens for a handful. */
 const MAX_MULTIPLEXED_EVENTS = 64
 const MAX_WS_EVENT_SUBSCRIPTIONS = 8
+/**
+ * Most bytes a multiplexed event stream holds unread. A page that stops reading (a hung renderer, a
+ * background webview) gets its stream closed past this bound with a retryable `backpressure`, and
+ * the page opens it again, instead of the shell's memory growing with every event it is sent.
+ */
+const MUX_QUEUE_MAX_BYTES = 8 * 1024 * 1024
 
 type StreamSession = {
   grant: import('../../../../../../packages/types/src/dev-runtime').DevStreamGrant
@@ -135,6 +141,8 @@ export function createChannelGateway(input: {
     events: Set<string>
     socket?: ChannelSocket
     deliver: (frame: Uint8Array | string) => boolean
+    /** Bytes an SSE stream holds that its reader has not taken yet. */
+    queued?: () => number
     close: () => void
   }
   const eventSubscribers = new Map<string, Set<EventSubscriber>>()
@@ -190,9 +198,20 @@ export function createChannelGateway(input: {
       if (multiplexed && multiplexedStreams.get(multiplexedChannelId) === subscriber)
         multiplexedStreams.delete(multiplexedChannelId)
     }
+    /** The stream has no high-water mark, so its desired size is the negated bytes unread. */
+    const queued = (): number => -(controller?.desiredSize ?? 0)
     const write = (frame: Uint8Array | string): boolean => {
       try {
-        controller?.enqueue(typeof frame === 'string' ? sseEncoder.encode(frame) : frame)
+        const bytes = typeof frame === 'string' ? sseEncoder.encode(frame) : frame
+        if (multiplexed && queued() + bytes.byteLength > MUX_QUEUE_MAX_BYTES) {
+          // Nothing past the bound is queued: the reader gets the refusal and opens the stream again.
+          release()
+          controller?.error(
+            new ChannelRejection('backpressure', 'event stream is not being read', 503, true)
+          )
+          return false
+        }
+        controller?.enqueue(bytes)
         return true
       } catch {
         release()
@@ -203,6 +222,7 @@ export function createChannelGateway(input: {
       kind: multiplexed ? 'mux' : 'sse',
       events: new Set(),
       deliver: write,
+      queued,
       close: () => {
         release()
         try {
@@ -212,19 +232,22 @@ export function createChannelGateway(input: {
         }
       },
     }
-    const stream = new ReadableStream<Uint8Array>({
-      start(streamController) {
-        controller = streamController
-        controller.enqueue(sseEncoder.encode(': connected\n\n'))
-        heartbeat = setInterval(
-          () => write(`data: ${JSON.stringify({ at: Date.now() })}\n\n`),
-          30_000
-        )
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(streamController: ReadableStreamDefaultController<Uint8Array>) {
+          controller = streamController
+          controller.enqueue(sseEncoder.encode(': connected\n\n'))
+          heartbeat = setInterval(
+            () => write(`data: ${JSON.stringify({ at: Date.now() })}\n\n`),
+            30_000
+          )
+        },
+        cancel() {
+          release()
+        },
       },
-      cancel() {
-        release()
-      },
-    })
+      { highWaterMark: 0, size: (chunk?: Uint8Array) => chunk?.byteLength ?? 0 }
+    )
     if (multiplexed) {
       multiplexedStreams.get(multiplexedChannelId)?.close()
       multiplexedStreams.set(multiplexedChannelId, subscriber)
@@ -261,6 +284,11 @@ export function createChannelGateway(input: {
           (wsFrame ??= `{"method":"dev.runtime.events.v1"${encoded === undefined ? '' : `,"payload":${encoded}`}}`)
         )
     }
+  }
+
+  /** Bytes a page's multiplexed event stream holds unread; 0 when the page has none. */
+  function queuedBytes(channelId: string): number {
+    return multiplexedStreams.get(channelId)?.queued?.() ?? 0
   }
 
   /**
@@ -614,6 +642,7 @@ export function createChannelGateway(input: {
     websockets,
     publish,
     isListening,
+    queuedBytes,
     registerStreamHandler,
     unregisterStreamHandler,
     LEGACY_INVOKE_PROOF_CONTEXT,

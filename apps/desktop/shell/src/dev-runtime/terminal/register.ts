@@ -324,8 +324,44 @@ function folderExists(path: string): boolean {
 
 /** Every attach starts from Core's first paint; the stream cursor counts chunks from there. */
 const FIRST_PAINT_SEQUENCE = '0'
+type OutputCredit = { renderer: number; source: number; next?: OutputCredit }
+
+/** Credits the input represented by fully parsed output, not the size after filtering. */
+export function createOutputCredit() {
+  let first: OutputCredit | undefined
+  let last: OutputCredit | undefined
+  return {
+    append(renderer: number, source: number) {
+      const segment = { renderer, source }
+      if (last) last.next = segment
+      else first = segment
+      last = segment
+    },
+    acknowledge(renderer: number) {
+      let source = 0
+      while (renderer > 0 && first) {
+        const taken = Math.min(renderer, first.renderer)
+        renderer -= taken
+        first.renderer -= taken
+        if (first.renderer > 0) break
+        source += first.source
+        first = first.next
+      }
+      if (!first) last = undefined
+      return source
+    },
+  }
+}
 /** Scrollback lines Core replays above the screen on attach: the pane's own scrollback (xterm's 1000). */
 const REPLAY_HISTORY_LINES = 1000
+/** The credit a viewer holds before it returns any: Core's initial window (checked against the pinned core: 262,144 bytes). */
+export const CORE_INITIAL_WINDOW_BYTES = 256 * 1024
+/**
+ * Most output a read stream keeps in flight to the renderer. The renderer returns credit as it takes
+ * output, so a background webview whose timers are throttled acknowledges late and the terminal slows
+ * down rather than stops.
+ */
+export const READ_WINDOW_BYTES = 1024 * 1024
 
 /**
  * Reads one input chunk for a submitted line of text: Enter (CR or LF) after printable input that
@@ -444,6 +480,10 @@ export function registerTerminalRuntime(
     nextSequence: bigint
     viewer?: TerminalViewer
     stopHeartbeat?: () => void
+    /** Renderer bytes awaiting parsing, mapped to the Core bytes they represent. */
+    outputCredit: ReturnType<typeof createOutputCredit>
+    /** Credit earned before a viewer is attached, handed over with the next credit call. */
+    creditOwed: number
   }
   const readSessions = new Map<string, ReadSession>()
   const writeSessions = new Map<
@@ -1029,6 +1069,20 @@ export function registerTerminalRuntime(
 
   // ── terminal-bytes-v1 stream provider ────────────────────────────────────
 
+  /** Returns credit to Core for output the renderer has taken (or the filter dropped). */
+  function returnCredit(state: ReadSession, bytes: number): void {
+    if (bytes <= 0) return
+    state.creditOwed += bytes
+    if (!state.viewer) return
+    const owed = state.creditOwed
+    state.creditOwed = 0
+    state.viewer.credit(owed)
+  }
+
+  function acknowledged(state: ReadSession, availableCreditBytes: number): void {
+    returnCredit(state, state.outputCredit.acknowledge(availableCreditBytes))
+  }
+
   function startReadHeartbeat(state: ReadSession): void {
     state.stopHeartbeat = scheduleHeartbeat(() => {
       if (readSessions.get(state.grantId) !== state) return
@@ -1085,6 +1139,8 @@ export function registerTerminalRuntime(
       session,
       generation: grant.resource.generation,
       nextSequence: 0n,
+      outputCredit: createOutputCredit(),
+      creditOwed: 0,
     }
     readSessions.set(grant.grantId, state)
     // Wrapper events become the renderer's 6974 sequences here, and nothing a
@@ -1107,11 +1163,9 @@ export function registerTerminalRuntime(
     if (knownState && knownState.size > 0) {
       const sequence = state.nextSequence.toString()
       state.nextSequence += 1n
-      session.send({
-        type: 'data',
-        sequence,
-        bytes: encodeShellState(knownState, entry.core.cwd),
-      })
+      const bytes = encodeShellState(knownState, entry.core.cwd)
+      state.outputCredit.append(bytes.byteLength, 0)
+      session.send({ type: 'data', sequence, bytes })
     }
     session.onClose = () => {
       if (readSessions.get(grant.grantId) !== state) return
@@ -1121,13 +1175,22 @@ export function registerTerminalRuntime(
       state.viewer?.detach()
     }
     session.onFrame = (frame) => {
-      // Core's own credit flow control paces the stream; acknowledgements carry no extra state.
-      if (frame.type !== 'ack') {
+      if (frame.type === 'ack') {
+        // An acknowledgement returns the credit Core needs to send more output (see acknowledged).
+        if (Number.isSafeInteger(frame.availableCreditBytes) && frame.availableCreditBytes >= 0) {
+          acknowledged(state, frame.availableCreditBytes)
+          return
+        }
         stopReadSession(state, {
-          close: { code: 'incompatible', reason: 'read streams accept only ack frames' },
-          error: devError('unsupported_version', 'read streams accept only ack frames'),
+          close: { code: 'incompatible', reason: 'acknowledgements return whole bytes' },
+          error: devError('invalid_state', 'an acknowledgement returns whole, non-negative bytes'),
         })
+        return
       }
+      stopReadSession(state, {
+        close: { code: 'incompatible', reason: 'read streams accept only ack frames' },
+        error: devError('unsupported_version', 'read streams accept only ack frames'),
+      })
     }
     void backend
       .attach(
@@ -1143,10 +1206,18 @@ export function registerTerminalRuntime(
               })
               return
             }
+            const buffered = shellEvents.pending()
+            const { bytes: taken, sourceBytes } = shellEvents.filterWithSource(bytes)
+            const dropped = buffered + bytes.byteLength - shellEvents.pending() - sourceBytes
+            // One source event can become several renderer events. Record only the input that
+            // survived filtering, and return dropped bytes without waiting for a parser callback.
+            if (taken.byteLength > 0) state.outputCredit.append(taken.byteLength, sourceBytes)
+            returnCredit(state, dropped)
+            if (taken.byteLength === 0) return
             const sequence = state.nextSequence.toString()
             state.nextSequence += 1n
             try {
-              state.session.send({ type: 'data', sequence, bytes: shellEvents.filter(bytes) })
+              state.session.send({ type: 'data', sequence, bytes: taken })
             } catch {
               stopReadSession(state)
             }
@@ -1167,6 +1238,8 @@ export function registerTerminalRuntime(
                 : {}),
             })
           },
+          // The renderer returns credit after parsing output (see acknowledged), so Core paces the viewer.
+          manualCredit: true,
         },
         // A relaunched pane starts empty: Core replays the history above the screen as well, or
         // the output that scrolled off the screen before the quit was gone (#348 Q36).
@@ -1178,6 +1251,8 @@ export function registerTerminalRuntime(
           return
         }
         state.viewer = viewer
+        // Core starts the viewer with its initial window; this grants the rest of the read window.
+        returnCredit(state, READ_WINDOW_BYTES - CORE_INITIAL_WINDOW_BYTES)
         startReadHeartbeat(state)
       })
       .catch(async (error: unknown) => {

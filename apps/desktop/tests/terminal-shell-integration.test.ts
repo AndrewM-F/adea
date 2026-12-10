@@ -3,6 +3,7 @@
 // renderer's 6974 sequences, and real zsh/bash/fish sessions that load the
 // person's own startup files unchanged and report command boundaries.
 import { afterAll, describe, expect, test } from 'bun:test'
+import { createOutputCredit } from '../shell/src/dev-runtime/terminal/register'
 import {
   existsSync,
   mkdirSync,
@@ -150,6 +151,40 @@ describe('shell event filter', () => {
     // Without a root nothing is added.
     const plain = createShellEventFilter(key)
     expect(text(plain.filter(bytes(event(1, 'P', '/repo/src'))))).toBe('\x1b]6974;P;/repo/src\x07')
+  })
+
+  test('credit follows the source through expanding, split and dropped shell events', () => {
+    const filter = createShellEventFilter(key, undefined, '/repo')
+    const credits = createOutputCredit()
+    const cwd = '/repo/' + 'directory/'.repeat(10) + 'src'
+    const first = bytes(event(1, 'P', cwd, '\x1b'))
+    const next = bytes(event(2, 'P', cwd))
+    const dropped = bytes('\x1b]6974;P;ignored\x07')
+    const split = filter.filterWithSource(first)
+    expect(split.bytes).toHaveLength(0)
+    expect(split.sourceBytes).toBe(0)
+    // The ESC in the split ST terminator is still an uncredited source byte.
+    expect(filter.pending()).toBe(first.length)
+    const completed = filter.filterWithSource(bytes('\\'))
+    expect(completed.sourceBytes).toBe(first.length + 1)
+    expect(completed.bytes.length).toBeGreaterThan(completed.sourceBytes)
+    expect(filter.pending()).toBe(0)
+
+    // A discarded 6974 shares a wire chunk with a valid event. Its credit is
+    // counted separately, not mistaken for part of the expanded output.
+    const mixed = new Uint8Array([...dropped, ...next])
+    const forwarded = filter.filterWithSource(mixed)
+    expect(forwarded.bytes.length).toBeGreaterThan(next.length)
+    expect(forwarded.sourceBytes).toBe(next.length)
+    expect(mixed.length - forwarded.sourceBytes - filter.pending()).toBe(dropped.length)
+
+    // Attach-time status contributes renderer bytes but consumes no Core credit.
+    credits.append(9, 0)
+    credits.append(completed.bytes.length, completed.sourceBytes)
+    credits.append(forwarded.bytes.length, forwarded.sourceBytes)
+    expect(credits.acknowledge(9 + completed.bytes.length - 1)).toBe(0)
+    expect(credits.acknowledge(1 + forwarded.bytes.length)).toBe(first.length + 1 + next.length)
+    expect(credits.acknowledge(forwarded.bytes.length)).toBe(0)
   })
 
   test('a new viewer gets the shell state first, in a fixed order, with its worktree folder', () => {

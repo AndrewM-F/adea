@@ -422,7 +422,10 @@ export async function connectCore(options: {
           if (!state.closed && !closed)
             transport.write(encodeFrame(channel, FRAME_KIND.resize, encodeResize(cols, rows)))
         },
-        credit: (bytes) => sendCredit(channel, bytes),
+        // Credit for a stream that already ended (its close raced the ack) has no channel to pay.
+        credit: (bytes) => {
+          if (!state.closed) sendCredit(channel, bytes)
+        },
         detach: () => {
           if (state.closed || closed) return
           transport.write(encodeFrame(channel, FRAME_KIND.close, new Uint8Array(0)))

@@ -1523,6 +1523,73 @@ describe('channel gateway', () => {
     expect(gateway.isListening('first', identity.channelId)).toBe(false)
   })
 
+  test('a multiplexed stream whose page stopped reading holds at most its byte bound, then closes', async () => {
+    const { reply } = await handshake(bootstrap())
+    const identity = reply as unknown as { channelId: string; clientCredentialId: string }
+    const { token } = authority.mintEventsToken(
+      { channelId: identity.channelId, clientCredentialId: identity.clientCredentialId },
+      'flood'
+    )
+    const stream = await fetch(
+      `${origin}/__adea/events?event=flood&channel=${identity.channelId}&credential=${identity.clientCredentialId}&token=${token}&mux=1`,
+      { headers: { origin } }
+    )
+    expect(stream.status).toBe(200)
+    // The page never reads, so every frame stays queued in the gateway until the bound refuses it.
+    const frame = 'x'.repeat(64 * 1024)
+    const megabyte = 1024 * 1024
+    let peak = 0
+    let published = 0
+    while (gateway.isListening('flood', identity.channelId) && published < 1024) {
+      gateway.publish('flood', frame)
+      published += 1
+      peak = Math.max(peak, gateway.queuedBytes(identity.channelId))
+    }
+    expect(gateway.isListening('flood', identity.channelId)).toBe(false)
+    expect(gateway.queuedBytes(identity.channelId)).toBe(0)
+    // The queue never held more than the bound, and it closed when the next frame would pass it.
+    expect(peak).toBeLessThanOrEqual(8 * megabyte)
+    expect(peak).toBeGreaterThan(8 * megabyte - 2 * (frame.length + 64))
+    await stream.body?.cancel().catch(() => undefined)
+  })
+
+  test('a multiplexed stream whose page keeps reading is never closed by the bound', async () => {
+    const { reply } = await handshake(bootstrap())
+    const identity = reply as unknown as { channelId: string; clientCredentialId: string }
+    const { token } = authority.mintEventsToken(
+      { channelId: identity.channelId, clientCredentialId: identity.clientCredentialId },
+      'drain'
+    )
+    const stream = await fetch(
+      `${origin}/__adea/events?event=drain&channel=${identity.channelId}&credential=${identity.clientCredentialId}&token=${token}&mux=1`,
+      { headers: { origin } }
+    )
+    const reader = stream.body!.getReader()
+    const taken = (async () => {
+      let bytes = 0
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) return bytes
+        bytes += chunk.value.byteLength
+      }
+    })()
+    // 32 MiB in all, paced so the page takes each frame as it is sent. Reaching the bound would have
+    // closed the stream, so a stream still listening at the end never reached it.
+    const frame = 'y'.repeat(64 * 1024)
+    for (let index = 0; index < 512; index += 1) {
+      gateway.publish('drain', frame)
+      await Bun.sleep(2)
+    }
+    await until(
+      () => gateway.queuedBytes(identity.channelId) === 0,
+      'the page to take the frames',
+      10_000
+    )
+    expect(gateway.isListening('drain', identity.channelId)).toBe(true)
+    await reader.cancel()
+    await taken.catch(() => undefined)
+  })
+
   test('a subscription the shell refuses rejects instead of looking connected', async () => {
     const Source = class {
       onopen: (() => void) | null = null
