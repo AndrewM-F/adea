@@ -13,7 +13,9 @@ import { createClaudeStreamDriver } from '../shell/src/dev-runtime/harness/claud
 import {
   checkLaunchOptions,
   harnessLaunchArgs,
+  harnessTerminalFullscreenDefaults,
 } from '../shell/src/dev-runtime/harness/launch-options'
+import { harnessCommandLine } from '../shell/src/dev-runtime/terminal/harness-in-shell'
 import { prepareCredentialLaunch } from '../shell/src/dev-runtime/terminal/launch-credential'
 
 describe('harness launch flags', () => {
@@ -67,6 +69,66 @@ describe('harness launch flags', () => {
       expect(checkLaunchOptions('claude-code', { modelId })).toMatchObject({ ok: false })
     for (const modelId of ['sonnet', 'claude-opus-4-1', 'openai/gpt-5', 'sonnet:high', 'gpt-5.1@x'])
       expect(checkLaunchOptions('claude-code', { modelId })).toEqual({ ok: true })
+  })
+})
+
+describe('terminal fullscreen TUI defaults', () => {
+  test('applies per-launch fullscreen flags or env for families that expose one', () => {
+    expect(harnessTerminalFullscreenDefaults('claude-code')).toEqual({
+      args: [],
+      env: { CLAUDE_CODE_NO_FLICKER: '1' },
+    })
+    expect(harnessTerminalFullscreenDefaults('codex')).toEqual({
+      args: ['-c', 'tui.alternate_screen="always"'],
+      env: {},
+    })
+    expect(harnessTerminalFullscreenDefaults('antigravity')).toEqual({
+      args: ['--settings', '{"altScreenMode":"always"}'],
+      env: {},
+    })
+    expect(harnessTerminalFullscreenDefaults('hermes')).toEqual({
+      args: [],
+      env: { HERMES_TUI: '1' },
+    })
+    expect(harnessTerminalFullscreenDefaults('kiro')).toEqual({
+      args: [],
+      env: { KIRO_CHAT_UI: 'tui' },
+    })
+  })
+
+  test('leaves already-fullscreen, config-only, inline-only, and unknown families bare', () => {
+    for (const family of [
+      'pi',
+      'opencode',
+      'kilo',
+      'copilot',
+      'auggie',
+      'qwen',
+      'devin',
+      'gemini',
+      'cursor',
+      'goose',
+      undefined,
+    ]) {
+      expect(harnessTerminalFullscreenDefaults(family)).toEqual({ args: [], env: {} })
+    }
+  })
+
+  test('shell-quotes fullscreen flags and scopes fullscreen env to the harness command', () => {
+    const claude = harnessTerminalFullscreenDefaults('claude-code')
+    expect(
+      harnessCommandLine({ executable: '/opt/bin/claude', args: claude.args, env: claude.env })
+    ).toBe('env CLAUDE_CODE_NO_FLICKER=1 /opt/bin/claude')
+
+    const agy = harnessTerminalFullscreenDefaults('antigravity')
+    expect(harnessCommandLine({ executable: '/opt/bin/agy', args: agy.args, env: agy.env })).toBe(
+      `/opt/bin/agy --settings '{"altScreenMode":"always"}'`
+    )
+
+    const codex = harnessTerminalFullscreenDefaults('codex')
+    expect(
+      harnessCommandLine({ executable: '/opt/bin/codex', args: codex.args, env: codex.env })
+    ).toBe(`/opt/bin/codex -c 'tui.alternate_screen="always"'`)
   })
 })
 

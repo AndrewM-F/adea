@@ -120,3 +120,47 @@ export function harnessConversationArgs(
   const flag = conversation.kind === 'resume' ? flags.resume : flags.assign
   return flag ? [flag, conversation.id] : []
 }
+
+export type HarnessTerminalLaunchDefaults = Readonly<{
+  args: readonly string[]
+  env: Readonly<Record<string, string>>
+}>
+
+const EMPTY_TERMINAL_DEFAULTS: HarnessTerminalLaunchDefaults = { args: [], env: {} }
+
+// Per-family fullscreen TUI defaults for terminal (`attachTerminal`) launches.
+// Only harnesses that expose a per-launch CLI flag or environment variable are listed here; Adea
+// never mutates native user settings files (e.g. `~/.gemini/settings.json`, `~/.kiro/settings/cli.json`).
+//
+// Checked against each CLI's help or documented config schema:
+// - Claude Code: `CLAUDE_CODE_NO_FLICKER=1` enables the alternate-screen fullscreen TUI renderer.
+// - Codex: `-c tui.alternate_screen="always"` forces alternate-screen mode over `auto`/`never`.
+// - Antigravity (`agy`): `--settings '{"altScreenMode":"always"}'` enables alternate-screen mode
+//   for this session only (never saved).
+// - Hermes: `HERMES_TUI=1` launches the fullscreen TUI instead of the inline CLI REPL.
+// - Kiro (`kiro-cli`): `KIRO_CHAT_UI=tui` selects the TUI over legacy UI (its `chat.startFullscreen`
+//   setting has no per-launch override).
+//
+// Already fullscreen by default: OpenCode, Kilo, Pi (v1.0+), Qwen Code, Copilot CLI, Auggie, Devin.
+// Config-file only (not mutated): Gemini CLI (`ui.useAlternateBuffer`), Kiro (`chat.startFullscreen`).
+// No fullscreen TUI mode: Cursor (`cursor-agent`), Goose (`goose`).
+const TERMINAL_FULLSCREEN_DEFAULTS: Readonly<Record<string, HarnessTerminalLaunchDefaults>> = {
+  'claude-code': { args: [], env: { CLAUDE_CODE_NO_FLICKER: '1' } },
+  codex: { args: ['-c', 'tui.alternate_screen="always"'], env: {} },
+  antigravity: { args: ['--settings', '{"altScreenMode":"always"}'], env: {} },
+  hermes: { args: [], env: { HERMES_TUI: '1' } },
+  kiro: { args: [], env: { KIRO_CHAT_UI: 'tui' } },
+}
+
+/**
+ * Per-launch args and env that default a terminal-attached harness to fullscreen TUI mode without
+ * modifying any native configuration file.
+ */
+export function harnessTerminalFullscreenDefaults(
+  family: string | undefined
+): HarnessTerminalLaunchDefaults {
+  return (
+    (family !== undefined ? TERMINAL_FULLSCREEN_DEFAULTS[family] : undefined) ??
+    EMPTY_TERMINAL_DEFAULTS
+  )
+}
