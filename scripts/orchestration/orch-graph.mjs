@@ -147,8 +147,14 @@ export const PACKAGE_RULES = {
   },
   'packages/ui': {
     build: ['scripts/build/solid-library-vite-config.mts'],
-    // `tests/shared-ui-boundary.test.ts` scans these sources.
-    test: ['apps/web/src/**', 'packages/workspace-nav/src/**', 'packages/workspace-ui/src/**'],
+    // UI boundary tests read the app shells and scan package TSX for button variants.
+    test: [
+      'apps/web/src/**',
+      'apps/desktop/shell/src/**',
+      'packages/**/*.tsx',
+      'packages/workspace-nav/src/**',
+      'packages/workspace-ui/src/**',
+    ],
   },
 }
 
