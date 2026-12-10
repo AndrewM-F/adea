@@ -100,7 +100,7 @@ describe('harness install controller', () => {
 })
 
 describe('harness install picker', () => {
-  test('Claude Code, Codex and Pi lead with Install; the rest wait behind Discover more', async () => {
+  test('Claude Code, Codex, Antigravity and Pi lead with Install; the rest wait behind Discover more', async () => {
     const host = document.createElement('div')
     document.body.append(host)
     const installs: string[] = []
@@ -124,6 +124,7 @@ describe('harness install picker', () => {
     expect([...recommended.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
       'Claude CodeInstall',
       'CodexInstalled',
+      'AntigravityInstall',
       'PiInstall',
     ])
     const discover = [...host.querySelectorAll('button')].find(
@@ -148,7 +149,7 @@ describe('harness install picker', () => {
 
   // Dec 2 feedback: the dialog scrolled sideways. The three cards share the row, and the rest are
   // a carousel that scrolls on its own.
-  test('the three cards fit the row and Discover more scrolls sideways on its own', () => {
+  test('the four cards fit the row and Discover more scrolls sideways on its own', () => {
     const host = document.createElement('div')
     document.body.append(host)
     const dispose = render(() => {
@@ -165,7 +166,7 @@ describe('harness install picker', () => {
     // The dialog's body is a grid: without min-w-0 a wide row widens the dialog itself.
     expect(picker.classList.contains('min-w-0')).toBe(true)
     const cards = [...host.querySelectorAll('[aria-label="Recommended harnesses"] > li')]
-    expect(cards).toHaveLength(3)
+    expect(cards).toHaveLength(4)
     for (const card of cards) expect(card.classList.contains('min-w-0')).toBe(true)
     ;[...host.querySelectorAll('button')]
       .find((button) => button.textContent === 'Discover more')!

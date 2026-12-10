@@ -8,15 +8,17 @@ import {
 } from '../src/harness-catalog'
 
 describe('harness catalog', () => {
-  test('Claude Code, Codex and Pi lead, in that order, and only they are preferred', () => {
-    expect(HARNESS_CATALOG.slice(0, 3).map((entry) => entry.id)).toEqual([
+  test('Claude Code, Codex, Antigravity and Pi lead, in that order, and only they are preferred', () => {
+    expect(HARNESS_CATALOG.slice(0, 4).map((entry) => entry.id)).toEqual([
       'claude-code',
       'codex',
+      'antigravity',
       'pi',
     ])
     expect(HARNESS_CATALOG.filter((entry) => entry.preferred).map((entry) => entry.id)).toEqual([
       'claude-code',
       'codex',
+      'antigravity',
       'pi',
     ])
   })
@@ -39,6 +41,7 @@ describe('harness catalog', () => {
 
   test('Windows installs only what has a PowerShell installer or ships on npm', () => {
     expect(harnessInstallable('pi', 'win32')).toBe(true)
+    expect(harnessInstallable('antigravity', 'win32')).toBe(true)
     expect(harnessInstallable('gemini', 'win32')).toBe(true)
     expect(harnessInstallable('opencode', 'win32')).toBe(false)
     expect(harnessInstallable('opencode', 'darwin')).toBe(true)
@@ -53,6 +56,9 @@ describe('install commands for a machine ADEA cannot install on (adea#349)', () 
       'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
     )
     expect(harnessInstallCommand('claude')).toBe('curl -fsSL https://claude.ai/install.sh | bash')
+    expect(harnessInstallCommand('agy')).toBe(
+      'curl -fsSL https://antigravity.google/cli/install.sh | bash'
+    )
     expect(harnessInstallCommand('gemini')).toBe('npm install -g @google/gemini-cli@latest')
     expect(harnessInstallCommand('goose')).toBe(
       'curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash'

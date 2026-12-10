@@ -33,7 +33,7 @@ const GiB = 1024 * MiB
 export const FALLBACK_PREFERENCES: ResourcePreferencesInput = {
   coverage: 'machine',
   includeAutomationApps: true,
-  recognizedHarnesses: ['Claude Code', 'Codex', 'OpenCode', 'Hermes', 'Cursor'],
+  recognizedHarnesses: ['Claude Code', 'Codex', 'Antigravity', 'OpenCode', 'Hermes', 'Cursor'],
   portRange: { from: 1024, to: 65_535 },
   alerts: {
     residentBytesAbove: String(2 * GiB),
@@ -57,6 +57,7 @@ export const FALLBACK_PREFERENCES: ResourcePreferencesInput = {
 export const KNOWN_HARNESSES = [
   'Claude Code',
   'Codex',
+  'Antigravity',
   'OpenCode',
   'Hermes',
   'Cursor',

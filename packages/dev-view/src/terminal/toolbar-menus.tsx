@@ -2,9 +2,10 @@
 // the same outlined way): start one of this machine's CLI agents, or open a new terminal (the
 // default shell is chosen in Settings). It only lists what the host reported. At an idle prompt
 // picking an agent types its command there; while an agent (or any command) runs here, it starts
-// in a new terminal instead, so the running one is never typed into. Claude Code, Codex and Pi,
-// when not installed here, follow with Install, and More harnesses opens the install picker with
-// the rest. Installs run on the host with each harness's own installer, never in a terminal.
+// in a new terminal instead, so the running one is never typed into. Claude Code, Codex,
+// Antigravity and Pi, when not installed here, follow with Install, and More harnesses opens the
+// install picker with the rest. Installs run on the host with each harness's own installer, never
+// in a terminal.
 //
 // The menu stays mounted whichever icon the trigger shows, so an open install picker (and an
 // install it follows) survives the agent starting, reporting or ending.

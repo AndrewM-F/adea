@@ -6,6 +6,7 @@
 
 /** Command name to the harness id (as Adea's harness marks name it) and its display name. */
 const AGENTS: Readonly<Record<string, CliAgent>> = {
+  agy: { id: 'antigravity', name: 'Antigravity' },
   aider: { id: 'aider', name: 'Aider' },
   amp: { id: 'amp', name: 'Amp' },
   auggie: { id: 'auggie', name: 'Auggie' },
@@ -76,9 +77,13 @@ const CTRL_C_GAP_MS = 250
  */
 export type AgentExitPlan = Readonly<{ steps: readonly string[]; gapMs: number }>
 
+/** Agents that quit on Ctrl+D pressed twice (the first clears or arms, the second exits). */
+const DOUBLE_CTRL_D_QUIT: ReadonlySet<string> = new Set(['antigravity'])
+
 export function agentExitPlan(id: string): AgentExitPlan {
   if (CTRL_C_QUIT.has(id))
     return { steps: Array.from({ length: CTRL_C_PRESSES }, () => '\x03'), gapMs: CTRL_C_GAP_MS }
+  if (DOUBLE_CTRL_D_QUIT.has(id)) return { steps: ['\x04', '\x04'], gapMs: CTRL_C_GAP_MS }
   const command = Object.hasOwn(EXIT_COMMANDS, id) ? EXIT_COMMANDS[id] : undefined
   // Enter goes separately so the prompt sees the finished command first.
   if (command) return { steps: [command, '\r'], gapMs: 30 }
@@ -180,6 +185,7 @@ export function detectCliAgent(line: string): CliAgent | undefined {
 /** Folder names an agent's own installs use, beside its command name. */
 const INSTALL_FOLDERS: Readonly<Record<string, CliAgent>> = {
   ...AGENTS,
+  antigravity: AGENTS.agy!,
   'claude-code': AGENTS.claude!,
   'gemini-cli': AGENTS.gemini!,
 }

@@ -7,8 +7,8 @@
 <p align="center"><strong>Every coding agent. One clever octopus.</strong></p>
 
 <p align="center">
-  The free, open-source agentic development environment. Run Claude Code, Codex, Pi, OpenCode and
-  more side by side, and let Octy plan and hand out the work.
+  The free, open-source agentic development environment. Run Claude Code, Codex, Antigravity, Pi,
+  OpenCode and more side by side, and let Octy plan and hand out the work.
 </p>
 
 <p align="center">
@@ -32,8 +32,8 @@
 
 - **Your agents, your subscriptions.** Adea launches the agents you already use and signs in with
   your own accounts. Nothing is resold.
-- **All of them at once.** Claude Code, Codex, Pi, OpenCode, Cursor, Gemini CLI and more run side
-  by side in one window, each in its own worktree.
+- **All of them at once.** Claude Code, Codex, Antigravity, Pi, OpenCode, Cursor, Gemini CLI and
+  more run side by side in one window, each in its own worktree.
 - **A lead agent that stays on the job.** Octy remembers each workspace, splits big tasks, hands
   them to the right agent and keeps going when you close the app.
 - **Local first.** No account needed. Prompts, code and transcripts stay on your machine, and
@@ -160,15 +160,15 @@ Or install from a terminal:
 curl -fsSL https://adea.dev/install.sh | sh
 ```
 
-Then install at least one agent (Claude Code, Codex, Pi or OpenCode) and open a project. The
-[getting started guide](https://adea.dev/docs/start/install/) walks through it.
+Then install at least one agent (Claude Code, Codex, Antigravity, Pi or OpenCode) and open a
+project. The [getting started guide](https://adea.dev/docs/start/install/) walks through it.
 
 ## Works with
 
 Adea finds these agents on your machine and launches them for you:
 
-Claude Code · Codex · Pi · OpenCode · Cursor · Gemini CLI · Copilot CLI · Qwen Code · Kiro ·
-Goose · Kilo · Auggie · Devin · Hermes
+Claude Code · Codex · Antigravity · Pi · OpenCode · Cursor · Gemini CLI · Copilot CLI · Qwen Code ·
+Kiro · Goose · Kilo · Auggie · Devin · Hermes
 
 Any other agent that speaks the Agent Client Protocol (ACP) connects too, and any CLI runs in a
 plain terminal pane.

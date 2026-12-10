@@ -54,9 +54,9 @@ test('a device with no harness opens the install picker and never reads lead sta
   ).toBeVisible({
     timeout: 30_000,
   })
-  // The picker opens by itself: Claude Code, Codex and Pi up front, the rest behind Discover more.
+  // The picker opens by itself: Claude Code, Codex, Antigravity and Pi up front, the rest behind Discover more.
   const picker = page.getByRole('dialog')
-  for (const name of ['Claude Code', 'Codex', 'Pi'])
+  for (const name of ['Claude Code', 'Codex', 'Antigravity', 'Pi'])
     await expect(picker.getByRole('button', { name: `Install ${name}` })).toBeVisible()
   await picker.getByRole('button', { name: 'Discover more' }).click()
   await expect(picker.getByRole('button', { name: 'Install OpenCode' })).toBeVisible()

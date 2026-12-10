@@ -198,6 +198,7 @@ describe('harness family registry', () => {
       'codex',
       'opencode',
       'pi',
+      'antigravity',
       'cursor',
       'kiro',
       'devin',

@@ -129,7 +129,7 @@ export function createHarnessInstallController(
 
 export type HarnessInstallController = ReturnType<typeof createHarnessInstallController>
 
-/** The highlighted harnesses (Claude Code, Codex, Pi), in the order the picker shows them. */
+/** The highlighted harnesses (Claude Code, Codex, Antigravity, Pi), in the order the picker shows them. */
 export const preferredHarnesses = (): readonly HarnessCatalogEntry[] =>
   HARNESS_CATALOG.filter((entry) => entry.preferred)
 

@@ -2277,7 +2277,8 @@ a raw credential field; a typed `none` projection still carries one safe
 recovery action, and a future CP-provisioned entitlement (#552's client-facing
 projection) is additive — it may grant cloud models, never a gate. When the
 device has no harness, onboarding shows the harness install picker (Claude
-Code, Codex and Pi up front, the rest behind Discover more) as a dialog the
+Code, Codex, Antigravity and Pi up front, the rest behind Discover more) as a
+dialog the
 person can close; it encourages an install and never forces one. A failed
 install shows plain words with Try again, and raw installer output does not
 render. An unresolved project or AgentProfile remains a visible
@@ -7424,7 +7425,8 @@ Workspace settings › Memory.
 
 ### Harness installs
 
-ADEA bundles and pins no harness. Pi, Claude Code, Codex and the rest are
+ADEA bundles and pins no harness. Pi, Claude Code, Codex, Antigravity and the
+rest are
 ordinary user installs: discovery finds them, the person can run them from
 their own terminal, and they update from Settings like any other harness. The
 list of harnesses ADEA can install, each with its project's own official
