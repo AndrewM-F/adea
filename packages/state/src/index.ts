@@ -30,6 +30,12 @@ export type WorkspaceState = {
   threadRootMessageId: string | null
   activeSurface: 'agents' | 'conversation' | 'synced' | 'tasks'
   /**
+   * Agent view shows a new, empty conversation in place of the selected one until its first
+   * message is sent. Panels beside the chat (Threads) follow the conversation shown, not the
+   * selection underneath it. Transient: never persisted.
+   */
+  newConversationOpen: boolean
+  /**
    * Collapsed cloud projects. Dev, Chat and Virtual render the same cloud
    * project ids, so one set serves every view's sidebar.
    */
@@ -59,6 +65,7 @@ export type WorkspaceState = {
   setSelectedDevPaneId: (paneId: string | null) => void
   setThreadRootMessageId: (messageId: string | null) => void
   setActiveSurface: (surface: WorkspaceState['activeSurface']) => void
+  setNewConversationOpen: (open: boolean) => void
   setDraft: (channelId: string, value: string) => void
   setMobileSidebarOpen: (open: boolean) => void
   setGlobalPanel: (panel: WorkspaceState['globalPanel']) => void
@@ -118,6 +125,7 @@ function initialState(): WorkspaceState {
     selectedDevPaneId: null,
     threadRootMessageId: null,
     activeSurface: 'agents',
+    newConversationOpen: false,
     collapsedProjectIds: [],
     sidebarGroupBy: {},
     devFocusMode: false,
@@ -145,6 +153,7 @@ function initialState(): WorkspaceState {
     switchWorkspace: (selectedWorkspaceId, options) =>
       set({
         activeSurface: 'agents',
+        newConversationOpen: false,
         cameraViewMode: 'orthographic',
         collapsedProjectIds: [],
         devFocusMode: false,
@@ -188,6 +197,7 @@ function initialState(): WorkspaceState {
     setSelectedDevPaneId: (selectedDevPaneId) => set({ selectedDevPaneId }),
     setThreadRootMessageId: (threadRootMessageId) => set({ threadRootMessageId }),
     setActiveSurface: (activeSurface) => set({ activeSurface }),
+    setNewConversationOpen: (newConversationOpen) => set({ newConversationOpen }),
     // Merged, not a copied map: a keystroke writes one property instead of
     // copying, unwrapping and merging every draft.
     // An emptied draft keeps its key, so the persisted record learns it was cleared.
