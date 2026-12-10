@@ -252,14 +252,25 @@
 }
 
 /* Scale Lucide and Catppuccin icons alongside UI text when Cmd +/- or Appearance adjusts
-   --font-ui-scale, and let TreeRow's leading slot expand so larger icons never crowd labels. */
+   --font-ui-scale, and scale compact TreeRow height, gap and icon slots in step so text, icons
+   and spacing stay proportioned at every zoom level. */
 :root[data-font-settings] :is(svg.lucide, [data-file-icon]) {
   zoom: var(--font-ui-scale, 1);
 }
 
+:root[data-font-settings] [role='treeitem'].min-h-6 {
+  min-height: calc(1.5rem * var(--font-ui-scale, 1));
+  gap: calc(0.375rem * var(--font-ui-scale, 1));
+}
+
+:root[data-font-settings] [role='treeitem'] > [data-slot='tree-row-disclosure'] {
+  min-width: calc(0.875rem * var(--font-ui-scale, 1));
+  width: auto;
+}
+
 :root[data-font-settings]
   [role='treeitem']
-  > span:has(
+  > span:not([data-slot='tree-row-disclosure']):has(
     > :is(svg.lucide, [data-file-icon], [data-slot='project-location-icon'], [data-execution-mode])
   ) {
   min-width: calc(1rem * var(--font-ui-scale, 1));

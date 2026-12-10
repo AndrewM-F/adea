@@ -1873,7 +1873,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                           }
                         >
                           <TreeRow
-                            class="h-6 min-h-6"
+                            class="min-h-6"
                             item={treeItemById().get(row.node.relativePath)!}
                             draggable={renaming() !== row.node.relativePath ? 'true' : 'false'}
                             onDragStart={(event: DragEvent) => dragRow(row.node, event)}
