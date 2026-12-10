@@ -115,46 +115,7 @@ function TuiTurnView(props: {
                 <Show when={!working() && props.turn.reply}>
                   <MessageCopyAction text={props.turn.reply} />
                 </Show>
-                <ActionButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Up"
-                  tooltip="Up: move in the CLI's menu"
-                  onClick={() => press()('up')}
-                >
-                  <ArrowUp />
-                </ActionButton>
-                <ActionButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Down"
-                  tooltip="Down: move in the CLI's menu"
-                  onClick={() => press()('down')}
-                >
-                  <ArrowDown />
-                </ActionButton>
-                <ActionButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Enter"
-                  tooltip="Enter: choose or confirm in the CLI"
-                  onClick={() => press()('enter')}
-                >
-                  <CornerDownLeft />
-                </ActionButton>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  aria-label="Escape"
-                  title="Escape"
-                  onClick={() => press()('escape')}
-                >
-                  Esc
-                </Button>
+                <TuiKeys onPress={press()} />
               </MessageActions>
             </MessageFooter>
           )}
@@ -168,5 +129,77 @@ function TuiTurnView(props: {
         </Show>
       </Message>
     </>
+  )
+}
+
+/** The keys a CLI's menus and prompts take: move, choose, back out. */
+function TuiKeys(props: { onPress: (key: TuiKey) => void }): JSX.Element {
+  return (
+    <>
+      <ActionButton
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Up"
+        tooltip="Up: move in the CLI's menu"
+        onClick={() => props.onPress('up')}
+      >
+        <ArrowUp />
+      </ActionButton>
+      <ActionButton
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Down"
+        tooltip="Down: move in the CLI's menu"
+        onClick={() => props.onPress('down')}
+      >
+        <ArrowDown />
+      </ActionButton>
+      <ActionButton
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Enter"
+        tooltip="Enter: choose or confirm in the CLI"
+        onClick={() => props.onPress('enter')}
+      >
+        <CornerDownLeft />
+      </ActionButton>
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        aria-label="Escape"
+        title="Escape"
+        onClick={() => props.onPress('escape')}
+      >
+        Esc
+      </Button>
+    </>
+  )
+}
+
+/**
+ * Chat UI over a CLI whose session chat reads from its own log: while the CLI holds a tool call
+ * and its screen stands still, it is most likely asking the person (Claude Code's "Do you want to
+ * proceed?"). The bottom of its screen shows here with the keys that answer it, so the question is
+ * answered without leaving chat; Show terminal stays in the header for anything else.
+ */
+export function TuiPromptPanel(props: {
+  screen: string
+  onPress: (key: TuiKey) => void
+}): JSX.Element {
+  return (
+    <Message role="assistant" label="CLI" data-chat-tui-prompt="">
+      <MessageContent>
+        <MessageText text={props.screen} />
+      </MessageContent>
+      <MessageFooter>
+        <MessageActions data-chat-tui-keys="">
+          <TuiKeys onPress={props.onPress} />
+        </MessageActions>
+      </MessageFooter>
+    </Message>
   )
 }

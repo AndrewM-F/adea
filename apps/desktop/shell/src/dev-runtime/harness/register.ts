@@ -23,7 +23,7 @@
 // applied only from OBSERVED facts carried by the gate or by this register's
 // own launch/resume/cancel decisions.
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 
 import type { AuthorityAudit } from '../audit'
 import {
@@ -94,6 +94,14 @@ import {
   resumesHarnessConversation,
 } from './launch-options'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
+import {
+  createNativeTranscriptMapper,
+  nativeTranscriptFormat,
+  nativeTranscriptLocator,
+  tailNativeTranscript,
+  type NativeTranscriptItem,
+  type NativeTranscriptTail,
+} from './native-transcript'
 import { createHarnessInstaller, type HarnessInstaller, type HarnessInstallRunner } from './install'
 import { createHarnessDeviceDefaultAuthority } from './device-default'
 import { createHarnessPreferenceAuthority, type HarnessPreferenceAuthority } from './preferences'
@@ -1383,6 +1391,116 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
   }
 
+  /** The native-log readers of terminal runs, by run id (native-transcript.ts). */
+  const nativeTranscripts = new Map<string, NativeTranscriptTail>()
+
+  /**
+   * Chat UI over a harness running in its terminal: follows the harness's own session log and
+   * records what it says as the run's transcript (`source: 'native'`), so chat draws the session
+   * the TUI runs, live, without a second process. Only for a family whose log is known and a run
+   * whose conversation id the host knows. Once the log is found a `terminal.transcript_reference`
+   * fact says so (never the path), which tells chat to draw these events rather than read the
+   * screen. A resumed conversation is read from the log's end: its earlier turns are history.
+   */
+  function observeNativeTranscript(
+    run: HarnessRun,
+    session: RuntimeSession,
+    options: Readonly<{
+      fromEnd?: boolean
+      env?: Readonly<Record<string, string | undefined>>
+    }> = {}
+  ): void {
+    if (run.terminalId === undefined || run.nativeConversationId === undefined) return
+    if (nativeTranscripts.has(run.id)) return
+    const family = resolveInstallation(run.installationId)?.installation.family
+    const format = nativeTranscriptFormat(family)
+    const cwd = input.resolveWorktreeRoot?.(session.worktreeId)
+    if (!format || !cwd) return
+    const cwds = [cwd]
+    try {
+      cwds.push(realpathSync(cwd))
+    } catch {
+      /* the folder as given is the only candidate */
+    }
+    const locate = nativeTranscriptLocator(format, {
+      cwds,
+      conversationId: run.nativeConversationId,
+      env: { ...process.env, ...options.env },
+    })
+    const mapper = createNativeTranscriptMapper(format)
+    const producer = createAcpEventProducer({
+      events,
+      session,
+      harnessRunId: run.id,
+      source: 'native',
+      worktreeRoot: cwd,
+    })
+    const live = () => input.resolveSession(session.id) ?? session
+    const moveRun = (to: HarnessRunState) => {
+      const current = runs.get(run.id)
+      if (!current || current.state === to || RUN_TERMINAL_STATES.includes(current.state)) return
+      if (!canTransitionRun(current.state, to)) return
+      try {
+        applyRunTransition(live(), current, to, 'native', 'from the harness session log')
+      } catch {
+        // The run moved on meanwhile; its state stands.
+      }
+    }
+    const record = (item: NativeTranscriptItem) => {
+      if (item.kind === 'user') {
+        events.append({
+          runtimeSessionId: session.id,
+          generation: session.generation,
+          harnessRunId: run.id,
+          kind: 'turn.user_input',
+          source: 'native',
+          confidence: 'authoritative',
+          classification: 'workspace_private',
+          payload: {
+            harnessRunId: run.id,
+            ...transcriptPromptText(item.text),
+            transport: 'native_log',
+          },
+          sourceEventId: `native:user:${run.nativeConversationId}:${item.id}`,
+        })
+        moveRun('working')
+        return
+      }
+      producer.observe(item.update)
+      if (item.update['sessionUpdate'] === 'prompt_response') moveRun('awaiting_input')
+    }
+    const tail = tailNativeTranscript({
+      locate,
+      ...(options.fromEnd ? { fromEnd: true } : {}),
+      onFound: () =>
+        appendEventFact({
+          session: live(),
+          harnessRunId: run.id,
+          kind: 'terminal.transcript_reference',
+          payload: {
+            harnessRunId: run.id,
+            terminalId: run.terminalId,
+            format,
+          },
+          sourceEventId: `host:native-transcript:${run.id}`,
+        }),
+      onLine: (line) => {
+        for (const item of mapper.line(line)) record(item)
+      },
+      onQuiet: () => {
+        for (const item of mapper.settle()) record(item)
+      },
+    })
+    nativeTranscripts.set(run.id, tail)
+  }
+
+  function stopNativeTranscript(runId: string): void {
+    const tail = nativeTranscripts.get(runId)
+    if (!tail) return
+    nativeTranscripts.delete(runId)
+    void tail.stop()
+  }
+
   /**
    * #400 residue: derives a bound run's status from a sidecar-OBSERVED
    * terminal termination. The first notice naming the bound terminal is the
@@ -1405,6 +1523,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       // notice that names it is consumed.
       if (notice.terminalId !== run.terminalId) return
       unsubscribe()
+      stopNativeTranscript(run.id)
       if (notice.generation !== run.terminalGeneration) return
       const current = runs.get(run.id)
       if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
@@ -1648,6 +1767,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         if (session) {
           observeBoundRunExit(run, session)
           observeBoundRunStatus(run, session)
+          // Read again from the start: what was already recorded is the same events, dropped as
+          // duplicates, and what the harness wrote while the app was away is caught up.
+          observeNativeTranscript(run, session)
         }
         continue
       }
@@ -1943,6 +2065,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           : assignsHarnessConversationId(installation.family)
             ? { kind: 'assign' as const, id: randomUUID() }
             : undefined
+    // The terminal's own environment on top of the app's, for finding the harness's session log.
+    let spawnedEnv: Readonly<Record<string, string>> | undefined
     if (attachTerminal) {
       if (!input.spawnHarnessTerminal) {
         throw devError(
@@ -1964,6 +2088,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         throw devError('spawn_failed', `the harness did not start: ${isolation.message}`)
       const fullscreen = harnessTerminalFullscreenDefaults(installation.family)
       const terminalEnv = { ...fullscreen.env, ...isolation.env }
+      spawnedEnv = terminalEnv
       const spawn = await input.spawnHarnessTerminal({
         runtimeSessionId: params.session.id,
         worktreeId: params.session.worktreeId,
@@ -2072,6 +2197,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       },
       sourceEventId: `host:run-created:${run.id}`,
     })
+    if (spawned)
+      observeNativeTranscript(run, nextSession, {
+        ...(resume ? { fromEnd: true } : {}),
+        ...(spawnedEnv ? { env: spawnedEnv } : {}),
+      })
     appendEventFact({
       session: nextSession,
       harnessRunId: run.id,

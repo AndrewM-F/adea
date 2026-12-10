@@ -181,6 +181,22 @@ export function tuiScreenText(screen: TuiScreen): string {
   return text === '' ? '' : '```text\n' + text.replaceAll('```', "'''") + '\n```'
 }
 
+/**
+ * The bottom of the CLI's screen (its last `rows` lines with text), where a full-screen CLI asks
+ * its own questions: a permission menu sits right above its input box.
+ */
+export function tuiScreenTail(screen: TuiScreen, rows = 16): string {
+  const start = screen.alternate ? 0 : screen.top
+  const lines = screen.lines.slice(start)
+  let end = lines.length
+  while (end > 0 && lines[end - 1]!.trim() === '') end -= 1
+  return tuiScreenText({
+    ...screen,
+    alternate: true,
+    lines: lines.slice(Math.max(0, end - rows), end),
+  })
+}
+
 /** The reply to `sent` as chat shows it. */
 export function tuiReply(before: TuiScreen, after: TuiScreen, sent: string): string {
   return cleanTuiReply(tuiReplyLines(before, after, sent))

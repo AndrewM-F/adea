@@ -1,0 +1,330 @@
+// Chat UI over a harness running in its terminal: the host follows the harness's own session log
+// for the run (native-transcript.ts) and records it as the run's transcript, so chat draws the
+// session the TUI runs without a second process. The register runs with its process seams
+// replaced; the "harness" is this test writing the log the way Claude Code and Pi write theirs.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type {
+  DevCommand,
+  DevOperation,
+  HarnessRun,
+  RuntimeEvent,
+  RuntimeSession,
+  Scope,
+} from '../../../packages/types/src/dev-runtime'
+import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
+import {
+  claudeProjectFolder,
+  piSessionFolder,
+} from '../shell/src/dev-runtime/harness/native-transcript'
+import { registerHarnessRuntime } from '../shell/src/dev-runtime/harness/register'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+type Family = 'claude-code' | 'pi' | 'opencode' | 'codex'
+
+function fixture(family: Family, options: { acp?: boolean; env?: Record<string, string> } = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-native-log-'))
+  dirs.push(dataDir)
+  const scope: Scope = {
+    accountId: randomUUID(),
+    workspaceId: randomUUID(),
+    runtimeNodeId: randomUUID(),
+  }
+  let session: RuntimeSession = {
+    id: randomUUID(),
+    scope,
+    projectId: randomUUID(),
+    repoId: randomUUID(),
+    worktreeId: randomUUID(),
+    lifecycle: 'ready',
+    archived: false,
+    projection: 'structured',
+    generation: 1,
+    version: 1,
+  }
+  const installationId = randomUUID()
+  const acp = options.acp ?? family !== 'codex'
+  const inventoryDir = join(dataDir, 'dev-runtime', 'discovery')
+  mkdirSync(inventoryDir, { recursive: true })
+  writeFileSync(
+    join(inventoryDir, 'inventory.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      savedAt: new Date().toISOString(),
+      records: [
+        {
+          kind: 'connection',
+          entry: {
+            id: installationId,
+            scope,
+            family,
+            displayName: family,
+            driverId: 'fixture',
+            driverVersion: '1',
+            provenance: 'user_managed',
+            executableIdentity: '/fixture/harness',
+            executableLabel: family,
+            protocol: 'native',
+            acpAvailability: acp ? 'available' : 'unavailable',
+            ...(acp ? { acpVersion: '1' } : {}),
+            version: '1',
+            auth: 'ready',
+            health: 'healthy',
+            compatibility: 'compatible',
+            capabilities: ['native', 'models', 'resume'],
+            sessionOperations: ['session.new', 'session.resume'],
+            entitlementHints: [],
+            limitations: [],
+            transport: 'direct_local',
+            models: [],
+            observedAt: new Date().toISOString(),
+            generation: 1,
+          },
+        },
+      ],
+    })
+  )
+  const terminals: Array<{ args: readonly string[]; terminalId: string }> = []
+  const structured: Array<{ connectionId: string; resumeConversationId?: string }> = []
+  const exitObservers = new Set<
+    (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
+  >()
+  const running = new Set<string>()
+  const providers = new Map<DevOperation, (command: DevCommand) => unknown>()
+  registerHarnessRuntime({
+    authority: {
+      ...createChannelAuthority({ shellHost: '127.0.0.1', shellOrigin: 'http://127.0.0.1:4789' }),
+      registerCommandProvider: (operation, handler) => {
+        providers.set(operation, handler)
+      },
+    },
+    scope,
+    dataDir,
+    resolveSession: (id) => (id === session.id ? session : undefined),
+    persistSession: (next) => {
+      session = next
+    },
+    resolveWorktreeRoot: () => dataDir,
+    isolateNativeConfig: async () => ({ ok: true, args: [], env: options.env ?? {} }),
+    acpDriver: {
+      driverId: 'fixture',
+      driverVersion: '1',
+      async spawn(request) {
+        structured.push({
+          connectionId: request.connectionId,
+          ...(request.resumeConversationId !== undefined
+            ? { resumeConversationId: request.resumeConversationId }
+            : {}),
+        })
+        return {
+          ok: true,
+          handshake: {
+            protocolVersion: '1',
+            capabilities: ['session'],
+            sessionOperations: ['session.new', 'session.prompt'],
+            history: 'unavailable',
+            processIdentity: 'fixture:1',
+            // As the real drivers do: the reopened id, or the harness's id for a new conversation.
+            conversationId: request.resumeConversationId ?? `${family}-structured-1`,
+          },
+        }
+      },
+      async close() {},
+    },
+    spawnHarnessTerminal: async (request) => {
+      const terminalId = randomUUID()
+      terminals.push({ args: request.args ?? [], terminalId })
+      running.add(terminalId)
+      return { ok: true, terminalId, terminalGeneration: 1 }
+    },
+    observeTerminalExit: (observer) => {
+      exitObservers.add(observer)
+      return () => exitObservers.delete(observer)
+    },
+    terminalAlive: (terminalId) => running.has(terminalId),
+  })
+  const execute = (operation: DevOperation, body: Record<string, unknown> = {}) =>
+    Promise.resolve().then(() =>
+      providers.get(operation)!({
+        schemaVersion: 1,
+        operation,
+        requestId: randomUUID(),
+        nonce: 'fixture',
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        scope,
+        capabilities: [],
+        resource: { kind: 'runtime_session', id: session.id, generation: session.generation },
+        body: { runtimeSessionId: session.id, expectedGeneration: session.generation, ...body },
+      } as DevCommand)
+    )
+  const launch = (body: Record<string, unknown> = {}) =>
+    execute('dev.session.launchHarness', {
+      harnessInstallationId: installationId,
+      agentProfileId: 'fixture-profile',
+      agentProfileVersion: 1,
+      ...body,
+    }) as Promise<HarnessRun>
+  /** The harness in a run's terminal quits; the host observes the exit. */
+  const quit = (run: HarnessRun) => {
+    running.delete(run.terminalId!)
+    for (const observer of exitObservers)
+      observer({ terminalId: run.terminalId!, generation: 1, exitCode: 0 })
+  }
+  const cancel = (run: HarnessRun) => execute('dev.session.cancelHarness', { harnessRunId: run.id })
+  const history = async (): Promise<RuntimeEvent[]> => {
+    const page = (await providers.get('dev.session.history')!({
+      schemaVersion: 1,
+      operation: 'dev.session.history',
+      requestId: randomUUID(),
+      nonce: 'fixture',
+      issuedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 30_000).toISOString(),
+      scope,
+      capabilities: [],
+      resource: { kind: 'runtime_session', id: session.id, generation: session.generation },
+      body: { runtimeSessionId: session.id, expectedGeneration: session.generation, limit: 500 },
+    } as DevCommand)) as { items: RuntimeEvent[] }
+    return page.items
+  }
+  return { launch, quit, cancel, terminals, structured, running, execute, history, dataDir }
+}
+
+const until = async (check: () => Promise<boolean>, ms = 3_000) => {
+  const end = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error('timed out')
+    await Bun.sleep(20)
+  }
+}
+const line = (entry: unknown) => `${JSON.stringify(entry)}\n`
+const kinds = (events: readonly RuntimeEvent[], runId: string) =>
+  events.filter((event) => event.harnessRunId === runId).map((event) => event.kind)
+
+describe("a terminal run's transcript comes from the harness's own log", () => {
+  test('Claude Code: the TUI session shows in chat as it happens, from one process', async () => {
+    const config = mkdtempSync(join(tmpdir(), 'adea-claude-config-'))
+    dirs.push(config)
+    const harness = fixture('claude-code', { env: { CLAUDE_CONFIG_DIR: config } })
+    const run = await harness.launch({ attachTerminal: true })
+    expect(run.nativeConversationId).toBeDefined()
+    // One process: the TUI in its terminal, no structured connection beside it.
+    expect(harness.terminals).toHaveLength(1)
+    expect(harness.structured).toHaveLength(0)
+    const folder = join(config, 'projects', claudeProjectFolder(harness.dataDir))
+    mkdirSync(folder, { recursive: true })
+    const log = join(folder, `${run.nativeConversationId}.jsonl`)
+    writeFileSync(
+      log,
+      line({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'run echo hi' } })
+    )
+    await until(async () => kinds(await harness.history(), run.id).includes('turn.user_input'))
+    let events = await harness.history()
+    const reference = events.find((event) => event.kind === 'terminal.transcript_reference')
+    expect(reference?.payload).toEqual({
+      harnessRunId: run.id,
+      terminalId: run.terminalId,
+      format: 'claude-code-jsonl',
+    })
+    // The path is never recorded.
+    expect(JSON.stringify(reference)).not.toContain(config)
+    const user = events.find(
+      (event) => event.kind === 'turn.user_input' && event.source === 'native'
+    )
+    expect(user?.payload).toMatchObject({ text: 'run echo hi', transport: 'native_log' })
+
+    appendFileSync(
+      log,
+      line({
+        type: 'assistant',
+        message: {
+          id: 'msg_1',
+          content: [
+            { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'echo hi' } },
+          ],
+          stop_reason: 'tool_use',
+        },
+      }) +
+        line({
+          type: 'user',
+          uuid: 'u2',
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'hi' }],
+          },
+        }) +
+        line({
+          type: 'assistant',
+          message: {
+            id: 'msg_2',
+            content: [{ type: 'text', text: 'It printed hi.' }],
+            stop_reason: 'end_turn',
+          },
+        })
+    )
+    await until(async () => kinds(await harness.history(), run.id).includes('turn.result'))
+    events = await harness.history()
+    const native = events.filter((event) => event.source === 'native').map((event) => event.kind)
+    expect(native).toEqual([
+      'turn.user_input',
+      'tool.started',
+      'tool.completed',
+      'turn.assistant_delta',
+      'turn.assistant_message',
+      'turn.result',
+    ])
+    const reply = events.find((event) => event.kind === 'turn.assistant_message')
+    expect(reply?.payload).toMatchObject({ messageId: 'msg_2', text: 'It printed hi.' })
+    // The harness keeps running: nothing ended it.
+    expect(kinds(events, run.id)).not.toContain('run.completed')
+    harness.quit(run)
+  })
+
+  test('Pi: found by its id in the folder Pi names after the worktree', async () => {
+    const agent = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))
+    dirs.push(agent)
+    const harness = fixture('pi', { env: { PI_CODING_AGENT_DIR: agent } })
+    const run = await harness.launch({ attachTerminal: true })
+    const folder = join(agent, 'sessions', piSessionFolder(harness.dataDir))
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(
+      join(folder, `2026-12-10T00-00-00-000Z_${run.nativeConversationId}.jsonl`),
+      line({ type: 'session', id: run.nativeConversationId, cwd: harness.dataDir }) +
+        line({ type: 'message', id: 'e1', message: { role: 'user', content: 'hello' } }) +
+        line({
+          type: 'message',
+          id: 'e2',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Hi.' }],
+            stopReason: 'stop',
+          },
+        })
+    )
+    await until(async () => kinds(await harness.history(), run.id).includes('turn.result'))
+    const events = (await harness.history()).filter((event) => event.source === 'native')
+    expect(events.map((event) => event.kind)).toEqual([
+      'turn.user_input',
+      'turn.assistant_delta',
+      'turn.assistant_message',
+      'turn.result',
+    ])
+    harness.quit(run)
+  })
+
+  test('a harness with no known log keeps reading its screen: no reference is recorded', async () => {
+    const harness = fixture('codex', { acp: false })
+    const run = await harness.launch({ attachTerminal: true })
+    await Bun.sleep(300)
+    expect(kinds(await harness.history(), run.id)).not.toContain('terminal.transcript_reference')
+    harness.quit(run)
+  })
+})
