@@ -22,17 +22,29 @@ function Loading() {
 // alone: the worker sends its root to Today, and its build carries no workspace at all.
 const WorkspaceMount = workspaceMount(Loading)
 
+/**
+ * Runs `task` when the browser is idle, or a second later where requestIdleCallback is missing
+ * (WebKit). The timeout bounds the wait on a busy renderer.
+ */
+function whenIdle(task: () => void): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(task, { timeout: 1000 })
+  else setTimeout(task, 1000)
+}
+
 // Packaged desktop only: the workspace sits four lazy chunks below this route
 // (mount, navigation entry, desktop entry), and each one is otherwise found only
-// after the one above it has loaded and rendered. Starting all of them here lets
-// them download together. The specifiers match the lazy boundaries, so the
-// module map deduplicates the later imports. The build-time constant lets
-// the server and web builds drop these imports.
+// after the one above it has loaded and rendered. Starting all of them together
+// lets them download in parallel. An import() also evaluates its module, so the
+// three wait for an idle browser, after first paint. The specifiers match the
+// lazy boundaries, so the module map deduplicates the later imports. The
+// build-time constant lets the server and web builds drop these imports.
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 if (__ADEA_DESKTOP_COMPONENTS__ && !import.meta.env.SSR && isDesktopRuntime()) {
-  void import('../workspace-mount')
-  void import('../../components/workspace-navigation-entry')
-  void import('../../components/desktop-workspace-entry')
+  whenIdle(() => {
+    void import('../workspace-mount')
+    void import('../../components/workspace-navigation-entry')
+    void import('../../components/desktop-workspace-entry')
+  })
   startRendererStorageCarryOver()
   startExternalLinkHandoff()
 }

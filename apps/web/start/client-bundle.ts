@@ -90,17 +90,13 @@ export const entryFoundationGroups = [
   },
   {
     name: 'mount',
+    // The root route's theme script and provider only. The desktop mount, its audio and scene code
+    // and the workspace-entry warm-up stay out: this group loads with boot, and the warm-up runs
+    // when its module is evaluated, which would fetch the workspace before first paint.
     modules: [
-      /\/apps\/web\/src\/components\/workspace-entry\.tsx$/,
-      /\/apps\/web\/src\/start\/(?:workspace-mount\.tsx|workspace-selection\.ts)$/,
       /\/node_modules\/@adea-ai\/app-framework\/src\/appearance\/(?:appearance-host\.tsx|appearance-preferences\.ts|custom-theme-library\.ts)$/,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/theme\/(?:theme-catalogue-source\.ts|theme-context\.ts|theme-document-core\.ts|theme-persistence\.ts|theme-provider-core\.tsx|theme-provider-lazy\.tsx|theme-provider-value\.ts|theme-state-core\.ts)$/,
       /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:accent-presets\.ts|appearance-font-settings\.ts|font-catalog\.ts|font-zoom\.ts|preference-store\.ts|theme-engine-light\.ts|theme-engine\.ts|theme-surface\.ts)$/,
-      /\/node_modules\/@lucide\/solid\/dist\/source\/icons\/(?:music-2\.jsx|music\.jsx)$/,
-      /\/packages\/app-core\/dist\/workspace-scene\.js$/,
-      /\/packages\/audio\/src\/(?:config\.ts|controller\.ts|sound\.tsx)$/,
-      /\/packages\/spatial\/(?:dist\/scene-spawn\.js|src\/scene-spawn\.ts)$/,
-      /\/packages\/workspace-ui\/src\/(?:rail-preferences\.ts|workspace-apps\.ts)$/,
     ],
   },
 ] as const

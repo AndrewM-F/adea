@@ -13,7 +13,6 @@ import {
   APPEARANCE_STORAGE_KEY,
   defaultAppearancePreferences,
 } from '@adea-ai/app-framework/appearance-preferences'
-import { themeById } from '@adea-ai/ui/lib/themes'
 import { createSignal } from 'solid-js'
 
 export type SystemThemeAppearance = 'light' | 'dark'
@@ -111,11 +110,23 @@ const OMARCHY_CATALOGUE_IDS: Readonly<
   flexoki: { light: 'flexoki-light', dark: 'flexoki-dark' },
 }
 
+/** A catalogue id lookup: the theme with that id and its appearance, or undefined. */
+export type ThemeLookup = (id: string) => { appearance: SystemThemeAppearance } | undefined
+
+/**
+ * The catalogue's lookup, imported on first use. The catalogue is 34 themes (about 76 KB raw), and
+ * a static import would load it at desktop start for a match only an Omarchy report needs.
+ */
+export async function loadThemeLookup(): Promise<ThemeLookup> {
+  const { themeById } = await import('@adea-ai/ui/lib/themes')
+  return themeById
+}
+
 /** The catalogue theme an Omarchy theme is, for its appearance, or undefined when there is none. */
 export function catalogueThemeForSystem(
   name: string,
   appearance: SystemThemeAppearance,
-  lookup: (id: string) => { appearance: SystemThemeAppearance } | undefined = themeById
+  lookup: ThemeLookup
 ): string | undefined {
   const mapped = OMARCHY_CATALOGUE_IDS[name]?.[appearance]
   for (const id of [mapped, name, `omarchy-${name}`, name.replaceAll('-', '')]) {
