@@ -70,7 +70,7 @@ export function ConversationConnectionNotice(
         <Alert role="status" data-conversation-connection={state()}>
           <AlertDescription>
             <Show when={state() === 'reconnecting'} fallback={REFRESH_FAILED_COPY}>
-              <Spinner size="sm" label="Reconnecting" />
+              <Spinner size="inline" label="Reconnecting" />
             </Show>
           </AlertDescription>
           <AlertAction>

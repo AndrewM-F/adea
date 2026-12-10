@@ -591,7 +591,7 @@ function ProvidersContent(props: {
                     onClick={() => void startHost()}
                   >
                     <Show when={starting()}>
-                      <Spinner size="sm" label={false} />
+                      <Spinner size="inline" label={false} />
                     </Show>
                     Start Pi host
                   </Button>
@@ -781,7 +781,7 @@ function AddProviderDialog(props: {
                       onClick={() => props.onSignIn(row)}
                     >
                       <Show when={props.signingIn === row.provider.harnessId}>
-                        <Spinner size="sm" label={false} />
+                        <Spinner size="inline" label={false} />
                       </Show>
                       Sign in
                     </Button>
@@ -868,7 +868,7 @@ function AddProviderDialog(props: {
               </Button>
               <Button type="submit" disabled={props.busy || provider() === ''}>
                 <Show when={props.busy}>
-                  <Spinner size="sm" label={false} />
+                  <Spinner size="inline" label={false} />
                 </Show>
                 Connect
               </Button>

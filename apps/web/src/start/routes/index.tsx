@@ -9,43 +9,27 @@ import { startDevControlBridge } from '../../lib/dev-control-bridge'
 import { startExternalLinkHandoff } from '../../lib/desktop-external-links'
 import { ENTRY_ACCESS_HEADER } from '../http-policy.ts'
 import { workspaceMount } from '../workspace-mount-lazy'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
-
-function Loading() {
-  return (
-    <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
-      <LoadingIndicator label="Opening workspace" />
-    </main>
-  )
-}
+import { WorkspaceEntryLoading } from '../../components/workspace-entry-loading'
 
 // The desktop app and local development render the workspace here. The deployed site is Octy
 // alone: the worker sends its root to Today, and its build carries no workspace at all.
-const WorkspaceMount = workspaceMount(Loading)
+const WorkspaceMount = workspaceMount(WorkspaceEntryLoading)
 
-/**
- * Runs `task` when the browser is idle, or a second later where requestIdleCallback is missing
- * (WebKit). The timeout bounds the wait on a busy renderer.
- */
-function whenIdle(task: () => void): void {
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(task, { timeout: 1000 })
-  else setTimeout(task, 1000)
-}
-
-// Packaged desktop only: the workspace sits four lazy chunks below this route
-// (mount, navigation entry, desktop entry), and each one is otherwise found only
-// after the one above it has loaded and rendered. Starting all of them together
-// lets them download in parallel. An import() also evaluates its module, so the
-// three wait for an idle browser, after first paint. The specifiers match the
-// lazy boundaries, so the module map deduplicates the later imports. The
+// Packaged desktop only: the workspace sits several lazy chunks below this
+// route (mount, navigation entry, desktop entry, then the default Agent view),
+// and each one is otherwise found only after the one above it has loaded and
+// rendered. Starting them all at once lets them download and evaluate in
+// parallel with the startup RPCs instead of one after another; nothing else is
+// on screen yet, so there is no first paint to protect. The specifiers match
+// the lazy boundaries, so the module map deduplicates the later imports. The
 // build-time constant lets the server and web builds drop these imports.
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 if (__ADEA_DESKTOP_COMPONENTS__ && !import.meta.env.SSR && isDesktopRuntime()) {
-  whenIdle(() => {
-    void import('../workspace-mount')
-    void import('../../components/workspace-navigation-entry')
-    void import('../../components/desktop-workspace-entry')
-  })
+  void import('../workspace-mount')
+  void import('../../components/workspace-navigation-entry')
+  void import('../../components/desktop-workspace-entry')
+  void import('../../components/conventional-workspace-entry')
+  void import('@adea-ai/workspace-ui/home-view')
   startRendererStorageCarryOver()
   startExternalLinkHandoff()
   if (import.meta.env.DEV) startDevControlBridge()
@@ -82,7 +66,7 @@ function WorkspaceRoute() {
   const access = Route.useLoaderData()
   return (
     <Show when={!access().denied} fallback={<EarlyAccessNotice />}>
-      <ClientOnly fallback={<Loading />}>
+      <ClientOnly fallback={<WorkspaceEntryLoading />}>
         <WorkspaceMount />
       </ClientOnly>
     </Show>

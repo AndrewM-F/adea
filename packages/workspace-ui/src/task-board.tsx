@@ -1,5 +1,6 @@
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
-import { LoaderCircle, Play, Plus, Search, X } from '@lucide/solid'
+import { Play, Plus, Search, X } from '@lucide/solid'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 
@@ -402,7 +403,7 @@ export function TaskBoard(props: Props) {
                 {(run) => (
                   <p class="conventional-kanban-card__run" data-tone={run().tone} role="status">
                     <Show when={run().tone === 'progress'}>
-                      <LoaderCircle class="size-3 animate-spin" aria-hidden="true" />
+                      <Spinner size="inline" label={false} />
                     </Show>
                     {run().text}
                   </p>

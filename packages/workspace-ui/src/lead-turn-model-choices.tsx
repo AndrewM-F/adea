@@ -278,7 +278,7 @@ function LeadTurnModelChoicesForClient(props: {
           {...(!models().length && inventory.isFetching ? { disabledReason: '' } : {})}
         />
         <Show when={!models().length && inventory.isFetching}>
-          <Spinner size="sm" label="Checking models" />
+          <Spinner size="inline" label="Checking models" />
         </Show>
         {/* Beside the model, as in the Dev chat composer: always a real level. */}
         <ComposerEffortPill
@@ -322,7 +322,7 @@ function LeadTurnModelChoicesForClient(props: {
             when={!inventory.isFetching}
             fallback={
               <div class="px-2 py-1.5">
-                <Spinner size="sm" label="Checking payers" />
+                <Spinner size="inline" label="Checking payers" />
               </div>
             }
           >

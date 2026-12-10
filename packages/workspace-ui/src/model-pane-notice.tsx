@@ -54,7 +54,7 @@ export function ModelPaneNotice(
             onClick={() => action().onClick()}
           >
             <Show when={action().busy}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             {action().label}
           </Button>

@@ -46,7 +46,7 @@ export function StageActions(props: {
         onClick={() => props.onPrimary()}
       >
         <Show when={props.busy} fallback={props.primary}>
-          <Spinner size="sm" label={props.primary} />
+          <Spinner size="inline" label={props.primary} />
         </Show>
       </Button>
     </div>

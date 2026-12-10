@@ -53,52 +53,20 @@
   line-height: 1.6;
 }
 
-/* Auth-surface status and actions. Shared by the desktop start surface and
-   available to any auth document; the marks carry the theme's state colors. */
+/* Auth-surface status and actions, shared by the desktop start surface and available to any auth
+   document. The status is a plain sentence under the introduction; work in progress never shows
+   here, it is the loading bar on an otherwise empty frame. */
 .auth-status {
-  display: flex;
-  gap: 0.75rem;
-  align-items: flex-start;
-  min-height: 4.5rem;
   margin: 0 0 1.25rem;
-  padding: 1rem;
-  border-left: 2px solid var(--auth-border-subtle);
-  background: var(--auth-surface-strong);
-}
-
-.auth-status p {
-  margin: 0;
   color: var(--auth-foreground);
   line-height: 1.5;
 }
 
-.auth-status__mark {
-  flex: 0 0 auto;
-  width: 0.65rem;
-  height: 0.65rem;
-  margin-top: 0.4rem;
-  border: 2px solid var(--auth-muted-strong);
-  border-radius: 50%;
-}
-
-.auth-status__mark--active {
-  border-color: var(--auth-accent);
-  background: var(--auth-accent);
-}
-
-.auth-status__mark--ready {
-  border-color: var(--success);
-  background: var(--success);
-}
-
-.auth-status__mark--warning {
-  border-color: var(--warning);
-  background: var(--warning);
-}
-
-.auth-status__mark--error {
-  border-color: var(--destructive);
-  background: var(--destructive);
+/* The empty frame behind a starting workspace's loading bar: the plain window
+   background, so the workspace replaces it without a visible change of surface. */
+.auth-shell--opening {
+  position: relative;
+  background: var(--auth-background);
 }
 
 .auth-actions {

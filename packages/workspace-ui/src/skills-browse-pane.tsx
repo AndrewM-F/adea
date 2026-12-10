@@ -384,7 +384,7 @@ export default function SkillsBrowsePane(props: {
             </Show>
             <Show when={previewing()}>
               <div class="flex items-center gap-2">
-                <Spinner size="sm" label="Reading source" />
+                <Spinner size="inline" label="Reading source" />
                 <Button
                   type="button"
                   variant="ghost"
@@ -410,7 +410,10 @@ export default function SkillsBrowsePane(props: {
                   />
                 }
               >
-                <Show when={!results.loading} fallback={<Spinner size="sm" label="Searching" />}>
+                <Show
+                  when={!results.loading}
+                  fallback={<Spinner size="inline" label="Searching" />}
+                >
                   <Show
                     when={(results()?.results.length ?? 0) > 0}
                     fallback={<EmptyDescription role="status">No skills found.</EmptyDescription>}

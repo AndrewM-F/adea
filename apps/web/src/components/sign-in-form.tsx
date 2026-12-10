@@ -313,7 +313,7 @@ export function SignInForm(props: {
 
               <Button type="submit" size="lg" disabled={!interactiveReady() || pending()}>
                 <Show when={pending()}>
-                  <Spinner size="sm" label={false} />
+                  <Spinner size="inline" label={false} />
                 </Show>
                 {mode() === 'sign-up' ? 'Create account and continue' : 'Sign in and continue'}
               </Button>
@@ -342,7 +342,7 @@ export function SignInForm(props: {
               aria-atomic="true"
             >
               <Show when={resendPending()} fallback={resendStatus()}>
-                <Spinner size="sm" label={RESEND_PENDING_LABEL} />
+                <Spinner size="inline" label={RESEND_PENDING_LABEL} />
               </Show>
             </p>
           </div>
@@ -353,7 +353,7 @@ export function SignInForm(props: {
               onClick={resendVerificationEmail}
             >
               <Show when={resendPending()}>
-                <Spinner size="sm" label={false} />
+                <Spinner size="inline" label={false} />
               </Show>
               Send again
             </Button>

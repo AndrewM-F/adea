@@ -161,7 +161,7 @@ export function PasswordResetForm(props: {
           {errorRegion()}
           <Button type="submit" size="lg" disabled={!interactiveReady() || pending()}>
             <Show when={pending()}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             Email me a reset link
           </Button>
@@ -195,7 +195,7 @@ export function PasswordResetForm(props: {
           {errorRegion()}
           <Button type="submit" size="lg" disabled={!interactiveReady() || pending()}>
             <Show when={pending()}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             Change password
           </Button>

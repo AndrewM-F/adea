@@ -371,7 +371,7 @@ export function ExecutionStage(props: {
             onClick={() => void installAll()}
           >
             <Show when={installing()} fallback="Install what's needed">
-              <Spinner size="sm" label="Installing" />
+              <Spinner size="inline" label="Installing" />
             </Show>
           </Button>
           <Text variant="caption" tone="muted">

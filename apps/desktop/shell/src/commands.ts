@@ -86,6 +86,7 @@ import {
   parseUpdateInstall,
   type DesktopUpdater,
 } from '@adea-ai/app-framework/desktop-updater'
+import { rendererStartupLines } from './startup-marks'
 
 // The version this shell reports; the packaged entry passes the version
 // Electrobun recorded in the bundle (bun/index.ts).
@@ -895,6 +896,12 @@ export function createCommandSurface(
         })
       : read()
   const handlers: Record<string, (args?: Record<string, unknown>) => unknown> = {
+    // The renderer's own startup milestones; written only when the opt-in startup trace is on.
+    desktop_startup_marks: (args) => {
+      if (process.env.ADEA_STARTUP_TRACE === '1')
+        for (const line of rendererStartupLines(args, performance.now())) console.error(line)
+      return null
+    },
     desktop_user_session_load: () => readAuth(() => authStore.loadUserSession()),
     desktop_user_session_save: (args) => {
       authStore.saveUserSession(args?.session)

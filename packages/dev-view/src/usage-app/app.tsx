@@ -402,7 +402,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
                 <span class="sr-only">Refresh usage. </span>
                 <Show
                   when={!report.loading}
-                  fallback={<Spinner size="sm" label="Reading transcripts" />}
+                  fallback={<Spinner size="inline" label="Reading transcripts" />}
                 >
                   <Show when={shownReport()} fallback="Refresh">
                     {(current) => <>Updated {relative(current().generatedAt, now())}</>}
@@ -631,7 +631,7 @@ function ConsentCard(props: {
         </Button>
         <Button onClick={props.onTurnOn} disabled={props.busy}>
           <Show when={props.busy}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           {props.error ? 'Try again' : 'Turn on'}
         </Button>

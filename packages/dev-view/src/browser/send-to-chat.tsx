@@ -480,7 +480,7 @@ export function AnnotationBatchBar(props: { controller: SendToChat }) {
             when={props.controller.batching() > 0}
             fallback={`${count()} ${count() === 1 ? 'annotation' : 'annotations'} ready`}
           >
-            <Spinner size="sm" label="Capturing" />
+            <Spinner size="inline" label="Capturing" />
           </Show>
         </span>
         <Button

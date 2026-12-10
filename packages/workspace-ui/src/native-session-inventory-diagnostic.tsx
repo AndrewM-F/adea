@@ -180,7 +180,7 @@ export function NativeSessionInventoryDiagnostic(props: {
           <EmptyDescription role="status">No inventory captured yet.</EmptyDescription>
         </Show>
         <Show when={state().status === 'capturing'}>
-          <Spinner size="sm" label="Reading the desktop runtime" />
+          <Spinner size="inline" label="Reading the desktop runtime" />
         </Show>
         <Show when={capturedState()}>
           {(current) => (

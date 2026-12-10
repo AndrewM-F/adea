@@ -901,7 +901,7 @@ export function GroupManageDialog(props: {
                             onClick={() => void revokeAccess(row.key, row.label)}
                           >
                             <Show when={grantBusy() === row.key}>
-                              <Spinner size="sm" label={false} />
+                              <Spinner size="inline" label={false} />
                             </Show>
                             Revoke now
                           </Button>
@@ -1021,7 +1021,7 @@ export function GroupManageDialog(props: {
                 onClick={() => void save()}
               >
                 <Show when={pending()}>
-                  <Spinner size="sm" label={false} />
+                  <Spinner size="inline" label={false} />
                 </Show>
                 {saveLabel()}
               </Button>

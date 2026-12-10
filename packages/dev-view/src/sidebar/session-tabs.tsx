@@ -237,7 +237,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                   </ContextMenu>
                   <Show when={tab().status === 'running'}>
                     <span data-dev-session-tab-working="">
-                      <Spinner variant="dots" size="xs" label="Agent working" />
+                      <Spinner variant="dots" size="inline" label="Agent working" />
                     </span>
                   </Show>
                   <ActionButton

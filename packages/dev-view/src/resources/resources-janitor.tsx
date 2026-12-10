@@ -477,7 +477,7 @@ export function JanitorTab(props: {
           <HeroSize bytes={quick().measuredBytes} />
           <span class="dev-resources__row-detail">
             <Show when={quick().pending > 0} fallback="junk ready to clean">
-              <Spinner size="xs" label="Measuring" />
+              <Spinner size="inline" label="Measuring" />
             </Show>
           </span>
           <span class="dev-resources__spacer" />
@@ -570,7 +570,7 @@ export function JanitorTab(props: {
                 {(searching) => (
                   <p class="dev-resources__note" data-janitor-searching={searching()} role="status">
                     <Spinner
-                      size="sm"
+                      size="inline"
                       label={searching() === 'stopping' ? 'Stopping the search' : 'Still scanning'}
                     />{' '}
                     <Show when={searching() === 'repositories'}>

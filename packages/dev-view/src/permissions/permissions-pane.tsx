@@ -223,7 +223,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
           }}
         >
           <Show when={busy()} fallback={<RefreshCw aria-hidden="true" />}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           Check again
         </Button>
@@ -296,7 +296,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                                 }}
                               >
                                 <Show when={kind === 'send-test' && pending() === meta.id}>
-                                  <Spinner label={false} />
+                                  <Spinner size="inline" label={false} />
                                 </Show>
                                 {actions().find((action) => action.kind === kind)?.label}
                               </Button>

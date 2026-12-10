@@ -156,7 +156,7 @@ export function DeleteAccountForm(props: {
           </div>
           <Button type="submit" size="lg" variant="destructive" disabled={pending()}>
             <Show when={pending()}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             Delete account permanently
           </Button>

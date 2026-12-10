@@ -81,7 +81,7 @@ export function WorkspaceIdentitySettings(props: {
           aria-live="polite"
         >
           <Show when={state() === 'saving'} fallback={status()}>
-            <Spinner size="sm" label="Saving" />
+            <Spinner size="inline" label="Saving" />
           </Show>
         </Text>
       }

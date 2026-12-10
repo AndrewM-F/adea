@@ -571,7 +571,7 @@ async function served<T extends { id: string; bodyText?: string }>(
 const openingWorkspace = (page: Page) =>
   page
     .getByRole('main')
-    .filter({ has: page.getByRole('status', { name: 'Opening workspace', exact: true }) })
+    .filter({ has: page.getByRole('progressbar', { name: 'Opening workspace', exact: true }) })
 
 async function mockWorkspace(page: Page, empty = false) {
   await page.addInitScript(() => {
@@ -4456,7 +4456,9 @@ test.describe('touch workspace sidebar actions', () => {
     await sidebar.getByRole('button', { name: 'Research Agent', exact: true }).click()
     // The switch is pending on the held chunk: the view shows its loading
     // state, the sheet is closed and focus is back on the toggle.
-    await expect(page.getByRole('status', { name: 'Opening workspace', exact: true })).toBeVisible()
+    await expect(
+      page.getByRole('progressbar', { name: 'Opening workspace', exact: true })
+    ).toBeVisible()
     await expect(sidebar).not.toBeVisible()
     await expect(navigationToggle).toBeFocused()
     const beforeChunk = await detachments()

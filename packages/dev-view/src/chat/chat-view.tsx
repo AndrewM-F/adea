@@ -904,7 +904,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                     onClick={() => void continueInChat()}
                   >
                     <Show when={handingOff()}>
-                      <Spinner size="sm" label={false} />
+                      <Spinner size="inline" label={false} />
                     </Show>
                     Continue in chat
                   </Button>
@@ -920,7 +920,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   onClick={() => void continueInCli()}
                 >
                   <Show when={handingOff()}>
-                    <Spinner size="sm" label={false} />
+                    <Spinner size="inline" label={false} />
                   </Show>
                   Continue in CLI
                 </Button>
@@ -988,7 +988,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                       onClick={() => void continueInChat()}
                     >
                       <Show when={handingOff()}>
-                        <Spinner size="sm" label={false} />
+                        <Spinner size="inline" label={false} />
                       </Show>
                       Continue in chat
                     </Button>
@@ -1026,7 +1026,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                         onClick={() => void restart()}
                       >
                         <Show when={restarting()}>
-                          <Spinner size="sm" label={false} />
+                          <Spinner size="inline" label={false} />
                         </Show>
                         Start again
                       </Button>

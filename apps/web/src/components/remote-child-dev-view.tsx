@@ -81,7 +81,7 @@ export function RemoteChildDevView(
       </Button>
       <h1>Remote child session</h1>
       <Show when={busy()}>
-        <Spinner size="sm" label="Checking access" />
+        <Spinner size="inline" label="Checking access" />
       </Show>
       <Show when={failed()}>
         <p role="alert">This child session is unavailable or access has changed.</p>

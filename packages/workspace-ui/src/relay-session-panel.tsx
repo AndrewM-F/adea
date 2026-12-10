@@ -112,7 +112,10 @@ export function RelaySessionPanel(props: {
           label="Relay approval"
           description={unreachable() ? undefined : relayApprovalCopy(state()?.state ?? 'unknown')}
         >
-          <Show when={statusLabel()} fallback={<Spinner size="sm" label="Checking this browser" />}>
+          <Show
+            when={statusLabel()}
+            fallback={<Spinner size="inline" label="Checking this browser" />}
+          >
             {(label) => (
               <Badge
                 variant={state()?.state === 'approved' ? 'secondary' : 'outline'}

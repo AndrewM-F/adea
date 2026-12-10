@@ -105,7 +105,7 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
         <Show when={!result()}>
           <Show
             when={status() !== 'checking' && status() !== undefined}
-            fallback={<Spinner size="sm" label="Checking origin/main" />}
+            fallback={<Spinner size="inline" label="Checking origin/main" />}
           >
             <p role="status" class="text-sm">
               {behind() === 0
@@ -120,7 +120,7 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
           <div class="flex justify-end">
             <Button variant="outline" disabled={busy()} onClick={() => void pull()}>
               <Show when={busy()}>
-                <Spinner size="sm" label={false} />
+                <Spinner size="inline" label={false} />
               </Show>
               Pull latest changes
             </Button>

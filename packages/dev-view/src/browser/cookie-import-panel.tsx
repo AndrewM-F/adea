@@ -273,7 +273,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
                 )}
               </Show>
               <Show when={domains.loading}>
-                <Spinner size="sm" label="Reading domains" />
+                <Spinner size="inline" label="Reading domains" />
               </Show>
               <div class="dev-browser__cookies-domain-list" aria-label="Domains">
                 <For each={extra()}>
@@ -362,7 +362,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
             )}
           </Show>
           <Show when={sources.loading}>
-            <Spinner size="sm" label="Reading browser profiles" />
+            <Spinner size="inline" label="Reading browser profiles" />
           </Show>
           <For each={sources()?.items ?? []}>
             {(source) => {

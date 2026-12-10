@@ -237,7 +237,7 @@ export function NewPullRequestDialog(props: {
                 ) : base() && head() && base() === head() ? (
                   'Choose two different branches.'
                 ) : compare.loading ? (
-                  <Spinner size="sm" label="Comparing branches" />
+                  <Spinner size="inline" label="Comparing branches" />
                 ) : compare.error ? (
                   errorText(compare.error)
                 ) : (
@@ -436,7 +436,7 @@ function ProviderAccountRow(props: {
                 when={connected()}
                 fallback={
                   props.account.status === 'loading' ? (
-                    <Spinner size="sm" label={`Checking the ${props.row.cli}`} />
+                    <Spinner size="inline" label={`Checking the ${props.row.cli}`} />
                   ) : props.settled?.status === 'disconnected' ? (
                     props.settled.reason
                   ) : (

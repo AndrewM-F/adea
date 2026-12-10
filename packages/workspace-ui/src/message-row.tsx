@@ -165,7 +165,7 @@ function PrivateMessageBody(props: {
                 when={resolutionState() === 'loading'}
                 fallback={<>Private content unavailable</>}
               >
-                <Spinner size="sm" label="Opening private content" />
+                <Spinner size="inline" label="Opening private content" />
               </Show>
             </strong>
             <span class="text-muted-foreground text-xs">
@@ -393,7 +393,7 @@ export function MessageRow(props: {
             state={props.pending ? 'pending' : failed() ? 'failed' : 'sent'}
             status={
               props.pending ? (
-                <Spinner size="xs" label="Sending" />
+                <Spinner size="inline" label="Sending" />
               ) : failed() ? (
                 'Not sent'
               ) : undefined
@@ -410,7 +410,7 @@ export function MessageRow(props: {
             <span>edited</span>
           </Show>
           <Show when={!own() && props.pending}>
-            <Spinner size="xs" label="Sending" />
+            <Spinner size="inline" label="Sending" />
           </Show>
           <MessageActions>
             <Show when={!props.message.deleted && props.message.bodyText}>

@@ -1715,7 +1715,7 @@ export function TerminalPane(props: TerminalPaneProps) {
           ) : connectionError() ? (
             connectionError()!.message
           ) : CONNECTION_LABELS[connection()] ? (
-            <Spinner size="sm" label={CONNECTION_LABELS[connection()]!} />
+            <Spinner size="inline" label={CONNECTION_LABELS[connection()]!} />
           ) : (
             ''
           )}
@@ -1804,7 +1804,7 @@ export function TerminalPane(props: TerminalPaneProps) {
             </ActionButton>
             <span class="dev-terminal-search-count" aria-live="polite">
               <Show when={searchPresent().searching} fallback={searchPresent().count}>
-                <Spinner size="sm" label="Searching" />
+                <Spinner size="inline" label="Searching" />
               </Show>
             </span>
             <Toggle

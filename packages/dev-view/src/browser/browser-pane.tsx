@@ -1858,7 +1858,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 onClick={submitAnnotation}
               >
                 <Show when={annotationBusy()}>
-                  <Spinner size="sm" label={false} />
+                  <Spinner size="inline" label={false} />
                 </Show>
                 Submit annotation
               </Button>
@@ -1954,7 +1954,7 @@ export function BrowserPane(props: BrowserPaneProps) {
               )}
             </Show>
             <Show when={screenshotBusy() && !screenshotResult()}>
-              <Spinner size="sm" label="Capturing screenshot" />
+              <Spinner size="inline" label="Capturing screenshot" />
             </Show>
             <Show
               when={(() => {
@@ -1983,7 +1983,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   <span>Expires: {state().reference.expiresAt}</span>
                   <span>Redacted: {String(state().reference.redacted)}</span>
                   <Show when={screenshotBusy()}>
-                    <Spinner size="sm" label="Capturing a newer screenshot" />
+                    <Spinner size="inline" label="Capturing a newer screenshot" />
                   </Show>
                 </div>
               )}
@@ -2242,7 +2242,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   }
                 >
                   <Show when={inspectionBusy()}>
-                    <Spinner size="sm" label={false} />
+                    <Spinner size="inline" label={false} />
                   </Show>
                   Inspect selector
                 </Button>

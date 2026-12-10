@@ -156,7 +156,7 @@ export function HarnessAccountsList(props: {
                         when={props.updating === row.harnessId}
                         fallback={<CircleArrowUp aria-hidden="true" />}
                       >
-                        <Spinner label={false} />
+                        <Spinner size="inline" label={false} />
                       </Show>
                       Update to {row.latestVersion}
                     </ActionButton>

@@ -655,7 +655,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           <p class="text-muted-foreground">Check the code matches adea status on that machine.</p>
         </Match>
         <Match when={props.nearby === undefined || props.nearby.status === 'starting'}>
-          <Spinner size="sm" label="Looking for machines nearby" />
+          <Spinner size="inline" label="Looking for machines nearby" />
         </Match>
         <Match when={true}>
           <p class="text-muted-foreground">

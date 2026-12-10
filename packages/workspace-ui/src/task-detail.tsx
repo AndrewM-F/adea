@@ -895,7 +895,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
           </Button>
           <Button type="submit" size="sm" form="task-panel-form" disabled={!canSave()}>
             <Show when={props.mode === 'create' && saving()}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             {props.mode === 'create' ? 'Create task' : 'Save'}
           </Button>

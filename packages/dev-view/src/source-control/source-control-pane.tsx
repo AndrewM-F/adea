@@ -872,7 +872,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 when={diffRendered()}
                 fallback={
                   <div class="dev-sc__diff-line--meta">
-                    <Spinner size="sm" label="Rendering diff" />
+                    <Spinner size="inline" label="Rendering diff" />
                   </div>
                 }
               >

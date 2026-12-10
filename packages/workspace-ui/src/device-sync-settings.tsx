@@ -216,7 +216,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                 <div class="flex items-center gap-2">
                   <Badge variant={badge().variant} data-slot="device-sync-badge">
                     <Show when={badge().busy}>
-                      <Spinner size="xs" label={false} />
+                      <Spinner size="inline" label={false} />
                     </Show>
                     {badge().label}
                   </Badge>

@@ -320,7 +320,7 @@ export function PathPicker(props: PathPickerProps) {
         >
           <Show when={listing()?.status === 'loading' && rows().length === 0}>
             <CommandStatus>
-              <Spinner label="Loading folders" />
+              <Spinner size="sm" label="Loading folders" />
             </CommandStatus>
           </Show>
           <Show when={listing()?.status === 'failed' ? listing() : undefined}>

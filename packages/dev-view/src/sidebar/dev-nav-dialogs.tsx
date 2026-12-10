@@ -157,7 +157,7 @@ export function DevNameDialog(props: {
         </Show>
         <Button type="submit" disabled={busy() || !ready()}>
           <Show when={busy()}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           {props.confirmLabel}
         </Button>
@@ -260,7 +260,7 @@ export function DevConfirmDialog(props: {
             }}
           >
             <Show when={busy()}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             {props.confirmLabel}
           </Button>
@@ -610,7 +610,7 @@ export function DevProjectSettingsDialog(
           disabled={busy() || name().trim() === '' || !dirty()}
         >
           <Show when={busy()}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           Save changes
         </Button>
