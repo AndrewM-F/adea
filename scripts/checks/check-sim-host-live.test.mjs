@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { SIM_NATIVE_SHELL_ORIGIN, verifySimHostLive } from './check-sim-host-live.mjs'
+import { SIM_NATIVE_SHELL_ORIGIN, main, verifySimHostLive } from './check-sim-host-live.mjs'
 
 const origin = 'https://agent-sim.adea-ai.workers.dev'
 const parent = 'https://octy.ink'
@@ -73,4 +73,33 @@ test('rejects a non-HTTPS or non-canonical origin before any request', async () 
     verifySimHostLive(origin, `${parent}/path`, noRequest),
     /EXPECTED_PARENT_ORIGIN/
   )
+})
+
+test('the command names its usage and makes no request without both origins', async () => {
+  await assert.rejects(main([], noRequest), /usage: node scripts\/checks\/check-sim-host-live\.mjs/)
+  await assert.rejects(main([origin], noRequest), /SIM_ORIGIN EXPECTED_PARENT_ORIGIN/)
+})
+
+test('the command reports the live frame only after both checks pass', async () => {
+  const logged = []
+  const live = async (url) =>
+    String(url).endsWith('/frame')
+      ? response(200, {
+          'content-security-policy': `frame-ancestors ${parent} ${SIM_NATIVE_SHELL_ORIGIN}`,
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+        })
+      : response(401, { 'cache-control': 'private, no-store' })
+  await main([origin, parent], live, (line) => logged.push(line))
+  assert.deepEqual(logged, ['Hosted frame is live; unauthenticated engine access is denied.'])
+
+  logged.length = 0
+  await assert.rejects(
+    main(
+      [origin, parent],
+      async () => response(503),
+      (line) => logged.push(line)
+    )
+  )
+  assert.deepEqual(logged, [])
 })

@@ -34,14 +34,17 @@ export async function verifySimHostLive(origin, expectedParent, fetchImpl = fetc
   assert.equal(await privateAsset.arrayBuffer().then((bytes) => bytes.byteLength), 0)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const origin = process.argv[2]
-  const expectedParent = process.argv[3]
+export async function main(argv, fetchImpl = fetch, log = console.log) {
+  const [origin, expectedParent] = argv
   if (!origin || !expectedParent) {
     throw new Error(
       'usage: node scripts/checks/check-sim-host-live.mjs SIM_ORIGIN EXPECTED_PARENT_ORIGIN'
     )
   }
-  await verifySimHostLive(origin, expectedParent)
-  console.log('Hosted frame is live; unauthenticated engine access is denied.')
+  await verifySimHostLive(origin, expectedParent, fetchImpl)
+  log('Hosted frame is live; unauthenticated engine access is denied.')
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main(process.argv.slice(2))
 }
