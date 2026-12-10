@@ -58,6 +58,40 @@ describe('running and recent sessions', () => {
     ])
   })
 
+  test('an untitled session is named after its harness, never the agent profile id', () => {
+    const untitled = {
+      ...catalog,
+      sessions: [{ id: 's3', projectId: 'p1', worktreeId: 'w3' }] as unknown as RuntimeSession[],
+      worktrees: [{ id: 'w3', headRef: 'main' }] as unknown as Worktree[],
+    }
+    const piRun = {
+      ...run('s3', 'working'),
+      agentProfile: { id: 'prf_01K8Z0CTYEAD', displayName: 'Pi' },
+    } as unknown as HarnessRun
+    expect(homeRunningRows([piRun], untitled, NOW)[0]).toMatchObject({
+      title: 'Pi session',
+      detail: 'adea · main',
+    })
+    // A run recorded before the host named its harness carries the profile id as its name.
+    const legacy = {
+      ...piRun,
+      state: 'awaiting_input',
+      agentProfile: { id: 'prf_01K8Z0CTYEAD', displayName: 'prf_01K8Z0CTYEAD' },
+    } as unknown as HarnessRun
+    expect(homeRunningRows([{ ...legacy, state: 'working' }], untitled, NOW)[0]?.title).toBe(
+      'Session'
+    )
+    expect(homeAttentionItems([legacy], untitled)[0]).toMatchObject({
+      who: 'Agent',
+      title: 'Session',
+    })
+    expect(homeAttentionItems([{ ...piRun, state: 'awaiting_input' }], untitled)[0]).toMatchObject({
+      who: 'Pi',
+      title: 'Pi session',
+      detail: 'Waiting for input · adea · main',
+    })
+  })
+
   test('only the latest run per session counts, and finished ones are recent', () => {
     const runs = [
       run('s2', 'working', '2026-11-13T10:00:00Z'),

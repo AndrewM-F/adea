@@ -87,6 +87,9 @@ const taskPanelModule = createLazyModule(() =>
   import('./task-detail').then((module) => module.TaskPanel)
 )
 
+/** The lanes where Octy's runner holds a task, so its note on the card still says something true. */
+const RUN_NOTE_STATES = new Set<TaskSummary['lifecycleState']>(['queued', 'in_progress'])
+
 export function TaskBoard(props: Props) {
   // The board releases any post-close background repair when it unmounts.
   // Solid disposes parent cleanups before child ones, so a lease created by a
@@ -354,8 +357,10 @@ export function TaskBoard(props: Props) {
             task().projectId ? projectById().get(task().projectId!) : undefined
           const agentName = () =>
             task().agentId ? (agentById().get(task().agentId!)?.name ?? 'Unavailable agent') : null
+          // One `minmax(0, 1fr)` track (`grid-cols-1`): an `auto` track grew to the card's widest
+          // line and pushed the priority badge and Start past the card's edge.
           return (
-            <BoardCardBody>
+            <BoardCardBody class="grid-cols-1">
               <Show when={lanes().laneEnds.has(entry.key)}>
                 <LaneEnd onVisible={() => showMore(task().lifecycleState)} />
               </Show>
@@ -363,7 +368,11 @@ export function TaskBoard(props: Props) {
                 <BoardCardTrigger aria-haspopup="dialog" onClick={() => openTask(task().id)}>
                   {task().title}
                 </BoardCardTrigger>
-                <Badge variant={priority().badge} aria-label={`Priority: ${priority().label}`}>
+                <Badge
+                  variant={priority().badge}
+                  class="shrink-0"
+                  aria-label={`Priority: ${priority().label}`}
+                >
                   <Dynamic component={priority().Icon} aria-hidden="true" />
                   {priority().label}
                 </Badge>
@@ -387,7 +396,9 @@ export function TaskBoard(props: Props) {
                   )}
                 </Show>
               </div>
-              <Show when={props.runNote?.(task().id)}>
+              {/* The runner's note is about a task it holds: one moved back to Planned, or on to
+                  review, completed or cancelled, keeps no stale "couldn't start". */}
+              <Show when={RUN_NOTE_STATES.has(task().lifecycleState) && props.runNote?.(task().id)}>
                 {(run) => (
                   <p class="conventional-kanban-card__run" data-tone={run().tone} role="status">
                     <Show when={run().tone === 'progress'}>

@@ -6,8 +6,8 @@
 // - Codex: `--disable hooks` (every hook source: config.toml `[hooks]`, `hooks.json`, project and
 //   plugin hooks), `--disable plugins` (plugin MCP servers and hooks), `-c notify=[]` (the
 //   turn-complete program), and one `-c mcp_servers={<name>={enabled=false},...}` naming every MCP
-//   server Codex itself reports for that folder (`codex mcp list --json`, which includes trusted
-//   project layers). The inline table is merged into each server's own entry, so an empty one does
+//   server Codex itself reports for that folder with plugins off (`codex --disable plugins mcp list
+//   --json`, which includes trusted project layers). The inline table is merged into each server's own entry, so an empty one does
 //   nothing. A dotted `-c mcp_servers.<name>.enabled=false` is not used: Codex splits that key on
 //   every `.` and ignores TOML quoting, so a name with a dot or a space makes a new server with no
 //   transport and Codex refuses to start.
@@ -223,9 +223,13 @@ export async function nativeConfigIsolation(
     message: `could not read ${what} to keep the person's own configuration out of this run`,
   })
   if (input.family === 'codex') {
-    const listed = await probe([input.executable, 'mcp', 'list', '--json'], input).catch(
-      () => undefined
-    )
+    // Listed with plugins off, as the launch runs: a plugin's servers (the ChatGPT app's
+    // `codex_app` and `cua_repl`) are not there then, and naming one makes a server with no
+    // transport, so Codex refuses to start.
+    const listed = await probe(
+      [input.executable, '--disable', 'plugins', 'mcp', 'list', '--json'],
+      input
+    ).catch(() => undefined)
     const names = listed?.exitCode === 0 ? codexServerNames(listed.stdout) : undefined
     if (!names) return refused("Codex's MCP servers")
     const args = codexIsolationArgs(names)

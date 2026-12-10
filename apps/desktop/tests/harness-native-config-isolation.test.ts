@@ -186,13 +186,40 @@ describe('nativeConfigIsolation', () => {
       probe,
     })
     expect(calls).toEqual([
-      { argv: ['/opt/bin/codex', 'mcp', 'list', '--json'], cwd: '/work/tree' },
+      {
+        argv: ['/opt/bin/codex', '--disable', 'plugins', 'mcp', 'list', '--json'],
+        cwd: '/work/tree',
+      },
     ])
     expect(isolation).toEqual({
       ok: true,
       args: codexIsolationArgs(['planted-user', 'planted.project'])!,
       env: {},
     })
+  })
+
+  test('a codex launch never names a plugin server, which does not exist with plugins off', async () => {
+    // Codex 0.174 as the ChatGPT app leaves it: its plugins add `codex_app` and `cua_repl`, which
+    // `mcp list` reports only while plugins are on. Turning one off by name with plugins disabled
+    // makes a server with no transport, and Codex refuses to start.
+    const probe: ConfigProbe = async (argv) => {
+      const pluginsOff = argv.join(' ').includes('--disable plugins')
+      const names = pluginsOff ? ['node_repl'] : ['codex_app', 'cua_repl', 'node_repl']
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify(
+          names.map((name) => ({ name, enabled: true, transport: { type: 'stdio', command: 'x' } }))
+        ),
+      }
+    }
+    const isolation = await nativeConfigIsolation({
+      family: 'codex',
+      executable: '/opt/bin/codex',
+      cwd: '/work/tree',
+      env: {},
+      probe,
+    })
+    expect(isolation).toEqual({ ok: true, args: codexIsolationArgs(['node_repl'])!, env: {} })
   })
 
   test('an opencode launch runs pure and disables every MCP server it resolves for the folder', async () => {
@@ -488,7 +515,10 @@ describe('the terminal launch of Codex and OpenCode', () => {
     const { spawns, calls, worktreeRoot, error } = await launchInTerminal('codex')
     expect(error).toBeUndefined()
     expect(calls).toEqual([
-      { argv: ['/opt/bin/codex', 'mcp', 'list', '--json'], cwd: worktreeRoot },
+      {
+        argv: ['/opt/bin/codex', '--disable', 'plugins', 'mcp', 'list', '--json'],
+        cwd: worktreeRoot,
+      },
     ])
     expect(spawns).toHaveLength(1)
     expect(spawns[0]!.shell).toBe('/opt/bin/codex')

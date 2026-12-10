@@ -135,6 +135,22 @@ function sessionContext(runtimeSessionId: string, catalog: Catalog) {
   }
 }
 
+/**
+ * Who a run is, as a person reads it: its harness (`Pi`, `Claude Code`). Runs recorded before the
+ * host named the harness carry the agent profile id there (`prf_…`), which is never shown.
+ */
+function runName(run: HarnessRun): string | undefined {
+  const name = run.agentProfile.displayName.trim()
+  return name && name !== run.agentProfile.id ? name : undefined
+}
+
+/** A session's label: its own title, else "Pi session" for a session nobody has named yet. */
+function sessionLabel(context: { title?: string }, run: HarnessRun): string {
+  if (context.title) return context.title
+  const name = runName(run)
+  return name ? `${name} session` : 'Session'
+}
+
 /** Latest run per session, newest first. */
 function latestRuns(runs: readonly HarnessRun[]): HarnessRun[] {
   const latest = new Map<string, HarnessRun>()
@@ -172,7 +188,7 @@ export function homeRunningRows(
       const working = run.state === 'working'
       return {
         id: run.runtimeSessionId,
-        title: context.title || run.agentProfile.displayName,
+        title: sessionLabel(context, run),
         detail: context.place || undefined,
         status: ACTIVITY_STATE_LABELS[run.state],
         tone: working ? 'accent' : 'info',
@@ -230,9 +246,9 @@ export function homeAttentionItems(
       for (const approval of approvals)
         items.push({
           id: `${HARNESS_APPROVAL}${run.id}:${approval.requestId}`,
-          who: run.agentProfile.displayName,
+          who: runName(run) ?? 'Agent',
           title: approval.prompt,
-          detail: [context.title || 'Session', context.place].filter(Boolean).join(' · '),
+          detail: [sessionLabel(context, run), context.place].filter(Boolean).join(' · '),
           need: 'Approval',
           since: approval.requestedAt,
           runtimeSessionId: run.runtimeSessionId,
@@ -250,8 +266,8 @@ export function homeAttentionItems(
     seen.add(run.runtimeSessionId)
     items.push({
       id: `session:${run.runtimeSessionId}`,
-      who: run.agentProfile.displayName,
-      title: context.title || 'Session',
+      who: runName(run) ?? 'Agent',
+      title: sessionLabel(context, run),
       detail:
         [ACTIVITY_STATE_LABELS[run.state], context.place].filter(Boolean).join(' · ') || undefined,
       need: RUN_NEEDS[run.state],
@@ -270,7 +286,7 @@ export function homeAttentionItems(
     items.push({
       id: `session:${terminal.runtimeSessionId}`,
       who: 'Terminal',
-      title: context.title || 'Session',
+      title: context.title || 'Terminal session',
       detail: [`Waiting for ${need.toLowerCase()}`, context.place].filter(Boolean).join(' · '),
       need,
       runtimeSessionId: terminal.runtimeSessionId,
@@ -300,7 +316,7 @@ export function homeRecentRows(
       const finished = run.finishedAt ? Date.parse(run.finishedAt) : Number.NaN
       return {
         id: run.runtimeSessionId,
-        title: context.title || run.agentProfile.displayName,
+        title: sessionLabel(context, run),
         detail: context.place || undefined,
         status: ACTIVITY_STATE_LABELS[run.state],
         tone: FINISHED_TONES[run.state] ?? 'neutral',
