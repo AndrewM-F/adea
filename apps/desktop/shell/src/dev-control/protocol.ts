@@ -10,6 +10,7 @@ import { join } from 'node:path'
 
 export const DEV_CONTROL_SOCKET_ENV = 'ADEA_DEV_CONTROL_SOCKET'
 const DEV_CONTROL_SOCKET_FILE = 'dev-control.sock'
+export const DEV_PULL_LOCK_FILE = 'dev-pull.lock'
 
 /** Exit code that tells `live.ts` + `live-launcher.ts` to do a full runner restart (reinstall/rebuild/restart). */
 export const DEV_CONTROL_FULL_RESTART_EXIT_CODE = 75
