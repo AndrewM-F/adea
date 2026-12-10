@@ -228,7 +228,7 @@ function SkillDetail(props: {
                   onClick={() => void update()}
                 >
                   <Show when={preparing()}>
-                    <Spinner size="sm" label={false} />
+                    <Spinner size="inline" label={false} />
                   </Show>
                   Update
                 </Button>

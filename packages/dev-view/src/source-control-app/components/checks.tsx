@@ -238,7 +238,11 @@ export function ChecksView(props: {
                 .join(', ') ||
                 (checks.error ? 'Checks unavailable' : checks.loading ? 'Checks' : 'No checks')}
               <Show when={checks.loading && !checks.error}>
-                <Spinner size="sm" class="ml-2 inline-block align-middle" label="Loading checks" />
+                <Spinner
+                  size="inline"
+                  class="ml-2 inline-block align-middle"
+                  label="Loading checks"
+                />
               </Show>
             </Heading>
             <span class="dev-scm-caption">

@@ -103,8 +103,9 @@ import { setSessionSurface } from '@adea-ai/dev-view/session-surface'
 import type { WorkspaceShellProps } from './workspace-shell'
 import lazyComponent from './lazy-component'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
+import { reportStartupWhenReady, startupMark } from '../lib/startup-marks'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
@@ -145,6 +146,8 @@ const StartSurfaceSettings = lazyComponent(() =>
   )
 )
 
+startupMark('entry-loaded')
+
 type AppStatus =
   | 'authenticated'
   | 'failed'
@@ -155,31 +158,10 @@ type AppStatus =
   | 'waiting'
 
 /**
- * What the start surface says: a sentence, or, while something is under way, a spinner named for
- * it (never loading text).
+ * What the start surface says: a sentence, or, while something is under way, the name of that work.
+ * Work in progress shows as a loading bar named for it, never as loading text.
  */
 export type StartMessage = string | Readonly<{ busy: string }>
-
-function StartMessageText(props: { message: StartMessage }) {
-  return (
-    <Show
-      when={typeof props.message === 'string' ? props.message : undefined}
-      fallback={<Spinner size="sm" label={(props.message as Readonly<{ busy: string }>).busy} />}
-    >
-      {(text) => text()}
-    </Show>
-  )
-}
-
-const statusMark: Record<AppStatus, string> = {
-  authenticated: 'ready',
-  failed: 'error',
-  guest: 'active',
-  loading: 'active',
-  offline: 'warning',
-  opening: 'active',
-  waiting: 'active',
-}
 
 export function DesktopWorkspaceEntry(props: {
   virtual: boolean
@@ -327,6 +309,7 @@ export function DesktopWorkspaceEntry(props: {
       })
       if (!requestIsCurrent()) return true
       if (!local) return false
+      startupMark('local-scope-ready')
       temporaryCredential = local.temporaryCredential
       workspaceStore.getState().switchWorkspace(local.workspace.id)
       setWorkspaceState(local)
@@ -474,6 +457,7 @@ export function DesktopWorkspaceEntry(props: {
     })
     const stopWatchingLocalActivity = watchStartupWorkspaceActivity(window, handoff.recordActivity)
 
+    startupMark('entry-settled')
     const startupRequestIsCurrent = workspaceRequestGuard.begin()
     const startupIsCurrent = () => !disposed && !authCallbackObserved && startupRequestIsCurrent()
     void openDesktopWorkspaceForStartup({
@@ -987,6 +971,8 @@ function DesktopWorkspace(props: {
     showRemoteDev({ kind: 'agent-session', scope, runtimeSessionId }, authority)
     return true
   }
+  startupMark('workspace-mounted')
+  onSettled(() => reportStartupWhenReady())
   // A Dev link that names a lead's or child's session (a reload, or a link opened from elsewhere)
   // shows that session too, instead of Dev's project picker.
   onSettled(() => {
@@ -1277,62 +1263,67 @@ export function DesktopStartSurface(props: {
   const [settingsMounted, setSettingsMounted] = createSignal(false)
   const [settingsOpener, setSettingsOpener] = createSignal<HTMLButtonElement>()
   const recoverable = () => props.status === 'offline' || props.status === 'failed'
+  startupMark('start-surface')
+  const busyLabel = () =>
+    typeof props.message === 'string' ? 'Opening your workspace' : props.message.busy
   return (
-    <main class="auth-shell">
-      <section
-        class="auth-panel"
-        aria-labelledby="desktop-title"
-        aria-busy={props.busy ? 'true' : 'false'}
-      >
-        <p class="auth-eyebrow">ADEA desktop</p>
-        <Heading as="h1" size="display" data-auth-title id="desktop-title">
-          Your workspace, ready when you are.
-        </Heading>
-        <p class="auth-introduction">No account needed. Sign in later to sync devices.</p>
+    <Show
+      when={!props.busy}
+      fallback={
+        // Opening the workspace shows nothing but a loading bar along the top of the window. It
+        // fades in after 200 ms, so a quick start goes straight from a blank frame to the
+        // workspace; the welcome card is only for a start that needs the person.
+        <main class="auth-shell auth-shell--opening" aria-busy="true">
+          <LoadingBar label={busyLabel()} />
+        </main>
+      }
+    >
+      <main class="auth-shell">
+        <section class="auth-panel" aria-labelledby="desktop-title">
+          <p class="auth-eyebrow">ADEA desktop</p>
+          <Heading as="h1" size="display" data-auth-title id="desktop-title">
+            Your workspace, ready when you are.
+          </Heading>
+          <p class="auth-introduction">No account needed. Sign in later to sync devices.</p>
 
-        <div class="auth-status" role="status" aria-live="polite">
-          <span
-            class={`auth-status__mark auth-status__mark--${statusMark[props.status]}`}
-            aria-hidden="true"
-          />
-          <p>
-            <StartMessageText message={props.message} />
+          <p class="auth-status" role="status" aria-live="polite">
+            {typeof props.message === 'string' ? props.message : props.message.busy}
           </p>
-        </div>
 
-        <div class="auth-actions">
-          <Show when={recoverable()}>
-            <Button type="button" onClick={() => props.onRetry()}>
-              Try again
-            </Button>
-            {/* Settings that need no workspace stay in reach when none could open. */}
-            <Show when={props.settings}>
-              <Button
-                ref={setSettingsOpener}
-                type="button"
-                variant="outline"
-                aria-haspopup="dialog"
-                onPointerEnter={() => void StartSurfaceSettings.preload()}
-                onFocus={() => void StartSurfaceSettings.preload()}
-                onClick={() => {
-                  setSettingsMounted(true)
-                  setSettingsOpen(true)
-                }}
-              >
-                Settings
+          <div class="auth-actions">
+            <Show when={recoverable()}>
+              <Button type="button" onClick={() => props.onRetry()}>
+                Try again
               </Button>
+              {/* Settings that need no workspace stay in reach when none could open. */}
+              <Show when={props.settings}>
+                <Button
+                  ref={setSettingsOpener}
+                  type="button"
+                  variant="outline"
+                  aria-haspopup="dialog"
+                  onPointerEnter={() => void StartSurfaceSettings.preload()}
+                  onFocus={() => void StartSurfaceSettings.preload()}
+                  onClick={() => {
+                    setSettingsMounted(true)
+                    setSettingsOpen(true)
+                  }}
+                >
+                  Settings
+                </Button>
+              </Show>
             </Show>
-          </Show>
-        </div>
-      </section>
-      <Show when={props.settings && settingsMounted()}>
-        <StartSurfaceSettings
-          {...props.settings}
-          open={settingsOpen() && recoverable()}
-          onClose={() => setSettingsOpen(false)}
-          opener={settingsOpener}
-        />
-      </Show>
-    </main>
+          </div>
+        </section>
+        <Show when={props.settings && settingsMounted()}>
+          <StartSurfaceSettings
+            {...props.settings}
+            open={settingsOpen() && recoverable()}
+            onClose={() => setSettingsOpen(false)}
+            opener={settingsOpener}
+          />
+        </Show>
+      </main>
+    </Show>
   )
 }

@@ -731,7 +731,7 @@ function TurnRow(props: {
             onClick={() => void props.addressing.cancel(props.turn.id)}
           >
             <Show when={cancelState()?.status === 'pending'}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             Cancel turn
           </Button>

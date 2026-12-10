@@ -249,7 +249,7 @@ export default function SkillsPlanDialog(props: {
             onClick={() => void apply()}
           >
             <Show when={applying()}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             {props.request.action === 'install' || props.request.action === 'update'
               ? 'Apply'

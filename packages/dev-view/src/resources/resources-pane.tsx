@@ -982,7 +982,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                               </p>
                             }
                           >
-                            <Spinner size="sm" label="Scanning the usual suspects" />
+                            <Spinner size="inline" label="Scanning the usual suspects" />
                           </Show>
                         }
                       >

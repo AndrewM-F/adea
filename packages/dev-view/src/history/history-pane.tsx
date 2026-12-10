@@ -173,7 +173,7 @@ function TurnRow(props: {
                   </Text>
                 }
               >
-                <Spinner size="sm" label="Waiting for the agent’s reply" />
+                <Spinner size="inline" label="Waiting for the agent’s reply" />
               </Show>
             }
           >

@@ -262,7 +262,7 @@ function AgentRosterCard(props: {
             <div class="flex min-w-0 flex-1 items-center gap-1.5">
               <Button type="submit" class="min-w-0 flex-1 basis-0" disabled={starting()}>
                 <Show when={starting()}>
-                  <Spinner size="sm" label={false} />
+                  <Spinner size="inline" label={false} />
                 </Show>
                 Start
               </Button>
@@ -543,7 +543,7 @@ function AgentCustomizationForm(props: {
         <div class="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={props.busy}>
             <Show when={props.busy}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             Save changes
           </Button>
@@ -603,7 +603,7 @@ function AgentCreateDialog(props: {
           </Button>
           <Button type="submit" form={formId} disabled={props.busy}>
             <Show when={props.busy}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             Create agent
           </Button>

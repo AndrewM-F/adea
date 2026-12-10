@@ -102,7 +102,7 @@ export function WorkspaceArchiveSettings(props: {
                   onClick={() => void confirmArchive()}
                 >
                   <Show when={archive.isPending}>
-                    <Spinner size="sm" label={false} />
+                    <Spinner size="inline" label={false} />
                   </Show>
                   Archive workspace
                 </Button>

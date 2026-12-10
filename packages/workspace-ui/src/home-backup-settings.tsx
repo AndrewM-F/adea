@@ -128,7 +128,7 @@ export function HomeBackupSettings(props: {
       </SettingsRow>
       <Show when={busy()}>
         <EmptyDescription>
-          <Spinner size="sm" label="Working on Home backup" />
+          <Spinner size="inline" label="Working on Home backup" />
         </EmptyDescription>
       </Show>
       <Show when={status()}>

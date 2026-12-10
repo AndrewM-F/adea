@@ -99,7 +99,7 @@ export function AgentSessionDevView(
       </div>
       <p class="text-muted-foreground text-sm">Read-only. Answer from Agent view.</p>
       <Show when={busy() && !read()}>
-        <Spinner size="sm" label="Reading the session" />
+        <Spinner size="inline" label="Reading the session" />
       </Show>
       <Show when={failed()}>
         <p role="alert" class="text-sm">

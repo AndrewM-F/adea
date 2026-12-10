@@ -239,7 +239,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                 fallback={
                   <Show
                     when={!props.gitbutler || loadFailed()}
-                    fallback={<Spinner size="sm" label="Checking GitButler" />}
+                    fallback={<Spinner size="inline" label="Checking GitButler" />}
                   >
                     <Caption>
                       {!props.gitbutler

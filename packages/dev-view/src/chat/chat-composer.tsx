@@ -765,7 +765,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               onClick={() => void resolve()}
             >
               <Show when={resolving()} fallback={<Rocket />}>
-                <Spinner size="sm" label={false} />
+                <Spinner size="inline" label={false} />
               </Show>
             </PromptInputButton>
           </Show>

@@ -148,7 +148,7 @@ function ControlRow(
           onClick={() => props.onAction?.()}
         >
           <Show when={props.running}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           {CONTROL_ACTIONS[props.kind]}
         </Button>

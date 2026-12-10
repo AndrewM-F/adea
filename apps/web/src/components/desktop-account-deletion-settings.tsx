@@ -94,7 +94,7 @@ export function DesktopAccountDeletionSettings(props: {
             </Button>
             <Button type="button" disabled={props.busy || pending()} onClick={() => void check()}>
               <Show when={pending()}>
-                <Spinner size="sm" label={false} />
+                <Spinner size="inline" label={false} />
               </Show>
               Check account
             </Button>

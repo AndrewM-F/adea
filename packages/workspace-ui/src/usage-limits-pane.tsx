@@ -266,7 +266,7 @@ export function UsageLimitsPane(props: {
                         onClick={() => void renew(account)}
                       >
                         <Show when={renewing() === account.provider}>
-                          <Spinner label={false} />
+                          <Spinner size="inline" label={false} />
                         </Show>
                         {kind() === 'renew' ? 'Renew sign-in' : 'Sign in'}
                       </Button>

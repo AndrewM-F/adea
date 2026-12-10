@@ -2,7 +2,8 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { workspaceAccentRoles } from '@adea-ai/app-ui/components/workspace-accent'
 import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
 import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
-import { Circle, CircleAlert, GitPullRequest, LoaderCircle } from '@lucide/solid'
+import { Circle, CircleAlert, GitPullRequest } from '@lucide/solid'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
 import { createEffect, createSignal, Match, Show, Switch } from 'solid-js'
 
@@ -24,10 +25,9 @@ export function LeafStatusIcon(props: {
   const glyph = () => (
     <Switch>
       <Match when={props.status === 'running'}>
-        <LoaderCircle
-          aria-hidden="true"
-          class={cn('text-primary animate-spin motion-reduce:animate-none', props.class)}
-        />
+        {/* The standard inline spinner, at its own 16px: the row's other glyphs are sized by
+            the caller, the spinner never is. */}
+        <Spinner size="inline" label={false} />
       </Match>
       <Match when={props.status === 'needs_you'}>
         <CircleAlert aria-hidden="true" class={cn('text-warning', props.class)} />

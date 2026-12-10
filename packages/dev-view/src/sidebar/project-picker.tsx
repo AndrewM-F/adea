@@ -1034,7 +1034,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
           <>
             <Show when={isBrowsing() && browseListing()?.status === 'loading'}>
               <CommandStatus>
-                <Spinner label="Loading folders" />
+                <Spinner size="sm" label="Loading folders" />
               </CommandStatus>
             </Show>
             <Show when={isBrowsing() && browseListing()?.status === 'failed'}>
@@ -1060,7 +1060,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
             <Show when={isForgeView(view())}>
               <Show when={repositories()?.status === 'loading'}>
                 <CommandStatus>
-                  <Spinner label="Loading your repositories" />
+                  <Spinner size="sm" label="Loading your repositories" />
                 </CommandStatus>
               </Show>
               <Show when={repositories()?.status === 'failed'}>
@@ -1091,7 +1091,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
             when={!line().busy}
             fallback={
               <CommandStatus>
-                <Spinner label={line().text} />
+                <Spinner size="sm" label={line().text} />
               </CommandStatus>
             }
           >

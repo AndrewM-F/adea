@@ -23,6 +23,7 @@ import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { RefreshCw } from '@lucide/solid'
 import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { type JSX } from '@solidjs/web'
 import { connectLocalMachine } from './machine-connection'
 import { createClientRequestId } from './request-id'
@@ -429,14 +430,12 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
           disabled={connections.isFetching || defaults.isFetching}
           onClick={refresh}
         >
-          <RefreshCw
-            aria-hidden="true"
-            class={
-              connections.isFetching || defaults.isFetching
-                ? 'animate-spin motion-reduce:animate-none'
-                : undefined
-            }
-          />
+          <Show
+            when={connections.isFetching || defaults.isFetching}
+            fallback={<RefreshCw aria-hidden="true" />}
+          >
+            <Spinner size="inline" label={false} />
+          </Show>
         </ActionButton>
       }
     >

@@ -89,7 +89,7 @@ function WorktreeGroup(props: {
                         when={row.state === 'measured' || row.state === 'stale'}
                         fallback={
                           row.state === 'measuring' ? (
-                            <Spinner size="xs" label={STATE_LABELS.measuring} />
+                            <Spinner size="inline" label={STATE_LABELS.measuring} />
                           ) : (
                             STATE_LABELS[row.state]
                           )

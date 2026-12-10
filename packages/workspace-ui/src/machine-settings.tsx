@@ -133,7 +133,7 @@ const errorText = (error: unknown, fallback: string) =>
 function SectionLoading(props: { label: string }) {
   return (
     <EmptyDescription role="status">
-      <Spinner size="sm" label={props.label} />
+      <Spinner size="inline" label={props.label} />
     </EmptyDescription>
   )
 }
@@ -430,7 +430,7 @@ function MachineExecution(props: {
           fallback={
             <Show
               when={readFailed()}
-              fallback={<Spinner size="sm" label="Reading execution settings" />}
+              fallback={<Spinner size="inline" label="Reading execution settings" />}
             >
               <EmptyDescription role="status">
                 This machine's execution settings aren't available right now.

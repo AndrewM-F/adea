@@ -296,7 +296,7 @@ export function DevSessionLaunch(
           status={
             <>
               <Show when={!known() && facts.loading}>
-                <Spinner size="sm" label="Reading this machine’s harnesses" />
+                <Spinner size="inline" label="Reading this machine’s harnesses" />
               </Show>
               <Show when={facts.state === 'errored' || ((known() || !facts.loading) && !choice())}>
                 <p>

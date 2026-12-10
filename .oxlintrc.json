@@ -127,7 +127,8 @@
     "adea/settings-rows-children": "error",
     "adea/icon-button-size": "error",
     "adea/shortcut-in-tooltip": "error",
-    "adea/no-platform-pickers": "error"
+    "adea/no-platform-pickers": "error",
+    "adea/loading-indicators": "error"
   },
   "overrides": [
     {

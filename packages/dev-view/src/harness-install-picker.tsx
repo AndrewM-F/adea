@@ -99,7 +99,7 @@ function InstallAction(
             when={view()?.state === 'installing'}
             fallback={view()?.state === 'failed' ? 'Try again' : 'Install'}
           >
-            <Spinner size="sm" label={`Installing ${props.entry.displayName}`} />
+            <Spinner size="inline" label={`Installing ${props.entry.displayName}`} />
           </Show>
         </Button>
       </Show>

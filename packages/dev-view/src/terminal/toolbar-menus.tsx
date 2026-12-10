@@ -198,7 +198,7 @@ export function LaunchMenu(
                     when={loading()}
                     fallback={unavailable() ?? 'No agents found on this machine'}
                   >
-                    <Spinner size="sm" label="Finding agents" />
+                    <Spinner size="inline" label="Finding agents" />
                   </Show>
                 </DropdownMenuItem>
               }
@@ -244,7 +244,7 @@ export function LaunchMenu(
                         </Text>
                       }
                     >
-                      <Spinner size="sm" label={`Installing ${entry().displayName}`} />
+                      <Spinner size="inline" label={`Installing ${entry().displayName}`} />
                     </Show>
                   </DropdownMenuItem>
                 )}

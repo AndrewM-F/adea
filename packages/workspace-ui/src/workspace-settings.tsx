@@ -652,7 +652,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             }
           >
             <Show when={privateHealth() === 'checking'}>
-              <Spinner size="sm" label="Checking this device" />
+              <Spinner size="inline" label="Checking this device" />
             </Show>
           </SettingsRow>
           <SettingsRow
@@ -772,7 +772,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             onClick={() => void checkSavedSettings()}
           >
             <Show when={checkingSavedSettings()}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             Check saved settings
           </Button>

@@ -352,7 +352,7 @@ function PluginDetail(props: {
           onClick={() => props.onUpdate()}
         >
           <Show when={props.saving}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           {props.plugin.installationStatus === 'installed'
             ? 'Installed'

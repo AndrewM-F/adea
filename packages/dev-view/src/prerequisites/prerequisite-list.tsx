@@ -154,7 +154,7 @@ export function MachinePrerequisiteList(
   return (
     <div class="flex min-w-0 flex-col gap-2" data-machine-prerequisites={props.machineId}>
       <Show when={state().loading && !state().report}>
-        <Spinner size="sm" label="Checking" />
+        <Spinner size="inline" label="Checking" />
       </Show>
       <Show when={state().error}>
         {(error) => (

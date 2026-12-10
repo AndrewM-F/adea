@@ -148,7 +148,7 @@ export function AcceptInvitation() {
           {preview()?.alreadyMember ? 'Opening the workspace' : 'You’ve joined the workspace'}
         </Heading>
         <p class="auth-introduction" aria-live="polite">
-          <Spinner size="sm" label="Opening the workspace" />
+          <Spinner size="inline" label="Opening the workspace" />
         </p>
       </Match>
       <Match when={status() === 'loading' || status() === 'ready' || status() === 'accepting'}>
@@ -161,7 +161,7 @@ export function AcceptInvitation() {
                 You’ve been invited to a workspace
               </Heading>
               <p class="auth-introduction">
-                <Spinner size="sm" label="Checking the invitation" />
+                <Spinner size="inline" label="Checking the invitation" />
               </p>
             </>
           }
@@ -198,7 +198,7 @@ export function AcceptInvitation() {
           onClick={() => void accept()}
         >
           <Show when={status() === 'accepting'}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           {preview()?.alreadyMember ? 'Open workspace' : 'Accept invitation'}
         </Button>

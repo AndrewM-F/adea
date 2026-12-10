@@ -115,7 +115,7 @@ export function ModelSetupLine(props: { setup: ModelSetup }) {
                 onClick={() => void props.setup.run(action().kind)}
               >
                 <Show when={props.setup.busy() && action().kind === 'start_host'}>
-                  <Spinner size="sm" label={false} />
+                  <Spinner size="inline" label={false} />
                 </Show>
                 {action().label}
               </Button>

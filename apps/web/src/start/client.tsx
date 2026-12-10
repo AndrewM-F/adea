@@ -1,5 +1,8 @@
 import { hydrate } from '@solidjs/web'
 import { StartClient, hydrateStart } from '@tanstack/solid-start/client'
+import { startupMark } from '../lib/startup-marks'
+
+startupMark('client-start')
 
 // Rehydrate the router's server state, then hydrate the document Solid rendered
 // on the server. Both steps are required: hydrateStart only restores router

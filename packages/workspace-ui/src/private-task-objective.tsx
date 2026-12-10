@@ -76,7 +76,7 @@ export function TaskObjective(props: {
                   when={props.privateContent}
                   fallback={<>Private objective unavailable on this device</>}
                 >
-                  <Spinner size="sm" label="Opening private objective" />
+                  <Spinner size="inline" label="Opening private objective" />
                 </Show>
               }
             >

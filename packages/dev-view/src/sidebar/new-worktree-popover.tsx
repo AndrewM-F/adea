@@ -173,7 +173,7 @@ function NewWorktreeForm(
         </Show>
         <Button type="submit" size="sm" disabled={busy() || name().trim() === ''}>
           <Show when={busy()}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           Create worktree
         </Button>

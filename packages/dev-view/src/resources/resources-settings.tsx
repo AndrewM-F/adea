@@ -65,7 +65,7 @@ export function ResourceSettings(props: {
           <span class="dev-resources__row-title">Resource settings</span>
           <span class="dev-resources__row-detail">
             <Show when={props.saving} fallback="Changes apply right away.">
-              <Spinner size="sm" label="Saving" />
+              <Spinner size="inline" label="Saving" />
             </Show>
           </span>
         </div>

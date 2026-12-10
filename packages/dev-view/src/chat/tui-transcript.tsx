@@ -94,7 +94,7 @@ function TuiTurnView(props: {
             <MessageText text={props.turn.reply} streaming={working()} />
           </Show>
           <Show when={working() && !props.turn.reply}>
-            <Spinner size="sm" label="Working" />
+            <Spinner size="inline" label="Working" />
           </Show>
         </MessageContent>
         <Show when={props.last && props.onPress}>

@@ -384,7 +384,7 @@ export function LeadTurnControls(props: {
         >
           <Show
             when={message()}
-            fallback={view().busy ? <Spinner size="sm" label="Sending" /> : null}
+            fallback={view().busy ? <Spinner size="inline" label="Sending" /> : null}
           >
             {message()}
           </Show>
@@ -410,7 +410,7 @@ export function LeadTurnControls(props: {
                 }}
               >
                 <Show when={sendingAgain()}>
-                  <Spinner size="sm" label={false} />
+                  <Spinner size="inline" label={false} />
                 </Show>
                 Send again
               </Button>

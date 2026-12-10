@@ -90,7 +90,7 @@ function InstalledActions(props: {
             onClick={() => void props.controller.signIn(props.entry.harnessId)}
           >
             <Show when={view().signingIn === props.entry.harnessId} fallback="Sign in">
-              <Spinner size="sm" label={`Signing in to ${props.entry.displayName}`} />
+              <Spinner size="inline" label={`Signing in to ${props.entry.displayName}`} />
             </Show>
           </Button>
         </Show>
@@ -112,7 +112,7 @@ function InstalledActions(props: {
             when={view().updating === props.entry.harnessId}
             fallback={`Update to ${props.entry.latestVersion}`}
           >
-            <Spinner size="sm" label={`Updating ${props.entry.displayName}`} />
+            <Spinner size="inline" label={`Updating ${props.entry.displayName}`} />
           </Show>
         </Button>
       </Show>
@@ -167,7 +167,7 @@ function InstallAction(props: {
           when={state() === 'installing'}
           fallback={state() === 'failed' ? 'Try again' : 'Install'}
         >
-          <Spinner size="sm" label={`Installing ${props.entry.displayName}`} />
+          <Spinner size="inline" label={`Installing ${props.entry.displayName}`} />
         </Show>
       </Button>
     </Show>
@@ -233,7 +233,7 @@ function MachineHarnessesBody(
         onClick={() => void controller.rescan()}
       >
         <Show when={view().scanning} fallback="Rescan">
-          <Spinner size="sm" label="Rescanning" />
+          <Spinner size="inline" label="Rescanning" />
         </Show>
       </Button>
     </Show>
@@ -254,7 +254,7 @@ function MachineHarnessesBody(
             <EmptyDescription role="status">
               <Show
                 when={view().target?.kind === 'unavailable' ? view().target : undefined}
-                fallback={<Spinner size="sm" label="Loading" />}
+                fallback={<Spinner size="inline" label="Loading" />}
               >
                 {(target) => (target() as { message: string }).message}
               </Show>

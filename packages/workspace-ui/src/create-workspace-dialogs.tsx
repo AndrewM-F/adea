@@ -68,7 +68,7 @@ export function CreateWorkspaceDialog(props: {
         </Show>
         <Button type="submit" disabled={props.busy || name().trim() === ''}>
           <Show when={props.busy}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           Create workspace
         </Button>
@@ -126,7 +126,7 @@ export function RenameConversationDialog(props: {
         </Show>
         <Button type="submit" disabled={props.busy}>
           <Show when={props.busy}>
-            <Spinner size="sm" label={false} />
+            <Spinner size="inline" label={false} />
           </Show>
           Save title
         </Button>

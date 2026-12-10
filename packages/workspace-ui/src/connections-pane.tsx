@@ -242,7 +242,7 @@ export function ConnectionsPane(props: {
                         onClick={() => void installer.install(entry.id)}
                       >
                         <Show when={installer.view(entry.id)?.state === 'installing'}>
-                          <Spinner size="sm" label={false} />
+                          <Spinner size="inline" label={false} />
                         </Show>
                         {installer.view(entry.id)?.state === 'failed' ? 'Try again' : 'Install'}
                       </Button>

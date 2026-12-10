@@ -249,7 +249,7 @@ export function HostedSimEntry(props: {
         }
       >
         <Show when={configuration.loading}>
-          <Spinner size="sm" label="Checking Agent Sim" />
+          <Spinner size="inline" label="Checking Agent Sim" />
         </Show>
         <Show when={configuration.latest}>
           <Show when={frameGeneration()} keyed>

@@ -190,7 +190,7 @@ export function WorkspaceExportSettings(props: {
             onClick={() => void download()}
           >
             <Show when={state().kind === 'preparing'} fallback={<Download aria-hidden="true" />}>
-              <Spinner size="sm" label={false} />
+              <Spinner size="inline" label={false} />
             </Show>
             Download export
           </Button>
@@ -368,7 +368,7 @@ export function WorkspaceRestoreSettings(props: {
                   <FileText aria-hidden="true" class="text-muted-foreground flex-none" />
                   <div class="flex min-w-0 flex-1 flex-col">
                     <span class="truncate font-medium">{current().fileName}</span>
-                    <Spinner size="xs" label="Reading file" />
+                    <Spinner size="inline" label="Reading file" />
                   </div>
                 </div>
                 <div>
@@ -428,7 +428,7 @@ export function WorkspaceRestoreSettings(props: {
                       when={current().kind === 'restoring'}
                       fallback={<Upload aria-hidden="true" />}
                     >
-                      <Spinner size="sm" label={false} />
+                      <Spinner size="inline" label={false} />
                     </Show>
                     Restore workspace
                   </Button>
@@ -474,7 +474,7 @@ export function WorkspaceRestoreSettings(props: {
                         onClick={() => void open(current().result.workspaceId, onOpen())}
                       >
                         <Show when={opening()}>
-                          <Spinner size="sm" label={false} />
+                          <Spinner size="inline" label={false} />
                         </Show>
                         Open workspace
                       </Button>

@@ -329,7 +329,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
               />
               <Button type="submit" disabled={createInvitation.isPending}>
                 <Show when={createInvitation.isPending}>
-                  <Spinner size="sm" label={false} />
+                  <Spinner size="inline" label={false} />
                 </Show>
                 Create link
               </Button>

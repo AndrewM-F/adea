@@ -132,7 +132,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
                                 onClick={() => void confirmRestore()}
                               >
                                 <Show when={restore.isPending}>
-                                  <Spinner size="sm" label={false} />
+                                  <Spinner size="inline" label={false} />
                                 </Show>
                                 Restore project
                               </Button>

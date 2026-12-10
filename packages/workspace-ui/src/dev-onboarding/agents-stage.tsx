@@ -121,7 +121,7 @@ export function AgentsStage(props: {
           onChange={(id) => setShown(() => id)}
         />
       </Show>
-      <Loading fallback={<Spinner size="sm" label="Loading agents" />}>
+      <Loading fallback={<Spinner size="inline" label="Loading agents" />}>
         <MachineHarnessesPanel
           machineId={shown()}
           controller={props.controller}

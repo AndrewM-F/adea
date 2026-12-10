@@ -43,7 +43,7 @@ export function MachinesStage(props: {
   const remoteOnly = () => !props.selected.includes(LOCAL_FOLDER_HOST_ID)
   return (
     <div class="flex flex-col gap-4" data-onboarding-machines>
-      <Show when={props.targets} fallback={<Spinner size="sm" label="Finding your machines" />}>
+      <Show when={props.targets} fallback={<Spinner size="inline" label="Finding your machines" />}>
         {(targets) => (
           <ul class="flex flex-col gap-2" aria-label="Machines">
             <For each={targets()}>
@@ -100,7 +100,7 @@ export function MachinesStage(props: {
         }
       >
         <div class="flex flex-col gap-3" data-onboarding-add-machine>
-          <Loading fallback={<Spinner size="sm" label="Loading machines" />}>
+          <Loading fallback={<Spinner size="inline" label="Loading machines" />}>
             <MachinesSettings runtime={props.runtime} />
           </Loading>
           <Button

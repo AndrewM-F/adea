@@ -57,7 +57,7 @@ export function WorkspaceEmpty(props: {
       </Show>
       <Button disabled={pending() || !name().trim()} onClick={() => void create()}>
         <Show when={pending()}>
-          <Spinner size="sm" label={false} />
+          <Spinner size="inline" label={false} />
         </Show>
         Create workspace
       </Button>

@@ -235,6 +235,8 @@ import {
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
 import type { WorkspaceShellProps } from './workspace-shell'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
+import { WorkspaceEntryLoading } from './workspace-entry-loading'
 
 /**
  * How often an attended window re-reads lead approvals across its active conversations. Each read
@@ -540,14 +542,6 @@ const CreateWorkspaceDialog = lazyComponent(
   { ssr: false }
 )
 
-function WorkspaceEntryLoading() {
-  return (
-    <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
-      <LoadingIndicator label="Opening workspace" />
-    </main>
-  )
-}
-
 function WorkspaceBootstrapFailure(props: { retry?: () => void }) {
   return (
     <main class="conventional-workspace conventional-workspace--loading" role="alert">
@@ -604,7 +598,7 @@ function WorkspacePersistenceLoading() {
           </Alert>
         )}
       </Show>
-      <LoadingIndicator label="Opening workspace" />
+      <LoadingBar label="Opening workspace" />
     </main>
   )
 }
@@ -2960,7 +2954,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           >
             <Show when={switchingWorkspaceId()}>
               <div class="workspace-switching">
-                <Spinner size="sm" label="Switching workspace" />
+                <Spinner size="inline" label="Switching workspace" />
               </div>
             </Show>
             <div
