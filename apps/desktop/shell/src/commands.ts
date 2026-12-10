@@ -55,6 +55,7 @@ import { readNotificationPreferences } from './notifications/notification-prefer
 import type { CompletionSoundPlayer } from './notifications/completion-sound'
 import { isCompletionSound } from '@adea-ai/types/notification-preferences'
 import { defaultRun, devPullStatus, pullLatestMain } from './dev-pull'
+import type { UiBridgeReply } from './dev-control/ui-bridge'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
   cortanaWorkspaceLane,
@@ -516,6 +517,8 @@ export function createCommandSurface(
      * Recording grant applies. Absent (tests, a shell run from source), relaunch is refused.
      */
     relaunchApp?: () => void
+    /** Receives renderer replies for Adea (Dev) control plane `ui.*` requests. */
+    onDevControlReply?: (reply: UiBridgeReply) => boolean
     /**
      * The editors this machine can open a worktree in (`default_editor_*`, external-editors.ts).
      * Defaults to the apps found in `/Applications`; tests inject a list.
@@ -1266,6 +1269,22 @@ export function createCommandSurface(
         checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
         env: process.env,
       }),
+    // Adea (Dev) only: delivers the renderer's reply for a `ui.*` dev-control RPC.
+    desktop_dev_control_reply: (args) => {
+      const requestId = typeof args?.requestId === 'string' ? args.requestId : ''
+      if (!requestId || !options?.onDevControlReply) return { accepted: false }
+      const ok = args?.ok === true
+      const accepted = options.onDevControlReply(
+        ok
+          ? { requestId, ok: true, result: args?.result }
+          : {
+              requestId,
+              ok: false,
+              error: typeof args?.error === 'string' ? args.error : 'UI command failed',
+            }
+      )
+      return { accepted }
+    },
     // Local capability health. The shell has no native prerequisites to probe
     // in this lane yet, so the snapshot is an honest empty result.
     capability_snapshot: () => ({

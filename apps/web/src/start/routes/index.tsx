@@ -5,6 +5,7 @@ import { getRequestHeader } from '@tanstack/solid-start/server'
 
 import { EarlyAccessNotice } from '../../components/early-access-notice'
 import { isDesktopRuntime, startRendererStorageCarryOver } from '../../lib/desktop-bridge'
+import { startDevControlBridge } from '../../lib/dev-control-bridge'
 import { startExternalLinkHandoff } from '../../lib/desktop-external-links'
 import { ENTRY_ACCESS_HEADER } from '../http-policy.ts'
 import { workspaceMount } from '../workspace-mount-lazy'
@@ -47,6 +48,7 @@ if (__ADEA_DESKTOP_COMPONENTS__ && !import.meta.env.SSR && isDesktopRuntime()) {
   })
   startRendererStorageCarryOver()
   startExternalLinkHandoff()
+  if (import.meta.env.DEV) startDevControlBridge()
 }
 
 /**

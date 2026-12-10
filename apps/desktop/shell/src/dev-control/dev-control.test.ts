@@ -1,0 +1,259 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  callDevControl,
+  classifyPullChanges,
+  createDevControlHandlers,
+  createDevControlUiBridge,
+  devControlSocketPath,
+  parseControlRequest,
+  pullAndPrepareDevWorktree,
+  readDevLogTail,
+  resolveDevControlSocketPath,
+  serveDevControl,
+  waitForDevControlReady,
+  type DevControlServer,
+} from './index'
+import { runDevControlCli } from '../cli/dev-control'
+import { dispatchDevMcpTool } from '../cli/dev-mcp'
+
+const tempDirs: string[] = []
+const servers: DevControlServer[] = []
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-dev-ctl-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  for (const server of servers.splice(0)) server.close()
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('dev-control protocol', () => {
+  test('resolves socket paths and falls back when sun_path exceeds OS limits', () => {
+    expect(devControlSocketPath('/tmp/adea', 'darwin')).toBe('/tmp/adea/dev-control.sock')
+    const longDir = `/tmp/${'a'.repeat(120)}`
+    const hashed = devControlSocketPath(longDir, 'darwin', '/tmp')
+    expect(Buffer.byteLength(hashed)).toBeLessThanOrEqual(104)
+    expect(hashed.endsWith('.sock')).toBe(true)
+    expect(devControlSocketPath('C:\\Users\\dev\\Adea', 'win32')).toStartWith(
+      '\\\\.\\pipe\\adea-dev-control-'
+    )
+  })
+
+  test('prefers explicit env var in resolveDevControlSocketPath', () => {
+    expect(
+      resolveDevControlSocketPath(
+        { ADEA_DEV_CONTROL_SOCKET: '/tmp/custom.sock' },
+        'darwin',
+        '/Users/test'
+      )
+    ).toBe('/tmp/custom.sock')
+    expect(resolveDevControlSocketPath({}, 'darwin', '/Users/test')).toBe(
+      '/Users/test/Library/Application Support/Adea Live/dev-control.sock'
+    )
+  })
+
+  test('validates JSON-RPC control requests', () => {
+    expect(parseControlRequest('not-json')).toEqual({
+      code: 'invalid_json',
+      message: 'Request must be valid JSON.',
+    })
+    expect(parseControlRequest(JSON.stringify({ id: '1', method: 'dev.status' }))).toEqual({
+      id: '1',
+      method: 'dev.status',
+    })
+    expect(
+      parseControlRequest(JSON.stringify({ id: '1', method: 'dev.status', params: [] }))
+    ).toEqual({
+      code: 'invalid_params',
+      message: 'Request params must be an object.',
+    })
+  })
+})
+
+describe('classifyPullChanges & pullAndPrepareDevWorktree', () => {
+  test('picks the lightest safe restart based on changed files', () => {
+    expect(classifyPullChanges([])).toEqual({ restartKind: 'none', needsDepsRebuild: false })
+    expect(classifyPullChanges(['apps/web/src/routes/index.tsx'])).toEqual({
+      restartKind: 'reload',
+      needsDepsRebuild: false,
+    })
+    expect(classifyPullChanges(['packages/ui/src/button.tsx'])).toEqual({
+      restartKind: 'reload',
+      needsDepsRebuild: true,
+    })
+    expect(classifyPullChanges(['apps/desktop/shell/src/bun/index.ts'])).toEqual({
+      restartKind: 'shell',
+      needsDepsRebuild: false,
+    })
+    expect(classifyPullChanges(['packages/types/src/dev-runtime.ts'])).toEqual({
+      restartKind: 'shell',
+      needsDepsRebuild: true,
+    })
+    expect(classifyPullChanges(['bun.lock', 'apps/web/src/app.tsx'])).toEqual({
+      restartKind: 'full',
+      needsDepsRebuild: false,
+    })
+    expect(classifyPullChanges(['apps/desktop/scripts/live.ts'])).toEqual({
+      restartKind: 'full',
+      needsDepsRebuild: false,
+    })
+  })
+
+  test('rebuilds workspace deps when packages/* change on pull', () => {
+    const calls: string[] = []
+    let revParseCount = 0
+    const run = (cmd: string, args: readonly string[]) => {
+      const key = `${cmd} ${args.join(' ')}`
+      calls.push(key)
+      if (key === 'git rev-parse --absolute-git-dir')
+        return { status: 0, output: '/repo/.git/worktrees/dev\n' }
+      if (key === 'git rev-parse --path-format=absolute --git-common-dir')
+        return { status: 0, output: '/repo/.git\n' }
+      if (key === 'git status --porcelain') return { status: 0, output: '' }
+      if (key === 'git fetch origin main') return { status: 0, output: '' }
+      if (key === 'git merge-base --is-ancestor HEAD origin/main') return { status: 0, output: '' }
+      if (key === 'git rev-parse HEAD') {
+        revParseCount += 1
+        return { status: 0, output: revParseCount === 1 ? 'aaaaaaa1111111\n' : 'bbbbbbb2222222\n' }
+      }
+      if (key === 'git merge --ff-only origin/main') return { status: 0, output: '' }
+      if (key.startsWith('git rev-list --count')) return { status: 0, output: '2\n' }
+      if (key.includes('-- bun.lock')) return { status: 0, output: '' }
+      if (key.startsWith('git diff --name-only'))
+        return { status: 0, output: 'packages/ui/src/a.tsx\n' }
+      if (key === 'bun run build:desktop-client-deps') return { status: 0, output: 'ok\n' }
+      return { status: 0, output: '' }
+    }
+
+    const res = pullAndPrepareDevWorktree({
+      run,
+      checkout: '/repo/dev',
+      env: { ADEA_DEV_WORKTREE: '1' },
+    })
+    expect(res.ok).toBe(true)
+    expect(res.commits).toBe(2)
+    expect(res.rebuiltDeps).toBe(true)
+    expect(res.restartKind).toBe('reload')
+    expect(calls).toContain('bun run build:desktop-client-deps')
+  })
+})
+
+describe('createDevControlUiBridge', () => {
+  test('publishes request events and resolves when renderer replies', async () => {
+    const published: Array<{ event: string; payload: Record<string, unknown> }> = []
+    const bridge = createDevControlUiBridge({
+      publish: (event, payload) => {
+        published.push({ event, payload: payload as Record<string, unknown> })
+      },
+      defaultTimeoutMs: 500,
+    })
+
+    const promise = bridge.request('ui.state', {})
+    expect(published).toHaveLength(1)
+    expect(published[0]!.event).toBe('adea:dev-control-request')
+    const requestId = published[0]!.payload.requestId as string
+    expect(bridge.handleReply({ requestId, ok: true, result: { pathname: '/dev' } })).toBe(true)
+    expect(await promise).toEqual({ pathname: '/dev' })
+    expect(bridge.pendingCount()).toBe(0)
+  })
+})
+
+describe('serveDevControl + CLI + MCP end-to-end over UDS', () => {
+  test('serves status, logs, focus, runtime.execute, ui.state, and MCP tool dispatch', async () => {
+    const dir = makeTempDir()
+    const socketPath = join(dir, 'dev-control.sock')
+    const logPath = join(dir, 'dev.log')
+    writeFileSync(logPath, 'line 1\nline 2\nline 3\n', 'utf8')
+
+    let focused = false
+    const uiBridge = createDevControlUiBridge({
+      publish: (_event, payload) => {
+        const req = payload as { requestId: string; method: string }
+        setTimeout(() => {
+          uiBridge.handleReply({
+            requestId: req.requestId,
+            ok: true,
+            result: { pathname: '/', method: req.method },
+          })
+        }, 5)
+      },
+    })
+
+    const handlers = createDevControlHandlers({
+      appVersion: '0.154.0',
+      pid: 4242,
+      dataDir: dir,
+      socketPath,
+      checkout: dir,
+      viteUrl: 'http://127.0.0.1:5179',
+      shellPort: 4799,
+      env: {},
+      run: () => ({ status: 0, output: 'abc1234\n' }),
+      logPath,
+      isWindowFocused: () => focused,
+      focusWindow: () => {
+        focused = true
+      },
+      herdrState: () => ({ status: 'ready', terminals: 3 }),
+      requestRestart: () => {},
+      runtimeScope: () => ({
+        accountId: 'acc_1',
+        workspaceId: 'ws_1',
+        runtimeNodeId: 'node_1',
+        runtimeSessionId: 'sess_1',
+      }),
+      dispatchRuntime: async (cmd) => ({ ok: true, operation: cmd.operation, payload: cmd.body }),
+      uiBridge,
+    })
+
+    const server = serveDevControl(socketPath, handlers)
+    servers.push(server)
+    await waitForDevControlReady(socketPath, { timeoutMs: 2_000, pollIntervalMs: 25 })
+
+    // Direct client call
+    const status = await callDevControl<Record<string, unknown>>(socketPath, 'dev.status', {
+      skipFetch: true,
+    })
+    expect(status.pid).toBe(4242)
+    expect((status.herdr as Record<string, unknown>).terminals).toBe(3)
+
+    // CLI focus + logs + runtime + ui state
+    const out: string[] = []
+    const err: string[] = []
+    const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l), environment: {} }
+
+    expect(await runDevControlCli(['focus', '--socket', socketPath], io)).toBe(0)
+    expect(focused).toBe(true)
+
+    expect(await runDevControlCli(['logs', '--lines', '2', '--socket', socketPath], io)).toBe(0)
+    expect(out.slice(-2)).toEqual(['line 2', 'line 3'])
+
+    out.length = 0
+    expect(
+      await runDevControlCli(
+        ['runtime', 'dev.project.list', '{"limit":5}', '--socket', socketPath],
+        io
+      )
+    ).toBe(0)
+    expect(JSON.parse(out.join('\n'))).toEqual({
+      ok: true,
+      operation: 'dev.project.list',
+      payload: { limit: 5 },
+    })
+
+    // MCP wrapper dispatch
+    const uiState = await dispatchDevMcpTool(socketPath, 'adea_dev_ui_state', {})
+    expect(uiState).toEqual({ pathname: '/', method: 'ui.state' })
+
+    // Log tail helper
+    expect(readDevLogTail(logPath, 2).lines).toEqual(['line 2', 'line 3'])
+    expect(err).toEqual([])
+  })
+})

@@ -18,6 +18,7 @@
     "desktop:live": "bun apps/desktop/scripts/live.ts",
     "desktop:main": "bun apps/desktop/scripts/live-main.ts",
     "desktop:live:install": "bun apps/desktop/scripts/live-install.ts",
+    "desktop:ctl": "bun apps/desktop/shell/src/cli/dev-control-bin.ts",
     "desktop:doctor": "bun apps/desktop/scripts/doctor.ts",
     "fmt": "oxfmt .",
     "format:check": "oxfmt --check .",
