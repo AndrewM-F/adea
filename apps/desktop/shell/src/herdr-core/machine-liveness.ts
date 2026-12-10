@@ -163,7 +163,7 @@ export function createMachineLiveness(deps: MachineLivenessDeps): MachineLivenes
     const deadline = clock.setTimeout(() => {
       if (counted) return
       counted = true
-      missed(name, entry)
+      missed(name, entry, true)
     }, PROBE_DEADLINE_MS)
     deps.probe(name).then(
       () => {
@@ -185,12 +185,14 @@ export function createMachineLiveness(deps: MachineLivenessDeps): MachineLivenes
         if (counted) return
         counted = true
         clock.clearTimeout(deadline)
-        missed(name, entry)
+        // An immediate refusal waits for the next watch tick. Retrying in this promise handler
+        // can otherwise spin on an unavailable Core without ever yielding to a timer.
+        missed(name, entry, false)
       }
     )
   }
 
-  function missed(name: string, entry: Entry): void {
+  function missed(name: string, entry: Entry, timedOut: boolean): void {
     entry.probing = false
     if (entries.get(name) !== entry || entry.state !== 'connected') return
     entry.misses += 1
@@ -198,8 +200,8 @@ export function createMachineLiveness(deps: MachineLivenessDeps): MachineLivenes
       entry.offline = true
       changed()
     }
-    // A miss is asked again at once rather than a second later.
-    if (!closed && active()) probe(name, entry)
+    // A timed-out probe already waited its deadline; another probe can go out immediately.
+    if (timedOut && !closed && active()) probe(name, entry)
   }
 
   /** While a machine is offline: once its host takes a connection again, Core dials it now. */
