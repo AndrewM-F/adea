@@ -36,8 +36,14 @@ export function createDurableJsonStore<T>(options: {
   file: string
   schemaVersion: number
   label: string
+  /**
+   * Opt-in. Reuses the parsed envelope only when a fresh read returns identical JSON.
+   * Callers must not mutate the shared parsed records.
+   */
+  memoizeParsed?: boolean
 }) {
-  const { file, schemaVersion, label } = options
+  const { file, schemaVersion, label, memoizeParsed = false } = options
+  let memo: { raw: string; envelope: StoreEnvelope<T> } | undefined
 
   function retain(raw: string, code: 'corrupt_state' | 'unsupported_version'): never {
     const retainedFile = `${file}.corrupt-${Date.now()}`
@@ -47,6 +53,7 @@ export function createDurableJsonStore<T>(options: {
     } catch {
       // Best-effort retention; the load still refuses below.
     }
+    memo = undefined
     throw new DevAuthorityError(code, `${label} store was retained unread (${code})`)
   }
 
@@ -64,8 +71,14 @@ export function createDurableJsonStore<T>(options: {
 
   function load(): StoreEnvelope<T> {
     ensureOwnerOnly()
-    if (!existsSync(file)) return { schemaVersion, savedAt: '', records: [] }
+    if (!existsSync(file)) {
+      memo = undefined
+      return { schemaVersion, savedAt: '', records: [] }
+    }
     const raw = readFileSync(file, 'utf8')
+    // A same-size external write can leave the file metadata unchanged. Never use it as
+    // evidence that the durable worktree records are still current.
+    if (memo?.raw === raw) return memo.envelope
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
@@ -77,7 +90,9 @@ export function createDurableJsonStore<T>(options: {
       retain(raw, 'corrupt_state')
     }
     if (candidate.schemaVersion !== schemaVersion) retain(raw, 'unsupported_version')
-    return parsed as StoreEnvelope<T>
+    const envelope = parsed as StoreEnvelope<T>
+    if (memoizeParsed) memo = { raw, envelope }
+    return envelope
   }
 
   function save(records: ReadonlyArray<T>): void {
@@ -96,6 +111,7 @@ export function createDurableJsonStore<T>(options: {
       closeSync(handle)
     }
     renameSync(temporary, file)
+    memo = undefined
     // Persist the rename itself so a crash cannot resurrect the old store.
     try {
       const directory = openSync(dirname(file), 'r')

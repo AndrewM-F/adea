@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -61,6 +62,108 @@ function sqliteStore(root: string, overrides: Record<string, unknown> = {}) {
     ...overrides,
   })
 }
+
+describe('memoised durable JSON store', () => {
+  function storeAt(file: string, memoizeParsed: boolean) {
+    return createDurableJsonStore<{ value: string }>({
+      file,
+      schemaVersion: 1,
+      label: 'memo test',
+      memoizeParsed,
+    })
+  }
+
+  test('a save is seen by the very next read, even when the file size is unchanged', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-memo-'))
+    try {
+      const file = join(root, 'state', 'records.json')
+      const store = storeAt(file, true)
+      store.save([{ value: 'aa' }])
+      expect(store.load().records).toEqual([{ value: 'aa' }])
+      // Same byte length as before, written right away: the memo must not hold the old parse.
+      store.save([{ value: 'bb' }])
+      expect(store.load().records).toEqual([{ value: 'bb' }])
+      store.save([])
+      expect(store.load().records).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('an unchanged file is parsed once, and another instance sees a save at once', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-memo-'))
+    try {
+      const file = join(root, 'state', 'records.json')
+      const writer = storeAt(file, true)
+      const reader = storeAt(file, true)
+      writer.save([{ value: 'one' }])
+      const first = reader.load()
+      expect(reader.load()).toBe(first)
+      writer.save([{ value: 'two' }])
+      expect(reader.load().records).toEqual([{ value: 'two' }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('an external rewrite that changes the file is seen by the next read', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-memo-'))
+    try {
+      const file = join(root, 'state', 'records.json')
+      const store = storeAt(file, true)
+      store.save([{ value: 'first' }])
+      expect(store.load().records).toEqual([{ value: 'first' }])
+      // A larger rewrite is also detected without going through the store.
+      writeFileSync(
+        file,
+        JSON.stringify({ schemaVersion: 1, savedAt: '', records: [{ value: 'second and longer' }] })
+      )
+      expect(store.load().records).toEqual([{ value: 'second and longer' }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('reads a same-size external write even when its modification time is unchanged', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-memo-'))
+    try {
+      const file = join(root, 'state', 'records.json')
+      const store = storeAt(file, true)
+      const at = new Date('2026-01-01T00:00:00Z')
+      const put = (value: string) => {
+        writeFileSync(file, JSON.stringify({ schemaVersion: 1, savedAt: '', records: [{ value }] }))
+        utimesSync(file, at, at)
+      }
+      store.save([])
+      put('aa')
+      const before = statSync(file, { bigint: true })
+      expect(store.load().records).toEqual([{ value: 'aa' }])
+      put('bb')
+      const after = statSync(file, { bigint: true })
+      expect([after.ino, after.size, after.mtimeNs]).toEqual([
+        before.ino,
+        before.size,
+        before.mtimeNs,
+      ])
+      expect(store.load().records).toEqual([{ value: 'bb' }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a store that does not opt in re-reads the file on every load', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-memo-'))
+    try {
+      const file = join(root, 'state', 'records.json')
+      const store = storeAt(file, false)
+      store.save([{ value: 'x' }])
+      expect(store.load()).not.toBe(store.load())
+      expect(store.load().records).toEqual([{ value: 'x' }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('durable SQLite host store', () => {
   test('uses WAL/full-sync SQLite with owner-only files and survives restart', () => {

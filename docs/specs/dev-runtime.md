@@ -6993,8 +6993,12 @@ hunks rely on git's context matching; an application failure is typed
 
 `dev.git.status` stays authoritative and stateless; the watcher lane makes a
 consumer's status cache honest when the tree moves underneath the pane. It
-is an invalidation source only: it holds no status and runs no git, and each
-consumer re-reads `dev.git.status` when told. One bounded watcher per ready
+is an invalidation source only: it holds no status and runs no git beyond the
+ignore answers below, and each consumer re-reads `dev.git.status` when told.
+Concurrent `dev.git.status` reads of one worktree share the git run already in
+flight; nothing is kept once a run completes, and a movement the watcher reports,
+or a tree-moving mutation, stops later reads from joining a run that began before
+it. One bounded watcher per ready
 worktree root watches the worktree recursively through a deprecation-safe
 handle factory: a platform that cannot watch, or a handle that errors
 mid-stream, degrades exactly once to a stat-fingerprint lane
@@ -7002,14 +7006,16 @@ mid-stream, degrades exactly once to a stat-fingerprint lane
 faster than the watcher/status floor (60 seconds) and only demand-driven from
 `dev.git.status` reads — there is no steady per-row subprocess polling.
 Events that cannot move status are dropped before coalescing: under `.git/`
-only the index, `HEAD`, the merge-state heads, `packed-refs`, `info/exclude`
-and `refs/**` count (object, log and lock writes do not). A path under a
-`node_modules`, `dist`, `.turbo` or `target` directory is dropped only once
-git has answered that the directory is ignored and tracks no file beneath it
-(`git check-ignore` plus `git ls-files`, cached per directory and forgotten on
-any `.gitignore`, `info/exclude` or index change); until then, or on any
-doubt, it invalidates, so an edit to a tracked `dist/` file is never lost. An
-event without a filename always counts. Bursts coalesce for 500 ms into ONE
+only the index, `HEAD`, the merge-state heads, `packed-refs`, `config`,
+`info/exclude` and `refs/**` count (object, log and lock writes do not). A path
+under a top-level directory is dropped only once git has answered that the
+directory is ignored and tracks no file beneath it (`git check-ignore` plus
+`git ls-files`, at most four answers sought at once, cached per directory and
+forgotten on any `.gitignore`, `config`, `info/exclude` or index change); until
+then, or on any doubt, it invalidates, so an edit to a tracked file is never
+lost. There is no name-based exemption: nested build folders such as
+`apps/web/dist` or `node_modules` invalidate unless git's answer for their
+top-level directory says ignored. An event without a filename always counts. Bursts coalesce for 500 ms into ONE
 invalidation, and the named limits live in `STATUS_WATCHER_LIMITS`
 (`coalesceMs`, `fingerprintMinIntervalMs`). Every event carries the worktree
 generation it was produced under; a re-fence announces the new generation
@@ -10174,7 +10180,7 @@ never truncates silently or allocates an unbounded fallback.
 | terminal              | 64 KiB chunks; 4 MiB/10,000-chunk memory ring; 256 MiB/session; 2 GiB/workspace; 4,096 sealed segments/session; 8 subscribers; 1 MiB input/subscriber queue                                                                                                                    |
 | terminal liveness     | 15-second heartbeat; unhealthy at 45 seconds; reconnect 250 ms exponential to 30 seconds; checkpoint ≤5 seconds and each 1 MiB                                                                                                                                                 |
 | scanner               | depth 16; 100,000 entries; 10,000 packages; 2 MiB/manifest; 10 seconds; concurrency 8                                                                                                                                                                                          |
-| watcher/status        | 500 ms coalesce into one invalidation (the lane runs no git); degraded fingerprint no faster than 60 seconds                                                                                                                                                                   |
+| watcher/status        | 500 ms coalesce into one invalidation (the lane runs no git beyond bounded ignore answers); degraded fingerprint no faster than 60 seconds                                                                                                                                     |
 | include copy          | 1,000 regular files; 100 MiB total; 16 MiB/file                                                                                                                                                                                                                                |
 | bootstrap/teardown    | 15 minutes/step; 10 MiB output; one owned process group                                                                                                                                                                                                                        |
 | files                 | directory page 500; inline read/write 256 KiB on the control path; bulk via `file-bytes-v1` stream (64 MiB, 64 KiB frames, 1 MiB read credit); editable 8 MiB; preview 64 MiB; 30-second operation; tree plans: depth 64, 5,000 items, 256 MiB copy volume, 10-minute plan TTL |

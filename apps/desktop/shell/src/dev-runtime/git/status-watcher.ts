@@ -74,26 +74,27 @@ export type StatusWatcherInput = {
   openWatcher?: OpenWatcher
   /** Asks git whether everything under a worktree-relative directory is
    *  invisible to `git status` (ignored, nothing tracked beneath it). Events
-   *  under a build-output directory are dropped only once this answered
-   *  true; without it, or until it answers, they invalidate. */
+   *  under a top-level directory are dropped only once this answered true;
+   *  without it, or until it answers, they invalidate. */
   isIgnoredDirectory?: (relativeDirectory: string) => Promise<boolean>
+  /** Called synchronously whenever the tree may have moved: on each relevant tree event (before the
+   *  coalesce window) and on every emitted invalidation. It carries nothing and is not a listener
+   *  event; a status read uses it to stop joining a git run that began before the movement. */
+  onTreeMoved?: () => void
   now?: () => number
   schedule?: Scheduler
   limits?: typeof STATUS_WATCHER_LIMITS
 }
 
-/** Directory names whose churn is usually dependency installs or build
- *  output. A name alone proves nothing (a repository may track `dist/`), so
- *  these are only candidates: an event under one is dropped once git has
- *  confirmed the directory is ignored and tracks nothing beneath it. */
-const BUILD_OUTPUT_SEGMENTS = new Set(['node_modules', 'dist', '.turbo', 'target'])
-
 /** Remembered directory answers per watcher; past this the cache starts over. */
 const IGNORED_DIRECTORY_CACHE_LIMIT = 256
+/** Ignore lookups in flight at once; a directory past the bound is asked on its next event. */
+const IGNORED_DIRECTORY_LOOKUPS_IN_FLIGHT = 4
 
-/** `.git` entries that move status: the index, HEAD, refs and merge state. */
+/** `.git` entries that move status: the index, HEAD, refs, merge state, packed refs, the exclude file and
+ *  the repository config (`core.excludesFile` and `core.fileMode` change what status shows). */
 const STATUS_GIT_ENTRIES =
-  /^(?:index|HEAD|ORIG_HEAD|MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|packed-refs|info\/exclude|refs(?:\/.*)?)$/
+  /^(?:index|HEAD|ORIG_HEAD|MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|packed-refs|config|info\/exclude|refs(?:\/.*)?)$/
 
 function watchSegments(filename: string | Buffer): string[] {
   return filename.toString().replaceAll('\\', '/').split('/').filter(Boolean)
@@ -103,7 +104,7 @@ function watchSegments(filename: string | Buffer): string[] {
  * Whether a watcher event for `filename` (relative to the worktree root) can
  * change the worktree's status as far as the path alone shows. Git's own
  * object, log and lock writes (which a status refresh itself produces) are
- * dropped; whether a build-output directory is ignored is git's call, made
+ * dropped; whether a top-level directory is ignored is git's call, made
  * by the watcher. A platform that reports no filename is always relevant.
  */
 export function statusWatchRelevant(filename: string | Buffer | null | undefined): boolean {
@@ -117,20 +118,21 @@ export function statusWatchRelevant(filename: string | Buffer | null | undefined
   return true
 }
 
-/** The outermost build-output directory an event sits under, relative to the
- *  worktree root (`apps/web/dist` for `apps/web/dist/client/index.html`). */
-function buildOutputDirectory(segments: readonly string[]): string | undefined {
-  if (segments[0] === '.git') return undefined
-  const at = segments.findIndex((segment) => BUILD_OUTPUT_SEGMENTS.has(segment))
-  return at === -1 ? undefined : segments.slice(0, at + 1).join('/')
-}
-
 /** Edits that can change what git ignores or tracks: any `.gitignore`, the
  *  repository's exclude file, and the index (a `git add -f`). */
 function ignoreAnswersChanged(segments: readonly string[]): boolean {
   if (segments.at(-1) === '.gitignore') return true
   const entry = segments[0] === '.git' ? segments.slice(1).join('/') : undefined
-  return entry === 'index' || entry === 'info/exclude'
+  return entry === 'index' || entry === 'info/exclude' || entry === 'config'
+}
+
+/** The top-level directory an event sits under: the one directory whose ignore answer can drop it,
+ *  whatever its name, so gitignored churn anywhere at the top is dropped. Nested directories get no
+ *  name-based exemption, git's own `.git` is never one, and a file at the top has no directory to ask. */
+function topLevelDirectory(segments: readonly string[]): string | undefined {
+  const first = segments[0]
+  if (segments.length < 2 || first === undefined || first === '.git') return undefined
+  return first
 }
 
 /** Production handle factory: recursive watch with deprecation-safe
@@ -191,6 +193,7 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
   if (input.onChange) listeners.add(input.onChange)
 
   function emit(reason: StatusWatchEvent['reason']): void {
+    input.onTreeMoved?.()
     revision += 1
     const event: StatusWatchEvent = {
       worktreeId: input.worktreeId,
@@ -208,7 +211,7 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
     }
   }
 
-  // Git's answer per build-output directory: true means everything under it
+  // Git's answer per top-level directory: true means everything under it
   // is invisible to `git status`. An ignore-rule or index change forgets all
   // answers (the epoch discards lookups still in flight).
   const ignoredDirectories = new Map<string, boolean>()
@@ -222,7 +225,8 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
 
   function lookUpIgnored(directory: string): void {
     const query = input.isIgnoredDirectory
-    if (!query || lookups.has(directory)) return
+    if (!query || lookups.has(directory) || lookups.size >= IGNORED_DIRECTORY_LOOKUPS_IN_FLIGHT)
+      return
     lookups.add(directory)
     const epoch = ignoreEpoch
     void query(directory)
@@ -235,10 +239,9 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
       })
   }
 
-  /** Whether a tree event can move status. Under a build-output directory it
-   *  is dropped only when git already said the directory is ignored; an
-   *  unknown answer invalidates (and asks), so a tracked `dist/` file edit
-   *  is never lost. */
+  /** Whether a tree event can move status. Under a top-level directory it is
+   *  dropped only when git already said that directory is ignored; an unknown
+   *  answer invalidates (and asks), so an edit to a tracked file is never lost. */
   function treeEventRelevant(filename: string | Buffer | null | undefined): boolean {
     if (!statusWatchRelevant(filename)) return false
     if (filename === null || filename === undefined) return true
@@ -247,7 +250,7 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
       forgetIgnoreAnswers()
       return true
     }
-    const directory = buildOutputDirectory(segments)
+    const directory = topLevelDirectory(segments)
     if (directory === undefined) return true
     const known = ignoredDirectories.get(directory)
     if (known === true) return false
@@ -260,6 +263,7 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
   function onTreeEvent(filename?: string | Buffer | null): void {
     if (mode !== 'watching') return
     if (!treeEventRelevant(filename)) return
+    input.onTreeMoved?.()
     if (coalesceCancel) return
     coalesceCancel = schedule(() => {
       coalesceCancel = undefined

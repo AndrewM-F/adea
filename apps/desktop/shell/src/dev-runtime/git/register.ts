@@ -338,6 +338,106 @@ export function parsePorcelainZ(stdout: string): { branchLine?: string; records:
   return { branchLine, records }
 }
 
+/** One porcelain v2 line split off its front: the first `count` space-separated fields and the rest
+ *  of the line verbatim (a path can carry spaces). A line too short for `count` yields undefined. */
+function splitV2Fields(line: string, count: number): [string[], string] | undefined {
+  const fields: string[] = []
+  let start = 0
+  for (let at = 0; at < count; at += 1) {
+    const space = line.indexOf(' ', start)
+    if (space === -1) return undefined
+    fields.push(line.slice(start, space))
+    start = space + 1
+  }
+  return [fields, line.slice(start)]
+}
+
+/** Porcelain v1 order: tracked entries (unmerged and renamed included) by path, then untracked
+ *  entries by path, each in git's bytewise order. `Buffer.compare` keeps that order exactly; UTF-16
+ *  code units would not for astral characters. */
+function inPorcelainV1Order(records: StatusRecord[]): StatusRecord[] {
+  return records
+    .map((record) => ({
+      record,
+      key: Buffer.from(record.path, 'utf8'),
+      untracked: record.x === '?',
+    }))
+    .toSorted(
+      (left, right) =>
+        Number(left.untracked) - Number(right.untracked) || Buffer.compare(left.key, right.key)
+    )
+    .map((entry) => entry.record)
+}
+
+/**
+ * `git status --porcelain=v2 -z --branch`: the branch header (`# branch.oid`, `# branch.head`) and
+ * every entry from ONE git run. Entries are returned in porcelain v1 order because v2 prints
+ * unmerged entries after the renames, and a page cursor is an offset into this list. A rename's
+ * original path is a separate NUL field, so it is never read as a header.
+ */
+function parsePorcelainV2Z(stdout: string): {
+  headRef?: string
+  headSha?: string
+  records: StatusRecord[]
+} {
+  const fields = stdout.split(NUL)
+  const records: StatusRecord[] = []
+  let headRef: string | undefined
+  let headSha: string | undefined
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index] as string
+    if (field.length === 0) continue
+    if (field.startsWith('# ')) {
+      if (field.startsWith('# branch.oid ')) {
+        const oid = field.slice('# branch.oid '.length)
+        headSha = oid === '(initial)' ? undefined : oid
+      } else if (field.startsWith('# branch.head ')) {
+        const head = field.slice('# branch.head '.length)
+        headRef = head === '(detached)' ? undefined : head
+      }
+      continue
+    }
+    const kind = field[0]
+    if (kind === '?') {
+      records.push({ x: '?', y: '?', path: field.slice(2) })
+      continue
+    }
+    // `1` ordinary, `2` renamed or copied, `u` unmerged. Ignored (`!`) entries are never requested.
+    const count = kind === '1' ? 8 : kind === '2' ? 9 : kind === 'u' ? 10 : 0
+    const split = count === 0 ? undefined : splitV2Fields(field, count)
+    if (!split) continue
+    const [parts, path] = split
+    // v2 writes an unmodified side as '.', v1 as a space; records keep the v1 spelling.
+    const xy = (parts[1] ?? '  ').replaceAll('.', ' ')
+    if (kind === '2') {
+      const orig = fields[index + 1]
+      index += 1
+      records.push({
+        x: xy[0] as string,
+        y: xy[1] as string,
+        path,
+        ...(orig !== undefined ? { origPath: orig } : {}),
+      })
+    } else {
+      records.push({ x: xy[0] as string, y: xy[1] as string, path })
+    }
+  }
+  return {
+    ...(headRef !== undefined ? { headRef } : {}),
+    ...(headSha !== undefined ? { headSha } : {}),
+    records: inPorcelainV1Order(records),
+  }
+}
+
+/** One `git status` observation: what every page of a status read is cut from. */
+type StatusObservation = Readonly<{
+  headRef?: string
+  headSha?: string
+  indexSha: string
+  records: readonly StatusRecord[]
+  observedAt: string
+}>
+
 export function parseBranchLine(branchLine: string | undefined): {
   headRef?: string
   detached: boolean
@@ -641,11 +741,16 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   // moved, stop-and-discard when the record disappears or stops being ready.
   // A watcher's lifetime is therefore exactly the worktree's live/generation
   // state, with no polling and no second lifecycle authority. The watchers
-  // only invalidate: `dev.git.status` itself stays the one status read.
+  // only invalidate. A status read shares a git run only while that run is
+  // in flight (see `statusObservationOf`); nothing is kept once it completes.
+  /** One worktree's single-flight state: the git run a status read may share. A movement the watcher
+   *  reports, or a tree-moving mutation, forgets it, so no read joins a run that began before it. */
+  type StatusFlight = { run?: Promise<StatusObservation> }
   type WatcherEntry = {
     watcher: WorktreeStatusWatcher
     generation: number
     canonicalRoot: string
+    flight: StatusFlight
   }
   const watchers = new Map<string, WatcherEntry>()
 
@@ -678,11 +783,16 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       watchers.delete(worktreeId)
       existing.watcher.stop()
     }
+    const flight: StatusFlight = {}
     const watcher = createWorktreeStatusWatcher({
       worktreeId,
       generation: record.generation,
       canonicalRoot: record.canonicalRoot,
       isIgnoredDirectory: (directory) => gitDirectoryIgnored(record.canonicalRoot, directory),
+      // A movement the watcher reports (or a manual invalidation) stops later reads joining the run in flight.
+      onTreeMoved: () => {
+        flight.run = undefined
+      },
       ...(input.onWatcherEvent ? { onChange: input.onWatcherEvent } : {}),
       ...(input.watcher?.openWatcher ? { openWatcher: input.watcher.openWatcher } : {}),
       ...(input.watcher?.schedule ? { schedule: input.watcher.schedule } : {}),
@@ -693,6 +803,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       watcher,
       generation: record.generation,
       canonicalRoot: record.canonicalRoot,
+      flight,
     })
   }
 
@@ -854,42 +965,64 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     return sha256Text(listing.stdout)
   }
 
-  function statusFromPorcelain(
+  /** One observation of the worktree's status: branch, HEAD and every entry from a single
+   *  `git status --porcelain=v2 --branch`, with the index fingerprint run beside it. */
+  async function observeStatus(canonicalRoot: string): Promise<StatusObservation> {
+    const [listing, indexSha] = await Promise.all([
+      runGitChecked(
+        [...PATHSAFE_CONFIG, 'status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'],
+        { cwd: canonicalRoot, maxOutputBytes: 8 * 1024 * 1024 }
+      ),
+      indexShaOf(canonicalRoot),
+    ])
+    return {
+      ...parsePorcelainV2Z(listing.stdout),
+      indexSha,
+      observedAt: new Date(now()).toISOString(),
+    }
+  }
+
+  /** The observation a status read is served from: the git run already in flight for this worktree,
+   *  if no movement has been reported since it began (single-flight); otherwise a new run. The run is
+   *  forgotten as it settles, so a read after it completes always starts a new one. */
+  function statusObservationOf(
+    worktreeId: string,
+    canonicalRoot: string
+  ): Promise<StatusObservation> {
+    const entry = watchers.get(worktreeId)
+    if (!entry) return observeStatus(canonicalRoot)
+    const flight = entry.flight
+    if (flight.run !== undefined) return flight.run
+    const run: Promise<StatusObservation> = observeStatus(canonicalRoot).finally(() => {
+      if (flight.run === run) flight.run = undefined
+    })
+    flight.run = run
+    return run
+  }
+
+  async function statusFromPorcelain(
     worktreeId: string,
     canonicalRoot: string,
     rootIdentity: FileIdentityValue,
     limit: number,
     cursor: unknown
   ): Promise<GitStatus> {
-    return (async () => {
-      const result = await runGitChecked(
-        [...PATHSAFE_CONFIG, 'status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all'],
-        { cwd: canonicalRoot, maxOutputBytes: 8 * 1024 * 1024 }
-      )
-      const { branchLine, records } = parsePorcelainZ(result.stdout)
-      const branch = parseBranchLine(branchLine)
-      const head = await headOf(canonicalRoot)
-      const indexSha = await indexShaOf(canonicalRoot)
-      const start = cursor !== undefined ? offsetOf(cursor) : 0
-      const entries = records.slice(start, start + limit).map((record) => ({
-        path: workspacePath(worktreeId, rootIdentity, record.path),
-        staged: record.x === ' ' ? '.' : record.x,
-        unstaged: record.y === ' ' ? '.' : record.y,
-        untracked: record.x === '?',
-      }))
-      return {
-        worktreeId,
-        ...(branch.headRef !== undefined
-          ? { headRef: branch.headRef }
-          : head.headRef !== undefined
-            ? { headRef: head.headRef }
-            : {}),
-        ...(head.headSha !== undefined ? { headSha: head.headSha } : {}),
-        indexSha,
-        entries,
-        observedAt: new Date(now()).toISOString(),
-      } satisfies GitStatus
-    })()
+    const observation = await statusObservationOf(worktreeId, canonicalRoot)
+    const start = cursor !== undefined ? offsetOf(cursor) : 0
+    const entries = observation.records.slice(start, start + limit).map((record) => ({
+      path: workspacePath(worktreeId, rootIdentity, record.path),
+      staged: record.x === ' ' ? '.' : record.x,
+      unstaged: record.y === ' ' ? '.' : record.y,
+      untracked: record.x === '?',
+    }))
+    return {
+      worktreeId,
+      ...(observation.headRef !== undefined ? { headRef: observation.headRef } : {}),
+      ...(observation.headSha !== undefined ? { headSha: observation.headSha } : {}),
+      indexSha: observation.indexSha,
+      entries,
+      observedAt: observation.observedAt,
+    } satisfies GitStatus
   }
 
   async function diffArgs(
