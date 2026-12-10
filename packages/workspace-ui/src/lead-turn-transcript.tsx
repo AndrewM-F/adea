@@ -31,6 +31,8 @@ export type LeadTurnTranscriptProps = Readonly<{
    * is no progress yet.
    */
   inline?: boolean
+  /** Hold long replies behind "Show more": the threads panel is narrow. */
+  clampProse?: boolean
 }>
 
 // Dev's chat transcript is off Agent view's static graph: it loads the first time a
@@ -85,6 +87,7 @@ export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
             onAnswerQuestion={props.onAnswerQuestion}
             detail={detail()}
             inline={props.inline}
+            clampProse={props.clampProse}
           />
         )}
       </Match>

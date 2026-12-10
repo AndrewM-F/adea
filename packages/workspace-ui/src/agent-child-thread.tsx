@@ -14,6 +14,47 @@ import { LeadTurnTranscript } from './lead-turn-transcript'
 
 export type AgentChildThreadPort = Pick<AgentHqApiClient, 'leadSessionEvents' | 'messageLeadChild'>
 
+/** A brief longer than this, or than four lines, starts clamped behind "Show more". */
+const HANDOFF_CHARS = 200
+const HANDOFF_LINES = 4
+
+/** Whether the lead's brief is long enough to start clamped. */
+export function isLongHandoff(text: string): boolean {
+  return text.length > HANDOFF_CHARS || text.split('\n').length > HANDOFF_LINES
+}
+
+/**
+ * What the lead asked the job to do, as a small quote held to four lines: the job's own run and
+ * result below it are what the thread is for.
+ */
+function Handoff(props: { role: string; text: string }) {
+  const [open, setOpen] = createSignal(false)
+  const long = () => isLongHandoff(props.text)
+  return (
+    <figure class="workspace-thread__handoff" aria-label="Handoff from Octy">
+      <figcaption class="text-xs text-muted-foreground">Octy asked {props.role}</figcaption>
+      <blockquote
+        class={`m-0 text-xs whitespace-pre-line ${long() && !open() ? 'line-clamp-4' : ''}`}
+        data-clamped={long() && !open() ? '' : undefined}
+      >
+        {props.text}
+      </blockquote>
+      <Show when={long()}>
+        <div>
+          <Button
+            size="2xs"
+            variant="link"
+            aria-expanded={open() ? 'true' : 'false'}
+            onClick={() => setOpen(!open())}
+          >
+            {open() ? 'Show less' : 'Show more'}
+          </Button>
+        </div>
+      </Show>
+    </figure>
+  )
+}
+
 /** A child job takes a reply only while its run is in progress. */
 const REPLYABLE: ReadonlySet<ApiLeadTurnChild['state']> = new Set(['running', 'awaiting_input'])
 
@@ -112,25 +153,20 @@ export function AgentChildThread(props: {
               </Button>
             )}
           </Show>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!props.cancel.available}
-            aria-label={`Cancel job: ${role()}`}
-            title={props.cancel.available ? undefined : props.cancel.reason}
-            onClick={() => props.onCancel()}
-          >
-            Cancel job
-          </Button>
+          <Show when={props.cancel.available}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Cancel job: ${role()}`}
+              onClick={() => props.onCancel()}
+            >
+              Cancel job
+            </Button>
+          </Show>
         </span>
       </div>
       <Show when={props.handoff}>
-        {(objective) => (
-          <figure class="workspace-thread__handoff" aria-label="Handoff from Octy">
-            <figcaption class="text-xs text-muted-foreground">Octy asked {role()}</figcaption>
-            <blockquote class="m-0 text-sm">{objective()}</blockquote>
-          </figure>
-        )}
+        {(objective) => <Handoff role={role()} text={objective()} />}
       </Show>
       <div class="workspace-thread__log">
         <Show
@@ -141,18 +177,10 @@ export function AgentChildThread(props: {
             </p>
           }
         >
-          <LeadTurnTranscript events={thread.events()} state={thread.state()} />
+          <LeadTurnTranscript events={thread.events()} state={thread.state()} clampProse />
         </Show>
       </div>
-      <Show
-        when={replyable()}
-        fallback={
-          <p class="m-0 text-xs text-muted-foreground">
-            {role()} is {leadChildStateLabel(props.child.state)}. Replies reach a job only while it
-            runs.
-          </p>
-        }
-      >
+      <Show when={replyable()}>
         <ChatInput
           label={`Reply to ${role()}`}
           value={draft()}

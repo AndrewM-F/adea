@@ -99,7 +99,7 @@ test('a newer revision is kept though the read that carried it answered after an
     () => <LeadChildJobs client={client} workspaceId="w" intentId="i-revision" live />,
     document.body
   )
-  ;[...document.querySelectorAll('button')].find((b) => b.textContent === 'Refresh jobs')!.click()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Refresh jobs"]')!.click()
   second.resolve(page('running', [child('dispatched', 2)]))
   await settle()
   expect(badges()[0]).toContain('dispatched')

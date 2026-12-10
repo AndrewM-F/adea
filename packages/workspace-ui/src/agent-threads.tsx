@@ -512,6 +512,7 @@ export function AgentThreads(props: {
                           events={progress.events()}
                           state={progress.state()}
                           onAnswerQuestion={answerQuestion}
+                          clampProse
                         />
                       </Show>
                     </section>

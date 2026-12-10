@@ -60,7 +60,7 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
             Deny
           </Button>
           <Button
-            variant="success"
+            variant="default"
             size="sm"
             touchTarget="comfortable"
             disabled={busy() !== undefined}

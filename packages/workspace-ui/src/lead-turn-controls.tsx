@@ -473,16 +473,11 @@ export function LeadTurnControls(props: {
               <Show when={live()}>
                 <div
                   aria-label="Current model and payer"
-                  class="flex min-w-0 items-center gap-2 self-start rounded-md bg-foreground/4 px-2.5 py-1.5 text-sm"
+                  class="flex min-w-0 items-center gap-2 self-start text-xs text-muted-foreground"
+                  title={`Paid by ${value().fundingOwner.displayName}`}
                 >
                   <ModelMark provider={value().provider} small />
-                  <span class="truncate font-semibold">{value().providerModel}</span>
-                  <span aria-hidden="true" class="text-muted-foreground">
-                    ·
-                  </span>
-                  <span class="truncate text-muted-foreground">
-                    {value().fundingOwner.displayName}
-                  </span>
+                  <span class="truncate">{value().providerModel}</span>
                 </div>
               </Show>
             }
@@ -515,7 +510,7 @@ export function LeadTurnControls(props: {
             <div class="grid grid-cols-2 gap-2">
               <Button
                 size="sm"
-                variant={confirmed() ? 'success' : 'outline'}
+                variant={confirmed() ? 'secondary' : 'outline'}
                 aria-pressed={confirmed() ? 'true' : 'false'}
                 disabled={view().loading || view().busy}
                 onClick={() => setConfirmed(!confirmed())}

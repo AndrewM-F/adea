@@ -6,14 +6,12 @@ import type {
 } from '@adea-ai/api-client'
 
 /**
- * Lead, job and descendant cancellation are separate controls (#1177). Stopping the lead is the
- * lead turn's own control. Each child job of the turn has its own cancel, which the control plane
- * attributes to this command; the lead and every sibling keep running. Descendants have no
- * cancel contract of their own, so their control stays unavailable and says why.
+ * Lead and job cancellation are separate controls (#1177). Stopping the lead is the lead turn's own
+ * control. Each child job of the turn has its own cancel, which the control plane attributes to
+ * this command; the lead and every sibling keep running. A job that cannot be cancelled from here
+ * (it ended, or a stop is already asked) offers no control at all. Descendants have no cancel
+ * contract of their own, so nothing offers one.
  */
-export const DESCENDANT_CANCEL_UNAVAILABLE =
-  'Cancelling the jobs a child started is not available: the control plane has no descendant cancel contract yet.'
-
 export type LeadChildJobsPort = Pick<
   AgentHqApiClient,
   'getLeadTurnChildren' | 'cancelLeadTurnChild'

@@ -130,7 +130,7 @@ test('an answer that took longer than the next poll still lands', async () => {
   )
   // A second refresh is asked while the first is outstanding and never answers: the first answer
   // is not thrown away for being superseded.
-  ;[...document.querySelectorAll('button')].find((b) => b.textContent === 'Refresh jobs')!.click()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Refresh jobs"]')!.click()
   slow.resolve(page([researcher]))
   await until(() => blocks()[0]?.includes('researcher') === true, 'the slow answer')
 })

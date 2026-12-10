@@ -145,7 +145,7 @@ export function HarnessAccountsList(props: {
                     <ActionButton
                       type="button"
                       size="sm"
-                      variant="success"
+                      variant="outline"
                       tooltip={`${row.version} → ${row.latestVersion} · ${row.update!.command}`}
                       aria-label={`Update ${row.displayName} to ${row.latestVersion}`}
                       data-harness-update={row.harnessId}
