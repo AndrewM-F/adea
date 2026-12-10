@@ -123,7 +123,7 @@ test('only the completed required admission job can start a hosted build', async
       }
       return Response.json(url.includes('/jobs?') ? jobs : run)
     }
-  const before = Date.parse('2026-12-08T09:00:00Z')
+  const before = Date.parse('2026-12-10T17:00:00Z')
   expect(await verifyGitlabAdmission(identity, fake([job]), before)).toEqual(receipt)
   await expect(
     verifyGitlabAdmission(identity, fake([job]), Date.parse(previewExpiresAt))

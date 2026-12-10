@@ -13,7 +13,7 @@ export const hostedDesktopPlatforms = Object.freeze([
 ])
 
 export const previewReleasePolicy = 'github-unsigned-preview'
-export const previewExpiresAt = '2026-12-08T22:00:00Z'
+export const previewExpiresAt = '2026-12-11T22:00:00Z'
 
 // This proof must already be bound to an exact protected GitLab tag/job/commit by the caller.
 // It is not a workflow input or an environment-variable waiver, and expires without mutation.
