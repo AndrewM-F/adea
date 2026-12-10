@@ -15,6 +15,7 @@ import type { HarnessProtocol } from './types'
 type HarnessFamilyId =
   | 'claude-code'
   | 'codex'
+  | 'antigravity'
   | 'opencode'
   | 'pi'
   | 'cursor'
@@ -353,6 +354,15 @@ function acpHarness(options: {
  * Code, Goose, Copilot CLI and Auggie are the ACP agents listed by the protocol's own registry.
  */
 const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
+  // Antigravity speaks ACP natively (`agy acp`) and manages its own Google sign-in; Adea never
+  // reads its tokens or proxies its endpoints.
+  acpHarness({
+    family: 'antigravity',
+    displayName: 'Antigravity',
+    executableNames: ['agy'],
+    acpArgv: ['acp'],
+    selfUpdateArgv: ['update'],
+  }),
   acpHarness({
     family: 'cursor',
     displayName: 'Cursor',

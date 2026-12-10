@@ -93,6 +93,7 @@ describe('ACP harness families', () => {
 
   test('each ACP family names the argv its CLI documents', () => {
     const argv = (family: string) => harnessFamilySpec(family)?.acpArgv
+    expect(argv('antigravity')).toEqual(['acp'])
     expect(argv('cursor')).toEqual(['acp'])
     expect(argv('kiro')).toEqual(['acp'])
     expect(argv('devin')).toEqual(['acp'])

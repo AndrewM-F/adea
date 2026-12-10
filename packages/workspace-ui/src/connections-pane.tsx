@@ -139,8 +139,8 @@ export function ConnectionsPane(props: {
     ).finally(() => setUpdating(undefined))
   }
 
-  // Install from Settings: Claude Code, Codex and Pi, when missing, sit under the list with
-  // Install; Discover more opens the picker with the rest.
+  // Install from Settings: Claude Code, Codex, Antigravity and Pi, when missing, sit under the list
+  // with Install; Discover more opens the picker with the rest.
   const [picking, setPicking] = createSignal(false)
   const installer = createHarnessInstallController(
     {

@@ -158,6 +158,7 @@ const IPV6 = /^[0-9A-Fa-f:]{2,45}$/
 export const HARNESS_FAMILIES = [
   'claude',
   'codex',
+  'agy',
   'pi',
   'opencode',
   'cursor-agent',
@@ -183,6 +184,7 @@ type MachineHarness = Readonly<{ family: HarnessFamily; path: string | null; pro
 export const VERSION_PROBED_FAMILIES: readonly HarnessFamily[] = [
   'claude',
   'codex',
+  'agy',
   'opencode',
   'gemini',
   'qwen',

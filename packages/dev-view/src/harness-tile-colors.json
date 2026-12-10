@@ -4,6 +4,7 @@
   "harnesses": {
     "claude-code": { "background": "#d97757", "mark": "#ffffff" },
     "codex": { "background": "#0d0d0d", "mark": "#ffffff" },
+    "antigravity": { "background": "#1a73e8", "mark": "#ffffff" },
     "opencode": { "background": "#131010", "mark": "#f1ecec" },
     "pi": { "background": "#18181b", "mark": "#ffffff" },
     "gemini": { "background": "#1a73e8", "mark": "#ffffff" },

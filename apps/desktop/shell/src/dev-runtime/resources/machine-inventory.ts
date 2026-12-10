@@ -52,6 +52,7 @@ const LABEL_MAX = 128
 export const HARNESS_EXECUTABLES: Readonly<Record<string, readonly string[]>> = {
   'Claude Code': ['claude'],
   Codex: ['codex'],
+  Antigravity: ['agy'],
   OpenCode: ['opencode'],
   Hermes: ['hermes'],
   Cursor: ['cursor-agent'],

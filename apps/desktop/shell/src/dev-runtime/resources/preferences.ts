@@ -43,7 +43,7 @@ const RESOURCE_PREFERENCE_LIMITS = Object.freeze({
 export const DEFAULT_RESOURCE_PREFERENCES = Object.freeze<ResourcePreferencesInput>({
   coverage: 'machine',
   includeAutomationApps: true,
-  recognizedHarnesses: ['Claude Code', 'Codex', 'OpenCode', 'Hermes', 'Cursor'],
+  recognizedHarnesses: ['Claude Code', 'Codex', 'Antigravity', 'OpenCode', 'Hermes', 'Cursor'],
   portRange: { from: 1024, to: 65_535 },
   alerts: {
     residentBytesAbove: String(2 * GiB),

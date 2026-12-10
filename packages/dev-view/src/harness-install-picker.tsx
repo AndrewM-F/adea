@@ -1,6 +1,6 @@
-// The harness install picker: Claude Code, Codex and Pi as three large tiles in one row that
-// always fits the dialog, and the rest of the catalog behind a Discover more accordion as a
-// carousel of small tiles that scrolls sideways on its own; the dialog never does. Each tile
+// The harness install picker: Claude Code, Codex, Antigravity and Pi as four large tiles in one
+// row that always fits the dialog, and the rest of the catalog behind a Discover more accordion as
+// a carousel of small tiles that scrolls sideways on its own; the dialog never does. Each tile
 // installs that harness with its own official installer; one ADEA cannot install unattended on
 // this platform links to the harness's homepage instead. It encourages, it never forces: the
 // dialog form always has Not now.
@@ -117,7 +117,7 @@ export function HarnessInstallPicker(props: HarnessInstallPickerProps): JSX.Elem
     // min-w-0: the dialog lays its body out on a grid, where a wide row would otherwise widen the
     // dialog itself and scroll it sideways.
     <div class="flex min-w-0 flex-col gap-4" data-harness-install-picker>
-      <ul class="grid grid-cols-3 gap-3" aria-label="Recommended harnesses">
+      <ul class="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Recommended harnesses">
         <For each={preferredHarnesses()}>
           {(entry) => (
             <li class="flex min-w-0 flex-col items-center gap-2 rounded-lg border border-border p-3 text-center">

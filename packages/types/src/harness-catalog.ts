@@ -37,8 +37,8 @@ export type HarnessCatalogEntry = Readonly<{
   install?: HarnessInstallMethod
 }>
 
-/** Preferred first, in the order the install picker shows them (Claude Code, Codex, Pi), then the
- * rest alphabetically. */
+/** Preferred first, in the order the install picker shows them (Claude Code, Codex, Antigravity,
+ * Pi), then the rest alphabetically. */
 export const HARNESS_CATALOG: readonly HarnessCatalogEntry[] = [
   {
     id: 'claude-code',
@@ -64,6 +64,19 @@ export const HARNESS_CATALOG: readonly HarnessCatalogEntry[] = [
       url: 'https://chatgpt.com/codex/install.sh',
       shell: 'sh',
       windowsUrl: 'https://chatgpt.com/codex/install.ps1',
+    },
+  },
+  {
+    id: 'antigravity',
+    displayName: 'Antigravity',
+    blurb: "Google's coding agent. Sign in with Google.",
+    homepage: 'https://antigravity.google',
+    preferred: true,
+    install: {
+      kind: 'script',
+      url: 'https://antigravity.google/cli/install.sh',
+      shell: 'bash',
+      windowsUrl: 'https://antigravity.google/cli/install.ps1',
     },
   },
   {
@@ -188,6 +201,7 @@ export function harnessInstallable(id: string, platform: string): boolean {
 
 /** The catalog id of a family an SSH machine scan names (`claude` is `claude-code` here). */
 const MACHINE_FAMILY_CATALOG_ID: Readonly<Record<string, string>> = {
+  agy: 'antigravity',
   claude: 'claude-code',
   'cursor-agent': 'cursor',
   'kiro-cli': 'kiro',

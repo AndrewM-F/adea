@@ -8,6 +8,7 @@ export const harnessFamilyOrder = [
   'pi',
   'claude-code',
   'codex',
+  'antigravity',
   'opencode',
   'cursor',
   'kiro',

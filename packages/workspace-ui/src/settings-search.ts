@@ -45,7 +45,10 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   account: [
     ['Account', ['sign in', 'sign out', 'log in', 'log out', 'login', 'guest']],
     ['Open at login', ['startup', 'launch', 'autostart', 'boot', 'start with computer']],
-    ['Default editor', ['ide', 'vscode', 'visual studio code', 'cursor', 'zed', 'open in editor']],
+    [
+      'Default editor',
+      ['ide', 'vscode', 'visual studio code', 'cursor', 'zed', 'antigravity', 'open in editor'],
+    ],
     [
       'Default terminal app',
       ['terminal', 'iterm', 'ghostty', 'warp', 'shell', 'console', 'open in terminal'],
@@ -90,7 +93,19 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Add a note', ['new note', 'memory note']],
   ],
   'workspace-providers': [
-    ['Harnesses', ['claude code', 'codex', 'gemini', 'accounts', 'harness order', 'default']],
+    [
+      'Harnesses',
+      [
+        'claude code',
+        'codex',
+        'antigravity',
+        'agy',
+        'gemini',
+        'accounts',
+        'harness order',
+        'default',
+      ],
+    ],
     [
       'Providers',
       [
@@ -102,6 +117,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'chatgpt',
         'openai',
         'anthropic',
+        'antigravity',
         'gemini',
         'openrouter',
         'provider keys',
@@ -140,7 +156,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   'machine-agents': [
     [
       'Harnesses',
-      ['installed agents', 'claude code', 'codex', 'gemini', 'cli agents'],
+      ['installed agents', 'claude code', 'codex', 'antigravity', 'agy', 'gemini', 'cli agents'],
       { title: 'Harnesses on this machine' },
     ],
   ],
