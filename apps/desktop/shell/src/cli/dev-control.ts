@@ -1,9 +1,13 @@
 // `adea dev` / `adea-dev`: control a running Adea (Dev) desktop instance from any terminal or agent.
+import { closeSync, openSync, readSync, statSync, watch } from 'node:fs'
+
 import {
   callDevControl,
   DevControlClientError,
+  filterDevLogLines,
   resolveDevControlSocketPath,
   waitForDevControlReady,
+  type ReadDevLogOptions,
 } from '../dev-control'
 import { runDevMcpServer } from './dev-mcp'
 
@@ -12,9 +16,9 @@ const DEV_CONTROL_USAGE = `adea-dev: control a running Adea (Dev) instance witho
 Usage:
   adea-dev context [--json]
   adea-dev status [--skip-fetch] [--json]
-  adea-dev pull [--no-restart] [--wait] [--json]
-  adea-dev restart [--shell | --vite | --full] [--wait] [--json]
-  adea-dev logs [--lines <n>] [--grep <str>] [--errors] [--no-noise] [--json]
+  adea-dev pull [--no-restart] [--wait] [--no-focus] [--json]
+  adea-dev restart [--shell | --vite | --full] [--wait] [--no-focus] [--json]
+  adea-dev logs [--lines <n>] [--grep <str>] [--errors] [--no-noise] [--follow|-f] [--json]
   adea-dev focus [--json]
   adea-dev screenshot [--out <path>] [--base64] [--json]
   adea-dev shell <cmd> [<json-args>] [--json]
@@ -66,6 +70,60 @@ function stripFlags(args: readonly string[], valueFlags: readonly string[]): str
     positional.push(token)
   }
   return positional
+}
+
+function followDevLogFile(
+  logPath: string,
+  opts: ReadDevLogOptions,
+  out: (line: string) => void
+): Promise<number> {
+  let offset = 0
+  try {
+    offset = statSync(logPath).size
+  } catch {
+    offset = 0
+  }
+  let remainder = ''
+
+  const drain = () => {
+    let size = 0
+    try {
+      size = statSync(logPath).size
+    } catch {
+      return
+    }
+    if (size < offset) offset = 0
+    if (size === offset) return
+    const length = size - offset
+    const buffer = Buffer.alloc(length)
+    const fd = openSync(logPath, 'r')
+    try {
+      readSync(fd, buffer, 0, length, offset)
+    } finally {
+      closeSync(fd)
+    }
+    offset = size
+    const chunk = remainder + buffer.toString('utf8')
+    const parts = chunk.split('\n')
+    remainder = parts.pop() ?? ''
+    for (const line of filterDevLogLines(parts, opts)) {
+      out(line)
+    }
+  }
+
+  return new Promise<number>((resolve) => {
+    const watcher = watch(logPath, () => drain())
+    const poll = setInterval(drain, 500)
+    const stop = () => {
+      clearInterval(poll)
+      watcher.close()
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+      resolve(0)
+    }
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
+  })
 }
 
 export async function runDevControlCli(argv: readonly string[], io: DevCliIo): Promise<number> {
@@ -139,6 +197,9 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
         ) {
           const previousPid = typeof result.pid === 'number' ? result.pid : undefined
           statusAfterRestart = await waitForDevControlReady(socketPath, { previousPid })
+          if (!rest.includes('--no-focus')) {
+            await callDevControl(socketPath, 'window.focus').catch(() => undefined)
+          }
         }
         const combined = statusAfterRestart
           ? { ...result, ready: true, statusAfterRestart }
@@ -168,6 +229,9 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
         if (wait && target !== 'vite') {
           const previousPid = typeof result.pid === 'number' ? result.pid : undefined
           statusAfterRestart = await waitForDevControlReady(socketPath, { previousPid })
+          if (!rest.includes('--no-focus')) {
+            await callDevControl(socketPath, 'window.focus').catch(() => undefined)
+          }
         }
         const combined = statusAfterRestart
           ? { ...result, ready: true, statusAfterRestart }
@@ -187,22 +251,28 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
         const linesRaw = flagValue(rest, '--lines')
         const lines = linesRaw ? Number.parseInt(linesRaw, 10) : 100
         const grep = flagValue(rest, '--grep')
+        const follow = rest.includes('--follow') || rest.includes('-f')
+        const logOpts: ReadDevLogOptions = {
+          lines: Number.isFinite(lines) ? lines : 100,
+          ...(grep ? { grep } : {}),
+          errorsOnly: rest.includes('--errors'),
+          noNoise: rest.includes('--no-noise'),
+        }
         const result = await callDevControl<{ path: string; exists: boolean; lines: string[] }>(
           socketPath,
           'dev.logs',
-          {
-            lines: Number.isFinite(lines) ? lines : 100,
-            ...(grep ? { grep } : {}),
-            errorsOnly: rest.includes('--errors'),
-            noNoise: rest.includes('--no-noise'),
-          }
+          logOpts
         )
-        if (asJson) {
+        if (asJson && !follow) {
           io.out(JSON.stringify(result, null, 2))
         } else if (!result.exists) {
           io.out(`Log file not found: ${result.path}`)
+          return 0
         } else {
           for (const line of result.lines) io.out(line)
+          if (follow) {
+            return await followDevLogFile(result.path, logOpts, io.out)
+          }
         }
         return 0
       }
