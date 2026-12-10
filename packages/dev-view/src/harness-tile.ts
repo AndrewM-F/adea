@@ -1,14 +1,20 @@
-// The full-colour tile a harness shows as, like its app's icon in a dock: its brand colour with
-// its mark on top, drawn as an SVG image. A plain shell gets a dark terminal tile with a green
-// prompt. The colours are data (harness-tile-colors.json), as the file icons' palette is.
+// The full-colour tile an app or harness shows as, like its icon in a dock: either a full-colour
+// icon from `@iconify-json/thesvg-color` centered on a subtle squircle tile (matching light/dark
+// appearance), or a monochrome mark on its brand colour (for Pi and plain shells). All literal
+// tile colours live in `harness-tile-colors.json`.
 import tileColors from './harness-tile-colors.json'
 
+export type TileAppearance = 'light' | 'dark'
+export type ColorSvgIcon = Readonly<{ viewBox: string; body: string }>
+
 type TileColors = Readonly<{ background: string; mark: string }>
+type TileSurface = Readonly<{ top: string; bottom: string; border: string }>
 type TileMark = Readonly<{ viewBox: string; paths: readonly string[]; evenodd: boolean }>
 
 const colors = tileColors as Readonly<{
   default: TileColors
   shell: TileColors
+  surface: Readonly<Record<TileAppearance, TileSurface>>
   harnesses: Readonly<Record<string, TileColors>>
 }>
 
@@ -16,6 +22,46 @@ const escape = (value: string) =>
   value.replace(/[&<>"]/g, (char) => `&${{ '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot' }[char]};`)
 
 const urls = new Map<string, string>()
+
+/** A data URL for a full-colour icon without a tile (for menus, lists, and pane headers). */
+export function colorIconUrl(
+  appId: string,
+  icon: ColorSvgIcon,
+  appearance: TileAppearance
+): string {
+  const key = `icon|${appearance}|${appId}`
+  const cached = urls.get(key)
+  if (cached) return cached
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${escape(icon.viewBox)}">${icon.body}</svg>`
+  const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+  urls.set(key, url)
+  return url
+}
+
+/** A data URL for a full-colour squircle tile (for active session tabs). */
+export function colorTileUrl(
+  appId: string,
+  icon: ColorSvgIcon,
+  appearance: TileAppearance
+): string {
+  const key = `tile|${appearance}|${appId}`
+  const cached = urls.get(key)
+  if (cached) return cached
+  const surface = colors.surface[appearance]
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">` +
+    `<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1">` +
+    `<stop offset="0%" stop-color="${escape(surface.top)}"/>` +
+    `<stop offset="100%" stop-color="${escape(surface.bottom)}"/>` +
+    `</linearGradient></defs>` +
+    `<rect width="24" height="24" fill="url(#t)"/>` +
+    `<rect x="0.5" y="0.5" width="23" height="23" rx="4.5" fill="none" stroke="${escape(surface.border)}"/>` +
+    `<svg x="4" y="4" width="16" height="16" viewBox="${escape(icon.viewBox)}">${icon.body}</svg>` +
+    `</svg>`
+  const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+  urls.set(key, url)
+  return url
+}
 
 /**
  * A data URL for the tile of `harnessId` (undefined: a plain shell). `mark` is the harness's mark;
