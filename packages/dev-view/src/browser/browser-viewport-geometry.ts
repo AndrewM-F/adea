@@ -2,7 +2,7 @@
  * The browser viewport's pixel math, kept apart from the canvas so it is testable. Three pixel
  * spaces meet here: the pane's CSS pixels (pointer events, element boxes), the page's CSS pixels
  * (the lane's viewport, what clicks and inspections are addressed in) and the frame's device
- * pixels (the screencast bitmap, the page's CSS size times the render scale).
+ * pixels (the screencast bitmap, at the pane scale capped by the render scale).
  */
 
 export type Size = Readonly<{ width: number; height: number }>

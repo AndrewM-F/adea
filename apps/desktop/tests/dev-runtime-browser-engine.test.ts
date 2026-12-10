@@ -6,6 +6,7 @@ import {
   browserLaneProfileDirectory,
   createBunWebViewLaneEngine,
   LANE_RENDER_SCALE,
+  laneFps,
   screencastBounds,
   type BrowserWebView,
   type BrowserWebViewFactory,
@@ -216,6 +217,13 @@ class FramedWebView extends FakeWebView {
 function lane(kind: BrowserLaneRecord['kind'] = 'task_owned'): BrowserLaneRecord {
   const lanes = createBrowserLaneRegistry()
   return lanes.create({ scope, runtimeSessionId: 'session-1', kind })
+}
+
+/** A task-owned lane at the viewport its pane sends: the pane's size at its device pixel ratio. */
+function laneAt(viewport: Readonly<{ width: number; height: number; deviceScaleFactor: number }>) {
+  const lanes = createBrowserLaneRegistry()
+  const created = lanes.create({ scope, runtimeSessionId: 'session-1', kind: 'task_owned' })
+  return lanes.viewport(created.id, created.generation, { ...viewport, mobile: false })
 }
 
 function fakeFactory(created: FakeWebView[]): BrowserWebViewFactory {
@@ -886,7 +894,7 @@ describe('browser engine rendering and input', () => {
     const engine = createBunWebViewLaneEngine({
       webViewFactory: fakeFactory(views),
     })
-    const browserLane = lane()
+    const browserLane = laneAt({ width: 1280, height: 720, deviceScaleFactor: 2 })
     await engine.navigate(browserLane, 'https://example.test/', {
       admitHop: admission,
     })
@@ -916,6 +924,39 @@ describe('browser engine rendering and input', () => {
       maxWidth: 1800,
       maxHeight: 1200,
     })
+  })
+
+  test('a 1x or 1.5x pane is sent frames at its own pixels, and a resize follows its scale', async () => {
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const browserLane = laneAt({ width: 1280, height: 720, deviceScaleFactor: 1 })
+    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    const read: DevStreamFrame[] = []
+    engine.attachStream(streamSession(browserLane, 'read', read))
+    await tick()
+    const view = views[0]!
+    const starts = () => view.cdpCalls.filter((call) => call.method === 'Page.startScreencast')
+    expect(starts().at(-1)?.params).toMatchObject({ maxWidth: 1280, maxHeight: 720 })
+    // The frame is the size of the pane's pixels, so its aspect check passes and it is shown.
+    view.emit('Page.screencastFrame', {
+      sessionId: 1,
+      data: Buffer.from(jpegHeader(1280, 720)).toString('base64'),
+      metadata: { deviceWidth: 1280, deviceHeight: 720, scrollOffsetX: 0, scrollOffsetY: 0 },
+    })
+    await tick()
+    expect(read.findLast((frame) => frame.type === 'video')).toMatchObject({
+      width: 1280,
+      height: 720,
+    })
+    // The frame-rate ceiling is still counted at the render scale: a 1x pane stays at 30.
+    expect(laneFps({ width: 1280, height: 720 })).toBe(30)
+    await engine.applyViewport?.(browserLane, {
+      width: 1280,
+      height: 720,
+      deviceScaleFactor: 1.5,
+      mobile: false,
+    })
+    expect(starts().at(-1)?.params).toMatchObject({ maxWidth: 1920, maxHeight: 1080 })
   })
 
   test('the screencast stops when the last pane detaches and starts again for the next', async () => {
@@ -954,12 +995,32 @@ describe('browser engine rendering and input', () => {
     ).toMatchObject({ params: { maxWidth: 1800, maxHeight: 1200 } })
   })
 
-  test('screencast bounds are device pixels within the 4096 limit', () => {
-    expect(screencastBounds({ width: 1280, height: 720 })).toEqual({
-      maxWidth: 2560,
-      maxHeight: 1440,
+  test('screencast bounds are device pixels at the pane scale, capped at the render scale', () => {
+    // A 1x pane gets 1x frames, a 1.5x pane 1.5x, a Retina pane the 2x frame.
+    expect(screencastBounds({ width: 1280, height: 800 }, 1)).toEqual({
+      maxWidth: 1280,
+      maxHeight: 800,
     })
-    expect(screencastBounds({ width: 3000, height: 2100 })).toEqual({
+    expect(screencastBounds({ width: 1280, height: 800 }, 1.5)).toEqual({
+      maxWidth: 1920,
+      maxHeight: 1200,
+    })
+    expect(screencastBounds({ width: 1280, height: 800 }, 2)).toEqual({
+      maxWidth: 2560,
+      maxHeight: 1600,
+    })
+    // Past the render scale the frame stays at it: a phone at 3x streams 2x frames.
+    expect(screencastBounds({ width: 390, height: 844 }, 3)).toEqual({
+      maxWidth: 780,
+      maxHeight: 1688,
+    })
+    // A scale that is not usable falls back to the render scale, as laneMetrics does.
+    expect(screencastBounds({ width: 1280, height: 800 }, Number.NaN)).toEqual({
+      maxWidth: 2560,
+      maxHeight: 1600,
+    })
+    expect(screencastBounds({ width: 1, height: 1 }, 0.25)).toEqual({ maxWidth: 1, maxHeight: 1 })
+    expect(screencastBounds({ width: 3000, height: 2100 }, 2)).toEqual({
       maxWidth: 4096,
       maxHeight: 4096,
     })

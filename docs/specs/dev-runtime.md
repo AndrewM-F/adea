@@ -8000,9 +8000,11 @@ The lane profile is sealed as its browser reads it:
   for the current user through a bounded PowerShell `ProtectedData` call. A
   profile that has never run gets a fresh key.
 
-Screencast defaults: 30 FPS, maximum 60; a lane whose frame is at most
-1,600,000 device pixels (its CSS viewport times the render scale) streams at
-the 60 FPS ceiling, a larger one at 30. Maximum 4096×4096 and 8 MiB/frame;
+Screencast defaults: 30 FPS, maximum 60; a lane whose CSS viewport times the
+render scale (2) is at most 1,600,000 device pixels streams at the 60 FPS
+ceiling, a larger one at 30, whatever the pane's scale. A frame is the CSS
+viewport at the pane's device scale, capped at the render scale, so a 1x pane
+gets 1x frames. Maximum 4096×4096 and 8 MiB/frame;
 JPEG at quality 90; one in-flight plus one newest complete frame (each Chrome
 frame is acked on arrival and the newest wins); input maximum 240
 events/second, where one pane input batch counts as one input;
@@ -8035,7 +8037,8 @@ window can be (Chrome keeps a window about 500 px wide, so the Phone preset's
 screencasts whole. When the pixels show such a surface (within 640 CSS px), the
 frame names the page's size and `page.surfaceWidth`/`surfaceHeight` the
 surface's; the pane draws only the page's corner, and the screencast is
-restarted with the surface's bounds so the page keeps the render scale.
+restarted with the surface's bounds at the pane's scale, so the page keeps its
+full scale.
 
 The stream's `data` frames carry CBOR control messages from the lane to the
 pane: the page agent's pointer cursor and page background, a popup to draw,
@@ -8123,7 +8126,8 @@ window frame, measured once on the first resize, added) and as
 `Emulation.setDeviceMetricsOverride` with the pane's device scale, at
 provisioning and on every viewport change; a viewport change that arrives
 while the lane is still being prepared waits for the preparation, so it is not
-undone by it. The screencast is stopped and started again with the new bounds.
+undone by it. The screencast is stopped and started again with the new bounds
+(the CSS viewport at the pane's device scale, capped at the render scale).
 Viewport changes apply one at a time and only the newest waiting one runs, so
 two fits sent close together cannot interleave and leave the older size. The
 pane fits the lane to its box on every resize, after 200 ms without one, and

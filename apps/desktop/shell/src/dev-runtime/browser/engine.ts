@@ -359,7 +359,8 @@ function stopScreencastWhenUnwatched(state: LaneState): void {
  * The scale the lane's Chrome renders at. A screencast frame is the page's CSS size times the
  * browser's own device scale; the emulated `deviceScaleFactor` changes `devicePixelRatio` but not
  * the frame, so a Chrome at 1 sent CSS-pixel frames that a Retina pane upscaled into a blur. At 2
- * a frame has one pixel per Retina screen pixel, and a 1x display downsamples it.
+ * a frame has one pixel per Retina screen pixel; each pane's frame is capped at its own scale
+ * (`screencastBounds`), so a 1x pane is not sent frames it would only downsample.
  */
 export const LANE_RENDER_SCALE = 2
 /**
@@ -381,9 +382,12 @@ const LANE_CHROME_ARGV = [
  */
 const SCREENCAST_FORMAT = { format: 'jpeg', quality: 90 } as const
 
-/** The lane's frame-rate ceiling: 60 for a small frame, else the 30 default (screencast.ts). */
+/**
+ * The lane's frame-rate ceiling: 60 for a small frame, else the 30 default (screencast.ts). It is
+ * counted at the render scale for every pane, so a 1x pane's smaller frames do not lift it to 60.
+ */
 export function laneFps(viewport: Readonly<{ width: number; height: number }>): number {
-  const bounds = screencastBounds(viewport)
+  const bounds = screencastBounds(viewport, LANE_RENDER_SCALE)
   return screencastFpsFor(bounds.maxWidth, bounds.maxHeight)
 }
 
@@ -398,11 +402,22 @@ const CLIPBOARD_TEXT_MAX = 64 * 1024
 /** A control frame larger than this drops its popup options from the end. */
 const CONTROL_FRAME_BYTES_MAX = 60_000
 
-/** The screencast's frame limits for a viewport: its CSS size in device pixels. */
-export function screencastBounds(viewport: Readonly<{ width: number; height: number }>) {
+/**
+ * The screencast's frame limits for a viewport: its CSS size in device pixels at the pane's device
+ * scale, capped at the render scale. A 1x pane gets 1x frames rather than 2x frames it would
+ * downsample; a Retina pane keeps the 2x frame. Chrome scales each frame down to fit the bounds.
+ */
+export function screencastBounds(
+  viewport: Readonly<{ width: number; height: number }>,
+  paneScale: number
+) {
+  const scale =
+    Number.isFinite(paneScale) && paneScale > 0
+      ? Math.min(LANE_RENDER_SCALE, paneScale)
+      : LANE_RENDER_SCALE
   return {
-    maxWidth: Math.min(4096, Math.round(viewport.width * LANE_RENDER_SCALE)),
-    maxHeight: Math.min(4096, Math.round(viewport.height * LANE_RENDER_SCALE)),
+    maxWidth: Math.min(4096, Math.max(1, Math.round(viewport.width * scale))),
+    maxHeight: Math.min(4096, Math.max(1, Math.round(viewport.height * scale))),
   }
 }
 
@@ -1173,7 +1188,7 @@ export function createBunWebViewLaneEngine(
       await state.view.cdp('Page.stopScreencast').catch(() => undefined)
       await state.view.cdp('Page.startScreencast', {
         ...SCREENCAST_FORMAT,
-        ...screencastBounds(viewport),
+        ...screencastBounds(viewport, state.metrics.deviceScaleFactor),
         everyNthFrame: 1,
       })
     }
@@ -1197,7 +1212,7 @@ export function createBunWebViewLaneEngine(
       await state.view
         .cdp('Page.startScreencast', {
           ...SCREENCAST_FORMAT,
-          ...screencastBounds(surface),
+          ...screencastBounds(surface, state.metrics.deviceScaleFactor),
           everyNthFrame: 1,
         })
         .catch(() => undefined)
@@ -1607,7 +1622,7 @@ export function createBunWebViewLaneEngine(
     try {
       await state.view.cdp('Page.startScreencast', {
         ...SCREENCAST_FORMAT,
-        ...screencastBounds(state.surface ?? state.metrics),
+        ...screencastBounds(state.surface ?? state.metrics, state.metrics.deviceScaleFactor),
         everyNthFrame: 1,
       })
     } catch (error) {
