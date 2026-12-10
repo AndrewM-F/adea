@@ -650,7 +650,9 @@ export function createSessionEventLog(input: {
       next = compact(next)
       nextSnapshot = { ...nextSnapshot, liveBytes: next.liveBytes }
     } else {
-      journal.append(line)
+      // A streamed delta is superseded by its message, whose durable append flushes every line
+      // before it; syncing each token stalled the main thread.
+      journal.append(line, { durable: candidate.kind !== 'turn.assistant_delta' })
       if (journal.size() > compactMinBytes && journal.size() > COMPACT_RATIO * next.liveBytes) {
         try {
           next = compact(next)
