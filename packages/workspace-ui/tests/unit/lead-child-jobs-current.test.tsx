@@ -99,6 +99,8 @@ test('a newer revision is kept though the read that carried it answered after an
     () => <LeadChildJobs client={client} workspaceId="w" intentId="i-revision" live />,
     document.body
   )
+  // The mount's read is on its way; the refresh is a later ask, so it gets a read of its own.
+  await settle()
   document.querySelector<HTMLButtonElement>('button[aria-label="Refresh jobs"]')!.click()
   second.resolve(page('running', [child('dispatched', 2)]))
   await settle()

@@ -14,10 +14,15 @@ const agentGlyph = staticIcon(Bot)
  */
 function AvatarContent(props: { avatarRef?: string; kind: 'agent' | 'system' | 'user' }) {
   // A new reference gets a fresh try: the failure resets whenever the reference changes.
-  const [imageFailed, setImageFailed] = createSignal(() => {
-    void props.avatarRef
-    return false
-  })
+  // `ownedWrite`: a DOM may dispatch `error` synchronously while the `src` attribute is set during
+  // render (AgentAvatarMark has the same case).
+  const [imageFailed, setImageFailed] = createSignal(
+    () => {
+      void props.avatarRef
+      return false
+    },
+    { ownedWrite: true }
+  )
 
   return (
     <Show

@@ -81,29 +81,53 @@ export function leadChildSharedRead(
   return sharedReads()[readKey(workspaceId, intentId)]?.read ?? null
 }
 
+/** Reads share only within the same client, workspace, turn and synchronous run. */
+const sentInRun = new WeakMap<LeadChildJobsPort, Map<string, Promise<void>>>()
+
 /**
  * Reads one lead turn's children into the shared reads. The read is the turn's, not the caller's:
  * it lands even when whatever asked was unmounted meanwhile. The turn's controls remount the
  * inline block as they update, and dropping those reads kept a running child unlisted until the
  * lead ended (adea#4, row 1d of the 2026-11-27 cert: 21 reads, each listing the child running,
  * none shown).
+ *
+ * Single-flight per turn: the asks one synchronous run makes for a turn (the inline block and the
+ * Threads panel reacting to the same change, for example) share the read that run sent. Such an
+ * ask is answered by a read sent after the change that caused it, so nothing is served stale. A
+ * read asked later, or from another run, is not joined to one already in flight: that read may
+ * predate the change the ask is for (a cancel, a child the lead just started), so it gets a read of
+ * its own, as before. Each new read still uses the client’s normal authorization path.
  */
-export async function readLeadChildren(
+export function readLeadChildren(
   client: LeadChildJobsPort,
   workspaceId: string,
   intentId: string
 ): Promise<void> {
   const key = readKey(workspaceId, intentId)
-  const order = ++asked
-  try {
-    const response = await client.getLeadTurnChildren(workspaceId, intentId, { limit: 50 })
-    recordRead(key, order, leadChildJobsRead(response))
-  } catch {
-    recordRead(key, order, {
-      availability: 'unavailable',
-      message: 'Child jobs could not be read right now. Refresh to try again.',
-    })
+  let byTurn = sentInRun.get(client)
+  if (!byTurn) {
+    byTurn = new Map()
+    sentInRun.set(client, byTurn)
   }
+  const shared = byTurn.get(key)
+  if (shared) return shared
+  const order = ++asked
+  const sent = (async () => {
+    try {
+      const response = await client.getLeadTurnChildren(workspaceId, intentId, { limit: 50 })
+      recordRead(key, order, leadChildJobsRead(response))
+    } catch {
+      recordRead(key, order, {
+        availability: 'unavailable',
+        message: 'Child jobs could not be read right now. Refresh to try again.',
+      })
+    }
+  })()
+  byTurn.set(key, sent)
+  queueMicrotask(() => {
+    if (byTurn.get(key) === sent) byTurn.delete(key)
+  })
+  return sent
 }
 
 const SETTLED: ReadonlySet<ApiLeadTurnChild['state']> = new Set([

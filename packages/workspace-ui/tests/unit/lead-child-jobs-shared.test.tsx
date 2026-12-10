@@ -53,11 +53,15 @@ const blocks = () =>
     (block) => block.textContent ?? ''
   )
 
-test('a block mounted before the child started shows it once any block reads it', async () => {
-  const answers = [deferred<unknown>(), deferred<unknown>()]
-  let call = 0
+test('blocks mounted in one run share one read, and both show its answer', async () => {
+  // The two blocks ask for the same turn in one synchronous run: one read is sent for both.
+  const answer = deferred<unknown>()
+  let asked = 0
   const client = {
-    getLeadTurnChildren: () => answers[call++]!.promise,
+    getLeadTurnChildren: () => {
+      asked += 1
+      return answer.promise
+    },
     cancelLeadTurnChild: async () => {
       throw new Error('not under test')
     },
@@ -73,14 +77,12 @@ test('a block mounted before the child started shows it once any block reads it'
     ),
     root
   )
-  // The first block asked before the child existed; its answer arrives last and is older.
-  answers[1]!.resolve(page([researcher]))
+  answer.resolve(page([researcher]))
   await until(
     () => blocks().length === 2 && blocks().every((text) => text.includes('researcher')),
     'both blocks showing the child'
   )
-  answers[0]!.resolve(page([]))
-  // The older answer would replace it through promises and a zero-delay notify alone.
+  expect(asked).toBe(1)
   await promisesSettled()
   for (const text of blocks()) {
     expect(text).toContain('researcher')
@@ -130,7 +132,31 @@ test('an answer that took longer than the next poll still lands', async () => {
   )
   // A second refresh is asked while the first is outstanding and never answers: the first answer
   // is not thrown away for being superseded.
+  await promisesSettled()
   document.querySelector<HTMLButtonElement>('button[aria-label="Refresh jobs"]')!.click()
+  expect(call).toBe(2)
   slow.resolve(page([researcher]))
   await until(() => blocks()[0]?.includes('researcher') === true, 'the slow answer')
+})
+
+test('same-turn synchronous reads from different clients remain independent', async () => {
+  const { readLeadChildren } = await import('../../src/lead-child-reads')
+  const calls: string[] = []
+  const makeClient = (name: string) => ({
+    getLeadTurnChildren: async () => {
+      calls.push(name)
+      return page([])
+    },
+    cancelLeadTurnChild: async () => {
+      throw new Error('not under test')
+    },
+  })
+  const first = makeClient('one')
+  const second = makeClient('two')
+  await Promise.all([
+    readLeadChildren(first as never, 'w-distinct', 'i-distinct'),
+    readLeadChildren(first as never, 'w-distinct', 'i-distinct'),
+    readLeadChildren(second as never, 'w-distinct', 'i-distinct'),
+  ])
+  expect(calls).toEqual(['one', 'two'])
 })
