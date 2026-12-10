@@ -52,7 +52,7 @@ if (process.platform === 'win32') {
   // The Windows npm shim is shell-only. Reuse Bun's resolved native executable.
   run(
     process.execPath,
-    [join(repositoryRoot, 'scripts', 'build-windows-electrobun-extractor.mjs')],
+    [join(repositoryRoot, 'scripts', 'build', 'build-windows-electrobun-extractor.mjs')],
     shellRoot,
     env
   )
