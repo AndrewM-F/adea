@@ -165,8 +165,17 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
     place()
   }
   onSettled(() => {
-    // The dialog's content loads on demand and its layout follows the window width.
-    const observer = new MutationObserver(attach)
+    // The dialog's content loads on demand and its layout follows the window width. The page makes
+    // many DOM batches while Settings is open, so placement runs once per frame, not once per batch.
+    let frame = 0
+    const schedule = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        attach()
+      })
+    }
+    const observer = new MutationObserver(schedule)
     observer.observe(document.body, {
       childList: true,
       subtree: true,
@@ -176,6 +185,7 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
     attach()
     return () => {
       observer.disconnect()
+      if (frame) cancelAnimationFrame(frame)
       field?.remove()
       if (root) {
         for (const element of [root, ...root.children] as HTMLElement[])

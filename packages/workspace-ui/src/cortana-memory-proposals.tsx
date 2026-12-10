@@ -7,6 +7,7 @@ import {
   proposalsNeedingOwner,
   type CortanaProposalView,
 } from './cortana-add-on'
+import { keyedRows } from './keyed-rows'
 
 export type CortanaMemoryProposalsProps = Readonly<{
   proposals: readonly CortanaProposalView[]
@@ -40,7 +41,12 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
       setBusy(undefined)
     }
   }
-  const items = () => proposalsNeedingOwner(props.proposals)
+  // Rows are keyed by proposal: a refresh that changes one proposal redraws only its row.
+  const items = keyedRows(
+    () => proposalsNeedingOwner(props.proposals),
+    (view) => view.record.proposal.proposal_id,
+    (previous, next) => JSON.stringify(previous) === JSON.stringify(next)
+  )
   return (
     <Show when={items().length > 0}>
       <section
@@ -50,16 +56,17 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
         <h3 class="text-sm font-medium">Memories to review</h3>
         <ul class="flex flex-col gap-2">
           <For each={items()}>
-            {(view) => {
-              const proposal = view.record.proposal
-              const id = proposal.proposal_id
-              const state = () => view.record.state.state
+            {(row) => {
+              const view = row.item
+              const proposal = () => view().record.proposal
+              const id = row.key
+              const state = () => view().record.state.state
               return (
                 <li>
                   <Item variant="outline" size="sm" class="items-start">
                     <div class="flex min-w-0 flex-col gap-1.5">
-                      <p class="text-sm font-medium">{proposal.title}</p>
-                      <p class="text-sm">{proposal.content}</p>
+                      <p class="text-sm font-medium">{proposal().title}</p>
+                      <p class="text-sm">{proposal().content}</p>
                       <Show when={props.canDecide}>
                         <p class="text-muted-foreground text-xs">
                           {cortanaProposalStatusCopy(state())}
@@ -84,8 +91,8 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
                               <Button
                                 size="sm"
                                 disabled={busy() !== undefined}
-                                aria-label={`Save memory: ${proposal.title}`}
-                                onClick={() => void run(id, () => decide()(view, 'approved'))}
+                                aria-label={`Save memory: ${proposal().title}`}
+                                onClick={() => void run(id, () => decide()(view(), 'approved'))}
                               >
                                 Save
                               </Button>
@@ -93,8 +100,8 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
                                 size="sm"
                                 variant="ghost"
                                 disabled={busy() !== undefined}
-                                aria-label={`Reject memory: ${proposal.title}`}
-                                onClick={() => void run(id, () => decide()(view, 'rejected'))}
+                                aria-label={`Reject memory: ${proposal().title}`}
+                                onClick={() => void run(id, () => decide()(view(), 'rejected'))}
                               >
                                 Reject
                               </Button>
@@ -107,8 +114,8 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
                               size="sm"
                               variant="outline"
                               disabled={busy() !== undefined}
-                              aria-label={`Check whether it saved: ${proposal.title}`}
-                              onClick={() => void run(id, () => reconcile()(view))}
+                              aria-label={`Check whether it saved: ${proposal().title}`}
+                              onClick={() => void run(id, () => reconcile()(view()))}
                             >
                               Check whether it saved
                             </Button>

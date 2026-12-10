@@ -521,6 +521,14 @@ export type CortanaMemoryProposalService = Readonly<{
 
 const PROPOSAL_POLL_MS = 5_000
 
+/** Proposal views are plain data from the host: equal JSON means nothing to redraw. */
+function sameProposalViews(
+  left: readonly CortanaProposalView[],
+  right: readonly CortanaProposalView[]
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
 /**
  * The add-on's proposals for the Agent view to review; none without a service. The host may offer
  * the service later (the add-on activates) or withdraw it (the add-on stops), so an accessor is
@@ -537,7 +545,9 @@ export function useCortanaMemoryProposals(
   reconcile(view: CortanaProposalView): Promise<void>
 }> {
   const current = typeof service === 'function' ? service : () => service
-  const [proposals, setProposals] = createSignal<readonly CortanaProposalView[]>([])
+  const [proposals, setProposals] = createSignal<readonly CortanaProposalView[]>([], {
+    equals: sameProposalViews,
+  })
   // The effect below hands over the service it tracks; a poll or an action reads it as it is.
   async function refresh(offered: CortanaMemoryProposalService | undefined) {
     if (!offered) {

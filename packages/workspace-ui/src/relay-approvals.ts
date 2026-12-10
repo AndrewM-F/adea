@@ -12,6 +12,25 @@ import { visibleInterval } from './visible-interval'
 const POLL_MS = 2_000
 
 /**
+ * Every field of these records is a string, number or boolean, so equal fields mean an unchanged
+ * record. A poll that returns the same records then notifies nothing and redraws nothing.
+ */
+function sameFields<T extends object>(left: T, right: T): boolean {
+  const keys = Object.keys(right) as (keyof T)[]
+  return keys.length === Object.keys(left).length && keys.every((key) => left[key] === right[key])
+}
+
+function sameRequests(
+  left: readonly RelayApprovalRequest[],
+  right: readonly RelayApprovalRequest[]
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((request, index) => sameFields(request, right[index]!))
+  )
+}
+
+/**
  * The main machine's waiting session requests, for the agent view to show and answer. Without a
  * service (any surface but the desktop main machine) there are never any.
  */
@@ -20,7 +39,9 @@ export function useRelayApprovals(service: RelayApprovalService | undefined): Re
   approve(requestId: string): Promise<void>
   deny(requestId: string): Promise<void>
 }> {
-  const [approvals, setApprovals] = createSignal<readonly RelayApprovalRequest[]>([])
+  const [approvals, setApprovals] = createSignal<readonly RelayApprovalRequest[]>([], {
+    equals: sameRequests,
+  })
   const answering = new Set<string>()
   async function refresh() {
     if (!service) return
@@ -64,7 +85,10 @@ export function useSpendAlert(service: SpendAlertService | undefined): Readonly<
   notice: Accessor<SpendAlertNotice | undefined>
   dismiss(): void
 }> {
-  const [latest, setLatest] = createSignal<SpendAlertNotice | undefined>()
+  const [latest, setLatest] = createSignal<SpendAlertNotice | undefined>(undefined, {
+    equals: (left, right) =>
+      left === right || (left !== undefined && right !== undefined && sameFields(left, right)),
+  })
   const [dismissedAt, setDismissedAt] = createSignal<string | undefined>()
   onSettled(() => {
     if (!service) return

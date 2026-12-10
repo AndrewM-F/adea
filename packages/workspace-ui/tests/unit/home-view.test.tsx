@@ -31,6 +31,16 @@ afterAll(async () => {
 })
 
 const only = (ids: string[]) => (id: string) => ids.includes(id)
+const homeRow = (id: string, title: string) => ({
+  id,
+  title,
+  detail: 'adea',
+  tone: 'accent' as const,
+})
+const rowOf = (title: string) =>
+  [...document.querySelectorAll<HTMLElement>('[data-home-row]')].find((element) =>
+    element.textContent?.includes(title)
+  )
 
 const settle = async () => {
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
@@ -560,4 +570,21 @@ test('a reminder past its due time reads in the warning color', async () => {
       span.closest('[data-home-widget="reminders"]')
   )
   expect(label?.className).toContain('text-warning')
+})
+
+test('a refresh that changes one row leaves the other rows drawn as they were', async () => {
+  const { createSignal } = await import('solid-js')
+  const [running, setRunning] = createSignal([
+    homeRow('s1', 'Usage store'),
+    homeRow('s2', 'Relay pin'),
+  ])
+  dispose = render(() => <HomeView data={{ running: running() }} />, document.body)
+  await settle()
+  const kept = rowOf('Usage store')
+  const keptButton = kept?.querySelector('button')
+  setRunning([homeRow('s1', 'Usage store'), homeRow('s2', 'Relay pin, reviewed')])
+  await settle()
+  expect(rowOf('Usage store')).toBe(kept)
+  expect(kept?.querySelector('button')).toBe(keptButton)
+  expect(rowOf('Relay pin, reviewed')).toBeDefined()
 })

@@ -266,3 +266,34 @@ test('an already waiting machine request opens the prompt on mount', async () =>
   expect(document.querySelector('[aria-label="Machine access request"]')).not.toBeNull()
   expect(document.body.textContent).toContain('JKLM-NOPQ')
 })
+
+test('a new request leaves the rows already shown in place; a changed one redraws its own text', async () => {
+  const { createSignal } = await import('solid-js')
+  const [list, setList] = createSignal<Parameters<typeof ApprovalRequests>[0]['requests']>(
+    requests.map((request) => ({ ...request }))
+  )
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <ApprovalRequests
+        requests={list()}
+        onApprove={async () => undefined}
+        onDeny={async () => undefined}
+      />
+    ),
+    root
+  )
+  const pixel = button('Approve Pixel 9')!.closest('li')
+  const dana = button('Approve Dana')!.closest('li')
+  setList([
+    { ...requests[0] },
+    { ...requests[1], code: 'NEW1-CODE' },
+    { id: 'r3', kind: 'session', name: 'Laptop', code: 'QQQQ-1111' },
+  ])
+  await settle()
+  expect(button('Approve Pixel 9')!.closest('li')).toBe(pixel)
+  expect(button('Approve Dana')!.closest('li')).toBe(dana)
+  expect(dana?.textContent).toContain('NEW1-CODE')
+  expect(button('Approve Laptop')).not.toBeNull()
+})

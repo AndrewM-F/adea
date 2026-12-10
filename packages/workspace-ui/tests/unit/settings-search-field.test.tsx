@@ -8,7 +8,8 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
-const { SettingsSearchField, stepResult } = await import('../../src/settings-search-field')
+const { SettingsNavigationSearch, SettingsSearchField, stepResult } =
+  await import('../../src/settings-search-field')
 const { searchSettingsStrict } = await import('../../src/settings-search')
 
 const disposers: Array<() => void> = []
@@ -110,5 +111,48 @@ describe('Settings search field', () => {
     expect(input.value).toBe('')
     expect(rows()).toHaveLength(0)
     expect(key('Escape').defaultPrevented).toBe(false)
+  })
+})
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
+describe('Settings navigation search placement', () => {
+  test('places the field once per frame, however many DOM batches the page makes', async () => {
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    const root = document.createElement('div')
+    root.dataset.navigationLayout = 'rail'
+    const nav = document.createElement('div')
+    nav.dataset.slot = 'settings-navigation'
+    const panels = document.createElement('div')
+    panels.dataset.slot = 'settings-layout-panels'
+    root.append(nav, panels)
+    dialog.append(root)
+    document.body.append(dialog)
+    const container = document.createElement('div')
+    document.body.append(container)
+    disposers.push(render(() => <SettingsNavigationSearch onPick={() => undefined} />, container))
+    flush()
+    await nextFrame()
+    expect(root.querySelector('[data-slot="settings-search"]')).not.toBeNull()
+
+    // Count the document queries that place the field (its selector names the navigation).
+    const query = document.querySelector.bind(document)
+    let placements = 0
+    document.querySelector = ((selector: string) => {
+      if (selector.includes('settings-navigation')) placements++
+      return query(selector)
+    }) as typeof document.querySelector
+    try {
+      for (let index = 0; index < 20; index++) {
+        document.body.append(document.createElement('span'))
+        await Promise.resolve()
+      }
+      expect(placements).toBe(0)
+      await nextFrame()
+      expect(placements).toBe(1)
+    } finally {
+      document.querySelector = query
+    }
   })
 })

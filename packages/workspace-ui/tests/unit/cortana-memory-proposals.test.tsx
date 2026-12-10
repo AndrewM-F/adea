@@ -190,3 +190,49 @@ test('the hook follows a service the host offers later and withdraws', async () 
   expect(hook.proposals()).toEqual([])
   stop()
 })
+
+test('a refresh keeps the rows of the proposals it still lists', async () => {
+  const { createSignal } = await import('solid-js')
+  const [list, setList] = createSignal([
+    view('p1', { state: 'pending_approval' }),
+    view('p2', { state: 'pending_approval' }),
+  ])
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => <CortanaMemoryProposals proposals={list()} canDecide onDecide={async () => undefined} />,
+    root
+  )
+  const first = button('Save memory: Fact p1')!.closest('li')
+  setList([
+    view('p1', { state: 'pending_approval' }),
+    view('p2', { state: 'pending_approval' }),
+    view('p3', { state: 'pending_approval' }),
+  ])
+  await settle()
+  expect(button('Save memory: Fact p1')!.closest('li')).toBe(first)
+  expect(button('Save memory: Fact p3')).not.toBeNull()
+})
+
+test('a read that returns the same proposals keeps the list the hook shows', async () => {
+  const { createRoot } = await import('solid-js')
+  const { useCortanaMemoryProposals } = await import('../../src/cortana-add-on')
+  const service = {
+    list: async () => [view('p1', { state: 'pending_approval' })],
+    decide: async () => {},
+    reconcile: async () => {
+      throw new Error('unreachable')
+    },
+  }
+  let hook!: ReturnType<typeof useCortanaMemoryProposals>
+  const stop = createRoot((done) => {
+    hook = useCortanaMemoryProposals(service)
+    return done
+  })
+  await settle()
+  const shown = hook.proposals()
+  // A failed action still reads the list again; the same proposals keep the same array.
+  await expect(hook.reconcile(view('p1', { state: 'pending_approval' }))).rejects.toThrow()
+  expect(hook.proposals()).toBe(shown)
+  stop()
+})
