@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -160,9 +161,13 @@ describe('test suite boundaries', () => {
     const localValidation = readFileSync(resolve(root, '.github/code-foundry.yml'), 'utf8')
     expect(localValidation).toContain('features: validation,release')
     const localRunner = readFileSync(resolve(root, 'scripts/ci/test-integration.ts'), 'utf8')
-    expect(localRunner).toContain(
-      "import {\n  captureProvisioningDatabaseUrlVariable,\n  startCaptureProvisioning,\n} from '../smoke/capture-provisioning.ts'"
-    )
+    const captureImports =
+      /import\s*\{([^}]+)\}\s*from ['"]\.\.\/smoke\/capture-provisioning\.ts['"]/u.exec(
+        localRunner
+      )?.[1]
+    const captureMembers = captureImports?.split(',').map((member) => member.trim()) ?? []
+    expect(captureMembers).toContain('captureProvisioningDatabaseUrlVariable')
+    expect(captureMembers).toContain('startCaptureProvisioning')
     expect(localRunner).toMatch(
       /captureProvisioning = startCaptureProvisioning\(\s*\(handle\) => \{/
     )
@@ -915,6 +920,24 @@ describe('test suite boundaries', () => {
     ])
       expect(existsSync(resolve(root, '.github/workflows', name))).toBeFalse()
     expect(Object.keys(releaseConfig.releaseSigningKeys)).toEqual(['adea-desktop-2026b'])
+  })
+
+  test('loads desktop staging from the Node qualification entry point', () => {
+    const staging = spawnSync(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        `import assert from 'node:assert/strict';
+         import { resolve } from 'node:path';
+         import { shellRoot, stagePiHostBundle } from './apps/desktop/scripts/stage-shell.ts';
+         assert.equal(shellRoot, resolve('apps/desktop/shell'));
+         assert.equal(typeof stagePiHostBundle, 'function');`,
+      ],
+      { cwd: root, encoding: 'utf8', timeout: 10_000 }
+    )
+    expect(staging.error?.message ?? '').toBe('')
+    expect(staging.status, staging.stderr).toBe(0)
   })
 
   test('builds release bundles in stable mode at the planned release version', () => {

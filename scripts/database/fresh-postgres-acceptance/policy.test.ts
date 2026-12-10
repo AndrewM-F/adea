@@ -102,6 +102,9 @@ type DisposableProofReceipt = {
 const local = 'postgresql://postgres:synthetic@127.0.0.1:54399/postgres?sslmode=disable'
 // The checkout this policy suite runs in.
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url))
+// This fixture's --import shim uses Node's syncBuiltinESMExports; Bun can discover this suite
+// too, but its executable cannot substitute for the Node child that the wrapper uses.
+const nodeTestExecutable = process.versions.bun ? 'node' : process.execPath
 // The commands the acceptance runner issues, and the receipt each one prints.
 const FRESH_SCHEMA_COMMAND = 'scripts/database/fresh-postgres-acceptance/fixture.ts'
 const FOCUSED_JOURNEY_COMMAND =
@@ -313,7 +316,7 @@ function runSyntheticMemoryAcceptance(
       syncBuiltinESMExports();`
     )
     return spawnSync(
-      process.execPath,
+      nodeTestExecutable,
       [
         '--import',
         shim,
@@ -502,7 +505,7 @@ function runSyntheticPostgresAcceptance(
     // it and not the checkout the runner code came from.
     const tested = commitRepository(root)
     const result = spawnSync(
-      process.execPath,
+      nodeTestExecutable,
       ['--import', shim, fileURLToPath(new URL('./run.ts', import.meta.url)), '--repository', root],
       {
         encoding: 'utf8',

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   stageAppVoiceHelpers,
@@ -16,7 +17,7 @@ import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.mjs'
 import { readCorePin, stageHerdrCore } from './herdr-core.ts'
 import { stageVoicePackageHelper as stageVoicePackage, type VoiceRun } from './voice-package.ts'
 
-const desktopRoot = dirname(import.meta.dir)
+const desktopRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 export const shellRoot = join(desktopRoot, 'shell')
 
 // A development build can package a helper from a voice checkout; release staging below stays
