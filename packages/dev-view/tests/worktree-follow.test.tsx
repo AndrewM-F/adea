@@ -36,6 +36,8 @@ type FakeOptions = {
   history?: (worktreeId: string) => readonly string[]
   /** More files in the root listing, read on each listing. */
   extraRoot?: () => readonly string[]
+  /** Folders listed under the root; each one lists a single file of its own. */
+  directories?: readonly string[]
 }
 
 function worktreeItem(entry: Worktree) {
@@ -85,11 +87,14 @@ function fakeRuntime(
             ? [
                 entry(`${worktreeId}.txt`),
                 entry('folder', 'directory'),
+                ...(options.directories ?? []).map((name) => entry(name, 'directory')),
                 ...(options.extraRoot?.() ?? []).map((name) => entry(name)),
               ]
             : listed === 'folder'
               ? [entry('folder/inner.txt')]
-              : []
+              : (options.directories ?? []).includes(listed)
+                ? [entry(`${listed}/inner.txt`)]
+                : []
         return { ok: true, value: { items } }
       }
       if (command.operation === 'dev.git.status') {
@@ -398,6 +403,74 @@ describe('worktree pane context', () => {
     await context.refresh()
     expect(subscriptions).toHaveLength(2)
   })
+})
+
+describe('Files re-lists its open folders once per push burst', () => {
+  test('a burst of tree_changed pushes waits out the debounce, then re-lists once, four folders at a time', async () => {
+    const folders = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot']
+    const fake = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }], 50, undefined, {
+      directories: folders,
+    })
+    // Each listing takes a moment, so overlapping listings are visible.
+    let listing = 0
+    let peak = 0
+    const base = fake.runtime as unknown as { execute: (command: Command) => Promise<unknown> }
+    const gated = async (command: Command) => {
+      if (command.operation !== 'dev.files.list') return base.execute(command)
+      listing += 1
+      peak = Math.max(peak, listing)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      try {
+        return await base.execute(command)
+      } finally {
+        listing -= 1
+      }
+    }
+    const deliveries: Array<(event: unknown) => void> = []
+    const runtime = {
+      execute: gated,
+      state: () => ({ status: 'ready' }),
+      preferenceScope: () => scope,
+      events: () => ({
+        on: (_name: string, _scope: unknown, deliver: (event: unknown) => void) => {
+          deliveries.push(deliver)
+          return () => undefined
+        },
+      }),
+    } as unknown as DevRuntimeService
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    const text = () => container.textContent ?? ''
+    const lists = () => fake.calls.filter((call) => call.operation === 'dev.files.list').length
+    await until(() => text().includes('alpha'), 'the root listing')
+    for (const folder of folders) {
+      const row = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(
+        (candidate) => candidate.textContent?.includes(folder)
+      )
+      row?.click()
+    }
+    await until(() => text().split('inner.txt').length - 1 === folders.length, 'every folder open')
+    await until(() => listing === 0, 'the folder listings to settle')
+    await promisesSettled()
+    const before = lists()
+    peak = 0
+    expect(deliveries).toHaveLength(1)
+    for (let push = 0; push < 5; push += 1) {
+      deliveries[0]!({ worktreeId: 'wt-a', generation: 1, reason: 'tree_changed' })
+    }
+    // Inside the debounce window nothing is re-listed yet.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(lists()).toBe(before)
+    // Then one pass re-lists the root and the six open folders, never more than four at once.
+    await until(() => lists() >= before + folders.length + 1, 'the re-list pass', 3_000)
+    await until(() => listing === 0, 'the re-list pass to settle')
+    await promisesSettled()
+    expect(lists()).toBe(before + folders.length + 1)
+    expect(peak).toBe(4)
+    // Every folder still shows its contents after the pass.
+    expect(text().split('inner.txt').length - 1).toBe(folders.length)
+  }, 10_000)
 })
 
 describe('a worktree switch with reads in flight', () => {

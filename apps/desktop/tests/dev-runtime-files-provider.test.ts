@@ -29,7 +29,7 @@ import {
 } from '../../../packages/types/src/dev-runtime'
 
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
-import { registerFilesRuntime } from '../shell/src/dev-runtime/files/register'
+import { analyzeBytes, registerFilesRuntime } from '../shell/src/dev-runtime/files/register'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 
 const scope: Scope = {
@@ -1540,5 +1540,114 @@ describe('default-deny policy (#622)', () => {
     if (!plain.ok) return
     expect(plain.value.position).toBeUndefined()
     expect(plain.value.applicationLabel).toBe('Visual Studio Code')
+  })
+})
+
+// ─── Content analysis (EOL and encoding of one read window) ──────────────────
+
+/** The analysis before the single-pass rewrite, kept verbatim as the reference for the differential
+ *  check below: three passes, a fatal TextDecoder for the UTF-8 verdict. */
+function referenceAnalyzeBytes(bytes: Uint8Array): {
+  encoding: 'utf8' | 'binary'
+  eol: 'lf' | 'crlf' | 'mixed' | 'none'
+} {
+  for (const byte of bytes) {
+    if (byte === 0) return { encoding: 'binary', eol: 'none' }
+  }
+  const hasBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+  const body = hasBom ? bytes.slice(3) : bytes
+  let validUtf8 = true
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(body)
+  } catch {
+    validUtf8 = false
+  }
+  let lf = 0
+  let crlf = 0
+  for (const [index, byte] of bytes.entries()) {
+    if (byte !== 0x0a) continue
+    if (index > 0 && bytes[index - 1] === 0x0d) crlf += 1
+    else lf += 1
+  }
+  const eol = lf + crlf === 0 ? 'none' : lf > 0 && crlf > 0 ? 'mixed' : crlf > 0 ? 'crlf' : 'lf'
+  return { encoding: validUtf8 ? 'utf8' : 'binary', eol }
+}
+
+describe('content analysis: EOL and encoding of a read window', () => {
+  const encode = (text: string) => new TextEncoder().encode(text)
+
+  test('pins the result for empty, binary, UTF-8, CRLF and mixed windows', () => {
+    expect(analyzeBytes(new Uint8Array())).toEqual({ encoding: 'utf8', eol: 'none' })
+    expect(analyzeBytes(encode('plain text\n'))).toEqual({ encoding: 'utf8', eol: 'lf' })
+    expect(analyzeBytes(encode('a\r\nb\r\n'))).toEqual({ encoding: 'utf8', eol: 'crlf' })
+    expect(analyzeBytes(encode('a\nb\r\n'))).toEqual({ encoding: 'utf8', eol: 'mixed' })
+    // A carriage return that no newline follows is not an EOL.
+    expect(analyzeBytes(encode('lone\rcarriage\n'))).toEqual({ encoding: 'utf8', eol: 'lf' })
+    expect(analyzeBytes(encode('no newline at all'))).toEqual({ encoding: 'utf8', eol: 'none' })
+    // A NUL anywhere makes the window binary with no EOL, whatever else it holds.
+    expect(analyzeBytes(Uint8Array.of(0x00, 0x61))).toEqual({ encoding: 'binary', eol: 'none' })
+    expect(analyzeBytes(Uint8Array.of(0x61, 0x0d, 0x0a, 0x00))).toEqual({
+      encoding: 'binary',
+      eol: 'none',
+    })
+    expect(analyzeBytes(Uint8Array.of(0x61, 0x0a, 0xff))).toEqual({ encoding: 'binary', eol: 'lf' })
+  })
+
+  test('a byte-order mark is a valid prefix and never changes the verdict', () => {
+    const bom = Uint8Array.of(0xef, 0xbb, 0xbf)
+    const withBom = (rest: Uint8Array) => new Uint8Array([...bom, ...rest])
+    expect(analyzeBytes(withBom(encode('bom text\n')))).toEqual({ encoding: 'utf8', eol: 'lf' })
+    expect(analyzeBytes(bom)).toEqual({ encoding: 'utf8', eol: 'none' })
+    expect(analyzeBytes(withBom(Uint8Array.of(0xff)))).toEqual({ encoding: 'binary', eol: 'none' })
+  })
+
+  test('UTF-8 is judged by the decoder rules: valid multi-byte text passes, malformed forms do not', () => {
+    expect(analyzeBytes(encode('é€😀 世界\n'))).toEqual({ encoding: 'utf8', eol: 'lf' })
+    const malformed: number[][] = [
+      [0x80], // a continuation byte with no lead
+      [0xc0, 0x80], // an overlong encoding of NUL: the byte 0x00 never appears, the form is refused
+      [0xe0, 0x80, 0x80], // overlong three-byte form
+      [0xed, 0xa0, 0x80], // encoded surrogate
+      [0xf4, 0x90, 0x80, 0x80], // past U+10FFFF
+      [0xf5, 0x80, 0x80, 0x80], // lead byte no sequence uses
+      [0xe2, 0x82], // sequence cut off at the end of the window
+    ]
+    for (const bytes of malformed) {
+      expect([bytes, analyzeBytes(Uint8Array.of(...bytes)).encoding]).toEqual([bytes, 'binary'])
+    }
+  })
+
+  test('matches the decoder-based reference on every byte pair and on random windows', () => {
+    const inputs: Uint8Array[] = []
+    for (let first = 0; first < 256; first += 1) {
+      for (let second = 0; second < 256; second += 1) {
+        inputs.push(Uint8Array.of(first, second))
+        inputs.push(Uint8Array.of(0xef, 0xbb, 0xbf, first, second))
+      }
+    }
+    // Deterministic windows built from the bytes that decide the verdict, plus a few that do not.
+    const alphabet = [
+      0x00, 0x0a, 0x0d, 0x20, 0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc2, 0xdf,
+      0xe0, 0xe1, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf4, 0xf5, 0xff, 0xbb,
+    ]
+    let state = 20260427
+    const next = () => {
+      state = (Math.imul(state, 1103515245) + 12345) >>> 0
+      return state / 4294967296
+    }
+    for (let window = 0; window < 20_000; window += 1) {
+      const length = Math.floor(next() * 12)
+      inputs.push(
+        Uint8Array.from({ length }, () =>
+          next() < 0.9 ? alphabet[Math.floor(next() * alphabet.length)]! : Math.floor(next() * 256)
+        )
+      )
+    }
+    const mismatches = inputs.filter(
+      (bytes) =>
+        JSON.stringify(analyzeBytes(bytes)) !== JSON.stringify(referenceAnalyzeBytes(bytes))
+    )
+    expect(mismatches.map((bytes) => [...bytes])).toEqual([])
+    expect(inputs.length).toBeGreaterThan(85_000)
   })
 })
