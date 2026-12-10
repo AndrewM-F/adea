@@ -93,6 +93,11 @@ import { pinRelayPrimary } from './relay-pin'
 import type { startPiDeviceSync } from './sync'
 import type { HarnessSessionAccess } from './sync/harness-sessions'
 import type { PiDeviceSyncHandle } from './sync/surface'
+import {
+  createPiHostWorkspaceFoldersKeeper,
+  piHostWorkspaceFoldersPath,
+  type PiHostWorkspaceFolder,
+} from './workspace-folders'
 
 /**
  * The pi-host bundle this app version runs, pinned (pi-host-pin.json) by the Control Plane release
@@ -258,6 +263,11 @@ export function createPiDeviceManager(
      */
     peerDevHost?: () => PeerDevHost | undefined
     /**
+     * The workspace's project folders, which the host's researcher children may read (read-only).
+     * Read every few seconds while the manager runs; without it the host shares no folders.
+     */
+    workspaceFolders?: () => readonly PiHostWorkspaceFolder[]
+    /**
      * A machine that is not on the keyring yet asks the manager devices to add its key. While it
      * waits this names the code the person matches on any of them, and those devices by name
      * (`waiting`); it says `enrolled` once a manager signed the key in.
@@ -372,6 +382,18 @@ export function createPiDeviceManager(
   const listApprovers = options.start?.approvers ?? relayApprovers
   const setManager = options.start?.setManager ?? setRelayDeviceManager
   const startSync = options.start?.sync ?? loadPiDeviceSync
+  const foldersKeeper = options.workspaceFolders
+    ? createPiHostWorkspaceFoldersKeeper({
+        path: piHostWorkspaceFoldersPath(options.dataDir),
+        folders: options.workspaceFolders,
+      })
+    : undefined
+  /** The folders file, written before each host starts and kept current while the manager runs. */
+  const workspaceFoldersFile = () => {
+    if (!foldersKeeper) return {}
+    foldersKeeper.start()
+    return { workspaceFoldersFile: piHostWorkspaceFoldersPath(options.dataDir) }
+  }
   const syncTarget = () =>
     typeof options.deviceSync === 'function' ? options.deviceSync() : options.deviceSync
   let running:
@@ -639,6 +661,7 @@ export function createPiDeviceManager(
       // Every host opens the wraps a manager made for this machine: any manager may start a version.
       contentKeyWrapsFile: hostContentKeyWrapsPath(options.dataDir, pairing),
       keyringHeadFile: keyringHeadPath(keyringStatePath),
+      ...workspaceFoldersFile(),
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
@@ -944,6 +967,7 @@ export function createPiDeviceManager(
       // failed with LOCAL_HOST_KEYRING_REFUSED. No desktop keyring backs a device-local pairing, so
       // the file stays absent and the host anchors its first keyring to this machine's own key.
       keyringHeadFile: keyringHeadPath(relayKeyringStatePath(options.dataDir, pairing)),
+      ...workspaceFoldersFile(),
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
@@ -1128,6 +1152,7 @@ export function createPiDeviceManager(
     },
     stop() {
       managerStopped = true
+      foldersKeeper?.stop()
       generation += 1
       if (managerStopPromise) return managerStopPromise
       managerStopPromise = stopRunning().finally(() => {
