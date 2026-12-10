@@ -192,17 +192,21 @@ export function liveInstanceRunning({
   run,
   checkout,
   selfPid = process.pid,
+  parentPid = process.ppid,
 }: {
   run: Run
   checkout: string
   selfPid?: number
+  parentPid?: number
 }): boolean {
   const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
   if (result.status !== 0) return false
   // A runner owns the instance, whether or not its shell exists yet: it holds the ports, the window's
-  // web data and the lease, and a second one would race it.
+  // web data and the lease, and a second one would race it. The launcher wrapper that started this
+  // runner (live-main.ts) matches the same pattern, so it is not another instance: counting it would
+  // make every launch through the wrapper exit as "already running".
   return parseProcessTable(result.output).some(
-    (row) => row.pid !== selfPid && RUNNER_COMMAND.test(row.command)
+    (row) => row.pid !== selfPid && row.pid !== parentPid && RUNNER_COMMAND.test(row.command)
   )
 }
 

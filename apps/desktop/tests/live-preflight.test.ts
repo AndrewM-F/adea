@@ -167,6 +167,25 @@ describe('developer app preflight', () => {
       expect(liveInstanceRunning({ run, checkout: '/repo' })).toBe(false)
     })
 
+    test('the launcher wrapper that started this runner is not a second instance', () => {
+      const wrapper = '/repo/apps/desktop/scripts/live-main.ts --hosted'
+      const { run } = fakeRun({ ps: psTable([700, 1, wrapper], [process.pid, 700, RUNNER]) })
+      expect(liveInstanceRunning({ run, checkout: '/repo', parentPid: 700 })).toBe(false)
+    })
+
+    test('another live runner is still seen past the wrapper that started this one', () => {
+      const wrapper = '/repo/apps/desktop/scripts/live-main.ts --hosted'
+      const { run } = fakeRun({
+        ps: psTable(
+          [600, 1, wrapper],
+          [601, 600, RUNNER],
+          [700, 1, wrapper],
+          [process.pid, 700, RUNNER]
+        ),
+      })
+      expect(liveInstanceRunning({ run, checkout: '/repo', parentPid: 700 })).toBe(true)
+    })
+
     test('reaping is idempotent and tolerates already-dead pids', () => {
       const signalled = []
       const killed = reapProcesses({
