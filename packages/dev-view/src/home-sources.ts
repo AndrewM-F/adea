@@ -238,6 +238,28 @@ export function homeApprovalHeadline(who: string, prompt: string): string {
     : `${who}: ${line}`
 }
 
+const TOOL_VERBS: Readonly<Record<string, string>> = {
+  bash: 'run',
+  shell: 'run',
+  edit: 'edit',
+  multiedit: 'edit',
+  write: 'write',
+  read: 'read',
+  webfetch: 'fetch',
+}
+
+/**
+ * A terminal agent's terse tool request ("approve Bash: git merge feat/checkout") as a sentence:
+ * "Claude Code wants to run git merge feat/checkout". Other words are left as the agent said them.
+ */
+function toolRequestHeadline(who: string, said: string): string | undefined {
+  const match = /^approve ([A-Za-z][\w.-]*):\s*(.+)$/i.exec(said)
+  if (!match) return undefined
+  const [, tool = '', detail = ''] = match
+  const verb = TOOL_VERBS[tool.toLowerCase()]
+  return verb ? `${who} wants to ${verb} ${detail}` : `${who} wants to use ${tool}: ${detail}`
+}
+
 /** One line of a program's own words, for a Needs you headline. */
 function oneLine(text: string | undefined): string | undefined {
   const line = text?.replace(/\s+/g, ' ').trim()
@@ -251,7 +273,7 @@ function oneLine(text: string | undefined): string | undefined {
  */
 export function homeNeedHeadline(who: string, need: string | undefined, words?: string): string {
   const said = oneLine(words)
-  if (said) return said
+  if (said) return toolRequestHeadline(who, said) ?? said
   switch (need) {
     case 'Approval':
       return `${who} is waiting for your approval`

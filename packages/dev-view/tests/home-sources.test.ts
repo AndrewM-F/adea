@@ -195,7 +195,7 @@ describe('running and recent sessions', () => {
       },
     ]
     expect(homeAttentionItems([], catalog, terminals)).toEqual([
-      expect.objectContaining({ who: 'Claude Code', title: 'approve Bash: git merge' }),
+      expect.objectContaining({ who: 'Claude Code', title: 'Claude Code wants to run git merge' }),
     ])
     reportTerminalAgent('t9', undefined)
   })
@@ -207,6 +207,15 @@ describe('running and recent sessions', () => {
     expect(homeNeedHeadline('Codex', 'Reply')).toBe('Codex is waiting for your reply')
     expect(homeNeedHeadline('Antigravity', 'Sign-in')).toBe('Antigravity needs you to sign in')
     expect(homeNeedHeadline('Pi', undefined)).toBe('Pi is waiting for you')
+    expect(homeNeedHeadline('Claude Code', 'Approval', 'approve Edit: src/cart.ts')).toBe(
+      'Claude Code wants to edit src/cart.ts'
+    )
+    expect(homeNeedHeadline('Claude Code', 'Approval', 'approve mcp__gitlab: list MRs')).toBe(
+      'Claude Code wants to use mcp__gitlab: list MRs'
+    )
+    expect(homeNeedHeadline('Pi', 'Reply', 'Which branch should I use?')).toBe(
+      'Which branch should I use?'
+    )
   })
 
   test('sessions waiting on the user become Needs you items that open the session', () => {
