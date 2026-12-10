@@ -2666,18 +2666,19 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   from project" too. A refusal shows the runtime's reason. With more than one
   folder here, each checkout row names its folder beside its branch.
 - **Project icon** (adea#326): a row whose project has no chosen icon (no key,
-  or `folder`) wears its location's automatic icon: a cloud machine a cloud
-  whatever it runs, else the OS the host itself reported (this computer's
-  runtime and webview; SSH machines report none yet), else a generic machine,
-  never an OS guessed from a host name. The glyphs are Lucide's (cloud, apple,
-  a four-pane grid, a terminal, a server); Adea's design system ships no OS
-  marks and the vendors' logos are not used. A chosen icon is never replaced,
-  by migration or by host changes; project settings offer "Use automatic
-  icon", which stores the default key. Either way the icon's hover and the
-  row's screen reader words name the machine (its nickname), its OS when
-  reported, the folder and whether it can be reached ("devbox · Linux ·
-  /srv/app · unreachable"); an unreachable machine's automatic icon is drawn
-  in the destructive tone.
+  or `folder`) wears its location's automatic folder icon: a cloud machine a
+  cloud folder whatever it runs, else the OS the host itself reported (this
+  computer's runtime and webview; SSH machines report none yet), else a server
+  folder, never an OS guessed from a host name. The icons come from the
+  Catppuccin icon set (`folder-cloud`, `folder-macos`, `folder-windows`,
+  `folder-linux`, `folder-server`, with their `-open` variants when expanded),
+  matching the Files tree's folders with the platform badge on the folder. A
+  chosen icon is never replaced, by migration or by host changes; project
+  settings offer "Use automatic icon", which stores the default key. Either way
+  the icon's hover and the row's screen reader words name the machine (its
+  nickname), its OS when reported, the folder and whether it can be reached
+  ("devbox · Linux · /srv/app · unreachable"); an unreachable machine's
+  automatic icon dims the folder and shows a destructive indicator dot.
 - **Counts** for collapsed workspaces and the "Needs you" strip add the
   desktop `dev.summary.workspaces` counts (polled by the desktop lane every
   60s while the document is visible and again when it becomes visible) to the
@@ -7251,8 +7252,14 @@ the spawn and the process; the harness register only binds and observes:
   a NEW terminal bound to the session — the same Core terminal-create
   path, worktree-resolved cwd, registry and input-authority registration as
   `dev.terminal.create` — whose process is the host-resolved installation
-  executable identity alone (`argv[0]` with no extra arguments; never
-  renderer-supplied argv, never shell interpolation). The spawned harness is
+  executable identity with host-built flags and scoped environment (never
+  renderer-supplied argv, never mutating native config files): native-config
+  isolation where applicable, per-family fullscreen TUI defaults (`CLAUDE_CODE_NO_FLICKER=1`
+  for Claude Code, `-c tui.alternate_screen="always"` for Codex,
+  `--settings '{"altScreenMode":"always"}'` for Antigravity, `HERMES_TUI=1` for
+  Hermes, `KIRO_CHAT_UI=tui` for Kiro; families that already default to
+  fullscreen or lack a per-launch override take none), validated model/effort
+  options, and conversation handoff flags. The spawned harness is
   therefore a first-class terminal process: listed by `dev.terminal.list`,
   writable through the guarded input authority, and prompt-deliverable
   through the same fenced path as any PTY-backed launch.

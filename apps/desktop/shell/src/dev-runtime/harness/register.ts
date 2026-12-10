@@ -89,6 +89,7 @@ import {
   checkLaunchOptions,
   harnessConversationArgs,
   harnessLaunchArgs,
+  harnessTerminalFullscreenDefaults,
   isHarnessConversationId,
   resumesHarnessConversation,
 } from './launch-options'
@@ -1961,18 +1962,21 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       })
       if (!isolation.ok)
         throw devError('spawn_failed', `the harness did not start: ${isolation.message}`)
+      const fullscreen = harnessTerminalFullscreenDefaults(installation.family)
+      const terminalEnv = { ...fullscreen.env, ...isolation.env }
       const spawn = await input.spawnHarnessTerminal({
         runtimeSessionId: params.session.id,
         worktreeId: params.session.worktreeId,
         shell: installation.executableIdentity,
         args: [
           ...isolation.args,
+          ...fullscreen.args,
           ...harnessLaunchArgs(installation.family, options),
           ...(terminalConversation
             ? harnessConversationArgs(installation.family, terminalConversation)
             : []),
         ],
-        ...(Object.keys(isolation.env).length > 0 ? { env: isolation.env } : {}),
+        ...(Object.keys(terminalEnv).length > 0 ? { env: terminalEnv } : {}),
         ...(account?.connection === 'workspace'
           ? { launchCredential: { envKey: account.envKey, secret: account.readSecret() } }
           : {}),
