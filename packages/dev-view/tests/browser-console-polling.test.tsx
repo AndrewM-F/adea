@@ -1,0 +1,261 @@
+// The console tool reads its lane's diagnostics while it is open and the page is visible. Each read
+// takes only the rows the host added (diagnostics-tail.ts); a hidden page reads nothing until it
+// shows again, then takes the rows it missed. The DOM is registered before the components load, as
+// in the other pane tests.
+import { afterAll, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { Loading } = await import('solid-js')
+const { BrowserPane } = await import('../src/browser/browser-pane')
+type DevRuntimeService = import('../src/platform').DevRuntimeService
+type DevUtilityContext = import('../src/utility-context').DevUtilityContext
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const SCOPE: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+const until = async (predicate: () => boolean) => {
+  const expires = performance.now() + 2_500
+  while (!predicate() && performance.now() < expires) await settle()
+  expect(predicate()).toBe(true)
+}
+
+/**
+ * The lane's ring as the host keeps it: ids count up for every row, the oldest rows go first once
+ * the ring is full, and a cursor is a position in the rows the ring holds now.
+ */
+function hostRing(initial: number, capacity = 2000) {
+  let ordinal = 0
+  const entries: Array<{ id: string; level: string; category: string; message: string }> = []
+  const append = (count: number) => {
+    for (let index = 0; index < count; index += 1) {
+      ordinal += 1
+      entries.push({
+        id: `diag-${ordinal}`,
+        level: 'info',
+        category: 'console',
+        message: `row ${ordinal}`,
+      })
+      if (entries.length > capacity) entries.splice(0, entries.length - capacity)
+    }
+  }
+  append(initial)
+  return {
+    append,
+    page(cursor: string | undefined, limit = 500) {
+      const offset = cursor ? Number.parseInt(cursor, 10) || 0 : 0
+      if (offset >= entries.length) return { items: [] }
+      const pageSize = Math.min(Math.max(limit, 1), 500)
+      const items = entries.slice(offset, offset + pageSize)
+      return offset + pageSize < entries.length
+        ? { items, nextCursor: String(offset + pageSize) }
+        : { items }
+    },
+  }
+}
+
+function fakeRuntime(
+  ring: ReturnType<typeof hostRing>,
+  beforeDiagnosticsReply?: (
+    cursor: string | undefined,
+    page: ReturnType<ReturnType<typeof hostRing>['page']>
+  ) => Promise<void> | undefined
+) {
+  const commands: DevCommand[] = []
+  const lane = {
+    id: 'lane-1',
+    scope: SCOPE,
+    runtimeSessionId: 'session-1',
+    kind: 'task_owned',
+    state: 'ready',
+    generation: 1,
+    automationOwner: 'agent',
+    profileId: 'profile-000000000000000000',
+  }
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    capabilitySnapshot: async () => {
+      throw new Error('not used')
+    },
+    streams: () => ({
+      connect: () => ({ open: true, send: () => undefined, close: () => undefined }),
+    }),
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      commands.push(command)
+      const ok = (value: unknown) =>
+        ({
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value,
+        }) as DevReply
+      switch (command.operation) {
+        case 'dev.browser.lanes':
+          return ok({ items: [lane] })
+        case 'dev.browser.attach':
+        case 'dev.browser.input':
+          return ok({ id: `grant-${command.requestId}`, expiresAt: '2099-01-01T00:00:00Z' })
+        case 'dev.browser.diagnostics': {
+          const body = command.body as { cursor?: string; limit?: number }
+          const page = ring.page(body.cursor, body.limit)
+          await beforeDiagnosticsReply?.(body.cursor, page)
+          return ok(page)
+        }
+        default:
+          return ok({ items: [] })
+      }
+    },
+  } as unknown as DevRuntimeService
+  return { runtime, commands }
+}
+
+/** Opens the console tool from the More menu, the way a person does. */
+async function openConsole(container: HTMLElement) {
+  const trigger = container.querySelector('[aria-label="More browser actions"]') as HTMLElement
+  trigger.click()
+  for (let tick = 0; tick < 3; tick += 1) await settle()
+  const entry = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (element) => element.textContent?.trim() === 'Open DevTools'
+  ) as HTMLElement | undefined
+  if (!entry) throw new Error('no Open DevTools in the More menu')
+  entry.click()
+  for (let tick = 0; tick < 3; tick += 1) await settle()
+}
+
+/** Makes the document hidden (or visible again) and tells the listeners so. */
+function setPageHidden(hidden: boolean) {
+  const state = hidden ? 'hidden' : 'visible'
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+function mountPane(runtime: DevRuntimeService) {
+  const context = (): DevUtilityContext => ({
+    view: 'dev',
+    runtime,
+    scope: SCOPE,
+    projectId: 'project-1',
+    runtimeSessionId: 'session-1',
+    sessionGeneration: 1,
+    revision: 1,
+  })
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <Loading fallback={null}>
+        <BrowserPane context={context} />
+      </Loading>
+    ),
+    container
+  )
+  return { container, dispose }
+}
+
+describe('console tool reads its lane diagnostics while it is shown', () => {
+  test('an open console takes the rows added since its last read, and shows the newest', async () => {
+    const ring = hostRing(3)
+    const { runtime, commands } = fakeRuntime(ring)
+    const { container, dispose } = mountPane(runtime)
+    for (let tick = 0; tick < 5; tick += 1) await settle()
+    await openConsole(container)
+    const reads = () =>
+      commands.filter((command) => command.operation === 'dev.browser.diagnostics')
+    const baseline = reads().length
+    ring.append(2)
+    // The next interval tick (1.5 s) reads from the newest row taken, which comes back first.
+    await Bun.sleep(1_700)
+    expect(reads().length).toBeGreaterThan(baseline)
+    const lastRead = reads().at(-1)
+    expect((lastRead?.body as { cursor?: string } | undefined)?.cursor).toBe('2')
+    const shown = [...container.querySelectorAll('.dev-browser__diagnostic')].map(
+      (row) => row.textContent ?? ''
+    )
+    expect(shown.at(-1)).toContain('row 5')
+    expect(shown).toHaveLength(5)
+    dispose()
+  })
+
+  test('a superseded full-ring read does not roll back the next poll cursor', async () => {
+    const ring = hostRing(2_000)
+    const olderReply = Promise.withResolvers<void>()
+    let olderPageWaiting = false
+    const { runtime, commands } = fakeRuntime(ring, (cursor, page) => {
+      if (cursor === '1500' && page.items.at(-1)?.id === 'diag-2005') {
+        olderPageWaiting = true
+        return olderReply.promise
+      }
+      return undefined
+    })
+    const { container, dispose } = mountPane(runtime)
+    const diagnosticsReads = () =>
+      commands.filter((command) => command.operation === 'dev.browser.diagnostics')
+    const lastShown = () =>
+      [...container.querySelectorAll('.dev-browser__diagnostic')].at(-1)?.textContent
+    try {
+      for (let tick = 0; tick < 5; tick += 1) await settle()
+      await openConsole(container)
+      await until(() => lastShown()?.includes('row 2000') === true)
+
+      ring.append(5)
+      await until(() => olderPageWaiting)
+      ring.append(10)
+      await until(() => lastShown()?.includes('row 2015') === true)
+
+      olderReply.resolve()
+      for (let tick = 0; tick < 3; tick += 1) await settle()
+      const baseline = diagnosticsReads().length
+      await until(() => diagnosticsReads().length > baseline)
+      for (let tick = 0; tick < 3; tick += 1) await settle()
+      expect(lastShown()).toContain('row 2015')
+      expect(
+        diagnosticsReads()
+          .slice(baseline)
+          .map(({ body }) => (body as { cursor?: string }).cursor)
+      ).toEqual(['1999'])
+    } finally {
+      olderReply.resolve()
+      dispose()
+    }
+  }, 12_000)
+
+  test('a hidden page reads nothing, and shows the rows it missed once visible again', async () => {
+    const ring = hostRing(3)
+    const { runtime, commands } = fakeRuntime(ring)
+    const { container, dispose } = mountPane(runtime)
+    for (let tick = 0; tick < 5; tick += 1) await settle()
+    await openConsole(container)
+    const reads = () =>
+      commands.filter((command) => command.operation === 'dev.browser.diagnostics')
+    setPageHidden(true)
+    for (let tick = 0; tick < 3; tick += 1) await settle()
+    const whileHidden = reads().length
+    ring.append(2)
+    await Bun.sleep(1_700)
+    expect(reads().length).toBe(whileHidden)
+    setPageHidden(false)
+    await Bun.sleep(1_700)
+    expect(reads().length).toBeGreaterThan(whileHidden)
+    const shown = [...container.querySelectorAll('.dev-browser__diagnostic')].map(
+      (row) => row.textContent ?? ''
+    )
+    expect(shown.at(-1)).toContain('row 5')
+    dispose()
+    setPageHidden(false)
+  })
+})

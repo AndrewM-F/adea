@@ -1,6 +1,12 @@
 /*
  * The console tool shows a lane's newest diagnostics. The host pages its ring oldest first, so
  * the pane follows the cursor to the end (a bounded number of pages) and keeps the latest rows.
+ *
+ * The host's cursor is a position in its ring, not a row id, and the ring drops its oldest rows as
+ * it fills. So a position names a different row once rows were dropped. The pane keeps how many
+ * ring rows it has taken and reads on from the newest one it holds: that row comes back first, and
+ * when it does not, the ring moved (or the lane was replaced) and the pane reads the ring from its
+ * start. Row ids (`diag-N`) are monotonic per lane, so the newest id identifies the row.
  */
 
 /** Rows per page asked of the host (its maximum). */
@@ -17,18 +23,68 @@ export type DiagnosticsTailPage<Item> = Readonly<{
   nextCursor?: string
 }>
 
-export async function readDiagnosticsTail<Item>(
-  read: (cursor: string | undefined) => Promise<DiagnosticsTailPage<Item> | undefined>
-): Promise<readonly Item[]> {
+export type DiagnosticsTailRead<Item> = (
+  cursor: string | undefined
+) => Promise<DiagnosticsTailPage<Item> | undefined>
+
+/** What the pane holds of a lane's ring: its newest rows, and how many ring rows it has taken. */
+export type DiagnosticsTail<Item> = Readonly<{
+  /** The newest `DIAGNOSTICS_SHOWN` rows, oldest first; the last one is the newest row taken. */
+  items: readonly Item[]
+  /** Ring rows taken since the ring's start, dropped rows included. */
+  taken: number
+}>
+
+/** Reads the ring from its start: the first read of a lane, and any read after the ring moved. */
+async function readRingFromStart<Item>(
+  read: DiagnosticsTailRead<Item>
+): Promise<DiagnosticsTail<Item>> {
   const items: Item[] = []
+  let taken = 0
   let cursor: string | undefined
   for (let index = 0; index < MAX_PAGES; index += 1) {
     const page = await read(cursor)
     if (!page) break
     items.push(...page.items)
+    taken += page.items.length
     if (items.length > DIAGNOSTICS_SHOWN) items.splice(0, items.length - DIAGNOSTICS_SHOWN)
     if (!page.nextCursor || page.nextCursor === cursor) break
     cursor = page.nextCursor
   }
-  return items
+  return { items, taken }
+}
+
+export async function readDiagnosticsTail<Item>(
+  read: DiagnosticsTailRead<Item>
+): Promise<readonly Item[]> {
+  return (await readRingFromStart(read)).items
+}
+
+/**
+ * The tail after the host has added rows: reads only the rows past `previous`, and falls back to the
+ * ring's start when there is no `previous` or the rows it holds are no longer where it expects them.
+ * A refused read keeps what the pane holds.
+ */
+export async function advanceDiagnosticsTail<Item extends { id: string }>(
+  previous: DiagnosticsTail<Item> | undefined,
+  read: DiagnosticsTailRead<Item>
+): Promise<DiagnosticsTail<Item>> {
+  let newest = previous?.items.at(-1)
+  if (previous === undefined || newest === undefined) return readRingFromStart(read)
+  const items = [...previous.items]
+  let taken = previous.taken
+  for (let index = 0; index < MAX_PAGES; index += 1) {
+    // Starts at the newest row taken, which must come back first: any other row means the ring moved.
+    const page = await read(String(taken - 1))
+    if (!page) break
+    if (page.items[0]?.id !== newest.id) return readRingFromStart(read)
+    const fresh = page.items.slice(1)
+    if (fresh.length === 0) break
+    items.push(...fresh)
+    taken += fresh.length
+    newest = fresh[fresh.length - 1]!
+    if (items.length > DIAGNOSTICS_SHOWN) items.splice(0, items.length - DIAGNOSTICS_SHOWN)
+    if (!page.nextCursor) break
+  }
+  return { items, taken }
 }
