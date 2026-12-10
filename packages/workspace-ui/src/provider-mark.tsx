@@ -49,11 +49,13 @@ const aliases: Readonly<Record<string, string>> = {
   claude: 'anthropic',
   chatgpt: 'openai',
   codex: 'openai',
+  moonshot: 'moonshotai',
 }
 
 const harnessMarks: Readonly<Record<string, string>> = {
   openai: 'codex',
   antigravity: 'antigravity',
+  kilo: 'kilo',
   opencode: 'opencode',
   'opencode-go': 'opencode',
   cursor: 'cursor',

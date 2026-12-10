@@ -24,6 +24,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { For, Show, createSignal, onSettled } from 'solid-js'
 
 import {
+  formatUsageBalance,
   tightestUsageWindow,
   type UsageLimitAccount,
   type UsageLimitProvider,
@@ -39,11 +40,21 @@ const MARKS: Record<UsageLimitProvider, string> = {
   antigravity: 'antigravity',
   cursor: 'cursor',
   opencode: 'opencode',
+  minimax: 'minimax',
+  deepseek: 'deepseek',
+  openrouter: 'openrouter',
+  moonshot: 'moonshot',
+  kilo: 'kilo',
 }
 
 const KEY_LABELS: Partial<Record<UsageLimitProvider, string>> = {
   cursor: 'cursor.com session cookie',
   opencode: 'OpenCode API key',
+  minimax: 'MiniMax API key',
+  deepseek: 'DeepSeek API key',
+  openrouter: 'OpenRouter API key',
+  moonshot: 'Moonshot API key',
+  kilo: 'Kilo API key',
 }
 
 /**
@@ -61,14 +72,14 @@ export function usageConnectedElsewhere(
   if (signedIn('claude-code')) found.add('claude')
   if (signedIn('codex')) found.add('codex')
   if (signedIn('antigravity')) found.add('antigravity')
-  if (
-    signedIn('opencode') ||
-    keys.some(
-      (key) =>
-        (key.provider === 'opencode-go' || key.provider === 'opencode') && key.status === 'active'
-    )
-  )
-    found.add('opencode')
+  if (signedIn('kilo')) found.add('kilo')
+  const hasActiveKey = (ids: readonly string[]) =>
+    keys.some((key) => ids.includes(key.provider) && key.status === 'active')
+  if (signedIn('opencode') || hasActiveKey(['opencode-go', 'opencode'])) found.add('opencode')
+  if (hasActiveKey(['minimax', 'minimax-cn'])) found.add('minimax')
+  if (hasActiveKey(['deepseek'])) found.add('deepseek')
+  if (hasActiveKey(['openrouter'])) found.add('openrouter')
+  if (hasActiveKey(['moonshotai', 'moonshotai-cn', 'kimi-coding'])) found.add('moonshot')
   return found
 }
 
@@ -94,13 +105,23 @@ export function usageLimitSummary(
   if (connectedOnly(account, elsewhere)) return 'No usage limits read'
   const plan = account.plan ? `${account.plan} · ` : ''
   // A failed read keeps the last good figures, followed by why the latest read failed.
-  if ((account.state === 'ok' || account.stale) && account.windows.length > 0)
+  if (
+    (account.state === 'ok' || account.stale) &&
+    (account.windows.length > 0 || account.balance !== undefined)
+  ) {
+    const balancePart = account.balance
+      ? account.balance.limit !== undefined && account.balance.limit > 0
+        ? `${formatUsageBalance(account.balance)} of ${formatUsageBalance({ remaining: account.balance.limit, currency: account.balance.currency })} left`
+        : `${formatUsageBalance(account.balance)} left`
+      : undefined
     return `${plan}${[
+      ...(balancePart ? [balancePart] : []),
       ...leadingTightest(account.windows).map(
         (window) => `${window.label} ${Math.round(100 - window.usedPercent)}% left`
       ),
       ...(account.stale && account.message ? [account.message] : []),
     ].join(' · ')}`
+  }
   if (account.state === 'off')
     return account.needsConsent ? account.source : `${account.source} · Off`
   return `${plan}${account.message ?? account.source}`

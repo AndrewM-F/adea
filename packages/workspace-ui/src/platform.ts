@@ -747,7 +747,38 @@ export type DefaultEditorService = Readonly<{
   setFileOpener(extension: string, id: string | null): Promise<DefaultEditorState>
 }>
 
-export type UsageLimitProvider = 'claude' | 'codex' | 'antigravity' | 'cursor' | 'opencode'
+export type UsageLimitProvider =
+  | 'claude'
+  | 'codex'
+  | 'antigravity'
+  | 'cursor'
+  | 'opencode'
+  | 'minimax'
+  | 'deepseek'
+  | 'openrouter'
+  | 'moonshot'
+  | 'kilo'
+
+export type UsageLimitKind = 'subscription' | 'api_credits'
+
+export type UsageLimitBalance = Readonly<{
+  remaining: number
+  currency: string
+  limit?: number
+  spent?: number
+}>
+
+/** Formats a credit/cash balance for Home and Settings (`$14.20`, `¥42.50`, `120 credits`). */
+export function formatUsageBalance(balance: UsageLimitBalance): string {
+  const amount = Math.max(0, balance.remaining)
+  const currency = balance.currency.toUpperCase()
+  const decimals = amount >= 100 ? 0 : 2
+  if (currency === 'USD') return `$${amount.toFixed(decimals)}`
+  if (currency === 'CNY' || currency === 'RMB') return `¥${amount.toFixed(decimals)}`
+  if (currency === 'EUR') return `€${amount.toFixed(decimals)}`
+  if (currency === 'GBP') return `£${amount.toFixed(decimals)}`
+  return `${amount.toFixed(decimals)} ${balance.currency}`
+}
 
 /** One limit window of a plan: the 5-hour session, the week, the billing month. */
 export type UsageLimitWindow = Readonly<{
@@ -758,9 +789,13 @@ export type UsageLimitWindow = Readonly<{
   resetsAt?: string
 }>
 
-/** One subscription as the desktop shell reads it (apps/desktop/shell/src/usage-limits.ts). */
+/** One subscription or API credit account as the desktop shell reads it (apps/desktop/shell/src/usage-limits.ts). */
 export type UsageLimitAccount = Readonly<{
   provider: UsageLimitProvider
+  /** Subscription quota vs API credit balance (defaults to `'subscription'`). */
+  kind?: UsageLimitKind
+  /** Provider family key used to align subscription and API columns on Home. */
+  family?: string
   label: string
   /** Where the sign-in comes from ("Claude Code sign-in", "API key"). */
   source: string
@@ -779,6 +814,8 @@ export type UsageLimitAccount = Readonly<{
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
+  /** Credit/cash balance for API-key providers. */
+  balance?: UsageLimitBalance
   /** When `windows` were read. */
   fetchedAt?: string
   /** `windows` are the last good reading; the latest read failed (`state` and `message` say why). */

@@ -65,8 +65,25 @@ export const USAGE_LIMIT_PROVIDERS = [
   'antigravity',
   'cursor',
   'opencode',
+  'minimax',
+  'deepseek',
+  'openrouter',
+  'moonshot',
+  'kilo',
 ] as const
 export type UsageLimitProvider = (typeof USAGE_LIMIT_PROVIDERS)[number]
+type UsageLimitKind = 'subscription' | 'api_credits'
+
+type UsageLimitBalance = Readonly<{
+  /** Remaining credit/cash balance in `currency`. */
+  remaining: number
+  /** ISO currency code (`USD`, `CNY`, …) or `credits`. */
+  currency: string
+  /** Spend cap or total credit pool when the provider reports one. */
+  limit?: number
+  /** Amount spent so far in `currency`. */
+  spent?: number
+}>
 
 export type UsageLimitWindow = Readonly<{
   /** `5h`, `week`, `month`, `week-opus`, … */
@@ -82,6 +99,9 @@ type UsageLimitState = 'ok' | 'off' | 'missing' | 'expired' | 'error'
 /** One provider's row; the renderer's `UsageLimitAccount` (workspace-ui platform.ts) matches it. */
 type UsageLimitAccount = Readonly<{
   provider: UsageLimitProvider
+  kind: UsageLimitKind
+  /** Provider family key used to align subscription and API columns on Home. */
+  family: string
   label: string
   /** Where the sign-in comes from, as the person knows it. */
   source: string
@@ -101,6 +121,8 @@ type UsageLimitAccount = Readonly<{
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
+  /** Credit/cash balance for API-key providers (e.g. DeepSeek, OpenRouter, Moonshot, Kilo). */
+  balance?: UsageLimitBalance
   /** When `windows` were read. */
   fetchedAt?: string
   /** `windows` are the last good reading; the latest read failed (`state` and `message` say why). */
@@ -117,6 +139,7 @@ type Reading = Readonly<{
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
+  balance?: UsageLimitBalance
   /**
    * When the figures were last true, where that is before the read: a Codex session log's line.
    * Such a reading never replaces a live one taken after it.
@@ -202,7 +225,48 @@ const LABELS: Record<UsageLimitProvider, string> = {
   antigravity: 'Antigravity',
   cursor: 'Cursor',
   opencode: 'OpenCode Go',
+  minimax: 'MiniMax',
+  deepseek: 'DeepSeek',
+  openrouter: 'OpenRouter',
+  moonshot: 'Moonshot AI',
+  kilo: 'Kilo',
 }
+
+const KINDS: Record<UsageLimitProvider, UsageLimitKind> = {
+  claude: 'subscription',
+  codex: 'subscription',
+  antigravity: 'subscription',
+  cursor: 'subscription',
+  opencode: 'subscription',
+  minimax: 'subscription',
+  deepseek: 'api_credits',
+  openrouter: 'api_credits',
+  moonshot: 'api_credits',
+  kilo: 'api_credits',
+}
+
+const FAMILIES: Record<UsageLimitProvider, string> = {
+  claude: 'claude',
+  codex: 'codex',
+  antigravity: 'antigravity',
+  cursor: 'cursor',
+  opencode: 'opencode',
+  minimax: 'minimax',
+  deepseek: 'deepseek',
+  openrouter: 'openrouter',
+  moonshot: 'moonshot',
+  kilo: 'kilo',
+}
+
+const ACCEPTS_KEY: ReadonlySet<UsageLimitProvider> = new Set([
+  'cursor',
+  'opencode',
+  'minimax',
+  'deepseek',
+  'openrouter',
+  'moonshot',
+  'kilo',
+])
 
 // ---------- small parsing helpers ----------
 
@@ -263,6 +327,22 @@ function readJsonFile(path: string): Json | undefined {
   } catch {
     return undefined
   }
+}
+
+function readAuthFileKeys(path: string, names: readonly string[]): string[] {
+  const auth = readJsonFile(path)
+  if (!auth) return []
+  const found: string[] = []
+  for (const name of names) {
+    const entry = auth[name]
+    if (isObject(entry)) {
+      const key = first(entry, ['key', 'apiKey', 'api_key', 'token'])
+      if (typeof key === 'string' && key.trim()) found.push(key.trim())
+    } else if (typeof entry === 'string' && entry.trim()) {
+      found.push(entry.trim())
+    }
+  }
+  return found
 }
 
 // ---------- provider response parsers (pure, tested on fixtures) ----------
@@ -483,6 +563,131 @@ export function parseAntigravityUsage(body: unknown): Reading {
   if (windows.length === 0)
     return { state: 'error', message: 'Antigravity returned no usage windows', windows: [] }
   return { state: 'ok', windows }
+}
+
+/** https://api.minimax.io/backend/account/token_plan/remains_percent */
+export function parseMiniMaxUsage(body: unknown, now: number): Reading {
+  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const data = isObject(body.data) ? body.data : body
+  const remains = numberOf(
+    first(data, ['remains_percent', 'remaining_percent', 'remain_percent', 'remains'])
+  )
+  if (remains === undefined)
+    return { state: 'error', message: 'No MiniMax token plan on this key', windows: [] }
+  const usedPercent = clampPercent(Math.round((100 - remains) * 10) / 10)
+  const resetAfter = numberOf(first(data, ['reset_in_seconds', 'remains_time']))
+  const resetsAt =
+    isoOf(first(data, ['reset_time', 'resets_at', 'end_time'])) ??
+    (resetAfter !== undefined ? new Date(now + resetAfter * 1000).toISOString() : undefined)
+  return {
+    state: 'ok',
+    plan: 'Token Plan',
+    windows: [
+      {
+        id: 'window',
+        label: 'Window',
+        usedPercent,
+        ...(resetsAt ? { resetsAt } : {}),
+      },
+    ],
+  }
+}
+
+/** https://api.deepseek.com/user/balance */
+export function parseDeepSeekBalance(body: unknown): Reading {
+  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const infos = Array.isArray(body.balance_infos) ? body.balance_infos.filter(isObject) : []
+  const picked = infos.find((entry) => entry.currency === 'USD') ?? infos[0]
+  if (!picked) return { state: 'error', message: 'DeepSeek returned no balance', windows: [] }
+  const total = numberOf(picked.total_balance)
+  const currency = typeof picked.currency === 'string' && picked.currency ? picked.currency : 'USD'
+  if (total === undefined)
+    return { state: 'error', message: 'DeepSeek returned no balance', windows: [] }
+  return {
+    state: 'ok',
+    windows: [],
+    balance: { remaining: Math.max(0, total), currency },
+  }
+}
+
+/** https://openrouter.ai/api/v1/key — key-scoped limit & usage. */
+export function parseOpenRouterKey(body: unknown): Reading | undefined {
+  if (!isObject(body)) return undefined
+  const data = isObject(body.data) ? body.data : body
+  const limit = numberOf(data.limit)
+  const remaining = numberOf(data.limit_remaining)
+  const spent = numberOf(data.usage)
+  if (limit === undefined || limit <= 0 || remaining === undefined) return undefined
+  const usedPercent = clampPercent(Math.round(((limit - remaining) / limit) * 1000) / 10)
+  const resetsAt = isoOf(data.limit_reset)
+  return {
+    state: 'ok',
+    windows: [
+      {
+        id: 'limit',
+        label: 'Limit',
+        usedPercent,
+        ...(resetsAt ? { resetsAt } : {}),
+      },
+    ],
+    balance: {
+      remaining: Math.max(0, remaining),
+      currency: 'USD',
+      limit,
+      ...(spent !== undefined ? { spent: Math.max(0, spent) } : {}),
+    },
+  }
+}
+
+/** https://openrouter.ai/api/v1/credits — account credit pool. */
+export function parseOpenRouterCredits(body: unknown): Reading {
+  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const data = isObject(body.data) ? body.data : body
+  const total = numberOf(data.total_credits)
+  const spent = numberOf(data.total_usage)
+  if (total === undefined || spent === undefined)
+    return { state: 'error', message: 'OpenRouter returned no credit balance', windows: [] }
+  const remaining = Math.max(0, total - spent)
+  const usedPercent = total > 0 ? clampPercent(Math.round((spent / total) * 1000) / 10) : 0
+  return {
+    state: 'ok',
+    windows: total > 0 ? [{ id: 'credits', label: 'Credits', usedPercent }] : [],
+    balance: {
+      remaining,
+      currency: 'USD',
+      ...(total > 0 ? { limit: total } : {}),
+      spent: Math.max(0, spent),
+    },
+  }
+}
+
+/** https://api.moonshot.ai/v1/users/me/balance */
+export function parseMoonshotBalance(body: unknown): Reading {
+  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const data = isObject(body.data) ? body.data : body
+  const available = numberOf(first(data, ['available_balance', 'cash_balance']))
+  if (available === undefined)
+    return { state: 'error', message: 'Moonshot returned no balance', windows: [] }
+  return {
+    state: 'ok',
+    windows: [],
+    balance: { remaining: Math.max(0, available), currency: 'USD' },
+  }
+}
+
+/** https://api.kilo.ai/api/profile/balance */
+export function parseKiloBalance(body: unknown): Reading {
+  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const data = isObject(body.data) ? body.data : body
+  const remaining = numberOf(first(data, ['balance', 'credits', 'remaining']))
+  if (remaining === undefined)
+    return { state: 'error', message: 'Kilo returned no balance', windows: [] }
+  const currency = typeof data.currency === 'string' && data.currency ? data.currency : 'USD'
+  return {
+    state: 'ok',
+    windows: [],
+    balance: { remaining: Math.max(0, remaining), currency },
+  }
 }
 
 function planName(value: string): string | undefined {
@@ -812,10 +1017,71 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           )
   const openCodeAuth = () =>
     join(env.XDG_DATA_HOME ?? join(home, '.local', 'share'), 'opencode', 'auth.json')
+  const piAuth = () => join(home, '.pi', 'agent', 'auth.json')
+  const kiloAuth = () =>
+    join(env.XDG_DATA_HOME ?? join(home, '.local', 'share'), 'kilo', 'auth.json')
+
+  type ApiKeySources = Readonly<{
+    envVars: readonly string[]
+    authNames: readonly string[]
+    extraAuthPaths?: () => readonly string[]
+  }>
+
+  const providerKeySources = {
+    minimax: { envVars: ['MINIMAX_API_KEY'], authNames: ['minimax'] },
+    deepseek: { envVars: ['DEEPSEEK_API_KEY'], authNames: ['deepseek'] },
+    openrouter: { envVars: ['OPENROUTER_API_KEY'], authNames: ['openrouter'] },
+    moonshot: {
+      envVars: ['MOONSHOT_API_KEY'],
+      authNames: ['moonshotai', 'kimi-coding', 'moonshot'],
+    },
+    kilo: {
+      envVars: ['KILO_API_KEY', 'KILOCODE_API_KEY'],
+      authNames: ['kilo', 'kilocode'],
+      extraAuthPaths: () => [kiloAuth()],
+    },
+  } satisfies Record<string, ApiKeySources>
+
+  const openCodeKeyEnv = ['OPENCODE_GO_API_KEY', 'OPENCODE_API_KEY', 'OPENCODE_ZEN_API_KEY']
+  const providerAuthPaths = (options: ApiKeySources) => [
+    piAuth(),
+    openCodeAuth(),
+    ...(options.extraAuthPaths?.() ?? []),
+  ]
+
+  // Before Connect only check that a source exists. Do not read inherited secret values or files.
+  function hasPossibleKey(
+    provider: UsageLimitProvider,
+    envVars: readonly string[],
+    paths: readonly string[]
+  ): boolean {
+    return (
+      storedKey(provider) !== undefined ||
+      envVars.some((name) => Object.hasOwn(env, name)) ||
+      paths.some((path) => existsSync(path))
+    )
+  }
+
+  /** Reads provider-specific values only in the connected path. */
+  function providerApiKeys(provider: keyof typeof providerKeySources): string[] {
+    const options: ApiKeySources = providerKeySources[provider]
+    const keys: string[] = []
+    const add = (value: unknown) => {
+      const key = typeof value === 'string' ? value.trim() : ''
+      if (key && !keys.includes(key)) keys.push(key)
+    }
+    add(storedKey(provider))
+    if (!hostSignIns) return keys
+    for (const name of options.envVars) add(env[name])
+    for (const path of providerAuthPaths(options)) {
+      for (const key of readAuthFileKeys(path, options.authNames)) add(key)
+    }
+    return keys
+  }
 
   const usesKeychain = () => platform === 'darwin' && !existsSync(claudeFile())
 
-  async function detected(provider: UsageLimitProvider): Promise<boolean> {
+  async function detected(provider: UsageLimitProvider, connected: boolean): Promise<boolean> {
     // An isolated profile looks only at what was pasted into it: no Keychain item, file or
     // environment key of the real install is even checked for.
     if (!hostSignIns) return storedKey(provider) !== undefined
@@ -829,7 +1095,19 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       case 'cursor':
         return storedKey('cursor') !== undefined || existsSync(cursorDb())
       case 'opencode':
-        return openCodeKey() !== undefined
+        return connected
+          ? openCodeKey() !== undefined
+          : hasPossibleKey(provider, openCodeKeyEnv, [openCodeAuth()])
+      case 'minimax':
+      case 'deepseek':
+      case 'openrouter':
+      case 'moonshot':
+      case 'kilo': {
+        const options = providerKeySources[provider]
+        return connected
+          ? providerApiKeys(provider).length > 0
+          : hasPossibleKey(provider, options.envVars, providerAuthPaths(options))
+      }
     }
   }
 
@@ -846,9 +1124,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     }
     add(storedKey('opencode'))
     if (!hostSignIns) return keys
-    add(env.OPENCODE_GO_API_KEY)
-    add(env.OPENCODE_API_KEY)
-    add(env.OPENCODE_ZEN_API_KEY)
+    for (const name of openCodeKeyEnv) add(env[name])
     const auth = readJsonFile(openCodeAuth())
     for (const name of ['opencode-go', 'opencode']) {
       const entry = auth?.[name]
@@ -1188,12 +1464,100 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return parseAntigravityUsage(parsed)
   }
 
+  async function readMiniMax(): Promise<Reading> {
+    const keys = providerApiKeys('minimax')
+    if (keys.length === 0)
+      return { state: 'missing', message: 'Add a MiniMax API key', windows: [] }
+    let lastStatus = 500
+    for (const key of keys) {
+      const reply = await getJson(
+        'https://api.minimax.io/backend/account/token_plan/remains_percent',
+        {
+          Authorization: `Bearer ${key}`,
+        }
+      )
+      if (reply.body !== undefined) return parseMiniMaxUsage(reply.body, now())
+      lastStatus = reply.status
+    }
+    return failure(lastStatus, 'MiniMax no longer accepts this key')
+  }
+
+  async function readDeepSeek(): Promise<Reading> {
+    const keys = providerApiKeys('deepseek')
+    if (keys.length === 0)
+      return { state: 'missing', message: 'Add a DeepSeek API key', windows: [] }
+    let lastStatus = 500
+    for (const key of keys) {
+      const reply = await getJson('https://api.deepseek.com/user/balance', {
+        Authorization: `Bearer ${key}`,
+      })
+      if (reply.body !== undefined) return parseDeepSeekBalance(reply.body)
+      lastStatus = reply.status
+    }
+    return failure(lastStatus, 'DeepSeek no longer accepts this key')
+  }
+
+  async function readOpenRouter(): Promise<Reading> {
+    const keys = providerApiKeys('openrouter')
+    if (keys.length === 0)
+      return { state: 'missing', message: 'Add an OpenRouter API key', windows: [] }
+    let lastStatus = 500
+    for (const key of keys) {
+      const headers = { Authorization: `Bearer ${key}` }
+      const keyReply = await getJson('https://openrouter.ai/api/v1/key', headers)
+      if (keyReply.body !== undefined) {
+        const limited = parseOpenRouterKey(keyReply.body)
+        if (limited) return limited
+        const creditsReply = await getJson('https://openrouter.ai/api/v1/credits', headers)
+        if (creditsReply.body !== undefined) return parseOpenRouterCredits(creditsReply.body)
+        lastStatus = creditsReply.status
+        continue
+      }
+      lastStatus = keyReply.status
+    }
+    return failure(lastStatus, 'OpenRouter no longer accepts this key')
+  }
+
+  async function readMoonshot(): Promise<Reading> {
+    const keys = providerApiKeys('moonshot')
+    if (keys.length === 0)
+      return { state: 'missing', message: 'Add a Moonshot API key', windows: [] }
+    let lastStatus = 500
+    for (const key of keys) {
+      const reply = await getJson('https://api.moonshot.ai/v1/users/me/balance', {
+        Authorization: `Bearer ${key}`,
+      })
+      if (reply.body !== undefined) return parseMoonshotBalance(reply.body)
+      lastStatus = reply.status
+    }
+    return failure(lastStatus, 'Moonshot no longer accepts this key')
+  }
+
+  async function readKilo(): Promise<Reading> {
+    const keys = providerApiKeys('kilo')
+    if (keys.length === 0) return { state: 'missing', message: 'Add a Kilo API key', windows: [] }
+    let lastStatus = 500
+    for (const key of keys) {
+      const reply = await getJson('https://api.kilo.ai/api/profile/balance', {
+        Authorization: `Bearer ${key}`,
+      })
+      if (reply.body !== undefined) return parseKiloBalance(reply.body)
+      lastStatus = reply.status
+    }
+    return failure(lastStatus, 'Kilo no longer accepts this key')
+  }
+
   const readers: Record<UsageLimitProvider, () => Promise<Reading>> = {
     claude: readClaude,
     codex: readCodex,
     antigravity: readAntigravity,
     cursor: readCursor,
     opencode: readOpenCode,
+    minimax: readMiniMax,
+    deepseek: readDeepSeek,
+    openrouter: readOpenRouter,
+    moonshot: readMoonshot,
+    kilo: readKilo,
   }
 
   function fetchProvider(provider: UsageLimitProvider): Promise<Cached> {
@@ -1224,10 +1588,12 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     const stored = readStored()
     return Promise.all(
       USAGE_LIMIT_PROVIDERS.map(async (provider): Promise<UsageLimitAccount> => {
-        const found = await detected(provider)
         const connected = isConnected(provider, stored)
+        const found = await detected(provider, connected)
         const base = {
           provider,
+          kind: KINDS[provider],
+          family: FAMILIES[provider],
           label: LABELS[provider],
           source: sourceLabel(provider),
           detected: found,
@@ -1236,7 +1602,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
             stored.connected?.[provider] !== true &&
             storedKey(provider) === undefined &&
             !readsWithoutConsent(provider),
-          acceptsKey: provider === 'cursor' || provider === 'opencode',
+          acceptsKey: ACCEPTS_KEY.has(provider),
           hasKey: storedKey(provider) !== undefined,
         }
         if (!found)
@@ -1261,6 +1627,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
             ? entry.good
             : undefined
         const plan = reading.plan ?? good?.reading.plan
+        const balance = good ? good.reading.balance : reading.balance
         return {
           ...base,
           state: reading.state,
@@ -1268,6 +1635,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           ...(plan ? { plan } : {}),
           ...(reading.message ? { message: reading.message } : {}),
           windows: good ? resetPassed(good.reading.windows, now()) : reading.windows,
+          ...(balance ? { balance } : {}),
           fetchedAt: new Date(
             good ? good.fetchedAt : readingTime(reading, entry.fetchedAt)
           ).toISOString(),
@@ -1320,13 +1688,18 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   function sourceLabel(provider: UsageLimitProvider): string {
     if (provider === 'cursor' && storedKey('cursor')) return 'Session cookie'
-    if (provider === 'opencode' && storedKey('opencode')) return 'API key'
+    if (ACCEPTS_KEY.has(provider) && provider !== 'cursor' && storedKey(provider)) return 'API key'
     return {
       claude: 'Claude Code sign-in',
       codex: 'Codex sign-in',
       antigravity: 'Antigravity CLI',
       cursor: 'Cursor sign-in',
       opencode: 'OpenCode sign-in',
+      minimax: 'MiniMax API key',
+      deepseek: 'DeepSeek API key',
+      openrouter: 'OpenRouter API key',
+      moonshot: 'Moonshot API key',
+      kilo: 'Kilo API key',
     }[provider]
   }
 
@@ -1334,7 +1707,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     if (!hostSignIns)
       return provider === 'cursor'
         ? 'Paste a session cookie for this profile'
-        : provider === 'opencode'
+        : ACCEPTS_KEY.has(provider)
           ? 'Paste a key for this profile'
           : 'Not read in this profile'
     return {
@@ -1343,13 +1716,18 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       antigravity: 'Install and sign in to Antigravity',
       cursor: 'Sign in to Cursor',
       opencode: 'Add an OpenCode key',
+      minimax: 'Add a MiniMax API key',
+      deepseek: 'Add a DeepSeek API key',
+      openrouter: 'Add an OpenRouter API key',
+      moonshot: 'Add a Moonshot API key',
+      kilo: 'Add a Kilo API key',
     }[provider]
   }
 
   async function connect(provider: UsageLimitProvider, connected: boolean, key?: string | null) {
     if (!USAGE_LIMIT_PROVIDERS.includes(provider)) throw new Error('unknown provider')
     if (key !== undefined) {
-      if (provider !== 'cursor' && provider !== 'opencode') throw new Error('no key for provider')
+      if (!ACCEPTS_KEY.has(provider)) throw new Error('no key for provider')
       if (!input.keys) throw new Error('key store unavailable')
       const trimmed = key?.trim() ?? ''
       if (trimmed.length > 8192) throw new Error('key too long')

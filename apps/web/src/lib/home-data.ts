@@ -36,6 +36,7 @@ export async function answerHomeDevApproval(
 import type { HomeApproval, HomeData, HomeRow, HomeUsage } from '@adea-ai/workspace-ui/home-view'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
 import {
+  formatUsageBalance,
   tightestUsageWindow,
   type RelayApprovalRequest,
   type SpendAlertNotice,
@@ -203,10 +204,11 @@ export function limitUsage(
 ): HomeUsage[] {
   const rows: HomeUsage[] = []
   for (const account of accounts ?? []) {
-    if (!account.connected || account.windows.length === 0) continue
+    if (!account.connected) continue
     if (account.state !== 'ok' && !account.stale) continue
     const tightest = tightestUsageWindow(account.windows)
-    if (!tightest) continue
+    const balance = account.balance
+    if (!tightest && !balance) continue
     const details = account.windows.map((window) =>
       [
         `${window.label} ${Math.round(100 - window.usedPercent)}% left`,
@@ -215,14 +217,25 @@ export function limitUsage(
         .filter(Boolean)
         .join(', ')
     )
+    const balanceText = balance ? formatUsageBalance(balance) : undefined
+    const balanceDetail =
+      balance && balanceText
+        ? balance.limit !== undefined && balance.limit > 0
+          ? `${balanceText} of ${formatUsageBalance({ remaining: balance.limit, currency: balance.currency })} left`
+          : `${balanceText} left`
+        : undefined
     // The provider names the ring ("Claude week"); the plan goes in the tooltip, since a gauge
     // label would show "Max week" in place of the provider.
     rows.push({
       id: `limit:${account.provider}`,
-      label: `${account.label} · ${tightest.label}`,
-      percentLeft: Math.round(100 - tightest.usedPercent),
+      ...(account.kind ? { kind: account.kind } : {}),
+      ...(account.family ? { family: account.family } : {}),
+      label: tightest ? `${account.label} · ${tightest.label}` : account.label,
+      ...(tightest ? { percentLeft: Math.round(100 - tightest.usedPercent) } : {}),
+      ...(balanceText ? { balanceLabel: balanceText } : {}),
       resets: [
         account.plan,
+        balanceDetail,
         ...details,
         account.stale ? readAgo(account.fetchedAt, now) : undefined,
       ]
