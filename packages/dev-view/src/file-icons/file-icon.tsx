@@ -27,6 +27,10 @@ function observeDocumentTheme(): void {
   observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
 }
 
+// Runs once at module load, never from a component body: a row's first render happens inside its
+// owner, and Solid 2 throws REACTIVE_WRITE_IN_OWNED_SCOPE on a signal write made there.
+observeDocumentTheme()
+
 /** Starts loading the icon set once; resolves when lookups are ready. */
 function preloadFileIcons(): Promise<void> {
   // A point-in-time check from a component body, not a dependency.
@@ -64,7 +68,6 @@ export function FileTypeIcon(props: {
   class?: string
 }): JSX.Element {
   void preloadFileIcons()
-  observeDocumentTheme()
   const theme = useOptionalTheme()
   const palette = (): IconPalette | undefined => {
     const committed = theme?.variant()
