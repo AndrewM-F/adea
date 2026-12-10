@@ -206,7 +206,7 @@ import {
   defaultTerminalChoice,
   desktopDefaultTerminalService,
 } from '../lib/desktop-default-terminal'
-import { adeaFeedbackUrl } from '../lib/feedback'
+import { ADEA_SOURCE_URL, adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
 import { homeOpensOnLaunch } from '@adea-ai/workspace-ui/home-settings'
 import { workspaceSurface } from '../lib/workspace-surface'
@@ -2657,7 +2657,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         version: props.services.app?.version,
         platform: props.platform,
         copyright: 'Copyright © 2026 Andrew Mahoney-Fernandes',
-        sourceUrl: 'https://gitlab.com/adea-ai/ade/adea',
+        sourceUrl: ADEA_SOURCE_URL,
       }}
       runtime={props.platform}
       authenticated={props.account.authenticated}
