@@ -22,6 +22,7 @@ import {
 import {
   decodeWorkspaceEventCursor,
   encodeWorkspaceEventCursor,
+  encodeWorkspaceEventCursorPage,
 } from '../../../../../../server/event-cursor'
 import {
   openRequestScope,
@@ -206,12 +207,13 @@ async function get(
       )
       if (stopped()) return 'stopped'
       if (!deliveries) return 'revoked'
+      const cursors = await encodeWorkspaceEventCursorPage(
+        workspaceId,
+        deliveries.map((_, index) => page[index]!.workspaceSequence)
+      )
       for (const [index, delivery] of deliveries.entries()) {
         const event = page[index]!
-        const cursor = await encodeWorkspaceEventCursor({
-          sequence: event.workspaceSequence,
-          workspaceId,
-        })
+        const cursor = cursors[index]
         if (stopped()) return 'stopped'
         try {
           send(deliveryFrame(delivery, cursor ?? ''))
