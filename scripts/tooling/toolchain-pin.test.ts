@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 
 // Compare the manifest, mise tools, workflow installs and repository instructions.
 // Runtime versions come from the manifest, not copied historical examples.
@@ -56,7 +56,7 @@ function workspaceManifests(): { name: string; path: string }[] {
       depth ? true : readdirSync(join(root, directory, name)).includes('package.json')
     )
     for (const entry of entries) {
-      const path = join(directory, entry, 'package.json')
+      const path = posix.join(directory, entry, 'package.json')
       try {
         const parsed = JSON.parse(readFileSync(join(root, path), 'utf8')) as { name?: string }
         if (parsed.name) found.push({ name: parsed.name, path })
