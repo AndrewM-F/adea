@@ -1178,6 +1178,7 @@ describe('ChatConversationModel', () => {
     await model.attach(current.id)
     const transcript = await model.openTranscript(current.id)
     expect(transcript.state().events).toHaveLength(1)
+    await untilSent(sent, 1)
     expect(sent).toEqual([
       { type: 'ack', throughSequence: '0', availableCreditBytes: bytes.byteLength },
     ])
@@ -1237,6 +1238,9 @@ describe('ChatConversationModel', () => {
     await model.attach(current.id)
     await model.openTranscript(current.id)
 
+    await untilSent(sent, 1)
+    // A short grace after the owed ack, so a second (wrong) ack would have time to show.
+    await Bun.sleep(30)
     expect(sent).toEqual([
       { type: 'ack', throughSequence: '0', availableCreditBytes: bytes[0]!.byteLength },
     ])
@@ -1580,6 +1584,12 @@ describe('session-run cancellation preserves drafts', () => {
     expect(model.draftRevision(attached.runtimeSessionId)).toBe(revisionBefore)
   })
 })
+
+/** Credit is owed per frame and sent on the next animation frame (a timer here): wait for `count`. */
+async function untilSent(sent: readonly unknown[], count: number): Promise<void> {
+  const deadline = Date.now() + 1_000
+  while (sent.length < count && Date.now() < deadline) await Bun.sleep(1)
+}
 
 function fakeService(execute: DevRuntimeService['execute']): DevRuntimeService {
   return {

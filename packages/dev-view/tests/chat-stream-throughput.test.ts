@@ -35,7 +35,7 @@ const frames = Array.from(
 
 async function openStream() {
   let observer!: { onFrame: (frame: DevStreamFrame) => void }
-  const counted = { acks: 0 }
+  const counted = { acks: [] as DevStreamFrame[] }
   const service = {
     execute: async (command: { operation: string; requestId: string }) => ({
       ok: true,
@@ -46,7 +46,11 @@ async function openStream() {
     streams: () => ({
       connect: (_grant: unknown, next: typeof observer) => {
         observer = next
-        return { open: true, send: () => (counted.acks += 1), close: () => {} }
+        return {
+          open: true,
+          send: (frame: DevStreamFrame) => counted.acks.push(frame),
+          close: () => {},
+        }
       },
     }),
   } as unknown as DevRuntimeService
@@ -94,8 +98,22 @@ test('a full transcript window takes a streamed frame without rescanning it', as
     smallCost = Math.min(smallCost, work(small.onFrame, frames.slice(0, BATCH)))
   }
 
-  expect(full.counted.acks).toBe(6_000)
   expect(full.stream.state().events.at(-1)?.seq).toBe('6000')
   expect(full.stream.state().events).toHaveLength(1_000)
   expect(fullCost).toBeLessThan(smallCost * 3)
+  // Every accepted frame's credit is returned, in cumulative acks rather than one per frame: the
+  // frames above arrive within one turn of the event loop, so they are owed in a single ack.
+  await Bun.sleep(30)
+  const acks = full.counted.acks
+  const credit = acks.reduce(
+    (total, frame) => total + (frame as { availableCreditBytes: number }).availableCreditBytes,
+    0
+  )
+  expect(acks.length).toBeLessThan(frames.length)
+  expect(acks.at(-1)).toEqual({
+    type: 'ack',
+    throughSequence: '6000',
+    availableCreditBytes: credit,
+  })
+  expect(credit).toBe(frames.reduce((total, frame) => total + frame.bytes.byteLength, 0))
 })

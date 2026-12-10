@@ -14,6 +14,25 @@ import {
 
 const identities = new WeakMap<RuntimeEvent, string>()
 
+/** How long a page with no animation frames (hidden) waits before its owed credit goes out anyway. */
+const ACK_HIDDEN_FALLBACK_MS = 100
+/** The wait when there is no animation frame at all (a non-browser runtime). */
+const ACK_NO_FRAME_MS = 16
+
+/** Runs `run` on the next animation frame, or on the timer when no frame comes. */
+function onNextAckFrame(run: () => void): () => void {
+  if (typeof requestAnimationFrame !== 'function') {
+    const timer = setTimeout(run, ACK_NO_FRAME_MS)
+    return () => clearTimeout(timer)
+  }
+  const frame = requestAnimationFrame(run)
+  const timer = setTimeout(run, ACK_HIDDEN_FALLBACK_MS)
+  return () => {
+    cancelAnimationFrame(frame)
+    clearTimeout(timer)
+  }
+}
+
 /** Built once per event: the registry's merge compares every retained event on each frame. */
 export function eventIdentity(event: RuntimeEvent): string {
   let identity = identities.get(event)
@@ -99,6 +118,36 @@ export async function openRuntimeEventStream(input: OpenRuntimeEventStreamInput)
   let socket: DevStreamTransportSocket | undefined
   let deliveredThrough: string | undefined
   const pendingAcks: DevStreamFrame[] = []
+  // Credit owed for accepted frames: the newest sequence and the bytes of every frame since the last
+  // ack. One cumulative ack carries it, sent on the next animation frame (or when the stream closes).
+  let dueAck: { throughSequence: string; availableCreditBytes: number } | undefined
+  let cancelDueAck: (() => void) | undefined
+  const clearDueAck = () => {
+    cancelDueAck?.()
+    cancelDueAck = undefined
+    dueAck = undefined
+  }
+  const sendDueAck = () => {
+    const due = dueAck
+    clearDueAck()
+    if (!due) return
+    const ack: DevStreamFrame = {
+      type: 'ack',
+      throughSequence: due.throughSequence,
+      availableCreditBytes: due.availableCreditBytes,
+    }
+    if (socket?.open) socket.send(ack)
+    else pendingAcks.push(ack)
+  }
+  const owe = (sequence: string, bytes: number) => {
+    if (dueAck) {
+      dueAck.throughSequence = sequence
+      dueAck.availableCreditBytes += bytes
+      return
+    }
+    dueAck = { throughSequence: sequence, availableCreditBytes: bytes }
+    cancelDueAck = onNextAckFrame(sendDueAck)
+  }
   const listeners = new Set<(state: TranscriptAccumulator) => void>()
   const publish = () => {
     for (const listener of listeners) listener(transcript)
@@ -128,20 +177,16 @@ export async function openRuntimeEventStream(input: OpenRuntimeEventStreamInput)
           transcript.availability.status !== 'resync_required' &&
           transcript.availability.status !== 'conflict' &&
           transcript.availability.status !== 'stale_generation'
-        ) {
-          const ack: DevStreamFrame = {
-            type: 'ack',
-            throughSequence: frame.sequence,
-            availableCreditBytes: frame.bytes.byteLength,
-          }
-          if (socket?.open) socket.send(ack)
-          else pendingAcks.push(ack)
-        }
+        )
+          // A rejected frame is never owed credit; the accepted ones before it still are.
+          owe(frame.sequence, frame.bytes.byteLength)
       }
       publish()
     },
     onClose: (_code, reason) => {
-      // The socket ended with or without a close frame: nothing more will arrive.
+      // The socket ended with or without a close frame: nothing more will arrive, and
+      // nothing owed can still be sent on it.
+      clearDueAck()
       transcript = markStreamClosed(transcript, 'transport', reason)
       publish()
     },
@@ -160,6 +205,8 @@ export async function openRuntimeEventStream(input: OpenRuntimeEventStreamInput)
       return () => listeners.delete(listener)
     },
     close: () => {
+      // Credit already owed for accepted frames goes out before the socket closes.
+      sendDueAck()
       listeners.clear()
       socket.close(1000, 'chat detached')
     },
