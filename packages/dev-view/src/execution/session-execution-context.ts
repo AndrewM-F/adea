@@ -22,7 +22,7 @@ import {
   type SessionExecutionResource,
 } from '@adea-ai/types/execution-mode'
 import { deviceFolderHostId, type FolderHostId } from '@adea-ai/types/machine-host'
-import { isSandboxGuestOperation } from '@adea-ai/types/sandbox-session'
+import { isSandboxGuestOperation } from '@adea-ai/types/sandbox-guest-operations'
 import {
   SANDBOX_UNAVAILABLE_LABEL,
   refuseOffRouteCommand,

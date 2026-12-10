@@ -56,6 +56,11 @@
       "development": "./src/session-execution-routing.ts",
       "import": "./dist/session-execution-routing.js"
     },
+    "./sandbox-guest-operations": {
+      "types": "./dist/sandbox-guest-operations.d.ts",
+      "development": "./src/sandbox-guest-operations.ts",
+      "import": "./dist/sandbox-guest-operations.js"
+    },
     "./sandbox-session": {
       "types": "./dist/sandbox-session.d.ts",
       "development": "./src/sandbox-session.ts",

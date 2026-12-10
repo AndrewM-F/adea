@@ -300,12 +300,7 @@ const DevWorkspace = lazyComponent(
         // workspace behind the build constant lets a production build drop
         // it from the Dev entry chunk instead of shipping dead data.
         const fixtures = import.meta.env.DEV
-          ? await import('@adea-ai/dev-view').then(
-              ({ devViewFixtureProjects, scaleDevFixtureProjects }) => ({
-                devViewFixtureProjects,
-                scaleDevFixtureProjects,
-              })
-            )
+          ? await import('@adea-ai/dev-view/fixtures/sidebar')
           : undefined
         return (entryProps: {
           fixture: boolean
