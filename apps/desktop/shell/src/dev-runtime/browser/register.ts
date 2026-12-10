@@ -511,7 +511,19 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
   const browserCount = register(browser.providers, browserProviderError)
   const deviceCount = register(devices.providers, deviceProviderError)
 
+  // Reclaim expired captures even when the store is idle, but only for this runtime's lifetime.
+  let screenshotSweep: ReturnType<typeof setInterval> | undefined = setInterval(
+    () => screenshots.sweep(),
+    60_000
+  )
+  screenshotSweep.unref?.()
+
   return {
+    dispose() {
+      if (screenshotSweep === undefined) return
+      clearInterval(screenshotSweep)
+      screenshotSweep = undefined
+    },
     lanes,
     cookies,
     screenshots,

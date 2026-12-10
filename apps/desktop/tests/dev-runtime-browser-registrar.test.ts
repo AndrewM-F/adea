@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
 import {
   devCommandProofMessage,
@@ -264,6 +264,39 @@ describe('production registrar composition', () => {
     // the default budget measures the host's tooling rather than this contract.
     // CI hosts have no simctl and fail the probe immediately.
   }, 60_000)
+
+  test('the screenshot store is swept on a minute interval until the runtime is disposed', () => {
+    const intervals: { delay: number; timer: Timer; run: () => void }[] = []
+    const realSetInterval = globalThis.setInterval
+    globalThis.setInterval = ((run: () => void, delay?: number, ...rest: unknown[]) => {
+      const timer = realSetInterval(run, delay, ...rest)
+      intervals.push({ delay: Number(delay), timer, run })
+      return timer
+    }) as unknown as typeof setInterval
+    const clears = spyOn(globalThis, 'clearInterval')
+    try {
+      const { runtime } = productionRuntime()
+      const sweeper = intervals.find((entry) => entry.delay === 60_000)
+      expect(sweeper).toBeDefined()
+      // Unref'd: the sweep never keeps the shell alive on its own.
+      expect(sweeper!.timer.hasRef()).toBe(false)
+      let sweeps = 0
+      const sweep = runtime.screenshots.sweep
+      runtime.screenshots.sweep = () => {
+        sweeps += 1
+        return sweep()
+      }
+      sweeper!.run()
+      expect(sweeps).toBe(1)
+      runtime.dispose()
+      runtime.dispose()
+      expect(clears.mock.calls.filter(([timer]) => timer === sweeper!.timer)).toHaveLength(1)
+    } finally {
+      clears.mockRestore()
+      for (const interval of intervals) clearInterval(interval.timer)
+      globalThis.setInterval = realSetInterval
+    }
+  })
 
   test('associates owned ports with the ready task lane for the same session', async () => {
     const authority = createChannelAuthority({

@@ -64,9 +64,24 @@ export function createScreenshotStore(options: ScreenshotStoreOptions) {
     return entry
   }
 
+  /** Drops every capture past its expiry; returns how many went. */
+  const sweepExpired = (): number => {
+    const at = Date.parse(now())
+    let removed = 0
+    for (const [id, entry] of entries) {
+      if (entry.expiresAtMs <= at) {
+        entries.delete(id)
+        removed += 1
+      }
+    }
+    return removed
+  }
+
   return {
     /** Records one capture and returns its reference DTO. */
     record(input: CaptureInput): ScreenshotRef {
+      // Expired captures leave first, so the budget below counts live captures only.
+      sweepExpired()
       if (input.bytes.byteLength === 0)
         throw new ScreenshotStoreError('invalid_state', 'capture is empty')
       if (input.bytes.byteLength > maxEach)
@@ -116,19 +131,14 @@ export function createScreenshotStore(options: ScreenshotStoreOptions) {
 
     /** Drops expired captures; retention is explicit, never silent. */
     sweep(): number {
-      const at = Date.parse(now())
-      let removed = 0
-      for (const [id, entry] of entries) {
-        if (entry.expiresAtMs <= at) {
-          entries.delete(id)
-          removed += 1
-        }
-      }
-      return removed
+      return sweepExpired()
     },
 
     list(): readonly ScreenshotRef[] {
-      return [...entries.values()].map((entry) => entry.ref)
+      const at = Date.parse(now())
+      return [...entries.values()]
+        .filter((entry) => entry.expiresAtMs > at)
+        .map((entry) => entry.ref)
     },
   }
 }
