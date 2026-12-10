@@ -50,6 +50,10 @@ export const EXCEPTIONS: readonly { path: string; why: string }[] = [
     why: 'PostCSS loads its configuration by name, before any TypeScript loader runs',
   },
   {
+    path: 'apps/desktop/scripts/update-pin.mjs',
+    why: 'the shared Renovate runner allowlists this launcher by its exact .mjs path',
+  },
+  {
     path: 'scripts/fixtures/hutch-preflight-electrobun-resolver.cjs',
     why: 'a CommonJS resolver fixture: the test asserts CommonJS resolution',
   },

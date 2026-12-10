@@ -84,7 +84,7 @@
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["herdrdev/herdr-core"],
       "postUpgradeTasks": {
-        "commands": ["node apps/desktop/scripts/update-pin.ts herdr-core"],
+        "commands": ["node apps/desktop/scripts/update-pin.mjs herdr-core"],
         "fileFilters": ["apps/desktop/shell/src/herdr-core/pin.json"],
         "executionMode": "branch"
       }
@@ -94,7 +94,7 @@
       "matchDepNames": ["adea-ai/ade/control-plane"],
       "minimumReleaseAge": null,
       "postUpgradeTasks": {
-        "commands": ["node apps/desktop/scripts/update-pin.ts pi-host"],
+        "commands": ["node apps/desktop/scripts/update-pin.mjs pi-host"],
         "fileFilters": ["apps/desktop/shell/src/pi-device/pi-host-pin.json"],
         "executionMode": "branch"
       }

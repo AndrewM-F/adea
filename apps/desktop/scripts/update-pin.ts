@@ -120,21 +120,25 @@ export async function updatePin(
   return { path, same }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const [name, flag] = process.argv.slice(2)
+export async function runPinCli(args: readonly string[]): Promise<number> {
+  const [name, flag] = args
   const check = flag === '--check'
-  updatePin(name, { check })
-    .then(({ path, same }) => {
-      if (check && !same) {
-        console.error(
-          `${path}: the checksums do not match the pinned version; run update-pin.ts ${name}`
-        )
-        process.exit(1)
-      }
-      console.log(same ? `${path}: up to date` : `${path}: checksums rewritten`)
-    })
-    .catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : error)
-      process.exit(1)
-    })
+  try {
+    const { path, same } = await updatePin(name, { check })
+    if (check && !same) {
+      console.error(
+        `${path}: the checksums do not match the pinned version; run update-pin.ts ${name}`
+      )
+      return 1
+    }
+    console.log(same ? `${path}: up to date` : `${path}: checksums rewritten`)
+    return 0
+  } catch (error: unknown) {
+    console.error(error instanceof Error ? error.message : error)
+    return 1
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  process.exitCode = await runPinCli(process.argv.slice(2))
 }
