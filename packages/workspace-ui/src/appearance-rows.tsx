@@ -88,7 +88,8 @@ const AGENT_VIEW_OPTIONS = [
 ] as const satisfies ReadonlyArray<{ value: SessionSurface; label: string }>
 
 /**
- * The app's rows closing Appearance › Global. The desktop's own theme needs no row: while the
+ * The app's rows in Appearance › Global, after the theme library and before the UI and Content
+ * fonts, which sit right under Agent view. The desktop's own theme needs no row: while the
  * appearance is left on System, the app follows it (system-theme.ts). Tabs: Horizontal (the
  * default) lists projects only in the Dev sidebar and shows sessions as tabs; Vertical lists each
  * project's sessions under it. Agent view: how every agent session's pane shows its agent, as
@@ -96,8 +97,6 @@ const AGENT_VIEW_OPTIONS = [
  * choice, apart from Appearance › Terminal's Terminal view, and the panes carry no switch.
  * Window Opacity fades the whole desktop window (only where the shell can, so never on the web):
  * it shows the desktop's own level until the person picks one, and says when it follows Omarchy.
- * Tooltips: every tip on the theme's overlay surface (the default) or as the inverted,
- * high-contrast chip (tooltip-style.ts).
  */
 export function GlobalAppearanceRows() {
   return (
@@ -177,15 +176,24 @@ export function GlobalAppearanceRows() {
           onChange={setDefaultSessionSurface}
         />
       </AppearanceSettingsRow>
-      <AppearanceSettingsRow title="Tooltips" icon={<MessageSquare />}>
-        <ChoiceGroup
-          aria-label="Tooltips"
-          value={tooltipStyle()}
-          options={TOOLTIP_OPTIONS}
-          onChange={setTooltipStyle}
-        />
-      </AppearanceSettingsRow>
     </>
+  )
+}
+
+/**
+ * The app's rows closing Appearance › Global, after the fonts. Tooltips: every tip on the theme's
+ * overlay surface (the default) or as the inverted, high-contrast chip (tooltip-style.ts).
+ */
+export function GlobalAppearanceRowsAfterFonts() {
+  return (
+    <AppearanceSettingsRow title="Tooltips" icon={<MessageSquare />}>
+      <ChoiceGroup
+        aria-label="Tooltips"
+        value={tooltipStyle()}
+        options={TOOLTIP_OPTIONS}
+        onChange={setTooltipStyle}
+      />
+    </AppearanceSettingsRow>
   )
 }
 

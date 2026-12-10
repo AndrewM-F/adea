@@ -6,7 +6,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { GlobalAppearanceRows } = await import('../../src/appearance-rows')
+const { GlobalAppearanceRowsAfterFonts } = await import('../../src/appearance-rows')
 const {
   TOOLTIP_STYLE_ATTRIBUTE,
   TOOLTIP_STYLE_STORAGE_KEY,
@@ -67,7 +67,7 @@ test('an unset or unreadable saved style reads as the theme default', () => {
 
 test('Tooltips offers Theme and Inverted, with Theme the default and no root attribute', async () => {
   uninstall = installTooltipStyle()
-  dispose = render(() => <GlobalAppearanceRows />, document.body)
+  dispose = render(() => <GlobalAppearanceRowsAfterFonts />, document.body)
   await settle()
   const row = tooltipsRow()
   expect(row.labels).toEqual(['Theme', 'Inverted'])
@@ -82,7 +82,7 @@ test('Tooltips offers Theme and Inverted, with Theme the default and no root att
 
 test('choosing Inverted writes the root attribute and keeps it on this device', async () => {
   uninstall = installTooltipStyle()
-  dispose = render(() => <GlobalAppearanceRows />, document.body)
+  dispose = render(() => <GlobalAppearanceRowsAfterFonts />, document.body)
   await settle()
   tooltipsRow().button('Inverted').click()
   await settle()
