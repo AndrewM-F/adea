@@ -1,12 +1,19 @@
-import { createSignal, For, Show } from 'solid-js'
+import { cn } from '@adea-ai/app-ui/lib/utils'
+import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
+import { createSignal, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import { harnessTileUrl } from './harness-tile'
+import {
+  colorIconUrl,
+  colorTileUrl,
+  harnessTileUrl,
+  type ColorSvgIcon,
+  type TileAppearance,
+} from './harness-tile'
 
 /**
- * The marks that identify each harness in a list. They are drawn with `currentColor`, so a mark
- * follows the surrounding text colour in light and dark. Each is the harness vendor's own mark,
- * shown only to name that harness. These five are in the bundle; the rest load on first use.
+ * Fallback inline marks for Pi (not in `thesvg-color`) and the four primary harnesses while the
+ * lazy full-colour `thesvg-color` subset loads on first use.
  */
 const marks: Readonly<Record<string, { viewBox: string; d: string; evenodd?: boolean }>> = {
   'claude-code': {
@@ -33,73 +40,104 @@ const marks: Readonly<Record<string, { viewBox: string; d: string; evenodd?: boo
   },
 }
 
-/**
- * The marks of every other harness (Cursor, Kiro, Devin, Hermes, Kilo, Gemini CLI, Qwen Code,
- * Goose, Copilot CLI, Amp, Kimi) are fetched once, the first time one of them is drawn. Until they
- * arrive, and for a harness with no mark at all, the initial stands in.
- */
-const [moreMarks, setMoreMarks] = createSignal<Readonly<Record<string, readonly string[]>>>()
-let moreMarksRequested = false
-function moreMark(harnessId: string): readonly string[] | undefined {
-  const loaded = moreMarks()
-  if (loaded) return loaded[harnessId]
-  if (!moreMarksRequested) {
-    moreMarksRequested = true
+type ColorIconLookup = (appId: string, appearance: TileAppearance) => ColorSvgIcon | undefined
+
+const [colorLookup, setColorLookup] = createSignal<ColorIconLookup>()
+let colorLookupRequested = false
+
+function loadColorLookup(): ColorIconLookup | undefined {
+  const loaded = colorLookup()
+  if (loaded) return loaded
+  if (!colorLookupRequested) {
+    colorLookupRequested = true
     void import('./harness-mark-more').then(
-      (module) => setMoreMarks(module.moreHarnessMarks),
+      (module) => setColorLookup(() => module.thesvgColorIcon),
       () => {
-        moreMarksRequested = false
+        colorLookupRequested = false
       }
     )
   }
   return undefined
 }
 
-/** The harness's mark, sized by the caller's `class` (default 1rem). */
+const [documentAppearance, setDocumentAppearance] = createSignal<TileAppearance | undefined>()
+let observingAppearance = false
+
+function observeDocumentAppearance(): void {
+  if (observingAppearance || typeof document === 'undefined') return
+  observingAppearance = true
+  const root = document.documentElement
+  const read = (): TileAppearance | undefined => {
+    const value = root.getAttribute('data-appearance')
+    if (value === 'light' || value === 'dark') return value
+    return root.classList.contains('dark') ? 'dark' : undefined
+  }
+  setDocumentAppearance(read())
+  if (typeof MutationObserver === 'undefined') return
+  const observer = new MutationObserver(() => setDocumentAppearance(read()))
+  observer.observe(root, { attributes: true, attributeFilter: ['data-appearance', 'class'] })
+}
+
+// Runs once at module load, never from a component body: Solid 2 throws
+// REACTIVE_WRITE_IN_OWNED_SCOPE on a signal write made during render.
+observeDocumentAppearance()
+
+function useIconAppearance(): () => TileAppearance {
+  const theme = useOptionalTheme()
+  return () => documentAppearance() ?? theme?.variant().appearance ?? 'dark'
+}
+
+/** The harness or app's full-colour mark (without a tile), sized by `class` (default 1rem). */
 export function HarnessMark(props: {
   harnessId: string
   name?: string
   class?: string
 }): JSX.Element {
-  const mark = () => marks[props.harnessId]
-  const more = () => (mark() ? undefined : moreMark(props.harnessId))
+  const appearance = useIconAppearance()
+  const coloredUrl = () => {
+    const lookup = loadColorLookup()
+    if (!lookup) return undefined
+    const mode = appearance()
+    const icon = lookup(props.harnessId, mode)
+    return icon ? colorIconUrl(props.harnessId, icon, mode) : undefined
+  }
+  const fallbackMark = () => marks[props.harnessId]
   return (
     <Show
-      when={mark()}
+      when={coloredUrl()}
       fallback={
         <Show
-          when={more()}
+          when={fallbackMark()}
           fallback={
             <span aria-hidden="true" class="text-xs font-semibold uppercase">
               {(props.name ?? props.harnessId).charAt(0)}
             </span>
           }
         >
-          {(paths) => (
+          {(known) => (
             <svg
-              viewBox="0 0 24 24"
+              viewBox={known().viewBox}
               fill="currentColor"
-              fill-rule="evenodd"
               class={props.class ?? 'size-4'}
               aria-hidden="true"
               data-harness-mark={props.harnessId}
             >
-              <For each={paths()}>{(d) => <path d={d} />}</For>
+              <path d={known().d} fill-rule={known().evenodd ? 'evenodd' : undefined} />
             </svg>
           )}
         </Show>
       }
     >
-      {(known) => (
-        <svg
-          viewBox={known().viewBox}
-          fill="currentColor"
-          class={props.class ?? 'size-4'}
+      {(src) => (
+        <img
+          src={src()}
+          alt=""
           aria-hidden="true"
+          draggable={false}
+          class={cn('shrink-0 object-contain', props.class ?? 'size-4')}
           data-harness-mark={props.harnessId}
-        >
-          <path d={known().d} fill-rule={known().evenodd ? 'evenodd' : undefined} />
-        </svg>
+          data-file-icon=""
+        />
       )}
     </Show>
   )
@@ -134,15 +172,21 @@ export function harnessDisplayName(harnessId: string): string {
 }
 
 /**
- * A full-colour app-icon tile for a harness (its brand's colour, its mark on top), or a plain
- * shell's when `harnessId` is absent, filling the `EntityIcon` it is drawn in. The colours live
- * in `harness-tile-colors.json` beside the marks' own data, and the tile is drawn as an image,
- * so it holds in light and dark like an app's icon does.
+ * A full-colour squircle tile for a harness or running TUI/CLI app (from `@iconify-json/thesvg-color`),
+ * or a plain shell's dark green-prompt tile when `harnessId` is absent, filling the `EntityIcon` it
+ * sits in.
  */
 export function HarnessTile(props: { harnessId?: string; name?: string }): JSX.Element {
+  const appearance = useIconAppearance()
   const url = () => {
     const id = props.harnessId
     if (id === undefined) return harnessTileUrl(undefined, undefined)
+    const lookup = loadColorLookup()
+    if (lookup) {
+      const mode = appearance()
+      const icon = lookup(id, mode)
+      if (icon) return colorTileUrl(id, icon, mode)
+    }
     const known = marks[id]
     if (known)
       return harnessTileUrl(id, {
@@ -150,12 +194,7 @@ export function HarnessTile(props: { harnessId?: string; name?: string }): JSX.E
         paths: [known.d],
         evenodd: known.evenodd === true,
       })
-    const more = moreMark(id)
-    return harnessTileUrl(
-      id,
-      more ? { viewBox: '0 0 24 24', paths: more, evenodd: true } : undefined,
-      (props.name ?? id).charAt(0).toUpperCase()
-    )
+    return harnessTileUrl(id, undefined, (props.name ?? id).charAt(0).toUpperCase())
   }
   return (
     <img

@@ -297,6 +297,7 @@
   "scripts": {
     "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
     "dev": "vite build --watch",
+    "icons:generate": "bun scripts/generate-app-icons.ts",
     "lint": "oxlint",
     "test": "bun ../../scripts/ci/dev-view-test-junit.mjs",
     "typecheck": "bun check -p tsconfig.json"
@@ -335,6 +336,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
+    "@iconify-json/thesvg-color": "^1.2.36",
     "@solidjs/vite-plugin": "3.0.1",
     "vite": "^8.3.7"
   }
