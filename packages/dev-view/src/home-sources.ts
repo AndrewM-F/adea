@@ -176,28 +176,74 @@ export function homeShortElapsed(ms: number): string | undefined {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
-/** Running now: sessions whose latest run is working, with project · branch and elapsed time. */
+/** The terminal a run's agent runs in, while it is still open. */
+function boundTerminal(
+  run: HarnessRun,
+  terminals: readonly HomeDevTerminal[]
+): HomeDevTerminal | undefined {
+  const terminal = run.terminalId
+    ? terminals.find((candidate) => candidate.id === run.terminalId)
+    : undefined
+  return terminal?.state === 'running' ? terminal : undefined
+}
+
+/** A terminal agent that says it is working (OSC 7501), whatever its run last recorded. */
+const terminalWorking = (terminal: HomeDevTerminal | undefined) =>
+  terminal?.agentStatus?.state === 'working'
+
+/** Who a terminal's agent is: the program's own name, else the agent its pane last showed. */
+function terminalAgentName(terminal: HomeDevTerminal): string | undefined {
+  const app = terminal.agentStatus?.app
+  return (app ? detectCliAgent(app)?.name : undefined) ?? rememberedTerminalAgent(terminal.id)?.name
+}
+
+/**
+ * Running now: sessions whose latest run is working, with project · branch and elapsed time. A TUI
+ * agent in a terminal (Claude Code, Codex) counts while it reports it is working, both when Adea
+ * launched it as a run and when it was started from a pane, since its run state lags behind it.
+ */
 export function homeRunningRows(
   runs: readonly HarnessRun[],
   catalog: Catalog,
-  now: number
+  now: number,
+  terminals: readonly HomeDevTerminal[] = []
 ): HomeDevRow[] {
-  return latestRuns(runs)
-    .filter((run) => RUNNING.has(run.state))
+  const latest = latestRuns(runs)
+  const rows: HomeDevRow[] = latest
+    .filter((run) => RUNNING.has(run.state) || terminalWorking(boundTerminal(run, terminals)))
     .map((run) => {
       const context = sessionContext(run.runtimeSessionId, catalog)
       const started = run.startedAt ? Date.parse(run.startedAt) : Number.NaN
-      const working = run.state === 'working'
+      const working = run.state === 'working' || !RUNNING.has(run.state)
       return {
         id: run.runtimeSessionId,
         title: sessionLabel(context, run),
         detail: context.place || undefined,
-        status: ACTIVITY_STATE_LABELS[run.state],
+        status: ACTIVITY_STATE_LABELS[working ? 'working' : run.state],
         tone: working ? 'accent' : 'info',
         ...(working ? { live: true } : {}),
         meta: Number.isFinite(started) ? homeShortElapsed(Math.max(0, now - started)) : undefined,
       }
     })
+  const listed = new Set(rows.map((row) => row.id))
+  const withRun = new Set(latest.map((run) => run.runtimeSessionId))
+  for (const terminal of terminals) {
+    if (terminal.state !== 'running' || !terminalWorking(terminal)) continue
+    if (listed.has(terminal.runtimeSessionId) || withRun.has(terminal.runtimeSessionId)) continue
+    const context = sessionContext(terminal.runtimeSessionId, catalog)
+    if (!context.session) continue
+    listed.add(terminal.runtimeSessionId)
+    const who = terminalAgentName(terminal)
+    rows.push({
+      id: terminal.runtimeSessionId,
+      title: context.title || (who ? `${who} session` : 'Terminal session'),
+      detail: context.place || undefined,
+      status: ACTIVITY_STATE_LABELS.working,
+      tone: 'accent',
+      live: true,
+    })
+  }
+  return rows
 }
 
 /** What a terminal program said it is blocked on (OSC 7501), as a Needs you item says it. */
@@ -329,6 +375,8 @@ export function homeAttentionItems(
       continue
     }
     if (run.state === 'awaiting_input' && context.session?.hasActivity === false) continue
+    // A terminal agent that says it is working is not waiting on anyone, whatever its run says.
+    if (run.state === 'awaiting_input' && terminalWorking(boundTerminal(run, terminals))) continue
     seen.add(run.runtimeSessionId)
     const who = runName(run) ?? 'Agent'
     // A terminal agent's own words about what it waits for, when it reported them.
@@ -357,12 +405,7 @@ export function homeAttentionItems(
     if (!context.session) continue
     seen.add(terminal.runtimeSessionId)
     const need = TERMINAL_NEEDS[terminal.agentStatus.kind ?? ''] ?? 'Input'
-    const app = terminal.agentStatus.app
-    // The program's own name when it gave one, else the agent its pane last showed.
-    const who =
-      (app ? detectCliAgent(app)?.name : undefined) ??
-      rememberedTerminalAgent(terminal.id)?.name ??
-      'Terminal'
+    const who = terminalAgentName(terminal) ?? 'Terminal'
     items.push({
       id: `session:${terminal.runtimeSessionId}`,
       who,
@@ -595,7 +638,7 @@ export async function readHomeDevSources(
 
   return {
     targets,
-    running: runs ? homeRunningRows(runs, catalog, now) : undefined,
+    running: runs ? homeRunningRows(runs, catalog, now, terminals ?? []) : undefined,
     recent: runs ? homeRecentRows(runs, catalog, now) : undefined,
     attention: runs ? homeAttentionItems(runs, catalog, terminals ?? []) : undefined,
     pullRequests:
