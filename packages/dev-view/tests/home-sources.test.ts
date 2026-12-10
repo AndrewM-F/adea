@@ -15,6 +15,7 @@ import {
   homeRecentRows,
   homeRunningRows,
 } from '../src/home-sources'
+import { reportTerminalAgent } from '../src/terminal/running-agents'
 
 const NOW = Date.parse('2026-11-13T12:00:00Z')
 
@@ -181,6 +182,22 @@ describe('running and recent sessions', () => {
         title: 'Claude needs your permission to merge !81',
       }),
     ])
+  })
+
+  test('a terminal agent that gave no name is named after what its pane showed', () => {
+    reportTerminalAgent('t9', { id: 'claude-code', name: 'Claude Code' }, 's2')
+    const terminals = [
+      {
+        id: 't9',
+        runtimeSessionId: 's2',
+        state: 'running',
+        agentStatus: { state: 'blocked', kind: 'permission', message: 'approve Bash: git merge' },
+      },
+    ]
+    expect(homeAttentionItems([], catalog, terminals)).toEqual([
+      expect.objectContaining({ who: 'Claude Code', title: 'approve Bash: git merge' }),
+    ])
+    reportTerminalAgent('t9', undefined)
   })
 
   test('approval headlines read as a sentence', () => {

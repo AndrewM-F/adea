@@ -298,6 +298,8 @@ const HIDDEN_FIT_POLL_MS = 200
 export const ATTACH_SETTLE_MAX_MS = 1000
 /** The longest a launching harness keeps the pane blank: past it the shell shows as it is. */
 export const HARNESS_LAUNCH_COVER_MAX_MS = 8000
+/** An agent typed before the shell's first prompt is bound to the prompt the shell draws next. */
+const LAUNCH_AT_NEXT_PROMPT = -1
 /** How long a launching harness's terminal may go without a shell event before it is shown. */
 export const HARNESS_LAUNCH_SHELL_WAIT_MS = 1500
 
@@ -505,10 +507,41 @@ export function TerminalPane(props: TerminalPaneProps) {
       }
     }
   )
+  /**
+   * The prompt an agent was started at from this pane (the launch menu, the command input, a new
+   * terminal's first command); `LAUNCH_AT_NEXT_PROMPT` when it was typed before the shell's first
+   * prompt. A shell whose own hooks swallow the "command started" mark (systemd's OSC 3008 PS0 on
+   * Arch) leaves that prompt in place while the agent runs, so the agent is named until the shell
+   * draws its next prompt, which is when the agent has quit.
+   */
+  const [launchPrompt, setLaunchPrompt] = createSignal<number>()
+  const markLaunch = () => setLaunchPrompt(untrack(currentBlock)?.id ?? LAUNCH_AT_NEXT_PROMPT)
+  createEffect(
+    () => (gridBlocks() ? currentBlock()?.id : undefined),
+    (id) => {
+      const launched = untrack(launchPrompt)
+      if (launched === undefined || id === undefined || id === launched) return
+      if (launched === LAUNCH_AT_NEXT_PROMPT) {
+        setLaunchPrompt(id)
+        return
+      }
+      // A newer prompt: the launched command ended. One that never reported its start took its
+      // hint along; one that did was already cleared when its block went back to the prompt.
+      setLaunchPrompt(undefined)
+      if (untrack(currentBlock)?.state === 'prompt' && previousBlockState !== 'running')
+        setHintedAgent(undefined)
+    }
+  )
+  const launchStillRunning = () => {
+    const block = currentBlock()
+    return block?.state === 'prompt' && block.id === launchPrompt()
+  }
   const toolbarAgent = createMemo(
     () =>
       runningAgent() ??
-      (!gridBlocks() || currentBlock()?.state === 'running' ? hintedAgent() : undefined)
+      (!gridBlocks() || currentBlock()?.state === 'running' || launchStillRunning()
+        ? hintedAgent()
+        : undefined)
   )
   createEffect(
     () => ({ notify: props.onAgent, agent: toolbarAgent() }),
@@ -832,7 +865,9 @@ export function TerminalPane(props: TerminalPaneProps) {
       return
     }
     if (transport.write(ENCODER.encode(payload))) {
-      setHintedAgent(detectCliAgent(draft))
+      const agent = detectCliAgent(draft)
+      setHintedAgent(agent)
+      if (agent) markLaunch()
       setInputDraft('')
       setInputHistoryIndex(null)
     }
@@ -906,6 +941,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
     if (transport.write(ENCODER.encode(`${harness.command}\r`))) {
       setHintedAgent({ id: harness.id, name: harness.name })
+      markLaunch()
       setInputDraft('')
       setInputHistoryIndex(null)
       terminal.focus()
@@ -1435,7 +1471,9 @@ export function TerminalPane(props: TerminalPaneProps) {
     const initialCommand = props.initialCommand
     if (initialCommand && transport.write(ENCODER.encode(`${initialCommand}\r`))) {
       // An agent picked for a new terminal shows its mark at once, as a launch from the menu does.
-      setHintedAgent(detectCliAgent(initialCommand))
+      const agent = detectCliAgent(initialCommand)
+      setHintedAgent(agent)
+      if (agent) markLaunch()
       props.onInitialCommandSent?.()
     }
     const unsubscribe = props.subscribeToObservations?.((observation) =>

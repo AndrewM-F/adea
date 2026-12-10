@@ -19,6 +19,7 @@ import type { DevRuntimeService } from './platform'
 import { ACTIVITY_STATE_LABELS } from './resources/activity-model'
 import { createScmClient } from './source-control-app/client'
 import { detectCliAgent } from './terminal/agents'
+import { rememberedTerminalAgent } from './terminal/running-agents'
 import { providerOf, type ScmProvider } from './source-control-app/model/types'
 
 /** What a row's status dot says (structurally the Home view's `HomeTone`). */
@@ -335,7 +336,11 @@ export function homeAttentionItems(
     seen.add(terminal.runtimeSessionId)
     const need = TERMINAL_NEEDS[terminal.agentStatus.kind ?? ''] ?? 'Input'
     const app = terminal.agentStatus.app
-    const who = (app ? detectCliAgent(app)?.name : undefined) ?? 'Terminal'
+    // The program's own name when it gave one, else the agent its pane last showed.
+    const who =
+      (app ? detectCliAgent(app)?.name : undefined) ??
+      rememberedTerminalAgent(terminal.id)?.name ??
+      'Terminal'
     items.push({
       id: `session:${terminal.runtimeSessionId}`,
       who,
