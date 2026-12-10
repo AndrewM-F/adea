@@ -1430,7 +1430,7 @@
 /* Today's focus keeps the accent, drawn 30% toward the card text: AA (4.5:1) on Home's header
    card for every accent in both themes, whatever scene sits behind the card. */
 [data-home-focus-text] {
-  color: color-mix(in oklch, var(--primary) 70%, var(--card-foreground));
+  color: var(--home-focus-foreground);
 }
 [data-home-picker] {
   display: grid;

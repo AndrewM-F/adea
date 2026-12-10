@@ -89,3 +89,9 @@
 :root {
   --gitbutler-accent: var(--info);
 }
+
+/* The Home focus accent borrows contrast from the card text. Define it on the
+   consumer so the mix follows the same theme and accent scope as the text. */
+[data-home-focus-text] {
+  --home-focus-foreground: color-mix(in oklch, var(--primary) 70%, var(--card-foreground));
+}
