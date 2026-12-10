@@ -7079,7 +7079,10 @@ newer one superseded publishes nothing. Push invalidations are coalesced for
 150 ms into one status read, a refresh re-reads the root and every open folder
 off-screen and publishes once (open folders stay open; the status read happens
 once per refresh), and independent reads (tree and markers; status and
-history) run in parallel.
+history) run in parallel. The open-folder re-list that a push asks for is
+debounced separately: it waits 250 ms after the last push (a trailing debounce),
+then re-lists depth by depth with four folders in flight. Refresh is not
+debounced.
 
 The shell bridge's legacy SSE subscription token is event-scoped. The
 `POST /__adea/events-token` request MUST authenticate the channel and mint a

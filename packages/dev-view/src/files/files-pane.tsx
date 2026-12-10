@@ -22,6 +22,7 @@ import {
   ancestorsOf,
   createTargetFolder,
   entryNameProblem,
+  findNode,
   indexNodes,
   markerMap,
   mergeListing,
@@ -163,10 +164,32 @@ const PENDING_ROW_ID = '\u0000new'
 
 /** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
 const PUSH_INVALIDATION_DEBOUNCE_MS = 150
+/** A burst of pushes (a checkout touches many paths) re-lists the open folders once, after it settles. */
+const RELIST_DEBOUNCE_MS = 250
+/** Open folders re-listed at once: each one is a `dev.files.list` round trip. */
+const RELIST_CONCURRENCY = 4
 
 const EMPTY_MARKERS: ReadonlyMap<string, ModificationMarker> = new Map()
 
 const depthOf = (relativePath: string): number => relativePath.split('/').length
+
+/** Runs `task` for every item with at most `limit` in flight. Tasks must not reject. */
+async function forEachLimited<T>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<void>
+): Promise<void> {
+  let next = 0
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const item = items[next] as T
+        next += 1
+        await task(item)
+      }
+    })
+  )
+}
 
 const pathIn = (context: WorktreeContext, relativePath: string) => ({
   worktreeId: context.worktreeId,
@@ -252,6 +275,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     () => refreshMarkers(),
     PUSH_INVALIDATION_DEBOUNCE_MS
   )
+  // The re-list a push asks for waits for the burst to settle (trailing), like the marker read.
+  const scheduleRelist = createDebouncedRefresh(() => relistLoaded(), RELIST_DEBOUNCE_MS)
 
   // The context whose tree is listed. Revealing waits for it: a reveal made while the first
   // listing is still out would be overwritten when that listing lands.
@@ -269,7 +294,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     },
     onInvalidate: () => {
       scheduleMarkerRefresh()
-      void relistLoaded()
+      scheduleRelist()
     },
     onError: (reply, worktreeId) => {
       setShownContext(undefined)
@@ -392,22 +417,33 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         relistAgain = false
         const context = worktree()
         if (!context) return
-        const folders = [...listed].toSorted(
-          (left, right) => left.split('/').length - right.split('/').length
-        )
-        for (const folder of folders) {
-          if (folder !== '' && !nodeIndex().has(folder)) {
-            // Gone with a parent that was re-listed first.
-            listed.delete(folder)
-            continue
-          }
-          try {
-            await loadDirectory(context, folder)
-          } catch {
-            listed.delete(folder)
-          }
+        // Folders by depth, the root first. A folder's existence is decided by its parent's listing,
+        // so the folders of one depth are re-listed together, up to RELIST_CONCURRENCY at a time.
+        const byDepth = new Map<number, string[]>()
+        for (const folder of listed) {
+          const depth = folder === '' ? 0 : depthOf(folder)
+          const atDepth = byDepth.get(depth)
+          if (atDepth) atDepth.push(folder)
+          else byDepth.set(depth, [folder])
         }
-        // Folders that disappeared stop being expanded, so recreating one starts it closed.
+        for (const depth of [...byDepth.keys()].toSorted((left, right) => left - right)) {
+          const folders = (byDepth.get(depth) ?? []).filter((folder) => {
+            // Gone with a parent that was re-listed first. The current tree is asked directly, so the
+            // pass never builds an index of the whole tree per folder.
+            if (folder === '' || findNode(nodes(), folder) !== undefined) return true
+            listed.delete(folder)
+            return false
+          })
+          await forEachLimited(folders, RELIST_CONCURRENCY, async (folder) => {
+            try {
+              await loadDirectory(context, folder)
+            } catch {
+              listed.delete(folder)
+            }
+          })
+        }
+        // Folders that disappeared stop being expanded, so recreating one starts it closed. The
+        // pass's one index of the tree is read here, after the last listing.
         const index = nodeIndex()
         setExpanded((current) => {
           const kept = [...current].filter((path) => index.has(path))
@@ -463,7 +499,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       const parent = path.lastIndexOf('/')
       // A folder whose parent did not list (or is gone) is not reachable any more.
       if (!entries || (parent !== -1 && !open.has(path.slice(0, parent)))) continue
-      if (!indexNodes(tree).has(path)) continue
+      if (!findNode(tree, path)) continue
       tree = mergeListing(tree, entries)
       open.add(path)
     }
