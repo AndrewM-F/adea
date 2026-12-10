@@ -209,6 +209,12 @@
   padding-inline-start: 8px;
 }
 
+/* When the Adea toolbar sits under the terminal, drop xterm's bottom padding so the gap between
+   the terminal surface and the toolbar matches the toolbar's own bottom padding (0.375rem). */
+.dev-terminal-pane:has(> .dev-terminal-agent-toolbar[data-placement='bottom']) .xterm {
+  padding-block-end: 0;
+}
+
 .dev-terminal-pane .dev-terminal-block-frame {
   pointer-events: none;
   box-sizing: border-box;
