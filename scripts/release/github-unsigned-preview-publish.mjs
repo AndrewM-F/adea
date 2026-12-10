@@ -95,7 +95,7 @@ export function authorizePreview(env, admission, intake, now = Date.now()) {
         ? ['-Setup.exe']
         : ['.AppImage', '.deb'])
       required.add(stem + format)
-    allowed.add(`adea-cli-${tag}-${platform}` + (os === 'win32' ? '.zip' : '.tar.gz'))
+    allowed.add(`adea-cli-${tag}-${platform}.tar.gz`)
     if (os === 'linux') allowed.add(stem + '-Setup.tar.gz')
     if (os === 'win32') allowed.add(stem + '-Setup.zip')
   }
