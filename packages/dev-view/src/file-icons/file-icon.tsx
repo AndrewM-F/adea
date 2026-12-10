@@ -10,6 +10,23 @@ import type { IconEngine, IconPalette } from './engine'
 const [engine, setEngine] = createSignal<IconEngine>()
 let loading: Promise<void> | undefined
 
+// Track `<html data-theme>` with one shared observer so live Appearance previews recolor icons
+// immediately before Save (`theme.variant()` only reflects the committed selection).
+const [documentThemeId, setDocumentThemeId] = createSignal<string | undefined>()
+let observingTheme = false
+
+function observeDocumentTheme(): void {
+  if (observingTheme || typeof document === 'undefined') return
+  observingTheme = true
+  const root = document.documentElement
+  setDocumentThemeId(root.getAttribute('data-theme') ?? undefined)
+  if (typeof MutationObserver === 'undefined') return
+  const observer = new MutationObserver(() => {
+    setDocumentThemeId(root.getAttribute('data-theme') ?? undefined)
+  })
+  observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+}
+
 /** Starts loading the icon set once; resolves when lookups are ready. */
 function preloadFileIcons(): Promise<void> {
   // A point-in-time check from a component body, not a dependency.
@@ -47,9 +64,15 @@ export function FileTypeIcon(props: {
   class?: string
 }): JSX.Element {
   void preloadFileIcons()
+  observeDocumentTheme()
   const theme = useOptionalTheme()
   const palette = (): IconPalette | undefined => {
-    const variant = theme?.variant()
+    const committed = theme?.variant()
+    const shownId = documentThemeId()
+    const variant =
+      shownId && shownId !== committed?.id
+        ? (theme?.allThemes().find((candidate) => candidate.id === shownId) ?? committed)
+        : committed
     // `@iconify-json/catppuccin` ships in Macchiato natively; every other theme (Latte/light,
     // Mocha/dark, Frappé, and custom themes) maps onto that variant's own published palette.
     if (!variant || variant.id === 'catppuccin-macchiato') return undefined
