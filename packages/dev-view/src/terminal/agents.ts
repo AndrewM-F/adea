@@ -91,9 +91,23 @@ export function agentExitPlan(id: string): AgentExitPlan {
   return { steps: ['\x04'], gapMs: 0 }
 }
 
-/** The command that starts a harness family in a shell, such as `claude` for claude-code. */
+/**
+ * Per-family fullscreen TUI launch commands for the terminal toolbar launch menu, matching
+ * `harnessTerminalFullscreenDefaults` in the desktop host.
+ */
+const FULLSCREEN_HARNESS_COMMANDS: Readonly<Record<string, string>> = {
+  'claude-code': 'env CLAUDE_CODE_NO_FLICKER=1 claude',
+  codex: `codex -c 'tui.alternate_screen="always"'`,
+  antigravity: `agy --settings '{"altScreenMode":"always"}'`,
+  hermes: 'env HERMES_TUI=1 hermes',
+  kiro: 'env KIRO_CHAT_UI=tui kiro-cli',
+}
+
+/** The command that starts a harness family in a shell, defaulting to fullscreen TUI mode where supported. */
 export function harnessCommand(id: string): string | undefined {
-  return Object.entries(AGENTS).find(([, agent]) => agent.id === id)?.[0]
+  const base = Object.entries(AGENTS).find(([, agent]) => agent.id === id)?.[0]
+  if (!base) return undefined
+  return Object.hasOwn(FULLSCREEN_HARNESS_COMMANDS, id) ? FULLSCREEN_HARNESS_COMMANDS[id] : base
 }
 
 /** Runners that start another program named by their next argument. */
@@ -134,6 +148,33 @@ export function commandWords(line: string): string[] {
   }
   if (started) words.push(current)
   return words
+}
+
+/** The base executable name of a command line (skipping env assignments and wrappers), e.g. `nvim`. */
+export function commandProgramName(line: string): string | undefined {
+  const words = commandWords(line.trim())
+  let index = 0
+  while (index < words.length) {
+    const word = words[index]!
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || word.startsWith('-')) {
+      index++
+      continue
+    }
+    const name = word.split('/').pop()!
+    if (RUNNERS.has(name)) {
+      index++
+      continue
+    }
+    const subcommands = Object.hasOwn(RUNNER_SUBCOMMANDS, name)
+      ? RUNNER_SUBCOMMANDS[name]
+      : undefined
+    if (subcommands && subcommands.includes(words[index + 1] ?? '')) {
+      index += 2
+      continue
+    }
+    return name || undefined
+  }
+  return undefined
 }
 
 /** The agent a command line starts; undefined for any other command. */

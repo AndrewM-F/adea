@@ -550,8 +550,11 @@ describe('agent toolbar attach', () => {
 
 describe('harness launch menu', () => {
   test('maps installed families to the command a shell runs', () => {
-    expect(harnessCommand('claude-code')).toBe('claude')
-    expect(harnessCommand('kiro')).toBe('kiro-cli')
+    expect(harnessCommand('claude-code')).toBe('env CLAUDE_CODE_NO_FLICKER=1 claude')
+    expect(harnessCommand('codex')).toBe(`codex -c 'tui.alternate_screen="always"'`)
+    expect(harnessCommand('antigravity')).toBe(`agy --settings '{"altScreenMode":"always"}'`)
+    expect(harnessCommand('hermes')).toBe('env HERMES_TUI=1 hermes')
+    expect(harnessCommand('kiro')).toBe('env KIRO_CHAT_UI=tui kiro-cli')
     expect(harnessCommand('kilo')).toBe('kilo')
     expect(harnessCommand('unknown')).toBeUndefined()
   })
@@ -567,8 +570,12 @@ describe('harness launch menu', () => {
       { family: 'mystery', displayName: 'Mystery' },
     ]
     expect(launchableHarnesses(items)).toEqual([
-      { id: 'codex', name: 'Codex', command: 'codex' },
-      { id: 'claude-code', name: 'Claude Code', command: 'claude' },
+      { id: 'codex', name: 'Codex', command: `codex -c 'tui.alternate_screen="always"'` },
+      {
+        id: 'claude-code',
+        name: 'Claude Code',
+        command: 'env CLAUDE_CODE_NO_FLICKER=1 claude',
+      },
       { id: 'pi', name: 'Pi', command: 'pi' },
     ])
   })

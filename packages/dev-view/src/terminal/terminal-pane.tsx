@@ -536,10 +536,11 @@ export function TerminalPane(props: TerminalPaneProps) {
     const block = currentBlock()
     return block?.state === 'prompt' && block.id === launchPrompt()
   }
+  const inTui = () => altScreen() || tuiRuns()
   const toolbarAgent = createMemo(
     () =>
       runningAgent() ??
-      (!gridBlocks() || currentBlock()?.state === 'running' || launchStillRunning()
+      (!gridBlocks() || currentBlock()?.state === 'running' || launchStillRunning() || inTui()
         ? hintedAgent()
         : undefined)
   )
@@ -555,7 +556,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     () => ({
       notify: props.onRunningCommand,
       command:
-        gridBlocks() && currentBlock()?.state === 'running'
+        (gridBlocks() && currentBlock()?.state === 'running') || inTui()
           ? (toolbarAgent()?.name ?? currentBlock()?.command?.trim() ?? undefined) || undefined
           : undefined,
     }),

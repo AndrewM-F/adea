@@ -924,12 +924,15 @@ export function initialShellState(input: {
   promptMode: PromptMode
   cwd: string
   branch?: string | undefined
+  /** Live foreground command running in the shell (e.g. recovered from Core after a restart). */
+  command?: string | undefined
 }): Map<string, string> {
   const state = new Map<string, string>([
     ['S', `${input.shell};${input.promptMode}`],
     ['P', input.cwd],
   ])
   if (input.branch) state.set('G', input.branch)
+  if (input.command) state.set(RUNNING_COMMAND_KEY, input.command)
   return state
 }
 

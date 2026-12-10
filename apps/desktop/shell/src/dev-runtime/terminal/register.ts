@@ -55,6 +55,7 @@ import {
 } from './shell-integration'
 import { completePath, nodePathCompletionDeps } from './path-completion'
 import { readGitBranch } from './git-head'
+import { foregroundProgramLabel } from './foreground-program-label'
 import {
   detectShells,
   nodeShellDetectionDeps,
@@ -455,6 +456,7 @@ export function registerTerminalRuntime(
       promptMode: 'adea',
       cwd,
       branch: readGitBranch(cwd),
+      command: foregroundProgramLabel(entry.core),
     })
     terminalShellState.set(entry.terminalId, seeded)
     return seeded
