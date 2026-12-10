@@ -26,10 +26,7 @@ import {
   Clock,
   Copy,
   CornerDownLeft,
-  FileDiff,
   FileOutput,
-  Folder,
-  GitBranch,
   GitCompareArrows,
   GitFork,
   GitMerge,
@@ -39,7 +36,6 @@ import {
   Laptop,
   Layers,
   MessageSquareText,
-  Package,
   Plus,
   Share2,
   Ship,
@@ -60,6 +56,7 @@ import {
   type CompletionRequest,
 } from './completions'
 import type { CliAgent } from './agents'
+import { FileTypeIcon } from '../file-icons/file-icon'
 import { LaunchMenu, type TerminalLaunchOptions } from './toolbar-menus'
 import { SourceDictationButton, type DictationSource } from '../dictation'
 import { isImeComposing } from './pane-keys'
@@ -693,7 +690,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(cwd) => (
               <ExpandingChip
                 chip="cwd"
-                icon={<Folder aria-hidden="true" />}
+                icon={<FileTypeIcon path={cwd()} folder class="size-3.5" />}
                 short={folderName(cwd())}
                 full={displayPath(cwd())}
                 copy={cwd()}
@@ -708,7 +705,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(branch) => (
               <ExpandingChip
                 chip="branch"
-                icon={<GitBranch aria-hidden="true" />}
+                icon={<FileTypeIcon icon="git" class="size-3.5" />}
                 short={branch()}
                 full={branch()}
                 what="branch name"
@@ -736,7 +733,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(diff) => (
               <InfoChip
                 chip="gitdiff"
-                icon={<FileDiff aria-hidden="true" />}
+                icon={<FileTypeIcon icon="diff" class="size-3.5" />}
                 title={`${diff().files} files changed`}
               >
                 {diff().label}
@@ -794,7 +791,11 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
         return (
           <Show when={props.context?.venv}>
             {(venv) => (
-              <InfoChip chip="venv" icon={<Package aria-hidden="true" />} title="Python virtualenv">
+              <InfoChip
+                chip="venv"
+                icon={<FileTypeIcon icon="python" class="size-3.5" />}
+                title="Python virtualenv"
+              >
                 {venv()}
               </InfoChip>
             )}

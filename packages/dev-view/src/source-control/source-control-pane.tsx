@@ -27,7 +27,6 @@ import {
   Download,
   Ellipsis,
   FileDiff,
-  GitBranch,
   GitPullRequestCreate,
   Minus,
   Plus,
@@ -615,7 +614,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           sits in its More actions), so the pane drops this line there. */}
       <Show when={props.branchLine !== false}>
         <div class="dev-sc__header">
-          <GitBranch class="size-3.5 shrink-0" aria-hidden="true" />
+          <FileTypeIcon icon="git" class="size-3.5 shrink-0" />
           <strong class="dev-sc__branch" title={headerLabel()}>
             {headerLabel()}
           </strong>

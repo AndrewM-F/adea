@@ -3255,11 +3255,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                         : undefined
                     }
                     onLeafMenuAction={leafAction}
-                    leafMark={(leaf) => {
-                      // A vertical session row leads its name with the mode, as a tab does.
+                    leafLeading={(leaf) => {
+                      // A vertical session row puts its execution mode in the leading icon slot
+                      // (no idle bullet), matching the Files tree's single-icon row spacing.
                       const execution = leafExecution(leaf.id)
                       return execution ? (
-                        <ExecutionModeMark {...execution} tooltip={!context.mobile} />
+                        <ExecutionModeMark
+                          {...execution}
+                          open={selectedLeafId() === leaf.id}
+                          tooltip={!context.mobile}
+                        />
                       ) : undefined
                     }}
                     projectsLeading={
@@ -3289,6 +3294,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                             isCustomProjectIcon(project.iconKey) ? project.iconKey : undefined
                           }
                           accent={project.accent}
+                          open={expanded}
                           tooltip={!context.mobile}
                         />
                       ) : // A project is a folder, drawn as Files draws one; a chosen icon stays.

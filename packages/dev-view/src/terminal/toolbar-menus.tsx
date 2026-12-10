@@ -9,10 +9,11 @@
 //
 // The menu stays mounted whichever icon the trigger shows, so an open install picker (and an
 // install it follows) survives the agent starting, reporting or ending.
-import { SquareTerminal, X } from '@lucide/solid'
+import { X } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { FileTypeIcon } from '../file-icons/file-icon'
 import { HarnessMark } from '../harness-mark'
 import {
   createHarnessInstallController,
@@ -90,6 +91,10 @@ export function harnessLaunchTarget(
   return options.onLaunchHarness ?? options.onLaunchHarnessInNewTerminal
 }
 
+function shellIconName(shell: string | undefined): string {
+  return shell && /power\s*shell|pwsh/i.test(shell) ? 'powershell' : 'bash'
+}
+
 /** The agent toolbar's launch menu. Its trigger is a toolbar item: render it inside a Toolbar. */
 export function LaunchMenu(
   props: TerminalLaunchOptions & { shell?: string; running?: LaunchMenuAgent }
@@ -156,7 +161,10 @@ export function LaunchMenu(
           data-agent={props.running?.agent.id}
           data-state={props.running?.status?.state}
         >
-          <Show when={props.running} fallback={<SquareTerminal aria-hidden="true" />}>
+          <Show
+            when={props.running}
+            fallback={<FileTypeIcon icon={shellIconName(props.shell)} class="size-4" />}
+          >
             {(running) => (
               <span class="dev-terminal-agent-mark__logo" aria-hidden="true">
                 <HarnessMark
@@ -265,7 +273,7 @@ export function LaunchMenu(
                     aria-label="New terminal"
                     shortcut={newTerminalKeys()}
                   >
-                    <SquareTerminal aria-hidden="true" />
+                    <FileTypeIcon icon={shellIconName(props.shell)} class="size-4" />
                     Terminal
                   </DropdownMenuItem>
                 </DropdownMenuGroup>

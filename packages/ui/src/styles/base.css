@@ -242,3 +242,11 @@
   outline-offset: 2px;
   border-color: var(--color-ring);
 }
+
+/* Match Lucide's 24px grid stroke to Catppuccin's 16px grid (1 / 16 = 1.5 / 24) so both icon sets
+   share one visual weight; placed in @layer base so explicit stroke utilities still win. */
+@layer base {
+  svg.lucide {
+    stroke-width: 1.5;
+  }
+}

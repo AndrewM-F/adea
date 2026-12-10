@@ -190,7 +190,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
       >
         {/* The heading's actions stay visible: grouping and adding a project
             are primary affordances, not hover extras. */}
-        <div class="flex min-w-0 items-center gap-1 py-1 ps-2">
+        <div class="flex min-w-0 items-center gap-1 py-1 ps-2 pe-1.5">
           {/* The heading keeps its width; a narrow sidebar clips the grouping's label instead. */}
           <Text as="h2" variant="overline" id={headingId} class="shrink-0">
             Projects

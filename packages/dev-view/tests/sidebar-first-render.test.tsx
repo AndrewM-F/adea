@@ -218,8 +218,8 @@ describe('the vertical layout session rows', () => {
     // The same icon as the tab's mark, named for screen readers, before the row's name.
     expect(mark.querySelector('[data-execution-mode-icon="worktree"]')).not.toBeNull()
     expect(mark.textContent).toContain('Worktree on This computer · main')
-    const line = mark.closest('[data-slot="workspace-nav-leaf-marked"]')!
-    expect(line.firstElementChild).toBe(mark)
-    expect(line.querySelector('[data-slot="workspace-nav-name"]')).not.toBeNull()
+    const row = mark.closest('[data-leaf-id]')!
+    expect(row.querySelector('[data-slot="workspace-nav-name"]')).not.toBeNull()
+    expect(row.querySelector('svg.lucide-circle')).toBeNull()
   })
 })

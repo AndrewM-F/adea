@@ -19,7 +19,8 @@ import { CommandStatus } from '@adea-ai/ui/components/ui/command'
 import { ComboboxField } from '@adea-ai/ui/components/ui/combobox'
 import { InputGroup, InputGroupAddon } from '@adea-ai/ui/components/ui/input-group'
 import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
-import { ChevronRight, CornerLeftUp, Folder, FolderOpen } from '@lucide/solid'
+import { ChevronRight, CornerLeftUp, FolderOpen } from '@lucide/solid'
+import { FileTypeIcon } from '../file-icons/file-icon'
 import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
 
 import { resolvePastedPath, type FilesystemBrowseEntry } from '../sidebar/t3-browse-path'
@@ -359,7 +360,7 @@ export function PathPicker(props: PathPickerProps) {
                     >
                       {(entry) => (
                         <>
-                          <Folder class="text-muted-foreground" aria-hidden="true" />
+                          <FileTypeIcon path={entry().name} folder class="size-4" />
                           <span class="min-w-0 flex-1 truncate">{entry().name}</span>
                           <Show when={mode() === 'folder'}>
                             <ActionButton

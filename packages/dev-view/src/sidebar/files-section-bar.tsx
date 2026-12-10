@@ -1,7 +1,8 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Folder, FolderTree, GitBranch, PanelBottomClose } from '@lucide/solid'
+import { FolderTree, PanelBottomClose } from '@lucide/solid'
 import { Show } from 'solid-js'
 
+import { FileTypeIcon } from '../file-icons/file-icon'
 import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 
 /**
@@ -23,9 +24,9 @@ export function FilesSectionBar(props: {
       <Show when={props.expanded}>
         <Show
           when={props.icon === 'folder'}
-          fallback={<GitBranch class="dev-sidebar-files__bar-icon" aria-hidden="true" />}
+          fallback={<FileTypeIcon icon="git" class="dev-sidebar-files__bar-icon" />}
         >
-          <Folder class="dev-sidebar-files__bar-icon" aria-hidden="true" />
+          <FileTypeIcon path="" folder open class="dev-sidebar-files__bar-icon" />
         </Show>
       </Show>
       <span class="dev-sidebar-files__bar-label" title={props.label}>

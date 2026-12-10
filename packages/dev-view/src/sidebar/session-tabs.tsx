@@ -200,7 +200,9 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                         onFocus={() => props.onIntent?.(tab().id)}
                       >
                         <Show when={tab().execution}>
-                          {(execution) => <ExecutionModeMark {...execution()} />}
+                          {(execution) => (
+                            <ExecutionModeMark {...execution()} open={activeId() === tab().id} />
+                          )}
                         </Show>
                         <EntityIconStack
                           items={tiles(tab())}

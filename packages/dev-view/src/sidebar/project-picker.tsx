@@ -50,7 +50,6 @@ import {
   ArrowLeft,
   ChevronRight,
   CornerLeftUp,
-  Folder,
   FolderGit2,
   FolderOpen,
   FolderPlus,
@@ -62,6 +61,7 @@ import { For, Show, createMemo, createSignal, onCleanup, onSettled, untrack } fr
 import { type JSX } from '@solidjs/web'
 
 import { buildDevCommand } from '../browser/command'
+import { FileTypeIcon } from '../file-icons/file-icon'
 import { createPathBrowser, type PathBrowseListing } from '../path-picker/path-browser'
 import { GitHubMark, GitLabMark } from './forge-marks'
 import {
@@ -891,7 +891,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
                 // Picking a folder adds it and closes; the chevron (or Tab) browses inside it.
                 <PickerItem
                   value={`browse:${entry.fullPath}`}
-                  icon={<Folder class={ITEM_ICON} aria-hidden="true" />}
+                  icon={<FileTypeIcon path={entry.name} folder class={ITEM_ICON} />}
                   title={entry.name}
                   onSelect={() => void addFolder(entry.fullPath)}
                   trailing={
@@ -954,7 +954,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
                 {(folder) => (
                   <PickerItem
                     value={`folder:${folder.id}`}
-                    icon={<Folder class={ITEM_ICON} aria-hidden="true" />}
+                    icon={<FileTypeIcon path={folder.canonicalRoot} folder class={ITEM_ICON} />}
                     title={inferProjectTitleFromPath(folder.canonicalRoot) || folder.label}
                     description={displayPath(folder.canonicalRoot)}
                     onSelect={() => void addAuthorizedFolder(folder)}
@@ -969,7 +969,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
                 {(folder) => (
                   <PickerItem
                     value={`found:${folder.fullPath}`}
-                    icon={<Folder class={ITEM_ICON} aria-hidden="true" />}
+                    icon={<FileTypeIcon path={folder.name} folder class={ITEM_ICON} />}
                     title={folder.name}
                     description={displayPath(folder.fullPath)}
                     onSelect={() => void addFolder(folder.fullPath)}
