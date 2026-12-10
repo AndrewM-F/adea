@@ -1957,6 +1957,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       git?.statusWatchers.stopAll()
       peerBridge?.stop()
       accountPeerDev?.detach()
+      browserDevices.dispose()
       terminal?.dispose()
       machineRoots?.notifier?.dispose()
       machineRoots?.askpass.close()
