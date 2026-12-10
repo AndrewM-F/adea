@@ -7,7 +7,10 @@
 //  1. `but pull` does not fetch when the target branch has no upstream. A checkout whose
 //     `main` tracks nothing therefore never learns that origin/main moved: the follower
 //     reports "current" forever and the app quietly builds week-old code.
-//  2. A previous instance that died without shutting down leaves its helpers (herdr-core,
+//  2. A previous instance that died without shutting down leaves its per-shell helpers (for
+//     example `herdr-core connect`, pi-host, Electrobun's launcher) holding the lease and web
+//     data; reap them while leaving durable `herdr-core serve` / `herdr-core hold` processes
+//     untouched so running terminals and agents survive restarts.
 //     and CEF where the build bundles it) reparented to launchd. The next launch then never becomes the instance owner.
 //
 // Everything here is a small, testable decision plus a thin command runner; the caller
@@ -143,6 +146,17 @@ export function parseProcessTable(text: string): ProcessRow[] {
   return rows
 }
 
+const DURABLE_HERDR_PROCESS = /\bherdr-core(?:\.exe)?\s+(?:serve|hold)(?:\s|$)/
+
+/**
+ * Herdr Core's daemon (`serve`) and PTY holder (`hold`) intentionally outlive the desktop shell
+ * so running agents and terminals survive restarts (`shell/src/herdr-core/host.ts`). Only the
+ * per-shell `herdr-core connect` helper belongs to one shell instance and may be reaped.
+ */
+export function isDurableHerdrProcess(command: string): boolean {
+  return DURABLE_HERDR_PROCESS.test(command)
+}
+
 /**
  * Processes left behind by a dead instance.
  *
@@ -150,13 +164,17 @@ export function parseProcessTable(text: string): ProcessRow[] {
  * launcher that was killed outright (a closed terminal, a test harness). The runner (`live.ts`) is
  * the thing that owns an instance: with no runner alive, everything the bundle is running is stale,
  * helpers and shell alike, and a new launch has to reap it or it can never become the owner.
+ * Durable `herdr-core serve` and `herdr-core hold` processes are never reaped.
  */
 export function staleInstancePids(
   rows: readonly ProcessRow[],
   { bundleFragment = 'Adea (Dev).app' }: { bundleFragment?: string } = {}
 ): number[] {
   const inBundle = rows.filter(
-    (row) => row.command.includes(bundleFragment) && !isLauncherProcess(row.command)
+    (row) =>
+      row.command.includes(bundleFragment) &&
+      !isLauncherProcess(row.command) &&
+      !isDurableHerdrProcess(row.command)
   )
   const runnerAlive = rows.some((row) => RUNNER_COMMAND.test(row.command))
   if (runnerAlive) return []
@@ -230,7 +248,12 @@ export function bundlePids({
   // The launcher app has the same name: its applet and supervisor are not the bundle's, and the
   // runner's exit reap must not kill the supervisor that is about to start it again.
   return parseProcessTable(result.output)
-    .filter((row) => row.command.includes(bundleFragment) && !isLauncherProcess(row.command))
+    .filter(
+      (row) =>
+        row.command.includes(bundleFragment) &&
+        !isLauncherProcess(row.command) &&
+        !isDurableHerdrProcess(row.command)
+    )
     .map((row) => row.pid)
 }
 
