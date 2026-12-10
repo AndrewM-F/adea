@@ -166,7 +166,7 @@ def allowed_build_assets(candidate, platform):
     cli = f'{candidate.app}-cli-{candidate.tag}-{platform}'
     names = minimum_installers(candidate, platform) | {stem + updater}
     if platform == 'windows-x64':
-        return names | {stem + '-Setup.zip', cli + '.zip'}
+        return names | {stem + '-Setup.zip', cli + '.tar.gz'}
     if platform.startswith('linux-'):
         names |= {stem + '-Setup.tar.gz'}
     return names | {cli + '.tar.gz'}
