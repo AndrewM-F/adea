@@ -6,6 +6,8 @@
 // - Renderer UI bridge: `ui.state`, `ui.snapshot`, `ui.navigate`, `ui.reload`, `ui.console`,
 //   `ui.dom`, `ui.click`, `ui.type`, `ui.key`, `ui.wait`, `ui.eval`
 import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import {
   devOperationDefinitions,
@@ -21,7 +23,7 @@ import {
   readDevLogTail,
   type DevRestartKind,
 } from './lifecycle'
-import { isRecord, type DevControlHandlers } from './protocol'
+import { DEV_PULL_LOCK_FILE, isRecord, type DevControlHandlers } from './protocol'
 import { captureDevWindowScreenshot } from './screenshot'
 import type { DevControlUiBridge } from './ui-bridge'
 
@@ -194,11 +196,27 @@ export function createDevControlHandlers(deps: DevControlDeps): DevControlHandle
 
       'dev.pull': (params) => {
         const noRestart = params.noRestart === true
-        const result = pullAndPrepareDevWorktree({
-          run,
-          checkout: deps.checkout,
-          env,
-        })
+        const lockPath = join(deps.dataDir, DEV_PULL_LOCK_FILE)
+        try {
+          mkdirSync(deps.dataDir, { recursive: true })
+          writeFileSync(lockPath, `${deps.pid}\n`, 'utf8')
+        } catch {
+          // Best-effort guard against live.ts shellWatcher racing git merge / bun install.
+        }
+        let result: ReturnType<typeof pullAndPrepareDevWorktree>
+        try {
+          result = pullAndPrepareDevWorktree({
+            run,
+            checkout: deps.checkout,
+            env,
+          })
+        } finally {
+          try {
+            rmSync(lockPath, { force: true })
+          } catch {
+            // Already removed.
+          }
+        }
         const scheduledRestart =
           !noRestart && result.ok ? toRestartTarget(result.restartKind) : undefined
         if (scheduledRestart) {

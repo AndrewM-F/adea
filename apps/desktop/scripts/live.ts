@@ -15,7 +15,15 @@
 // and no remote-debugging port. Inspect the UI with right-click > Inspect Element in this
 // developer app's window; release builds do not offer it.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { type FSWatcher, existsSync, mkdirSync, statSync, watch, writeFileSync } from 'node:fs'
+import {
+  type FSWatcher,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import {
@@ -323,26 +331,40 @@ function startShell(): void {
   })
 }
 
-// Shell (main process) edits cannot hot-reload; restart the shell on change.
-shellWatcher = watch(
-  join(shellRoot, 'src'),
-  { recursive: true },
-  createShellRestarter({
-    currentShell: () => shell,
-    log: console.log,
-    // One restart at a time: resolves once the replacement shell has started.
-    restart: (running) =>
-      restartLiveShell(running, {
-        drain: drainGroup,
-        isStopping: lifecycle.isStopping,
-        start: startShell,
-        setRestarting: (value) => {
-          restarting = value
-        },
-        fail: () => lifecycle.shutdown(1),
-      }),
-  })
-)
+function isPullLockActive(lockPath: string): boolean {
+  try {
+    const pid = Number.parseInt(readFileSync(lockPath, 'utf8').trim(), 10)
+    if (!Number.isFinite(pid) || pid <= 0) return false
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const pullLockPath = join(dataDir, 'dev-pull.lock')
+const onShellSourceChange = createShellRestarter({
+  currentShell: () => shell,
+  log: console.log,
+  // One restart at a time: resolves once the replacement shell has started.
+  restart: (running) =>
+    restartLiveShell(running, {
+      drain: drainGroup,
+      isStopping: lifecycle.isStopping,
+      start: startShell,
+      setRestarting: (value) => {
+        restarting = value
+      },
+      fail: () => lifecycle.shutdown(1),
+    }),
+})
+// Shell (main process) edits cannot hot-reload; restart the shell on change unless `dev.pull`
+// is actively fast-forwarding and installing dependencies (in which case `dev.pull` triggers
+// the exact restart once install + dep build finish).
+shellWatcher = watch(join(shellRoot, 'src'), { recursive: true }, (event, filename) => {
+  if (isPullLockActive(pullLockPath)) return
+  onShellSourceChange(event, filename)
+})
 
 function shutdown(code: number): void {
   void lifecycle.shutdown(code)
