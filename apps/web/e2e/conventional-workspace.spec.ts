@@ -3692,6 +3692,8 @@ for (const { width, fontSize } of [
       ['Your machines', /#settings\/machines$/],
       ['Execution', /#settings\/machine-execution$/],
       ['Harnesses', /#settings\/machine-agents$/],
+      ['Providers', /#settings\/machine-providers$/],
+      ['Connections', /#settings\/machine-connections$/],
       ['Permissions & capabilities', /#settings\/machine-permissions$/],
     ] as const) {
       await page.keyboard.press(next)
@@ -3709,9 +3711,8 @@ for (const { width, fontSize } of [
     await expect(page).toHaveURL(/#settings\/workspaces$/)
     for (const section of [
       'workspace-general',
-      'workspace-providers',
       'workspace-machines',
-      'workspace-connections',
+      'workspace-overrides',
       'workspace-memory',
     ]) {
       await page.keyboard.press(next)
@@ -3780,11 +3781,10 @@ test('the top-bar switcher opens the Settings Workspaces sections for the select
   await expect(details.getByText('Changes save as you make them.')).toBeVisible()
 
   await general.focus()
-  // Providers, Machines and Connections follow General, then Memory.
+  // Machines and Overrides follow General, then Memory.
   for (const [name, section] of [
-    ['Providers', 'workspace-providers'],
     ['Machines', 'workspace-machines'],
-    ['Connections', 'workspace-connections'],
+    ['Overrides', 'workspace-overrides'],
     ['Memory', 'workspace-memory'],
   ] as const) {
     await page.keyboard.press('ArrowDown')

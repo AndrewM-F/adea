@@ -2,6 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Text } from '@adea-ai/ui/components/ui/typography'
 import { lazy, Loading, Show } from 'solid-js'
 
 import type { WorkspacePlatformServices } from './platform'
@@ -23,8 +24,8 @@ const ServiceClisSection = lazy(() =>
 const ConnectionsPane = lazy(() =>
   import('./connections-pane').then((module) => ({ default: module.ConnectionsPane }))
 )
-// The Providers and Machines panes load from two entries: the catalog entry (Provider keys) and
-// the host and model panes (Runtime nodes, Lead model). Neither reaches Lead chat's code, which
+// The Providers and Paired machines panes load from two entries: the catalog entry (Provider keys)
+// and the host and model panes (Runtime nodes, Lead model). Neither reaches Lead chat's code, which
 // has its own entry in `lead-chat.ts`.
 const ProvidersPane = lazy(() =>
   import('./control-plane-catalog').then((module) => ({ default: module.ProvidersPane }))
@@ -35,10 +36,18 @@ const RuntimeNodesPane = lazy(() =>
 const LeadModelPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.LeadModelPane }))
 )
+const WorkspaceMachinesPane = lazy(() =>
+  import('./workspace-machines-pane').then((module) => ({
+    default: module.WorkspaceMachinesPane,
+  }))
+)
+
+/** The Machines pages a workspace's Overrides send the person to. */
+export type MachineSetupSection = 'machine-agents' | 'machine-providers' | 'machine-connections'
 
 /**
- * The body of one workspace-scoped settings section (identity, Providers, Machines, Connections
- * or Memory) for one workspace. The app Settings dialog mounts it under
+ * The body of one workspace-scoped settings section (identity, Machines, Overrides or Memory) for
+ * one workspace. The app Settings dialog mounts it under
  * its Workspaces group; each pane saves against the workspace it is given and
  * the host decides which workspace that is.
  */
@@ -49,6 +58,8 @@ export function WorkspaceSettingsSectionBody(props: {
   open: boolean
   /** Opens Settings › Machines › Your machines. */
   onOpenMachines?: () => void
+  /** Opens one of This computer's Machines pages (Harnesses, Providers, Connections). */
+  onOpenMachineSection?: (section: MachineSetupSection) => void
   onOpenWorkspace?: (workspaceId: string) => Promise<boolean>
   onUpdateWorkspace?: (
     update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>
@@ -132,65 +143,154 @@ export function WorkspaceSettingsSectionBody(props: {
           <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />
         </Loading>
       </Show>
-      <Show when={props.open && props.section === 'providers'}>
-        <Loading fallback={<LoadingIndicator label="Loading harnesses" />}>
-          <ConnectionsPane part="harnesses" service={props.services?.connections} />
-        </Loading>
-        <Loading fallback={<LoadingIndicator label="Loading providers" />}>
-          <ProvidersPane
-            client={deviceClient()}
-            workspaceId={props.workspace.id}
-            {...(props.services?.connections ? { connections: props.services.connections } : {})}
-            {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
-          />
-        </Loading>
-        <Loading fallback={<LoadingIndicator label="Loading agent models" />}>
-          <LeadModelPane client={deviceClient()} workspaceId={props.workspace.id} />
-        </Loading>
-      </Show>
       <Show when={props.open && props.section === 'machines'}>
         <Loading fallback={<LoadingIndicator label="Loading machines" />}>
-          {/* SSH and direct machines belong to this computer, not the workspace: their canonical
-              page is Settings › Machines › Your machines (adea#337). */}
-          <SettingsSection title="SSH and direct">
-            <SettingsRow
-              label="Your machines"
-              description="Add and manage machines this computer reaches."
-            >
-              <Show when={props.onOpenMachines}>
-                {(open) => (
-                  <Button type="button" variant="outline" size="sm" onClick={() => open()()}>
-                    Open Your machines
-                  </Button>
-                )}
-              </Show>
-            </SettingsRow>
-          </SettingsSection>
-          <RuntimeNodesPane
-            client={deviceClient()}
-            nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
-            pendingEnrollment={props.services?.relayApprovals?.pendingEnrollment}
-            retryEnrollment={props.services?.relayApprovals?.retryEnrollment}
-            setDeviceManager={props.services?.relayApprovals?.setDeviceManager}
-            revokeDevice={props.services?.relayApprovals?.revokeDevice}
-            managerChoice={props.services?.relayApprovals?.managerChoice}
-            chooseManagers={props.services?.relayApprovals?.chooseManagers}
-            recoveryKeyStatus={props.services?.relayApprovals?.recoveryKeyStatus}
-            createRecoveryKey={props.services?.relayApprovals?.createRecoveryKey}
-            useRecoveryKey={props.services?.relayApprovals?.useRecoveryKey}
-            selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
+          <WorkspaceMachinesPane
+            runtime={props.services?.devRuntime}
             workspaceId={props.workspace.id}
+            {...(props.onOpenMachines ? { onOpenMachines: props.onOpenMachines } : {})}
           />
         </Loading>
       </Show>
-      <Show when={props.open && props.section === 'connections'}>
+      <Show when={props.open && props.section === 'overrides'}>
         <Loading fallback={<LoadingIndicator label="Loading connections" />}>
           <ConnectionsPane part="git" service={props.services?.connections} />
-          <Show when={props.services?.serviceClis}>
-            {(serviceClis) => <ServiceClisSection service={serviceClis()} />}
-          </Show>
         </Loading>
+        <Show when={props.onOpenMachineSection}>
+          {(open) => (
+            <SettingsSection
+              title="From your machines"
+              help="Harnesses, provider keys and command-line tools are set up per machine."
+            >
+              <SettingsRow label="Harnesses" description="Installed agents and their order.">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => open()('machine-agents')}
+                >
+                  Open Harnesses
+                </Button>
+              </SettingsRow>
+              <SettingsRow label="Providers" description="Sign-ins, API keys and agent models.">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => open()('machine-providers')}
+                >
+                  Open Providers
+                </Button>
+              </SettingsRow>
+              <SettingsRow label="Connections" description="Command-line tools agents can use.">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => open()('machine-connections')}
+                >
+                  Open Connections
+                </Button>
+              </SettingsRow>
+            </SettingsSection>
+          )}
+        </Show>
       </Show>
     </>
+  )
+}
+
+/**
+ * Settings › Machines › Providers on This computer: the harness sign-ins, the API keys in this
+ * computer's vault and the models agents use. Keys never leave the computer.
+ */
+export function MachineProvidersBody(props: {
+  client?: AgentHqApiClient
+  services?: WorkspacePlatformServices
+  workspace: WorkspaceSummary
+}) {
+  const client = () => props.client ?? props.services?.client
+  return (
+    <>
+      <Text tone="muted" data-slot="machine-providers-scope">
+        Keys are kept on this computer for {props.workspace.name}.
+      </Text>
+      <Loading fallback={<LoadingIndicator label="Loading providers" />}>
+        <ProvidersPane
+          client={client()}
+          workspaceId={props.workspace.id}
+          {...(props.services?.connections ? { connections: props.services.connections } : {})}
+          {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
+        />
+      </Loading>
+      <Loading fallback={<LoadingIndicator label="Loading agent models" />}>
+        <LeadModelPane client={client()} workspaceId={props.workspace.id} />
+      </Loading>
+    </>
+  )
+}
+
+/** Settings › Machines › Harnesses on This computer: the harnesses installed here, in order. */
+export function MachineHarnessesBody(props: { services?: WorkspacePlatformServices }) {
+  return (
+    <Loading fallback={<LoadingIndicator label="Loading harnesses" />}>
+      <ConnectionsPane part="harnesses" service={props.services?.connections} />
+    </Loading>
+  )
+}
+
+/** Settings › Machines › Connections on This computer: the command-line tools found here. */
+export function MachineConnectionsBody(props: { services?: WorkspacePlatformServices }) {
+  return (
+    <Show
+      when={props.services?.serviceClis}
+      fallback={
+        <SettingsSection title="Command-line tools">
+          <SettingsRow label="Status">
+            <span role="status" class="text-sm text-muted-foreground">
+              Command-line tools need the ADEA desktop app on this computer.
+            </span>
+          </SettingsRow>
+        </SettingsSection>
+      }
+    >
+      {(serviceClis) => (
+        <Loading fallback={<LoadingIndicator label="Loading connections" />}>
+          <ServiceClisSection service={serviceClis()} />
+        </Loading>
+      )}
+    </Show>
+  )
+}
+
+/**
+ * Settings › Machines › Your machines, after SSH and direct: the machines paired through the
+ * person's account (desktops and servers running `adea serve`), the devices that approve new ones,
+ * and the recovery key.
+ */
+export function PairedMachinesBody(props: {
+  client?: AgentHqApiClient
+  services?: WorkspacePlatformServices
+  workspace: WorkspaceSummary
+}) {
+  const relay = () => props.services?.relayApprovals
+  return (
+    <Loading fallback={<LoadingIndicator label="Loading machines" />}>
+      <RuntimeNodesPane
+        client={props.client ?? props.services?.client}
+        nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
+        pendingEnrollment={relay()?.pendingEnrollment}
+        retryEnrollment={relay()?.retryEnrollment}
+        setDeviceManager={relay()?.setDeviceManager}
+        revokeDevice={relay()?.revokeDevice}
+        managerChoice={relay()?.managerChoice}
+        chooseManagers={relay()?.chooseManagers}
+        recoveryKeyStatus={relay()?.recoveryKeyStatus}
+        createRecoveryKey={relay()?.createRecoveryKey}
+        useRecoveryKey={relay()?.useRecoveryKey}
+        selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
+        workspaceId={props.workspace.id}
+      />
+    </Loading>
   )
 }

@@ -5,9 +5,11 @@ import type { WorkspaceSettingsSection } from './workspace-settings-section'
  * navigation, `#settings/<section>` deep links and the Appearance section; these
  * are the app-owned destinations it lists. Terminal and Code sit beside Appearance and, like
  * it, open the Appearance panel on their tab. App-wide and account settings come
- * first; the Machines group configures one machine at a time (its execution mode, harnesses and
- * permissions); the Workspaces group holds the directory of the member's workspaces and
- * the selected workspace's own settings (identity, Providers, Machines, Connections, Memory).
+ * first. The Machines group is where things are set up, one machine at a time: its execution
+ * mode, harnesses, providers (sign-ins, API keys, agent models), connections and permissions,
+ * plus the machines themselves. The Workspaces group holds the directory of the member's
+ * workspaces and what one workspace changes on top of that: its identity, which machines it
+ * uses, its overrides and its memory.
  */
 export const settingsSections = [
   'account',
@@ -16,12 +18,13 @@ export const settingsSections = [
   'machines',
   'machine-execution',
   'machine-agents',
+  'machine-providers',
+  'machine-connections',
   'machine-permissions',
   'workspaces',
   'workspace-general',
-  'workspace-providers',
   'workspace-machines',
-  'workspace-connections',
+  'workspace-overrides',
   'workspace-memory',
   'agents',
   'source-control',
@@ -43,9 +46,8 @@ export const appearanceSettingsPlacement = { position: 1, group: 'Account' } as 
 /** The sections that configure the selected workspace, and the workspace section each opens. */
 export const workspaceScopedSettingsSections = {
   'workspace-general': 'general',
-  'workspace-providers': 'providers',
   'workspace-machines': 'machines',
-  'workspace-connections': 'connections',
+  'workspace-overrides': 'overrides',
   'workspace-memory': 'memory',
 } as const satisfies Readonly<Record<string, WorkspaceSettingsSection>>
 
@@ -65,6 +67,8 @@ export const machineScopedSettingsSections = [
   'machines',
   'machine-execution',
   'machine-agents',
+  'machine-providers',
+  'machine-connections',
   'machine-permissions',
 ] as const satisfies readonly SettingsSection[]
 
@@ -81,12 +85,13 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
   machines: 'Machines',
   'machine-execution': 'Machines',
   'machine-agents': 'Machines',
+  'machine-providers': 'Machines',
+  'machine-connections': 'Machines',
   'machine-permissions': 'Machines',
   workspaces: 'Workspaces',
   'workspace-general': 'Workspaces',
-  'workspace-providers': 'Workspaces',
   'workspace-machines': 'Workspaces',
-  'workspace-connections': 'Workspaces',
+  'workspace-overrides': 'Workspaces',
   'workspace-memory': 'Workspaces',
   agents: 'Workflows',
   'source-control': 'Workflows',
@@ -107,6 +112,8 @@ export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = 
   machines: 'Your machines',
   'machine-execution': 'Execution',
   'machine-agents': 'Harnesses',
+  'machine-providers': 'Providers',
+  'machine-connections': 'Connections',
   'machine-permissions': 'Permissions & capabilities',
   agents: 'Agents',
   'source-control': 'Source control',
@@ -122,9 +129,8 @@ export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = 
   'archived-sessions': 'Archived sessions',
   workspaces: 'Your workspaces',
   'workspace-general': 'General',
-  'workspace-providers': 'Providers',
   'workspace-machines': 'Machines',
-  'workspace-connections': 'Connections',
+  'workspace-overrides': 'Overrides',
   'workspace-memory': 'Memory',
 }
 
@@ -133,6 +139,23 @@ export function settingsSectionForWorkspaceSection(
   section: WorkspaceSettingsSection
 ): WorkspaceScopedSettingsSection {
   return `workspace-${section}`
+}
+
+/**
+ * Links from before Machines became the place things are set up: Providers and Connections moved
+ * from a workspace to the machine. A retired link opens the page that replaced it.
+ */
+export const retiredSettingsSections: Readonly<Record<string, SettingsSection>> = {
+  'workspace-providers': 'machine-providers',
+  'workspace-connections': 'machine-connections',
+}
+
+/** The section a `#settings/<id>` link means today, with a retired link rewritten. */
+export function currentSettingsHash(hash: string): string {
+  const prefix = '#settings/'
+  if (!hash.startsWith(prefix)) return hash
+  const replacement = retiredSettingsSections[hash.slice(prefix.length)]
+  return replacement ? `${prefix}${replacement}` : hash
 }
 
 /** The canonical deep link for a Settings section. */

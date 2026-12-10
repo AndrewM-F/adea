@@ -107,9 +107,12 @@ function modelConnectionRequests(seen: readonly { url: string }[]) {
 }
 
 /** Opens the active workspace's settings section the way the real-shell specs do. */
-async function openWorkspaceSettings(page: Page, section: 'general' | 'providers') {
+async function openWorkspaceSettings(
+  page: Page,
+  section: 'workspace-general' | 'machine-providers'
+) {
   await page.evaluate((name) => {
-    window.location.hash = `settings/workspace-${name}`
+    window.location.hash = `settings/${name}`
   }, section)
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await expect(settings).toBeVisible({ timeout: 30_000 })
@@ -117,11 +120,11 @@ async function openWorkspaceSettings(page: Page, section: 'general' | 'providers
 }
 
 /**
- * The lead's setup state, read where it is shown: Settings › Providers › Agent models. The
+ * The lead's setup state, read where it is shown: Settings › Machines › Providers › Agent models. The
  * Agents roster provisions the lead without a visible status block.
  */
 async function leadSetupState(page: Page) {
-  const settings = await openWorkspaceSettings(page, 'providers')
+  const settings = await openWorkspaceSettings(page, 'machine-providers')
   await expect(settings.getByRole('heading', { name: 'Agent models' })).toBeVisible({
     timeout: 30_000,
   })
@@ -208,7 +211,7 @@ test('Home bootstraps, provisions its lead once, and the server refuses to delet
   expect(row?.id).toBe(home.id)
 
   // The settings surface offers no deletion path for Home.
-  const details = await openWorkspaceSettings(page, 'general')
+  const details = await openWorkspaceSettings(page, 'workspace-general')
   await expect(details).toContainText('Home can’t be archived or deleted.')
   await expect(details.getByRole('button', { name: 'Delete workspace' })).toHaveCount(0)
   expect(pageErrors).toEqual([])
@@ -338,7 +341,7 @@ test('browsing makes no model inference or execution request and writes no execu
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
   await page.reload()
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  const settings = await openWorkspaceSettings(page, 'general')
+  const settings = await openWorkspaceSettings(page, 'workspace-general')
   await settings.press('Escape')
   await expect(settings).toBeHidden()
   await page.waitForTimeout(1_000)

@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import {
   appearanceSettingsPlacement,
+  currentSettingsHash,
   isMachineScopedSection,
   isWorkspaceScopedSection,
   settingsSectionForWorkspaceSection,
@@ -33,12 +34,13 @@ describe('Adea settings sections', () => {
       'machines',
       'machine-execution',
       'machine-agents',
+      'machine-providers',
+      'machine-connections',
       'machine-permissions',
       'workspaces',
       'workspace-general',
-      'workspace-providers',
       'workspace-machines',
-      'workspace-connections',
+      'workspace-overrides',
       'workspace-memory',
       'agents',
       'source-control',
@@ -53,14 +55,13 @@ describe('Adea settings sections', () => {
     ])
     expect(Object.keys(workspaceScopedSettingsSections)).toEqual([
       'workspace-general',
-      'workspace-providers',
       'workspace-machines',
-      'workspace-connections',
+      'workspace-overrides',
       'workspace-memory',
     ])
     expect(isWorkspaceScopedSection('workspace-memory')).toBe(true)
     expect(isWorkspaceScopedSection('workspaces')).toBe(false)
-    expect(settingsSectionForWorkspaceSection('connections')).toBe('workspace-connections')
+    expect(settingsSectionForWorkspaceSection('overrides')).toBe('workspace-overrides')
     expect(settingsSectionHash('workspace-general')).toBe('#settings/workspace-general')
   })
 
@@ -83,22 +84,23 @@ describe('Adea settings sections', () => {
     expect(settingsSections.at(-1)).toBe('archived-sessions')
   })
 
-  test('the Machines group sits near the top, after Account, with its four pages (adea#337)', () => {
+  test('the Machines group sits near the top, after Account, and holds the setup pages', () => {
+    const machinePages = [
+      'machines',
+      'machine-execution',
+      'machine-agents',
+      'machine-providers',
+      'machine-connections',
+      'machine-permissions',
+    ] as const
     expect(settingsSections.filter((section) => isMachineScopedSection(section))).toEqual([
-      'machines',
-      'machine-execution',
-      'machine-agents',
-      'machine-permissions',
+      ...machinePages,
     ])
-    for (const section of [
-      'machines',
-      'machine-execution',
-      'machine-agents',
-      'machine-permissions',
-    ] as const)
-      expect(settingsSectionGroups[section]).toBe('Machines')
+    for (const section of machinePages) expect(settingsSectionGroups[section]).toBe('Machines')
     expect(settingsSectionLabels.machines).toBe('Your machines')
     expect(settingsSectionLabels['machine-execution']).toBe('Execution')
+    expect(settingsSectionLabels['machine-providers']).toBe('Providers')
+    expect(settingsSectionLabels['machine-connections']).toBe('Connections')
     expect(isMachineScopedSection('workspace-machines')).toBe(false)
     expect(settingsSectionHash('machine-execution')).toBe('#settings/machine-execution')
   })
@@ -164,17 +166,20 @@ describe('Adea settings sections', () => {
 })
 
 describe('workspace settings sections', () => {
-  test('lists General, Providers, Machines, Connections and Memory in order', () => {
-    expect(workspaceSettingsSections).toEqual([
-      'general',
-      'providers',
-      'machines',
-      'connections',
-      'memory',
-    ])
+  test('lists General, Machines, Overrides and Memory in order', () => {
+    expect(workspaceSettingsSections).toEqual(['general', 'machines', 'overrides', 'memory'])
     expect(
       workspaceSettingsSections.map((section) => workspaceSettingsSectionLabels[section])
-    ).toEqual(['General', 'Providers', 'Machines', 'Connections', 'Memory'])
+    ).toEqual(['General', 'Machines', 'Overrides', 'Memory'])
+  })
+
+  test('a link to a page that moved to Machines opens its replacement', () => {
+    expect(currentSettingsHash('#settings/workspace-providers')).toBe('#settings/machine-providers')
+    expect(currentSettingsHash('#settings/workspace-connections')).toBe(
+      '#settings/machine-connections'
+    )
+    expect(currentSettingsHash('#settings/workspace-machines')).toBe('#settings/workspace-machines')
+    expect(currentSettingsHash('#other')).toBe('#other')
   })
 })
 
@@ -188,7 +193,7 @@ test('the Machines navigation dot follows the waiting approval count', () => {
         workspaceName: () => 'Desk',
         machineApprovalCount: count,
         render: () => null,
-      }).find((section) => section.id === 'workspace-machines')?.icon,
+      }).find((section) => section.id === 'machines')?.icon,
     root
   )
   try {

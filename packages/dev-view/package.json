@@ -275,6 +275,12 @@
       "development": "./src/machines/machine-settings-target.ts",
       "import": "./dist/machines/machine-settings-target.js"
     },
+    "./workspace-machines": {
+      "types": "./dist/machines/workspace-machines.d.ts",
+      "solid": "./src/machines/workspace-machines.ts",
+      "development": "./src/machines/workspace-machines.ts",
+      "import": "./dist/machines/workspace-machines.js"
+    },
     "./machine-execution": {
       "types": "./dist/machines/machine-execution.d.ts",
       "solid": "./src/machines/machine-execution.ts",

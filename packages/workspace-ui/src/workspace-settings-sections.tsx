@@ -25,6 +25,7 @@ import {
   Server,
   Settings2,
   ShieldCheck,
+  SlidersHorizontal,
   ShieldHalf,
   SquareTerminal,
   UserRound,
@@ -55,6 +56,8 @@ const sectionIcons = {
   machines: Network,
   'machine-execution': Play,
   'machine-agents': Blocks,
+  'machine-providers': Bot,
+  'machine-connections': Cable,
   'machine-permissions': ShieldHalf,
   agents: MessagesSquare,
   'source-control': GitBranch,
@@ -70,9 +73,8 @@ const sectionIcons = {
   'archived-sessions': ArchiveRestore,
   workspaces: Boxes,
   'workspace-general': Settings2,
-  'workspace-providers': Bot,
   'workspace-machines': Server,
-  'workspace-connections': Cable,
+  'workspace-overrides': SlidersHorizontal,
   'workspace-memory': Brain,
 } satisfies Record<SettingsSection, typeof UserRound>
 
@@ -84,6 +86,8 @@ const sectionDescriptions: Record<
   machines: 'This computer and the machines it reaches.',
   'machine-execution': 'How new sessions run on this machine.',
   'machine-agents': 'Harnesses installed on this machine.',
+  'machine-providers': 'Sign-ins, API keys and the models agents use.',
+  'machine-connections': 'Command-line tools agents can use here.',
   'machine-permissions': 'What this machine allows and can do.',
   agents: 'Sessions and agents on this device.',
   'source-control': 'Agent branches and worktrees.',
@@ -102,18 +106,20 @@ const sectionDescriptions: Record<
 
 /**
  * What a workspace-scoped settings section says about itself above its panel.
- * General, Providers, Machines and Connections say nothing: the workspace box pinned at the top of
- * the panel and the rows below already do. Memory keeps its line because it
- * states the rule that nothing becomes memory until the person accepts it.
+ * General says nothing: the workspace box pinned at the top of the panel and the rows below
+ * already do. Machines and Overrides say what a workspace changes, since the setup itself lives
+ * under Machines. Memory keeps its line because it states the rule that nothing becomes memory
+ * until the person accepts it.
  */
 export function workspaceSectionDescription(
   section: WorkspaceSettingsSection,
   workspaceName: string
 ): string | undefined {
   const name = workspaceName.trim() || 'this workspace'
-  return section === 'memory'
-    ? `Notes for agents working in ${name}. You approve every note.`
-    : undefined
+  if (section === 'memory') return `Notes for agents working in ${name}. You approve every note.`
+  if (section === 'machines') return `The machines ${name} uses.`
+  if (section === 'overrides') return `What ${name} uses instead of each machine's own setup.`
+  return undefined
 }
 
 /**
@@ -207,7 +213,7 @@ export function workspaceSettingsSections(options: {
       label: settingsSectionLabels[section],
       group: settingsSectionGroups[section],
       icon:
-        section === 'workspace-machines' && options.machineApprovalCount ? (
+        section === 'machines' && options.machineApprovalCount ? (
           <span class="inline-flex items-center gap-1">
             <Icon aria-hidden="true" />
             <Show when={options.machineApprovalCount?.()}>
@@ -291,6 +297,7 @@ export function startSurfaceSettings(options: {
 
 export {
   appearanceSettingsPlacement,
+  currentSettingsHash,
   settingsSectionHash,
   type SettingsSection,
 } from './settings-section'

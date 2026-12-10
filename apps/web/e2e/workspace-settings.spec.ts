@@ -443,7 +443,7 @@ async function openWorkspaceSettingsHarness(
       body: '<html><body><div id="harness-root"></div></body></html>',
     })
   )
-  await page.goto(`${path}#settings/workspace-${section}`)
+  await page.goto(`${path}#settings/${section.includes('-') ? section : `workspace-${section}`}`)
   if (readOnly)
     await page
       .locator('#harness-root')
@@ -492,7 +492,7 @@ test('every workspace settings section renders standalone and keeps its deep lin
   }
   await tablist.getByRole('tab', { name: 'General', exact: true }).focus()
   await page.keyboard.press('ArrowDown')
-  await expect(tablist.getByRole('tab', { name: 'Providers', exact: true })).toBeFocused()
+  await expect(tablist.getByRole('tab', { name: 'Machines', exact: true })).toBeFocused()
   await page.keyboard.press('End')
   // Archived sessions is the last section since the Dev sidebar rework moved it into Settings.
   await expect(tablist.getByRole('tab', { name: 'Archived sessions', exact: true })).toBeFocused()
@@ -638,7 +638,7 @@ async function openControlPlaneHarness(
       body: '<html><body><div id="harness-root"></div></body></html>',
     })
   )
-  await page.goto(`${path}#settings/workspace-${section}`)
+  await page.goto(`${path}#settings/machine-${section}`)
   await page.locator('#harness-root').evaluate(
     (element, [value, connections, seed]) => {
       element.setAttribute('data-control-plane', value!)
@@ -1211,8 +1211,8 @@ test('harness accounts list the installed harnesses, reorder them and make one t
   page,
 }) => {
   await page.addInitScript(() => localStorage.removeItem('adea:harness-order:v1'))
-  await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
-  const panel = settingsPanel(page, 'Providers')
+  await openWorkspaceSettingsHarness(page, 'machine-agents', false, false, true)
+  const panel = settingsPanel(page, 'Harnesses')
   const list = panel.getByRole('list', { name: 'Harnesses' })
   const rows = list.getByRole('listitem')
   await expect(rows).toHaveCount(3)
@@ -1268,8 +1268,8 @@ test('harness accounts list the installed harnesses, reorder them and make one t
 })
 
 test('a harness row names no account: keys are picked under Providers', async ({ page }) => {
-  await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
-  const panel = settingsPanel(page, 'Providers')
+  await openWorkspaceSettingsHarness(page, 'machine-agents', false, false, true)
+  const panel = settingsPanel(page, 'Harnesses')
   await expect(panel.locator('[data-harness-id="claude-code"]')).toBeVisible()
   await expect(panel.getByRole('combobox', { name: /^Account for / })).toHaveCount(0)
   await expect(panel.getByText('Use device default')).toHaveCount(0)

@@ -24,12 +24,12 @@ export type ModelSetup = Readonly<{
 }>
 
 /**
- * Opens Settings › Providers, where provider keys are added and models set up. `add` also opens
+ * Opens Settings › Machines › Providers, where provider keys are added and models set up. `add` also opens
  * its Add provider dialog, so the person lands on the step that fixes the block.
  */
 export function openProviderSettings(options?: { add?: boolean }) {
   if (options?.add) requestAddProvider()
-  const hash = settingsSectionHash('workspace-providers')
+  const hash = settingsSectionHash('machine-providers')
   if (globalThis.location && globalThis.location.hash !== hash) globalThis.location.hash = hash
 }
 
