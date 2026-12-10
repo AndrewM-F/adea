@@ -29,6 +29,13 @@ export function controlPlaneIdempotencyKey(): string {
 
 /** How often the keys are asked again while the machine's Pi host says it is starting. */
 export const PI_HOST_STARTING_POLL_MS = 1_500
+/**
+ * Consecutive refusals asked again at the quick interval before the poll slows: 40 at 1.5 seconds is
+ * about a minute. A host still starting after that is asked every few seconds, so a host that never
+ * comes up costs one read every five seconds rather than every 1.5 seconds without end.
+ */
+export const PI_HOST_STARTING_QUICK_POLLS = 40
+export const PI_HOST_STARTING_SLOW_POLL_MS = 5_000
 
 /** The desktop's refusal while its Pi host is on its way up (`reason: host_starting`). */
 export function piHostStartingError(error: unknown): boolean {
@@ -37,16 +44,47 @@ export function piHostStartingError(error: unknown): boolean {
   return code === 'pi_device_unavailable' && reason === 'host_starting'
 }
 
+type ProviderKeyQuery = Readonly<{
+  state: Readonly<{
+    error: unknown
+    errorUpdateCount?: number
+    dataUpdateCount?: number
+    fetchStatus?: string
+  }>
+}>
+
+const providerStartRuns = new WeakMap<
+  ProviderKeyQuery,
+  { start: number; latest: number; dataUpdates: number }
+>()
+
+function providerKeyStartingInterval(query: ProviderKeyQuery): number | false {
+  const { error, errorUpdateCount = 0, dataUpdateCount = 0, fetchStatus } = query.state
+  if (!piHostStartingError(error)) {
+    // With no data TanStack clears the error at fetch start, not on recovery alone.
+    if (fetchStatus !== 'fetching') providerStartRuns.delete(query)
+    return false
+  }
+  const previous = providerStartRuns.get(query)
+  const contiguous =
+    previous &&
+    previous.dataUpdates === dataUpdateCount &&
+    errorUpdateCount >= previous.latest &&
+    errorUpdateCount <= previous.latest + 1
+  const start = contiguous ? previous.start : errorUpdateCount
+  providerStartRuns.set(query, { start, latest: errorUpdateCount, dataUpdates: dataUpdateCount })
+  return errorUpdateCount - start + 1 <= PI_HOST_STARTING_QUICK_POLLS
+    ? PI_HOST_STARTING_POLL_MS
+    : PI_HOST_STARTING_SLOW_POLL_MS
+}
+
 export const controlPlaneQueryOptions = {
   providerKeys: (client: AgentHqApiClient, workspaceId?: string, enabled = true) => ({
     enabled: Boolean(workspaceId) && enabled,
     queryFn: () => client.listProviderKeys(workspaceId!),
     queryKey: controlPlaneQueryKeys.providerKeys(workspaceId ?? ''),
     retry: false,
-    // A refusal is a state, not a retry loop, except while the host is starting: it is read again
-    // until it answers, so the Providers list and the models behind it appear without a click.
-    refetchInterval: (query: Readonly<{ state: Readonly<{ error: unknown }> }>) =>
-      piHostStartingError(query.state.error) ? PI_HOST_STARTING_POLL_MS : false,
+    refetchInterval: providerKeyStartingInterval,
   }),
 }
 

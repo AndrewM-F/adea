@@ -7,6 +7,8 @@ import {
   controlPlaneQueryKeys,
   controlPlaneQueryOptions,
   PI_HOST_STARTING_POLL_MS,
+  PI_HOST_STARTING_QUICK_POLLS,
+  PI_HOST_STARTING_SLOW_POLL_MS,
 } from '../../src/control-plane'
 
 function recordingClient() {
@@ -103,4 +105,38 @@ describe('control plane query contracts', () => {
     // No query key ever carries secret material.
     expect(JSON.stringify(invalidated)).not.toContain('s3cr3t')
   })
+})
+
+test('real provider-key refetches slow only an uninterrupted run of starting refusals', async () => {
+  let refusal: string | null = 'host_starting'
+  const api = {
+    listProviderKeys: async () => {
+      if (refusal) throw { code: 'pi_device_unavailable', reason: refusal }
+      return { keys: [] }
+    },
+  } as unknown as AgentHqApiClient
+  const queryClient = new QueryClient()
+  const options = controlPlaneQueryOptions.providerKeys(api, 'workspace')
+  const poll = options.refetchInterval
+  const getPoll = () => poll(queryClient.getQueryCache().find({ queryKey: options.queryKey })!)
+  const fetch = () => queryClient.fetchQuery(options)
+
+  for (let attempt = 1; attempt <= PI_HOST_STARTING_QUICK_POLLS + 1; attempt++) {
+    await expect(fetch()).rejects.toMatchObject({ reason: 'host_starting' })
+    expect(getPoll()).toBe(
+      attempt <= PI_HOST_STARTING_QUICK_POLLS
+        ? PI_HOST_STARTING_POLL_MS
+        : PI_HOST_STARTING_SLOW_POLL_MS
+    )
+  }
+  refusal = null
+  await fetch()
+  expect(getPoll()).toBe(false)
+  refusal = 'host_starting'
+  await expect(fetch()).rejects.toMatchObject({ reason: 'host_starting' })
+  expect(getPoll()).toBe(PI_HOST_STARTING_POLL_MS)
+  refusal = 'idle'
+  await expect(fetch()).rejects.toMatchObject({ reason: 'idle' })
+  expect(getPoll()).toBe(false)
+  queryClient.clear()
 })

@@ -38,7 +38,7 @@ import {
 } from '@adea-ai/data'
 import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-ai/data/provider'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
-import { visibleInterval } from '@adea-ai/state/visible-interval'
+import { pageAttended, visibleInterval } from '@adea-ai/state/visible-interval'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -2079,15 +2079,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       if (!service) return
       let cancelled = false
       const read = () =>
-        void service
+        service
           .read()
           .then((accounts) => !cancelled && setHomeLimits(accounts))
           .catch(() => undefined)
-      read()
-      const timer = setInterval(read, 30_000)
+      if (pageAttended()) void read()
+      const stop = visibleInterval(read, 30_000)
       return () => {
         cancelled = true
-        clearInterval(timer)
+        stop()
       }
     }
   )
