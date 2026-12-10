@@ -64,6 +64,7 @@ import {
   type HomeWidgetId,
 } from './home-settings'
 import { HOME_WIDGET_ICONS } from './home-widget-icons'
+import { keyedRows } from './keyed-rows'
 import { readHomeUpload } from './home-upload-store'
 import { allocateHomeRows } from './home-allocate'
 
@@ -512,6 +513,14 @@ function RowList<T>(props: {
   gap?: 'tight' | 'loose'
   children: (item: T) => JSX.Element
 }) {
+  // A row keeps its slot, and a slot is drawn again only when its item's content changes: a refresh
+  // that changes one row leaves the others, and any focus in them, where they are. Items are plain
+  // data, so equal JSON means nothing to redraw.
+  const slots = keyedRows(
+    () => props.items.slice(0, MAX_ROWS).map((item, slot) => ({ slot, item })),
+    (entry) => entry.slot,
+    (previous, next) => JSON.stringify(previous.item) === JSON.stringify(next.item)
+  )
   return (
     <div
       data-home-list
@@ -520,16 +529,16 @@ function RowList<T>(props: {
         'gap-2': props.gap === 'loose',
       })}
     >
-      <For each={props.items.slice(0, MAX_ROWS)}>
-        {(item, index) => (
+      <For each={slots()}>
+        {(row) => (
           <div
             data-home-row
             class={cn('flex min-w-0 flex-col', {
-              'invisible absolute inset-x-0 top-0': index() >= props.visible,
+              'invisible absolute inset-x-0 top-0': row.item().slot >= props.visible,
             })}
-            aria-hidden={index() >= props.visible ? 'true' : undefined}
+            aria-hidden={row.item().slot >= props.visible ? 'true' : undefined}
           >
-            {props.children(item)}
+            {props.children(row.item().item)}
           </div>
         )}
       </For>

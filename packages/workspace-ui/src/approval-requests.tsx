@@ -5,6 +5,7 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 
+import { keyedRows } from './keyed-rows'
 import type { RelayApprovalRequest, SpendAlertNotice } from './platform'
 import type { RelayAccessState } from './relay-access'
 
@@ -77,6 +78,12 @@ export function ApprovalRequests(props: {
 }) {
   const [busy, setBusy] = createSignal<string>()
   const [failed, setFailed] = createSignal<string>()
+  // Rows are keyed by request: a new request leaves the others' rows (and focus in them) alone.
+  const rows = keyedRows(
+    () => props.requests,
+    (request) => request.id,
+    (previous, next) => JSON.stringify(previous) === JSON.stringify(next)
+  )
   const decide = async (requestId: string, decision: (id: string) => Promise<unknown>) => {
     if (busy()) return
     setBusy(requestId)
@@ -94,25 +101,25 @@ export function ApprovalRequests(props: {
       <section aria-label="Requests" class="flex flex-col gap-2 border-b border-border pb-3">
         <h3 class="text-sm font-medium">Requests</h3>
         <ul class="flex flex-col gap-2">
-          <For each={props.requests}>
-            {(request) => (
+          <For each={rows()}>
+            {(row) => (
               <li>
                 <Item variant="outline" size="sm" class="items-start">
                   <div class="flex min-w-0 flex-col gap-1.5">
-                    <p class="text-sm">{requestLine(request)}</p>
-                    <Show when={request.access === 'content'}>
+                    <p class="text-sm">{requestLine(row.item())}</p>
+                    <Show when={row.item().access === 'content'}>
                       <p class="text-muted-foreground text-xs">Read history only.</p>
                     </Show>
-                    <Show when={request.kind === 'control' && request.access === 'commands'}>
+                    <Show when={row.item().kind === 'control' && row.item().access === 'commands'}>
                       <p class="text-muted-foreground text-xs">
                         Full access: it can run work on this machine.
                       </p>
                     </Show>
                     <p class="text-muted-foreground text-xs">
                       Approve only if their screen shows{' '}
-                      <code class="font-mono text-foreground">{request.code}</code>
+                      <code class="font-mono text-foreground">{row.item().code}</code>
                     </p>
-                    <Show when={failed() === request.id}>
+                    <Show when={failed() === row.key}>
                       <EmptyDescription role="alert">
                         That did not work. Try again.
                       </EmptyDescription>
@@ -121,8 +128,8 @@ export function ApprovalRequests(props: {
                       <Button
                         size="sm"
                         disabled={busy() !== undefined}
-                        aria-label={`Approve ${request.name}`}
-                        onClick={() => void decide(request.id, props.onApprove)}
+                        aria-label={`Approve ${row.item().name}`}
+                        onClick={() => void decide(row.key, props.onApprove)}
                       >
                         Approve
                       </Button>
@@ -130,8 +137,8 @@ export function ApprovalRequests(props: {
                         size="sm"
                         variant="ghost"
                         disabled={busy() !== undefined}
-                        aria-label={`Deny ${request.name}`}
-                        onClick={() => void decide(request.id, props.onDeny)}
+                        aria-label={`Deny ${row.item().name}`}
+                        onClick={() => void decide(row.key, props.onDeny)}
                       >
                         Deny
                       </Button>

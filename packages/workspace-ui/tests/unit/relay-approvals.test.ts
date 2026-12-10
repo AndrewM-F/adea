@@ -75,3 +75,25 @@ test('a failed answer keeps the request visible while pending and available to r
     dispose()
   })
 })
+
+test('a poll that returns the same requests keeps the list it shows; a changed one replaces it', async () => {
+  let waiting = [request('r1'), request('r2')]
+  const service = {
+    // New objects on every read, the same content until the list changes.
+    list: async () => waiting.map((entry) => ({ ...entry })),
+    answer: async () => undefined,
+  }
+  await createRoot(async (dispose) => {
+    const relay = useRelayApprovals(service)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const shown = relay.approvals()
+    // An answer for a request nothing lists leaves the list as it was, and the read after it matches.
+    await relay.approve('not-listed')
+    expect(relay.approvals()).toBe(shown)
+    waiting = [request('r1'), { ...request('r2'), label: 'Chrome on Linux' }]
+    await relay.approve('not-listed')
+    expect(relay.approvals()).not.toBe(shown)
+    expect(relay.approvals()[1]?.label).toBe('Chrome on Linux')
+    dispose()
+  })
+})
