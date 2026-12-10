@@ -53,6 +53,7 @@ const aliases: Readonly<Record<string, string>> = {
 
 const harnessMarks: Readonly<Record<string, string>> = {
   openai: 'codex',
+  antigravity: 'antigravity',
   opencode: 'opencode',
   'opencode-go': 'opencode',
   cursor: 'cursor',

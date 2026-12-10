@@ -6,6 +6,8 @@
 //   `~/.claude/.credentials.json` elsewhere) → api.anthropic.com/api/oauth/usage.
 // - ChatGPT: Codex's sign-in (`~/.codex/auth.json`) → chatgpt.com/backend-api/wham/usage, falling
 //   back to the rate limits Codex wrote into its newest session log.
+// - Antigravity: the unmodified `agy` CLI (`agy usage --json`), opt-in via Connect and read only
+//   on-demand (cached, no background polling, never reads Google tokens or calls Google endpoints).
 // - Cursor: the Cursor app's sign-in (`state.vscdb`, `cursorAuth/accessToken`) or a pasted session
 //   cookie → cursor.com/api/usage-summary.
 // - OpenCode Go: a pasted key, `OPENCODE_API_KEY` or OpenCode's own login (`auth.json`) →
@@ -57,7 +59,13 @@ import { withTelemetryOptOut } from './telemetry-opt-out'
 /** How much of a Codex rollout file one backwards read takes. */
 const CODEX_ROLLOUT_CHUNK_BYTES = 256 * 1024
 
-export const USAGE_LIMIT_PROVIDERS = ['claude', 'codex', 'cursor', 'opencode'] as const
+export const USAGE_LIMIT_PROVIDERS = [
+  'claude',
+  'codex',
+  'antigravity',
+  'cursor',
+  'opencode',
+] as const
 export type UsageLimitProvider = (typeof USAGE_LIMIT_PROVIDERS)[number]
 
 export type UsageLimitWindow = Readonly<{
@@ -101,7 +109,7 @@ type UsageLimitAccount = Readonly<{
 
 type UsageLimitRenew = 'renew' | 'sign_in'
 /** The providers whose own command-line tool can renew or redo their sign-in. */
-const RENEWABLE = { claude: 'claude-code', codex: 'codex' } as const
+const RENEWABLE = { claude: 'claude-code', codex: 'codex', antigravity: 'antigravity' } as const
 type RenewableProvider = keyof typeof RENEWABLE
 
 type Reading = Readonly<{
@@ -151,10 +159,15 @@ export type UsageLimitsInput = Readonly<{
   keychainRead?: (service: string) => Promise<string | null>
   /** Reads one value from a SQLite `ItemTable` (Cursor's state.vscdb), read-only. */
   sqliteItem?: (path: string, key: string) => string | undefined
-  /** Finds a provider's own command-line tool (`claude`, `codex`) on this machine. */
+  /** Finds a provider's own command-line tool (`claude`, `codex`, `agy`) on this machine. */
   findCli?: (provider: RenewableProvider) => string | undefined
   /** Runs that tool with a fixed argv and resolves its exit code; tests pass their own. */
   runCli?: (argv: readonly string[], timeoutMs: number) => Promise<number>
+  /** Runs a CLI with a fixed argv and resolves exit code + stdout/stderr; tests pass their own. */
+  runCliOutput?: (
+    argv: readonly string[],
+    timeoutMs: number
+  ) => Promise<Readonly<{ code: number; stdout: string; stderr: string }>>
 }>
 
 export type UsageLimitsHost = Readonly<{
@@ -186,6 +199,7 @@ const SIGN_IN_TIMEOUT_MS = 10 * 60_000
 const LABELS: Record<UsageLimitProvider, string> = {
   claude: 'Claude',
   codex: 'ChatGPT',
+  antigravity: 'Antigravity',
   cursor: 'Cursor',
   opencode: 'OpenCode Go',
 }
@@ -391,6 +405,84 @@ export function parseOpenCodeUsage(body: unknown, now: number): UsageLimitWindow
     })
   }
   return windows
+}
+
+function antigravityGroupPrefix(name: string): string {
+  const trimmed = name.trim()
+  if (/^gemini\b/i.test(trimmed)) return 'Gemini'
+  if (/claude.*gpt|gpt.*claude/i.test(trimmed)) return 'Claude/GPT'
+  return trimmed.replace(/\s+models$/i, '')
+}
+
+function antigravityWindowName(win: unknown, fallback: unknown): string {
+  if (win === '5h') return '5-hour'
+  if (win === 'weekly') return 'Week'
+  if (typeof win === 'string' && win.trim()) return win.trim()
+  if (typeof fallback === 'string' && fallback.trim()) return fallback.trim()
+  return 'Limit'
+}
+
+function antigravityBucketRank(bucket: Json): number {
+  if (bucket.window === '5h') return 0
+  if (bucket.window === 'weekly') return 1
+  return 2
+}
+
+/**
+ * `agy usage --json`: official Antigravity CLI quota output (`command.data.groups[].buckets[]`).
+ * Each bucket carries `remaining_fraction` (0–1), `window` (`5h` / `weekly`), and optional
+ * `reset_time` (ISO).
+ */
+export function parseAntigravityUsage(body: unknown): Reading {
+  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const status = typeof body.status === 'string' ? body.status.toUpperCase() : undefined
+  if (status !== undefined && status !== 'SUCCESS') {
+    const detail =
+      typeof body.error === 'string'
+        ? body.error
+        : typeof body.response === 'string'
+          ? body.response
+          : ''
+    if (/unauth|sign(?:ed)?[\s-]?in|log(?:ged)?[\s-]?in|credential|expired|token/i.test(detail))
+      return { state: 'expired', message: 'Sign in to Antigravity', windows: [] }
+    return {
+      state: 'error',
+      message: detail.trim() || 'Could not read Antigravity usage',
+      windows: [],
+    }
+  }
+  const command = isObject(body.command) ? body.command : undefined
+  const data = command && isObject(command.data) ? command.data : undefined
+  const groups = data && Array.isArray(data.groups) ? data.groups : undefined
+  if (!groups) return { state: 'error', message: 'Unexpected Antigravity usage reply', windows: [] }
+
+  const windows: UsageLimitWindow[] = []
+  for (const group of groups) {
+    if (!isObject(group) || !Array.isArray(group.buckets)) continue
+    const prefix = typeof group.name === 'string' ? antigravityGroupPrefix(group.name) : ''
+    const ordered = group.buckets
+      .filter(isObject)
+      .toSorted((left, right) => antigravityBucketRank(left) - antigravityBucketRank(right))
+    for (const bucket of ordered) {
+      const remaining = numberOf(bucket.remaining_fraction)
+      if (remaining === undefined) continue
+      const usedPercent = clampPercent(Math.round((1 - remaining) * 1000) / 10)
+      const winLabel = antigravityWindowName(bucket.window, bucket.name)
+      const label = prefix ? `${prefix} ${winLabel}` : winLabel
+      const id =
+        typeof bucket.id === 'string' && bucket.id.trim() ? bucket.id.trim() : windowId(label)
+      const resetsAt = isoOf(bucket.reset_time)
+      windows.push({
+        id,
+        label,
+        usedPercent,
+        ...(resetsAt ? { resetsAt } : {}),
+      })
+    }
+  }
+  if (windows.length === 0)
+    return { state: 'error', message: 'Antigravity returned no usage windows', windows: [] }
+  return { state: 'ok', windows }
 }
 
 function planName(value: string): string | undefined {
@@ -604,6 +696,34 @@ async function defaultRunCli(argv: readonly string[], timeoutMs: number): Promis
   }
 }
 
+async function defaultRunCliOutput(
+  argv: readonly string[],
+  timeoutMs: number
+): Promise<Readonly<{ code: number; stdout: string; stderr: string }>> {
+  const [program] = argv
+  if (!program) return { code: -1, stdout: '', stderr: '' }
+  try {
+    const proc = Bun.spawn([...argv], {
+      cwd: homedir(),
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: timeoutMs,
+      env: withTelemetryOptOut(
+        withPath(process.env, joinPathList([dirname(program), envPath(process.env)]))
+      ),
+    })
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    return { code, stdout, stderr }
+  } catch {
+    return { code: -1, stdout: '', stderr: '' }
+  }
+}
+
 export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost {
   const home = input.home ?? homedir()
   const platform = input.platform ?? process.platform
@@ -615,6 +735,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const sqliteItem = input.sqliteItem ?? defaultSqliteItem
   const findCli = input.findCli ?? defaultFindCli
   const runCli = input.runCli ?? defaultRunCli
+  const runCliOutput = input.runCliOutput ?? defaultRunCliOutput
   const hostSignIns = input.hostSignIns ?? true
   const statePath = join(input.stateDir, 'limits.json')
   const cachePath = join(input.stateDir, 'limits-cache.json')
@@ -703,6 +824,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         return usesKeychain() ? keychainHas(CLAUDE_KEYCHAIN) : existsSync(claudeFile())
       case 'codex':
         return existsSync(codexAuth())
+      case 'antigravity':
+        return findCli('antigravity') !== undefined
       case 'cursor':
         return storedKey('cursor') !== undefined || existsSync(cursorDb())
       case 'opencode':
@@ -1044,9 +1167,31 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     )
   }
 
+  async function readAntigravity(): Promise<Reading> {
+    if (!hostSignIns) return { state: 'missing', message: 'Not read in this profile', windows: [] }
+    const cli = findCli('antigravity')
+    if (!cli)
+      return { state: 'missing', message: 'Install and sign in to Antigravity', windows: [] }
+    const reply = await runCliOutput([cli, 'usage', '--json'], REQUEST_TIMEOUT_MS)
+    if (reply.code !== 0) {
+      const combined = `${reply.stderr}\n${reply.stdout}`
+      if (/unauth|sign(?:ed)?[\s-]?in|log(?:ged)?[\s-]?in|credential|expired|token/i.test(combined))
+        return { state: 'expired', message: 'Sign in to Antigravity', windows: [] }
+      return { state: 'error', message: 'Could not read Antigravity usage', windows: [] }
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(reply.stdout)
+    } catch {
+      return { state: 'error', message: 'Unexpected Antigravity usage reply', windows: [] }
+    }
+    return parseAntigravityUsage(parsed)
+  }
+
   const readers: Record<UsageLimitProvider, () => Promise<Reading>> = {
     claude: readClaude,
     codex: readCodex,
+    antigravity: readAntigravity,
     cursor: readCursor,
     opencode: readOpenCode,
   }
@@ -1179,6 +1324,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return {
       claude: 'Claude Code sign-in',
       codex: 'Codex sign-in',
+      antigravity: 'Antigravity CLI',
       cursor: 'Cursor sign-in',
       opencode: 'OpenCode sign-in',
     }[provider]
@@ -1194,6 +1340,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return {
       claude: 'Sign in to Claude Code',
       codex: 'Sign in to Codex with ChatGPT',
+      antigravity: 'Install and sign in to Antigravity',
       cursor: 'Sign in to Cursor',
       opencode: 'Add an OpenCode key',
     }[provider]
