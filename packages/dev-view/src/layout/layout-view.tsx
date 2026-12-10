@@ -9,9 +9,10 @@ import {
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import type { Accessor } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Files, Pencil, TerminalSquare } from '@lucide/solid'
+import { Files, Pencil } from '@lucide/solid'
 import { Show, createMemo } from 'solid-js'
 
+import { FileTypeIcon } from '../file-icons/file-icon'
 import { HarnessMark } from '../harness-mark'
 import type { CliAgent } from '../terminal/agents'
 import { countLeaves, paneTitle, type DevLayoutState } from './operations'
@@ -126,6 +127,10 @@ function PanePlaceholder(props: { terminal: boolean; unavailable: boolean }) {
 
 export const paneName = (leaf: PaneLeaf) => (leaf.pane !== 'terminal' ? 'Editor' : 'Terminal')
 
+function shellIconName(shell: string | undefined): string {
+  return shell && /power\s*shell|pwsh/i.test(shell) ? 'powershell' : 'bash'
+}
+
 function paneLabel(
   leaf: Accessor<PaneLeaf>,
   onRename?: (leafId: string) => void,
@@ -138,7 +143,10 @@ function paneLabel(
   const label = (
     <span class="dev-center-pane-label" title={title()} data-pane-agent={agent()?.id}>
       <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
-        <Show when={agent()} fallback={<TerminalSquare aria-hidden="true" />}>
+        <Show
+          when={agent()}
+          fallback={<FileTypeIcon icon={shellIconName(detail?.(leaf()))} class="size-3.5" />}
+        >
           {(running) => <HarnessMark harnessId={running().id} name={running().name} />}
         </Show>
       </Show>

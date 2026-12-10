@@ -1,8 +1,9 @@
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
 import { createSignal, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import type { IconEngine } from './engine'
+import type { IconEngine, IconPalette } from './engine'
 
 // The icon set loads on first use. Until it arrives a same-size blank slot
 // holds the place, so rows do not shift when the icons land.
@@ -37,18 +38,47 @@ function baseName(path: string): string {
  */
 export function FileTypeIcon(props: {
   /** A file name or path; only the last segment is read. */
-  path: string
+  path?: string
+  /** An exact Catppuccin icon name (e.g. `git`, `bash`, `powershell`, `python`). */
+  icon?: string
   folder?: boolean
   /** An expanded folder. */
   open?: boolean
   class?: string
 }): JSX.Element {
   void preloadFileIcons()
+  const theme = useOptionalTheme()
+  const palette = (): IconPalette | undefined => {
+    const variant = theme?.variant()
+    // `@iconify-json/catppuccin` ships in Macchiato natively; every other theme (Latte/light,
+    // Mocha/dark, Frappé, and custom themes) maps onto that variant's own published palette.
+    if (!variant || variant.id === 'catppuccin-macchiato') return undefined
+    return {
+      key: variant.id,
+      foreground: variant.colors.foreground,
+      muted: variant.colors.mutedForeground,
+      red: variant.terminal.red,
+      brightRed: variant.terminal.brightRed,
+      yellow: variant.terminal.yellow,
+      brightYellow: variant.terminal.brightYellow,
+      green: variant.terminal.green,
+      cyan: variant.terminal.cyan,
+      brightCyan: variant.terminal.brightCyan,
+      blue: variant.terminal.blue,
+      brightBlue: variant.terminal.brightBlue,
+      magenta: variant.terminal.magenta,
+      brightMagenta: variant.terminal.brightMagenta,
+    }
+  }
   const url = () => {
     const icons = engine()
     if (!icons) return ''
-    const name = baseName(props.path)
-    return props.folder ? icons.folderIconUrl(name, props.open === true) : icons.fileIconUrl(name)
+    const activePalette = palette()
+    if (props.icon) return icons.iconUrl(props.icon, activePalette)
+    const name = baseName(props.path ?? '')
+    return props.folder
+      ? icons.folderIconUrl(name, props.open === true, activePalette)
+      : icons.fileIconUrl(name, activePalette)
   }
   return (
     <Show

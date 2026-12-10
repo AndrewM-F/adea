@@ -85,11 +85,11 @@ export type NavLeafTreeProps = {
 const projectKey = (id: string) => `project:${id}`
 
 /**
- * A file-style row's height: 36px, the height of an Agent view sidebar row (`SidebarNavItem`'s
- * `py-2` around a `text-sm` line), so the Dev and Agent sidebars list their rows at one size.
- * A min height, so a leaf with a second line still grows to fit it.
+ * A file-style row's height: 24px (`min-h-6`), matching the Files tree's `TreeRow` (`h-6 min-h-6`)
+ * so the Projects and Files sections of the Dev sidebar share one row rhythm. A min height, so a
+ * leaf with a second line still grows to fit it.
  */
-const FILE_ROW_CLASS = 'min-h-9'
+const FILE_ROW_CLASS = 'min-h-6'
 
 /** A row's name: a label, or in Files-tree rows the plain truncated name a file row shows. */
 function RowName(props: { text: string; mono?: boolean; fileRows?: boolean }) {
@@ -304,9 +304,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     const actions = createRowActions()
     // TreeRow reads `leading` and `trailing` twice (to test them and to insert
     // them), so each is built once here and handed over as a value.
+    const customLeading = createMemo(() => props.leafLeading?.(leaf(), project()))
     const leading = createMemo(
       () =>
-        props.leafLeading?.(leaf(), project()) ??
+        customLeading() ??
         (isCheckoutRow() ? (
           <House aria-hidden="true" />
         ) : (
@@ -334,7 +335,24 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     )
     const trailing = (
       <>
-        <Show when={isCheckoutRow()} fallback={<LeafMeta leaf={leaf()} />}>
+        <Show
+          when={isCheckoutRow()}
+          fallback={
+            <>
+              <Show when={customLeading() && leaf().status !== 'idle'}>
+                <span class="flex items-center">
+                  <LeafStatusIcon
+                    status={leaf().status}
+                    class="size-3.5"
+                    detail={leaf().statusDetail}
+                    tooltip={props.tooltips !== false}
+                  />
+                </span>
+              </Show>
+              <LeafMeta leaf={leaf()} />
+            </>
+          }
+        >
           <Show when={leaf().status === 'running' || leaf().status === 'needs_you'}>
             <span class="flex items-center">
               <LeafStatusIcon

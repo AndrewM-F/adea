@@ -393,7 +393,8 @@
   font-size: var(--text-xs);
 }
 
-.dev-terminal-chip--expanding svg {
+.dev-terminal-chip--expanding svg,
+.dev-terminal-chip--expanding [data-file-icon] {
   flex: none;
   color: var(--muted-foreground);
 }
@@ -430,7 +431,8 @@
   max-width: calc(10ch + 1px);
 }
 
-.dev-terminal-chip svg {
+.dev-terminal-chip svg,
+.dev-terminal-chip [data-file-icon] {
   flex: none;
   width: 0.875rem;
   height: 0.875rem;

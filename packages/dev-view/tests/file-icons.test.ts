@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createIconEngine, type IconifySet } from '../src/file-icons/engine'
+import { createIconEngine, type IconifySet, type IconPalette } from '../src/file-icons/engine'
 
 const set: IconifySet = {
   width: 16,
@@ -58,5 +58,44 @@ describe('file icon engine', () => {
   test('urls are SVG data urls with the set viewBox', () => {
     expect(engine.fileIconUrl('a.ts')).toStartWith('data:image/svg+xml;utf8,')
     expect(decodeURIComponent(engine.fileIconUrl('a.ts'))).toContain('viewBox="0 0 16 16"')
+  })
+
+  test('iconUrl resolves an icon by exact name and recolors strokes for the active theme palette', () => {
+    const colored = createIconEngine(
+      {
+        width: 16,
+        height: 16,
+        icons: {
+          'folder-macos': {
+            body: '<path stroke="#cad3f5" d="a"/><path stroke="#8aadf4" d="b"/><path stroke="#8087a2" d="c"/><path stroke="#eed49f" d="d"/>',
+          },
+        },
+      },
+      { fileNames: {}, fileExtensions: {}, folderNames: {} }
+    )
+    const palette: IconPalette = {
+      key: 'catppuccin-latte',
+      foreground: 'latte-fg',
+      muted: 'latte-muted',
+      red: 'latte-red',
+      brightRed: 'latte-bright-red',
+      yellow: 'latte-yellow',
+      brightYellow: 'latte-bright-yellow',
+      green: 'latte-green',
+      cyan: 'latte-cyan',
+      brightCyan: 'latte-bright-cyan',
+      blue: 'latte-blue',
+      brightBlue: 'latte-bright-blue',
+      magenta: 'latte-magenta',
+      brightMagenta: 'latte-bright-magenta',
+    }
+    const nativeSvg = decodeURIComponent(colored.iconUrl('folder-macos'))
+    expect(nativeSvg).toContain('stroke="#cad3f5"')
+    const latteSvg = decodeURIComponent(colored.iconUrl('folder-macos', palette))
+    expect(latteSvg).toContain('stroke="latte-fg"')
+    expect(latteSvg).toContain('stroke="latte-blue"')
+    expect(latteSvg).toContain('stroke="latte-muted"')
+    expect(latteSvg).toContain('stroke="latte-bright-yellow"')
+    expect(latteSvg).not.toContain('#cad3f5')
   })
 })
