@@ -116,7 +116,11 @@ import {
   readDevMachineStates,
   withMachineStatus,
 } from './dev-nav-runtime'
-import { createMachineStatusPoll, machineStatusFor } from '../machines/machine-status'
+import {
+  SIDEBAR_MACHINE_STATUS_POLL_MS,
+  createMachineStatusPoll,
+  machineStatusFor,
+} from '../machines/machine-status'
 import type { TaskLifecycleState, WorkspaceAccent } from '@adea-ai/types'
 import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
 import { suggestWorktreeName } from './worktree-name'
@@ -535,6 +539,48 @@ function sameDiffCounts(
   return true
 }
 
+type DiffCount = { added: number; removed: number }
+
+/**
+ * The counts after a read lands. The `fresh` worktrees take the read's counts, or none when it has
+ * none; with a `batch`, rows outside it drop out. Every other row keeps its counts, and the same map
+ * comes back when nothing changed.
+ */
+export function landDiffCounts(
+  current: ReadonlyMap<string, DiffCount>,
+  next: ReadonlyMap<string, DiffCount>,
+  fresh: readonly string[],
+  batch?: ReadonlySet<string>
+): ReadonlyMap<string, DiffCount> {
+  const merged = new Map<string, DiffCount>()
+  for (const [id, counts] of current) if (!batch || batch.has(id)) merged.set(id, counts)
+  for (const id of fresh) {
+    const counts = next.get(id)
+    if (counts) merged.set(id, counts)
+    else merged.delete(id)
+  }
+  return sameDiffCounts(current, merged) ? current : merged
+}
+
+/**
+ * Orders the diff reads that land on the rows. A read takes the next number when it starts, and a
+ * worktree takes a read's counts only if no read that started after it has set them already, so a
+ * slow read cannot bring back counts that a newer read replaced.
+ */
+export function createDiffOrder() {
+  let started = 0
+  const applied = new Map<string, number>()
+  return {
+    start: () => ++started,
+    /** The worktrees a read that started at `read` may set; they are marked as set by it. */
+    claim(read: number, ids: readonly string[]): string[] {
+      const fresh = ids.filter((id) => read > (applied.get(id) ?? 0))
+      for (const id of fresh) applied.set(id, read)
+      return fresh
+    },
+  }
+}
+
 /** This computer's host mark: local rows carry it once another machine is listed. */
 const LOCAL_OS = localOsName(typeof navigator === 'undefined' ? undefined : navigator.platform)
 const LOCAL_HOST = navHostOf(
@@ -613,6 +659,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const [dialog, setDialog] = createSignal<DialogState>()
   const [pendingLeafId, setPendingLeafId] = createSignal<string>()
   const [diffTick, setDiffTick] = createSignal(0)
+  const diffOrder = createDiffOrder()
   // The runtime's source-control state; undefined (fixtures, a runtime without GitButler support,
   // or before the first read) keeps today's worktree mode. A remount starts from this page's last
   // read for the scope, so switching back into Dev draws the rows the person last saw.
@@ -1040,12 +1087,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   createMachineStatusPoll({
     scope: () => props.scope,
     active: () => production() && listedLocations().length > 0,
+    intervalMs: SIDEBAR_MACHINE_STATUS_POLL_MS,
     read: (scope) => readDevMachineStates(props.runtime, scope),
   })
 
-  // One batched diff read for the worktree rows on screen. The key changes
-  // only when the visible set does, so typing, hovering or selecting never
-  // re-reads it.
+  // One batched diff read for the worktree rows on screen, on mount, when the
+  // visible set changes and on each refresh. The key changes only when the
+  // visible set does, so typing, hovering or selecting never re-reads it. A git
+  // change reads only its own worktree (the subscription below).
   const diffKey = createMemo(() => visibleDiffWorktreeIds(source(), collapsed()).join(','))
   const diffRead = createLatest()
   createEffect(
@@ -1060,9 +1109,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const { key, scope, runtime } = read
       const ids = key ? key.split(',') : []
       const current = diffRead.begin()
+      const started = diffOrder.start()
       void readDevDiffSummaries(runtime, scope, ids).then((next) => {
         if (!current() || !next) return
-        setDiffs(next)
+        const batch = new Set(ids)
+        const fresh = diffOrder.claim(started, ids)
+        setDiffs((counts) => landDiffCounts(counts, next, fresh, batch))
       })
     }
   )
@@ -1071,18 +1123,34 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     () => {
       const scope = props.scope
       const events = production() && scope ? props.runtime.events?.() : undefined
-      return events && scope ? { events, scope } : undefined
+      return events && scope ? { events, scope, runtime: props.runtime } : undefined
     },
     (subscription) => {
       if (!subscription) return
-      const { events, scope } = subscription
+      const { events, scope, runtime } = subscription
+      // A git change re-reads the counts of the worktrees it names, on screen, and no others.
+      let active = true
+      const pending = new Set<string>()
       let timer: ReturnType<typeof setTimeout> | undefined
       const unsubscribe = events.on('git.statusInvalidated', scope, (event) => {
         if (!untrack(diffKey).split(',').includes(event.worktreeId)) return
+        pending.add(event.worktreeId)
         clearTimeout(timer)
-        timer = setTimeout(() => setDiffTick((tick) => tick + 1), DIFF_INVALIDATION_DEBOUNCE_MS)
+        timer = setTimeout(() => {
+          const ids = [...pending]
+          pending.clear()
+          // A hidden page reads the whole batch when it shows again.
+          if (!active || !visible()) return
+          const started = diffOrder.start()
+          void readDevDiffSummaries(runtime, scope, ids).then((next) => {
+            if (!active || !next) return
+            const fresh = diffOrder.claim(started, ids)
+            setDiffs((counts) => landDiffCounts(counts, next, fresh))
+          })
+        }, DIFF_INVALIDATION_DEBOUNCE_MS)
       })
       return () => {
+        active = false
         clearTimeout(timer)
         unsubscribe()
       }

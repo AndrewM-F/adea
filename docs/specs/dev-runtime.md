@@ -2609,7 +2609,9 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   idle; an idle leaf whose `taskId` names a cloud task in `in_review` is in
   review. **Diff counts** come from one `dev.worktree.diffSummary` batch for
   the worktree rows on screen (expanded projects only, checkout and
-  session-derived rows excluded, at most 50 ids).
+  session-derived rows excluded, at most 50 ids). A `git.statusInvalidated` for one
+  visible worktree re-reads only that id (debounced 500 ms) and merges the count
+  into its row.
 - **Machines** (`dev.machine.list`, `dev.machine.roots`) follow the cloud
   projects: one row per SSH machine, titled with its `nickname` (else its
   name) and drawn with the icon of its `kind`, with the approved folders on it
@@ -2684,8 +2686,9 @@ Runtime reads are bounded and fail closed: one scope-wide worktree list and
 one harness-run read (each at most 4 pages of 500) per refresh — on mount,
 scope or projection change, when the document becomes visible, and on a 30s
 poll while visible — and one diff batch whenever the visible worktree set
-changes, after a refresh, or (debounced 500ms) when `git.statusInvalidated`
-names a visible worktree. Typing, hovering or selecting never issues a read.
+changes or after a refresh; a `git.statusInvalidated` that names a visible
+worktree re-reads only that worktree's count (debounced 500ms). Typing, hovering
+or selecting never issues a read.
 A refused or malformed reply keeps the last observed rows instead of guessing
 an empty list. A refresh that changes nothing keeps the rendered rows (the
 tree reuses unchanged workspace, project and leaf objects, and counts-only
