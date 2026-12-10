@@ -55,7 +55,7 @@ import { type ComponentProps } from '@solidjs/web'
 import './browser-pane.css'
 import { createShownResource, sameKey } from '../shown-resource'
 import type { DevRuntimeService } from '../platform'
-import { createLatest } from '../polling'
+import { createLatest, createPageVisible } from '../polling'
 import {
   createDevUtilityFenceSource,
   devUtilityContextKey,
@@ -97,9 +97,10 @@ import { MiniPreview } from './mini-preview'
 import { streamStatsLabel, type StreamStats } from './browser-latency'
 import { BrowserViewport } from './browser-viewport'
 import {
+  advanceDiagnosticsTail,
   DIAGNOSTICS_PAGE_LIMIT,
   DIAGNOSTICS_POLL_MS,
-  readDiagnosticsTail,
+  type DiagnosticsTail,
 } from './diagnostics-tail'
 import { LANE_KIND_LABEL, LANE_KINDS } from './lane-kind-label'
 import {
@@ -180,6 +181,9 @@ type DiagnosticsPage = {
     category: string
     message: string
   }[]
+}
+type ShownDiagnosticsPage = DiagnosticsPage & {
+  tail?: DiagnosticsTail<DiagnosticsPage['items'][number]>
 }
 type ScreenshotContext = {
   runtime: DevRuntimeService
@@ -693,7 +697,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     },
     // The lane comes with the source: read again here, a microtask later, it can still be the
     // committed lane while a newer one (a new generation) is pending.
-    async ({ key, lane }): Promise<DiagnosticsPage> => {
+    async ({ key, lane }, { value: shown }): Promise<ShownDiagnosticsPage> => {
       const fence = captureSessionFence()
       if (
         !fence ||
@@ -702,23 +706,36 @@ export function BrowserPane(props: BrowserPaneProps) {
         key !== JSON.stringify([devUtilityContextKey(fence.context), lane.id, lane.generation])
       )
         return { items: [] as DiagnosticsPage['items'] }
-      // The host pages oldest first; the pane reads to the newest and keeps the latest rows.
-      const items = await readDiagnosticsTail((cursor) =>
-        readDevUtilityCommand<DiagnosticsPage & { nextCursor?: string }>(
-          fence,
-          'dev.browser.diagnostics',
-          {
-            browserLaneId: lane.id,
-            expectedGeneration: lane.generation,
-            ...(cursor === undefined ? {} : { cursor }),
-            limit: DIAGNOSTICS_PAGE_LIMIT,
-          },
-          { kind: 'browser_lane', id: lane.id, generation: lane.generation }
-        )
+      // The host pages oldest first and keeps its ring; the pane takes only the rows added since its
+      // last read, and keeps the latest rows.
+      const contextKey = devUtilityContextKey(fence.context)
+      // The resource only commits its latest read. Carry the cursor in that accepted value so a
+      // superseded response cannot overwrite it, even when both rings hold the same row count.
+      const previous =
+        shown?.contextKey === contextKey &&
+        shown.laneId === lane.id &&
+        shown.laneGeneration === lane.generation
+          ? shown.tail
+          : undefined
+      const tail = await advanceDiagnosticsTail<DiagnosticsPage['items'][number]>(
+        previous,
+        (cursor) =>
+          readDevUtilityCommand<DiagnosticsPage & { nextCursor?: string }>(
+            fence,
+            'dev.browser.diagnostics',
+            {
+              browserLaneId: lane.id,
+              expectedGeneration: lane.generation,
+              ...(cursor === undefined ? {} : { cursor }),
+              limit: DIAGNOSTICS_PAGE_LIMIT,
+            },
+            { kind: 'browser_lane', id: lane.id, generation: lane.generation }
+          )
       )
       return {
-        items,
-        contextKey: devUtilityContextKey(fence.context),
+        items: tail.items,
+        tail,
+        contextKey,
         laneId: lane.id,
         laneGeneration: lane.generation,
       }
@@ -726,9 +743,11 @@ export function BrowserPane(props: BrowserPaneProps) {
     sameKey
   )
 
-  // Console and network rows arrive as the page runs: while the console tool is open, read again.
+  // Console and network rows arrive as the page runs: while the console tool is open and the page is
+  // visible, read again. A hidden page reads nothing; its rows are taken once it shows again.
+  const pageVisible = createPageVisible()
   createEffect(
-    () => devTool() === 'console' && Boolean(activeLane()),
+    () => devTool() === 'console' && Boolean(activeLane()) && pageVisible(),
     (polling) => {
       if (!polling) return
       const timer = setInterval(() => void refetchDiagnostics(), DIAGNOSTICS_POLL_MS)
