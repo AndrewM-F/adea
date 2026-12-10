@@ -119,6 +119,7 @@ type FakeMarker = { line: number; isDisposed: boolean; dispose(): void; onDispos
 
 function fakeTerminal(lines: string[]) {
   let cursorLine = 0
+  const markers: FakeMarker[] = []
   const decorations: Array<{
     line: number
     height: number
@@ -152,6 +153,7 @@ function fakeTerminal(lines: string[]) {
         },
         onDispose() {},
       }
+      markers.push(marker)
       return marker
     },
     registerDecoration: (options: { marker: FakeMarker; height: number }) => {
@@ -183,10 +185,45 @@ function fakeTerminal(lines: string[]) {
       cursorLine = line
     },
     live: () => decorations.filter((decoration) => !decoration.disposed),
+    /** What a screen and scrollback clear (CSI 2J/3J) does to every marker: xterm disposes them. */
+    clearScrollback() {
+      for (const marker of markers) marker.dispose()
+    },
   }
 }
 
 describe('block tracker', () => {
+  test('a running command survives a program clearing the screen and scrollback', () => {
+    const fake = fakeTerminal(['', 'agy', '', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    fake.moveTo(1)
+    tracker.apply({ kind: 'A' })
+    fake.moveTo(2)
+    tracker.apply({ kind: 'C', command: 'agy' })
+    // An agent TUI redraws after a resize with CSI 2J + 3J: the prompt line's marker is gone.
+    fake.clearScrollback()
+    tracker.decorate(undefined)
+    expect(tracker.current()).toMatchObject({ state: 'running', command: 'agy', top: -1 })
+    expect(tracker.blockAt(0)).toBeUndefined()
+    // It finishes and the next prompt replaces it as the newest block.
+    tracker.apply({ kind: 'D', exitCode: 0 })
+    expect(tracker.current()?.state).not.toBe('running')
+    fake.moveTo(3)
+    tracker.apply({ kind: 'A' })
+    expect(tracker.blocks().map((block) => block.state)).toEqual(['prompt'])
+  })
+
+  test('a finished block whose lines were cleared is dropped', () => {
+    const fake = fakeTerminal(['', 'ls', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'A' })
+    tracker.apply({ kind: 'C', command: 'ls' })
+    tracker.apply({ kind: 'D', exitCode: 0 })
+    fake.clearScrollback()
+    tracker.decorate(undefined)
+    expect(tracker.current()).toBeUndefined()
+  })
+
   test('prompt context fields are set by X events and cleared by an empty value', () => {
     const tracker = createBlockTracker(fakeTerminal(['']).terminal)
     tracker.apply({ kind: 'X', field: 'conda', value: 'base' })

@@ -120,6 +120,7 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Toggle } from '@adea-ai/ui/components/ui/toggle'
 import { ArrowDown, ArrowUp, X } from '@lucide/solid'
+import { programReadsKeys } from './interactive-program'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 export type TerminalPaneProps = {
@@ -376,6 +377,9 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [hover, setHover] = createSignal<{ id: number; top: number } | undefined>()
   const [selectedBlock, setSelectedBlock] = createSignal<number | undefined>()
   const [altScreen, setAltScreen] = createSignal(false)
+  /** The terminal modes ask for raw keys (bracketed paste, mouse, focus, cursor keys): a TUI's. */
+  const [keyModes, setKeyModes] = createSignal(false)
+  const readKeyModes = () => setKeyModes(programReadsKeys(terminal.modes))
   // A harness typed at the first prompt shows from its own first frame, never the prompt and the
   // command line before it: a raw prompt with a folder and a session id flashed in and out.
   const [launching, setLaunching] = createSignal(untrack(() => props.launchingHarness === true))
@@ -437,9 +441,20 @@ export function TerminalPane(props: TerminalPaneProps) {
     editor().mode === 'compose' &&
     !altScreen() &&
     runningAgent() === undefined &&
+    !tuiRuns() &&
     gridBlocks()
   /** A command runs: the input holds its place but takes no typing; the program reads the keys. */
   const inputBusy = () => gridBlocks() && currentBlock()?.state === 'running'
+  /**
+   * Whatever runs is an interactive TUI, agent or not: it asked the terminal for raw keys. Its own
+   * input is on screen, so the command input gives way entirely and the grid takes the keys, the
+   * same as for an agent ADEA knows by name.
+   */
+  const tuiRuns = () => inputBusy() && keyModes()
+  // A TUI that draws inline (no alternate screen) has its first frame up once it asks for the keys.
+  createEffect(tuiRuns, (on) => {
+    if (on) setLaunching(false)
+  })
   const busyPlaceholder = () => {
     const command = currentBlock()?.command
     return command
@@ -1298,6 +1313,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     const scrolled = terminal.onScroll(() => setScrollVersion((version) => version + 1))
     let growFrame = 0
     const written = terminal.onWriteParsed(() => {
+      readKeyModes()
       if (growFrame || currentBlock()?.state !== 'running') return
       growFrame = requestAnimationFrame(() => {
         growFrame = 0
@@ -1491,7 +1507,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   // The other way: the host names a harness running here after the pane opened on its input (a
   // pane attaching again mid-run learns it from the host's run): the grid takes the keys.
   createEffect(
-    () => opened() && runningAgent() !== undefined,
+    () => opened() && (runningAgent() !== undefined || tuiRuns()),
     (agentRuns) => {
       if (!agentRuns || !commandInputElement) return
       const active = surface()?.ownerDocument.activeElement

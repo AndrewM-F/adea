@@ -181,8 +181,14 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
 
   function prune(): void {
     const kept: GridBlock[] = []
+    const newest = blocks.at(-1)
     for (const block of blocks) {
-      if (block.prompt.isDisposed) {
+      // A program that clears the screen and scrollback (an agent TUI redrawing after a resize, a
+      // `clear` it runs) or writes past the scrollback takes the prompt line, and its marker, with
+      // it. The newest block still says what the shell is doing until the next prompt: dropping it
+      // read as "nothing runs", so the pane showed its command input over a running TUI and named
+      // the shell instead of the agent.
+      if (block.prompt.isDisposed && !(block === newest && block.state !== 'done')) {
         block.decoration?.dispose()
         block.output?.dispose()
         block.end?.dispose()
