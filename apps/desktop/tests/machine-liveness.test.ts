@@ -289,6 +289,40 @@ describe('machine liveness (adea#341)', () => {
   })
 })
 
+/** Keeps the watch alive for `seconds`, as the machine list read every second does. */
+async function watchFor(
+  clock: ReturnType<typeof fakeClock>,
+  liveness: { watch(): void },
+  seconds: number
+) {
+  for (let second = 0; second < seconds; second++) {
+    liveness.watch()
+    await clock.advance(PROBE_INTERVAL_MS)
+  }
+}
+
+describe('machine liveness probe cadence', () => {
+  test('a refused probe is asked again on the next cycle, never in a loop that starves the timers', async () => {
+    const clock = fakeClock()
+    let asks = 0
+    const liveness = createMachineLiveness({
+      clock: clock.clock,
+      list: async () => [{ name: 'vm103', state: 'connected' as const }],
+      // Core's connection is gone: every run is refused at once. The cap only bounds the test if
+      // an at-once retry ever loops; a loop would ask a thousand times in this one turn.
+      probe: () => {
+        asks += 1
+        return asks > 1000 ? Promise.resolve({}) : Promise.reject(new Error('unavailable'))
+      },
+      reconnect: async () => ({}),
+    })
+    await watchFor(clock, liveness, 5)
+    // One ask per second: at 0 through 5 seconds.
+    expect(asks).toBe(6)
+    expect(liveness.offline('vm103')).toBe(true)
+  })
+})
+
 describe('a terminal started as the machine drops (adea#341)', () => {
   test('waits for the machine instead of a 30 s Core timeout, then starts once', async () => {
     const scope = {
