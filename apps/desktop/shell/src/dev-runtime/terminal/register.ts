@@ -703,6 +703,10 @@ export function registerTerminalRuntime(
             agentStatus: {
               state: reported.state,
               ...(reported.kind !== undefined ? { kind: reported.kind } : {}),
+              ...(reported.message !== undefined
+                ? { message: reported.message.slice(0, 200) }
+                : {}),
+              ...(reported.app !== undefined ? { app: reported.app.slice(0, 64) } : {}),
             },
           }
         : {}),

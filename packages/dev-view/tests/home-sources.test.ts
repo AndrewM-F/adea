@@ -7,7 +7,9 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import {
   answerHomeHarnessApproval,
+  homeApprovalHeadline,
   homeAttentionItems,
+  homeNeedHeadline,
   homeProjectNames,
   homePullRequestRows,
   homeRecentRows,
@@ -83,12 +85,13 @@ describe('running and recent sessions', () => {
     )
     expect(homeAttentionItems([legacy], untitled)[0]).toMatchObject({
       who: 'Agent',
-      title: 'Session',
+      title: 'Agent is waiting for your reply',
+      detail: 'Session · adea · main',
     })
     expect(homeAttentionItems([{ ...piRun, state: 'awaiting_input' }], untitled)[0]).toMatchObject({
       who: 'Pi',
-      title: 'Pi session',
-      detail: 'Waiting for input · adea · main',
+      title: 'Pi is waiting for your reply',
+      detail: 'Pi session · adea · main',
     })
   })
 
@@ -133,8 +136,8 @@ describe('running and recent sessions', () => {
       {
         id: 'session:s2',
         who: 'Terminal',
-        title: 'Sidebar overflow fix',
-        detail: 'Waiting for approval · adea · fix/sidebar',
+        title: 'Terminal is waiting for your approval',
+        detail: 'Sidebar overflow fix · adea · fix/sidebar',
         need: 'Approval',
         runtimeSessionId: 's2',
         projectId: 'p1',
@@ -149,12 +152,53 @@ describe('running and recent sessions', () => {
     ).toEqual(['Claude Code'])
   })
 
+  test('Needs you says what the agent asked for, in its own words when it gave them', () => {
+    const terminals = [
+      {
+        id: 't1',
+        runtimeSessionId: 's2',
+        state: 'running',
+        agentStatus: {
+          state: 'blocked',
+          kind: 'permission',
+          app: 'claude',
+          message: '  Claude needs your\n permission to merge !81 ',
+        },
+      },
+    ]
+    expect(homeAttentionItems([], catalog, terminals)).toEqual([
+      expect.objectContaining({
+        who: 'Claude Code',
+        title: 'Claude needs your permission to merge !81',
+        detail: 'Sidebar overflow fix · adea · fix/sidebar',
+      }),
+    ])
+    // A run bound to that terminal takes the terminal's words too.
+    const bound = { ...run('s2', 'awaiting_approval'), terminalId: 't1' } as HarnessRun
+    expect(homeAttentionItems([bound], catalog, terminals)).toEqual([
+      expect.objectContaining({
+        who: 'Claude Code',
+        title: 'Claude needs your permission to merge !81',
+      }),
+    ])
+  })
+
+  test('approval headlines read as a sentence', () => {
+    expect(homeApprovalHeadline('Codex', 'Edit src/app.ts')).toBe('Codex wants to edit src/app.ts')
+    expect(homeApprovalHeadline('Pi', 'Merge !81 into main?')).toBe('Pi: Merge !81 into main?')
+    expect(homeApprovalHeadline('Pi', '   ')).toBe('Pi is waiting for your approval')
+    expect(homeNeedHeadline('Codex', 'Reply')).toBe('Codex is waiting for your reply')
+    expect(homeNeedHeadline('Antigravity', 'Sign-in')).toBe('Antigravity needs you to sign in')
+    expect(homeNeedHeadline('Pi', undefined)).toBe('Pi is waiting for you')
+  })
+
   test('sessions waiting on the user become Needs you items that open the session', () => {
     expect(homeAttentionItems([run('s1', 'awaiting_approval')], catalog)).toEqual([
       expect.objectContaining({
         id: 'session:s1',
         who: 'Claude Code',
-        title: 'Usage store refactor',
+        title: 'Claude Code is waiting for your approval',
+        detail: 'Usage store refactor · adea · feat/usage-store',
         runtimeSessionId: 's1',
         projectId: 'p1',
       }),
@@ -179,7 +223,7 @@ describe('running and recent sessions', () => {
       {
         id: 'harness-approval:run-s1-awaiting_approval:acp:c:1:permission:n:4',
         who: 'Claude Code',
-        title: 'Run npm test',
+        title: 'Claude Code wants to run npm test',
         detail: 'Usage store refactor · adea · feat/usage-store',
         need: 'Approval',
         since: '2026-11-13T11:58:00Z',

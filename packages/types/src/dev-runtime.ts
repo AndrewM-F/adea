@@ -1776,6 +1776,13 @@ export type TerminalAgentStatus = Readonly<{
   state: 'idle' | 'working' | 'done' | 'blocked' | 'error'
   /** Why it is blocked. */
   kind?: 'permission' | 'question' | 'auth'
+  /**
+   * What the program said it needs, in its own words ("Claude needs your permission to use
+   * Bash"), as it reported it over OSC 7501 (`msg`), clipped to 200 characters. Never inferred.
+   */
+  message?: string
+  /** The program that reported it (`app`), such as `claude`, clipped to 64 characters. */
+  app?: string
 }>
 
 /**

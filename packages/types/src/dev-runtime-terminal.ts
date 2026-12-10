@@ -53,7 +53,7 @@ export function decodeTerminalRecordAt(value: unknown, path: string): TerminalRe
     fail(`${path}.shellProfileId`, 'expected lowercase UUID')
   if (item.agentStatus !== undefined) {
     const status = record(item.agentStatus, `${path}.agentStatus`)
-    exactKeys(status, ['state'], ['kind'], `${path}.agentStatus`)
+    exactKeys(status, ['state'], ['kind', 'message', 'app'], `${path}.agentStatus`)
     literal(
       status.state,
       ['idle', 'working', 'done', 'blocked', 'error'],
@@ -61,6 +61,9 @@ export function decodeTerminalRecordAt(value: unknown, path: string): TerminalRe
     )
     if (status.kind !== undefined)
       literal(status.kind, ['permission', 'question', 'auth'], `${path}.agentStatus.kind`)
+    if (status.message !== undefined)
+      stringValue(status.message, `${path}.agentStatus.message`, 1, 200)
+    if (status.app !== undefined) stringValue(status.app, `${path}.agentStatus.app`, 1, 64)
   }
   return value as TerminalRecord
 }

@@ -142,6 +142,8 @@ function messageFor(reason: DevErrorCode): string {
 
 /** How long after a closed stream the terminal's record is read again, while it is not yet ended. */
 const ENDED_RECHECK_MS = [400, 1500, 5000]
+/** When the pane asks the host again which harness runs in a terminal it has found none for. */
+const HARNESS_REREAD_MS = [1000, 3000, 8000]
 /**
  * How long a pane waits before reading the listing again when its terminal is missing from it,
  * so a terminal the host is still registering is not taken for one that is gone.
@@ -300,6 +302,17 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       reportedAgent = undefined
       probedCommand = undefined
       readHarnessAgent(terminal)
+      // The host can bind its run to the terminal after this first read, and a shell whose prompt
+      // hooks swallow the "command started" mark (systemd's OSC 3008 PS0 on Arch, a restored
+      // shell without the integration) never prompts the read again: ask a few more times until
+      // something names the program.
+      const timers = HARNESS_REREAD_MS.map((delay) =>
+        setTimeout(() => {
+          if (reportedAgent || untrack(programAgent)) return
+          readHarnessAgent(terminal)
+        }, delay)
+      )
+      return () => timers.forEach(clearTimeout)
     }
   )
   /**
