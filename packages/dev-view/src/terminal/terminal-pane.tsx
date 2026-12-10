@@ -595,6 +595,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     // The reattached stream opens with Core's repaint of the whole screen.
     onRepaint: () => terminal.reset(),
     onInputOverflow: () => {
+      // Output held for the next frame is written first, so the notice follows it.
+      transport.flushOutput()
       terminal.writeln('\r\n[adea: input queue full — backpressure]')
     },
   })
