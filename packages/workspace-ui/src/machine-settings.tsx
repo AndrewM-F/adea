@@ -1,5 +1,6 @@
-// Settings › Machines (adea#337): Your machines, Execution, Harnesses and Permissions &
-// capabilities, each about one machine. The sticky machine target names that machine on every page,
+// Settings › Machines (adea#337): Your machines, Execution, Harnesses, Providers, Connections and
+// Permissions & capabilities, each about one machine. Machines is where things are set up; a
+// workspace only overrides (Settings › Workspaces › Overrides). The sticky machine target names that machine on every page,
 // starts on This computer, and keeps its choice while the person moves between the pages; it never
 // switches the active workspace, project or controlling client. Reads and writes are keyed by the
 // machine's stable id (its folder host id), an answer for a machine that is no longer selected is
@@ -107,6 +108,14 @@ export type MachineSettingsProps = {
   localExecutionRows?: () => JSX.Element
   /** This computer's OS grants and capabilities (the Permissions pane). */
   localPermissions?: () => JSX.Element
+  /** This computer's harnesses, in the person's order (the device's connections service). */
+  localHarnesses?: () => JSX.Element
+  /** This computer's sign-ins, API keys and agent models. */
+  localProviders?: () => JSX.Element
+  /** This computer's command-line tools. */
+  localConnections?: () => JSX.Element
+  /** The machines paired through the person's account, below SSH and direct on Your machines. */
+  pairedMachines?: () => JSX.Element
   onSelectSection: (section: Section) => void
 }
 
@@ -202,6 +211,7 @@ export function MachineSettings(props: MachineSettingsProps) {
         <Loading fallback={<SectionLoading label="Loading machines" />}>
           <MachinesSettings runtime={props.runtime} onOpenMachinePage={openMachinePage} />
         </Loading>
+        {props.pairedMachines?.()}
       </Show>
       <Show when={props.section === 'machine-execution' && selected()} keyed>
         {(target) => (
@@ -220,7 +230,32 @@ export function MachineSettings(props: MachineSettingsProps) {
         )}
       </Show>
       <Show when={props.section === 'machine-agents' && selected()} keyed>
-        {(target) => <MachineHarnesses target={target} runtime={props.runtime} />}
+        {(target) => (
+          <Show
+            when={target.id === LOCAL_FOLDER_HOST_ID && props.localHarnesses}
+            fallback={<MachineHarnesses target={target} runtime={props.runtime} />}
+          >
+            {(render) => render()()}
+          </Show>
+        )}
+      </Show>
+      <Show when={props.section === 'machine-providers' && selected()} keyed>
+        {(target) => (
+          <OnThisComputer
+            target={target}
+            render={props.localProviders}
+            elsewhere={`Provider keys never leave the machine that holds them. Add them in ADEA on ${target.title}.`}
+          />
+        )}
+      </Show>
+      <Show when={props.section === 'machine-connections' && selected()} keyed>
+        {(target) => (
+          <OnThisComputer
+            target={target}
+            render={props.localConnections}
+            elsewhere={`Command-line tools on ${target.title} are listed in ADEA there.`}
+          />
+        )}
       </Show>
       <Show when={props.section === 'machine-permissions' && selected()} keyed>
         {(target) => (
@@ -233,6 +268,38 @@ export function MachineSettings(props: MachineSettingsProps) {
         )}
       </Show>
     </>
+  )
+}
+
+/**
+ * A page only This computer can show (its own vault, its own tools): drawn for This computer, and
+ * for any other machine a line saying where to find it.
+ */
+function OnThisComputer(props: {
+  target: MachineTarget
+  render?: () => JSX.Element
+  elsewhere: string
+}) {
+  return (
+    <Show
+      when={props.target.id === LOCAL_FOLDER_HOST_ID}
+      fallback={
+        <EmptyDescription role="status" data-slot="machine-page-elsewhere">
+          {props.elsewhere}
+        </EmptyDescription>
+      }
+    >
+      <Show
+        when={props.render}
+        fallback={
+          <EmptyDescription role="status">
+            This page needs the ADEA desktop app on this computer.
+          </EmptyDescription>
+        }
+      >
+        {(render) => render()()}
+      </Show>
+    </Show>
   )
 }
 

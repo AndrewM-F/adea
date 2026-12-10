@@ -133,6 +133,7 @@ import { clampProjectName } from './project-picker-model'
 import { isCustomProjectIcon } from '@adea-ai/types/project-binding'
 import { newSessionExecution, sessionTabMode } from './session-execution'
 import { openMachineSettings } from '../machines/machine-settings-target'
+import { sidebarMachineIds, workspaceMachines } from '../machines/workspace-machines'
 import {
   EXECUTION_MODE_LABELS,
   EXECUTION_MODES,
@@ -805,6 +806,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // Fixture statuses come from the session badges; production reads runs.
   const effectiveRuns = () => (props.fixture ? fixtureRuns(props.bindings) : runs())
 
+  // A machine this workspace turned off (Settings › Workspaces › Machines) leaves its sidebar and
+  // its Add folder choices; the machine itself and its folders stay as they are.
+  const usedLocations = () =>
+    locations().filter((location) =>
+      workspaceMachines.uses(activeWorkspaceId(), sidebarMachineIds({ ssh: location.machine }))
+    )
+  const usedPeers = () =>
+    peers().filter((peer) =>
+      workspaceMachines.uses(activeWorkspaceId(), sidebarMachineIds({ peer: peer.machineId }))
+    )
+
   const built = createMemo(() => {
     const control = gitButler()
     return buildDevNavSource({
@@ -821,9 +833,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       runs: effectiveRuns(),
       diffs: diffs(),
       taskStates: props.host?.taskStates,
-      locations: props.fixture ? [] : locations(),
+      locations: props.fixture ? [] : usedLocations(),
       projectFolders: props.fixture ? [] : projectFolders(),
-      peers: props.fixture ? [] : peers(),
+      peers: props.fixture ? [] : usedPeers(),
       localHost: LOCAL_HOST,
       // The OS this computer runs, as its runtime and webview report it: its automatic icon.
       ...(control?.worktreesLocked ? { localOs: 'win32' } : LOCAL_OS ? { localOs: LOCAL_OS } : {}),
@@ -1562,7 +1574,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const addFolderMachines = () => {
     const attached = new Set(projectFolders().flatMap((folder) => folder.rootId ?? []))
     const hosts = source().machineHosts
-    return locations().map((location) => ({
+    return usedLocations().map((location) => ({
       machine: location.machine,
       title: hosts.get(machineProjectId(location.machine))?.title ?? location.machine,
       connected: location.connection === 'connected',

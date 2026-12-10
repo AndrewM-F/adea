@@ -92,20 +92,54 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Use memory in new agent sessions', ['remember', 'notes', 'context']],
     ['Add a note', ['new note', 'memory note']],
   ],
-  'workspace-providers': [
+  machines: [
+    [
+      'Your machines',
+      [
+        'ssh',
+        'ssh config',
+        'remote',
+        'server',
+        'host',
+        'add machine',
+        'known hosts',
+        'adea pair',
+        'pairing code',
+        'direct',
+        'this computer',
+      ],
+    ],
+    ['Paired', ['execution hosts', 'runtimes', 'devices', 'computers', 'this device', 'pair']],
+    ['This app', ['relay', 'approve', 'remote access', 'browser']],
+  ],
+  'machine-execution': [
+    [
+      'Default execution mode',
+      ['local', 'worktree', 'sandbox', 'isolation', 'worktrees', 'execution', 'new session mode'],
+    ],
+    ['Readiness', ['prerequisites', 'install', 'setup', 'gitbutler', 'requirements']],
+    ['Projects', ['project override', 'project mode', 'per project']],
+    ['Worktree folder', ['worktree location', 'worktree path', 'directory', 'adea-worktrees']],
+    ['Default shell', ['shell', 'zsh', 'bash', 'fish', 'powershell', 'login shell']],
+  ],
+  'machine-agents': [
     [
       'Harnesses',
       [
+        'installed agents',
         'claude code',
         'codex',
         'antigravity',
         'agy',
         'gemini',
-        'accounts',
+        'cli agents',
         'harness order',
         'default',
       ],
+      { title: 'Harnesses on this machine' },
     ],
+  ],
+  'machine-providers': [
     [
       'Providers',
       [
@@ -125,52 +159,16 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ],
     ['Agent models', ['lead model', 'default model', 'model', 'llm']],
   ],
-  machines: [
-    [
-      'Your machines',
-      [
-        'ssh',
-        'ssh config',
-        'remote',
-        'server',
-        'host',
-        'add machine',
-        'known hosts',
-        'adea pair',
-        'pairing code',
-        'direct',
-        'this computer',
-      ],
-    ],
-  ],
-  'machine-execution': [
-    [
-      'Default execution mode',
-      ['local', 'worktree', 'sandbox', 'isolation', 'worktrees', 'execution', 'new session mode'],
-    ],
-    ['Readiness', ['prerequisites', 'install', 'setup', 'gitbutler', 'requirements']],
-    ['Projects', ['project override', 'project mode', 'per project']],
-    ['Worktree folder', ['worktree location', 'worktree path', 'directory', 'adea-worktrees']],
-    ['Default shell', ['shell', 'zsh', 'bash', 'fish', 'powershell', 'login shell']],
-  ],
-  'machine-agents': [
-    [
-      'Harnesses',
-      ['installed agents', 'claude code', 'codex', 'antigravity', 'agy', 'gemini', 'cli agents'],
-      { title: 'Harnesses on this machine' },
-    ],
-  ],
+  'machine-connections': [['Command-line tools', ['gh', 'glab', 'wrangler', 'cli', 'tools']]],
   'machine-permissions': [
     ['Sandboxes', ['isolation', 'sandbox', 'capabilities']],
     ['Approved folders', ['roots', 'allowed folders', 'access', 'permissions']],
   ],
   'workspace-machines': [
-    ['SSH and direct', ['ssh', 'remote machines', 'your machines']],
-    ['Paired', ['execution hosts', 'runtimes', 'devices', 'computers', 'this device', 'pair']],
-    ['This app', ['relay', 'approve', 'remote access', 'browser']],
+    ['Machines in this workspace', ['enable machine', 'disable machine', 'hide machine', 'ssh']],
   ],
-  'workspace-connections': [
-    ['Git hosting', ['github', 'gitlab', 'pull request', 'repository', 'git']],
+  'workspace-overrides': [
+    ['Git hosting', ['github', 'gitlab', 'pull request', 'repository', 'git', 'account']],
   ],
   agents: [
     [

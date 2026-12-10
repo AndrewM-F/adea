@@ -47,7 +47,13 @@ import { FilesEditorSettings } from './files-editor-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
 import { ProfileSettings } from './profile-settings'
-import { WorkspaceSettingsSectionBody } from './workspace-settings-panels'
+import {
+  MachineConnectionsBody,
+  MachineHarnessesBody,
+  MachineProvidersBody,
+  PairedMachinesBody,
+  WorkspaceSettingsSectionBody,
+} from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -522,7 +528,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             <Button
               type="button"
               variant="outline"
-              onClick={() => props.onSelectSection('workspace-providers')}
+              onClick={() => props.onSelectSection('machine-providers')}
             >
               Open Providers
             </Button>
@@ -718,6 +724,24 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   {capabilitiesSection()}
                 </>
               )}
+              {...(props.services?.connections
+                ? { localHarnesses: () => <MachineHarnessesBody services={props.services} /> }
+                : {})}
+              localProviders={() => (
+                <MachineProvidersBody
+                  client={props.client}
+                  services={props.services}
+                  workspace={props.workspace}
+                />
+              )}
+              localConnections={() => <MachineConnectionsBody services={props.services} />}
+              pairedMachines={() => (
+                <PairedMachinesBody
+                  client={props.client}
+                  services={props.services}
+                  workspace={props.workspace}
+                />
+              )}
               onSelectSection={props.onSelectSection}
             />
           </Loading>
@@ -749,6 +773,15 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               section={workspaceScopedSettingsSections[scoped()]}
               hosted={props.hosted !== false}
               onOpenMachines={() => props.onSelectSection('machines')}
+              onOpenMachineSection={(section) => {
+                // Overrides send the person to the machine they are on: This computer.
+                void import('@adea-ai/dev-view/machine-settings-target').then(
+                  ({ selectMachineSettingsTarget }) => {
+                    selectMachineSettingsTarget(LOCAL_FOLDER_HOST_ID)
+                    props.onSelectSection(section)
+                  }
+                )
+              }}
               onOpenWorkspace={props.onOpenWorkspace}
               onUpdateWorkspace={props.onUpdateWorkspace}
               services={props.services}

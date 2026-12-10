@@ -88,6 +88,7 @@ import {
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
 import {
   appearanceSettingsPlacement,
+  currentSettingsHash,
   settingsSectionHash,
   workspaceSettingsSections,
   type SettingsSection,
@@ -1661,6 +1662,22 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   let pendingFrameRelease: (() => () => void) | undefined
   const [hashSettingsOpen, setHashSettingsOpen] = createSignal(false)
   const [settingsSection, setSettingsSection] = createSignal<string>('account')
+  // A link from before Providers and Connections moved to Machines opens the page that replaced it.
+  // The first link is rewritten before the dialog reads it; a later one is re-assigned, so the
+  // dialog reads the new link on the hashchange that follows.
+  if (typeof window !== 'undefined') {
+    const current = currentSettingsHash(window.location.hash)
+    if (current !== window.location.hash) window.history.replaceState(null, '', current)
+  }
+  onSettled(() => {
+    // oxlint-disable-next-line unicorn/consistent-function-scoping
+    const rewriteRetired = () => {
+      const current = currentSettingsHash(window.location.hash)
+      if (current !== window.location.hash) window.location.hash = current
+    }
+    window.addEventListener('hashchange', rewriteRetired)
+    return () => window.removeEventListener('hashchange', rewriteRetired)
+  })
   const settingsOpen = () => globalPanel() === 'settings' || hashSettingsOpen()
   const closeSettings = () => {
     setHashSettingsOpen(false)
@@ -1899,7 +1916,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       reviewMachineApprovals={(workspaceId) => {
         if (workspaceId !== props.activeWorkspace?.id) return undefined
         const count = machineApprovalCount(workspaceId)
-        return count > 0 ? { count, open: () => openSettings('workspace-machines') } : undefined
+        return count > 0 ? { count, open: () => openSettings('machines') } : undefined
       }}
       client={props.client}
       deepLink={deepLink}
@@ -2098,7 +2115,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const needsYou = () => homeLiveData().approvals
   const openHomeTarget = (target: HomeOpen | undefined) => {
     if (!target) return
-    if (target.kind === 'machines') openSettings('workspace-machines')
+    if (target.kind === 'machines') openSettings('machines')
     else if (target.kind === 'session') openDevSession(target)
     else if (target.kind === 'pull-request') {
       // Source control opens the pull request; off the rail, its forge page opens instead.
@@ -2415,9 +2432,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       <Show when={settingsWorkspace()}>
         {(workspace) => (
           <Loading fallback={<LoadingIndicator label="Loading settings" />}>
-            <Show
-              when={section === 'workspace-machines' && machineApprovalCount(workspace().id) > 0}
-            >
+            <Show when={section === 'machines' && machineApprovalCount(workspace().id) > 0}>
               <ApprovalRequests
                 requests={workspaceMachineRequests(workspace().id).map(relayApprovalRequest)}
                 onApprove={relayApprovals.approve}
@@ -3004,7 +3019,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                       onOpenRow={(widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev()))}
                       onOpenApp={(destination) => {
                         if (destination === 'providers') {
-                          openSettings('workspace-providers')
+                          openSettings('machine-providers')
                           return
                         }
                         const id =
@@ -3116,9 +3131,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                                         runtime={utilityRuntime}
                                         toolbarMount={mount()}
                                         onOpenDev={() => changeApp('dev')}
-                                        onOpenGitHosting={() =>
-                                          openSettings('workspace-connections')
-                                        }
+                                        onOpenGitHosting={() => openSettings('workspace-overrides')}
                                       />
                                     }
                                   >
@@ -3224,7 +3237,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   isOwner={viewerOwnsWorkspace()}
                   access={{
                     state: relayAccess(),
-                    onReview: () => openSettings('workspace-machines'),
+                    onReview: () => openSettings('machines'),
                   }}
                   onOpenSession={
                     resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
