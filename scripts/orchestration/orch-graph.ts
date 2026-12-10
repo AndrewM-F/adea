@@ -147,6 +147,7 @@ export const PACKAGE_RULES: Record<string, PackageRule> = {
       'docs/evidence/ai-elements-coverage.md',
       'scripts/ci/dev-view-test-junit.mjs',
       'scripts/evidence/evidence-manifest.ts',
+      'scripts/evidence/junit.ts',
     ],
   },
   'packages/workspace-nav': { build: ['scripts/build/solid-library-vite-config.mts'] },
