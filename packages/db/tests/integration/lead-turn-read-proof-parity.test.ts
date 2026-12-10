@@ -19,7 +19,14 @@ import {
   shareGroupHistory,
 } from '../../src/group-channels'
 import { createTemporaryUserSession } from '../../src/identity'
-import { markLeadTurnDispatchPending, prepareLeadTurnRuntime } from '../../src/lead-turn-runtime'
+import {
+  markLeadTurnDispatchPending,
+  prepareLeadTurnRuntime,
+  readLeadTurnRuntime,
+  readLeadTurnStatusRecord,
+  resolveLeadTurnAuthority,
+} from '../../src/lead-turn-runtime'
+import { readLeadPublicationRefusals } from '../../src/lead-publication-refusals'
 import {
   createLeadTurn,
   listRecentLeadTurnsForChannel,
@@ -435,4 +442,56 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
     // A savepoint per turn that locked the channel again made this page 227 statements.
     expect(tally.statements).toBe(11)
   }, 120_000)
+
+  test('a status read is one transaction, and answers as the three single reads do', async () => {
+    const owner = await user('status-owner')
+    const outsider = await user('status-outsider')
+    const { workspace } = await createWorkspaceWithOwner(db(), {
+      idempotencyKey: crypto.randomUUID(),
+      name: 'Lead status',
+      owner,
+    })
+    const lead = await ensureWorkspaceLead(db(), workspace.id, owner)
+    const topic = await createDirectAgentTopic(db(), workspace.id, lead.id, owner, {
+      idempotencyKey: crypto.randomUUID(),
+      title: 'Status',
+    })
+    const admitted = await createLeadTurn(db(), workspace.id, topic.id, owner, {
+      ...sealedBody('status', 'prompt'),
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const intentId = admitted.leadTurn.intentId
+    const { pin } = await leadTurnRuntimePin(db(), workspace.id, intentId)
+    await prepareLeadTurnRuntime(db(), workspace.id, intentId, owner, pin)
+    await markLeadTurnDispatchPending(db(), workspace.id, intentId, owner, pin)
+
+    const single = {
+      authority: await resolveLeadTurnAuthority(db(), workspace.id, intentId, owner, 'read'),
+      runtime: await readLeadTurnRuntime(db(), workspace.id, intentId, owner, 'read'),
+      refusals: await readLeadPublicationRefusals(db(), workspace.id, intentId, owner),
+    }
+    expect(single.runtime?.state).toBe('dispatch_pending')
+    expect(await readLeadTurnStatusRecord(db(), workspace.id, intentId, owner)).toEqual(single)
+    // A reader outside the workspace is refused as the single reads refuse it.
+    await expect(readLeadTurnStatusRecord(db(), workspace.id, intentId, outsider)).rejects.toThrow(
+      'Lead turn unavailable'
+    )
+
+    // The driver's own statements, BEGIN and COMMIT included, for one warm read.
+    const counted = createDatabase(connectionUrl!)
+    const statements: string[] = []
+    ;(counted.client.options as unknown as { debug: unknown }).debug = (
+      _connection: unknown,
+      statement: string
+    ) => statements.push(statement)
+    try {
+      await readLeadTurnStatusRecord(counted.db, workspace.id, intentId, owner)
+      statements.length = 0
+      await readLeadTurnStatusRecord(counted.db, workspace.id, intentId, owner)
+      expect(statements.filter((statement) => /^begin\s*$/i.test(statement))).toHaveLength(1)
+      expect(statements.length).toBeLessThanOrEqual(20)
+    } finally {
+      await counted.close()
+    }
+  })
 })

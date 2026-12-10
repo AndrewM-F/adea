@@ -79,6 +79,14 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
     expect(latest.statements).toBeLessThanOrEqual(STATEMENT_BUDGET)
     expect(latest.result?.intentId).toBe(five.result[0]!.intentId)
 
+    // A poll's status reads the turn once: without an adapter it answers what the snapshot reads, at
+    // the snapshot's statements, and the runtime does not read the turn a second time.
+    const scope = { workspaceId: workspace.id, intentId: five.result[0]!.intentId, userId }
+    const status = await counted(() => product.status(scope))
+    const snapshot = await counted(() => product.snapshot(scope))
+    expect(status.result).toEqual(snapshot.result)
+    expect(status.statements).toBe(snapshot.statements)
+
     // Each listed turn is exactly what reading it on its own answers.
     for (const listed of five.result)
       expect(listed).toEqual(

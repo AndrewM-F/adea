@@ -294,6 +294,33 @@ export function readRecentLeadTurnRecords(
   )
 }
 
+/**
+ * One turn as `status` reads it: its authority, its stored runtime row and its retained refusals,
+ * read in one transaction. Each part is the historical read that `resolveLeadTurnAuthority`,
+ * `readLeadTurnRuntime` and `readLeadPublicationRefusals` make on their own; here one proof covers
+ * all three, so a status read costs one transaction instead of one per read, as the list reader
+ * does for a channel. A turn the reader may not see throws what each single read throws.
+ */
+export function readLeadTurnStatusRecord(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  intentId: string,
+  principal: UserPrincipalRef
+) {
+  return withHistoricalLeadTurn(
+    database,
+    workspaceId,
+    intentId,
+    principal,
+    'read',
+    async (tx, intent, _message, controlPlaneWorkspaceId) => ({
+      authority: leadTurnAuthority(workspaceId, intent, controlPlaneWorkspaceId),
+      runtime: await readStoredRuntime(tx, intent),
+      refusals: (await retainedLeadPublicationRefusals(tx, [intent.id])).get(intent.id) ?? [],
+    })
+  )
+}
+
 function childAllowanceColumns(value: LeadTurnChildAllowance | undefined) {
   if (value === undefined)
     return {
