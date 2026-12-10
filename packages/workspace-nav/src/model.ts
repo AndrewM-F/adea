@@ -139,9 +139,18 @@ function activityTime(leaf: NavLeaf): number {
   return Number.isFinite(time) ? time : 0
 }
 
-/** Most recent first; ties fall back to id so the order is deterministic. */
-export function compareByRecentActivity(left: NavLeaf, right: NavLeaf): number {
-  return activityTime(right) - activityTime(left) || left.id.localeCompare(right.id)
+/**
+ * Most recent first; ties fall back to id so the order is deterministic. Each leaf's time is read
+ * once for the sort, not on every comparison.
+ */
+function sortByRecentActivity<T>(items: readonly T[], leafOf: (item: T) => NavLeaf): T[] {
+  return items
+    .map((item) => {
+      const leaf = leafOf(item)
+      return { item, time: activityTime(leaf), id: leaf.id }
+    })
+    .toSorted((left, right) => right.time - left.time || left.id.localeCompare(right.id))
+    .map((keyed) => keyed.item)
 }
 
 /**
@@ -154,13 +163,16 @@ export function sortProjectLeaves(leaves: readonly NavLeaf[]): NavLeaf[] {
     if (leaf.group !== undefined && !groupOrder.has(leaf.group))
       groupOrder.set(leaf.group, groupOrder.size + 1)
   const rank = (leaf: NavLeaf) => (leaf.group === undefined ? 0 : groupOrder.get(leaf.group)!)
-  return leaves.toSorted((left, right) => {
-    if (left.kind === 'checkout' && right.kind !== 'checkout') return -1
-    if (right.kind === 'checkout' && left.kind !== 'checkout') return 1
-    if (rank(left) !== rank(right)) return rank(left) - rank(right)
-    if (Boolean(left.pinned) !== Boolean(right.pinned)) return left.pinned ? -1 : 1
-    return compareByRecentActivity(left, right)
-  })
+  return leaves
+    .map((leaf) => ({ leaf, time: activityTime(leaf) }))
+    .toSorted((left, right) => {
+      if (left.leaf.kind === 'checkout' && right.leaf.kind !== 'checkout') return -1
+      if (right.leaf.kind === 'checkout' && left.leaf.kind !== 'checkout') return 1
+      if (rank(left.leaf) !== rank(right.leaf)) return rank(left.leaf) - rank(right.leaf)
+      if (Boolean(left.leaf.pinned) !== Boolean(right.leaf.pinned)) return left.leaf.pinned ? -1 : 1
+      return right.time - left.time || left.leaf.id.localeCompare(right.leaf.id)
+    })
+    .map((keyed) => keyed.leaf)
 }
 
 /** The leaves that carry a `group`, gathered under each label in the order they are listed. */
@@ -290,10 +302,6 @@ function entries(projects: readonly NavProject[]): NavLeafEntry[] {
   )
 }
 
-function byRecent(left: NavLeafEntry, right: NavLeafEntry): number {
-  return compareByRecentActivity(left.leaf, right.leaf)
-}
-
 /**
  * Group the active workspace's projects for one of the three sidebar modes:
  * `project` keeps the hierarchy (projects by sort order, checkout first then
@@ -308,14 +316,17 @@ export function groupTree(projects: readonly NavProject[], mode: NavGroupMode): 
     }
   }
   const all = entries(projects)
-  if (mode === 'recent') return { mode, items: all.toSorted(byRecent) }
+  if (mode === 'recent') return { mode, items: sortByRecentActivity(all, (entry) => entry.leaf) }
   return {
     mode,
     groups: leafStatusOrder
       .map((status) => ({
         status,
         label: leafStatusLabel[status],
-        items: all.filter((entry) => entry.leaf.status === status).toSorted(byRecent),
+        items: sortByRecentActivity(
+          all.filter((entry) => entry.leaf.status === status),
+          (entry) => entry.leaf
+        ),
       }))
       .filter((group) => group.items.length > 0),
   }
@@ -467,6 +478,41 @@ const ENGLISH_SHORT_MONTHS = [
 // For modern instants, local Date fields render the existing en-US month/day
 // format without capturing the machine's default timezone in an Intl object.
 const MODERN_DATES_START = Date.UTC(1900, 0, 2)
+
+let taskZone: string | undefined
+let zoneFormats: { zone: string; formats: Map<string, Intl.DateTimeFormat> } | undefined
+
+/** The machine's time zone, read once per task: a zone change reaches the page between tasks. */
+function timeZoneOfTask(): string {
+  if (taskZone === undefined) {
+    taskZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+    queueMicrotask(() => {
+      taskZone = undefined
+    })
+  }
+  return taskZone
+}
+
+/**
+ * A date formatter in the machine's time zone as it is now. An `Intl.DateTimeFormat` keeps the zone
+ * it was built in, so a formatter kept for the page's life would show the old zone after a change
+ * (a0e0cf65c). Formatters are built once per zone and `key`: a key names one locale and option set,
+ * and a task's rows share the zone read.
+ */
+export function zonedDateFormat(
+  key: string,
+  locales: string | undefined,
+  options: Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat {
+  const zone = timeZoneOfTask()
+  if (zoneFormats?.zone !== zone) zoneFormats = { zone, formats: new Map() }
+  let format = zoneFormats.formats.get(key)
+  if (!format) {
+    format = new Intl.DateTimeFormat(locales, { ...options, timeZone: zone })
+    zoneFormats.formats.set(key, format)
+  }
+  return format
+}
 
 function unitLabel(count: number, unit: string): string {
   return `Active ${count} ${count === 1 ? unit : `${unit}s`} ago`

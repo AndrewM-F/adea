@@ -133,6 +133,24 @@ const button = (root: ParentNode, label: string) =>
     (node) => node.getAttribute('aria-label') === label || node.textContent?.trim() === label
   )
 
+test('a keystroke keeps the sections and rows its search leaves unchanged', async () => {
+  const { runtime } = fakeRuntime()
+  const host = mount(runtime)
+  await listed(host, 3)
+  const adea = host.querySelector<HTMLElement>('[data-archived-project="p-adea"]')
+  const cloud = host.querySelector<HTMLElement>('[data-archived-project="p-cloud"]')
+  const relay = host.querySelector<HTMLElement>('[data-archived-session="s3"]')
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+  // "p" keeps "Relay pin" and "Sidebar split" and drops "Fix toasts": the cloud group is unchanged.
+  search.value = 'p'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await listed(host, 2)
+  expect(sessionIds(host)).toEqual(['s2', 's3'])
+  expect(host.querySelector('[data-archived-project="p-adea"]')).toBe(adea)
+  expect(host.querySelector('[data-archived-project="p-cloud"]')).toBe(cloud)
+  expect(host.querySelector('[data-archived-session="s3"]')).toBe(relay)
+})
+
 test('groups by project, newest first, and the search narrows the list', async () => {
   const { runtime } = fakeRuntime()
   const host = mount(runtime)

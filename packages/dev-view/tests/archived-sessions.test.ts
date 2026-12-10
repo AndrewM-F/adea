@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
 import {
+  archiveTimeText,
   archivedSessionOutcome,
   archivedSessionProjects,
   archivedWorkFolders,
@@ -12,6 +13,7 @@ import {
   groupArchivedSessions,
   type ArchivedSessionSummary,
 } from '../src/archived-sessions'
+import { archiveTimeLabel } from '../src/sidebar/archive-shelf-model'
 import type { DevRuntimeService } from '../src/platform'
 
 const scope: Scope = {
@@ -314,4 +316,32 @@ test('the work line names the handoff folder and keeps a worktree branch', () =>
     ])
   ).toEqual(['/a'])
   expect(hasArchivedWork({ state: 'read', uncommitted: 0, untracked: 0, commits: 0 })).toBe(false)
+})
+
+test('a group whose sessions are unchanged keeps its object across a search', () => {
+  const first = groupArchivedSessions(items, { names })
+  const adea = first.find((group) => group.projectId === 'p-adea')!
+  // "cloud" matches every session of the cloud group (by its name) and none of the checkout's.
+  const narrowed = groupArchivedSessions(items, { names, query: 'cloud' }, first)
+  expect(narrowed.map((group) => group.projectId)).toEqual(['p-cloud'])
+  expect(narrowed[0]).toBe(first.find((group) => group.projectId === 'p-cloud'))
+  expect(narrowed).not.toContain(adea)
+  // Nothing changed: the same objects come back.
+  const again = groupArchivedSessions(items, { names }, first)
+  expect(again).toEqual(first)
+  expect(again.every((group, index) => group === first[index])).toBe(true)
+  // A changed group is a new object, and its unchanged sessions stay the same items.
+  const renamed = groupArchivedSessions(items, { names: new Map([['p-adea', 'adea-app']]) }, first)
+  expect(renamed.find((group) => group.projectId === 'p-adea')).not.toBe(adea)
+})
+
+test('archiveTimeText reads the same words as archiveTimeLabel', () => {
+  for (const value of [
+    '2026-11-10T10:00:00Z',
+    '2025-01-02T23:59:00.000Z',
+    'legacy',
+    '',
+    '2026-13-99T00:00:00Z',
+  ])
+    expect(archiveTimeText(value)).toBe(archiveTimeLabel(value))
 })

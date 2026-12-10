@@ -8,7 +8,7 @@ import {
   archivedWorkFolders,
   archivedWorkLine,
   hasArchivedWork,
-  archiveTimeLabel,
+  archiveTimeText,
   createArchivedSessionsClient,
   groupArchivedSessions,
   type ArchivedSessionGroup,
@@ -40,6 +40,7 @@ import {
 } from '@adea-ai/ui/components/ui/select'
 import { ArchiveRestore, GitBranch, Trash2 } from '@lucide/solid'
 import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { keyedRows } from './keyed-rows'
 
 /** What a pending Delete removes: one session, one project's sessions, or every listed one. */
 type DeleteTarget =
@@ -198,13 +199,26 @@ function ArchivedSessionsPanel(props: {
   // A filter for a project whose last session went reads as All projects.
   const activeProjectId = () =>
     projects().some((project) => project.id === projectId()) ? projectId() : ''
-  const groups = createMemo(() =>
-    groupArchivedSessions(items(), {
-      query: query(),
-      projectId: activeProjectId(),
-      names: names(),
-      branches: branches(),
-    })
+  // A group keeps its object while its name and sessions are unchanged, and its section is keyed by
+  // project: a keystroke redraws only the sections the search changes, not every row.
+  let shownGroups: ArchivedSessionGroup[] = []
+  const groups = createMemo(() => {
+    shownGroups = groupArchivedSessions(
+      items(),
+      {
+        query: query(),
+        projectId: activeProjectId(),
+        names: names(),
+        branches: branches(),
+      },
+      shownGroups
+    )
+    return shownGroups
+  })
+  const groupRows = keyedRows(
+    groups,
+    (group) => group.projectId,
+    (previous, next) => previous === next
   )
   const visible = createMemo(() => groups().flatMap((group) => group.items))
 
@@ -355,27 +369,29 @@ function ArchivedSessionsPanel(props: {
           </EmptyDescription>
         </Show>
       </SettingsSection>
-      <For each={groups()}>
-        {(group) => (
+      <For each={groupRows()}>
+        {(row) => (
           <SettingsSection
-            title={group.name}
-            data-archived-project={group.projectId}
+            title={row.item().name}
+            data-archived-project={row.item().projectId}
             action={
               <>
-                <span class="text-xs text-muted-foreground tabular-nums">{group.items.length}</span>
+                <span class="text-xs text-muted-foreground tabular-nums">
+                  {row.item().items.length}
+                </span>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={group.items.some((item) => busy().has(item.id))}
-                  onClick={() => askDelete({ kind: 'project', group })}
+                  disabled={row.item().items.some((item) => busy().has(item.id))}
+                  onClick={() => askDelete({ kind: 'project', group: row.item() })}
                 >
                   Delete all
                 </Button>
               </>
             }
           >
-            <For each={group.items}>
+            <For each={row.item().items}>
               {(item) => (
                 <div
                   class="flex min-h-11 items-center gap-2 px-4 py-1.5"
@@ -393,7 +409,7 @@ function ArchivedSessionsPanel(props: {
                     />
                   </span>
                   <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {archiveTimeLabel(item.archivedAt)}
+                    {archiveTimeText(item.archivedAt)}
                   </span>
                   <IconAction
                     label="Unarchive"

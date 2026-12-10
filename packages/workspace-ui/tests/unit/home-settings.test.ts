@@ -400,3 +400,37 @@ describe('reminder picker', () => {
     expect(new Date(homeReminderAt(current, now, { time: '07:00' })).getDate()).toBe(8)
   })
 })
+
+describe('Home clock and reminder times', () => {
+  test('follow a time zone change on the next task, with the same words', async () => {
+    const instant = new Date('2026-01-01T13:05:00Z')
+    const clockIn = (timeZone: string) =>
+      new Intl.DateTimeFormat(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: false,
+        timeZone,
+      }).format(instant)
+    const timeIn = (timeZone: string) =>
+      new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZone }).format(
+        instant
+      )
+    const realZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(formatHomeClock(instant, '24h')).toBe(clockIn(realZone))
+    expect(homeReminderDueLabel(instant.toISOString(), instant)?.short).toBe(timeIn(realZone))
+    const original = Intl.DateTimeFormat.prototype.resolvedOptions
+    Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions() {
+      return { ...original.call(this), timeZone: 'Pacific/Auckland' }
+    }
+    try {
+      // A zone change reaches the page between tasks: the next task builds for the new zone.
+      await Promise.resolve()
+      expect(formatHomeClock(instant, '24h')).toBe(clockIn('Pacific/Auckland'))
+      expect(homeReminderDueLabel(instant.toISOString(), instant)?.short).toBe(
+        timeIn('Pacific/Auckland')
+      )
+    } finally {
+      Intl.DateTimeFormat.prototype.resolvedOptions = original
+    }
+  })
+})

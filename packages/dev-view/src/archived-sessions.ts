@@ -4,6 +4,7 @@ import {
   devOperationMetadataFor_dev_session_get,
   devOperationMetadataFor_dev_worktree_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
+import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 
 import { buildDevCommandFromMetadata } from './browser/command-core'
 
@@ -17,7 +18,6 @@ import {
 } from './utility-archive-operations'
 
 export type { ArchivedSessionSummary } from './sidebar/archive-shelf-model'
-export { archiveTimeLabel } from './sidebar/archive-shelf-model'
 
 /** One project's archived sessions, newest first. */
 export type ArchivedSessionGroup = Readonly<{
@@ -305,8 +305,31 @@ function byArchivedAt(a: ArchivedSessionSummary, b: ArchivedSessionSummary): num
 }
 
 /**
+ * `archiveTimeLabel` with the same words for every value, sharing one formatter per time zone across
+ * the rows a list formats in one pass.
+ */
+export function archiveTimeText(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'Archive time unavailable'
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return 'Archive time unavailable'
+  return zonedDateFormat('archive-time', undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)
+}
+
+function sameArchivedItems(
+  left: readonly ArchivedSessionSummary[],
+  right: readonly ArchivedSessionSummary[]
+): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index])
+}
+
+/**
  * Groups the archive by project, filtered by a search over titles, project
- * names and branches, and by one project. Groups sort by name; sessions newest first.
+ * names and branches, and by one project. Groups sort by name; sessions newest first. A group
+ * whose name and sessions are unchanged from `previous` is returned as the same object, so a list
+ * keyed on the groups keeps the rows of every group a search does not change.
  */
 export function groupArchivedSessions(
   items: readonly ArchivedSessionSummary[],
@@ -316,7 +339,8 @@ export function groupArchivedSessions(
     names?: DevProjectNames
     /** Worktree branches, so a search for a branch finds its sessions. */
     branches?: ReadonlyMap<string, string>
-  }> = {}
+  }> = {},
+  previous: readonly ArchivedSessionGroup[] = []
 ): ArchivedSessionGroup[] {
   const query = options.query?.trim().toLocaleLowerCase() ?? ''
   const groups = new Map<string, ArchivedSessionSummary[]>()
@@ -335,13 +359,20 @@ export function groupArchivedSessions(
     if (group) group.push(item)
     else groups.set(item.projectId, [item])
   }
-  return [...groups]
+  const built = [...groups]
     .map(([projectId, group]) => ({
       projectId,
       name: devProjectDisplayName(projectId, options.names),
       items: group.toSorted(byArchivedAt),
     }))
     .toSorted((a, b) => a.name.localeCompare(b.name) || a.projectId.localeCompare(b.projectId))
+  const before = new Map(previous.map((group) => [group.projectId, group]))
+  return built.map((group) => {
+    const kept = before.get(group.projectId)
+    return kept && kept.name === group.name && sameArchivedItems(kept.items, group.items)
+      ? kept
+      : group
+  })
 }
 
 /** The projects the archive holds, for the project filter. */

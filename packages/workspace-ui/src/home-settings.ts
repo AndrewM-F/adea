@@ -1,3 +1,5 @@
+import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
+
 import { homeCatalog, homeCatalogFor, type HomeTheme } from './home-catalog'
 
 /**
@@ -381,11 +383,18 @@ export function homeGreeting(now: Date): string {
 
 export function formatHomeClock(now: Date, clock: HomeClock): string {
   if (clock === 'off') return ''
-  return new Intl.DateTimeFormat(undefined, {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: clock === '12h',
-  }).format(now)
+  // Home re-renders on its own tick and on every data change, so the formatter is reused per zone.
+  return clock === '12h'
+    ? zonedDateFormat('home-clock-12h', undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }).format(now)
+    : zonedDateFormat('home-clock-24h', undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: false,
+      }).format(now)
 }
 
 /** Gauges per row: two for one or two subscriptions, three for three, four from four up. */
@@ -507,9 +516,10 @@ export function homeReminderDueLabel(
   const date = new Date(due)
   if (Number.isNaN(date.getTime())) return undefined
   const days = Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / 86_400_000)
-  const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(
-    date
-  )
+  const time = zonedDateFormat('home-reminder-time', undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
   const day =
     days === 0
       ? 'Today'
@@ -518,8 +528,11 @@ export function homeReminderDueLabel(
         : days === -1
           ? 'Yesterday'
           : days > 1 && days < 7
-            ? new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(date)
-            : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
+            ? zonedDateFormat('home-reminder-weekday', undefined, { weekday: 'short' }).format(date)
+            : zonedDateFormat('home-reminder-month-day', undefined, {
+                month: 'short',
+                day: 'numeric',
+              }).format(date)
   // One line per reminder: today shows its time, any other day its name.
   return {
     label: `${day} ${time}`,
