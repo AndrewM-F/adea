@@ -3,8 +3,11 @@
 // up to 5,000 retained events).
 //
 // File layout: one header line (`{"format":…,"version":…}`), then one JSON value per line. Every
-// write either appends exactly one line, flushed before it returns, or replaces the whole file
-// through a temporary file in the same directory, fsync, rename and a directory fsync.
+// write either appends exactly one line, written before it returns, or replaces the whole file
+// through a temporary file in the same directory, fsync, rename and a directory fsync. An append
+// also fsyncs unless its caller marks it non-durable. The next durable append flushes every line
+// before it, so a non-durable line can be lost only to a power loss or kernel crash before that
+// append; a process crash loses nothing, because the write has already reached the kernel.
 //
 // Recovery:
 // - A trailing segment without its newline is a torn write (a crash or a full disk mid-append). It is
@@ -249,10 +252,11 @@ export function createJsonlJournal<L>(options: {
   }
 
   /**
-   * Appends one line (without its newline) and flushes it. Call `refresh` first and apply what it
-   * returned: the append goes after the last complete line, cutting off a torn one.
+   * Appends one line (without its newline) and writes it before returning, so readers see it. A
+   * durable append (the default) also fsyncs. Call `refresh` first and apply what it returned: the
+   * append goes after the last complete line, cutting off a torn one.
    */
-  function append(line: string): void {
+  function append(line: string, { durable = true }: Readonly<{ durable?: boolean }> = {}): void {
     if (!known) throw new Error(`${label}: append before the journal was read`)
     const from = known
     // Any failure below leaves the file unknown, so the next read starts over from disk.
@@ -265,7 +269,7 @@ export function createJsonlJournal<L>(options: {
       while (written < bytes.length)
         written += writeSync(handle, bytes, written, bytes.length - written, from.end + written)
       // The data and the size; the inode's other metadata is not needed to read the line back.
-      fdatasyncSync(handle)
+      if (durable) fdatasyncSync(handle)
       const stats = fstatSync(handle, { bigint: true })
       const guard =
         bytes.length >= GUARD_BYTES

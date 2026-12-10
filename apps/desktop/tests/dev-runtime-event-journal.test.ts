@@ -78,6 +78,48 @@ describe('session event journal', () => {
     expect(JSON.parse(last).add).toMatchObject({ eventId: appended.eventId, scope: SCOPE_A })
   })
 
+  test('a streamed delta skips the fdatasync, and the message that supersedes it still syncs', () => {
+    const dir = dataDir()
+    const log = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+    const reply = {
+      harnessRunId: 'run-1',
+      source: 'acp' as const,
+      classification: 'workspace_private' as const,
+    }
+    const syncs = spyOn(fs, 'fdatasyncSync')
+    try {
+      for (let deltaIndex = 0; deltaIndex < 3; deltaIndex += 1)
+        log.append(
+          input({
+            ...reply,
+            kind: 'turn.assistant_delta',
+            sourceEventId: `delta-${deltaIndex}`,
+            payload: { messageId: 'message-1', deltaIndex, text: `part ${deltaIndex} ` },
+          })
+        )
+      expect(syncs).not.toHaveBeenCalled()
+      // Each delta is written before its append returns: a reader opened now sees all three.
+      const reader = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+      expect(reader.read(SESSION).map((event) => event.kind)).toEqual([
+        'turn.assistant_delta',
+        'turn.assistant_delta',
+        'turn.assistant_delta',
+      ])
+
+      log.append(
+        input({
+          ...reply,
+          kind: 'turn.assistant_message',
+          sourceEventId: 'message-1',
+          payload: { messageId: 'message-1', text: 'part 0 part 1 part 2 ', supersedes: 'deltas' },
+        })
+      )
+      expect(syncs).toHaveBeenCalledTimes(1)
+    } finally {
+      syncs.mockRestore()
+    }
+  })
+
   test('a torn last line is ignored on read and cut off by the next append', () => {
     const dir = dataDir()
     const log = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
