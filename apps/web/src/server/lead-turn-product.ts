@@ -2,6 +2,7 @@ import type { AgentHqDatabase } from '@adea-ai/db'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
   readLeadPublicationRefusals,
+  readLeadTurnStatusRecord,
   readRecentLeadTurnRecords,
   getLatestLeadTurnForTarget,
   resolveLeadTurnAuthority,
@@ -259,15 +260,33 @@ export function createLeadTurnProduct(
       })
     )
   }
+  /**
+   * One turn as status and snapshot reads see it: its authority, its stored runtime row and its
+   * retained refusals, read in one transaction (`readLeadTurnStatusRecord`) and projected once.
+   */
+  const readTurn = async (scope: { workspaceId: string; intentId: string; userId: string }) => {
+    const record = await readLeadTurnStatusRecord(
+      database,
+      scope.workspaceId,
+      scope.intentId,
+      principal(scope)
+    )
+    return withRefusalRows(service.project(record.authority, record.runtime), record.refusals)
+  }
   return {
     ...service,
+    /**
+     * The turn as a poll reads it now. Without an adapter there is nothing for the runtime to ask,
+     * so the turn read here is the status: one transaction, inside the 20-statement budget. With an
+     * adapter the runtime asks its machine and records the answer, as before.
+     */
     status: async (scope: { workspaceId: string; intentId: string; userId: string }) => {
-      const retained = await withRefusals(await service.snapshot(scope), scope)
-      if (retained?.publicationRefusal) return retained
+      const turn = await readTurn(scope)
+      if (turn.publicationRefusal || !dependencies.adapter) return turn
       return withRefusals(await service.status(scope), scope)
     },
     snapshot: async (scope: { workspaceId: string; intentId: string; userId: string }) =>
-      withRefusals(await service.snapshot(scope), scope),
+      readTurn(scope),
     /** Explicit reconciler: retained CP terminal evidence is independently delivered to Adea. */
     async publishChildren(scope: { workspaceId: string; intentId: string; userId: string }) {
       const adapter = dependencies.adapter

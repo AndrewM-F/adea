@@ -537,6 +537,7 @@ export {
   requestLeadTurnCancellation,
   publishLeadTurnResult,
   readRecentLeadTurnRecords,
+  readLeadTurnStatusRecord,
   type LeadTurnAcceptedSelection,
   type LeadTurnRuntimeBinding,
   type LeadTurnObservedState,
