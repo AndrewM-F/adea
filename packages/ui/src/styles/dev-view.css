@@ -466,11 +466,11 @@
   flex-direction: column;
 }
 
-/* A project row's folder is the Files tree's folder icon, at the same size. */
+/* A project row's folder is the Files tree's folder icon, at the same 1rem (16px) native size. */
 .dev-sidebar-folder-icon {
   flex-shrink: 0;
-  width: 0.85rem;
-  height: 0.85rem;
+  width: 1rem;
+  height: 1rem;
 }
 
 .dev-sidebar-split__section[data-sidebar-section='files'] {
@@ -507,8 +507,8 @@
 }
 
 .dev-sidebar-files__bar-icon {
-  width: 0.875rem;
-  height: 0.875rem;
+  width: 1rem;
+  height: 1rem;
   flex: none;
   color: var(--muted-foreground);
 }

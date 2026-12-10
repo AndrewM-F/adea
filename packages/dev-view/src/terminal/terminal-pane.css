@@ -431,12 +431,17 @@
   max-width: calc(10ch + 1px);
 }
 
-.dev-terminal-chip svg,
-.dev-terminal-chip [data-file-icon] {
+.dev-terminal-chip svg {
   flex: none;
   width: 0.875rem;
   height: 0.875rem;
   color: var(--muted-foreground);
+}
+
+.dev-terminal-chip [data-file-icon] {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
 }
 
 .dev-terminal-chip-link {

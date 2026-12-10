@@ -690,7 +690,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(cwd) => (
               <ExpandingChip
                 chip="cwd"
-                icon={<FileTypeIcon path={cwd()} folder class="size-3.5" />}
+                icon={<FileTypeIcon path={cwd()} folder class="size-4" />}
                 short={folderName(cwd())}
                 full={displayPath(cwd())}
                 copy={cwd()}
@@ -705,7 +705,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(branch) => (
               <ExpandingChip
                 chip="branch"
-                icon={<FileTypeIcon icon="git" class="size-3.5" />}
+                icon={<FileTypeIcon icon="git" class="size-4" />}
                 short={branch()}
                 full={branch()}
                 what="branch name"
@@ -733,7 +733,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(diff) => (
               <InfoChip
                 chip="gitdiff"
-                icon={<FileTypeIcon icon="diff" class="size-3.5" />}
+                icon={<FileTypeIcon icon="diff" class="size-4" />}
                 title={`${diff().files} files changed`}
               >
                 {diff().label}
@@ -793,7 +793,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(venv) => (
               <InfoChip
                 chip="venv"
-                icon={<FileTypeIcon icon="python" class="size-3.5" />}
+                icon={<FileTypeIcon icon="python" class="size-4" />}
                 title="Python virtualenv"
               >
                 {venv()}

@@ -145,7 +145,7 @@ function paneLabel(
       <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
         <Show
           when={agent()}
-          fallback={<FileTypeIcon icon={shellIconName(detail?.(leaf()))} class="size-3.5" />}
+          fallback={<FileTypeIcon icon={shellIconName(detail?.(leaf()))} class="size-4" />}
         >
           {(running) => <HarnessMark harnessId={running().id} name={running().name} />}
         </Show>
