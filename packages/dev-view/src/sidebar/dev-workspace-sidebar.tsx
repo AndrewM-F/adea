@@ -146,6 +146,7 @@ import {
   writeNewSessionFolder,
   type DevStartFolder,
 } from './start-folders'
+import { commandProgramName } from '../terminal/agents'
 import {
   runningSessionAgent,
   runningTerminalAgent,
@@ -3046,20 +3047,23 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       // agent, else the shell) unless the person named the pane, its folder and what it is doing.
       const panes = (sessionPanes(runtimeSessionIds) ?? []).map((pane): DevSessionTabPane => {
         const paneAgent = runningTerminalAgent(pane.terminalId)
+        const runningCmd = runningTerminalCommand(pane.terminalId)
+        const runningProgram = runningCmd ? commandProgramName(runningCmd) : undefined
         const folder = sandboxSession
           ? guestFolder(guestRoot, pane.folder)
           : paneFolder(root, pane.folder)
         return {
           id: pane.leafId,
-          name: pane.title ?? paneAgent?.name ?? terminalShellName(pane.terminalId) ?? 'Terminal',
+          name:
+            pane.title ??
+            paneAgent?.name ??
+            runningProgram ??
+            terminalShellName(pane.terminalId) ??
+            'Terminal',
           ...(paneAgent ? { agent: paneAgent } : {}),
           ...(folder ? { folder } : {}),
           ...(sandboxSession ? { where: SANDBOX_PANE_WHERE } : {}),
-          status: paneAgent
-            ? leafStatusLabel[leaf.status]
-            : runningTerminalCommand(pane.terminalId)
-              ? 'Running'
-              : 'Idle',
+          status: paneAgent ? leafStatusLabel[leaf.status] : runningCmd ? 'Running' : 'Idle',
         }
       })
       const label = leafLabel(leaf, project)

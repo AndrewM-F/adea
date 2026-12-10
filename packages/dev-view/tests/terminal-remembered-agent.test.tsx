@@ -24,6 +24,8 @@ const {
   REMEMBERED_AGENTS_MAX,
   rememberedTerminalAgent,
   reportTerminalAgent,
+  runningSessionAgent,
+  runningTerminalAgent,
   setRememberedAgentStore,
 } = await import('../src/terminal/running-agents')
 
@@ -53,12 +55,22 @@ test('the agent a terminal ran is remembered, and forgotten once it quits', () =
   expect(rememberedTerminalAgent('term_remember')).toBeUndefined()
 })
 
-test('a relaunch reads the remembered agent back from storage', () => {
+test('a relaunch reads the remembered agent back from storage for panes, tabs, and sidebar', () => {
   const store = memoryStore()
+  const agy = { id: 'antigravity', name: 'Antigravity' }
   // What an earlier app run left behind; this run has no mark of its own for the terminal.
-  store.setItem('adea.dev.terminal-agents.v1', JSON.stringify([['term_relaunch', codex]]))
+  store.setItem(
+    'adea.dev.terminal-agents.v1',
+    JSON.stringify([
+      ['term_relaunch', codex],
+      ['term_agy_relaunch', agy, 'rs_agy'],
+    ])
+  )
   setRememberedAgentStore(store)
   expect(rememberedTerminalAgent('term_relaunch')).toEqual(codex)
+  expect(runningTerminalAgent('term_relaunch')).toEqual(codex)
+  expect(runningTerminalAgent('term_agy_relaunch')).toEqual(agy)
+  expect(runningSessionAgent(['rs_agy'])).toEqual(agy)
 })
 
 test('only the most recent terminals are remembered', () => {
