@@ -32,7 +32,7 @@ export function ExecutionModeIcon(props: {
     props.open ? `${EXECUTION_MODE_ICONS[props.mode]}-open` : EXECUTION_MODE_ICONS[props.mode]
   return (
     <span class="inline-flex shrink-0 items-center" data-execution-mode-icon={props.mode}>
-      <FileTypeIcon icon={icon()} class={props.class ?? 'size-3.5'} />
+      <FileTypeIcon icon={icon()} class={props.class ?? 'size-4'} />
     </span>
   )
 }
@@ -75,7 +75,7 @@ export function ExecutionModeMark(
       class="flex shrink-0 items-center text-muted-foreground"
       data-execution-mode={props.mode}
     >
-      <ExecutionModeIcon mode={props.mode} open={props.open} class="size-3.5" />
+      <ExecutionModeIcon mode={props.mode} open={props.open} class="size-4" />
       <span class="visually-hidden">{text()}</span>
     </span>
   )

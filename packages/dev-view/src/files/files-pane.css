@@ -62,8 +62,8 @@
 
 .dev-files__icon {
   flex-shrink: 0;
-  width: 0.85rem;
-  height: 0.85rem;
+  width: 1rem;
+  height: 1rem;
   color: var(--muted-foreground);
 }
 
