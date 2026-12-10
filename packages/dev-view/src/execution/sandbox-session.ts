@@ -17,11 +17,10 @@ import {
 import type { SessionExecutionContext } from '@adea-ai/types/execution-mode'
 import type { FolderHostId } from '@adea-ai/types/machine-host'
 import {
-  decodeSandboxSessionReport,
   isSandboxGuestOperation,
   type SandboxGuestOperation,
-  type SandboxSessionReport,
-} from '@adea-ai/types/sandbox-session'
+} from '@adea-ai/types/sandbox-guest-operations'
+import type { SandboxSessionReport } from '@adea-ai/types/sandbox-session'
 import type {
   SandboxGuestBridge,
   SandboxResource,
@@ -56,6 +55,7 @@ async function reportOf(
   )
   if (!reply.ok) throw reply
   // Strict: a report that does not decode is no context at all, never a ready one.
+  const { decodeSandboxSessionReport } = await import('@adea-ai/types/sandbox-session')
   return decodeSandboxSessionReport(reply.value)
 }
 

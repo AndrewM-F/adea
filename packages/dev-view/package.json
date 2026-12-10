@@ -18,6 +18,12 @@
       "development": "./src/platform.ts",
       "import": "./dist/platform.js"
     },
+    "./fixtures/sidebar": {
+      "types": "./dist/sidebar/fixture-scale.d.ts",
+      "solid": "./src/sidebar/fixture-scale.ts",
+      "development": "./src/sidebar/fixture-scale.ts",
+      "import": "./dist/sidebar/fixture-scale.js"
+    },
     "./browser": {
       "types": "./dist/browser/index.d.ts",
       "solid": "./src/browser/index.ts",

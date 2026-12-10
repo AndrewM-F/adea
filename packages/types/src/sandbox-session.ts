@@ -108,20 +108,11 @@ export function decodeSandboxSessionReport(
  * or git (writes, staging, commits, opening a file's bytes, watchers) stays unavailable in a
  * sandbox and says so; nothing is served from the host instead.
  */
-export const SANDBOX_GUEST_OPERATIONS = [
-  'dev.files.list',
-  'dev.files.stat',
-  'dev.files.search',
-  'dev.files.find',
-  'dev.git.status',
-  'dev.git.diff',
-  'dev.git.history',
-] as const
-export type SandboxGuestOperation = (typeof SANDBOX_GUEST_OPERATIONS)[number]
-
-export function isSandboxGuestOperation(value: unknown): value is SandboxGuestOperation {
-  return (SANDBOX_GUEST_OPERATIONS as readonly unknown[]).includes(value)
-}
+export {
+  SANDBOX_GUEST_OPERATIONS,
+  isSandboxGuestOperation,
+  type SandboxGuestOperation,
+} from './sandbox-guest-operations'
 
 /** The identity guest entries carry: the guest root has no host identity to prove. */
 export const SANDBOX_GUEST_ROOT_IDENTITY = Object.freeze({ mtimeNs: '0', size: '0' })
