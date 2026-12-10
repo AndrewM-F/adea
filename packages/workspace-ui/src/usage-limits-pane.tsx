@@ -36,6 +36,7 @@ import { ProviderMark } from './provider-mark'
 const MARKS: Record<UsageLimitProvider, string> = {
   claude: 'anthropic',
   codex: 'openai',
+  antigravity: 'antigravity',
   cursor: 'cursor',
   opencode: 'opencode',
 }
@@ -59,6 +60,7 @@ export function usageConnectedElsewhere(
     harnesses?.some((harness) => harness.harnessId === harnessId && harness.auth === 'ready')
   if (signedIn('claude-code')) found.add('claude')
   if (signedIn('codex')) found.add('codex')
+  if (signedIn('antigravity')) found.add('antigravity')
   if (
     signedIn('opencode') ||
     keys.some(

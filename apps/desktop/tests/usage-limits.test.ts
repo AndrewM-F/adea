@@ -7,6 +7,7 @@ import { createSecretsKeychainPort } from '../shell/src/desktop-auth-store'
 import {
   claudePlanName,
   createUsageLimitsHost,
+  parseAntigravityUsage,
   parseClaudeUsage,
   parseCodexRateLimits,
   parseCodexUsage,
@@ -219,6 +220,7 @@ describe('the host', () => {
     expect(accounts.map((account) => [account.provider, account.state])).toEqual([
       ['claude', 'missing'],
       ['codex', 'missing'],
+      ['antigravity', 'missing'],
       ['cursor', 'missing'],
       ['opencode', 'missing'],
     ])
@@ -783,4 +785,158 @@ test('a keyring write that cannot be read back cannot mark the provider connecte
     /credential store unavailable/
   )
   expect(existsSync(join(stateDir, 'limits.json'))).toBe(false)
+})
+
+describe('Antigravity usage limits (agy usage --json)', () => {
+  const sampleReply = {
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              {
+                id: 'gemini-weekly',
+                name: 'Weekly Limit Remaining',
+                window: 'weekly',
+                remaining_fraction: 0.84,
+                reset_time: '2026-12-17T06:01:02Z',
+              },
+              {
+                id: 'gemini-5h',
+                name: 'Five Hour Limit Remaining',
+                window: '5h',
+                remaining_fraction: 0.54,
+                reset_time: '2026-12-10T20:07:52Z',
+              },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              {
+                id: '3p-weekly',
+                name: 'Weekly Limit Remaining',
+                window: 'weekly',
+                remaining_fraction: 1,
+              },
+              {
+                id: '3p-5h',
+                name: 'Five Hour Limit Remaining',
+                window: '5h',
+                remaining_fraction: 0.75,
+              },
+            ],
+          },
+        ],
+      },
+    },
+  }
+
+  test('parses Gemini and Claude/GPT quota buckets with 5-hour before weekly', () => {
+    expect(parseAntigravityUsage(sampleReply)).toEqual({
+      state: 'ok',
+      windows: [
+        {
+          id: 'gemini-5h',
+          label: 'Gemini 5-hour',
+          usedPercent: 46,
+          resetsAt: '2026-12-10T20:07:52.000Z',
+        },
+        {
+          id: 'gemini-weekly',
+          label: 'Gemini Week',
+          usedPercent: 16,
+          resetsAt: '2026-12-17T06:01:02.000Z',
+        },
+        {
+          id: '3p-5h',
+          label: 'Claude/GPT 5-hour',
+          usedPercent: 25,
+        },
+        {
+          id: '3p-weekly',
+          label: 'Claude/GPT Week',
+          usedPercent: 0,
+        },
+      ],
+    })
+    expect(parseAntigravityUsage({ status: 'ERROR', error: 'Not signed in' })).toEqual({
+      state: 'expired',
+      message: 'Sign in to Antigravity',
+      windows: [],
+    })
+  })
+
+  test('never runs agy until Connect, then reads via agy usage --json and renews via agy login', async () => {
+    const stateDir = join(tempDir(), 'usage')
+    const cliCalls: (readonly string[])[] = []
+    const loginCalls: (readonly string[])[] = []
+    let authed = false
+    const host = createUsageLimitsHost({
+      stateDir,
+      home: tempDir(),
+      platform: 'darwin',
+      env: {},
+      now: () => NOW,
+      keychainHas: async () => false,
+      findCli: (provider) => (provider === 'antigravity' ? '/opt/bin/agy' : undefined),
+      runCli: async (argv) => {
+        loginCalls.push(argv)
+        authed = true
+        return 0
+      },
+      runCliOutput: async (argv) => {
+        cliCalls.push(argv)
+        if (!authed) return { code: 1, stdout: '', stderr: 'Error: not logged in' }
+        return { code: 0, stdout: JSON.stringify(sampleReply), stderr: '' }
+      },
+    })
+
+    // Detected on disk, but waits for explicit Connect before running `agy`.
+    const initial = (await host.read()).find((a) => a.provider === 'antigravity')
+    expect(initial).toMatchObject({
+      detected: true,
+      connected: false,
+      needsConsent: true,
+      state: 'off',
+      source: 'Antigravity CLI',
+    })
+    expect(cliCalls).toHaveLength(0)
+
+    // After Connect, unauthenticated `agy usage --json` offers Sign in (`agy login`).
+    const expired = (await host.connect('antigravity', true)).find(
+      (a) => a.provider === 'antigravity'
+    )
+    expect(cliCalls).toEqual([['/opt/bin/agy', 'usage', '--json']])
+    expect(expired).toMatchObject({
+      state: 'expired',
+      renew: 'sign_in',
+      message: 'Sign in to Antigravity',
+    })
+
+    // Renew runs `agy login` and re-reads usage.
+    const ok = (await host.renew('antigravity')).find((a) => a.provider === 'antigravity')
+    expect(loginCalls).toEqual([['/opt/bin/agy', 'login']])
+    expect(ok?.state).toBe('ok')
+    expect(ok?.windows).toHaveLength(4)
+  })
+
+  test('isolated profiles never detect or run agy', async () => {
+    const cliCalls: (readonly string[])[] = []
+    const host = createUsageLimitsHost({
+      stateDir: join(tempDir(), 'usage'),
+      hostSignIns: false,
+      findCli: () => '/opt/bin/agy',
+      runCliOutput: async (argv) => {
+        cliCalls.push(argv)
+        return { code: 0, stdout: JSON.stringify(sampleReply), stderr: '' }
+      },
+    })
+    const account = (await host.read()).find((a) => a.provider === 'antigravity')
+    expect(account).toMatchObject({ detected: false, connected: false, state: 'missing' })
+    expect(cliCalls).toHaveLength(0)
+  })
 })

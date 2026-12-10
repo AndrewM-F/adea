@@ -747,7 +747,7 @@ export type DefaultEditorService = Readonly<{
   setFileOpener(extension: string, id: string | null): Promise<DefaultEditorState>
 }>
 
-export type UsageLimitProvider = 'claude' | 'codex' | 'cursor' | 'opencode'
+export type UsageLimitProvider = 'claude' | 'codex' | 'antigravity' | 'cursor' | 'opencode'
 
 /** One limit window of a plan: the 5-hour session, the week, the billing month. */
 export type UsageLimitWindow = Readonly<{
