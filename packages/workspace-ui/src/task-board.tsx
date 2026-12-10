@@ -424,7 +424,7 @@ export function TaskBoard(props: Props) {
                 <Show when={task().lifecycleState === 'created'}>
                   <Button
                     type="button"
-                    variant="success"
+                    variant="default"
                     size="xs"
                     class="relative ms-auto"
                     disabled={props.busy}

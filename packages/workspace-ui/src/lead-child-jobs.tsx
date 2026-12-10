@@ -1,9 +1,10 @@
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { RefreshCw } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import {
-  DESCENDANT_CANCEL_UNAVAILABLE,
   leadChildCancelMessage,
   leadChildJobRows,
   leadChildStateLabel,
@@ -160,11 +161,18 @@ export function LeadChildJobs(props: {
   }
   return (
     <section aria-label="Lead child jobs" class="flex flex-col gap-1">
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="text-sm font-medium">Child jobs</span>
-        <Button size="sm" variant="ghost" onClick={() => void refresh()}>
-          Refresh jobs
-        </Button>
+      <div class="flex min-h-7 items-center gap-2">
+        <span class="text-xs font-medium text-muted-foreground">Child jobs</span>
+        <ActionButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Refresh jobs"
+          tooltip="Refresh jobs"
+          tooltipSide="top"
+          onClick={() => void refresh()}
+        >
+          <RefreshCw aria-hidden="true" />
+        </ActionButton>
       </div>
       <Show when={read()?.availability === 'unavailable' ? read() : undefined}>
         {(value) => (
@@ -182,8 +190,8 @@ export function LeadChildJobs(props: {
             <ul class="flex flex-col gap-1" aria-label="Child jobs of this lead turn">
               <For each={leadChildJobRows(value().children, pending())}>
                 {(row) => (
-                  <li class="flex flex-wrap items-center gap-2">
-                    <span>{row.role}</span>
+                  <li class="flex min-h-7 flex-wrap items-center gap-2">
+                    <span class="text-sm">{row.role}</span>
                     <Badge variant="outline">{leadChildStateLabel(row.state)}</Badge>
                     <Show when={props.onOpenSession && row.runtimeSessionId}>
                       {(runtimeSessionId) => (
@@ -197,27 +205,15 @@ export function LeadChildJobs(props: {
                         </Button>
                       )}
                     </Show>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!row.cancel.available}
-                      aria-describedby={
-                        row.cancel.available ? undefined : `lead-child-${row.delegationId}-reason`
-                      }
-                      aria-label={`Cancel job: ${row.role}`}
-                      onClick={() => void cancel(row.delegationId, row.role)}
-                    >
-                      Cancel job
-                    </Button>
-                    <Show when={!row.cancel.available && row.cancel}>
-                      {(state) => (
-                        <span
-                          id={`lead-child-${row.delegationId}-reason`}
-                          class="text-muted-foreground text-xs"
-                        >
-                          {(state() as Readonly<{ reason: string }>).reason}
-                        </span>
-                      )}
+                    <Show when={row.cancel.available}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Cancel job: ${row.role}`}
+                        onClick={() => void cancel(row.delegationId, row.role)}
+                      >
+                        Cancel job
+                      </Button>
                     </Show>
                   </li>
                 )}
@@ -228,7 +224,6 @@ export function LeadChildJobs(props: {
                 Showing {value().children.length} of {value().totalChildren} child jobs.
               </EmptyDescription>
             </Show>
-            <EmptyDescription>{DESCENDANT_CANCEL_UNAVAILABLE}</EmptyDescription>
           </>
         )}
       </Show>

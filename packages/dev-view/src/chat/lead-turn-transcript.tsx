@@ -34,6 +34,8 @@ export type LeadTurnEventTranscriptProps = Readonly<{
    * are drawn.
    */
   inline?: boolean
+  /** Hold long replies behind "Show more" (see `ChatTranscriptProps.clampProse`). */
+  clampProse?: boolean
 }>
 
 export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JSX.Element {
@@ -106,6 +108,7 @@ export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JS
             running={props.running}
             onAnswerQuestion={props.onAnswerQuestion}
             detail={detail()}
+            clampProse={props.clampProse}
           />
         )}
       </Show>

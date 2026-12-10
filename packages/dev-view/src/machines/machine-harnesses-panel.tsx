@@ -101,7 +101,7 @@ function InstalledActions(props: {
       <Show when={props.entry.update && props.entry.latestVersion && writable()}>
         <Button
           type="button"
-          variant="success"
+          variant="outline"
           size="sm"
           title={props.entry.update?.command}
           disabled={view().updating !== undefined}

@@ -1,0 +1,100 @@
+// The running card's Child jobs list is a quiet list: each job's role, its state and Open in Dev,
+// with Cancel job only while the job can be cancelled. No control is drawn dead with a sentence
+// explaining why, and no note about contracts the control plane lacks reaches the person.
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { LeadChildJobs } = await import('../../src/lead-child-jobs')
+type LeadChildJobsPort = import('../../src/lead-child-jobs-state').LeadChildJobsPort
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  dispose = undefined
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const { until } = await import('./until')
+
+const child = (role: string, state: string, stopRequested = false) => ({
+  delegationId: `dlg_${role}`,
+  childExecutionId: `exe_${role}`,
+  runtimeSessionId: `ses_${role}`,
+  role,
+  state,
+  awaitingInput: false,
+  stopRequested,
+  acceptedAt: '2026-12-09T20:00:00.000Z',
+  updatedAt: '2026-12-09T20:00:00.000Z',
+  revision: 1,
+})
+
+let turns = 0
+function show(children: unknown[]) {
+  const client = {
+    cancelLeadTurnChild: async () => ({}),
+    getLeadTurnChildren: async () => ({
+      leadTurn: { state: 'running' },
+      childObservations: {
+        availability: 'available',
+        children,
+        totalChildren: children.length,
+        complete: true,
+      },
+    }),
+  } as unknown as LeadChildJobsPort
+  // A turn of its own per test: reads are shared per turn across the module.
+  const intentId = `i-rows-${++turns}`
+  dispose = render(
+    () => (
+      <LeadChildJobs
+        client={client}
+        workspaceId="w"
+        intentId={intentId}
+        live={false}
+        onOpenSession={() => {}}
+      />
+    ),
+    document.body
+  )
+}
+
+const rows = () => [
+  ...document.querySelectorAll<HTMLElement>('[aria-label="Child jobs of this lead turn"] li'),
+]
+
+test('a finished job lists its role, state and Open in Dev, with no Cancel job and no reason', async () => {
+  show([child('researcher', 'completed')])
+  await until(() => rows().length === 1, 'the listed job')
+  const row = rows()[0]!
+  expect(row.textContent).toBe('researchercompletedOpen in Dev')
+  expect(row.querySelector('[aria-label="Cancel job: researcher"]')).toBeNull()
+  const section = document.querySelector('[aria-label="Lead child jobs"]')!
+  expect(section.textContent).not.toContain('nothing to cancel')
+  expect(section.textContent).not.toContain('descendant')
+  expect(section.textContent).not.toContain('control plane')
+})
+
+test('a running job offers Cancel job; one already asked to stop offers none', async () => {
+  show([child('researcher', 'running'), child('reviewer', 'running', true)])
+  await until(() => rows().length === 2, 'the listed jobs')
+  expect(document.querySelector('[aria-label="Cancel job: researcher"]')).not.toBeNull()
+  expect(document.querySelector('[aria-label="Cancel job: reviewer"]')).toBeNull()
+  expect(document.querySelector('[aria-label="Lead child jobs"]')!.textContent).not.toContain(
+    'Cancellation is already requested'
+  )
+})
+
+test('Refresh jobs is an icon button named for what it does', async () => {
+  show([child('researcher', 'running')])
+  await until(() => rows().length === 1, 'the listed job')
+  const refresh = document.querySelector<HTMLButtonElement>('button[aria-label="Refresh jobs"]')!
+  expect(refresh).not.toBeNull()
+  expect(refresh.textContent?.trim()).toBe('')
+})

@@ -48,15 +48,19 @@ const call = (callId: string, phase: string, extra: Record<string, unknown> = {}
   ...extra,
 })
 
-const leadEvents = [
+const SHORT_OBJECTIVE = 'Review the settings page for layout bugs.'
+/** What the lead's delegate call asks; a test sets a long brief to see it clamped. */
+let objective = SHORT_OBJECTIVE
+afterEach(() => {
+  objective = SHORT_OBJECTIVE
+})
+
+const leadEventsFor = (text: string) => [
   leadEvent(
     1,
     'tool.requested',
     call('toolu_delegate', 'requested', {
-      input: {
-        type: 'inline',
-        value: { objective: 'Review the settings page for layout bugs.', justification: 'UI' },
-      },
+      input: { type: 'inline', value: { objective: text, justification: 'UI' } },
     })
   ),
   leadEvent(
@@ -65,6 +69,7 @@ const leadEvents = [
     call(`subagent:${delegationId}`, 'started', { parentCallId: 'toolu_delegate' })
   ),
 ]
+const leadEvents = leadEventsFor(SHORT_OBJECTIVE)
 
 const child = (state: string) => ({
   delegationId,
@@ -99,7 +104,7 @@ function harness(state: string, reply?: (request: unknown) => Promise<unknown>) 
       }
     },
     leadTurnEvents: () => ({
-      events: async () => ({ events: leadEvents, nextSeq: 2, complete: true }),
+      events: async () => ({ events: leadEventsFor(objective), nextSeq: 2, complete: true }),
     }),
     leadSessionEvents: (workspaceId: string, session: unknown) => {
       calls.push(['session', workspaceId, session])
@@ -238,14 +243,53 @@ test('a refused reply says why, keeps the draft, and a retry repeats the same re
   expect(ids[1]).toBe(ids[0]!)
 })
 
-test('a finished child keeps its thread but takes no reply', async () => {
+test('a finished child keeps its thread but takes no reply and offers no cancel', async () => {
   harness('completed')
   await openTab('reviewer')
   const thread = document.querySelector('[aria-label="Thread: reviewer"]')!
   expect(thread.querySelector('textarea')).toBeNull()
-  expect(thread.textContent).toContain(
-    'reviewer is completed. Replies reach a job only while it runs.'
-  )
+  // The state badge says it finished; no line explains replies, and no dead Cancel job shows.
+  expect(thread.textContent).not.toContain('Replies reach')
+  expect(thread.querySelector('[aria-label="Cancel job: reviewer"]')).toBeNull()
+})
+
+test('a running child offers Cancel job in its thread', async () => {
+  harness('running')
+  await openTab('reviewer')
+  const thread = document.querySelector('[aria-label="Thread: reviewer"]')!
+  expect(thread.querySelector('[aria-label="Cancel job: reviewer"]')).not.toBeNull()
+})
+
+test('a short brief shows whole, with no toggle', async () => {
+  harness('running')
+  await openTab('reviewer')
+  const handoff = document.querySelector('[aria-label="Handoff from Octy"]')!
+  expect(handoff.querySelector('blockquote')!.hasAttribute('data-clamped')).toBe(false)
+  expect(handoff.querySelector('button')).toBeNull()
+})
+
+test('a long brief is a small quote held to four lines, opened with Show more', async () => {
+  objective = Array.from(
+    { length: 12 },
+    (_, line) => `Step ${line + 1}: read the checkout code and note what could go wrong.`
+  ).join('\n')
+  harness('running')
+  await openTab('reviewer')
+  const handoff = document.querySelector('[aria-label="Handoff from Octy"]')!
+  const quote = handoff.querySelector('blockquote')!
+  expect(quote.hasAttribute('data-clamped')).toBe(true)
+  expect(quote.className).toContain('line-clamp-4')
+  expect(quote.className).toContain('text-xs')
+  const toggle = handoff.querySelector('button')!
+  expect(toggle.textContent).toBe('Show more')
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  toggle.click()
+  await until(() => toggle.textContent === 'Show less', 'the opened brief')
+  expect(quote.hasAttribute('data-clamped')).toBe(false)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  toggle.click()
+  await until(() => toggle.textContent === 'Show more', 'the closed brief')
+  expect(quote.hasAttribute('data-clamped')).toBe(true)
 })
 
 test('a poll that re-reads the same child keeps its tab, its draft and its retry id', async () => {

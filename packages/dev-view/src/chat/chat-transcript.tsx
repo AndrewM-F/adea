@@ -1,4 +1,5 @@
 import { interactionContextDisabledReason } from './model/approval'
+import { Clamp, isLongProse } from './clamp'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import {
@@ -154,6 +155,11 @@ export type ChatTranscriptProps = Readonly<{
   detail?: OutputDetail
   /** Leave each turn's answer out: the host shows the reply as a message of its own. */
   hideAnswer?: boolean
+  /**
+   * Hold a long finished reply to its first lines behind "Show more", for a narrow thread where
+   * one reply would fill the view. A reply still streaming is never held.
+   */
+  clampProse?: boolean
   /** Leave the person's prompts out: the host shows them as messages of their own. */
   hideUser?: boolean
   /**
@@ -1145,7 +1151,11 @@ function EntryView(props: {
   return (
     <>
       <Show when={entry().type === 'text'}>
-        <TextEntry entry={entry() as ChatTurnText} streaming={props.streaming} />
+        <TextEntry
+          entry={entry() as ChatTurnText}
+          streaming={props.streaming}
+          clamp={props.chat.clampProse === true}
+        />
       </Show>
       <Show when={entry().type === 'notice'}>
         <NoticeEntry entry={entry() as ChatTurnNotice} />
@@ -1182,7 +1192,11 @@ function toSource(source: ChatResponseSource): Source {
   }
 }
 
-function TextEntry(props: { entry: ChatTurnText; streaming: boolean }): JSX.Element {
+function TextEntry(props: {
+  entry: ChatTurnText
+  streaming: boolean
+  clamp?: boolean
+}): JSX.Element {
   const references = () => props.entry.references
   const sources = createMemo(() => references()?.sources.map(toSource) ?? [])
   // The producer's spans become markers only where the shared parser agrees the
@@ -1218,12 +1232,14 @@ function TextEntry(props: { entry: ChatTurnText; streaming: boolean }): JSX.Elem
       data-event-id={props.entry.id}
       data-source={props.entry.source}
     >
-      <MessageText
-        text={marked()?.text ?? props.entry.text}
-        streaming={props.streaming && props.entry.source === 'delta'}
-        codeBlockProps={{ maxHeight: '24rem' }}
-        citations={marked() ? messageCitations(sources()) : undefined}
-      />
+      <Clamp long={props.clamp === true && !props.streaming && isLongProse(props.entry.text)}>
+        <MessageText
+          text={marked()?.text ?? props.entry.text}
+          streaming={props.streaming && props.entry.source === 'delta'}
+          codeBlockProps={{ maxHeight: '24rem' }}
+          citations={marked() ? messageCitations(sources()) : undefined}
+        />
+      </Clamp>
       <Show when={props.entry.truncated}>
         <TruncationNote contextUnavailable={props.entry.text.length === 0} />
       </Show>

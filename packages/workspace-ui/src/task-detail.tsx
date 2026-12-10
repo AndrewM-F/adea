@@ -771,7 +771,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                   <Show when={edit().task.lifecycleState === 'created'}>
                     <Button
                       type="button"
-                      variant="success"
+                      variant="default"
                       size="sm"
                       onClick={() => void runLifecycle(edit().onQueue)}
                     >
@@ -782,7 +782,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                   <Show when={edit().task.lifecycleState === 'queued'}>
                     <Button
                       type="button"
-                      variant="success"
+                      variant="default"
                       size="sm"
                       onClick={() => void runLifecycle(edit().onStart)}
                     >
