@@ -85,6 +85,7 @@ export function pullAndPrepareDevWorktree(input: {
   run: DevPullRun
   checkout: string
   env: DevPullEnv
+  noRestart?: boolean
 }): SmartDevPullResult {
   const pulled = pullLatestMain(input)
   if (!pulled.ok || !pulled.from || !pulled.to || !pulled.commits) {
@@ -106,8 +107,12 @@ export function pullAndPrepareDevWorktree(input: {
       : []
 
   const classification = classifyPullChanges(changedFiles)
+  const shouldRebuildDeps =
+    classification.needsDepsRebuild ||
+    (input.noRestart === true &&
+      (pulled.installed === true || changedFiles.some((file) => file.startsWith('packages/'))))
   let rebuiltDeps = false
-  if (classification.needsDepsRebuild) {
+  if (shouldRebuildDeps) {
     const build = input.run('bun', ['run', 'build:desktop-client-deps'], input.checkout)
     if (build.status !== 0) {
       const tail = build.output.trim().split('\n').slice(-1)[0] ?? 'build failed'
@@ -197,6 +202,23 @@ export type ReadDevLogOptions = Readonly<{
   noNoise?: boolean
 }>
 
+export function filterDevLogLines(lines: readonly string[], opts: ReadDevLogOptions): string[] {
+  let filtered = [...lines]
+  if (opts.noNoise) {
+    filtered = filtered.filter((line) => !NOISE_LINE_PATTERNS.some((pat) => line.includes(pat)))
+  }
+  if (opts.errorsOnly) {
+    filtered = filtered.filter((line) =>
+      /error|exception|failed|fatal|crash|unhandled|\[console\.error\]/i.test(line)
+    )
+  }
+  if (opts.grep && opts.grep.trim() !== '') {
+    const needle = opts.grep.toLowerCase()
+    filtered = filtered.filter((line) => line.toLowerCase().includes(needle))
+  }
+  return filtered
+}
+
 /**
  * Reads the last `lineCount` lines from the Adea (Dev) log file without loading multi-megabyte files,
  * with optional noise filtering and substring/error filtering.
@@ -221,25 +243,13 @@ export function readDevLogTail(
     closeSync(fd)
   }
   const text = buffer.toString('utf8')
-  let allLines = text.split('\n')
+  const allLines = text.split('\n')
   if (allLines.length > 0 && allLines[allLines.length - 1] === '') {
     allLines.pop()
-  }
-  if (opts.noNoise) {
-    allLines = allLines.filter((line) => !NOISE_LINE_PATTERNS.some((pat) => line.includes(pat)))
-  }
-  if (opts.errorsOnly) {
-    allLines = allLines.filter((line) =>
-      /error|exception|failed|fatal|crash|unhandled|\[console\.error\]/i.test(line)
-    )
-  }
-  if (opts.grep && opts.grep.trim() !== '') {
-    const needle = opts.grep.toLowerCase()
-    allLines = allLines.filter((line) => line.toLowerCase().includes(needle))
   }
   return {
     path: logPath,
     exists: true,
-    lines: allLines.slice(-clamped),
+    lines: filterDevLogLines(allLines, opts).slice(-clamped),
   }
 }

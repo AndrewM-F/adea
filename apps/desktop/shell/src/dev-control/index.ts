@@ -209,6 +209,7 @@ export function createDevControlHandlers(deps: DevControlDeps): DevControlHandle
             run,
             checkout: deps.checkout,
             env,
+            noRestart,
           })
         } finally {
           try {
