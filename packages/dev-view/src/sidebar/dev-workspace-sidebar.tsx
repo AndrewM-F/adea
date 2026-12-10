@@ -3294,7 +3294,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                             isCustomProjectIcon(project.iconKey) ? project.iconKey : undefined
                           }
                           accent={project.accent}
-                          open={expanded}
+                          open={expanded || selectedRowId() === project.id}
                           tooltip={!context.mobile}
                         />
                       ) : // A project is a folder, drawn as Files draws one; a chosen icon stays.
@@ -3302,7 +3302,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                         <FileTypeIcon
                           path=""
                           folder
-                          open={expanded}
+                          open={expanded || selectedRowId() === project.id}
                           class="dev-sidebar-folder-icon"
                         />
                       ) : undefined
