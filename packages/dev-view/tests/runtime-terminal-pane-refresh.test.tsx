@@ -18,7 +18,7 @@ if (!('fonts' in document))
   })
 
 const { render } = await import('@solidjs/web')
-const { createSignal } = await import('solid-js')
+const { createSignal, flush, Show } = await import('solid-js')
 const { RuntimeTerminalPane } = await import('../src/terminal/runtime-terminal-pane')
 const { cachedShellProfiles } = await import('../src/terminal/shell-profiles')
 const { promisesSettled, until } = await import('./until')
@@ -183,5 +183,52 @@ describe('shell profile cache', () => {
     // Another runtime is its own cache.
     await cachedShellProfiles({ runtime: {}, execute, scope })
     expect(reads).toBe(3)
+  })
+})
+
+describe('RuntimeTerminalPane harness launch cover', () => {
+  test('notifying onLaunchingHarnessSeen does not write during render', async () => {
+    const { runtime } = fakeRuntime()
+    const [seen, setSeen] = createSignal(false)
+    const [shown, setShown] = createSignal(true)
+    const order: string[] = []
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    function HarnessPane() {
+      const pane = RuntimeTerminalPane({
+        runtime,
+        scope,
+        runtimeSessionId: session,
+        worktreeId: worktree,
+        terminalId,
+        launchingHarness: true,
+        onLaunchingHarnessSeen: () => {
+          order.push('notified')
+          setSeen(true)
+        },
+        capabilityStatus: 'ready',
+        canAttach: true,
+        canInput: true,
+      })
+      order.push('render returned')
+      return pane
+    }
+    const dispose = render(
+      () => (
+        <Show when={shown()}>
+          <HarnessPane />
+        </Show>
+      ),
+      container
+    )
+    try {
+      flush()
+      expect(seen()).toBe(true)
+      expect(order).toEqual(['render returned', 'notified'])
+      setShown(false)
+    } finally {
+      dispose()
+      container.remove()
+    }
   })
 })

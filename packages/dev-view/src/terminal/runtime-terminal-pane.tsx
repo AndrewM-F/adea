@@ -239,11 +239,21 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
    */
   const [heldCommand, setHeldCommand] = createSignal<string>()
   /**
-   * A harness launch covers only the first terminal surface this pane shows: the owner is told at
-   * once, and a later surface (a reattach) shows the terminal as it is.
+   * A harness launch covers only the first terminal surface this pane shows: the owner is told once
+   * the pane mounts (outside the pure render pass), and a later surface (a reattach) shows the
+   * terminal as it is.
    */
   let launchCover = untrack(() => props.launchingHarness === true)
-  if (launchCover) untrack(() => props.onLaunchingHarnessSeen?.())
+  const onLaunchingHarnessSeen = launchCover
+    ? untrack(() => props.onLaunchingHarnessSeen)
+    : undefined
+  if (onLaunchingHarnessSeen)
+    createEffect(
+      () => undefined,
+      () => {
+        onLaunchingHarnessSeen()
+      }
+    )
   const takeLaunchCover = () => {
     const take = launchCover
     launchCover = false

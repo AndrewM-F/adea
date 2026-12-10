@@ -1561,16 +1561,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     return () => clearTimeout(timer)
   })
   /** Harness terminals just launched whose pane has not shown yet (it covers the shell's start). */
-  const [launchingHarness, setLaunchingHarness] = createCurrentSignal<ReadonlySet<string>>(
-    new Set()
-  )
-  const launchingHarnessSeen = (terminalId: string) =>
-    setLaunchingHarness((ids) => {
-      if (!ids.has(terminalId)) return ids
-      const next = new Set(ids)
-      next.delete(terminalId)
-      return next
-    })
+  const launchingHarness = new Set<string>()
+  const launchingHarnessSeen = (terminalId: string) => {
+    launchingHarness.delete(terminalId)
+  }
   /**
    * Starts the default harness in a new terminal: in the pane `leafId` names, or beside the
    * focused pane when there is none to fill.
@@ -1601,7 +1595,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         return
       }
       // Its pane stays blank until the harness starts drawing, not the shell's prompt before it.
-      setLaunchingHarness((ids) => new Set(ids).add(terminalId))
+      launchingHarness.add(terminalId)
       const leaf: PaneLeaf = {
         kind: 'leaf',
         id: `dev-terminal-${++nextPaneId}`,
@@ -2371,7 +2365,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       worktreeId={current.worktreeId}
                       terminalId={current.terminalId}
                       {...(current.terminalId !== undefined &&
-                      untrack(launchingHarness).has(current.terminalId)
+                      launchingHarness.has(current.terminalId)
                         ? {
                             launchingHarness: true,
                             onLaunchingHarnessSeen: () => launchingHarnessSeen(current.terminalId!),
