@@ -22,7 +22,7 @@ const env = {
   CI_COMMIT_SHA: source,
   CI_PIPELINE_ID: '1003',
 }
-const at = Date.parse('2026-12-08T09:00:00Z')
+const at = Date.parse('2026-12-10T17:00:00Z')
 const admission = {
   schema: 'adea/hosted-desktop-admission/v1',
   app: 'adea',
@@ -34,7 +34,7 @@ const admission = {
   qualificationPipelineId: 3030,
   qualification: 'passed',
   releasePolicy: 'github-unsigned-preview',
-  previewExpiresAt: '2026-12-08T22:00:00Z',
+  previewExpiresAt: '2026-12-11T22:00:00Z',
 }
 const platforms = {
   'linux-x64': ['.AppImage', '.deb', '.tar.zst'],
@@ -71,7 +71,7 @@ const fixture = {
 
 test('rejects missing exact protected admission, incomplete matrix, other jobs and expired preview', () => {
   assert.equal(authorizePreview(env, admission, fixture, at).updates.size, 5)
-  for (const timestamp of ['2026-12-08T01:59:59Z', '2026-12-08T22:00:00Z'])
+  for (const timestamp of ['2026-12-10T14:59:59Z', '2026-12-11T22:00:00Z'])
     assert.throws(
       () => authorizePreview(env, admission, fixture, Date.parse(timestamp)),
       /approval is not active/

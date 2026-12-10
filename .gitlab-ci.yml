@@ -7,7 +7,7 @@ include:
       - templates/security.yml
       - templates/bun.yml
   - project: adea-ai/misc/ci-templates
-    ref: 8f3ac91d4c746d74fe51a283d5b90e025eb1797e
+    ref: f6248df05b20f2810b843dfa0976043994d4d411
     file:
       - templates/release.yml
       - templates/desktop-github-preview.yml
@@ -103,10 +103,10 @@ update-from-main:
 release:
   variables:
     ADEA_RELEASE_TAG_PIPELINE: '1'
-    RELEASE_TOOLING_REF: '8f3ac91d4c746d74fe51a283d5b90e025eb1797e'
+    RELEASE_TOOLING_REF: 'f6248df05b20f2810b843dfa0976043994d4d411'
   script:
     - |
-      [ "${RELEASE_TOOLING_REF:-}" = "8f3ac91d4c746d74fe51a283d5b90e025eb1797e" ] ||
+      [ "${RELEASE_TOOLING_REF:-}" = "f6248df05b20f2810b843dfa0976043994d4d411" ] ||
         { echo 'Release tooling ref does not match the reviewed helper'; exit 1; }
     - !reference [.release-please, script]
 # Vite Task's cache (node_modules/.vite/task-cache), carried from one job to the next. Every job
