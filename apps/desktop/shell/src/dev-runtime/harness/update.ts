@@ -65,6 +65,8 @@ export type ResolvedHarnessUpdate = Readonly<{
   npmPackage?: string
   /** Where this install's newest version is read: an npm package or a `vendor:` feed. */
   latestSource?: string
+  /** The harness this install belongs to; its rescan after the update probes only it. */
+  harnessId?: string
 }>
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000

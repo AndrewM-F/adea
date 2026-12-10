@@ -1097,7 +1097,7 @@
     "dev.harness.inventoryRefresh": {
       "capabilities": ["dev.harness.manage"],
       "resource": null,
-      "body": "{}",
+      "body": "{ probe?: 'all'|'none' }",
       "reply": "RuntimeConnectionInventorySnapshot"
     },
 

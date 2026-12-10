@@ -7176,6 +7176,16 @@ Credential values are never stored. A disabled, missing, unauthenticated,
 incompatible, stale-unverified, or unhealthy installation is never
 auto-launched.
 
+Discovery executes a harness CLI (its version, model listing and ACP probe)
+only for the family a person launches, signs in to, installs or updates, or for
+every family on an explicit rescan (`dev.harness.inventoryRefresh` with no body
+or `probe: 'all'`). Automatic scans (desktop start, opening a chat, a stale
+refresh) send `probe: 'none'`: they detect installs on disk, read auth and ACP
+availability, and keep the last observed version, models and health for the same
+executable. An install found on disk and never probed has no version and is not
+launch-eligible until a launch or rescan probes it, so an unused harness is never
+run by Adea, and its OS approval is never requested, unless the person asks.
+
 Launch transaction:
 
 1. verify scope, eligible node, ready worktree, generation, and leases;

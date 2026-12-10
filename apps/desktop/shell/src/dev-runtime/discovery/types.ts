@@ -66,7 +66,19 @@ export type HarnessCandidate = Readonly<{
   entitlementHints: readonly string[]
   limitations: readonly string[]
   models: readonly HarnessModelRef[]
+  /**
+   * The install was found on disk but not executed: its version, models and ACP state are not
+   * observed in this pass. The inventory keeps the previous observation for the same executable.
+   */
+  unprobed?: true
 }>
+
+/**
+ * Which families a scan may execute. Executing a harness CLI is what makes the OS ask the person
+ * to approve it, so a scan probes only what the caller asked it to: a family the person launched or
+ * rescanned, or every family for an explicit rescan. The default is every family.
+ */
+export type HarnessProbeSelection = (family: string) => boolean
 
 export type HarnessSourceReport = Readonly<{
   connections: readonly HarnessCandidate[]
@@ -80,5 +92,9 @@ export type HarnessDiscoverySource = Readonly<{
   driverId: string
   driverVersion: string
   transport: RuntimeConnectionTransport
-  discover(request: { scope: DevScope; now: string }): Promise<HarnessSourceReport>
+  discover(request: {
+    scope: DevScope
+    now: string
+    probe?: HarnessProbeSelection
+  }): Promise<HarnessSourceReport>
 }>

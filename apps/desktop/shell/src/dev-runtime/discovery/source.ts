@@ -20,12 +20,14 @@ import {
   spawnVersionProbe,
   type DiscoveryEnv,
   type PathProbe,
+  type ResolvedExecutable,
   type VersionProbe,
 } from './probe'
 import type {
   DiscoveryDiagnostic,
   HarnessCandidate,
   HarnessDiscoverySource,
+  HarnessProbeSelection,
   HarnessSourceReport,
 } from './types'
 
@@ -110,10 +112,60 @@ export function createLocalExecutableDiscoverySource(
   const versionProbe = options.versionProbe ?? spawnVersionProbe
   const driverVersion = options.driverVersion ?? LOCAL_EXECUTABLE_DRIVER_VERSION
 
-  async function discover(request: { now: string }): Promise<HarnessSourceReport> {
+  /**
+   * The install as found on disk, without executing it. Authentication and ACP availability are
+   * filesystem and Keychain reads, so they are observed; the version and models are not, and the
+   * inventory carries the last observation forward for the same executable.
+   */
+  async function unprobedCandidate(
+    spec: HarnessFamilySpec,
+    resolved: Extract<ResolvedExecutable, { found: true }>
+  ): Promise<HarnessCandidate> {
+    const auth = await authStateOf(spec)
+    const acpAvailability = acpAvailabilityOf(spec, env, probe)
+    return {
+      family: spec.family,
+      displayName: spec.displayName,
+      provenance: 'user_managed',
+      executableIdentity: resolved.identity,
+      executableLabel: resolved.label,
+      protocol: spec.protocol,
+      acpAvailability,
+      auth,
+      health: 'degraded',
+      capabilities: declaredCapabilities(spec, acpAvailability),
+      sessionOperations: spec.sessionOperations,
+      entitlementHints: spec.entitlementHints,
+      limitations: spec.limitations,
+      models: [],
+      unprobed: true,
+    }
+  }
+
+  /** The auth state a filesystem and Keychain read can show, without running the harness. */
+  async function authStateOf(spec: HarnessFamilySpec): Promise<HarnessCandidate['auth']> {
+    const auth = classifyAuth(spec, env, probe)
+    if (
+      auth.state !== 'ready' &&
+      !auth.permissionDenied &&
+      (options.platform ?? process.platform) === 'darwin' &&
+      spec.authKeychainServices?.length
+    ) {
+      const has = options.keychainHas ?? defaultKeychainHas
+      for (const service of spec.authKeychainServices)
+        if (await has(service).catch(() => false)) return 'ready'
+    }
+    return auth.state
+  }
+
+  async function discover(request: {
+    now: string
+    probe?: HarnessProbeSelection
+  }): Promise<HarnessSourceReport> {
     // Healthy installs read their models alongside one another, so one slow listing never stacks.
     const candidates: Array<HarnessCandidate | Promise<HarnessCandidate>> = []
     const diagnostics: DiscoveryDiagnostic[] = []
+    const selected = request.probe ?? (() => true)
     await options.ready?.().catch(() => undefined)
 
     for (const spec of specs) {
@@ -125,6 +177,12 @@ export function createLocalExecutableDiscoverySource(
           message: `no ${spec.displayName} executable found in PATH or known locations`,
           observedAt: request.now,
         })
+        continue
+      }
+
+      // Executing a CLI is what triggers the OS approval prompt for an install nobody asked about.
+      if (!selected(spec.family)) {
+        candidates.push(await unprobedCandidate(spec, resolved))
         continue
       }
 
@@ -232,7 +290,8 @@ export function createLocalExecutableDiscoverySource(
     driverId: LOCAL_EXECUTABLE_DRIVER_ID,
     driverVersion,
     transport: 'direct_local',
-    discover: ({ now }) => discover({ now }),
+    discover: ({ now, probe: selection }) =>
+      discover({ now, ...(selection ? { probe: selection } : {}) }),
   }
 }
 

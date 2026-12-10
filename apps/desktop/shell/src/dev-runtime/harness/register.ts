@@ -31,7 +31,7 @@ import {
   type RuntimeConnectionEntry,
   type RuntimeConnectionSnapshot,
 } from '../discovery/inventory'
-import type { HarnessDiscoverySource } from '../discovery/types'
+import type { HarnessDiscoverySource, HarnessProbeSelection } from '../discovery/types'
 import type { ChannelAuthority, ChannelIdentity } from '../channel/authority'
 import type { ChannelGateway, StreamProvider } from '../channel/server'
 import type {
@@ -367,7 +367,8 @@ export type HarnessRuntimeRegistration = Readonly<{
     executable?: string
   }[]
   /** Probes this machine's harnesses again and stores what it finds. */
-  rescan(): Promise<void>
+  /** Probes this harness, or every one when none is named (an explicit rescan). */
+  rescan(harnessId?: string): Promise<void>
   /**
    * Runs a harness's own CLI sign-in on this machine (`claude auth login`, `codex login`); the CLI
    * opens the browser and keeps the tokens itself, so Adea never sees them. Resolves after the CLI
@@ -440,8 +441,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     now,
     ...(input.harnessInstallRunner ? { run: input.harnessInstallRunner } : {}),
     // Without discovery sources a pass would replace the stored observation with an empty one.
-    rescan: () =>
-      (input.discoverySources?.length ?? 0) > 0 ? runRescan() : Promise.resolve(undefined),
+    rescan: (harnessId) =>
+      (input.discoverySources?.length ?? 0) > 0
+        ? runRescan(probeOnly(harnessId))
+        : Promise.resolve(undefined),
     installed: (harnessId) => {
       const entry = inventory
         .read(input.scope)
@@ -701,7 +704,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const run = input.runHarnessSignIn ?? runHarnessCliSignIn
     signingIn = run(entry.executableIdentity, HARNESS_SIGN_IN_ARGS[harnessId])
       .then(async () => {
-        await runRescan()
+        await runRescan(probeOnly(harnessId))
       })
       .finally(() => {
         signingIn = undefined
@@ -2264,20 +2267,33 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
 
-  let rescan: Promise<RuntimeConnectionSnapshot> | undefined
-  // Overlapping rescans share one probe pass instead of racing the store.
-  function runRescan(): Promise<RuntimeConnectionSnapshot> {
-    rescan ??= inventory.discover(input.scope).finally(() => {
-      rescan = undefined
-    })
-    return rescan
+  // Scans run one after another: each reads and writes the same stored observation, and a scan
+  // that asks to probe a family must not be answered by a detection-only pass already in flight.
+  let scansInFlight = 0
+  let scanTail: Promise<unknown> = Promise.resolve()
+  function runRescan(probe?: HarnessProbeSelection): Promise<RuntimeConnectionSnapshot> {
+    scansInFlight += 1
+    const next = scanTail.then(() => inventory.discover(input.scope, probe))
+    scanTail = next
+      .catch(() => undefined)
+      .finally(() => {
+        scansInFlight -= 1
+      })
+    return next
   }
+  /** Detection only: an automatic pass must never execute a harness nobody asked about. */
+  const detectOnly: HarnessProbeSelection = () => false
+  /** Probes one family: the one a person is launching, signing in to, or updating. */
+  const probeOnly =
+    (family: string): HarnessProbeSelection =>
+    (candidate) =>
+      candidate === family
 
   /** One scan nobody waits for; a failed one leaves the stored observation as it was. */
   function refreshInBackground(): void {
     if (input.keepInventoryFresh !== true || (input.discoverySources?.length ?? 0) === 0) return
-    if (rescan) return
-    void runRescan()
+    if (scansInFlight > 0) return
+    void runRescan(detectOnly)
       .then((snapshot) =>
         publish('inventory.refreshed', { connections: snapshot.connections.length })
       )
@@ -2310,7 +2326,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
     const known = find()
     if (known !== undefined || (input.discoverySources?.length ?? 0) === 0) return known
-    await runRescan()
+    // Launching this family is what makes it worth executing; the others stay detection-only.
+    await runRescan(probeOnly(family))
     return find()
   }
 
@@ -2355,13 +2372,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     },
     'dev.harness.inventoryRefresh': async (command) => {
       requireScope(command)
-      devOperationDecoders['dev.harness.inventoryRefresh'].request(command.body)
+      const body = devOperationDecoders['dev.harness.inventoryRefresh'].request(command.body)
       // Without sources there is nothing to probe, and a pass would replace
       // the stored observation with an empty one: report what is stored.
       if ((input.discoverySources?.length ?? 0) === 0) {
         return inventorySnapshot(inventory.read(input.scope))
       }
-      const snapshot = await runRescan()
+      // An explicit rescan probes every family; a caller that only needs the stored installs
+      // (no person asked for a scan) sends `probe: 'none'` and nothing is executed.
+      const snapshot = await runRescan(body.probe === 'none' ? detectOnly : undefined)
       publish('inventory.refreshed', { connections: snapshot.connections.length })
       return inventorySnapshot(snapshot)
     },
@@ -3152,9 +3171,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     ingestSessionPublish,
     discoveredFamilies,
     signIn,
-    rescan: async () => {
+    rescan: async (harnessId) => {
       if ((input.discoverySources?.length ?? 0) === 0) return
-      const snapshot = await runRescan()
+      const snapshot = await runRescan(harnessId ? probeOnly(harnessId) : undefined)
       publish('inventory.refreshed', { connections: snapshot.connections.length })
     },
   }

@@ -123,10 +123,16 @@ export async function readInstallations(runtime: DevRuntimeService, scope: Scope
   if (installations.length > 0 && !hasStaleEntry(snapshot)) return installations
   // The inventory is only filled by a scan, and an observation goes stale with time. A machine that
   // has never scanned reports nothing, and a stale entry is held back from launch, so look again
-  // before concluding a harness cannot start a session: nobody should have to press Rescan.
+  // before concluding a harness cannot start a session: nobody should have to press Rescan. The
+  // look is detection only: opening a chat does not execute every installed harness CLI; a launch
+  // probes the one it starts.
   await executeChatCommand(
     runtime,
-    buildDevCommand({ operation: 'dev.harness.inventoryRefresh', scope, body: {} })
+    buildDevCommand({
+      operation: 'dev.harness.inventoryRefresh',
+      scope,
+      body: { probe: 'none' },
+    })
   )
   return installationsOf(await read())
 }

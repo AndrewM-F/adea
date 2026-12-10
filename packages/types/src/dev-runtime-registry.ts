@@ -1234,7 +1234,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.harness.inventoryRefresh': {
-    body: '{}',
+    body: "{ probe?: 'all'|'none' }",
     capabilities: ['dev.harness.manage'],
     reply: 'RuntimeConnectionInventorySnapshot',
     resource: null,
