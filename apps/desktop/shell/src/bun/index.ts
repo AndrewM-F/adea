@@ -182,6 +182,7 @@ import { createDeviceDirectMachines } from '../pi-device/direct-machines'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
 import { createPiDeviceManager, packagedPiHostBundlePath, resolvePiHostBundle } from '../pi-device'
+import { piHostWorkspaceFolders } from '../pi-device/workspace-folders'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { createStdioAcpDriver } from '../dev-runtime/harness/acp-stdio-driver'
 import {
@@ -1591,6 +1592,9 @@ const piDevice = createPiDeviceManager({
   harnessSessions: () => host?.harness,
   // Dev work the person's other machines ask of this one through the relay (adea#315).
   peerDevHost: () => host?.accountPeerDev,
+  // Researcher children read the workspace's project folders, read-only (workspace-folders.ts).
+  workspaceFolders: () =>
+    host?.projectSession ? piHostWorkspaceFolders(host.roots, identity.currentScope()) : [],
   cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
 wakeRelayApprovals = () => piDevice.wakeRelayApprovals()

@@ -391,6 +391,11 @@ export function piHostEnvironment(
      * compacted manager chain from it. A host without that feature ignores it.
      */
     keyringHeadFile?: string
+    /**
+     * The file naming the workspace's project folders (workspace-folders.ts), which the host's
+     * researcher children may read. A host without that feature ignores it.
+     */
+    workspaceFoldersFile?: string
     inherited?: Record<string, string | undefined>
     /** Where an ignored or applied test spend override is reported. */
     log?: (line: string) => void
@@ -422,6 +427,9 @@ export function piHostEnvironment(
       ? { PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE: input.contentKeyWrapsFile }
       : {}),
     ...(input.keyringHeadFile ? { PI_HOST_RELAY_KEYRING_HEAD_FILE: input.keyringHeadFile } : {}),
+    ...(input.workspaceFoldersFile
+      ? { PI_HOST_WORKSPACE_FOLDERS_FILE: input.workspaceFoldersFile }
+      : {}),
     // Provenance on /health: the Control Plane release and the exact bundle digest that runs.
     ...(input.bundle
       ? {
@@ -759,6 +767,8 @@ export function startPiHost(
     contentKeyWrapsFile?: string
     /** The head of the newest sender keyring the desktop accepted, which the host extends. */
     keyringHeadFile?: string
+    /** The project folders file researcher children read (workspace-folders.ts). */
+    workspaceFoldersFile?: string
     /** The Cortana add-on's lane for this workspace, while the add-on runs. */
     cortana?: CortanaWorkspaceAccess
     /** The executable that runs the bundle; the shell's own Bun by default. */
