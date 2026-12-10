@@ -97,9 +97,29 @@ type ActiveConnection = {
 }
 
 /** How long output acknowledgements are batched before one ack is sent. */
-const ACK_COALESCE_MS = 8
+const ACK_COALESCE_MS = 16
 /** A batch covering this much output is acknowledged at once. */
 const ACK_COALESCE_MAX_BYTES = 64 * 1024
+/** Output held for a frame is written at once once it reaches this much. */
+const OUTPUT_BATCH_MAX_BYTES = 64 * 1024
+/** How long held output waits on a hidden page (no animation frames) before it is written. */
+const OUTPUT_HIDDEN_FALLBACK_MS = 100
+/** The wait when there is no animation frame at all (a non-browser runtime). */
+const OUTPUT_NO_FRAME_MS = 16
+
+/** Runs `run` on the next animation frame, or on the timer when no frame comes. */
+function onNextOutputFrame(run: () => void): () => void {
+  if (typeof requestAnimationFrame !== 'function') {
+    const timer = setTimeout(run, OUTPUT_NO_FRAME_MS)
+    return () => clearTimeout(timer)
+  }
+  const frame = requestAnimationFrame(run)
+  const timer = setTimeout(run, OUTPUT_HIDDEN_FALLBACK_MS)
+  return () => {
+    cancelAnimationFrame(frame)
+    clearTimeout(timer)
+  }
+}
 
 const terminalProtocol = 'terminal-bytes-v1'
 const canonicalSequence = /^(0|[1-9][0-9]*)$/
@@ -149,6 +169,11 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
   const pendingInputs: PendingInput[] = []
   let pendingInputBytes = 0
   let unackedBytes = 0
+  /** Output held for the frame that writes it; undefined when no frame is pending. */
+  let cancelOutputFlush: (() => void) | undefined
+  let outputBatch: Uint8Array[] = []
+  let outputBatchBytes = 0
+  let outputBatchSequence = '0'
 
   function setState(next: TerminalConnectionState): void {
     if (state === next) return
@@ -334,6 +359,50 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         return
       }
     }
+  }
+
+  /**
+   * Output reaches the renderer in one write per animation frame, not one per host frame: a fast
+   * build log arrives as thousands of small frames, and each xterm write is a parse of its own. The
+   * first chunk of a frame is written at once, so a keystroke's echo is not held back; the chunks
+   * after it are joined and written when the frame paints, or sooner once they cover
+   * OUTPUT_BATCH_MAX_BYTES. Nothing is dropped and the order is kept.
+   */
+  function emitOutput(sequence: string, bytes: Uint8Array): void {
+    if (cancelOutputFlush === undefined) {
+      options.onOutput(sequence, bytes)
+      cancelOutputFlush = onNextOutputFrame(flushOutput)
+      return
+    }
+    // The caller may reuse its buffer once the frame is handled.
+    outputBatch.push(bytes.slice())
+    outputBatchBytes += bytes.byteLength
+    outputBatchSequence = sequence
+    // A size cap writes what is held but keeps the frame: its later chunks still wait for it.
+    if (outputBatchBytes >= OUTPUT_BATCH_MAX_BYTES) writeHeldOutput()
+  }
+
+  /** Writes the output held back, in order, as one write. The frame stays as it was. */
+  function writeHeldOutput(): void {
+    if (outputBatch.length === 0) return
+    const joined = new Uint8Array(outputBatchBytes)
+    let offset = 0
+    for (const chunk of outputBatch) {
+      joined.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    const sequence = outputBatchSequence
+    outputBatch = []
+    outputBatchBytes = 0
+    options.onOutput(sequence, joined)
+  }
+
+  /** Ends the frame holding output, for a paint, a repaint, a dispose or a direct write. */
+  function flushOutput(): void {
+    const cancel = cancelOutputFlush
+    cancelOutputFlush = undefined
+    cancel?.()
+    writeHeldOutput()
   }
 
   function flushResize(connection: ActiveConnection): void {
@@ -553,9 +622,11 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         unackedBytes += frame.bytes.byteLength
         if (repaintPending) {
           repaintPending = false
+          // Output taken before the repaint is drawn before the screen resets for it.
+          flushOutput()
           options.onRepaint?.()
         }
-        options.onOutput(frame.sequence, frame.bytes)
+        emitOutput(frame.sequence, frame.bytes)
         if (!isCurrent(connection)) return
         scheduleAck(connection, frame.sequence, frame.bytes.byteLength)
         if (pendingInputs.length > 0) {
@@ -769,8 +840,16 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       }
     },
 
+    /**
+     * Writes the output held for the next frame now. A direct write to the renderer (one that does
+     * not come through this transport) must call it first, or it would overtake the held output.
+     */
+    flushOutput,
+
     dispose(): void {
       if (disposed) return
+      // Output already taken is written before the renderer is torn down.
+      flushOutput()
       disposed = true
       clearTimers()
       const active = activeConnection

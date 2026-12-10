@@ -171,6 +171,20 @@ function data(sequence: string, text: string): DevStreamFrame {
   return { type: 'data', sequence, bytes: new TextEncoder().encode(text) }
 }
 
+/** One KiB of output, as the host frames it. */
+function kibibyteFrame(index: number): DevStreamFrame {
+  return { type: 'data', sequence: String(index), bytes: new Uint8Array(1024).fill(65) }
+}
+
+function openedFrame(nextSequence: string): DevStreamFrame {
+  return { type: 'opened', protocol: 'terminal-bytes-v1', generation: 1, nextSequence }
+}
+
+/** Everything written to the renderer so far, whatever the write boundaries were. */
+function outputText(harness: { output: ReadonlyArray<{ text: string }> }): string {
+  return harness.output.map((entry) => entry.text).join('')
+}
+
 async function waitFor(condition: () => boolean, description: string): Promise<void> {
   const deadline = Date.now() + 1_000
   while (!condition()) {
@@ -640,13 +654,82 @@ describe('terminal transport', () => {
     await Bun.sleep(5)
     const before = harness.server!.frames.filter((frame) => frame.type === 'ack').length
     for (let index = 0; index < 50; index += 1) harness.server!.deliver(data(String(index), 'x'))
-    await waitFor(() => harness.output.length === 50, 'the burst')
-    expect(harness.transport.snapshot().unackedBytes).toBe(50)
-    await Bun.sleep(20)
+    await waitFor(() => outputText(harness) === 'x'.repeat(50), 'the burst')
+    await waitFor(
+      () => harness.server!.frames.filter((frame) => frame.type === 'ack').length > before,
+      'the burst ack'
+    )
+    await Bun.sleep(30)
     const acks = harness.server!.frames.filter((frame) => frame.type === 'ack').slice(before)
     expect(acks).toEqual([{ type: 'ack', throughSequence: '49', availableCreditBytes: 50 }])
     expect(harness.transport.snapshot().unackedBytes).toBe(0)
     harness.transport.dispose()
+  })
+
+  test('output that arrives within one frame is written at once, then once more when the frame paints', async () => {
+    const harness = makeHarness()
+    harness.transport.start('0')
+    await Bun.sleep(5)
+    for (let index = 0; index < 50; index += 1) harness.server!.deliver(data(String(index), 'x'))
+    await waitFor(() => outputText(harness) === 'x'.repeat(50), 'the held output')
+    // The first chunk was not held back; the other 49 were joined into one write.
+    expect(harness.output.map((entry) => entry.text)).toEqual(['x', 'x'.repeat(49)])
+    expect(harness.output.at(-1)?.sequence).toBe('49')
+    harness.transport.dispose()
+  })
+
+  test('output held for a frame is written before the repaint resets the screen', () => {
+    const harness = makeHarness(
+      {},
+      {
+        synchronousFrames: [
+          [openedFrame('0'), data('0', 'old '), data('1', 'screen')],
+          [openedFrame('5'), data('5', 'repaint')],
+        ],
+      }
+    )
+    harness.transport.start('0')
+    // Synchronous frames: the first chunk is written at once, the second waits for its frame.
+    expect(harness.timeline).toEqual(['output old '])
+    harness.transport.resyncFrom('5')
+    expect(harness.timeline).toEqual(['output old ', 'output screen', 'reset', 'output repaint'])
+    harness.transport.dispose()
+  })
+
+  test('output held for a frame is written before the transport is disposed', () => {
+    const harness = makeHarness(
+      {},
+      { synchronousFrames: [[openedFrame('0'), data('0', 'kept '), data('1', 'too')]] }
+    )
+    harness.transport.start('0')
+    expect(outputText(harness)).toBe('kept ')
+    harness.transport.dispose()
+    expect(outputText(harness)).toBe('kept too')
+    expect(harness.output).toHaveLength(2)
+  })
+
+  test('a direct write follows the held output once the transport flushes it first', () => {
+    const harness = makeHarness(
+      {},
+      { synchronousFrames: [[openedFrame('0'), data('0', 'a'), data('1', 'b')]] }
+    )
+    harness.transport.start('0')
+    expect(outputText(harness)).toBe('a')
+    harness.transport.flushOutput()
+    expect(harness.timeline).toEqual(['output a', 'output b'])
+    harness.transport.dispose()
+  })
+
+  test('held output is written in chunks of at most 64 KiB, never held until its frame alone', () => {
+    const frames = Array.from({ length: 200 }, (_, index) => kibibyteFrame(index))
+    const harness = makeHarness({}, { synchronousFrames: [[openedFrame('0'), ...frames]] })
+    harness.transport.start('0')
+    // 200 KiB in one turn: the first KiB at once, then a write each time 64 KiB were held.
+    expect(harness.output.map((entry) => entry.text.length)).toEqual([1024, 65536, 65536, 65536])
+    harness.transport.dispose()
+    expect(harness.output.map((entry) => entry.text.length)).toEqual([
+      1024, 65536, 65536, 65536, 7168,
+    ])
   })
 
   test('a sequence gap surfaces a resync request instead of advancing silently', async () => {
