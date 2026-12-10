@@ -1614,6 +1614,7 @@ describe('fail-closed certification boundaries', () => {
       for (const file of [
         'evidence/evidence-candidate-certification.ts',
         'evidence/evidence-manifest.ts',
+        'evidence/junit.ts',
         'ci/integration-inventory.ts',
       ]) {
         mkdirSync(join(scratch, 'scripts', dirname(file)), { recursive: true })
@@ -1869,6 +1870,7 @@ test('a depth-one synthetic merge reports unavailable historical comparison with
     for (const file of [
       'evidence/evidence-candidate-certification.ts',
       'evidence/evidence-manifest.ts',
+      'evidence/junit.ts',
       'ci/integration-inventory.ts',
     ]) {
       mkdirSync(join(repo, 'scripts', dirname(file)), { recursive: true })
