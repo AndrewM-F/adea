@@ -96,6 +96,8 @@ mock.module('../../src/server/workspace-authorization', () => ({
 mock.module('../../src/server/event-cursor', () => ({
   encodeWorkspaceEventCursor: async (cursor: { sequence: number; workspaceId: string }) =>
     `c.${cursor.workspaceId}.${cursor.sequence}`,
+  encodeWorkspaceEventCursorPage: async (workspaceId: string, sequences: readonly number[]) =>
+    sequences.map((sequence) => `c.${workspaceId}.${sequence}`),
   decodeWorkspaceEventCursor: async (token: string, workspaceId: string) => {
     const [, tokenWorkspace, sequence] = token.split('.')
     if (tokenWorkspace !== workspaceId) return { ok: false, reason: 'foreign-workspace' }

@@ -105,6 +105,20 @@ export async function encodeWorkspaceEventCursor(
   return `${base64url(new TextEncoder().encode(payload))}.${await sign(payload, secret)}`
 }
 
+/** Sign a bounded event page in parallel without changing the order or the cursor format. */
+export function encodeWorkspaceEventCursorPage(
+  workspaceId: string,
+  sequences: readonly number[],
+  environment: Record<string, string | undefined> = runtimeEnvironment(),
+  issuedAtMs: number = Date.now()
+): Promise<(string | null)[]> {
+  return Promise.all(
+    sequences.map((sequence) =>
+      encodeWorkspaceEventCursor({ workspaceId, sequence }, environment, issuedAtMs)
+    )
+  )
+}
+
 /**
  * Verify a cursor. Every rejection is explicit: a client that presents a cursor
  * from another workspace, a forged one, an expired one, or a malformed one is

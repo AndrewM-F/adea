@@ -4,6 +4,7 @@ import { MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
 import {
   decodeWorkspaceEventCursor,
   encodeWorkspaceEventCursor,
+  encodeWorkspaceEventCursorPage,
   EVENT_CURSOR_LIFETIME_MS,
 } from '../src/server/event-cursor'
 import {
@@ -29,6 +30,29 @@ const workspaceId = 'aaaaaaaa-1111-4111-8111-111111111111'
 const otherWorkspaceId = 'bbbbbbbb-2222-4222-8222-222222222222'
 
 describe('workspace event cursor', () => {
+  test('a batch signs the same opaque cursors in event order', async () => {
+    const sequences = [17, 19, 20]
+    const issued = Date.now()
+    const tokens = await encodeWorkspaceEventCursorPage(workspaceId, sequences, environment, issued)
+    const expected = await Promise.all(
+      sequences.map((sequence) =>
+        encodeWorkspaceEventCursor({ workspaceId, sequence }, environment, issued)
+      )
+    )
+    expect(tokens).toEqual(expected)
+    const decoded = await Promise.all(
+      tokens.map((token) => decodeWorkspaceEventCursor(token!, workspaceId, environment))
+    )
+    expect(decoded).toEqual(
+      sequences.map((sequence) => ({ ok: true, cursor: { workspaceId, sequence } }))
+    )
+    expect(await encodeWorkspaceEventCursorPage(workspaceId, sequences, {}, issued)).toEqual([
+      null,
+      null,
+      null,
+    ])
+  })
+
   test('round-trips a sequence for its own workspace', async () => {
     const token = await encodeWorkspaceEventCursor({ sequence: 42, workspaceId }, environment)
     expect(token).not.toBeNull()
