@@ -1,4 +1,4 @@
-// `adea dev`: control a running Adea (Dev) desktop instance from any terminal or agent.
+// `adea dev` / `adea-dev`: control a running Adea (Dev) desktop instance from any terminal or agent.
 import {
   callDevControl,
   DevControlClientError,
@@ -7,24 +7,34 @@ import {
 } from '../dev-control'
 import { runDevMcpServer } from './dev-mcp'
 
-const DEV_CONTROL_USAGE = `adea dev: control a running Adea (Dev) instance without killing Herdr agents
+const DEV_CONTROL_USAGE = `adea-dev: control a running Adea (Dev) instance without killing Herdr agents
 
 Usage:
-  adea dev status [--skip-fetch] [--json]
-  adea dev pull [--no-restart] [--wait] [--json]
-  adea dev restart [--shell | --vite | --full] [--wait] [--json]
-  adea dev logs [--lines <n>] [--json]
-  adea dev focus [--json]
-  adea dev screenshot [--out <path>] [--base64] [--json]
-  adea dev runtime <operation> [<json-payload>] [--json]
-  adea dev ui state [--json]
-  adea dev ui navigate <path> [--hard] [--json]
-  adea dev ui reload [--json]
-  adea dev ui console [--level all|error|warn] [--limit <n>] [--json]
-  adea dev ui dom [<selector>] [--max <n>] [--json]
-  adea dev ui click <selector> [--json]
-  adea dev ui type <selector> <text> [--append] [--json]
-  adea dev mcp
+  adea-dev context [--json]
+  adea-dev status [--skip-fetch] [--json]
+  adea-dev pull [--no-restart] [--wait] [--json]
+  adea-dev restart [--shell | --vite | --full] [--wait] [--json]
+  adea-dev logs [--lines <n>] [--grep <str>] [--errors] [--no-noise] [--json]
+  adea-dev focus [--json]
+  adea-dev screenshot [--out <path>] [--base64] [--json]
+  adea-dev shell <cmd> [<json-args>] [--json]
+  adea-dev runtime list [<prefix>] [--json]
+  adea-dev runtime <operation> [<json-payload>] [--resource <json>] [--json]
+  adea-dev terminal list [--json]
+  adea-dev terminal read <id> [--lines <n>] [--json]
+  adea-dev terminal send <id> <text> [--enter] [--json]
+  adea-dev ui state [--json]
+  adea-dev ui snapshot [--filter <text>] [--max <n>] [--json]
+  adea-dev ui navigate <path> [--hard] [--json]
+  adea-dev ui reload [--json]
+  adea-dev ui console [--level all|error|warn] [--limit <n>] [--json]
+  adea-dev ui dom [<selector>] [--max <n>] [--json]
+  adea-dev ui click [<selector>] [--ref <id>] [--text <str>] [--label <str>] [--role <str>]
+  adea-dev ui type [<selector>] <text> [--ref <id>] [--label <str>] [--placeholder <str>] [--append] [--submit]
+  adea-dev ui key <key> [--meta] [--ctrl] [--alt] [--shift]
+  adea-dev ui wait [--selector <css>] [--text <str>] [--pathname <path>] [--timeout <ms>]
+  adea-dev ui eval <expression>
+  adea-dev mcp
 
 Options:
   --socket <path>   override control socket path (default: $ADEA_DEV_CONTROL_SOCKET)
@@ -76,6 +86,14 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
 
   try {
     switch (subcommand) {
+      case 'context': {
+        const result = await callDevControl<Record<string, unknown>>(socketPath, 'dev.context', {
+          skipFetch: !rest.includes('--fetch'),
+        })
+        io.out(JSON.stringify(result, null, 2))
+        return 0
+      }
+
       case 'status': {
         const result = await callDevControl<Record<string, unknown>>(socketPath, 'dev.status', {
           skipFetch: rest.includes('--skip-fetch'),
@@ -87,6 +105,7 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
           const herdr = (result.herdr ?? {}) as Record<string, unknown>
           io.out(`Adea (Dev) ${String(result.appVersion ?? '')} (pid ${String(result.pid ?? '')})`)
           io.out(`  socket:   ${String(result.socketPath ?? socketPath)}`)
+          if (result.cliPath) io.out(`  cli:      ${String(result.cliPath)}`)
           io.out(
             `  checkout: ${String(checkout.checkout ?? '')} (${String(checkout.shortHead ?? 'unknown')}${checkout.dirty ? ', dirty' : ''})`
           )
@@ -167,10 +186,16 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
       case 'logs': {
         const linesRaw = flagValue(rest, '--lines')
         const lines = linesRaw ? Number.parseInt(linesRaw, 10) : 100
+        const grep = flagValue(rest, '--grep')
         const result = await callDevControl<{ path: string; exists: boolean; lines: string[] }>(
           socketPath,
           'dev.logs',
-          { lines: Number.isFinite(lines) ? lines : 100 }
+          {
+            lines: Number.isFinite(lines) ? lines : 100,
+            ...(grep ? { grep } : {}),
+            errorsOnly: rest.includes('--errors'),
+            noNoise: rest.includes('--no-noise'),
+          }
         )
         if (asJson) {
           io.out(JSON.stringify(result, null, 2))
@@ -204,35 +229,135 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
         return 0
       }
 
-      case 'runtime': {
+      case 'shell': {
         const positional = stripFlags(rest, ['--socket'])
-        const operation = positional[0]
-        if (!operation) {
-          io.err('Usage: adea dev runtime <operation> [<json-payload>] [--json]')
+        const cmd = positional[0]
+        if (!cmd) {
+          io.err('Usage: adea-dev shell <cmd> [<json-args>] [--json]')
           return 1
         }
-        let payload: Record<string, unknown> = {}
-        if (positional[1]) {
-          payload = JSON.parse(positional[1]) as Record<string, unknown>
-        }
-        const result = await callDevControl(socketPath, 'runtime.execute', { operation, payload })
+        const args = positional[1]
+          ? (JSON.parse(positional[1]) as Record<string, unknown>)
+          : undefined
+        const result = await callDevControl(socketPath, 'shell.invoke', {
+          cmd,
+          ...(args ? { args } : {}),
+        })
         io.out(JSON.stringify(result, null, 2))
         return 0
+      }
+
+      case 'runtime': {
+        if (rest[0] === 'list') {
+          const positional = stripFlags(rest.slice(1), ['--socket'])
+          const prefix = positional[0]
+          const result = await callDevControl(socketPath, 'runtime.list', prefix ? { prefix } : {})
+          io.out(JSON.stringify(result, null, 2))
+          return 0
+        }
+        const positional = stripFlags(rest, ['--socket', '--resource'])
+        const operation = positional[0]
+        if (!operation) {
+          io.err(
+            'Usage: adea-dev runtime <operation> [<json-payload>] [--resource <json>] [--json]'
+          )
+          return 1
+        }
+        const payload = positional[1] ? (JSON.parse(positional[1]) as Record<string, unknown>) : {}
+        const resourceRaw = flagValue(rest, '--resource')
+        const resource = resourceRaw
+          ? (JSON.parse(resourceRaw) as Record<string, unknown>)
+          : undefined
+        const result = await callDevControl(socketPath, 'runtime.execute', {
+          operation,
+          payload,
+          ...(resource ? { resource } : {}),
+        })
+        io.out(JSON.stringify(result, null, 2))
+        return 0
+      }
+
+      case 'terminal': {
+        const action = rest[0]
+        const termRest = rest.slice(1)
+        const positional = stripFlags(termRest, ['--socket', '--lines'])
+        if (action === 'list') {
+          const result = await callDevControl(socketPath, 'terminal.list')
+          io.out(JSON.stringify(result, null, 2))
+          return 0
+        }
+        if (action === 'read') {
+          const terminalId = positional[0]
+          if (!terminalId) {
+            io.err('Usage: adea-dev terminal read <id> [--lines <n>] [--json]')
+            return 1
+          }
+          const linesRaw = flagValue(termRest, '--lines')
+          const lines = linesRaw ? Number.parseInt(linesRaw, 10) : 120
+          const result = await callDevControl<{ text: string }>(socketPath, 'terminal.read', {
+            terminalId,
+            lines: Number.isFinite(lines) ? lines : 120,
+          })
+          io.out(asJson ? JSON.stringify(result, null, 2) : result.text)
+          return 0
+        }
+        if (action === 'send') {
+          const terminalId = positional[0]
+          const text = positional[1]
+          if (!terminalId || text === undefined) {
+            io.err('Usage: adea-dev terminal send <id> <text> [--enter] [--json]')
+            return 1
+          }
+          const result = await callDevControl(socketPath, 'terminal.send', {
+            terminalId,
+            text,
+            enter: termRest.includes('--enter'),
+          })
+          io.out(JSON.stringify(result, null, 2))
+          return 0
+        }
+        io.err('Usage: adea-dev terminal <list | read | send>')
+        return 1
       }
 
       case 'ui': {
         const action = rest[0]
         const uiRest = rest.slice(1)
-        const positional = stripFlags(uiRest, ['--socket', '--level', '--limit', '--max'])
+        const positional = stripFlags(uiRest, [
+          '--socket',
+          '--level',
+          '--limit',
+          '--max',
+          '--filter',
+          '--ref',
+          '--text',
+          '--label',
+          '--placeholder',
+          '--role',
+          '--selector',
+          '--pathname',
+          '--timeout',
+        ])
         let method = ''
         let params: Record<string, unknown> = {}
         switch (action) {
           case 'state':
             method = 'ui.state'
             break
+          case 'snapshot': {
+            method = 'ui.snapshot'
+            const filter = flagValue(uiRest, '--filter')
+            const maxRaw = flagValue(uiRest, '--max')
+            const maxNodes = maxRaw ? Number.parseInt(maxRaw, 10) : undefined
+            params = {
+              ...(filter ? { filter } : {}),
+              ...(maxNodes && Number.isFinite(maxNodes) ? { maxNodes } : {}),
+            }
+            break
+          }
           case 'navigate':
             if (!positional[0]) {
-              io.err('Usage: adea dev ui navigate <path> [--hard]')
+              io.err('Usage: adea-dev ui navigate <path> [--hard]')
               return 1
             }
             method = 'ui.navigate'
@@ -262,40 +387,116 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
             }
             break
           }
-          case 'click':
-            if (!positional[0]) {
-              io.err('Usage: adea dev ui click <selector>')
+          case 'click': {
+            const ref = flagValue(uiRest, '--ref')
+            const text = flagValue(uiRest, '--text')
+            const ariaLabel = flagValue(uiRest, '--label')
+            const role = flagValue(uiRest, '--role')
+            const selector = flagValue(uiRest, '--selector') ?? positional[0]
+            if (!ref && !text && !ariaLabel && !role && !selector) {
+              io.err(
+                'Usage: adea-dev ui click [<selector>] [--ref <id>] [--text <str>] [--label <str>] [--role <str>]'
+              )
               return 1
             }
             method = 'ui.click'
-            params = { selector: positional[0] }
+            params = {
+              ...(ref ? { ref } : {}),
+              ...(text ? { text } : {}),
+              ...(ariaLabel ? { ariaLabel } : {}),
+              ...(role ? { role } : {}),
+              ...(selector ? { selector } : {}),
+            }
             break
-          case 'type':
-            if (!positional[0] || positional[1] === undefined) {
-              io.err('Usage: adea dev ui type <selector> <text> [--append]')
+          }
+          case 'type': {
+            const ref = flagValue(uiRest, '--ref')
+            const ariaLabel = flagValue(uiRest, '--label')
+            const placeholder = flagValue(uiRest, '--placeholder')
+            const explicitSelector = flagValue(uiRest, '--selector')
+            const hasFlagTarget = Boolean(ref || ariaLabel || placeholder || explicitSelector)
+            const selector = explicitSelector ?? (!hasFlagTarget ? positional[0] : undefined)
+            const text = hasFlagTarget ? positional[0] : positional[1]
+            if ((!hasFlagTarget && !selector) || text === undefined) {
+              io.err(
+                'Usage: adea-dev ui type [<selector>] <text> [--ref <id>] [--label <str>] [--placeholder <str>] [--append] [--submit]'
+              )
               return 1
             }
             method = 'ui.type'
             params = {
-              selector: positional[0],
-              text: positional[1],
+              ...(ref ? { ref } : {}),
+              ...(ariaLabel ? { ariaLabel } : {}),
+              ...(placeholder ? { placeholder } : {}),
+              ...(selector ? { selector } : {}),
+              text,
               clear: !uiRest.includes('--append'),
+              submit: uiRest.includes('--submit'),
             }
             break
+          }
+          case 'key': {
+            const key = positional[0]
+            if (!key) {
+              io.err('Usage: adea-dev ui key <key> [--meta] [--ctrl] [--alt] [--shift]')
+              return 1
+            }
+            method = 'ui.key'
+            params = {
+              key,
+              meta: uiRest.includes('--meta'),
+              ctrl: uiRest.includes('--ctrl'),
+              alt: uiRest.includes('--alt'),
+              shift: uiRest.includes('--shift'),
+            }
+            break
+          }
+          case 'wait': {
+            const selector = flagValue(uiRest, '--selector')
+            const text = flagValue(uiRest, '--text')
+            const pathname = flagValue(uiRest, '--pathname')
+            const timeoutRaw = flagValue(uiRest, '--timeout')
+            const timeoutMs = timeoutRaw ? Number.parseInt(timeoutRaw, 10) : undefined
+            if (!selector && !text && !pathname) {
+              io.err(
+                'Usage: adea-dev ui wait [--selector <css>] [--text <str>] [--pathname <path>] [--timeout <ms>]'
+              )
+              return 1
+            }
+            method = 'ui.wait'
+            params = {
+              ...(selector ? { selector } : {}),
+              ...(text ? { text } : {}),
+              ...(pathname ? { pathname } : {}),
+              ...(timeoutMs && Number.isFinite(timeoutMs) ? { timeoutMs } : {}),
+            }
+            break
+          }
+          case 'eval': {
+            const expression = positional.join(' ')
+            if (!expression) {
+              io.err('Usage: adea-dev ui eval <expression>')
+              return 1
+            }
+            method = 'ui.eval'
+            params = { expression }
+            break
+          }
           default:
             io.err(
-              `Unknown ui action "${String(action ?? '')}". Use state, navigate, reload, console, dom, click, or type.`
+              `Unknown ui action "${String(action ?? '')}". Use state, snapshot, navigate, reload, console, dom, click, type, key, wait, or eval.`
             )
             return 1
         }
-        const result = await callDevControl(socketPath, method, params)
+        const timeoutMs = method === 'ui.wait' ? 35_000 : 15_000
+        const result = await callDevControl(socketPath, method, params, { timeoutMs })
         io.out(JSON.stringify(result, null, 2))
         return 0
       }
 
       default:
-        io.err(`Unknown adea dev subcommand: ${subcommand}`)
-        io.err('Run `adea dev --help` for usage.')
+        io.err(`Unknown adea-dev subcommand: ${subcommand}`)
+        io.err('Run `adea-dev --help` for usage.')
         return 1
     }
   } catch (error) {
@@ -303,7 +504,7 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
       if (asJson) {
         io.out(JSON.stringify({ ok: false, error: { code: error.code, message: error.message } }))
       } else {
-        io.err(`adea dev: ${error.message}`)
+        io.err(`adea-dev: ${error.message}`)
       }
       return 1
     }
@@ -311,7 +512,7 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
     if (asJson) {
       io.out(JSON.stringify({ ok: false, error: { code: 'error', message } }))
     } else {
-      io.err(`adea dev: ${message}`)
+      io.err(`adea-dev: ${message}`)
     }
     return 1
   }

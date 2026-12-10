@@ -334,7 +334,17 @@ export function createStdioAcpDriver(
       try {
         child = Bun.spawn(argv, {
           cwd: input.cwd,
-          env: { ...launch.env, ...isolation.env } as Record<string, string>,
+          env: {
+            ...launch.env,
+            ...isolation.env,
+            ...(process.env.ADEA_DEV_CONTROL_SOCKET
+              ? { ADEA_DEV_CONTROL_SOCKET: process.env.ADEA_DEV_CONTROL_SOCKET }
+              : {}),
+            ...(process.env.ADEA_DEV_CLI ? { ADEA_DEV_CLI: process.env.ADEA_DEV_CLI } : {}),
+            ...(process.env.ADEA_DEV_WORKTREE_PATH
+              ? { ADEA_DEV_WORKTREE_PATH: process.env.ADEA_DEV_WORKTREE_PATH }
+              : {}),
+          } as Record<string, string>,
           stdin: 'pipe',
           stdout: 'pipe',
           stderr: 'ignore',
@@ -406,7 +416,7 @@ export function createStdioAcpDriver(
       // The Design app's MCP servers, to a harness that takes Streamable HTTP servers; any other
       // gets none, as before. The harness connects to and signs in to each one itself.
       const mcpCapabilities = (agentCapabilities['mcpCapabilities'] ?? {}) as Json
-      const mcpServers =
+      const httpMcpServers: Json[] =
         mcpCapabilities['http'] === true
           ? (input.mcpServers ?? []).map((server) => ({
               type: 'http',
@@ -415,6 +425,25 @@ export function createStdioAcpDriver(
               headers: [],
             }))
           : []
+      // In Adea (Dev), attach the local stdio MCP server so every ACP harness can inspect and
+      // drive the running app without extra configuration.
+      const devControlMcpServers: Json[] =
+        process.env.ADEA_DEV_CONTROL_SOCKET && process.env.ADEA_DEV_CLI
+          ? [
+              {
+                name: 'adea-dev',
+                command: process.env.ADEA_DEV_CLI,
+                args: ['mcp'],
+                env: [
+                  {
+                    name: 'ADEA_DEV_CONTROL_SOCKET',
+                    value: process.env.ADEA_DEV_CONTROL_SOCKET,
+                  },
+                ],
+              },
+            ]
+          : []
+      const mcpServers = [...httpMcpServers, ...devControlMcpServers]
       // An earlier conversation reopens through ACP `session/resume` where the harness offers it
       // (OpenCode), else `session/load` (pi-acp). Load replays the history as updates; nobody
       // subscribes before the start returns, so the transcript does not repeat it.

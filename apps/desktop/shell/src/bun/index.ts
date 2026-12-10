@@ -79,12 +79,14 @@ import {
 } from '../dev-runtime/channel/identity-commands'
 import { createChannelAuthority, INTERNAL_DISPATCH_MARKER } from '../dev-runtime/channel/authority'
 import {
+  DEV_CONTROL_CLI_ENV,
   DEV_CONTROL_FULL_RESTART_EXIT_CODE,
   DEV_CONTROL_SHELL_RESTART_EXIT_CODE,
   DEV_CONTROL_SOCKET_ENV,
   createDevControlHandlers,
   createDevControlUiBridge,
   devControlSocketPath,
+  ensureDevControlShim,
   serveDevControl,
   type DevControlServer,
   type DevControlUiBridge,
@@ -1604,7 +1606,14 @@ let devControlUiBridge: DevControlUiBridge | undefined
 let devControlServer: DevControlServer | undefined
 if (process.env.ADEA_CLIENT_DEV_URL) {
   const controlSocket = devControlSocketPath(DATA_DIR)
+  const devCheckout = process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd()
   process.env[DEV_CONTROL_SOCKET_ENV] = controlSocket
+  const shimPath = ensureDevControlShim({
+    checkout: devCheckout,
+    socketPath: controlSocket,
+    log: shellLog,
+  })
+  if (shimPath) process.env[DEV_CONTROL_CLI_ENV] = shimPath
   devControlUiBridge = createDevControlUiBridge({
     publish: (event, payload) => gateway.publish(event, payload),
   })
@@ -1615,7 +1624,8 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
       pid: process.pid,
       dataDir: DATA_DIR,
       socketPath: controlSocket,
-      checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
+      ...(shimPath ? { shimPath } : {}),
+      checkout: devCheckout,
       viteUrl: process.env.ADEA_CLIENT_DEV_URL,
       shellPort: PORT,
       isWindowFocused: () => desktopWindowFocused,
@@ -1653,6 +1663,38 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
         }
       },
       dispatchRuntime: (command) => authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
+      invokeShell: (cmd, args) => Promise.resolve(baseInvoke(cmd, args)),
+      terminals: {
+        list: () =>
+          [...coreHost.terminals().values()].map((record) => ({
+            id: record.name?.startsWith('adea-') ? record.name.slice(5) : record.address,
+            ...(record.name ? { name: record.name } : {}),
+            address: record.address,
+            state: record.state,
+            ...(record.cwd ? { cwd: record.cwd } : {}),
+            ...(record.pid != null ? { pid: record.pid } : {}),
+            ...(record.labels?.['adea.session']
+              ? { sessionId: record.labels['adea.session'] }
+              : {}),
+            ...(record.labels?.['adea.worktree']
+              ? { worktreeId: record.labels['adea.worktree'] }
+              : {}),
+            ...(record.status?.state ? { agentStatus: record.status.state } : {}),
+          })),
+        read: async (terminalAddressOrId, lines = 120) => {
+          const match = [...coreHost.terminals().values()].find(
+            (record) =>
+              record.address === terminalAddressOrId ||
+              record.name === terminalAddressOrId ||
+              record.name === `adea-${terminalAddressOrId}`
+          )
+          const address = match?.address ?? terminalAddressOrId
+          const result = await coreHost
+            .connection()
+            .request<{ text: string }>('terminal.read', { terminal: address, lines })
+          return result.text
+        },
+      },
       uiBridge: devControlUiBridge,
     }),
     { log: shellLog }

@@ -466,6 +466,10 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
           ...(process.env.ADEA_DEV_CONTROL_SOCKET
             ? { ADEA_DEV_CONTROL_SOCKET: process.env.ADEA_DEV_CONTROL_SOCKET }
             : {}),
+          ...(process.env.ADEA_DEV_CLI ? { ADEA_DEV_CLI: process.env.ADEA_DEV_CLI } : {}),
+          ...(process.env.ADEA_DEV_WORKTREE_PATH
+            ? { ADEA_DEV_WORKTREE_PATH: process.env.ADEA_DEV_WORKTREE_PATH }
+            : {}),
           ...spec.env,
           TERM: 'xterm-256color',
           COLORTERM: 'truecolor',
