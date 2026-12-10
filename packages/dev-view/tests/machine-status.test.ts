@@ -7,6 +7,7 @@ import { createRoot } from 'solid-js'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import {
   MACHINE_STATUS_POLL_MS,
+  SIDEBAR_MACHINE_STATUS_POLL_MS,
   createMachineStatus,
   createMachineStatusPoll,
   machineStatusFor,
@@ -115,6 +116,34 @@ describe('the one machine status', () => {
           ?.run()
         await new Promise((resolve) => realSetTimeout(resolve, 5))
         expect(machineStatusFor(scope).connectionOf('vm103')).toBe('unreachable')
+        dispose()
+      })
+    } finally {
+      globalThis.setTimeout = realSetTimeout
+    }
+  })
+
+  test('the sidebar reads the list every five seconds, Settings every second', async () => {
+    expect(SIDEBAR_MACHINE_STATUS_POLL_MS).toBe(5_000)
+    expect(MACHINE_STATUS_POLL_MS).toBe(1_000)
+    const scope = { ...SCOPE, workspaceId: '00000000-0000-4000-8000-0000000000c3' }
+    const realSetTimeout = globalThis.setTimeout
+    const delays: number[] = []
+    globalThis.setTimeout = ((run: () => void, ms: number) => {
+      delays.push(ms)
+      return 0 as unknown as ReturnType<typeof setTimeout>
+    }) as typeof setTimeout
+    try {
+      await createRoot(async (dispose) => {
+        createMachineStatusPoll({
+          scope: () => scope,
+          active: () => true,
+          intervalMs: SIDEBAR_MACHINE_STATUS_POLL_MS,
+          read: async () => [],
+        })
+        await Promise.resolve()
+        expect(delays).toContain(SIDEBAR_MACHINE_STATUS_POLL_MS)
+        expect(delays).not.toContain(MACHINE_STATUS_POLL_MS)
         dispose()
       })
     } finally {

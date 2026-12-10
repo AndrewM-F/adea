@@ -30,6 +30,13 @@ const CONNECTIONS: ReadonlySet<string> = new Set([
  */
 export const MACHINE_STATUS_POLL_MS = 1_000
 
+/**
+ * How often the sidebar reads the machine list while it lists a machine. Settings keeps the faster
+ * cadence while it is open, so a drop shows there within a second; the sidebar's own read only
+ * catches up when no other surface is reading.
+ */
+export const SIDEBAR_MACHINE_STATUS_POLL_MS = 5_000
+
 type Observed = Readonly<{ connection: MachineConnection; startedAt: number }>
 
 export type MachineStatus = Readonly<{
@@ -105,9 +112,9 @@ export function machineStatusFor(scope: Scope): MachineStatus {
 }
 
 /**
- * Reads the machine list on a short interval while `active` holds (a surface shows a machine) and
- * the window is visible, and hands each read to the shared status. `read` resolves undefined when
- * the list cannot be read; the last state stays then.
+ * Reads the machine list on a short interval (`intervalMs`, else MACHINE_STATUS_POLL_MS) while
+ * `active` holds (a surface shows a machine) and the window is visible, and hands each read to the
+ * shared status. `read` resolves undefined when the list cannot be read; the last state stays then.
  */
 export function createMachineStatusPoll(input: {
   scope: () => Scope | undefined
@@ -115,6 +122,7 @@ export function createMachineStatusPoll(input: {
   read: (
     scope: Scope
   ) => Promise<readonly Readonly<{ name?: unknown; state?: unknown }>[] | undefined>
+  intervalMs?: number
   now?: () => number
 }) {
   const now = input.now ?? Date.now
@@ -126,7 +134,7 @@ export function createMachineStatusPoll(input: {
       const items = await input.read(scope)
       if (items) machineStatusFor(scope).observe(items, startedAt)
     },
-    () => (input.active() ? MACHINE_STATUS_POLL_MS : false),
+    () => (input.active() ? (input.intervalMs ?? MACHINE_STATUS_POLL_MS) : false),
     { immediate: false }
   )
 }
