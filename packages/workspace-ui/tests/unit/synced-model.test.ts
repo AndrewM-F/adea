@@ -192,6 +192,26 @@ test('the storage meter reads as a share and a sentence, and is absent without u
   expect(syncedStorage({ usedBytes: 1, quotaBytes: 0 })).toBeNull()
 })
 
+test('the time reads in the time zone the machine has now', async () => {
+  const instant = '2026-11-01T12:00:00Z'
+  const now = new Date(instant)
+  const timeIn = (timeZone: string) =>
+    `Today, ${new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone }).format(new Date(instant))}`
+  const realZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+  expect(syncedWhen(instant, now)).toBe(timeIn(realZone))
+  const original = Intl.DateTimeFormat.prototype.resolvedOptions
+  Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions() {
+    return { ...original.call(this), timeZone: 'Pacific/Auckland' }
+  }
+  try {
+    // A zone change reaches the page between tasks: the next task reads the zone again.
+    await Promise.resolve()
+    expect(syncedWhen(instant, now)).toBe(timeIn('Pacific/Auckland'))
+  } finally {
+    Intl.DateTimeFormat.prototype.resolvedOptions = original
+  }
+})
+
 test('times read as today, yesterday or a date', () => {
   const now = new Date(2026, 10, 1, 15, 0)
   expect(syncedWhen(new Date(2026, 10, 1, 9, 12).toISOString(), now)).toBe('Today, 09:12')

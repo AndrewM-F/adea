@@ -10,6 +10,7 @@ import {
   reuseGrouping,
   leafGroups,
   sortProjectLeaves,
+  zonedDateFormat,
   type NavLeaf,
   type NavProject,
   type NavWorkspace,
@@ -292,5 +293,77 @@ describe('grouping identity', () => {
       grouping.groups.find((group) => group.status === 'running')
     expect(running(next)).toBe(running(first))
     expect(reuseGrouping(first, groupTree([a, b], 'project')).mode).toBe('project')
+  })
+})
+
+describe('recent sorts', () => {
+  test('read each leaf time once per sort, and keep the most recent first with id ties', () => {
+    const leaves = Array.from({ length: 500 }, (_, index) =>
+      leaf({
+        id: `leaf-${String(index).padStart(3, '0')}`,
+        status: index % 2 ? 'idle' : 'running',
+        lastActivityAt: new Date(
+          Date.UTC(2026, 9, 5) + ((index * 7919) % 500) * 60_000
+        ).toISOString(),
+      })
+    )
+    const sample = [project({ id: 'adea', leaves })]
+    const realParse = Date.parse
+    let parses = 0
+    Date.parse = (value: string) => {
+      parses++
+      return realParse(value)
+    }
+    let recent: ReturnType<typeof groupTree>
+    let status: ReturnType<typeof groupTree>
+    try {
+      recent = groupTree(sample, 'recent')
+      const recentParses = parses
+      parses = 0
+      status = groupTree(sample, 'status')
+      expect(recentParses).toBeLessThanOrEqual(leaves.length)
+      expect(parses).toBeLessThanOrEqual(leaves.length)
+    } finally {
+      Date.parse = realParse
+    }
+    const expected = leaves
+      .map((item) => ({ id: item.id, time: realParse(item.lastActivityAt) }))
+      .toSorted((left, right) => right.time - left.time || left.id.localeCompare(right.id))
+      .map((item) => item.id)
+    if (recent!.mode !== 'recent') throw new Error('expected recent grouping')
+    expect(recent!.items.map((entry) => entry.leaf.id)).toEqual(expected)
+    if (status!.mode !== 'status') throw new Error('expected status grouping')
+    const running = status!.groups.find((group) => group.status === 'running')!
+    expect(running.items.map((entry) => entry.leaf.id)).toEqual(
+      expected.filter((id) => leaves.find((item) => item.id === id)!.status === 'running')
+    )
+  })
+})
+
+describe('zonedDateFormat', () => {
+  test('formats in the zone the machine has now, and follows a change on the next task', async () => {
+    const instant = new Date('2026-01-01T00:00:00Z')
+    const options = { hour: 'numeric', minute: '2-digit' } as const
+    const realZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+    const inZone = (timeZone: string) =>
+      new Intl.DateTimeFormat('en-US', { ...options, timeZone }).format(instant)
+    expect(zonedDateFormat('test-clock', 'en-US', options).format(instant)).toBe(inZone(realZone))
+    // Within one task a formatter is reused rather than rebuilt for each row.
+    expect(zonedDateFormat('test-clock', 'en-US', options)).toBe(
+      zonedDateFormat('test-clock', 'en-US', options)
+    )
+    const original = Intl.DateTimeFormat.prototype.resolvedOptions
+    Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions() {
+      return { ...original.call(this), timeZone: 'Pacific/Auckland' }
+    }
+    try {
+      // A zone change reaches the page between tasks, so the next task reads the zone again.
+      await Promise.resolve()
+      expect(zonedDateFormat('test-clock', 'en-US', options).format(instant)).toBe(
+        inZone('Pacific/Auckland')
+      )
+    } finally {
+      Intl.DateTimeFormat.prototype.resolvedOptions = original
+    }
   })
 })

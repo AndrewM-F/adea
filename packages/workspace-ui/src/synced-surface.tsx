@@ -234,6 +234,14 @@ function Preview(props: {
   )
 }
 
+/** Every field of a synced item is a string, number or boolean, so equal fields mean equal rows. */
+function sameSyncedItem(previous: SyncedItem, next: SyncedItem): boolean {
+  const keys = Object.keys(next) as (keyof SyncedItem)[]
+  return (
+    keys.length === Object.keys(previous).length && keys.every((key) => previous[key] === next[key])
+  )
+}
+
 function ItemTable(props: {
   items: readonly SyncedItem[]
   selectedId: string | undefined
@@ -244,10 +252,11 @@ function ItemTable(props: {
 }) {
   const authorLabel = createMemo(() => syncedAuthorLabeler(props.snapshot, props.machines))
   // A refresh reads every item afresh; keying rows by id keeps each row (and a focused button)
-  // in place and updates only what changed in it.
+  // in place, and an item whose fields are unchanged updates nothing in it (no dates re-formatted).
   const itemRows = keyedRows(
     () => props.items,
-    (item) => item.id
+    (item) => item.id,
+    sameSyncedItem
   )
   return (
     <div class="overflow-x-auto rounded-lg border">

@@ -2,6 +2,7 @@
 // behind it are tested without a DOM (adea-ai/adea#1867). No key, cipher or keyring words here.
 import type { SyncedItem, SyncedKind, SyncedSnapshot } from '@adea-ai/api-client/synced-library'
 import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
+import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 
 import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
 
@@ -33,13 +34,14 @@ export function syncedWhen(iso: string, now: Date = new Date()): string {
   if (Number.isNaN(at.getTime())) return ''
   const days = Math.round((startOfDay(now) - startOfDay(at)) / 86_400_000)
   if (days === 0)
-    return `Today, ${at.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+    return `Today, ${zonedDateFormat('synced-time', 'en', { hour: '2-digit', minute: '2-digit', hour12: false }).format(at)}`
   if (days === 1) return 'Yesterday'
-  return at.toLocaleDateString('en', {
+  const sameYear = at.getFullYear() === now.getFullYear()
+  return zonedDateFormat(sameYear ? 'synced-day' : 'synced-day-year', 'en', {
     month: 'short',
     day: 'numeric',
-    ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-  })
+    ...(sameYear ? {} : { year: 'numeric' }),
+  }).format(at)
 }
 
 /** "Last synced 2 minutes ago", or that nothing has synced from a device yet. */
