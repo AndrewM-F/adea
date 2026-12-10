@@ -25,7 +25,13 @@ SDK, a telemetry beacon or a credential read that this page does not list.
   plan is left. Codex's sign-in file and Claude Code's credentials file (Linux and Windows) are read
   when Home opens, with no click, since reading them prompts nothing; turn either off in Settings,
   Providers, Usage limits, and that choice is kept. The macOS Keychain, Cursor and OpenCode sign-ins
-  are read only after you click Connect on that row, and that click is remembered.
+  are read only after you click Connect on that row, and that click is remembered. MiniMax,
+  DeepSeek, OpenRouter, Moonshot and Kilo limits also wait for Connect. Adea can show that a
+  possible sign-in exists before Connect without reading the contents of its files or the value
+  of a provider environment variable. After Connect, Adea reads only the matching provider's
+  entry from a supported harness sign-in (Pi, OpenCode, or Kilo for Kilo), a matching environment
+  variable, or a key you pasted into Adea. It sends the selected key to that provider only to
+  request plan usage or a credit balance. Turning the row off stops new reads and requests.
 
 No account is needed. Without one, the app talks only to the hosts below that a feature you use
 needs.
@@ -45,8 +51,8 @@ explicit opt-in:
 
 An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's, as
 acceptance and certification runs use) never looks for or reads the machine's real Claude Code,
-Codex, Cursor or OpenCode sign-ins, even after Connect. Only a key or cookie pasted into that
-profile is used, and it never runs another tool's sign-in. The Adea (Dev) developer app keeps its
+Codex, Cursor, Pi, OpenCode or Kilo sign-ins, even after Connect. It also ignores provider
+environment keys. Only a key or cookie pasted into that profile is used, and it never runs another tool's sign-in. The Adea (Dev) developer app keeps its
 own data directory but is not an isolated profile: it reads them like the default install.
 
 ## Hosts Adea contacts
@@ -71,6 +77,10 @@ when you click it. `install` means an installer you started downloads from it. R
 | `chatgpt.com`                                        | fetch   | Usage limits for Codex, when Home opens; sends your Codex sign-in to OpenAI only. Codex installer (install).                                                                                                           |
 | `cursor.com`                                         | fetch   | Usage limits for Cursor, after Connect; sends your Cursor sign-in to Cursor only. Cursor's newest build, read from its public installer while Settings, Harnesses is open; off with the switch below. Homepage (link). |
 | `opencode.ai`                                        | fetch   | Usage limits for OpenCode Go, after Connect; sends your OpenCode key to OpenCode only. Homepage (link).                                                                                                                |
+| `api.minimax.io`                                     | fetch   | After Connect, requests MiniMax Token Plan usage with your MiniMax key.                                                                                                                                                |
+| `api.deepseek.com`                                   | fetch   | After Connect, requests the DeepSeek credit balance with your DeepSeek key.                                                                                                                                            |
+| `api.moonshot.ai`                                    | fetch   | After Connect, requests the Moonshot credit balance with your Moonshot key.                                                                                                                                            |
+| `api.kilo.ai`                                        | fetch   | After Connect, requests the Kilo credit balance with your Kilo key.                                                                                                                                                    |
 | `duckduckgo.com`                                     | link    | The Dev view browser searches here when you type words instead of an address.                                                                                                                                          |
 | `gitbutler.com`                                      | link    | GitButler's homepage.                                                                                                                                                                                                  |
 | `dl.flathub.org`                                     | install | Linux: Flatpak downloads GitButler's verified Flathub app from it, after you click Install GitButler.                                                                                                                  |
@@ -94,7 +104,7 @@ when you click it. `install` means an installer you started downloads from it. R
 | `console.groq.com`                                   | link    | Where to create a Groq key.                                                                                                                                                                                            |
 | `console.mistral.ai`                                 | link    | Where to create a Mistral key.                                                                                                                                                                                         |
 | `platform.deepseek.com`                              | link    | Where to create a DeepSeek key.                                                                                                                                                                                        |
-| `openrouter.ai`                                      | link    | Where to create an OpenRouter key.                                                                                                                                                                                     |
+| `openrouter.ai`                                      | fetch   | After Connect, requests OpenRouter limits or credit balance; sends its key to OpenRouter only. Also links to key setup.                                                                                                |
 | `doc.rust-lang.org`                                  | link    | Sample links in the chat view's built-in previews.                                                                                                                                                                     |
 | `www.w3.org`                                         | link    | XML namespace names in SVG markup; never requested.                                                                                                                                                                    |
 | `www.figma.com`                                      | link    | Design app: Figma canvases you add open here, in the Dev view browser or your own browser.                                                                                                                             |
@@ -140,7 +150,7 @@ setting and so also applies to the GitButler app. Keep leaves it as it is.
 
 | What                                                                                  | Where in the code                                                                                                    | When                                                   |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Claude Code, Codex, Cursor and OpenCode sign-ins                                      | `apps/desktop/shell/src/usage-limits.ts`                                                                             | See Usage limits; never in an isolated profile         |
+| Claude Code, Codex, Cursor, Pi, OpenCode and Kilo sign-ins                            | `apps/desktop/shell/src/usage-limits.ts`                                                                             | See Usage limits; never in an isolated profile         |
 | Browser cookies (Chrome, Firefox, Safari profiles)                                    | `apps/desktop/shell/src/dev-runtime/browser/cookie-sources.ts`                                                       | Only when you import cookies into the Dev view browser |
 | Adea's own sign-in in the system keychain                                             | `apps/desktop/shell/src/desktop-auth-store.ts`                                                                       | When you sign in to an Adea account                    |
 | Adea's own credential vault in the system keychain                                    | `apps/desktop/shell/src/dev-runtime/vault.ts`                                                                        | When a connection you saved is used                    |

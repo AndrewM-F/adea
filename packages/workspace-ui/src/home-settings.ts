@@ -411,6 +411,80 @@ export function homeGaugeRows<T>(items: readonly T[]): T[][] {
   return rows
 }
 
+type UsageAlignable = Readonly<{
+  kind?: 'subscription' | 'api_credits'
+  family?: string
+}>
+
+export type HomeUsageSections<T> = Readonly<{
+  subscriptions: readonly (readonly (T | undefined)[])[]
+  apiCredits: readonly (readonly (T | undefined)[])[]
+  columns: ReturnType<typeof homeGaugeColumns>
+}>
+
+/**
+ * Splits Home's Usage left items into subscriptions (top) and API credits (bottom). When both
+ * exist, an API-credit account whose `family` matches a subscription is placed in the same column
+ * directly underneath it; unmatched items fill open slots in order.
+ */
+export function homeUsageSections<T extends UsageAlignable>(
+  items: readonly T[]
+): HomeUsageSections<T> {
+  const subs = items.filter((item) => item.kind !== 'api_credits')
+  const apis = items.filter((item) => item.kind === 'api_credits')
+  if (subs.length === 0) {
+    return {
+      subscriptions: [],
+      apiCredits: homeGaugeRows(apis),
+      columns: homeGaugeColumns(apis.length),
+    }
+  }
+  if (apis.length === 0) {
+    return {
+      subscriptions: homeGaugeRows(subs),
+      apiCredits: [],
+      columns: homeGaugeColumns(subs.length),
+    }
+  }
+  const subCols: (T | undefined)[] = [...subs]
+  const apiCols: (T | undefined)[] = Array.from({ length: subs.length })
+  const unmatched: T[] = []
+  for (const api of apis) {
+    const matchIndex =
+      api.family !== undefined
+        ? subCols.findIndex(
+            (sub, index) => sub?.family === api.family && apiCols[index] === undefined
+          )
+        : -1
+    if (matchIndex >= 0) apiCols[matchIndex] = api
+    else unmatched.push(api)
+  }
+  let slot = 0
+  for (const api of unmatched) {
+    while (slot < apiCols.length && apiCols[slot] !== undefined) slot += 1
+    if (slot < apiCols.length) {
+      apiCols[slot] = api
+    } else {
+      subCols.push(undefined)
+      apiCols.push(api)
+    }
+  }
+  const columns = homeGaugeColumns(subCols.length)
+  const chunk = (list: readonly (T | undefined)[]) => {
+    const rows: (T | undefined)[][] = []
+    for (let index = 0; index < list.length; index += columns) {
+      const slice = list.slice(index, index + columns)
+      if (slice.some((entry) => entry !== undefined)) rows.push(slice)
+    }
+    return rows
+  }
+  return {
+    subscriptions: chunk(subCols),
+    apiCredits: chunk(apiCols),
+    columns,
+  }
+}
+
 /**
  * How many subscriptions Usage left shows for `rows` visible rows: one per
  * bar, or a full row of gauges each. The header link counts the rest.

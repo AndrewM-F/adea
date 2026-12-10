@@ -42,9 +42,8 @@ import {
 import { Dynamic, type JSX } from '@solidjs/web'
 import {
   formatHomeClock,
-  homeGaugeColumns,
   homeGaugeLabel,
-  homeGaugeRows,
+  homeUsageSections,
   homeUsageShown,
   HOME_WIDGETS,
   homeGreeting,
@@ -114,7 +113,14 @@ export type HomeRow = Readonly<{
 export type HomeUsage = Readonly<{
   id: string
   label: string
-  percentLeft: number
+  /** Subscription quota vs API credit balance (defaults to `'subscription'`). */
+  kind?: 'subscription' | 'api_credits'
+  /** Provider family key used to align subscription and API columns on Home. */
+  family?: string
+  /** 0–100 remaining when the provider has a percentage window or credit limit. */
+  percentLeft?: number
+  /** Formatted credit/cash balance when the provider reports a balance (e.g. `"$14.20"`). */
+  balanceLabel?: string
   resets?: string
 }>
 
@@ -320,11 +326,36 @@ const toneSummary = (rows: readonly HomeRow[]) => {
   return [...counts].map(([name, count]) => `${count} ${name}`).join(', ')
 }
 
+function UsageBarRow(row: HomeUsage) {
+  return (
+    <div class="flex min-w-0 flex-col gap-1 px-2 pb-1" title={row.resets}>
+      <span class="flex min-w-0 items-baseline gap-2 text-sm">
+        <span class="truncate">{row.label}</span>
+        <span class="ms-auto font-semibold tabular-nums">
+          {row.balanceLabel ??
+            (row.percentLeft !== undefined ? `${Math.round(row.percentLeft)}%` : '—')}
+        </span>
+      </span>
+      <Show when={row.percentLeft !== undefined}>
+        <Progress
+          aria-label={`${row.label} left`}
+          hideValue
+          value={Math.max(0, Math.min(100, row.percentLeft ?? 0))}
+        />
+      </Show>
+    </div>
+  )
+}
+
 /**
- * One subscription as a compact semicircle with its remaining percentage and short name.
+ * One subscription or API credit account as a compact semicircle (or balance tile when there is
+ * no percentage denominator) with its short name.
  */
 function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
-  const value = () => Math.round(Math.max(0, Math.min(100, props.usage.percentLeft)))
+  const hasPercent = () => props.usage.percentLeft !== undefined
+  const value = () => Math.round(Math.max(0, Math.min(100, props.usage.percentLeft ?? 0)))
+  const shortLabel = () => homeGaugeLabel(props.usage.label)
+  const tooltip = () => [props.usage.label, props.usage.resets].filter(Boolean).join(' · ')
   // Accent while a quarter is left, warning under it, danger under a tenth.
   return (
     <Button
@@ -333,17 +364,36 @@ function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
       class="h-auto w-full min-w-0 flex-col"
       onClick={props.onOpen}
     >
-      <Meter
-        shape="semicircle"
-        value={value()}
-        low={10}
-        high={24}
-        optimum={100}
-        label={homeGaugeLabel(props.usage.label)}
-        aria-valuetext={`${value()}% left`}
-        title={[props.usage.label, props.usage.resets].filter(Boolean).join(' · ')}
-        class="my-1.5 w-full"
-      />
+      <Show
+        when={hasPercent()}
+        fallback={
+          <div
+            class="my-1.5 flex w-full min-w-0 flex-col items-center justify-center gap-0.5 py-1"
+            title={tooltip()}
+          >
+            <span class="truncate text-sm font-semibold tabular-nums text-foreground">
+              {props.usage.balanceLabel ?? '—'}
+            </span>
+            <span class="truncate text-2xs text-muted-foreground">{shortLabel()}</span>
+          </div>
+        }
+      >
+        <Meter
+          shape="semicircle"
+          value={value()}
+          low={10}
+          high={24}
+          optimum={100}
+          label={shortLabel()}
+          aria-valuetext={
+            props.usage.balanceLabel
+              ? `${props.usage.balanceLabel} left (${value()}%)`
+              : `${value()}% left`
+          }
+          title={tooltip()}
+          class="my-1.5 w-full"
+        />
+      </Show>
     </Button>
   )
 }
@@ -1062,45 +1112,73 @@ export function HomeView(props: HomeViewProps) {
                 </div>
               }
             >
-              {(usage) => (
-                <Show
-                  when={settings().usageView === 'gauges'}
-                  fallback={
-                    <RowList items={usage()} visible={visible(id)} gap="loose">
-                      {(row) => (
-                        <div class="flex min-w-0 flex-col gap-1 px-2 pb-1" title={row.resets}>
-                          <span class="flex min-w-0 items-baseline gap-2 text-sm">
-                            <span class="truncate">{row.label}</span>
-                            <span class="ms-auto font-semibold tabular-nums">
-                              {Math.round(row.percentLeft)}%
-                            </span>
-                          </span>
-                          <Progress
-                            aria-label={`${row.label} left`}
-                            hideValue
-                            value={Math.max(0, Math.min(100, row.percentLeft))}
-                          />
-                        </div>
-                      )}
-                    </RowList>
-                  }
-                >
-                  <RowList items={homeGaugeRows(usage())} visible={visible(id)} gap="tight">
+              {(usage) => {
+                const sections = createMemo(() => homeUsageSections(usage()))
+                const hasBoth = () =>
+                  sections().subscriptions.length > 0 && sections().apiCredits.length > 0
+                const renderGaugeGrid = (rows: readonly (readonly (HomeUsage | undefined)[])[]) => (
+                  <RowList items={rows} visible={visible(id)} gap="tight">
                     {(row) => (
-                      <div class={cn('grid gap-2', GAUGE_GRID[homeGaugeColumns(usage().length)])}>
+                      <div class={cn('grid gap-2', GAUGE_GRID[sections().columns])}>
                         <For each={row}>
                           {(gauge) => (
-                            <UsageGauge
-                              usage={gauge}
-                              onOpen={() => props.onOpenApp?.('providers')}
-                            />
+                            <Show when={gauge} fallback={<span aria-hidden="true" />}>
+                              {(item) => (
+                                <UsageGauge
+                                  usage={item()}
+                                  onOpen={() => props.onOpenApp?.('providers')}
+                                />
+                              )}
+                            </Show>
                           )}
                         </For>
                       </div>
                     )}
                   </RowList>
-                </Show>
-              )}
+                )
+                return (
+                  <Show
+                    when={settings().usageView === 'gauges'}
+                    fallback={
+                      <div class="flex flex-col gap-1">
+                        <Show when={sections().subscriptions.length > 0}>
+                          <RowList
+                            items={usage().filter((item) => item.kind !== 'api_credits')}
+                            visible={visible(id)}
+                            gap="loose"
+                          >
+                            {UsageBarRow}
+                          </RowList>
+                        </Show>
+                        <Show when={hasBoth()}>
+                          <hr class="my-1 border-border/60" />
+                        </Show>
+                        <Show when={sections().apiCredits.length > 0}>
+                          <RowList
+                            items={usage().filter((item) => item.kind === 'api_credits')}
+                            visible={visible(id)}
+                            gap="loose"
+                          >
+                            {UsageBarRow}
+                          </RowList>
+                        </Show>
+                      </div>
+                    }
+                  >
+                    <div class="flex flex-col gap-1">
+                      <Show when={sections().subscriptions.length > 0}>
+                        {renderGaugeGrid(sections().subscriptions)}
+                      </Show>
+                      <Show when={hasBoth()}>
+                        <hr class="my-1 border-border/60" />
+                      </Show>
+                      <Show when={sections().apiCredits.length > 0}>
+                        {renderGaugeGrid(sections().apiCredits)}
+                      </Show>
+                    </div>
+                  </Show>
+                )
+              }}
             </Show>
           </Widget>
         )

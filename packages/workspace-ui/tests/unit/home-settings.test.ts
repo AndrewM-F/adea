@@ -8,6 +8,7 @@ import {
   homeReminderDueLabel,
   homeGaugeLabel,
   homeGaugeRows,
+  homeUsageSections,
   homeUsageShown,
   isDarkHomeColor,
   defaultHomeLayout,
@@ -200,6 +201,28 @@ describe('usage gauges', () => {
       [5, 6],
     ])
     expect(homeGaugeRows([1, 2, 3])).toEqual([[1, 2, 3]])
+  })
+
+  test('splits subscriptions and API credits, aligning matching provider families vertically', () => {
+    const claudeSub = { id: 'claude', kind: 'subscription' as const, family: 'claude' }
+    const codexSub = { id: 'codex', kind: 'subscription' as const, family: 'codex' }
+    const agySub = { id: 'agy', kind: 'subscription' as const, family: 'antigravity' }
+    const claudeApi = { id: 'claude-api', kind: 'api_credits' as const, family: 'claude' }
+    const deepseekApi = { id: 'deepseek', kind: 'api_credits' as const, family: 'deepseek' }
+
+    const both = homeUsageSections([claudeSub, codexSub, agySub, deepseekApi, claudeApi])
+    expect(both.columns).toBe(3)
+    expect(both.subscriptions).toEqual([[claudeSub, codexSub, agySub]])
+    // Claude API aligns under Claude subscription (col 0); unmatched DeepSeek fills col 1.
+    expect(both.apiCredits).toEqual([[claudeApi, deepseekApi, undefined]])
+
+    const subsOnly = homeUsageSections([claudeSub, codexSub])
+    expect(subsOnly.subscriptions).toEqual([[claudeSub, codexSub]])
+    expect(subsOnly.apiCredits).toEqual([])
+
+    const apiOnly = homeUsageSections([deepseekApi])
+    expect(apiOnly.subscriptions).toEqual([])
+    expect(apiOnly.apiCredits).toEqual([[deepseekApi]])
   })
 
   test('the hidden count is in subscriptions, not gauge rows', () => {

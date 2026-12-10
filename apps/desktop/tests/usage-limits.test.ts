@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +13,13 @@ import {
   parseCodexRateLimits,
   parseCodexUsage,
   parseCursorUsage,
+  parseDeepSeekBalance,
+  parseKiloBalance,
+  parseMiniMaxUsage,
+  parseMoonshotBalance,
   parseOpenCodeUsage,
+  parseOpenRouterCredits,
+  parseOpenRouterKey,
   type UsageLimitsFetch,
 } from '../shell/src/usage-limits'
 
@@ -223,6 +230,11 @@ describe('the host', () => {
       ['antigravity', 'missing'],
       ['cursor', 'missing'],
       ['opencode', 'missing'],
+      ['minimax', 'missing'],
+      ['deepseek', 'missing'],
+      ['openrouter', 'missing'],
+      ['moonshot', 'missing'],
+      ['kilo', 'missing'],
     ])
     expect(requests).toHaveLength(0)
   })
@@ -938,5 +950,161 @@ describe('Antigravity usage limits (agy usage --json)', () => {
     const account = (await host.read()).find((a) => a.provider === 'antigravity')
     expect(account).toMatchObject({ detected: false, connected: false, state: 'missing' })
     expect(cliCalls).toHaveLength(0)
+  })
+})
+
+describe('API credit and token-plan providers', () => {
+  test('parses MiniMax, DeepSeek, OpenRouter, Moonshot, and Kilo replies', () => {
+    expect(
+      parseMiniMaxUsage({ data: { remains_percent: 72.5, reset_in_seconds: 3600 } }, NOW)
+    ).toEqual({
+      state: 'ok',
+      plan: 'Token Plan',
+      windows: [
+        {
+          id: 'window',
+          label: 'Window',
+          usedPercent: 27.5,
+          resetsAt: new Date(NOW + 3_600_000).toISOString(),
+        },
+      ],
+    })
+
+    expect(
+      parseDeepSeekBalance({
+        is_available: true,
+        balance_infos: [
+          { currency: 'CNY', total_balance: '100.00' },
+          { currency: 'USD', total_balance: '14.25' },
+        ],
+      })
+    ).toEqual({
+      state: 'ok',
+      windows: [],
+      balance: { remaining: 14.25, currency: 'USD' },
+    })
+
+    expect(parseOpenRouterKey({ data: { limit: 20, limit_remaining: 15, usage: 5 } })).toEqual({
+      state: 'ok',
+      windows: [{ id: 'limit', label: 'Limit', usedPercent: 25 }],
+      balance: { remaining: 15, currency: 'USD', limit: 20, spent: 5 },
+    })
+
+    expect(parseOpenRouterCredits({ data: { total_credits: 50, total_usage: 12.5 } })).toEqual({
+      state: 'ok',
+      windows: [{ id: 'credits', label: 'Credits', usedPercent: 25 }],
+      balance: { remaining: 37.5, currency: 'USD', limit: 50, spent: 12.5 },
+    })
+
+    expect(parseMoonshotBalance({ status: true, data: { available_balance: 9.5 } })).toEqual({
+      state: 'ok',
+      windows: [],
+      balance: { remaining: 9.5, currency: 'USD' },
+    })
+
+    expect(parseKiloBalance({ balance: 18.4 })).toEqual({
+      state: 'ok',
+      windows: [],
+      balance: { remaining: 18.4, currency: 'USD' },
+    })
+  })
+
+  test('does not read harness auth files or provider environment values before Connect', async () => {
+    const home = tempDir()
+    const pi = join(home, '.pi', 'agent', 'auth.json')
+    const opencode = join(home, '.local', 'share', 'opencode', 'auth.json')
+    write(pi, { deepseek: { key: 'fixture-key' } })
+    write(opencode, { openrouter: { key: 'other-fixture-key' } })
+    let environmentReads = 0
+    const authReads = spyOn(fs, 'readFileSync')
+    const requests: { url: string; authorization?: string }[] = []
+    try {
+      const host = createUsageLimitsHost({
+        stateDir: join(home, 'data', 'usage'),
+        home,
+        platform: 'linux',
+        env: {
+          get DEEPSEEK_API_KEY() {
+            environmentReads += 1
+            return undefined
+          },
+        },
+        now: () => NOW,
+        findCli: () => undefined,
+        fetch: async (url, options) => {
+          requests.push({ url, authorization: options.headers.Authorization })
+          return {
+            status: 200,
+            json: async () => ({ balance_infos: [{ currency: 'USD', total_balance: '12.50' }] }),
+          }
+        },
+      })
+      const seenAuthFiles = () =>
+        authReads.mock.calls.filter(([path]) => path === pi || path === opencode)
+      const before = (await host.read()).find((row) => row.provider === 'deepseek')
+      expect(before).toMatchObject({ detected: true, needsConsent: true, connected: false })
+      expect(requests).toEqual([])
+      expect(environmentReads).toBe(0)
+      expect(seenAuthFiles()).toHaveLength(0)
+      await host.connect('deepseek', true)
+      expect(environmentReads).toBeGreaterThan(0)
+      expect(seenAuthFiles().some(([path]) => path === pi)).toBe(true)
+      expect(requests).toEqual([
+        { url: 'https://api.deepseek.com/user/balance', authorization: 'Bearer fixture-key' },
+      ])
+      const previous = seenAuthFiles().length
+      const beforeOff = environmentReads
+      await host.connect('deepseek', false)
+      expect(environmentReads).toBe(beforeOff)
+      expect(seenAuthFiles()).toHaveLength(previous)
+      expect(requests).toHaveLength(1)
+    } finally {
+      authReads.mockRestore()
+    }
+  })
+
+  test('detects DeepSeek key from Pi auth.json, waits for Connect, then reads balance', async () => {
+    const home = tempDir()
+    write(join(home, '.pi', 'agent', 'auth.json'), {
+      deepseek: { type: 'api_key', key: 'ds-pi-key' },
+    })
+    const requests: string[] = []
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'data', 'usage'),
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => NOW,
+      findCli: () => undefined,
+      fetch: async (url) => {
+        requests.push(url)
+        return {
+          status: 200,
+          json: async () => ({
+            is_available: true,
+            balance_infos: [{ currency: 'USD', total_balance: '12.50' }],
+          }),
+        }
+      },
+    })
+
+    const initial = (await host.read()).find((a) => a.provider === 'deepseek')
+    expect(initial).toMatchObject({
+      kind: 'api_credits',
+      family: 'deepseek',
+      detected: true,
+      connected: false,
+      needsConsent: true,
+      acceptsKey: true,
+      state: 'off',
+    })
+    expect(requests).toHaveLength(0)
+
+    const connected = (await host.connect('deepseek', true)).find((a) => a.provider === 'deepseek')
+    expect(requests).toEqual(['https://api.deepseek.com/user/balance'])
+    expect(connected).toMatchObject({
+      state: 'ok',
+      balance: { remaining: 12.5, currency: 'USD' },
+    })
   })
 })
