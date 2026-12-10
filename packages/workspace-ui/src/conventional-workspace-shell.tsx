@@ -99,6 +99,8 @@ export type WorkspaceDeepLink = Readonly<{
   workspace?: string
 }>
 
+const setNewConversation = (open: boolean) => workspaceStore.getState().setNewConversationOpen(open)
+
 export function ConventionalWorkspaceShell(props: {
   /** Router-backed deep link state. Reactive, so links apply on SPA navigation. */
   deepLink?: () => WorkspaceDeepLink
@@ -176,8 +178,9 @@ export function ConventionalWorkspaceShell(props: {
     const handle = setTimeout(() => void WorkspaceSearchDialog.preload(), 2_000)
     return () => clearTimeout(handle)
   })
-  // New conversation shows an empty chat in place of the selected one until its first message is sent.
-  const [newConversation, setNewConversation] = createSignal(false)
+  // New conversation shows an empty chat in place of the selected one until its first message is
+  // sent. The flag lives in the workspace store so the Threads panel beside the chat follows it.
+  const newConversation = useWorkspaceState((state) => state.newConversationOpen)
   // The Agent a new conversation starts addressed to (an Agent card's Open chat); none means the
   // composer's own default.
   const [newConversationAgentId, setNewConversationAgentId] = createSignal<string>()

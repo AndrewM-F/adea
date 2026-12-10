@@ -54,7 +54,10 @@ import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { AGENT_THREADS_OVERLAY_QUERY } from '@adea-ai/workspace-ui/agent-threads-layout'
+import {
+  AGENT_THREADS_OVERLAY_QUERY,
+  threadsConversationId,
+} from '@adea-ai/workspace-ui/agent-threads-layout'
 import type { DevHarnessTerminalLaunch } from '../lib/dev-harness-terminal'
 import { answerWorkspaceMembershipLocally } from '../lib/device-local-bootstrap'
 import { sessionNameFor } from '../lib/session-name'
@@ -1615,6 +1618,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   )
 
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
+  const newConversationOpen = useWorkspaceState((state) => state.newConversationOpen)
+  const activeSurface = useWorkspaceState((state) => state.activeSurface)
+  // Threads follows the conversation Agent view shows: none while a new one is open.
+  const threadsChannelId = () =>
+    threadsConversationId({
+      surface: activeSurface(),
+      newConversation: newConversationOpen(),
+      selectedChannelId: selectedChannelId(),
+    })
 
   // The Dev sidebar renders the same projects from the same cloud queries,
   // joined with the desktop runtime's local bindings (ADR 0011).
@@ -3196,7 +3208,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                 <AgentThreads
                   client={props.client}
                   workspaceId={props.activeWorkspace?.id}
-                  channelId={selectedChannelId()}
+                  channelId={threadsChannelId()}
                   spendAlert={
                     props.services.spendAlert
                       ? { notice: spendAlert.notice(), onDismiss: spendAlert.dismiss }

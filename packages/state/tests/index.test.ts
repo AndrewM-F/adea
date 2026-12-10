@@ -35,6 +35,7 @@ test('the store keeps only ephemeral UI and Dev selection state', () => {
     'globalPanel',
     'invalidateConversationAudience',
     'mobileSidebarOpen',
+    'newConversationOpen',
     'restoreConventionalState',
     'selectedAgentId',
     'selectedChannelId',
@@ -51,6 +52,7 @@ test('the store keeps only ephemeral UI and Dev selection state', () => {
     'setDraft',
     'setGlobalPanel',
     'setMobileSidebarOpen',
+    'setNewConversationOpen',
     'setSelectedAgentId',
     'setSelectedChannelId',
     'setSelectedDevPaneId',
@@ -163,6 +165,7 @@ test('Dev selections reset at their authority boundaries without storing durable
 test('switchWorkspace starts a fresh workspace context', () => {
   workspaceStore.setState({
     activeSurface: 'tasks',
+    newConversationOpen: true,
     cameraViewMode: 'perspective',
     collapsedProjectIds: ['project-work'],
     drafts: { 'channel-work': 'unsent work' },
@@ -185,6 +188,7 @@ test('switchWorkspace starts a fresh workspace context', () => {
 
   expect(current()).toMatchObject({
     activeSurface: 'agents',
+    newConversationOpen: false,
     cameraViewMode: 'orthographic',
     collapsedProjectIds: [],
     drafts: {},
@@ -339,4 +343,16 @@ test('snapshot() is plain and already holds the writes of this tick', () => {
   expect(now.selectedChannelId).toBe('channel-now')
   flush()
   expect(workspaceStore.getState().selectedChannelId).toBe('channel-now')
+})
+
+test('a new conversation is shown over the selection, without replacing it', () => {
+  expect(current().newConversationOpen).toBe(false)
+  workspaceStore.setState({ selectedChannelId: 'channel-previous' })
+  current().setNewConversationOpen(true)
+  expect(current()).toMatchObject({
+    newConversationOpen: true,
+    selectedChannelId: 'channel-previous',
+  })
+  current().setNewConversationOpen(false)
+  expect(current().newConversationOpen).toBe(false)
 })
