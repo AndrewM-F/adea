@@ -86,6 +86,8 @@ Usage:
   adea service uninstall      stop and remove the background service
   adea update [--check] [--channel stable|daily]
                               install the newest signed release of this CLI
+  adea dev <subcommand>       control a running Adea (Dev) desktop instance (status, pull,
+                              restart, logs, focus, screenshot, runtime, ui, mcp)
   adea --version
 
 Options:
@@ -264,6 +266,16 @@ export function waitForSignal(
 }
 
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
+  // `adea dev ...` talks to a running local Adea (Dev) control socket and has its own flags
+  // (`--wait`, `--no-restart`, `--socket`, `--lines`, etc.), so route it before headless arg parsing.
+  if (argv[0] === 'dev') {
+    const { runDevControlCli } = await import('./dev-control')
+    return await runDevControlCli(argv.slice(1), {
+      out: io.out,
+      err: io.err,
+      environment: io.environment,
+    })
+  }
   let secretStoreError: (abstract new (...args: never[]) => Error) | undefined
   let parsed: Parsed
   try {

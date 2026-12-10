@@ -77,7 +77,18 @@ import {
   createIdentityCommandSurface,
   type DevRuntimeStatus,
 } from '../dev-runtime/channel/identity-commands'
-import { createChannelAuthority } from '../dev-runtime/channel/authority'
+import { createChannelAuthority, INTERNAL_DISPATCH_MARKER } from '../dev-runtime/channel/authority'
+import {
+  DEV_CONTROL_FULL_RESTART_EXIT_CODE,
+  DEV_CONTROL_SHELL_RESTART_EXIT_CODE,
+  DEV_CONTROL_SOCKET_ENV,
+  createDevControlHandlers,
+  createDevControlUiBridge,
+  devControlSocketPath,
+  serveDevControl,
+  type DevControlServer,
+  type DevControlUiBridge,
+} from '../dev-control'
 import { createRuntimeRegistrar } from './runtime-registrations'
 import {
   createChannelGateway,
@@ -987,6 +998,8 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   voice: shellVoice,
   // Permissions › Screen Recording › Relaunch: macOS applies a new capture grant on next launch.
   relaunchApp: createAppRelaunch({ quit: () => Utils.quit() }),
+  // Adea (Dev) control plane: routes renderer replies back to pending UDS requests.
+  onDevControlReply: (reply) => devControlUiBridge?.handleReply(reply) ?? false,
   // Settings › Notifications › Send test posts the way every other notification does.
   notificationApi: Utils,
   pickFolder,
@@ -1583,10 +1596,70 @@ const piDevice = createPiDeviceManager({
 wakeRelayApprovals = () => piDevice.wakeRelayApprovals()
 // A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
 // the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
+let devControlUiBridge: DevControlUiBridge | undefined
+let devControlServer: DevControlServer | undefined
+if (process.env.ADEA_CLIENT_DEV_URL) {
+  const controlSocket = devControlSocketPath(DATA_DIR)
+  process.env[DEV_CONTROL_SOCKET_ENV] = controlSocket
+  devControlUiBridge = createDevControlUiBridge({
+    publish: (event, payload) => gateway.publish(event, payload),
+  })
+  devControlServer = serveDevControl(
+    controlSocket,
+    createDevControlHandlers({
+      appVersion: APP_VERSION,
+      pid: process.pid,
+      dataDir: DATA_DIR,
+      socketPath: controlSocket,
+      checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
+      viteUrl: process.env.ADEA_CLIENT_DEV_URL,
+      shellPort: PORT,
+      isWindowFocused: () => desktopWindowFocused,
+      focusWindow: () => presentDesktopShellWindow(),
+      herdrState: () => ({
+        status: coreHost.state().status,
+        terminals: coreHost.terminals().size,
+      }),
+      requestRestart: (target) => {
+        if (target === 'vite') {
+          const runnerPid = Number.parseInt(process.env.ADEA_LIVE_RUNNER_PID ?? '', 10)
+          if (Number.isFinite(runnerPid) && runnerPid > 0) {
+            try {
+              process.kill(runnerPid, 'SIGUSR1')
+            } catch {
+              // Runner already gone.
+            }
+          }
+          return
+        }
+        devControlServer?.close()
+        devControlUiBridge?.close()
+        instanceActivation?.close()
+        process.exit(
+          target === 'full'
+            ? DEV_CONTROL_FULL_RESTART_EXIT_CODE
+            : DEV_CONTROL_SHELL_RESTART_EXIT_CODE
+        )
+      },
+      runtimeScope: () => {
+        try {
+          return identity.currentScope()
+        } catch {
+          return undefined
+        }
+      },
+      dispatchRuntime: (command) => authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
+      uiBridge: devControlUiBridge,
+    }),
+    { log: shellLog }
+  )
+}
 installShellExit({
   stopOwned: () => {
     // A quitting shell stops answering later launches first, so an update's relaunch waits for
     // the port instead of exiting on this window.
+    devControlServer?.close()
+    devControlUiBridge?.close()
     instanceActivation?.close()
     return stopDesktopOwnedProcesses(
       () => cortanaAddOn.terminateOnExit(),

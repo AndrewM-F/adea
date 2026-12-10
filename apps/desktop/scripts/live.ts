@@ -258,6 +258,7 @@ const shellEnv = {
   // Only this developer app offers Inspect Element: the framework's patched macOS wrapper turns
   // WebKit's developer extras on for this variable alone (its WEBKIT_DEVELOPER_EXTRAS_VARIABLE),
   // and no release build sets it.
+  ADEA_LIVE_RUNNER_PID: String(process.pid),
   ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS: '1',
   ...(hosted ? { ADEA_ALLOW_HOSTED_CLOUD: 'true', ADEA_CLOUD_ORIGIN: target.cloudOrigin } : {}),
 }
@@ -277,6 +278,24 @@ function startShell(): void {
     if (code === 0) {
       console.log('desktop live: the shell exited (exit 0)')
       shutdown(0)
+      return
+    }
+    if (code === DEVELOPER_APP_RESTART_EXIT_CODE) {
+      console.log('desktop live: full developer app restart requested by control plane')
+      shutdown(DEVELOPER_APP_RESTART_EXIT_CODE)
+      return
+    }
+    if (code === 76) {
+      console.log('desktop live: shell restart requested by control plane')
+      void restartLiveShell(child, {
+        drain: drainGroup,
+        isStopping: lifecycle.isStopping,
+        start: startShell,
+        setRestarting: (value) => {
+          restarting = value
+        },
+        fail: () => lifecycle.shutdown(1),
+      })
       return
     }
     const wait = shellRestarts.crashed()
@@ -334,6 +353,22 @@ process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
 process.on('SIGHUP', () => shutdown(0))
 process.on('SIGQUIT', () => shutdown(0))
+// Control plane can request a Vite-only restart via SIGUSR1 without touching the shell or Herdr.
+process.on('SIGUSR1', () => {
+  if (lifecycle.isStopping()) return
+  console.log('desktop live: Vite restart requested by control plane')
+  const runningVite = vite
+  vite = undefined
+  if (runningVite) {
+    void drainGroup(runningVite)
+      .catch(() => undefined)
+      .then(() => {
+        if (!lifecycle.isStopping()) startVite()
+      })
+  } else {
+    startVite()
+  }
+})
 
 /** Whatever ends the launcher, no child group or developer-app helper outlives it. */
 function reapOnExit(): void {
