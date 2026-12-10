@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import {
   CLIENT_BUNDLE_BUDGETS,
+  DESKTOP_CLIENT_BUNDLE_BUDGETS,
   assertClientBundleBudgets,
   inspectClientBundle,
 } from './client-bundle-budgets.ts'
@@ -19,7 +20,7 @@ function chunk(file: string, source: string, bytes = 100, gzipBytes = 50): Clien
 
 function fixture(): ClientChunk[] {
   return [
-    chunk('client-main.js', 'import "./runtime.js"; import("./chat-entry.js");', 10, 5),
+    chunk('index-entry000.js', 'import "./runtime.js"; import("./chat-entry.js");', 10, 5),
     chunk('workspace-mount-main.js', 'import "./shared-shell.js";', 10, 5),
     chunk(
       'workspace-navigation-entry-main.js',
@@ -123,6 +124,22 @@ function fixture(): ClientChunk[] {
     chunk('file-stream-main.js', 'export const stream = true;', 8, 5),
   ]
 }
+
+test('roots the startup graph on the index entry, not on other client-named chunks', () => {
+  const lookalikes = [
+    chunk('client-main.js', 'export const a = 1;'),
+    chunk('client-helper.js', 'export const b = 2;'),
+    // A lazy chunk named index-<name> is not the entry: the entry name is index plus an 8-character hash.
+    chunk('index-3afbsw63-BX8SU21x.js', 'export const lazy = 3;'),
+  ]
+  expect(() => inspectClientBundle([...fixture(), ...lookalikes])).not.toThrow()
+  expect(() =>
+    inspectClientBundle(fixture().filter(({ file }) => file !== 'index-entry000.js'))
+  ).toThrow('Expected one client bootstrap chunk, found 0')
+  expect(() =>
+    inspectClientBundle([...fixture(), chunk('index-second00.js', 'export const second = 4;')])
+  ).toThrow('Expected one client bootstrap chunk, found 2')
+})
 
 test('measures the workspace startup graph separately from each lazy view', () => {
   const report = inspectClientBundle(fixture())
@@ -408,4 +425,37 @@ test('measures an approved-folder location pane as its own route, not as a utili
   }
   // The terminal it hosts stays the Dev terminal route's weight, not the pane's.
   expect(locationPane.files).not.toContain('runtime-terminal-pane-main.js')
+})
+
+test('the measured desktop cap rejects startup and aggregate regressions', () => {
+  const report = inspectClientBundle(fixture())
+  expect(() => assertClientBundleBudgets(report, DESKTOP_CLIENT_BUNDLE_BUDGETS)).not.toThrow()
+  report.startup.rawBytes = DESKTOP_CLIENT_BUNDLE_BUDGETS.startup.rawBytes + 1
+  expect(() => assertClientBundleBudgets(report, DESKTOP_CLIENT_BUNDLE_BUDGETS)).toThrow(
+    'Workspace startup'
+  )
+  report.startup.rawBytes = 0
+  report.total.fileCount = DESKTOP_CLIENT_BUNDLE_BUDGETS.total.fileCount + 1
+  expect(() => assertClientBundleBudgets(report, DESKTOP_CLIENT_BUNDLE_BUDGETS)).toThrow(
+    'chunk-count'
+  )
+})
+
+test('the editor may lazily load an identified CodeMirror grammar but not unclassified code', () => {
+  const chunks = fixture().map((item) =>
+    item.file === 'editor-mirror-main.js'
+      ? { ...item, source: 'import("./language.js"); export const mirror = true;' }
+      : item
+  )
+  const language = {
+    ...chunk('language.js', 'export const language = true;'),
+    renderedModules: ['<dependencies>/@codemirror/lang-rust/dist/index.js'],
+  }
+  expect(() => inspectClientBundle([...chunks, language])).not.toThrow()
+  expect(() =>
+    inspectClientBundle([
+      ...chunks,
+      { ...language, renderedModules: ['<dependencies>/unrelated/dist/index.js'] },
+    ])
+  ).toThrow('Dev editor route dynamic chunk attribution changed')
 })

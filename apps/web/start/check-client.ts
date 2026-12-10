@@ -7,6 +7,18 @@ import {
   forbiddenClientModule,
   PRIVATE_ENV_NAMES,
 } from './client-policy.ts'
+import {
+  DESKTOP_CLIENT_BUNDLE_BUDGETS,
+  assertClientBundleBudgets,
+  inspectClientBundle,
+} from '../../../scripts/build/client-bundle-budgets.ts'
+
+// The default run checks the web output (apps/web/dist). `--desktop` checks the desktop lane's own
+// output (apps/web/dist-desktop) and enforces the workspace budgets: those measure that graph, and
+// the web output carries no workspace.
+const desktop = process.argv.includes('--desktop')
+const output = desktop ? '../dist-desktop/' : '../dist/'
+const checksDirectory = new URL(`${output}.checks/`, import.meta.url)
 
 /** One built client chunk, as the budgets and the evaluation-order check read it. */
 interface ClientChunk {
@@ -14,11 +26,12 @@ interface ClientChunk {
   readonly source: string
   readonly bytes: number
   readonly gzipBytes: number
+  readonly renderedModules?: readonly string[]
 }
 
-const clientDirectory = fileURLToPath(new URL('../dist/client/', import.meta.url))
+const clientDirectory = fileURLToPath(new URL(`${output}client/`, import.meta.url))
 const moduleEvidence: unknown = JSON.parse(
-  await readFile(new URL('../dist/.checks/client-modules.json', import.meta.url), 'utf8')
+  await readFile(new URL('client-modules.json', checksDirectory), 'utf8')
 )
 if (!Array.isArray(moduleEvidence) || moduleEvidence.length === 0)
   throw new Error('Missing client module evidence')
@@ -30,7 +43,7 @@ if (forbidden.length) throw new Error(`Server dependencies in client: ${forbidde
 // Production web output cannot use the native-only workspace bootstrap. Local
 // development supports both lanes; the separate desktop build retains it.
 const renderedEvidence: unknown = JSON.parse(
-  await readFile(new URL('../dist/.checks/client-rendered-modules.json', import.meta.url), 'utf8')
+  await readFile(new URL('client-rendered-modules.json', checksDirectory), 'utf8')
 )
 if (
   !Array.isArray(renderedEvidence) ||
@@ -47,7 +60,7 @@ const fixtureModules = renderedModules.filter(
 if (fixtureModules.length)
   throw new Error(`Dev View test fixture in production output: ${fixtureModules.join(', ')}`)
 const desktopOnlyWorkspaceModules = renderedModules.filter(desktopOnlyClientModule)
-if (desktopOnlyWorkspaceModules.length)
+if (!desktop && desktopOnlyWorkspaceModules.length)
   throw new Error(`Desktop-only workspace in web output: ${desktopOnlyWorkspaceModules.join(', ')}`)
 
 // The trimZodLocales Vite plugin narrows zod's locales barrel to English; a
@@ -69,6 +82,17 @@ async function filesUnder(directory: string): Promise<string[]> {
   }
   return files
 }
+const renderedByChunk: unknown = desktop
+  ? JSON.parse(await readFile(new URL('client-rendered-chunks.json', checksDirectory), 'utf8'))
+  : {}
+if (
+  typeof renderedByChunk !== 'object' ||
+  renderedByChunk === null ||
+  Array.isArray(renderedByChunk)
+)
+  throw new Error('Invalid client chunk module evidence')
+const renderedModuleSet = new Set(renderedModules)
+const modulesByChunk = new Map(Object.entries(renderedByChunk))
 const chunks: ClientChunk[] = []
 for (const path of await filesUnder(clientDirectory)) {
   if (!path.endsWith('.js')) continue
@@ -77,8 +101,19 @@ for (const path of await filesUnder(clientDirectory)) {
     if (content.includes(name))
       throw new Error(`Private configuration marker in client output: ${name}`)
   }
+  const file = relative(clientDirectory, path).replaceAll('\\', '/')
+  const rendered = modulesByChunk.get(file)
+  if (
+    desktop &&
+    rendered !== undefined &&
+    (!Array.isArray(rendered) ||
+      !rendered.every((id) => typeof id === 'string' && renderedModuleSet.has(id)))
+  ) {
+    throw new Error(`Invalid rendered module evidence for ${file}`)
+  }
   chunks.push({
-    file: relative(clientDirectory, path).replaceAll('\\', '/'),
+    file,
+    ...(Array.isArray(rendered) ? { renderedModules: rendered } : {}),
     source: content,
     bytes: Buffer.byteLength(content),
     gzipBytes: gzipSync(content).byteLength,
@@ -103,27 +138,43 @@ const workspaceChunks = chunks.filter(({ file }) =>
     file
   )
 )
-if (workspaceChunks.length)
+if (!desktop && workspaceChunks.length)
   throw new Error(
     `Browser workspace in web output: ${workspaceChunks.map(({ file }) => file).join(', ')}`
   )
-const total = chunks.reduce(
-  (sum, chunk) => ({
-    fileCount: sum.fileCount + 1,
-    rawBytes: sum.rawBytes + chunk.bytes,
-    gzipBytes: sum.gzipBytes + chunk.gzipBytes,
-  }),
-  { fileCount: 0, rawBytes: 0, gzipBytes: 0 }
-)
-// Static workspace documents would allow an unexpected route to evade the
-// per-request access check. This preview deliberately has no prerendered HTML.
-const html = (await filesUnder(clientDirectory)).filter((path) => path.endsWith('.html'))
-if (html.length) throw new Error(`Unexpected static HTML in gated preview: ${html.join(', ')}`)
-console.log(
-  JSON.stringify({
-    clientJavaScriptFiles: total.fileCount,
-    clientJavaScriptBytes: total.rawBytes,
-    clientJavaScriptGzipBytes: total.gzipBytes,
-    modules: modules.length,
-  })
-)
+if (desktop) {
+  // The workspace budgets, against the ceilings in scripts/build/client-bundle-budgets.ts.
+  const bundle = inspectClientBundle(chunks)
+  assertClientBundleBudgets(bundle, DESKTOP_CLIENT_BUNDLE_BUDGETS)
+  console.log(
+    JSON.stringify({
+      clientJavaScriptFiles: bundle.total.fileCount,
+      clientJavaScriptBytes: bundle.total.rawBytes,
+      clientJavaScriptGzipBytes: bundle.total.gzipBytes,
+      startup: bundle.startup,
+      views: bundle.views,
+      modules: modules.length,
+    })
+  )
+} else {
+  const total = chunks.reduce(
+    (sum, chunk) => ({
+      fileCount: sum.fileCount + 1,
+      rawBytes: sum.rawBytes + chunk.bytes,
+      gzipBytes: sum.gzipBytes + chunk.gzipBytes,
+    }),
+    { fileCount: 0, rawBytes: 0, gzipBytes: 0 }
+  )
+  // Static workspace documents would allow an unexpected route to evade the
+  // per-request access check. This preview deliberately has no prerendered HTML.
+  const html = (await filesUnder(clientDirectory)).filter((path) => path.endsWith('.html'))
+  if (html.length) throw new Error(`Unexpected static HTML in gated preview: ${html.join(', ')}`)
+  console.log(
+    JSON.stringify({
+      clientJavaScriptFiles: total.fileCount,
+      clientJavaScriptBytes: total.rawBytes,
+      clientJavaScriptGzipBytes: total.gzipBytes,
+      modules: modules.length,
+    })
+  )
+}

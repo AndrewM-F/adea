@@ -116,13 +116,16 @@ export function protectClientGraph(): Plugin {
     configResolved() {
       rmSync(join(checksDirectory, 'client-modules.json'), { force: true })
       rmSync(join(checksDirectory, 'client-rendered-modules.json'), { force: true })
+      rmSync(join(checksDirectory, 'client-rendered-chunks.json'), { force: true })
     },
     generateBundle(_options, bundle) {
       if (this.environment.name !== 'client') return
       const modules = new Set<string>()
       const renderedModules = new Set<string>()
+      const renderedChunks: Record<string, string[]> = {}
       for (const output of Object.values(bundle)) {
         if (output.type !== 'chunk') continue
+        const renderedInChunk: string[] = []
         for (const [id, module] of Object.entries(output.modules)) {
           if (forbiddenClientModule(id))
             this.error(`Server-only or framework-server module in client: ${id}`)
@@ -133,8 +136,12 @@ export function protectClientGraph(): Plugin {
             .replace(/^.*\/node_modules\//, '<dependencies>/')
           modules.add(portableId)
           // Rolldown also records wholly tree-shaken modules with zero bytes.
-          if (module.renderedLength > 0) renderedModules.add(portableId)
+          if (module.renderedLength > 0) {
+            renderedModules.add(portableId)
+            renderedInChunk.push(portableId)
+          }
         }
+        renderedChunks[output.fileName] = renderedInChunk.toSorted()
       }
       const cycle = entryChunkCycle(bundle)
       if (cycle) this.error(`A chunk imports the entry chunk back: ${cycle.join(' -> ')}`)
@@ -146,6 +153,10 @@ export function protectClientGraph(): Plugin {
       writeFileSync(
         join(checksDirectory, 'client-rendered-modules.json'),
         JSON.stringify([...renderedModules].toSorted())
+      )
+      writeFileSync(
+        join(checksDirectory, 'client-rendered-chunks.json'),
+        JSON.stringify(renderedChunks)
       )
     },
   }

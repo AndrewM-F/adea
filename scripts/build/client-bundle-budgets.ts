@@ -559,9 +559,32 @@ export const CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   },
 }
 
+const ENTRY_CHUNK_NAME = /^index-[\w-]{8}\.js$/
 const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solarized Light']
 // The entry's pane landmark (aria-label in dev-workspace-entry.tsx). The empty
 // state copy lives in DevEmptyView, so it is not a marker for the entry itself.
+// The desktop package now carries all workspace routes, native adapters and
+// lazy editor grammars. The measured Dec 10 production output is 7,362,403
+// raw bytes / 640 files (startup closure: 1,319,336 raw). Node and Bun agree on
+// raw bytes; the larger gzip results are 2,480,984 total / 477,100 startup.
+// These desktop limits leave about 2% headroom above the larger results. The
+// legacy limits above are unchanged for their existing callers.
+export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
+  total: { rawBytes: 7_510_000, gzipBytes: 2_531_000, fileCount: 653 },
+  startup: { rawBytes: 1_346_000, gzipBytes: 486_700 },
+  views: {
+    virtual: { rawBytes: 148_000, gzipBytes: 59_900 },
+    chat: { rawBytes: 330_200, gzipBytes: 128_100 },
+    appLibrary: { rawBytes: 14_600, gzipBytes: 5_550 },
+    devShell: { rawBytes: 469_000, gzipBytes: 172_100 },
+    // Shared utility open (521,627 raw / 185,713 gzip) is the larger of the two.
+    devUtilityPanes: { rawBytes: 532_100, gzipBytes: 189_500 },
+    devTerminal: { rawBytes: 1_087_000, gzipBytes: 342_600 },
+    devEditor: { rawBytes: 857_000, gzipBytes: 300_500 },
+    devLocationPane: { rawBytes: 17_400, gzipBytes: 7_320 },
+  },
+}
+
 const DEV_ENTRY_MARKERS = ['Developer workspace panes']
 const DEV_LAYOUT_MARKER = 'Developer center panes'
 const SHARED_UTILITY_HOST_MARKER = 'Shared developer utilities'
@@ -572,6 +595,7 @@ export interface ClientChunk {
   source: string
   bytes: number
   gzipBytes: number
+  renderedModules?: readonly string[]
 }
 
 /** A chunk the graph is entered from. */
@@ -822,7 +846,7 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
   if (!Array.isArray(input) || input.length === 0)
     throw new Error('Missing built client JavaScript chunks')
 
-  const chunks = input.map((chunk) => {
+  const chunks: ClientChunk[] = input.map((chunk) => {
     if (
       !chunk ||
       typeof chunk.file !== 'string' ||
@@ -840,8 +864,10 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
   const chunksByFile = new Map(chunks.map((chunk) => [chunk.file, chunk]))
   if (chunksByFile.size !== chunks.length) throw new Error('Duplicate client JavaScript chunk path')
 
+  // The bootstrap is the entry chunk, `index-<8-character hash>.js` (CLIENT_ASSET_CHUNK_PATTERN).
+  // Other `client-*` chunks are ordinary modules named client, so a prefix match finds several.
   const startupRoots = [
-    chunkByPrefix(chunks, 'client-', 'client bootstrap'),
+    uniqueChunk(chunks, ({ file }) => ENTRY_CHUNK_NAME.test(chunkName(file)), 'client bootstrap'),
     chunkByPrefix(chunks, 'workspace-mount-', 'workspace mount'),
     chunkByPrefix(chunks, 'workspace-navigation-entry-', 'workspace navigation entry'),
   ]
@@ -851,7 +877,7 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
   // chunk means a static import reached @adea-ai/themes' data or lib/themes.
   for (const file of startupFiles) {
     const marker = THEME_CATALOGUE_MARKERS.find((name) =>
-      chunksByFile.get(file).source.includes(name)
+      chunksByFile.get(file)!.source.includes(name)
     )
     if (marker)
       throw new Error(
@@ -904,7 +930,13 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
       'Workspace startup and Dev View shell must keep the runtime decoder contract lazy'
     )
   }
-  const codeEditor = chunkByPrefix(chunks, 'code-editor-', 'Dev code editor')
+  // The desktop bundler places CodeEditor inside the same lazy deck as its tabs.
+  // Accept precisely one entry for the same route, not two independently charged copies.
+  const codeEditor = uniqueChunk(
+    chunks,
+    ({ file }) => /^(?:code-editor|editor-deck)-/.test(chunkName(file)),
+    'Dev code editor'
+  )
   const editorMirror = chunkByPrefix(chunks, 'editor-mirror-', 'Dev editor renderer')
   const fileStream = chunkByPrefix(chunks, 'file-stream-', 'Dev editor file stream')
   const repoRegistryPanel = chunkByPrefix(
@@ -941,11 +973,17 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
     const closure = staticClosure([root], chunksByFile)
     // Dev imports the same host for its standalone fallback. Opening a
     // contextual utility must not charge the separate Dev route or its panes.
-    return closure.has(sharedUtilityHost.file) && !closure.has(devEntry.file)
+    // Design also borrows the host, but is a separate product route; its
+    // chunks remain counted in the aggregate instead of this interaction.
+    return (
+      closure.has(sharedUtilityHost.file) &&
+      !closure.has(devEntry.file) &&
+      !chunkName(root.file).startsWith('design-app-')
+    )
   })
   if (sharedUtilityOpenRoots.length !== 1) {
     throw new Error(
-      `Expected one on-demand shared utility host route, found ${sharedUtilityOpenRoots.length}`
+      `Expected one on-demand shared utility host route, found ${sharedUtilityOpenRoots.map(({ file }) => file).join(', ')}`
     )
   }
   // Dev's own lazy panes are direct Dev-entry imports. The shared host's lazy
@@ -1006,7 +1044,12 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
   for (const file of devTerminalStatic) {
     const navLoaderTargets = dynamicChunkTargets([file], chunksByFile)
       .map(({ file: target }) => target)
-      .filter((target) => /workspace-draft-row|mobile-contextual-sidebar/.test(target))
+      .filter(
+        (target) =>
+          /workspace-draft-row|mobile-contextual-sidebar/.test(target) ||
+          (chunkName(file).startsWith('harness-mark-') &&
+            chunkName(target).startsWith('harness-mark-more-'))
+      )
     if (navLoaderTargets.length > 0)
       devTerminalExpected.set(file, [...(devTerminalExpected.get(file) ?? []), ...navLoaderTargets])
   }
@@ -1017,9 +1060,37 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
     chunksByFile,
     'Dev terminal route'
   )
+  // Editor grammars remain on demand. Rolldown may name their chunks dist-*,
+  // so classify by the actual rendered CodeMirror module rather than a filename.
+  const editorGrammarRoots = dynamicChunkTargets([editorMirror.file], chunksByFile).filter(
+    ({ renderedModules }) =>
+      renderedModules?.some((id) =>
+        /<dependencies>\/@codemirror\/(?:lang-(?:javascript|json|css|html|markdown|python|rust|go|yaml)\/|legacy-modes\/mode\/(?:shell|toml)\.js$)/.test(
+          id
+        )
+      )
+  )
+  const editorStatic = staticClosure([codeEditor, editorMirror, fileStream], chunksByFile)
+  if (editorGrammarRoots.some(({ file }) => editorStatic.has(file) || startupFiles.has(file)))
+    throw new Error('Editor language grammars must not load with startup or initial editor code')
+  const editorExpected = new Map([
+    [codeEditor.file, [editorMirror.file, fileStream.file]],
+    [editorMirror.file, editorGrammarRoots.map(({ file }) => file)],
+  ])
+  // The editor deck uses the shared file icon. Its SVG renderer still loads
+  // only when a file icon is visible; recognize that exact package edge.
+  for (const file of editorStatic) {
+    const source = chunksByFile.get(file)
+    if (!source?.renderedModules?.some((id) => id.endsWith('/file-icons/file-icon.tsx'))) continue
+    const iconEngine = dynamicChunkTargets([file], chunksByFile).filter(({ renderedModules }) =>
+      renderedModules?.some((id) => id.endsWith('/file-icons/engine.ts'))
+    )
+    if (iconEngine.length !== 1) throw new Error('Expected one on-demand file icon renderer')
+    editorExpected.set(file, [...(editorExpected.get(file) ?? []), iconEngine[0]!.file])
+  }
   assertDynamicRouteClosure(
     [codeEditor, editorMirror, fileStream],
-    new Map([[codeEditor.file, [editorMirror.file, fileStream.file]]]),
+    editorExpected,
     new Set([...startupFiles, devEntry.file]),
     chunksByFile,
     'Dev editor route'
@@ -1102,56 +1173,43 @@ function assertByteBudget(
   }
 }
 
-export function assertClientBundleBudgets(report: ClientBundleReport): void {
-  assertByteBudget('Workspace startup', report.startup, CLIENT_BUNDLE_BUDGETS.startup)
-  assertByteBudget('Virtual route', report.views.virtual, CLIENT_BUNDLE_BUDGETS.views.virtual)
-  assertByteBudget('Chat route', report.views.chat, CLIENT_BUNDLE_BUDGETS.views.chat)
-  assertByteBudget(
-    'App Library route',
-    report.views.appLibrary,
-    CLIENT_BUNDLE_BUDGETS.views.appLibrary
-  )
-  assertByteBudget('Dev View shell', report.views.devShell, CLIENT_BUNDLE_BUDGETS.views.devShell)
-  assertByteBudget(
-    'Dev utility panes',
-    report.views.devUtilityPanes,
-    CLIENT_BUNDLE_BUDGETS.views.devUtilityPanes
-  )
+export function assertClientBundleBudgets(
+  report: ClientBundleReport,
+  budgets: ClientBundleBudgetSet = CLIENT_BUNDLE_BUDGETS
+): void {
+  assertByteBudget('Workspace startup', report.startup, budgets.startup)
+  assertByteBudget('Virtual route', report.views.virtual, budgets.views.virtual)
+  assertByteBudget('Chat route', report.views.chat, budgets.views.chat)
+  assertByteBudget('App Library route', report.views.appLibrary, budgets.views.appLibrary)
+  assertByteBudget('Dev View shell', report.views.devShell, budgets.views.devShell)
+  assertByteBudget('Dev utility panes', report.views.devUtilityPanes, budgets.views.devUtilityPanes)
   assertByteBudget(
     'Shared utility open',
     report.views.sharedUtilityOpen,
-    CLIENT_BUNDLE_BUDGETS.views.devUtilityPanes
+    budgets.views.devUtilityPanes
   )
-  assertByteBudget(
-    'Dev terminal route',
-    report.views.devTerminal,
-    CLIENT_BUNDLE_BUDGETS.views.devTerminal
-  )
+  assertByteBudget('Dev terminal route', report.views.devTerminal, budgets.views.devTerminal)
   if (report.views.devLocationPane) {
     assertByteBudget(
       'Dev location pane',
       report.views.devLocationPane,
-      CLIENT_BUNDLE_BUDGETS.views.devLocationPane
+      budgets.views.devLocationPane
     )
   }
-  assertByteBudget(
-    'Dev code editor route',
-    report.views.devEditor,
-    CLIENT_BUNDLE_BUDGETS.views.devEditor
-  )
-  if (report.total.rawBytes > CLIENT_BUNDLE_BUDGETS.total.rawBytes) {
+  assertByteBudget('Dev code editor route', report.views.devEditor, budgets.views.devEditor)
+  if (report.total.rawBytes > budgets.total.rawBytes) {
     throw new Error(
-      `Total client JavaScript exceeds raw byte budget: ${report.total.rawBytes} > ${CLIENT_BUNDLE_BUDGETS.total.rawBytes} bytes`
+      `Total client JavaScript exceeds raw byte budget: ${report.total.rawBytes} > ${budgets.total.rawBytes} bytes`
     )
   }
-  if (report.total.gzipBytes > CLIENT_BUNDLE_BUDGETS.total.gzipBytes) {
+  if (report.total.gzipBytes > budgets.total.gzipBytes) {
     throw new Error(
-      `Total client JavaScript exceeds gzip byte budget: ${report.total.gzipBytes} > ${CLIENT_BUNDLE_BUDGETS.total.gzipBytes} bytes`
+      `Total client JavaScript exceeds gzip byte budget: ${report.total.gzipBytes} > ${budgets.total.gzipBytes} bytes`
     )
   }
-  if (report.total.fileCount > CLIENT_BUNDLE_BUDGETS.total.fileCount) {
+  if (report.total.fileCount > budgets.total.fileCount) {
     throw new Error(
-      `Client JavaScript chunk-count budget exceeded: ${report.total.fileCount} > ${CLIENT_BUNDLE_BUDGETS.total.fileCount} files`
+      `Client JavaScript chunk-count budget exceeded: ${report.total.fileCount} > ${budgets.total.fileCount} files`
     )
   }
 }
