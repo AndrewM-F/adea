@@ -245,8 +245,8 @@ export type HarnessInstallerInput = Readonly<{
   platform?: NodeJS.Platform
   /** Runs the official installer; tests pass their own. */
   run?: HarnessInstallRunner
-  /** Probes the machine again so the new install is discovered. */
-  rescan: () => Promise<unknown>
+  /** Probes the machine again so the new install is discovered; only this harness is executed. */
+  rescan: (harnessId: InstallableHarnessId) => Promise<unknown>
   /** The harness as discovery last saw it installed here, if it is. */
   installed: (harnessId: InstallableHarnessId) => InstalledHarness | undefined
   /** Told when an install finishes, either way. */
@@ -311,7 +311,7 @@ export function createHarnessInstaller(input: HarnessInstallerInput): HarnessIns
     const job = Promise.resolve().then(async () => {
       try {
         await run(harnessId)
-        await input.rescan()
+        await input.rescan(harnessId)
         if (!input.installed(harnessId))
           failures.set(harnessId, {
             code: 'not_found',

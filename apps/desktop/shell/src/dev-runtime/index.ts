@@ -520,19 +520,21 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         // Every discovered family is listed; one that takes no account simply has none to pick.
         discoveredHarnesses: () => harness?.discoveredFamilies() ?? [],
         updater: {
-          resolve: (entry) =>
-            entry.executable
+          resolve: (entry) => {
+            const resolved = entry.executable
               ? resolveHarnessUpdate({
                   executable: entry.executable,
                   spec: harnessFamilySpec(entry.harnessId),
                 })
-              : undefined,
+              : undefined
+            return resolved && { ...resolved, harnessId: entry.harnessId }
+          },
           latest: (source) => latestVersions.read(source),
           refreshLatest: (sources) => latestVersions.refresh(sources),
           run: async (update) => {
             await runHarnessUpdate(update)
             if (update.latestSource) latestVersions.forget(update.latestSource)
-            await harness?.rescan()
+            await harness?.rescan(update.harnessId)
             if (update.latestSource) await latestVersions.refresh([update.latestSource])
           },
         },

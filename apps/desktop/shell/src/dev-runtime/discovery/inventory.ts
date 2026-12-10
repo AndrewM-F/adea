@@ -30,6 +30,7 @@ import type {
   HarnessAuthState,
   HarnessDiscoverySource,
   HarnessHealth,
+  HarnessProbeSelection,
   HarnessProtocol,
   RuntimeConnectionProvenance,
   RuntimeConnectionTransport,
@@ -369,6 +370,15 @@ export function createRuntimeConnectionInventory(options: InventoryOptions) {
             : 'installation has never been verified',
       })
     }
+    // A version only comes from a probe that ran. An install found on disk but never executed is not
+    // launch-eligible, so opening a chat cannot pick it and execute it: a launch of that family probes
+    // it, and a rescan checks them all.
+    if (entry.version === undefined && entry.health !== 'unhealthy' && entry.health !== 'unknown') {
+      blockers.push({
+        code: 'unavailable',
+        message: 'installation has not been checked yet; rescan harnesses to check it',
+      })
+    }
     if (entry.compatibility === 'incompatible') {
       blockers.push({ code: 'incompatible', message: 'installation version is not supported' })
     }
@@ -419,17 +429,25 @@ export function createRuntimeConnectionInventory(options: InventoryOptions) {
     }
   }
 
-  async function discover(scope: DevScope): Promise<RuntimeConnectionSnapshot> {
+  /**
+   * One observation pass. `probe` says which families may be executed (see `HarnessProbeSelection`);
+   * the rest are detected on disk and keep the last observed version, models and health.
+   */
+  async function discover(
+    scope: DevScope,
+    probe?: HarnessProbeSelection
+  ): Promise<RuntimeConnectionSnapshot> {
     const now = nowIso(clock)
     const previous = load()
     const generationsById = new Map(
       previous.connections.map((entry) => [entry.id, entry.generation])
     )
+    const previousById = new Map(previous.connections.map((entry) => [entry.id, entry]))
     const byKey = new Map<string, StoredConnection>()
     const diagnostics: DiscoveryDiagnostic[] = []
 
     for (const source of sources) {
-      const report = await source.discover({ scope, now })
+      const report = await source.discover({ scope, now, ...(probe ? { probe } : {}) })
       for (const diagnostic of report.diagnostics) diagnostics.push(diagnostic)
       if (report.connections.length > MAX_CONNECTIONS_PER_SOURCE) {
         diagnostics.push({
@@ -457,16 +475,34 @@ export function createRuntimeConnectionInventory(options: InventoryOptions) {
         if (existing && existing.provenance === 'managed') continue
         const id = stableInstallationId(scope, normalized.family, digest)
         const generation = (generationsById.get(id) ?? 0) + 1
-        byKey.set(key, {
-          ...normalized,
-          driverId: source.driverId,
-          driverVersion: source.driverVersion,
-          transport: source.transport,
-          id,
-          scope,
-          observedAt: now,
-          generation,
-        })
+        const prior = candidate.unprobed ? previousById.get(id) : undefined
+        byKey.set(
+          key,
+          prior
+            ? // Found but not executed: the version, models and health are the last observed ones,
+              // while the install's location and auth are read now.
+              {
+                ...prior,
+                executableLabel: normalized.executableLabel,
+                acpAvailability: normalized.acpAvailability,
+                auth: normalized.auth,
+                driverId: source.driverId,
+                driverVersion: source.driverVersion,
+                transport: source.transport,
+                observedAt: now,
+                generation,
+              }
+            : {
+                ...normalized,
+                driverId: source.driverId,
+                driverVersion: source.driverVersion,
+                transport: source.transport,
+                id,
+                scope,
+                observedAt: now,
+                generation,
+              }
+        )
       }
       if (byKey.size >= MAX_TOTAL_CONNECTIONS) break
     }
