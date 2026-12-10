@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { failAfterCleanup, run, startBrowserServer } from './e2e-browser-server.mjs'
+import { failAfterCleanup, run, startBrowserServer, type RunOptions } from './e2e-browser-server.ts'
 
 test('startup failure removes only the named browser and remains a failure', async () => {
   const startup = new Error('startup failed')
@@ -68,7 +68,7 @@ test('interrupting a pending docker run stops its process and removes its named 
   })
   const server = startBrowserServer(
     controller.signal,
-    async (_command: string, args: string[], options: object) => {
+    async (_command: string, args: string[], options: RunOptions = {}) => {
       calls.push(args)
       if (args[0] === 'run') {
         const child = run(

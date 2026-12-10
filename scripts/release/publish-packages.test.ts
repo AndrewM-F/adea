@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.mjs'
+import { PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.ts'
 
 const root = resolve(import.meta.dir, '../..')
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8')
@@ -32,21 +32,19 @@ describe('GitLab shared package publishing contract', () => {
     expect(job).toContain('release-out/released.json')
     expect(job).toContain('git checkout -q "$sha"')
     expect(job).toContain(
-      'cp scripts/release/publish-pending.mjs scripts/release/publish-version.mjs'
+      'cp scripts/release/publish-pending.ts scripts/release/publish-version.ts'
     )
-    expect(job).toContain('node "$TMP/publish-pending.mjs" "$v"')
+    expect(job).toContain('node "$TMP/publish-pending.ts" "$v"')
   })
 
   test('builds and publishes the same pending-package plan', () => {
     expect(job).toContain('export NPM_PUBLICATION_PLAN=')
+    expect(job).toContain('node scripts/release/publish-build-plan.ts plan "$NPM_PUBLICATION_PLAN"')
     expect(job).toContain(
-      'node scripts/release/publish-build-plan.mjs plan "$NPM_PUBLICATION_PLAN"'
+      'node scripts/release/publish-build-plan.ts build "$NPM_PUBLICATION_PLAN"'
     )
-    expect(job).toContain(
-      'node scripts/release/publish-build-plan.mjs build "$NPM_PUBLICATION_PLAN"'
-    )
-    expect(job).toContain('bun scripts/release/publish-packages.mjs')
-    expect(read('scripts/release/publish-packages.mjs')).toContain(
+    expect(job).toContain('bun scripts/release/publish-packages.ts')
+    expect(read('scripts/release/publish-packages.ts')).toContain(
       'readBuildPlan(repoRoot, process.env.NPM_PUBLICATION_PLAN)'
     )
   })
@@ -64,7 +62,7 @@ describe('GitLab shared package publishing contract', () => {
 
 describe('published package version safety', () => {
   test('checks exact registry versions separately from latest and race retries', () => {
-    const script = read('scripts/release/publish-packages.mjs')
+    const script = read('scripts/release/publish-packages.ts')
     expect(script).toContain('const spec = version ? `${name}@${version}` : name')
     expect(script).toContain("const field = version ? 'version' : 'dist-tags.latest'")
     expect(script).toContain('const exactVersion = await registryVersion(name, version)')
@@ -95,7 +93,7 @@ describe('published package version safety', () => {
   })
 })
 
-/** Runs publish-pending.mjs against a fake npm whose registry is `registry` (name -> versions). */
+/** Runs publish-pending.ts against a fake npm whose registry is `registry` (name -> versions). */
 function pending(
   version: string,
   registry: Record<string, { versions: string[]; latest?: string }>,
@@ -119,15 +117,11 @@ console.log(field === 'version' ? version : entry.latest ?? '')
 `
   )
   chmodSync(join(bin, 'npm'), 0o755)
-  const result = spawnSync(
-    'node',
-    [resolve(root, 'scripts/release/publish-pending.mjs'), version],
-    {
-      cwd: root,
-      encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
-    }
-  )
+  const result = spawnSync('node', [resolve(root, 'scripts/release/publish-pending.ts'), version], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  })
   return { status: result.status, output: `${result.stdout}${result.stderr}` }
 }
 
@@ -172,7 +166,7 @@ describe('GitLab publish decision covers every published package', () => {
 
   test('tag retry, shared-package fallback and final guard use the per-package check', () => {
     const config = read('.gitlab-ci.yml')
-    const pendingProbe = 'node "$TMP/publish-pending.mjs" "$v"'
+    const pendingProbe = 'node "$TMP/publish-pending.ts" "$v"'
     expect(config).toContain(
       'git rev-parse -q --verify "refs/tags/v$v" >/dev/null && ' + pendingProbe + '; then'
     )
@@ -180,7 +174,7 @@ describe('GitLab publish decision covers every published package', () => {
     expect(config).toContain('if ! ' + pendingProbe + '; then')
     expect(config).not.toMatch(/npm view "@adea-ai\/audio/)
     expect(config).toContain(
-      'cp scripts/release/publish-pending.mjs scripts/release/publish-version.mjs "$TMP/"'
+      'cp scripts/release/publish-pending.ts scripts/release/publish-version.ts "$TMP/"'
     )
   })
 })

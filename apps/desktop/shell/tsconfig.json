@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleDetection": "force",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
     "customConditions": ["development"],
     "resolveJsonModule": true,
     "lib": ["ESNext", "DOM"],

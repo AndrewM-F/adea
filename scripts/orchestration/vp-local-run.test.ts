@@ -41,7 +41,11 @@ import {
   UsageError,
   vpRunArguments,
   withLock,
-} from './vp-local-run.mjs'
+  type CachePlan,
+  type LockedOutcome,
+  type PlanCacheInput,
+  type SharedCachePlan,
+} from './vp-local-run.ts'
 
 /**
  * Whether every component of `path`, itself included, would pass the shared cache's ancestor checks: a directory
@@ -84,7 +88,7 @@ function privateScratch(prefix: string): string {
 const scratch = privateScratch('vp-local-run-')
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
-const MODULE = fileURLToPath(new URL('./vp-local-run.mjs', import.meta.url))
+const MODULE = fileURLToPath(new URL('./vp-local-run.ts', import.meta.url))
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 /**
@@ -135,6 +139,29 @@ const toolchain = {
 
 const planFor = (root: string, env: Record<string, string> = {}, home = '/cache/home') =>
   planCache({ root, env: { ADEA_VP_CACHE_HOME: home, ...env }, ...toolchain })
+
+/**
+ * The plan the assertions are about, when they read the directory it names. A bypass plan
+ * names no directory, and would make a directory assertion vacuous, so it fails here.
+ */
+function sharedPlan(plan: CachePlan): SharedCachePlan {
+  if (plan.mode === 'bypass')
+    throw new Error(`expected a shared cache plan, not bypass: ${plan.reason}`)
+  return plan
+}
+
+/** The shared plan a checkout gets. */
+const sharedPlanFor = (root: string, env: Record<string, string> = {}, home = '/cache/home') =>
+  sharedPlan(planFor(root, env, home))
+
+/** The shared plan `planCache` chooses for a full input. */
+const sharedPlanCache = (input: PlanCacheInput) => sharedPlan(planCache(input))
+
+/** The reason a run under the lock replanned; an outcome that ran has no reason to name. */
+function replanReason(outcome: LockedOutcome<unknown>): string {
+  if (!outcome.replanned) throw new Error('the run under the lock was not replanned')
+  return outcome.reason
+}
 
 /** A lock or run record in the form the wrapper writes: the process id and a fresh token. */
 const token = (pid: number) => `${pid}\n${randomUUID()}`
@@ -245,7 +272,7 @@ describe('planCache', () => {
   test('a clean checkout uses a directory keyed by its commit and the environment', () => {
     const root = checkout('plan-clean')
     const head = git(root, 'rev-parse', 'HEAD')
-    const plan = planFor(root)
+    const plan = sharedPlanFor(root)
     expect(plan.mode).toBe('clean')
     expect(plan.directory).toContain(`head-${head}`)
     expect(plan.directory.startsWith('/cache/home/repo-')).toBe(true)
@@ -255,32 +282,32 @@ describe('planCache', () => {
     const main = checkout('plan-share')
     const worktree = join(scratch, 'plan-share-worktree')
     git(main, 'worktree', 'add', '-q', '--detach', worktree)
-    expect(planFor(worktree).directory).toBe(planFor(main).directory)
+    expect(sharedPlanFor(worktree).directory).toBe(sharedPlanFor(main).directory)
 
     writeFileSync(join(main, 'next.txt'), 'n')
     commitAll(main, 'next')
-    expect(planFor(main).directory).not.toBe(planFor(worktree).directory)
+    expect(sharedPlanFor(main).directory).not.toBe(sharedPlanFor(worktree).directory)
     expect(planFor(main).mode).toBe('clean')
   })
 
   test('an unrelated repository never shares a directory, even at the same commit', () => {
     const first = checkout('plan-unrelated-a')
     const second = checkout('plan-unrelated-b')
-    expect(planFor(first).directory).not.toBe(planFor(second).directory)
+    expect(sharedPlanFor(first).directory).not.toBe(sharedPlanFor(second).directory)
   })
 
   test('a changed environment selects another directory and returning to it selects the first again', () => {
     const root = checkout('plan-env')
-    const first = planFor(root).directory
-    expect(planFor(root, { NODE_ENV: 'production' }).directory).not.toBe(first)
-    expect(planFor(root).directory).toBe(first)
+    const first = sharedPlanFor(root).directory
+    expect(sharedPlanFor(root, { NODE_ENV: 'production' }).directory).not.toBe(first)
+    expect(sharedPlanFor(root).directory).toBe(first)
   })
 
   test('local changes and untracked files isolate the checkout; reverting restores the shared directory', () => {
     const main = checkout('plan-dirty')
-    const shared = planFor(main).directory
+    const shared = sharedPlanFor(main).directory
     writeFileSync(join(main, 'bun.lock'), '{"lock":7}\n')
-    const dirty = planFor(main)
+    const dirty = sharedPlanFor(main)
     expect(dirty.mode).toBe('working')
     expect(dirty.reason).toBe('local changes or untracked files')
     expect(dirty.directory).not.toBe(shared)
@@ -289,7 +316,7 @@ describe('planCache', () => {
     writeFileSync(join(main, 'scratch.txt'), 'x')
     expect(planFor(main).mode).toBe('working')
     rmSync(join(main, 'scratch.txt'))
-    expect(planFor(main).directory).toBe(shared)
+    expect(sharedPlanFor(main).directory).toBe(shared)
   })
 
   test('two checkouts in the same dirty state never share a working directory', () => {
@@ -297,7 +324,7 @@ describe('planCache', () => {
     const second = checkout('plan-iso-b')
     writeFileSync(join(first, 'scratch.txt'), 'x')
     writeFileSync(join(second, 'scratch.txt'), 'x')
-    expect(planFor(first).directory).not.toBe(planFor(second).directory)
+    expect(sharedPlanFor(first).directory).not.toBe(sharedPlanFor(second).directory)
   })
 
   test('a checkout with no commit is working and says so', () => {
@@ -1020,12 +1047,12 @@ describe('runUnderLock', () => {
   test('launches the work when the checkout still matches its plan', async () => {
     const root = checkout('under-match')
     const h = home()
-    const plan = planCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain })
+    const plan = sharedPlanCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain })
     ensurePrivateDirectory(plan.cacheHome, plan.directory)
     const outcome = await runUnderLock({
       plan,
       replan: () => planCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain }),
-      run: () => 'built',
+      run: async () => 'built',
     })
     expect(outcome).toEqual({ replanned: false, value: 'built' })
   })
@@ -1033,32 +1060,32 @@ describe('runUnderLock', () => {
   test('launches nothing when the commit moved while the run waited for the lock', async () => {
     const root = checkout('under-head')
     const h = home()
-    const plan = planCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain })
+    const plan = sharedPlanCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain })
     writeFileSync(join(root, 'next.txt'), 'n')
     commitAll(root, 'next')
     let launched = false
     const outcome = await runUnderLock({
       plan,
       replan: () => planCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain }),
-      run: () => {
+      run: async () => {
         launched = true
       },
     })
     expect(launched).toBe(false)
     expect(outcome.replanned).toBe(true)
-    expect(outcome.reason).toBe('the checkout changed while waiting for the cache lock')
+    expect(replanReason(outcome)).toBe('the checkout changed while waiting for the cache lock')
   })
 
   test('launches nothing when local changes appeared while the run waited for the lock', async () => {
     const root = checkout('under-dirty')
     const h = home()
-    const plan = planCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain })
+    const plan = sharedPlanCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain })
     writeFileSync(join(root, 'untracked.txt'), 'x')
     let launched = false
     const outcome = await runUnderLock({
       plan,
       replan: () => planCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain }),
-      run: () => {
+      run: async () => {
         launched = true
       },
     })
@@ -1069,20 +1096,20 @@ describe('runUnderLock', () => {
   test('launches nothing when the cache directory is no longer private', async () => {
     const root = checkout('under-open')
     const h = home()
-    const plan = planCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain })
+    const plan = sharedPlanCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain })
     ensurePrivateDirectory(plan.cacheHome, plan.directory)
     chmodSync(plan.directory, 0o777)
     let launched = false
     const outcome = await runUnderLock({
       plan,
       replan: () => planCache({ root, env: { ADEA_VP_CACHE_HOME: h }, ...toolchain }),
-      run: () => {
+      run: async () => {
         launched = true
       },
     })
     expect(launched).toBe(false)
     expect(outcome.replanned).toBe(true)
-    expect(outcome.reason).toBe(CATEGORY.refused)
+    expect(replanReason(outcome)).toBe(CATEGORY.refused)
     chmodSync(plan.directory, 0o700)
   })
 })
@@ -1286,7 +1313,7 @@ describe('main, runVp and exit codes', () => {
           { FAKE_VP_LOG: log, FAKE_VP_EXIT: '3', ADEA_VP_CACHE_HOME: cacheHomeDir },
           async () => {
             await quietly(() => runCommand(['orch:test'], root))
-            const plan = planCache({
+            const plan = sharedPlanCache({
               root,
               env: { ...process.env },
               nodeVersion: process.version,
@@ -1318,7 +1345,7 @@ describe('main, runVp and exit codes', () => {
         withEnv(
           { FAKE_VP_LOG: log, FAKE_VP_EXIT: '0', ADEA_VP_CACHE_HOME: cacheHomeDir },
           async () => {
-            const plan = planCache({
+            const plan = sharedPlanCache({
               root,
               env: { ...process.env },
               nodeVersion: process.version,
@@ -1350,7 +1377,7 @@ describe('main, runVp and exit codes', () => {
       // The wrapper takes its root from the directory it lives in, so it runs from the
       // fixture at the depth the grouped scripts directory puts it.
       mkdirSync(join(root, 'scripts', 'orchestration'), { recursive: true })
-      copyFileSync(MODULE, join(root, 'scripts', 'orchestration', 'vp-local-run.mjs'))
+      copyFileSync(MODULE, join(root, 'scripts', 'orchestration', 'vp-local-run.ts'))
       writeFileSync(join(root, '.gitignore'), 'node_modules/\nscripts/\n')
       commitAll(root, 'ignore the copied wrapper')
       const log = join(scratch, 'wrapper-contention.log')
@@ -1360,7 +1387,7 @@ describe('main, runVp and exit codes', () => {
         new Promise<{ code: number | null; stderr: string }>((done) => {
           const child = spawn(
             process.execPath,
-            [join(root, 'scripts', 'orchestration', 'vp-local-run.mjs'), 'orch:test'],
+            [join(root, 'scripts', 'orchestration', 'vp-local-run.ts'), 'orch:test'],
             {
               env: {
                 ...process.env,
@@ -1405,14 +1432,16 @@ describe('main, runVp and exit codes', () => {
         detached: true,
         stdio: 'ignore',
       })
+      const pid = group.pid
+      if (pid === undefined) throw new Error('the spawned group has no process id')
       const exited = new Promise((done) => group.once('exit', done))
       await withLock(dir, async (register) => {
-        register(group.pid)
+        register(pid)
       })
       const uuid = readFileSync(`${dir}.lock`, 'utf8').split('\n')[1]
-      expect(readFileSync(`${dir}.lock.run`, 'utf8')).toBe(`${group.pid}\n${uuid}`)
+      expect(readFileSync(`${dir}.lock.run`, 'utf8')).toBe(`${pid}\n${uuid}`)
       expect(existsSync(`${dir}.lock`)).toBe(true)
-      process.kill(-group.pid, 'SIGKILL')
+      process.kill(-pid, 'SIGKILL')
       await exited
       rmSync(`${dir}.lock`)
       rmSync(`${dir}.lock.run`)
@@ -1459,7 +1488,7 @@ describe('main, runVp and exit codes', () => {
     expect(exitCodeFor({ code: null, signal: 'SIGINT' })).toBe(130)
     expect(exitCodeFor({ code: null, signal: 'SIGTERM' })).toBe(143)
     expect(exitCodeFor({ code: 2, signal: null })).toBe(2)
-    expect(exitCodeFor({ code: undefined, signal: null })).toBe(1)
+    expect(exitCodeFor({ code: null, signal: null })).toBe(1)
   })
 
   test('readVitePlusVersion reads the installed version, or says it is absent', () => {
@@ -1522,7 +1551,7 @@ describe('failure output names no environment path and no raw message', () => {
         withEnv(
           { FAKE_VP_LOG: log, FAKE_VP_EXIT: '0', ADEA_VP_CACHE_HOME: cacheHomeDir },
           async () => {
-            const plan = planCache({
+            const plan = sharedPlanCache({
               root,
               env: { ...process.env },
               nodeVersion: process.version,

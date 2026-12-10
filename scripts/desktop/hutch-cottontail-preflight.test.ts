@@ -17,9 +17,10 @@ import {
   runIfEntrypoint,
   runHutchCottontailPreflight,
   runPairedHutchResolution,
-} from './hutch-cottontail-preflight.mjs'
+  type HutchResolver,
+} from './hutch-cottontail-preflight.ts'
 
-const fixture = fileURLToPath(new URL('../fixtures/hutch-preflight-child.mjs', import.meta.url))
+const fixture = fileURLToPath(new URL('../fixtures/hutch-preflight-child.ts', import.meta.url))
 const resolverFixture = fileURLToPath(
   new URL('../fixtures/hutch-preflight-electrobun-resolver.cjs', import.meta.url)
 )
@@ -27,6 +28,9 @@ const resolverChildFixture = fileURLToPath(
   new URL('../fixtures/hutch-preflight-resolver-child.mjs', import.meta.url)
 )
 const bounds = { timeoutMs: 1_200, terminationGraceMs: 50, reapTimeoutMs: 1_500 }
+
+/** The capture seam the preflight takes, so a test answers without spawning anything. */
+type CaptureCommand = typeof import('../ci/docker-pull-backoff.ts').captureCommand
 
 const captureWithOutput = (output: string) => async () => ({
   stdout: output,
@@ -144,19 +148,16 @@ test('preflight uses the exact Cottontail version and a cached paired Hutch exec
     ELECTROBUN_RELEASES_BASE_URL: 'https://github.com/blackboardsh/electrobun/releases/download',
   }
   const expectedRoot = join(environment.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-x64')
-  const resolver = {
+  const resolver: HutchResolver = {
     ELECTROBUN_VERSION: '2.0.5',
     PAIRED_HUTCH_VERSION: '0.28.2',
     downloadedHutchRoot: () => expectedRoot,
-    environmentWithPairedDefaults: (env: Record<string, string>) => ({
+    environmentWithPairedDefaults: (env) => ({
       ...env,
       HUTCH_DEFAULT_CLI: '0.28.2',
       HUTCH_DEFAULT_ELECTROBUN: '2.0.5',
     }),
-    resolveHutchBinary: async (options: {
-      environment: Record<string, string>
-      installHutch: unknown
-    }) => {
+    resolveHutchBinary: async (options) => {
       expect(options.environment.HUTCH_HOME).toBe(environment.HUTCH_HOME)
       expect(options.environment.ELECTROBUN_RELEASES_BASE_URL).toBe(
         'https://github.com/blackboardsh/electrobun/releases/download'
@@ -228,14 +229,15 @@ test('paired resolution rejects a noncanonical Electrobun releases source', asyn
     DASH_ARTIFACTS_BASE_URL: 'https://electrobun-artifacts.blackboard.sh',
     ELECTROBUN_RELEASES_BASE_URL: 'https://example.invalid/releases',
   }
-  const resolver = {
+  const resolver: HutchResolver = {
     ELECTROBUN_VERSION: '2.0.5',
     PAIRED_HUTCH_VERSION: '0.28.2',
-    environmentWithPairedDefaults: (env: Record<string, string>) => ({ ...env }),
+    environmentWithPairedDefaults: (env) => ({ ...env }),
     downloadedHutchRoot: () => '/runner/adea-hutch-owned/npm/electrobun/2.0.5/linux-x64',
     resolveHutchBinary: async () => {
       throw new Error('resolver should not run')
     },
+    hutchBinaryVersion: () => '0.28.2',
   }
   await expect(
     resolvePairedHutch({
@@ -433,9 +435,9 @@ test('an unconfirmed timeout cleanup fails closed without retrying', async () =>
   stdout = []
   stderr = []
   let captureCalls = 0
-  const capture = async (command: string, args: string[], options: Record<string, unknown>) => {
+  const capture: CaptureCommand = async (command, args, options) => {
     captureCalls += 1
-    const result = await import('../ci/docker-pull-backoff.mjs').then(({ captureCommand }) =>
+    const result = await import('../ci/docker-pull-backoff.ts').then(({ captureCommand }) =>
       captureCommand(command, args, options as never)
     )
     return { ...result, groupExited: false }
@@ -464,9 +466,9 @@ test('cancellation reaps the process group, preserves stderr, and never retries'
   const ready = join(directory, 'ready')
   const controller = new AbortController()
   let captureCalls = 0
-  const capture = async (command: string, args: string[], options: Record<string, unknown>) => {
+  const capture: CaptureCommand = async (command, args, options) => {
     captureCalls += 1
-    return import('../ci/docker-pull-backoff.mjs').then(({ captureCommand }) =>
+    return import('../ci/docker-pull-backoff.ts').then(({ captureCommand }) =>
       captureCommand(command, args, options as never)
     )
   }
@@ -802,11 +804,18 @@ test('runCottontailPreflight validates hosts, resolves only within the run cache
   const log: string[] = []
   const resolution = {
     binary: join(environment.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-x64/bin/hutch'),
+    attempts: 1,
   }
   const resolveHutch = async () => resolution
-  const runPreflight = async ({ binary, signal }: { binary: string; signal: AbortSignal }) => {
+  const runPreflight = async ({
+    binary,
+    signal,
+  }: {
+    binary: string
+    signal?: AbortSignal
+  }): Promise<{ attempts: number; status: 0 }> => {
     expect(binary).toBe(resolution.binary)
-    expect(signal.aborted).toBe(false)
+    expect(signal?.aborted).toBe(false)
     return { attempts: 1, status: 0 }
   }
   try {
@@ -877,7 +886,7 @@ test('runCottontailPreflight validates hosts, resolves only within the run cache
         platform: 'linux',
         arch: 'x64',
         signalSource: signals,
-        resolveHutch: async () => ({ binary: '/outside/hutch' }),
+        resolveHutch: async () => ({ binary: '/outside/hutch', attempts: 1 }),
         runPreflight,
         writeLog: () => {},
       })
@@ -900,10 +909,10 @@ test('runCottontailPreflight aborts only once and removes signal listeners after
         platform: 'linux',
         arch: 'x64',
         signalSource: signals,
-        resolveHutch: async ({ signal }: { signal: AbortSignal }) => {
+        resolveHutch: async ({ signal }: { signal?: AbortSignal }) => {
           signals.emit('SIGINT')
           signals.emit('SIGTERM')
-          throw signal.reason
+          throw signal?.reason
         },
         writeLog: () => {},
       })
@@ -930,7 +939,7 @@ test('runCottontailPreflight removes listeners when Hutch preflight fails', asyn
         platform: 'linux',
         arch: 'x64',
         signalSource: signals,
-        resolveHutch: async () => ({ binary }),
+        resolveHutch: async () => ({ binary, attempts: 1 }),
         runPreflight: async () => {
           throw new Error('fixture Hutch failure')
         },
@@ -947,7 +956,7 @@ test('runCottontailPreflight removes listeners when Hutch preflight fails', asyn
 test('CLI selects resolver or preflight mode and maps errors to process exit codes', async () => {
   const calls: string[] = []
   await runCottontailPreflightCli({
-    argv: ['bun', 'hutch-cottontail-preflight.mjs', '--resolve-paired-hutch'],
+    argv: ['bun', 'hutch-cottontail-preflight.ts', '--resolve-paired-hutch'],
     resolveHutch: async () => {
       calls.push('resolver')
     },
@@ -956,7 +965,7 @@ test('CLI selects resolver or preflight mode and maps errors to process exit cod
     },
   })
   await runCottontailPreflightCli({
-    argv: ['bun', 'hutch-cottontail-preflight.mjs'],
+    argv: ['bun', 'hutch-cottontail-preflight.ts'],
     resolveHutch: async () => {
       calls.push('resolver')
     },
@@ -967,7 +976,7 @@ test('CLI selects resolver or preflight mode and maps errors to process exit cod
   const errors: string[] = []
   const exitCodes: number[] = []
   await runCottontailPreflightCli({
-    argv: ['bun', 'hutch-cottontail-preflight.mjs'],
+    argv: ['bun', 'hutch-cottontail-preflight.ts'],
     runPreflight: async () => {
       throw preflightCancellationError('SIGTERM')
     },
@@ -975,7 +984,7 @@ test('CLI selects resolver or preflight mode and maps errors to process exit cod
     setExitCode: (code: number) => exitCodes.push(code),
   })
   await runCottontailPreflightCli({
-    argv: ['bun', 'hutch-cottontail-preflight.mjs'],
+    argv: ['bun', 'hutch-cottontail-preflight.ts'],
     runPreflight: async () => {
       return Promise.reject({ toString: () => 'fixture non-Error failure' })
     },
@@ -988,9 +997,10 @@ test('CLI selects resolver or preflight mode and maps errors to process exit cod
 })
 
 test('CLI entrypoint dispatches only when invoked as this module', async () => {
-  const modulePath = fileURLToPath(new URL('./hutch-cottontail-preflight.mjs', import.meta.url))
-  const received: string[][] = []
-  const run = async ({ argv }: { argv: string[] }) => {
+  const modulePath = fileURLToPath(new URL('./hutch-cottontail-preflight.ts', import.meta.url))
+  const received: (readonly string[])[] = []
+  // The entrypoint seam may be called without options; these calls always name the argv.
+  const run = async ({ argv = [] }: Parameters<typeof runCottontailPreflightCli>[0] = {}) => {
     received.push(argv)
   }
   await runIfEntrypoint({ argv: ['bun', '/tmp/another-script.mjs'], run })
@@ -1019,7 +1029,7 @@ test('default process entrypoints enforce supported native Linux and map failure
     expect(errors).toEqual([processError])
     expect(process.exitCode).toBe(1)
     await runCottontailPreflightCli({
-      argv: ['bun', 'hutch-cottontail-preflight.mjs', '--resolve-paired-hutch'],
+      argv: ['bun', 'hutch-cottontail-preflight.ts', '--resolve-paired-hutch'],
       writeError: (message: string) => errors.push(message),
       setExitCode: (code: number) => exitCodes.push(code),
     })
@@ -1070,7 +1080,7 @@ test('ARM64 uses only the pinned native Hutch slot through both preflight checks
       resolveHutch: async () => resolved,
       runPreflight: async ({ binary }: { binary: string }) => {
         expect(binary).toBe(armBinary)
-        return { attempts: 1, status: 0 }
+        return { attempts: 1, status: 0 as const }
       },
       writeLog: () => {},
     })

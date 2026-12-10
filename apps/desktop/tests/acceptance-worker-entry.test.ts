@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { acceptanceEntryFrom, writeAcceptanceEntry } from '../shell/scripts/acceptance-entry.mjs'
+import { acceptanceEntryFrom, writeAcceptanceEntry } from '../shell/scripts/acceptance-entry.ts'
 import { createAcceptancePorts } from '../shell/src/acceptance/ports'
 import {
   acceptanceDevCommandAllowed,

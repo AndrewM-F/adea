@@ -32,7 +32,7 @@ async function registeredCommands(): Promise<Set<string>> {
   return registry
 }
 
-async function* typescriptSources(directory: string) {
+async function* typescriptSources(directory: string): AsyncGenerator<string> {
   if (!existsSync(directory)) return
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (entry.isDirectory()) {

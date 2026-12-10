@@ -1,9 +1,9 @@
 import { fileURLToPath } from 'node:url'
 import { mergeConfig, type ConfigEnv, type UserConfig } from 'vite'
 import { webConfig } from './vite.config'
-import { E2E_WORKER_NAME } from './start/e2e-build-paths.mjs'
+import { E2E_WORKER_NAME } from './start/e2e-build-paths.ts'
 
-// The browser suite's build (start/build-e2e.mjs, in development mode with NODE_ENV=development):
+// The browser suite's build (start/build-e2e.ts, in development mode with NODE_ENV=development):
 // the ordinary app configuration with three differences. Nothing reads an environment variable to
 // switch it on.
 //  - The workspace stays in the client, as in the desktop build and the dev server. The server
@@ -16,7 +16,7 @@ const outDir = fileURLToPath(new URL('./.e2e-build/dist', import.meta.url))
 
 export default (environment: ConfigEnv): UserConfig => {
   if (environment.mode !== 'development')
-    throw new Error('the e2e build runs in development mode: use start/build-e2e.mjs')
+    throw new Error('the e2e build runs in development mode: use start/build-e2e.ts')
   return mergeConfig(
     webConfig(environment, {
       localWorkerName: E2E_WORKER_NAME,

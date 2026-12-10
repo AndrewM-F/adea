@@ -36,8 +36,8 @@
       ],
       "ignoreUnresolved": [
         // Spawned by path from the repository root, not imported.
-        "scripts/evidence/evidence-candidate-certification.mjs",
-        "scripts/dev-runtime/dev-runtime-terminal-soak.mjs",
+        "scripts/evidence/evidence-candidate-certification.ts",
+        "scripts/dev-runtime/dev-runtime-terminal-soak.ts",
       ],
     },
     "apps/web": {
@@ -147,7 +147,7 @@
     "reg",
   ],
   "ignore": [
-    // scripts/orchestration/setup-source-contract-tests.mjs generates this fixture's modules
+    // scripts/orchestration/setup-source-contract-tests.ts generates this fixture's modules
     // and its zod install before the tests run; a clean checkout lacks them.
     "apps/web/test/fixtures/source-contracts/**",
     // Other threads are changing the relay, Pi device, lead-turn and

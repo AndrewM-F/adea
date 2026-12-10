@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import { gateAcceptanceReceipt, parseAcceptanceReceipt } from './ci-fresh-account-acceptance.mjs'
+import { gateAcceptanceReceipt, parseAcceptanceReceipt } from './ci-fresh-account-acceptance.ts'
 
 // The failure and cleanup semantics of the fresh-account acceptance lane, as
 // the pull-request lane sees them.
@@ -32,7 +32,7 @@ import { gateAcceptanceReceipt, parseAcceptanceReceipt } from './ci-fresh-accoun
 // happens. A qualification that depends on the machine's Docker is not a
 // qualification.
 
-const lanePath = resolve(import.meta.dir, '../database/fresh-postgres-acceptance/run.mjs')
+const lanePath = resolve(import.meta.dir, '../database/fresh-postgres-acceptance/run.ts')
 const password = 'fake-postgres-password'
 const fakeUrl = `postgresql://postgres:${password}@127.0.0.1:5432/postgres?sslmode=disable`
 const syntheticDockerEndpoint = 'unix:///tmp/adea-acceptance-fake-docker.sock'
@@ -119,7 +119,7 @@ function createFakeRepository(behaviour: Behaviour): { root: string; sha: string
   // qualification sees a real resource settled — and it removes only that one.
   write(
     root,
-    'scripts/smoke/capture-provisioning.mjs',
+    'scripts/smoke/capture-provisioning.ts',
     `import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -317,8 +317,8 @@ async function runLane(
   const binDirectory = mkdtempSync(join(tmpdir(), 'adea-acceptance-bin-'))
   const bin = dockerShim(binDirectory, options.docker !== 'unavailable')
   const marker = join(root, 'docker-was-called.txt')
+  // `spawn` streams Buffers: its options carry no `encoding`, and the data handlers below take both.
   const child = spawn('node', [lanePath, '--repository', root], {
-    encoding: 'utf8',
     env: {
       ...laneEnvironment({
         ...options.environment,

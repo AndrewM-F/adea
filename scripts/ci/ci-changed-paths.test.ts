@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { pullRequestChangedPaths, pushChangedPaths } from './ci-changed-paths.mjs'
+import { pullRequestChangedPaths, pushChangedPaths } from './ci-changed-paths.ts'
 const gitTimeout = 60_000
 
 function fixture(
@@ -207,7 +207,7 @@ test(
         )
         const stdout = execFileSync(
           'node',
-          [fileURLToPath(new URL('./ci-lane-selection.mjs', import.meta.url)), 'database'],
+          [fileURLToPath(new URL('./ci-lane-selection.ts', import.meta.url)), 'database'],
           {
             cwd: directory,
             encoding: 'utf8',

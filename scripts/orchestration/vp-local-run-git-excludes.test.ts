@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { withGitExcludesFile } from './vp-local-run.mjs'
+import { withGitExcludesFile } from './vp-local-run.ts'
 
 const repoRoot = join(import.meta.dirname, '../..')
 

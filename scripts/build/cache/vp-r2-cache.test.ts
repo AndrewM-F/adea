@@ -7,6 +7,7 @@ import {
   ENVELOPE_KIND,
   ENVELOPE_VERSION,
   LIMITS,
+  type TransportFailure,
   TransportRefused,
   blobObjectKey,
   canonicalEnvelopeBytes,
@@ -27,12 +28,12 @@ import {
   readBlob,
   stagingObjectKey,
   trustDomain,
-} from './vp-r2-cache.mjs'
+} from './vp-r2-cache.ts'
 import {
   decode as cborDecode,
   encode as cborEncode,
   ownField,
-} from './vp-r2-cache.cbor.mjs'
+} from './vp-r2-cache.cbor.ts'
 import {
   CLIENT_FETCH_REQUEST,
   CLIENT_FETCH_RESPONSE,
@@ -46,10 +47,42 @@ import {
   storeRequestContentType,
   syntheticEntry,
   testScope,
-} from './vp-r2-cache-fixtures.mjs'
+} from './vp-r2-cache-fixtures.ts'
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const bytes = (value: string) => Buffer.from(value, 'utf8')
+
+/**
+ * The two answers the cache gives: a success that carries what was asked for, or the refusal the
+ * transport fell back to. A test reads the fields of the arm it expects, so it says which one.
+ */
+type CacheAnswer = { ok: true } | TransportFailure
+
+/** Requires the answer to be the success the test expects, so its fields are read. */
+function requireOk<T extends { ok: true }>(answer: T | TransportFailure): asserts answer is T {
+  if (!answer.ok) throw new Error(`the transport refused the request: ${answer.reason}`)
+}
+
+/** Requires the answer to be the refusal the test expects, so its fields are read. */
+function requireRefused(answer: CacheAnswer): asserts answer is TransportFailure {
+  if (answer.ok) throw new Error('the transport accepted the request')
+}
+
+/** The one object a memory store holds under a key a publication just named. */
+function storedObject(store: ReturnType<typeof createMemoryStore>, key: string): Buffer {
+  const object = store.objects.get(key)
+  if (object === undefined) throw new Error(`the store holds no object at ${key}`)
+  return object
+}
+
+/** The client answer as it decodes: exactly the fields the client protocol names. */
+type ClientAnswer = {
+  kind: string
+  key: Buffer
+  secondary_key: Buffer
+  value: Buffer
+  blob_id: string
+}
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 /** Blocks the event loop for `ms`, the way a slow synchronous read would. */
 const block = (ms: number) => {
@@ -112,6 +145,7 @@ describe('the trust domain', () => {
     const mine = testScope('repo-a')
     const theirs = testScope('repo-b')
     const published = await publishEntry(store, entry, { scope: mine })
+    requireOk(published)
     expect(published.ok).toBe(true)
 
     // The other domain cannot even name the object.
@@ -120,12 +154,13 @@ describe('the trust domain', () => {
       { key: entry.key, secondaryKey: entry.secondaryKey },
       { scope: theirs }
     )
+    requireRefused(seen)
     expect(seen.ok).toBe(false)
     expect(seen.category).toBe(CATEGORY.notFound)
     expect([...store.objects.keys()].some((name) => name.includes(theirs.id))).toBe(false)
 
     // And the envelope itself is refused when it is read under another domain.
-    const raw = store.objects.get(published.entryKey)
+    const raw = storedObject(store, published.entryKey)
     expect(() => parseEnvelope(raw, { scope: theirs })).toThrow(TransportRefused)
     try {
       parseEnvelope(raw, { scope: theirs })
@@ -138,7 +173,8 @@ describe('the trust domain', () => {
     const store = createMemoryStore()
     const entry = syntheticEntry('compatibility')
     const published = await publishEntry(store, entry, { scope })
-    const raw = store.objects.get(published.entryKey)
+    requireOk(published)
+    const raw = storedObject(store, published.entryKey)
     const otherClient = testScope('adea-ai/adea', '1.5.0')
     const otherToolchain = testScope('adea-ai/adea', '1.4.0', 'other-toolchain')
     for (const other of [otherClient, otherToolchain]) {
@@ -155,6 +191,7 @@ describe('the trust domain', () => {
     const store = createMemoryStore()
     const entry = syntheticEntry('envelope-scope')
     const published = await publishEntry(store, entry, { scope })
+    requireOk(published)
     const envelope = published.envelope
     expect(envelope.v).toBe(ENVELOPE_VERSION)
     expect(envelope.kind).toBe(ENVELOPE_KIND)
@@ -265,14 +302,17 @@ describe('the envelope', () => {
 
   test('refuses an envelope that is missing a field', () => {
     const entry = syntheticEntry('missing')
-    const envelope = createEnvelope({
-      scope,
-      key: entry.key,
-      secondaryKey: entry.secondaryKey,
-      value: entry.value,
-      blob: entry.blob,
-      createdAt: '2026-10-19T00:00:00.000Z',
-    }) as Record<string, unknown>
+    // The envelope is spread so the field the client protocol needs may be removed from a copy.
+    const envelope = {
+      ...createEnvelope({
+        scope,
+        key: entry.key,
+        secondaryKey: entry.secondaryKey,
+        value: entry.value,
+        blob: entry.blob,
+        createdAt: '2026-10-19T00:00:00.000Z',
+      }),
+    } as Record<string, unknown>
     delete envelope.blob_id
     expect(() => parseEnvelope(canonicalEnvelopeBytes(envelope as never), { scope })).toThrow(
       TransportRefused
@@ -511,7 +551,7 @@ describe("the client's own messages", () => {
   })
 
   test('the captured answer holds exactly the fields the client reads', () => {
-    const message = cborDecode(Buffer.from(CLIENT_FETCH_RESPONSE, 'base64'))
+    const message = cborDecode(Buffer.from(CLIENT_FETCH_RESPONSE, 'base64')) as ClientAnswer
     expect(Object.keys(message).toSorted()).toEqual([...CLIENT_PROTOCOL.responseFields].toSorted())
     expect(message.kind).toBe(CLIENT_PROTOCOL.kind)
     expect(typeof message.blob_id).toBe('string')
@@ -530,6 +570,7 @@ describe('publishing and reading an entry', () => {
       { key: entry.key, secondaryKey: entry.secondaryKey },
       { scope }
     )
+    requireOk(found)
     expect(found.ok).toBe(true)
     expect(found.envelope?.valueBytes.equals(entry.value)).toBe(true)
 
@@ -558,6 +599,7 @@ describe('publishing and reading an entry', () => {
       { key: entry.key, secondaryKey: entry.secondaryKey },
       { scope }
     )
+    requireRefused(found)
     expect(found.ok).toBe(false)
     expect(found.fallback).toBe(true)
     expect(found.category).toBe(CATEGORY.notFound)
@@ -567,6 +609,7 @@ describe('publishing and reading an entry', () => {
     const store = createMemoryStore({ failPut: true })
     const entry = syntheticEntry('store-failure')
     const published = await publishEntry(store, entry, { scope })
+    requireRefused(published)
     expect(published.ok).toBe(false)
     expect(published.fallback).toBe(true)
     expect(published.category).toBe(CATEGORY.storeWrite)
@@ -581,6 +624,7 @@ describe('publishing and reading an entry', () => {
       { key: entry.key, secondaryKey: entry.secondaryKey },
       { scope }
     )
+    requireRefused(found)
     expect(found.ok).toBe(false)
     expect(found.category).toBe(CATEGORY.storeRead)
   })
@@ -595,6 +639,7 @@ describe('publishing and reading an entry', () => {
       return result
     }
     const published = await publishEntry(store, entry, { scope })
+    requireRefused(published)
     expect(published.ok).toBe(false)
     expect(published.category).toBe(CATEGORY.integrity)
     expect([...store.objects.keys()].filter((name) => name.startsWith('entries/'))).toEqual([])
@@ -617,6 +662,7 @@ describe('publishing and reading an entry', () => {
       scope,
       limits: { ...LIMITS, maxBlobBytes: 4 },
     })
+    requireRefused(published)
     expect(published.ok).toBe(false)
     expect(published.category).toBe(CATEGORY.tooLarge)
     expect(store.objects.size).toBe(0)
@@ -647,6 +693,7 @@ describe('publishing and reading an entry', () => {
     const store = createMemoryStore()
     const entry = syntheticEntry('atomic')
     const published = await publishEntry(store, entry, { scope })
+    requireOk(published)
     const writes = store.calls.filter(
       (call) =>
         call.op === 'put' ||
@@ -671,6 +718,8 @@ describe('publishing and reading an entry', () => {
       publishEntry(store, entry, { scope }),
       publishEntry(store, entry, { scope }),
     ])
+    requireOk(first)
+    requireOk(second)
     expect(first.ok).toBe(true)
     expect(second.ok).toBe(true)
     expect(first.entryKey).toBe(second.entryKey)
@@ -686,6 +735,7 @@ describe('the deadlines', () => {
     const entry = syntheticEntry('stalled-put')
     const started = Date.now()
     const published = await publishEntry(store, entry, { scope, deadlineMs: 60 })
+    requireRefused(published)
     expect(published.ok).toBe(false)
     expect(published.category).toBe(CATEGORY.timeout)
     expect(Date.now() - started).toBeLessThan(2000)
@@ -720,6 +770,7 @@ describe('the deadlines', () => {
     })
     const entry = syntheticEntry('expired-blob')
     const published = await publishEntry(store, entry, { scope, deadlineMs: 60 })
+    requireRefused(published)
     expect(published.ok).toBe(false)
     expect(published.category).toBe(CATEGORY.timeout)
     expect([...store.objects.keys()].filter((name) => name.startsWith('blobs/'))).toEqual([])
@@ -736,6 +787,7 @@ describe('the deadlines', () => {
     })
     const entry = syntheticEntry('expired-envelope')
     const published = await publishEntry(store, entry, { scope, deadlineMs: 60 })
+    requireRefused(published)
     expect(published.ok).toBe(false)
     expect(published.category).toBe(CATEGORY.timeout)
     expect([...store.objects.keys()].filter((name) => name.startsWith('entries/'))).toEqual([])
@@ -765,6 +817,7 @@ describe('the deadlines', () => {
     // The store is slow to answer, so the deadline passes. Nothing is removed and nothing that is already there is
     // overwritten.
     const duplicate = await publishEntry(store, entry, { scope, deadlineMs: 60 })
+    requireRefused(duplicate)
     expect(duplicate.ok).toBe(false)
     expect(duplicate.category).toBe(CATEGORY.timeout)
 
@@ -775,6 +828,7 @@ describe('the deadlines', () => {
       { key: entry.key, secondaryKey: entry.secondaryKey },
       { scope }
     )
+    requireOk(found)
     expect(found.ok).toBe(true)
     const blob = await readBlob(store, found.envelope!.blob_id, { scope })
     expect(blob.ok).toBe(true)
@@ -807,6 +861,7 @@ describe('the publication fence', () => {
     })
     const entry = syntheticEntry('commit-before-timeout')
     const first = await publishEntry(store, entry, { scope, deadlineMs: 20 })
+    requireRefused(first)
     expect(first.ok).toBe(false)
     expect(first.category).toBe(CATEGORY.timeout)
 
@@ -823,10 +878,12 @@ describe('the publication fence', () => {
       { key: entry.key, secondaryKey: entry.secondaryKey },
       { scope }
     )
+    requireOk(found)
     expect(found.ok).toBe(true)
     const blob = await readBlob(store, found.envelope!.blob_id, { scope })
     expect(blob.ok).toBe(true)
-    expect(blob.category).toBeUndefined()
+    // A success carries no refusal category: it names the blob it read and nothing else.
+    expect((blob as { category?: string }).category).toBeUndefined()
   })
 
   test('a staged write that lands after the timeout is removed', async () => {
@@ -838,6 +895,7 @@ describe('the publication fence', () => {
     })
     const entry = syntheticEntry('late-staging')
     const published = await publishEntry(store, entry, { scope, deadlineMs: 20 })
+    requireRefused(published)
     expect(published.ok).toBe(false)
     expect(published.category).toBe(CATEGORY.timeout)
     // The staged write lands at about 100ms and is removed when it settles.
@@ -852,17 +910,19 @@ describe('the publication fence', () => {
       scope,
       createdAt: '2026-10-19T00:00:00.000Z',
     })
+    requireOk(first)
     expect(first.ok).toBe(true)
     expect(first.duplicate).toBe(false)
     const second = await publishEntry(store, entry, {
       scope,
       createdAt: '2026-10-20T00:00:00.000Z',
     })
+    requireOk(second)
     expect(second.ok).toBe(true)
     expect(second.duplicate).toBe(true)
     expect(second.created).toBe(false)
     // The object that is there is the first publication, unchanged.
-    const stored = JSON.parse(store.objects.get(second.entryKey).toString('utf8'))
+    const stored = JSON.parse(storedObject(store, second.entryKey).toString('utf8'))
     expect(stored.created_at).toBe('2026-10-19T00:00:00.000Z')
     const found = await lookupEntry(
       store,
@@ -882,6 +942,7 @@ describe('the publication fence', () => {
     const first = await publishEntry(store, entry, { scope, limits })
     expect(first.ok).toBe(true)
     const second = await publishEntry(store, entry, { scope, limits })
+    requireOk(second)
     expect(second.ok).toBe(true)
     expect(second.duplicate).toBe(true)
     // The archive that is there is still the one that was published.
@@ -890,6 +951,7 @@ describe('the publication fence', () => {
       { key: entry.key, secondaryKey: entry.secondaryKey },
       { scope, limits }
     )
+    requireOk(found)
     expect(found.ok).toBe(true)
     const stored = await readBlob(store, found.envelope!.blob_id, { scope, limits })
     expect(stored.ok).toBe(true)
@@ -914,6 +976,7 @@ describe('the publication fence', () => {
           : inner.get(key, options as never),
     }
     const again = await publishEntry(store, entry, { scope, deadlineMs: 15 })
+    requireRefused(again)
     // The publication overran its deadline, so it is a timeout and not a duplicate.
     expect(again.ok).toBe(false)
     expect(again.category).toBe(CATEGORY.timeout)
@@ -928,6 +991,7 @@ describe('the publication fence', () => {
     const blobKey = [...store.objects.keys()].find((name) => name.startsWith('blobs/'))!
     store.objects.set(blobKey, Buffer.from('not the archive'))
     const second = await publishEntry(store, entry, { scope })
+    requireRefused(second)
     expect(second.ok).toBe(false)
     expect(second.category).toBe(CATEGORY.integrity)
   })
@@ -936,12 +1000,14 @@ describe('the publication fence', () => {
     const store = createMemoryStore()
     const entry = syntheticEntry('unknown-version')
     const first = await publishEntry(store, entry, { scope })
+    requireOk(first)
     expect(first.ok).toBe(true)
     // The stored envelope names another version: the lookup refuses it, and so must the duplicate comparison.
-    const stored = JSON.parse(store.objects.get(first.entryKey).toString('utf8'))
+    const stored = JSON.parse(storedObject(store, first.entryKey).toString('utf8'))
     stored.v = stored.v + 1
     store.objects.set(first.entryKey, Buffer.from(JSON.stringify(stored)))
     const second = await publishEntry(store, entry, { scope })
+    requireRefused(second)
     expect(second.ok).toBe(false)
     expect(second.category).toBe(CATEGORY.integrity)
     // And the lookup of that envelope is refused as well.
@@ -950,6 +1016,7 @@ describe('the publication fence', () => {
       { key: entry.key, secondaryKey: entry.secondaryKey },
       { scope }
     )
+    requireRefused(found)
     expect(found.ok).toBe(false)
     expect(found.category).toBe(CATEGORY.invalidEnvelope)
   })
@@ -964,12 +1031,14 @@ describe('the publication fence', () => {
     })
     const entry = syntheticEntry('expired-after-commit')
     const published = await publishEntry(store, entry, { scope, deadlineMs: 30 })
+    requireRefused(published)
     expect(published.ok).toBe(false)
     expect(published.category).toBe(CATEGORY.timeout)
     // The object that was committed is not removed: the final key is shared and a `created: true` is history.
     await sleep(300)
     const blobKey = [...store.objects.keys()].find((name) => name.startsWith('blobs/'))
     expect(blobKey).toBeDefined()
+    if (blobKey === undefined) throw new Error('the committed archive is not in the store')
     expect(store.objects.get(blobKey)).toBeDefined()
   })
 
@@ -980,6 +1049,7 @@ describe('the publication fence', () => {
     const first = await publishEntry(store, other, { scope })
     expect(first.ok).toBe(true)
     const second = await publishEntry(store, entry, { scope })
+    requireRefused(second)
     expect(second.ok).toBe(false)
     expect(second.category).toBe(CATEGORY.integrity)
   })
@@ -1078,7 +1148,7 @@ describe('the transport', () => {
       options
     )
     expect(fetched.status).toBe(200)
-    const message = cborDecode(fetched.body)
+    const message = cborDecode(fetched.body) as ClientAnswer
     expect(Object.keys(message).toSorted()).toEqual([...CLIENT_PROTOCOL.responseFields].toSorted())
     expect(message.kind).toBe(CLIENT_PROTOCOL.kind)
     expect(Buffer.from(message.key).equals(entry.key)).toBe(true)
@@ -1305,7 +1375,7 @@ describe('the answer to a fetch', () => {
     })
     expect(answer.status).toBe(200)
     expect(answer.headers['content-type']).toBe(CLIENT_PROTOCOL.contentType)
-    const message = cborDecode(answer.body)
+    const message = cborDecode(answer.body) as ClientAnswer
     expect(Object.keys(message).toSorted()).toEqual([...CLIENT_PROTOCOL.responseFields].toSorted())
     expect(message.kind).toBe(CLIENT_PROTOCOL.kind)
     expect(message.blob_id).toBe(sha256(entry.blob))

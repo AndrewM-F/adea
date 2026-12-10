@@ -267,7 +267,7 @@ export const route = PropertyList
     )
     write(
       fixture.root,
-      'apps/web/start/lucide-solid-dev-shim.jsx',
+      'apps/web/start/lucide-solid-dev-shim.tsx',
       "export { default as ArrowUpRight } from '@lucide/solid/icons/arrow-up-right'\n"
     )
     const plugin = shimCheckedPlugin(join(fixture.root, 'apps/web'))
@@ -319,7 +319,7 @@ export { Calendar } from './components/ui/calendar'
 
     write(
       fixture.root,
-      'apps/web/start/lucide-solid-dev-shim.jsx',
+      'apps/web/start/lucide-solid-dev-shim.tsx',
       `export { default as ArrowDownRight } from '@lucide/solid/icons/arrow-down-right'
 export { default as ArrowUpRight } from '@lucide/solid/icons/arrow-up-right'
 `
@@ -416,7 +416,7 @@ export function Button() { return Object.values(Icons) }
     write(fixture.root, 'apps/web/src/start/router.tsx', 'export const routeReady = true\n')
     write(
       fixture.root,
-      'apps/web/start/lucide-solid-dev-shim.jsx',
+      'apps/web/start/lucide-solid-dev-shim.tsx',
       "export { default as ArrowUpRight } from '@lucide/solid/icons/arrow-up-right'\n"
     )
 

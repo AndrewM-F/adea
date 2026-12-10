@@ -21,7 +21,7 @@ import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 
 // @ts-expect-error the staging script is plain ESM without declarations
-import { socketSafeTempBase } from '../../scripts/herdr-core.mjs'
+import { socketSafeTempBase } from '../../scripts/herdr-core.ts'
 
 export type TestSshd = {
   port: number

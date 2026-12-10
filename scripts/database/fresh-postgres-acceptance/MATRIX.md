@@ -43,7 +43,7 @@ source override. The disposable PostgreSQL lane is now unblocked; its result is 
 Dedicated command against the integrated baseline (no source override):
 
 ```sh
-node scripts/database/fresh-postgres-acceptance/run.mjs --memory
+node scripts/database/fresh-postgres-acceptance/run.ts --memory
 ```
 
 The memory runner checks source prerequisites before executing tests, provides a
@@ -72,8 +72,8 @@ browser provider-session lifetime.
 Run from the repository root:
 
 ```sh
-node --test scripts/database/fresh-postgres-acceptance/policy.test.mjs
-node scripts/database/fresh-postgres-acceptance/run.mjs --preflight
+node --test scripts/database/fresh-postgres-acceptance/policy.test.ts
+node scripts/database/fresh-postgres-acceptance/run.ts --preflight
 ```
 
 The eleven policy tests run without dependencies or a database. Preflight checks source
@@ -87,7 +87,7 @@ The reviewed combined baseline includes #1465's squash commit
 lane ran through the Fleet heavy wrapper and emitted this receipt:
 
 ```sh
-python3 "$FLEET_HEAVY" -- node scripts/database/fresh-postgres-acceptance/run.mjs
+python3 "$FLEET_HEAVY" -- node scripts/database/fresh-postgres-acceptance/run.ts
 ```
 
 `FLEET_HEAVY` names the existing Fleet heavy-job scheduler. The runner accepts no
@@ -129,7 +129,7 @@ sessions are rows in the disposable database.
 the phase opens and closes its own application connection.
 
 The real database execution of the phase belongs to the dedicated opt-in lane.
-`run.mjs` validates the Docker target, pins its process to a local socket for
+`run.ts` validates the Docker target, pins its process to a local socket for
 its whole lifetime, isolates the child environment, provisions the disposable
 instance and hands it to the focused test. The focused test
 `desktop-principal-lifecycle.test.ts` never starts a container and never
@@ -142,7 +142,7 @@ fixture, whose receipt carries the measured counts, and once through the focused
 journey.
 
 ```sh
-python3 "$FLEET_HEAVY" -- node scripts/database/fresh-postgres-acceptance/run.mjs
+python3 "$FLEET_HEAVY" -- node scripts/database/fresh-postgres-acceptance/run.ts
 ```
 
 The counts in the receipt are measured, never assumed. The phase measures the

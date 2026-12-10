@@ -10,7 +10,7 @@ import {
   HEALTHY_DEPLOYMENT_STATUSES,
   planProductionDeployment,
   repositoryRoot,
-} from './railway-production-plan.mjs'
+} from './railway-production-plan.ts'
 import { readFileSync } from 'node:fs'
 
 import {
@@ -21,6 +21,7 @@ import {
   normalizeRailwaySource,
   normalizeRailwayStatus,
   planRailwayProductionSource,
+  type NormalizedRailwaySource,
   type RailwaySourceIdentity,
 } from './railway-production-source-contract.ts'
 
@@ -287,20 +288,13 @@ describe('the contract and the planner agree on the normalization boundary', () 
     ],
   }
 
-  const planner = (reads: { status: unknown; deployments: unknown }, source = declaration) => {
-    return planProductionDeployment({
+  const planner = (reads: { status: unknown; deployments: unknown }, source = declaration) =>
+    planProductionDeployment({
       source,
       root: repositoryRoot(),
       run: (request: { kind: string }) =>
         request.kind === 'status' ? staged(reads.status) : staged(reads.deployments),
-    }) as {
-      ok: boolean
-      refusals?: { code: string }[]
-      target?: unknown
-      history?: unknown
-      verdict: string
-    }
-  }
+    })
 
   test('the planner accepts the shape the contract normalizes into', () => {
     const status = normalizeRailwayStatus(providerStatus)
@@ -355,7 +349,7 @@ describe('the contract and the planner agree on the normalization boundary', () 
       const mismatched = {
         deployments: [
           {
-            ...(deployments.source as { deployments: unknown[] }).deployments[0],
+            ...(deployments.source as NormalizedRailwaySource).deployments[0],
             ...other,
           },
         ],

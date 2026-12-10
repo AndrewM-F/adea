@@ -90,14 +90,14 @@ must still be private and the selected prefix must contain only a rights-approve
 The R2 adapter supplies known MIME types when metadata is absent; unknown types remain octet-stream.
 
 `bun scripts/build/build-sim-host.ts apps/web/dist-sim-host` builds the dedicated Worker module and
-embeds the public frame bootstrap. `scripts/build/write-sim-host-wrangler-config.mjs` generates its
+embeds the public frame bootstrap. `scripts/build/write-sim-host-wrangler-config.ts` generates its
 deployment config. The `sim-frame-host` job in `.gitlab-ci.yml` validates both in every ready
 merge request (helper tests, generated config, build and a Wrangler dry run) and deploys nothing.
 A deploy is a manual release step from `main` with the Cloudflare credentials:
-`node scripts/build/verify-sim-host-deployment-prerequisites.mjs`, then
-`node scripts/build/write-sim-host-wrangler-config.mjs`, the build above,
+`node scripts/build/verify-sim-host-deployment-prerequisites.ts`, then
+`node scripts/build/write-sim-host-wrangler-config.ts`, the build above,
 `bunx --bun wrangler deploy --config sim-host.deploy.wrangler.json` in `apps/web`, and
-`node scripts/checks/check-sim-host-live.mjs https://agent-sim.adea-ai.workers.dev https://octy.ink`. The frame Worker has no database, Hyperdrive,
+`node scripts/checks/check-sim-host-live.ts https://agent-sim.adea-ai.workers.dev https://octy.ink`. The frame Worker has no database, Hyperdrive,
 Durable Object or secret. It holds the private R2 export (`SIM_EXPORT`) and one Service Binding,
 `SIM_AUTHORITY`, to the `SimAuthority` entrypoint the app Worker exports
 (`apps/web/src/start/sim-authority-entrypoint.ts`). That entrypoint has no `fetch` handler, so no
@@ -163,7 +163,7 @@ an expired-session refusal followed by a fresh launch, and a fresh Sim launch af
 ## Desktop payload proof
 
 Asset sync emits only the tracked scene manifests. The desktop loopback server refuses the former engine mount.
-The client build checks its output with `check-desktop-sim-payload.mjs --client`;
+The client build checks its output with `check-desktop-sim-payload.ts --client`;
 the release workflow checks the inner installed archive with `--archive` before
 publication. Existing published installers are not changed by this source patch.
 

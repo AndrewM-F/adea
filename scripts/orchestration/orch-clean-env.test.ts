@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { run } from './orch-clean-env.mjs'
+import { run } from './orch-clean-env.ts'
 
-const wrapper = fileURLToPath(new URL('./orch-clean-env.mjs', import.meta.url))
+const wrapper = fileURLToPath(new URL('./orch-clean-env.ts', import.meta.url))
 const env = {
   ...process.env,
   FORCE_COLOR: 'sentinel',

@@ -19,8 +19,8 @@ import {
 const TOOLS = '@adea-ai/app-framework-release-tools'
 const unavailableRegistry: Fetch = async () => new Response('unavailable', { status: 503 })
 
-function tar(files: Record<string, string>): Uint8Array {
-  const blocks: Uint8Array[] = []
+function tar(files: Record<string, string>): Uint8Array<ArrayBuffer> {
+  const blocks: Uint8Array<ArrayBuffer>[] = []
   const encoder = new TextEncoder()
   for (const [path, text] of Object.entries(files)) {
     const body = encoder.encode(text)
@@ -45,16 +45,23 @@ function tar(files: Record<string, string>): Uint8Array {
   return out
 }
 
-function tarball(name: string, version: string): Uint8Array {
+function tarball(name: string, version: string): Uint8Array<ArrayBuffer> {
   return Bun.gzipSync(
     tar({ 'package/package.json': JSON.stringify({ name, version }), 'package/index.js': '' })
   )
 }
 
-const sri = (bytes: Uint8Array) => `sha512-${createHash('sha512').update(bytes).digest('base64')}`
+const sri = (bytes: Uint8Array<ArrayBuffer>) =>
+  `sha512-${createHash('sha512').update(bytes).digest('base64')}`
 
 function registry(
-  entries: { name: string; version: string; bytes: Uint8Array; integrity?: string; url?: string }[]
+  entries: {
+    name: string
+    version: string
+    bytes: Uint8Array<ArrayBuffer>
+    integrity?: string
+    url?: string
+  }[]
 ): { fetch: Fetch; urls: string[] } {
   const urls: string[] = []
   const fetchImpl: Fetch = async (url) => {

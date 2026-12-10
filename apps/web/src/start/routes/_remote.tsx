@@ -5,7 +5,7 @@ import { getRequestHeader } from '@tanstack/solid-start/server'
 
 import { EarlyAccessNotice } from '../../components/early-access-notice'
 import { RemoteShell } from '../../components/remote/remote-shell'
-import { ENTRY_ACCESS_HEADER } from '../http-policy.mjs'
+import { ENTRY_ACCESS_HEADER } from '../http-policy.ts'
 
 /**
  * The worker already gated this document (sign-in, then the account allowlist) and forwarded the

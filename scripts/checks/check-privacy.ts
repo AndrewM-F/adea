@@ -78,7 +78,7 @@ export const CREDENTIAL_READS =
 
 /** Shipped source: what the desktop app and the Adea cloud run. */
 const SOURCE_ROOTS = ['apps/web/src', 'apps/web/start', 'apps/desktop/shell/src', 'packages']
-const EXTRA_SOURCE = ['apps/web/cloudflare.config.ts', 'apps/desktop/scripts/cloud-config.mjs']
+const EXTRA_SOURCE = ['apps/web/cloudflare.config.ts', 'apps/desktop/scripts/cloud-config.ts']
 const NOT_SHIPPED =
   /(^|\/)(tests?|__tests__|fixtures|test-fixtures|e2e|stories|scripts|docs|node_modules|dist)\/|\.(test|spec|stories|e2e)\.|(^|\/)apps\/web\/start\/(acceptance|browser)|routeTree\.gen\.ts$/
 const SOURCE_FILE = /\.(ts|tsx|mts|js|mjs|cjs|html)$/
@@ -366,19 +366,15 @@ export function parseJsonc(text: string): unknown {
 }
 
 async function workerConfigs(): Promise<WorkerConfig[]> {
-  const cloudflare = (await import('../../apps/web/cloudflare.config.ts')).default as (
-    context: Record<string, unknown>
-  ) => unknown
-  const deployed = (await cloudflare({ isPreview: false, mode: 'production' })) as {
-    worker?: unknown
-  }
+  const { default: cloudflare } = await import('../../apps/web/cloudflare.config.ts')
+  const deployed = await cloudflare({ isPreview: false, mode: 'production' })
   const { createSimHostDeploymentConfig } =
-    await import('../build/write-sim-host-wrangler-config.mjs')
+    await import('../build/write-sim-host-wrangler-config.ts')
   return [
     { file: 'apps/web/wrangler.jsonc', config: parseJsonc(read('apps/web/wrangler.jsonc')) },
     { file: 'apps/web/cloudflare.config.ts', config: deployed.worker },
     {
-      file: 'scripts/build/write-sim-host-wrangler-config.mjs',
+      file: 'scripts/build/write-sim-host-wrangler-config.ts',
       // Placeholder inputs: only the observability block matters here.
       config: createSimHostDeploymentConfig({
         CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32),

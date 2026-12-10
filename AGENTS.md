@@ -87,13 +87,13 @@ Run from the repository root unless a package directory is specified.
   `db:migrate` and `db:verify` both execute `src/verify-migrations.ts`, use
   `DATABASE_MIGRATION_URL`, apply migrations twice and compare history. Neither
   command is a read-only schema check; `db:check` invokes Drizzle's check command.
-- `scripts/ci/test-integration.mjs` owns integration setup.
+- `scripts/ci/test-integration.ts` owns integration setup.
 - `test:e2e` runs against the app's Vite dev server by default. CI sets `E2E_SERVER=build`: the
   `e2e-build` job builds the app once (`bun run --cwd apps/web build:e2e`) and every shard serves
   that build in workerd, so no shard boots or warms a dev server. The build is local-only (its
   own output folder and Worker name, no route) and never deployed. To reproduce CI, build it, then
   run with `E2E_SERVER=build`; specs that import modules from the dev server
-  (`scripts/e2e/e2e-dev-server-specs.mjs`) still run against one, started only when needed.
+  (`scripts/e2e/e2e-dev-server-specs.ts`) still run against one, started only when needed.
 - Web type checking runs Cloudflare type generation before TypeScript. The web
   build also synchronizes assets and checks UI sources; a plain TypeScript
   invocation does not exercise those build steps.
@@ -148,7 +148,7 @@ M12 plan before editing; the manifest is the checkout/source/test handoff, not
 optional background.
 
 A change to the behaviour a spec describes lands **in the same commit** as the
-update to that page. `scripts/checks/check-docs.mjs` (run by
+update to that page. `scripts/checks/check-docs.ts` (run by
 `scripts/checks/docs-boundary.test.ts`) fails the build when a spec is orphaned, a
 routed spec is missing, or a relative link between docs stops resolving.
 

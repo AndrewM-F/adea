@@ -16,7 +16,7 @@ import {
   type BuiltWorkerTransport,
 } from './built-worker-desktop-auth'
 import { publishedReceipt } from './built-worker-failures'
-import { REQUIRED_AUTH_ASSERTIONS } from '../../checks/auth/ci-built-worker-desktop-auth.mjs'
+import { REQUIRED_AUTH_ASSERTIONS } from '../../checks/auth/ci-built-worker-desktop-auth.ts'
 
 const AUTH_LIFECYCLE = {
   suite: 'packages/auth/tests/integration/better-auth-postgres.test.ts',

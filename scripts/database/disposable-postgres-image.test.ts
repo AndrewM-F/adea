@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { captureProvisioningImage, startFromCaptureImage } from '../smoke/capture-provisioning.mjs'
+import { captureProvisioningImage, startFromCaptureImage } from '../smoke/capture-provisioning.ts'
 import { ensureSmokeImage } from '../smoke/disposable-postgres-image.mjs'
 
 const ok = { status: 0, stdout: '', stderr: '' }
@@ -43,7 +43,15 @@ test('uses the same pinned fallback after a registry rate limit', () => {
         ? { status: 1, stdout: '', stderr: '429 Too Many Requests' }
         : ok
     },
-    start: (attempt) => startFromCaptureImage(attempt, { backoffMs: [] }),
+    start: (attempt) =>
+      startFromCaptureImage(
+        (reference, remainingMs) => {
+          const pulled = attempt(reference, remainingMs)
+          // `ImageCommandResult` spells a missing error as `null`; the start result as `undefined`.
+          return { ...pulled, error: pulled.error ?? undefined }
+        },
+        { backoffMs: [] }
+      ),
   })
   expect(image).toStartWith('mirror.gcr.io/')
   expect(image.split('@')[1]).toBe(captureProvisioningImage.split('@')[1])

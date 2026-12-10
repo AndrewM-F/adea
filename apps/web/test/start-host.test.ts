@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import lazyComponent from '../src/components/lazy-component'
 import forbiddenModuleFixtures from './start-client-denylist.json'
-import { evaluateEntryAccess } from '../src/lib/entry-access-policy.mjs'
+import { evaluateEntryAccess } from '../src/lib/entry-access-policy.ts'
 import {
   documentGate,
   failure,
@@ -14,16 +14,16 @@ import {
   REMOTE_DOCUMENT_PATHS,
   remoteDocumentPolicy,
   rootDocumentPolicy,
-} from '../src/start/http-policy.mjs'
-import { parseWorkspaceSearch, stringifyWorkspaceSearch } from '../src/start/search-codec.mjs'
-import { workspaceSelection } from '../src/start/workspace-selection.mjs'
+} from '../src/start/http-policy.ts'
+import { parseWorkspaceSearch, stringifyWorkspaceSearch } from '../src/start/search-codec.ts'
+import { workspaceSelection } from '../src/start/workspace-selection.ts'
 import {
   desktopOnlyClientModule,
   forbiddenClientModule,
   PUBLIC_ENV_NAMES,
   PRIVATE_ENV_NAMES,
-} from '../start/client-policy.mjs'
-import { writeLocalWorkerConfig } from '../start/local-worker-config.mjs'
+} from '../start/client-policy.ts'
+import { writeLocalWorkerConfig } from '../start/local-worker-config.ts'
 
 const origin = 'https://adea-start.test'
 const request = (path = '/', options: RequestInit = {}) => new Request(`${origin}${path}`, options)

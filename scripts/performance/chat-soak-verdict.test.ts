@@ -1,7 +1,7 @@
 // The multi-conversation chat soak's verdict (#536): flat passes, growth fails, short is never a pass.
 import { describe, expect, test } from 'bun:test'
 
-import { MIN_STEADY_SAMPLES, SOAK_LIMITS, judgeChatSoak } from './chat-soak-verdict.mjs'
+import { MIN_STEADY_SAMPLES, SOAK_LIMITS, judgeChatSoak } from './chat-soak-verdict.ts'
 
 const MiB = 1024 * 1024
 

@@ -224,7 +224,7 @@ The four Control Plane items stay open. They need the Control Plane's own
 production migration entry point, journal, object ownership and privilege
 evidence, in the Control Plane's own repository. An Adea receipt cannot stand
 in for them, and this lane does not attempt to produce them. The scope record
-lives in `scripts/database/fresh-postgres-acceptance/cp-compatibility.mjs`, and its
+lives in `scripts/database/fresh-postgres-acceptance/cp-compatibility.ts`, and its
 guard refuses to record a Control Plane item as qualified by an Adea receipt.
 
 ## The fresh-account rule
@@ -232,7 +232,7 @@ guard refuses to record a Control Plane item as qualified by an Adea receipt.
 The recovery target holds synthetic fresh accounts only. The acceptance scope
 carries no legacy identity import, no row copy out of another table, no second
 write target and no database target outside the loopback interface. The rule
-is enforced by `scripts/database/fresh-postgres-acceptance/fresh-account-only.mjs`,
+is enforced by `scripts/database/fresh-postgres-acceptance/fresh-account-only.ts`,
 and its own regressions prove that every construct it claims to catch is
 caught.
 

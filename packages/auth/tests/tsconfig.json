@@ -1,18 +1,19 @@
 {
-  // Typecheck for the built-Worker acceptance scripts. The harness is a plain module
-  // script, so the program includes the script files themselves and resolves the
-  // harness's public surface through its declaration file. It is scoped to the files
-  // this lane owns; the wider integration lane has pre-existing errors of its own.
+  // Typecheck for the built-Worker acceptance scripts. The harness is TypeScript now, so the
+  // program includes the script itself and carries its public surface from the source. It is
+  // scoped to the files this lane owns; the wider integration lane has pre-existing errors of
+  // its own.
   "extends": "../../config/tsconfig.base.json",
   "compilerOptions": {
     "allowJs": true,
     "checkJs": false,
     "noEmit": true,
+    // The harness imports its sibling modules by the real extension node and bun execute.
+    "allowImportingTsExtensions": true,
     "types": ["bun-types"]
   },
   "include": [
-    "integration/better-auth-worker-local.mjs",
-    "integration/better-auth-worker-local.d.mts",
+    "integration/better-auth-worker-local.ts",
     "integration/request-path-delivery.test.ts"
   ]
 }

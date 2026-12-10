@@ -1,3 +1,7 @@
+// A module, so its stdin/stdout work can await at the top level.
+// oxlint-disable-next-line unicorn/require-module-specifiers -- the empty export is the point
+export {}
+
 // A minimal `zstd` for hosts that do not have one, run through Bun's own zstd codec. GNU tar's
 // `--zstd` pipes through an external `zstd`: `zstd -d` to read an archive, plain `zstd` to write one.
 // This handles exactly that: stdin to stdout, compress by default, decompress with -d. Anything that

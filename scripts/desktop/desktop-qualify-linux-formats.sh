@@ -21,7 +21,7 @@
 #
 # On success it writes <evidence-dir>/qualified-linux-x64-deb.json,
 # qualified-linux-x64-appimage.json and qualified-linux-x64-cli.json, which the Daily gate
-# (apps/desktop/scripts/daily-gate.mjs) requires. A format that fails writes no receipt and the
+# (apps/desktop/scripts/daily-gate.ts) requires. A format that fails writes no receipt and the
 # script exits 1.
 #
 # ADEA_RELEASE_URL overrides the feed (default https://adea.dev/releases/adea).

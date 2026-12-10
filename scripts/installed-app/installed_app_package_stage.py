@@ -291,7 +291,7 @@ def build(
 
         generator = "import {writeAcceptanceEntry} from './scripts/acceptance-entry.mjs'; writeAcceptanceEntry('.');"
         run([str(tools["node"]), "--input-type=module", "-e", generator], shell)
-        run([str(tools["bun"]), "apps/desktop/scripts/client.mjs"], stage)
+        run([str(tools["bun"]), "apps/desktop/scripts/client.ts"], stage)
         client = stage / "apps/web/dist-desktop/client"
         if port_from_target(client / "adea-desktop-target.json") != canary_cloud_port:
             raise ValueError("client canary target does not match the requested port")

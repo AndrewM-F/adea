@@ -1,4 +1,4 @@
-// The `adea` CLI artifact (apps/desktop/scripts/cli.mjs): its layout, its manifest, and that the
+// The `adea` CLI artifact (apps/desktop/scripts/cli.ts): its layout, its manifest, and that the
 // installed launcher runs the bundled CLI on the bundled runtime, from any working directory and
 // through a symlink on PATH.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { buildCliArtifact, cliArtifactName, cliLauncher } from '../scripts/cli.mjs'
+import { buildCliArtifact, cliArtifactName, cliLauncher } from '../scripts/cli.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'adea-cli-artifact-'))
 let root = ''

@@ -1,18 +1,20 @@
 import { expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
-import { buildTasks } from './orch-graph.mjs'
+import { buildTasks } from './orch-graph.ts'
 import {
   qualificationSuites,
   repoRelativeJunit,
   runQualificationLane,
-} from './unit-qualification.mjs'
+} from './unit-qualification.ts'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 
 test('the qualification lane covers every suite orch:unit runs, each on its own', () => {
   const suites = qualificationSuites(root)
   const tasks = buildTasks(root, 'unused')
-  const expected = tasks['orch:test'].dependsOn.filter((name: string) => name.endsWith(':test'))
+  const expected = (tasks['orch:test'].dependsOn ?? []).filter((name: string) =>
+    name.endsWith(':test')
+  )
   expect(
     suites
       .filter((suite) => suite.name)

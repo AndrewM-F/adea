@@ -168,7 +168,7 @@ class StageTests(unittest.TestCase):
 
             def fake_run(args, **kwargs):
                 commands.append(args)
-                if "apps/desktop/scripts/client.mjs" in args:
+                if "apps/desktop/scripts/client.ts" in args:
                     self.assertEqual(
                         kwargs["env"]["ADEA_CLOUD_ORIGIN"], "http://127.0.0.1:49123"
                     )
@@ -195,7 +195,7 @@ class StageTests(unittest.TestCase):
             source, stage, tools, expected = self._build_fixture(Path(directory))
 
             def fake_run(args, **kwargs):
-                if "apps/desktop/scripts/client.mjs" in args:
+                if "apps/desktop/scripts/client.ts" in args:
                     client = stage / "apps/web/dist-desktop/client"
                     client.mkdir(parents=True)
                     (client / "index.html").write_text("client")
@@ -239,7 +239,7 @@ class StageTests(unittest.TestCase):
                 receipt_path.write_text(json.dumps(receipt))
 
                 def fake_run(args, **kwargs):
-                    if "apps/desktop/scripts/client.mjs" in args:
+                    if "apps/desktop/scripts/client.ts" in args:
                         client = stage / "apps/web/dist-desktop/client"
                         client.mkdir(parents=True)
                         (client / "index.html").write_text("client")

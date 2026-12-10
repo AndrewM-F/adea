@@ -7,7 +7,7 @@ import {
   linuxActivationProvenanceBytes,
   nativeWrapperProvenanceBytes,
   verifyReleasePayload,
-} from './verify-release-payload.mjs'
+} from './verify-release-payload.ts'
 
 // `--local`: a local release; the framework inspects the staged installer read-only on this
 // (matching) machine instead of requiring a disposable GitHub-hosted runner.

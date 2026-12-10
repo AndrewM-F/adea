@@ -8,10 +8,11 @@ import {
   BASELINE,
   GENERATED_THEME_FILES,
   SCAN_ROOTS,
+  type ThemeColorBaselineEntry,
   findScanInventoryGaps,
   scanSource,
   scanThemeColors,
-} from './ui/check-theme-colors.mjs'
+} from './ui/check-theme-colors.ts'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -310,7 +311,7 @@ describe('theme color contract', () => {
 })
 
 /** The full-tree test checks scope; count each baseline file directly here. */
-async function scanThemeColorsWithEntry(rootPath, entry) {
+async function scanThemeColorsWithEntry(rootPath: string, entry: ThemeColorBaselineEntry) {
   const source = await Bun.file(`${rootPath}${entry.file}`).text()
   return {
     violations: scanSource(source, entry.file).reduce(

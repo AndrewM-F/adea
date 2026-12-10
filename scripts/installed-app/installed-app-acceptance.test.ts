@@ -354,9 +354,15 @@ describe('the verdict rule', () => {
   })
 
   test('a row’s ok follows its status', () => {
-    expect(acceptanceRow({ status: 'pass' }).ok).toBe(true)
-    expect(acceptanceRow({ status: 'pending' }).ok).toBe(false)
-    expect(acceptanceRow({ status: 'fail' }).ok).toBe(false)
+    const row = {
+      id: 'a-row',
+      expected: 'the installed application does the thing',
+      actual: 'it did',
+      evidence: 'installed-app',
+    } as const
+    expect(acceptanceRow({ ...row, status: 'pass' }).ok).toBe(true)
+    expect(acceptanceRow({ ...row, status: 'pending' }).ok).toBe(false)
+    expect(acceptanceRow({ ...row, status: 'fail' }).ok).toBe(false)
   })
 })
 

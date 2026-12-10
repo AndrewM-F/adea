@@ -3,13 +3,29 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MAP_SCHEMA, checkMap, loadMap, main, runOffline } from './final-certification-gates.mjs'
+import { MAP_SCHEMA, checkMap, loadMap, main, runOffline } from './final-certification-gates.ts'
+import type {
+  CertificationGate,
+  CertificationMap,
+  CertificationRow,
+  OfflineRowResult,
+} from './final-certification-gates.ts'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 
 const GATES = ['adea#42', 'adea#130', 'adea#536', 'adea#475']
 
-function tinyMap(rows, extra = {}) {
+/**
+ * A map with one gate, over the rows the checker judges.
+ *
+ * A row may be incomplete on purpose: these fixtures prove that `checkMap`
+ * refuses a malformed document, and the map is read from JSON as one, so the
+ * rows are handed over as the document's own rows.
+ */
+function tinyMap(
+  rows: readonly object[],
+  extra: Partial<CertificationGate> = {}
+): CertificationMap {
   return {
     schema: MAP_SCHEMA,
     gates: [
@@ -18,11 +34,18 @@ function tinyMap(rows, extra = {}) {
         milestone: 'M0',
         title: 'Example gate',
         scope: 'Example scope.',
-        rows,
+        rows: rows as CertificationRow[],
         ...extra,
       },
     ],
   }
+}
+
+/** The receipt row one id names: every row of the map is recorded, so it is there. */
+function rowOf(rows: readonly OfflineRowResult[], id: string): OfflineRowResult {
+  const row = rows.find((candidate) => candidate.id === id)
+  if (!row) throw new Error(`the receipt recorded no ${id} row`)
+  return row
 }
 
 describe('final certification evidence map', () => {
@@ -59,7 +82,9 @@ describe('final certification evidence map', () => {
   })
 
   test('the human-readable map names every row of the machine map', () => {
-    const doc = readFileSync(join(root, map.doc), 'utf8')
+    const docPath = map.doc
+    if (!docPath) throw new Error('the evidence map names no human-readable document')
+    const doc = readFileSync(join(root, docPath), 'utf8')
     for (const row of map.gates.flatMap((gate) => gate.rows)) {
       expect(`${row.id}:${doc.includes(row.id)}`).toBe(`${row.id}:true`)
     }
@@ -105,7 +130,7 @@ describe('map validation', () => {
   })
 
   test('checks a cross-repository row in CONTROL_PLANE_DIR, not in this repository', () => {
-    // scripts/evidence/final-certification-gates.mjs exists here, so resolving the
+    // scripts/evidence/final-certification-gates.ts exists here, so resolving the
     // Control Plane row against adea would pass a path the checkout lacks.
     const row = {
       id: 'X1-01',
@@ -115,7 +140,7 @@ describe('map validation', () => {
       command: [
         'bash',
         '-c',
-        'cd "$CONTROL_PLANE_DIR" && bun scripts/evidence/final-certification-gates.mjs',
+        'cd "$CONTROL_PLANE_DIR" && bun scripts/evidence/final-certification-gates.ts',
       ],
     }
     const previous = process.env.CONTROL_PLANE_DIR
@@ -125,7 +150,7 @@ describe('map validation', () => {
       expect(checkMap(tinyMap([row]), root)).toEqual([])
       process.env.CONTROL_PLANE_DIR = checkout
       expect(checkMap(tinyMap([row]), root)).toContain(
-        'adea#1 X1-01: scripts/evidence/final-certification-gates.mjs does not exist in CONTROL_PLANE_DIR'
+        'adea#1 X1-01: scripts/evidence/final-certification-gates.ts does not exist in CONTROL_PLANE_DIR'
       )
     } finally {
       rmSync(checkout, { recursive: true, force: true })
@@ -198,9 +223,9 @@ describe('offline run', () => {
         'X1-06': 'passed',
       })
       // The same argv in another directory is another run.
-      expect(receipt.rows.find((row) => row.id === 'X1-06').sameRunAs).toBeUndefined()
-      expect(receipt.rows.find((row) => row.id === 'X1-02').sameRunAs).toBe('X1-01')
-      expect(receipt.rows.find((row) => row.id === 'X1-03').tail).toContain('boom')
+      expect(rowOf(receipt.rows, 'X1-06').sameRunAs).toBeUndefined()
+      expect(rowOf(receipt.rows, 'X1-02').sameRunAs).toBe('X1-01')
+      expect(rowOf(receipt.rows, 'X1-03').tail).toContain('boom')
       expect(receipt.live).toEqual([
         {
           gate: 'adea#1',

@@ -10,7 +10,7 @@ import {
   classifyResource,
   classifyVolume,
   runBounded,
-} from './disposable-postgres-volume-cleanup.mjs'
+} from './disposable-postgres-volume-cleanup.ts'
 
 const CONTAINER = 'adea-ci-volume-proof-abcdef'
 const SENTINEL = 'adea-ci-volume-sentinel-abcdef'
@@ -52,15 +52,15 @@ function fakeDocker(options: {
   containerVolumes?: Readonly<Record<string, string>>
   fail?: readonly string[]
   unknown?: readonly string[]
-  calls?: string[][]
+  calls?: (readonly string[])[]
 }) {
   const containers = new Set(options.containers ?? [])
   const volumes = new Set(options.volumes ?? [])
   const containerVolumes = new Map(Object.entries(options.containerVolumes ?? {}))
   const fail = new Set(options.fail ?? [])
   const unknown = new Set(options.unknown ?? [])
-  const calls: string[][] = options.calls ?? []
-  return (args: string[]): Result => {
+  const calls: (readonly string[])[] = options.calls ?? []
+  return (args: readonly string[]): Result => {
     calls.push(args)
     if (args[0] === 'inspect') {
       const name = args[1] ?? ''
@@ -97,7 +97,7 @@ function fakeDocker(options: {
 const removeContainer = (name: string) => ['rm', '--force', '--volumes', name]
 
 /** A runner whose removals always time out. */
-const timedOutRunner = (args: string[]): Result =>
+const timedOutRunner = (args: readonly string[]): Result =>
   args[0] === 'inspect' ? ok() : { status: 1, stdout: '', stderr: '', timedOut: true }
 
 /** A runner whose removals report success but change nothing. */

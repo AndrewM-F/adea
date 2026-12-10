@@ -29,11 +29,11 @@ on:
       - 'packages/dev-view/src/dev-workspace-entry.tsx'
       - 'packages/dev-view/src/terminal/fixture-terminal-pane.tsx'
       - 'scripts/desktop-*.test.ts'
-      - 'scripts/desktop/desktop-shell-changes.mjs'
-      - 'scripts/ci/ci-changed-paths.mjs'
+      - 'scripts/desktop/desktop-shell-changes.ts'
+      - 'scripts/ci/ci-changed-paths.ts'
       - 'scripts/ci/ci-changed-paths.test.ts'
-      - 'scripts/checks/check-desktop-origins.mjs'
-      - 'scripts/checks/check-desktop-client-browser.mjs'
+      - 'scripts/checks/check-desktop-origins.ts'
+      - 'scripts/checks/check-desktop-client-browser.ts'
       - 'scripts/checks/test-suite-boundary.test.ts'
       - 'bun.lock'
       - '.github/workflows/desktop-shell.yml'
@@ -77,7 +77,7 @@ jobs:
 
       - name: Detect desktop changes
         id: changes
-        run: node scripts/desktop/desktop-shell-changes.mjs
+        run: node scripts/desktop/desktop-shell-changes.ts
 
       - name: Install Bun
         if: steps.changes.outputs.desktop == 'true'
@@ -115,7 +115,7 @@ jobs:
 
       - name: Check packaged client entry and recovery
         if: steps.changes.outputs.desktop == 'true'
-        run: node scripts/checks/check-desktop-client-browser.mjs
+        run: node scripts/checks/check-desktop-client-browser.ts
 
       # The shell's own workspace ships the Electrobun types the shell
       # typecheck resolves.
@@ -145,4 +145,4 @@ jobs:
             scripts/checks/desktop-auth-boundary.test.ts \
             scripts/checks/desktop-origin-boundary.test.ts \
             scripts/checks/test-suite-boundary.test.ts
-          node scripts/checks/check-desktop-origins.mjs
+          node scripts/checks/check-desktop-origins.ts

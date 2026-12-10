@@ -215,8 +215,8 @@ test('signs separate CLI descriptors per channel and platform under the CLI iden
 test('only desktop:live turns on the WebKit inspector', () => {
   const variable = 'ELECTROBUN_WEBKIT_DEVELOPER_EXTRAS'
   const sources = [
-    'apps/desktop/scripts/live.mjs',
-    'apps/desktop/scripts/shell.mjs',
+    'apps/desktop/scripts/live.ts',
+    'apps/desktop/scripts/shell.ts',
     'apps/desktop/scripts/build-release.ts',
     'apps/desktop/shell/electrobun.config.ts',
     'apps/desktop/shell/src/bun/index.ts',
@@ -225,7 +225,7 @@ test('only desktop:live turns on the WebKit inspector', () => {
   const setters = sources.filter((path) =>
     readFileSync(resolve(root, path), 'utf8').includes(`${variable}: '1'`)
   )
-  expect(setters).toEqual(['apps/desktop/scripts/live.mjs'])
+  expect(setters).toEqual(['apps/desktop/scripts/live.ts'])
   for (const path of sources.slice(1))
     expect(readFileSync(resolve(root, path), 'utf8')).not.toContain(variable)
 })

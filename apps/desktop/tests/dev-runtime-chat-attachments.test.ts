@@ -445,7 +445,7 @@ describe('attachment transaction and recovery hardening', () => {
   test('authentication subkeys are operation-local, byte-identical and zeroed on every exit', async () => {
     const deadline = Date.now() + 5000
     const path = new URL(
-      './fixtures/attachment-operation-authentication-key.fixture.mjs',
+      './fixtures/attachment-operation-authentication-key.fixture.ts',
       import.meta.url
     )
     const { exit, stdout, stderr } = await runOwnedFixture(path, deadline)

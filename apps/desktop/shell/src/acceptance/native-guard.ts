@@ -188,13 +188,13 @@ export async function waitForNativeState(
   }
 }
 
-/** @public The generated acceptance bootstrap (scripts/acceptance-entry.mjs) imports this. */
+/** @public The generated acceptance bootstrap (scripts/acceptance-entry.ts) imports this. */
 export async function requireNativeAcceptanceCapability() {
   const expected = expectedIdentity()
   await waitForNativeState(openNativePort(), expected, 'ready')
 }
 
-/** @public The generated acceptance Worker (scripts/acceptance-entry.mjs) imports this. */
+/** @public The generated acceptance Worker (scripts/acceptance-entry.ts) imports this. */
 export async function requireNativeAcceptanceWKStore(view: number) {
   if (!Number.isSafeInteger(view) || view <= 0) throw new Error('invalid native view identity')
   const expected = { ...expectedIdentity(), view }

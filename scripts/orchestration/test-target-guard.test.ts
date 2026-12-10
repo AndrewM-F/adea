@@ -12,7 +12,7 @@ import {
   classifyDatabaseTarget,
   classifyHttpTarget,
   effectiveDatabaseTarget,
-} from './test-target-guard.mjs'
+} from './test-target-guard.ts'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const local = 'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea'
@@ -384,7 +384,7 @@ describe('lanes that load the guard', () => {
 
   test('the Playwright config checks its targets before it reads them', async () => {
     const config = await readFile(join(root, 'playwright.config.ts'), 'utf8')
-    expect(config).toContain("from './scripts/orchestration/test-target-guard.mjs'")
+    expect(config).toContain("from './scripts/orchestration/test-target-guard.ts'")
     expect(config.indexOf('assertLocalTestTargets()')).toBeGreaterThan(-1)
     expect(config.indexOf('assertLocalTestTargets()')).toBeLessThan(
       config.indexOf('process.env.PERF_BASE_URL')
@@ -445,29 +445,29 @@ describe('lanes that load the guard', () => {
   test('every probe that reads a database or acceptance target checks it first', async () => {
     const probes: [string, string, string][] = [
       [
-        'scripts/database/database-health.mjs',
-        '../orchestration/test-target-guard.mjs',
+        'scripts/database/database-health.ts',
+        '../orchestration/test-target-guard.ts',
         'process.env.DATABASE_URL',
       ],
       [
-        'scripts/ci/test-integration.mjs',
-        '../orchestration/test-target-guard.mjs',
+        'scripts/ci/test-integration.ts',
+        '../orchestration/test-target-guard.ts',
         'process.env.DATABASE_URL',
       ],
       [
-        'scripts/e2e/e2e-setup.mjs',
-        '../orchestration/test-target-guard.mjs',
+        'scripts/e2e/e2e-setup.ts',
+        '../orchestration/test-target-guard.ts',
         'process.env.DATABASE_URL',
       ],
       [
-        'scripts/performance/measure-web-performance.mjs',
-        '../orchestration/test-target-guard.mjs',
+        'scripts/performance/measure-web-performance.ts',
+        '../orchestration/test-target-guard.ts',
         'process.env.DATABASE_URL',
       ],
       ...['acceptance-hosted', 'acceptance-gates', 'acceptance-sign-in'].map(
         (name): [string, string, string] => [
-          `apps/web/start/${name}.mjs`,
-          '../../../scripts/orchestration/test-target-guard.mjs',
+          `apps/web/start/${name}.ts`,
+          '../../../scripts/orchestration/test-target-guard.ts',
           'process.env.ADEA_ACCEPTANCE_URL',
         ]
       ),

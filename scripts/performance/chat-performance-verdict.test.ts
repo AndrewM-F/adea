@@ -7,7 +7,7 @@ import {
   CHAT_STREAM_DELTA_MAX_BUDGET_MS,
   CHAT_STREAM_DELTA_P95_BUDGET_MS,
   judgeChatBudgets,
-} from './chat-performance-verdict.mjs'
+} from './chat-performance-verdict.ts'
 
 describe('the verdict', () => {
   const base = { windowEvents: 1_000, initialRows: 1_000 }

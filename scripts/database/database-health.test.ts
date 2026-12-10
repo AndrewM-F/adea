@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { legacyNameHint, libpqEnvironment, queryPrivileges } from './database-health.mjs'
+import { legacyNameHint, libpqEnvironment, queryPrivileges } from './database-health.ts'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const loopback = 'postgresql://adea_local_app:app-pw@127.0.0.1:55432/adea?sslmode=disable'
@@ -113,7 +113,7 @@ describe('the environment psql runs with', () => {
         ].join('\n')
       )
       chmodSync(stub, 0o755)
-      const result = spawnSync('node', [join(root, 'scripts/database/database-health.mjs')], {
+      const result = spawnSync('node', [join(root, 'scripts/database/database-health.ts')], {
         encoding: 'utf8',
         env: {
           ...inheritedRouting,
@@ -143,7 +143,7 @@ describe('the environment psql runs with', () => {
   })
 
   test('the entry point checks its targets before it reads them', () => {
-    const source = readFileSync(join(root, 'scripts/database/database-health.mjs'), 'utf8')
+    const source = readFileSync(join(root, 'scripts/database/database-health.ts'), 'utf8')
     expect(source.indexOf('assertLocalTestTargets()')).toBeGreaterThan(-1)
     expect(source.indexOf('assertLocalTestTargets()')).toBeLessThan(
       source.indexOf('process.env.DATABASE_URL')
@@ -220,7 +220,7 @@ async function runHealthEntry(runtime: string, migration: string) {
       `#!/bin/sh\ncase "$PGUSER" in\n*_migration) printf '%s\\n' '${migration}' ;;\n*) printf '%s\\n' '${runtime}' ;;\nesac\n`
     )
     chmodSync(stub, 0o755)
-    process.argv = [process.execPath, join(root, 'scripts/database/database-health.mjs')]
+    process.argv = [process.execPath, join(root, 'scripts/database/database-health.ts')]
     process.env = {
       PATH: `${directory}:/usr/bin:/bin`,
       DATABASE_URL: loopback,
@@ -230,7 +230,7 @@ async function runHealthEntry(runtime: string, migration: string) {
     process.exitCode = 0
     // A fresh module instance runs the unchanged CLI guard and main in the
     // instrumented process. Its psql executable is always this local stub.
-    await import(`./database-health.mjs?entry=${crypto.randomUUID()}`)
+    await import(`./database-health.ts?entry=${crypto.randomUUID()}`)
     return {
       status: process.exitCode,
       output: output.mock.calls.flat().join('\n'),

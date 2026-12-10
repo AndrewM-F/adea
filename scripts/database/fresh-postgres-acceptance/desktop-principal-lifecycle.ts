@@ -69,6 +69,9 @@ type ProviderSql = ReturnType<
   typeof import('../../../packages/db/src/connection').createDatabase
 >['client']
 
+/** One concurrently provisioned principal: the resolved user, or nothing when provisioning failed. */
+type ResolvedPrincipal = Awaited<ReturnType<typeof resolveOrProvisionDesktopPrincipal>>
+
 /** The provider this phase drives. */
 const PROVIDER = 'better-auth'
 
@@ -405,7 +408,7 @@ export async function runDesktopPrincipalLifecycle(
       )
     )
     assert.ok(concurrent[0], 'concurrent provisioning must resolve a user')
-    const concurrentUsers = new Set(concurrent.map((entry) => entry?.userId))
+    const concurrentUsers = new Set(concurrent.map((entry: ResolvedPrincipal) => entry?.userId))
     assert.equal(concurrentUsers.size, 1, 'concurrent provisioning must converge on one user')
     assert.equal(
       (await findUserPrincipalsByAuthIdentity(database, concurrentAccount.authentication.identity))

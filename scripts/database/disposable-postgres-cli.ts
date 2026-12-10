@@ -22,7 +22,7 @@ import {
   captureProvisioningImage,
   dockerDaemonAvailable,
   startFromCaptureImage,
-} from '../smoke/capture-provisioning.mjs'
+} from '../smoke/capture-provisioning.ts'
 import {
   containerRemovalCommand,
   failureEvidence,
@@ -39,13 +39,16 @@ import {
   ensureCanonicalRoles,
 } from '../../packages/db/tests/fixtures/canonical-boundary'
 import { applyAuthSchema } from '../../packages/auth/src/schema-init'
-import { classifyDisposableProofEvidence } from './fresh-postgres-acceptance/evidence.mjs'
-import { assertDatabaseProof } from './fresh-postgres-acceptance/recovery.mjs'
-import { readCheckoutProvenance } from './fresh-postgres-acceptance/provenance.mjs'
-import { dbProofService } from './db-proof-service.mjs'
+import { classifyDisposableProofEvidence } from './fresh-postgres-acceptance/evidence.ts'
+import { assertDatabaseProof } from './fresh-postgres-acceptance/recovery.ts'
+import { readCheckoutProvenance } from './fresh-postgres-acceptance/provenance.ts'
+import { dbProofService } from './db-proof-service.ts'
 
 const dbRequire = createRequire(new URL('../../packages/db/package.json', import.meta.url))
-type PostgresFactory = typeof import('postgres').default
+import type {
+  PostgresFactory,
+  PostgresQueryParameters,
+} from '../../packages/db/src/proof-driver-types.ts'
 const loadedPostgres = dbRequire('postgres') as PostgresFactory | { default: PostgresFactory }
 const postgres: PostgresFactory =
   typeof loadedPostgres === 'function' ? loadedPostgres : loadedPostgres.default
@@ -261,7 +264,9 @@ async function query(
 ): Promise<ProofQueryResult> {
   const sql = postgres(url, { max: 1, onnotice: () => {} })
   try {
-    const rows = await sql.unsafe(statement, parameters as unknown[])
+    // The seam carries its values untyped, because a proof command names them as plain values; the
+    // driver takes the serializable ones.
+    const rows = await sql.unsafe(statement, parameters as PostgresQueryParameters)
     return rows as ProofQueryResult
   } finally {
     await sql.end({ timeout: 5 })

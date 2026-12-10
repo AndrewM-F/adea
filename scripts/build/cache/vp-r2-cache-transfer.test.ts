@@ -1,4 +1,4 @@
-import { PINNED_BUN, PINNED_NODE } from './vp-r2-cache-transfer-fixtures.mjs'
+import { PINNED_BUN, PINNED_NODE } from './vp-r2-cache-transfer-fixtures.ts'
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -13,7 +13,7 @@ import {
   isEnabled,
   parseEnvelope,
   publishEntry,
-} from './vp-r2-cache.mjs'
+} from './vp-r2-cache.ts'
 import {
   digest,
   listedKeys,
@@ -23,8 +23,8 @@ import {
   readStoredEnvelope,
   toolchainId,
   transferIdentity,
-} from './vp-r2-cache-transfer.mjs'
-import { clientRuntime, pinnedClient } from './vp-r2-cache-replay.mjs'
+} from './vp-r2-cache-transfer.ts'
+import { clientRuntime, pinnedClient } from './vp-r2-cache-replay.ts'
 import {
   NAMESPACE,
   OTHER_CLIENT,
@@ -35,8 +35,10 @@ import {
   boundaryEntry,
   largeEntry,
   machines,
-} from './vp-r2-cache-transfer-fixtures.mjs'
-import { createMemoryStore } from './vp-r2-cache-fixtures.mjs'
+} from './vp-r2-cache-transfer-fixtures.ts'
+import { createMemoryStore } from './vp-r2-cache-fixtures.ts'
+import type { CacheEnvelope, EntryPublication, TransportFailure } from './vp-r2-cache.ts'
+import type { TransferStore } from './vp-r2-cache-transfer.ts'
 
 const profiles = machines()
 
@@ -52,8 +54,14 @@ const block = (ms: number) => {
   }
 }
 
+/** The object key a publication wrote; a publication that failed wrote none, and the test cannot go on. */
+function publishedKey(publication: EntryPublication | TransportFailure): string {
+  if (!publication.ok) throw new Error(`the entry was not published: ${publication.category}`)
+  return publication.entryKey
+}
+
 /** An envelope with its recorded creation time blanked, so two machines' envelopes can be compared. */
-const blankTime = (envelope: Record<string, unknown>) => ({ ...envelope, created_at: '' })
+const blankTime = (envelope: CacheEnvelope) => ({ ...envelope, created_at: '' })
 
 describe('the machines of the qualification', () => {
   test('two checkouts of one repository on one platform are one trust domain', () => {
@@ -163,12 +171,15 @@ describe('a compatible cross-machine transfer', () => {
       blob: entry.blob,
       createdAt: '2026-10-20T00:00:00.000Z',
     })
+    // The transfer identity is taken from a parsed envelope: its digests are what the transport checks.
+    const parsedFirst = parseEnvelope(canonicalEnvelopeBytes(first), { scope })
+    const parsedSecond = parseEnvelope(canonicalEnvelopeBytes(second), { scope })
     expect(
-      canonicalEnvelopeBytes(blankTime(second) as never).equals(
-        canonicalEnvelopeBytes(blankTime(first) as never)
+      canonicalEnvelopeBytes(blankTime(parsedSecond)).equals(
+        canonicalEnvelopeBytes(blankTime(parsedFirst))
       )
     ).toBe(true)
-    expect(transferIdentity(second)).toBe(transferIdentity(first))
+    expect(transferIdentity(parsedSecond)).toBe(transferIdentity(parsedFirst))
   })
 })
 
@@ -262,11 +273,11 @@ describe('the final read of the stored envelope', () => {
 
   test('a read that never answers ends the qualification within the deadline', async () => {
     const inner = createMemoryStore()
-    const store = {
+    const store: TransferStore = {
       ...inner,
-      get: (key: string, options: unknown) => {
-        if (key.startsWith('entries/')) return new Promise(() => {})
-        return inner.get(key, options as never)
+      get: (key: string, options?: { maxBytes?: number; signal?: AbortSignal }) => {
+        if (key.startsWith('entries/')) return new Promise<never>(() => {})
+        return inner.get(key, options)
       },
     }
     const entry = binaryEntry('stalled-read')
@@ -287,7 +298,7 @@ describe('the final read of the stored envelope', () => {
     const entry = binaryEntry('changed-value')
     const published = await publishEntry(inner, entry, { scope: profiles['darwin-a'].scope })
     expect(published.ok).toBe(true)
-    const original = inner.objects.get(published.entryKey)!
+    const original = inner.objects.get(publishedKey(published))!
     // Another envelope under the same key with another value. It is valid: its digests match its own content.
     const changed = JSON.parse(original.toString('utf8'))
     const otherValue = Buffer.from('another value', 'utf8')
@@ -296,10 +307,10 @@ describe('the final read of the stored envelope', () => {
     const changedBytes = Buffer.from(JSON.stringify(changed))
     // The first read of the entry is the source's view; the later ones are the target's.
     let entryReads = 0
-    const store = {
+    const store: TransferStore = {
       ...inner,
-      get: (key: string, options: unknown) => {
-        if (key !== published.entryKey) return inner.get(key, options as never)
+      get: (key: string, options?: { maxBytes?: number; signal?: AbortSignal }) => {
+        if (key !== publishedKey(published)) return inner.get(key, options)
         entryReads += 1
         return entryReads === 1 ? original : changedBytes
       },
@@ -340,14 +351,20 @@ describe('the final read of the stored envelope', () => {
     expect(result.valueIdentical).toBe(false)
     expect(result.entryIdentical).toBe(false)
     // The identity is the one of the **stored** envelope, not of the expected input.
-    const expected = createEnvelope({
-      scope: profiles['darwin-a'].scope,
-      key: entry.key,
-      secondaryKey: entry.secondaryKey,
-      value: entry.value,
-      blob: entry.blob,
-      createdAt: '2026-10-19T00:00:00.000Z',
-    })
+    const scope = profiles['darwin-a'].scope
+    const expected = parseEnvelope(
+      canonicalEnvelopeBytes(
+        createEnvelope({
+          scope,
+          key: entry.key,
+          secondaryKey: entry.secondaryKey,
+          value: entry.value,
+          blob: entry.blob,
+          createdAt: '2026-10-19T00:00:00.000Z',
+        })
+      ),
+      { scope }
+    )
     expect(result.transferIdentity).not.toBe(transferIdentity(expected))
   })
 })
@@ -385,6 +402,7 @@ describe('what survives a transfer', () => {
     const published = await publishEntry(store, entry, { scope: profiles['darwin-a'].scope })
     expect(published.ok).toBe(true)
     const blobKey = [...store.objects.keys()].find((name) => name.startsWith('blobs/'))
+    if (blobKey === undefined) throw new Error('the published archive wrote no blob')
     store.objects.set(blobKey, Buffer.from('changed'))
     const result = await qualifyTransfer({
       store,
@@ -451,8 +469,10 @@ describe('what survives a transfer', () => {
     const store = createMemoryStore()
     const entry = binaryEntry('version')
     const published = await publishEntry(store, entry, { scope: profiles['darwin-a'].scope })
-    const key = published.entryKey
-    const bytes = JSON.parse(store.objects.get(key).toString('utf8'))
+    const key = publishedKey(published)
+    const stored = store.objects.get(key)
+    if (stored === undefined) throw new Error('the published entry was not stored')
+    const bytes = JSON.parse(stored.toString('utf8'))
     bytes.v = bytes.v + 1
     store.objects.set(key, Buffer.from(JSON.stringify(bytes)))
     const result = await qualifyTransfer({
@@ -469,7 +489,10 @@ describe('what survives a transfer', () => {
 describe('the bounded reads of the qualification', () => {
   test('a read that is given an aborted signal ends at once', async () => {
     // A store that never answers, and a signal that was aborted before the read started.
-    const store = { ...createMemoryStore(), get: () => new Promise(() => {}) }
+    const store: TransferStore = {
+      ...createMemoryStore(),
+      get: () => new Promise<never>(() => {}),
+    }
     const controller = new AbortController()
     controller.abort()
     const started = Date.now()
@@ -618,14 +641,14 @@ describe('the bounded reads of the qualification', () => {
   test('the whole qualification runs under one deadline', async () => {
     // Every read takes 40ms; a 60ms budget cannot pay for four of them.
     const inner = createMemoryStore()
-    const store = {
+    const store: TransferStore = {
       ...inner,
-      get: (key: string, options: unknown) =>
-        new Promise((resolve) => {
+      get: (key: string, options?: { maxBytes?: number; signal?: AbortSignal }) =>
+        new Promise<Buffer | null>((resolve) => {
           setTimeout(() => {
             // The read may be refused because the operation expired while it waited; that is an answer, not a throw.
             try {
-              resolve(inner.get(key, options as never))
+              resolve(inner.get(key, options))
             } catch {
               resolve(null)
             }
@@ -649,13 +672,20 @@ describe('the bounded reads of the qualification', () => {
 
 describe('the qualification helpers', () => {
   test('a machine without a namespace, a client or a toolchain is refused', () => {
-    expect(() => machine({ namespace: '', client: PINNED_CLIENT, toolchain: 'x' })).toThrow()
-    expect(() => machine({ namespace: NAMESPACE, client: '', toolchain: 'x' })).toThrow()
-    expect(() => machine({ namespace: NAMESPACE, client: PINNED_CLIENT, toolchain: '' })).toThrow()
+    const platform = { platform: 'darwin', arch: 'arm64' }
+    expect(() =>
+      machine({ ...platform, namespace: '', client: PINNED_CLIENT, toolchain: 'x' })
+    ).toThrow()
+    expect(() =>
+      machine({ ...platform, namespace: NAMESPACE, client: '', toolchain: 'x' })
+    ).toThrow()
+    expect(() =>
+      machine({ ...platform, namespace: NAMESPACE, client: PINNED_CLIENT, toolchain: '' })
+    ).toThrow()
   })
 
   test('a store that cannot list its objects reports no leftovers rather than failing', () => {
-    expect(listedKeys({})).toBe(null)
+    expect(listedKeys({ ...createMemoryStore(), objects: undefined })).toBe(null)
     expect(listedKeys(createMemoryStore())).toEqual([])
   })
 
@@ -689,6 +719,7 @@ describe('what the qualification does not do', () => {
   test.skipIf(!client)(
     'the pinned client still has no export and no import',
     async () => {
+      if (client === null) throw new Error('the pinned client is not established here')
       const help = spawnSync(clientRuntime(), [client.bin, 'cache', '--help'], {
         encoding: 'utf8',
         timeout: 120_000,

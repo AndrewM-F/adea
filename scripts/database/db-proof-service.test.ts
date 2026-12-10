@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dbProofService } from './db-proof-service.mjs'
+import { dbProofService } from './db-proof-service.ts'
 
 function withCertificate(run: (path: string) => void) {
   const directory = mkdtempSync(join(tmpdir(), 'adea-db-proof-service-'))

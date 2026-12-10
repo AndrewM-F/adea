@@ -49,7 +49,7 @@ function specHarnessEntries(specFile: string): string[] {
     .filter((entry) => existsSync(entry))
 }
 
-// Every harness the specs of this run name. scripts/e2e/e2e-playwright.mjs passes the run's spec
+// Every harness the specs of this run name. scripts/e2e/e2e-playwright.ts passes the run's spec
 // files in ADEA_E2E_SPECS; without it (a spec run by hand) the set is the requesting spec's own.
 // One compile of all of them costs about two single-harness compiles, because the harnesses share
 // the app's module graph: 21 harnesses build in about 11 s, against 5 to 6 s each one by one.

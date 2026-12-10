@@ -13,7 +13,7 @@ import {
   resolveCloudOrigin,
   resolveShellCloudOrigin,
   serializeDesktopTarget,
-} from '../scripts/cloud-config.mjs'
+} from '../scripts/cloud-config.ts'
 import {
   proxyCloudRequest,
   resolveCloudOrigin as resolveShellCloudOrigin_,

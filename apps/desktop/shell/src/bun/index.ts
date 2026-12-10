@@ -8,7 +8,7 @@ import {
 // Adea desktop shell — Electrobun 2.x (Bun main process; the window renderer is
 // src/desktop-renderer.ts: WKWebView on macOS, WebView2 on Windows, CEF on Linux).
 // Serves the single UI (apps/web's TanStack Start SPA output, built by
-// apps/desktop/scripts/client.mjs) from disk on a loopback port, injects the
+// apps/desktop/scripts/client.ts) from disk on a loopback port, injects the
 // bridge script into the document, and hosts the desktop command surface
 // behind the M10 channel gate (issue #33): the legacy invoke/events paths and
 // the full-duplex `dev.runtime.*` channel all authenticate through
@@ -201,7 +201,7 @@ const developerHandoff = developerLaunchHandoff({
 })
 if (developerHandoff) {
   // A runner that is already starting will start this bundle itself, with its dev server.
-  const starting = Bun.spawnSync(['pgrep', '-f', 'apps/desktop/scripts/live.mjs'], {
+  const starting = Bun.spawnSync(['pgrep', '-f', 'apps/desktop/scripts/live.ts'], {
     stdout: 'ignore',
     stderr: 'ignore',
   })

@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url))
 
 describe('cloudflare worker build boundary', () => {
   test('stamps the deployment commit SHA for telemetry without a hosting provider', async () => {
-    const source = await readFile(join(root, 'scripts/build/build-cloudflare.mjs'), 'utf8')
+    const source = await readFile(join(root, 'scripts/build/build-cloudflare.ts'), 'utf8')
 
     expect(source).toContain('DEPLOY_GIT_COMMIT_SHA')
     expect(source).toContain('ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA')

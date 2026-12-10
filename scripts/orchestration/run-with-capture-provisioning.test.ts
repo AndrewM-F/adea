@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-const runner = resolve(import.meta.dir, 'run-with-capture-provisioning.mjs')
+const runner = resolve(import.meta.dir, 'run-with-capture-provisioning.ts')
 // A PATH with no docker in it: the runner's Docker probe fails, so no instance is started. No
 // container is created by these tests.
 const withoutDocker = mkdtempSync(join(tmpdir(), 'no-docker-'))

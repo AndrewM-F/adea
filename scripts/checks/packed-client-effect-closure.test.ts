@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-import { PUBLISH_PACKAGES } from '../release/publish-version.mjs'
+import { PUBLISH_PACKAGES } from '../release/publish-version.ts'
 
 // Client packages Adea publishes must reach consumers without Effect, in what they ship and in
 // what they install. This packs each published package as npm would, then checks the packed
@@ -26,6 +26,8 @@ const EFFECT_IMPORT =
 
 type Manifest = Record<(typeof DEPENDENCY_FIELDS)[number], Record<string, string> | undefined> & {
   name: string
+  /** Which of the peers are optional, as the manifest records it. */
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
 }
 
 function effectDependencies(manifest: Manifest): string[] {
@@ -75,7 +77,7 @@ function resolvePackage(name: string, from: string): string | null {
  * dependencies and optional peers when they are present.
  */
 function installEdges(manifest: Manifest): { required: string[]; optional: string[] } {
-  const meta = (manifest.peerDependenciesMeta ?? {}) as Record<string, { optional?: boolean }>
+  const meta = manifest.peerDependenciesMeta ?? {}
   const peers = Object.keys(manifest.peerDependencies ?? {})
   return {
     required: [

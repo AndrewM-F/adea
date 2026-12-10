@@ -76,11 +76,11 @@ export function assertLucideDevShimCoverage(
     .join('\n')
   throw new Error(
     `[adea-lucide-dev-shim] missing named exports from the dev shim:\n${details}\n` +
-      'Add direct icon exports to apps/web/start/lucide-solid-dev-shim.jsx.'
+      'Add direct icon exports to apps/web/start/lucide-solid-dev-shim.tsx.'
   )
 }
 
-const lucideDevShimPath = (webRoot: string) => resolve(webRoot, 'start/lucide-solid-dev-shim.jsx')
+const lucideDevShimPath = (webRoot: string) => resolve(webRoot, 'start/lucide-solid-dev-shim.tsx')
 
 /**
  * The dev server aliases `@lucide/solid` to the curated shim, so every icon the

@@ -24,15 +24,18 @@ import {
   STOCK_NATIVE_WRAPPER_CODE_DIGEST,
   STOCK_WINDOWS_NATIVE_WRAPPER_SHA256,
   verifyReleasePayload,
-} from '../../apps/desktop/scripts/verify-release-payload.mjs'
-import { machoCodeDigest } from '../../apps/desktop/scripts/macho-code-digest.mjs'
+} from '../../apps/desktop/scripts/verify-release-payload.ts'
+import { machoCodeDigest } from '../../apps/desktop/scripts/macho-code-digest.ts'
 import {
   LINUX_ACTIVATION_GUARD,
   LINUX_ACTIVATION_LOADER,
   linuxInstanceActivationBytes,
   packageLinuxInstanceActivation,
 } from '../../apps/desktop/shell/scripts/package-linux-instance-activation'
-import { DESKTOP_RENDERERS } from '../../apps/desktop/shell/src/desktop-renderer'
+import {
+  DESKTOP_RENDERERS,
+  desktopRendererFor,
+} from '../../apps/desktop/shell/src/desktop-renderer'
 
 const RELEASE = '{"mode":"release","cloudOrigin":"https://octy.ink"}'
 const PATCHED_HELPER = 'main-frame-only helper'
@@ -226,7 +229,9 @@ describe('verifyReleasePayload', () => {
   }
 
   test('expects the renderer the shell builds each platform with', () => {
-    expect(PLATFORM_RENDERER).toEqual({
+    expect<Readonly<Record<string, ReturnType<typeof desktopRendererFor>>>>(
+      PLATFORM_RENDERER
+    ).toEqual({
       'macos-arm64': DESKTOP_RENDERERS.mac,
       'macos-x64': DESKTOP_RENDERERS.mac,
       'windows-x64': DESKTOP_RENDERERS.win,
@@ -388,6 +393,7 @@ describe('verifyReleasePayload', () => {
     const patch = readFileSync(join(dirname(buildHook), 'windows-runtime-patch.js'), 'utf8')
     for (const name of ['WRAPPER_2_0_5_SHA256', 'SECURE_WRAPPER_2_0_5_SHA256']) {
       const pin = patch.match(new RegExp(`(?:^|[^_])${name} = "([0-9a-f]{64})"`))?.[1]
+      if (!pin) throw new Error(`Missing wrapper digest: ${name}`)
       expect(STOCK_WINDOWS_NATIVE_WRAPPER_SHA256).toContain(pin)
     }
   })
@@ -499,7 +505,9 @@ ${LINUX_ACTIVATION_GUARD}`
       )
       await packageLinuxInstanceActivation(directory)
       await packageLinuxInstanceActivation(directory)
-      expect(readFileSync(join(patched, helper))).toEqual(await linuxInstanceActivationBytes())
+      expect(readFileSync(join(patched, helper))).toEqual(
+        Buffer.from(await linuxInstanceActivationBytes())
+      )
       expect(() => readFileSync(join(legacy, helper))).toThrow('ENOENT')
       writeFileSync(join(patched, helper), 'unrelated')
       await expect(packageLinuxInstanceActivation(directory)).rejects.toThrow(

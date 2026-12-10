@@ -9,7 +9,7 @@ import {
   buildAcceptanceReceipt,
   countSkippedTests,
   parseJourneyReceipt,
-} from './acceptance-receipt.mjs'
+} from './acceptance-receipt.ts'
 import {
   EVIDENCE_CLASSES,
   EVIDENCE_SOURCES,
@@ -18,8 +18,12 @@ import {
   classifyDisposableProofEvidence,
   classifyEvidence,
   receiptEvidence,
-} from './evidence.mjs'
-import { assertReproducibleProvenance, readCheckoutProvenance } from './provenance.mjs'
+} from './evidence.ts'
+import {
+  assertReproducibleProvenance,
+  readCheckoutProvenance,
+  type ReproducibleProvenance,
+} from './provenance.ts'
 import {
   DATABASE_PROOFS,
   NOT_PROVED_BY_THE_PROOF,
@@ -29,7 +33,7 @@ import {
   assertTestedRecoveryArtifact,
   recoveryArtifact,
   recoveryPlan,
-} from './recovery.mjs'
+} from './recovery.ts'
 
 // The behavior of the modules the acceptance lane is built from.
 //
@@ -39,7 +43,7 @@ import {
 // class is granted or refused, a provenance is read or refused, and an
 // artifact is named only by a receipt that is a real, passed database proof.
 
-const cleanProvenance = {
+const cleanProvenance: ReproducibleProvenance = {
   sha: '0123456789abcdef0123456789abcdef01234567',
   dirty: false,
   source: 'test/branch',

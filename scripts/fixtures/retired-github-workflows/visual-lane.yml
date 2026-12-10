@@ -4,7 +4,7 @@ name: Workspace visual lane
 # apps/web/e2e/chat-view-visual.spec.ts.
 #
 # A pull request runs every pixel suite its change can affect (see
-# scripts/ci/ci-lane-selection.mjs): a suite is skipped only when the change is
+# scripts/ci/ci-lane-selection.ts): a suite is skipped only when the change is
 # limited to the other suite's own spec and baselines. A dispatch refresh runs
 # both. The lane always triggers on a pull request and ends in the `Visual gate`
 # job, which is a required check: it fails when the visual job failed, and it
@@ -86,7 +86,7 @@ jobs:
           fetch-depth: 2
       - name: Select the visual suites this change affects
         id: select
-        run: node scripts/ci/ci-lane-selection.mjs visual
+        run: node scripts/ci/ci-lane-selection.ts visual
       # The workspace suite (about six minutes serially) is split across three
       # containers; the chat suite rides the last one.
       - name: Plan the visual shards

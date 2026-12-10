@@ -30,8 +30,7 @@ import type { Scope } from '../../../../packages/types/src/dev-runtime'
 import { createTerminalBackend } from '../src/dev-runtime/terminal/core-terminals'
 import { createAppCoreHost, type CoreHost } from '../src/herdr-core'
 import { ADEA_CORE_SESSION } from '../src/herdr-core/transport'
-// @ts-expect-error the staging script is plain ESM without declarations
-import { socketSafeTempBase } from '../../scripts/herdr-core.mjs'
+import { socketSafeTempBase } from '../../scripts/herdr-core.ts'
 import { findAppBundle } from './packaged-install'
 
 type Check = { check: string; ok: boolean; detail?: string }

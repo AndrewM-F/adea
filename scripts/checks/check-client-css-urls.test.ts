@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { cssUrls, main, unresolvedCssUrls } from './check-client-css-urls.mjs'
+import { cssUrls, main, unresolvedCssUrls } from './check-client-css-urls.ts'
 
 const roots: string[] = []
 
@@ -84,7 +84,7 @@ describe('client stylesheet url() command', () => {
     for (const argv of [[], ['--client'], ['--other', 'x']]) {
       const sink = io()
       expect(await main(argv, sink)).toBe(1)
-      expect(sink.err).toEqual(['usage: check-client-css-urls.mjs --client PATH'])
+      expect(sink.err).toEqual(['usage: check-client-css-urls.ts --client PATH'])
       expect(sink.out).toEqual([])
     }
   })

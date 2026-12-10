@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { junitTarget, mergeReports, run, testCommand } from './dev-view-test-junit.mjs'
-import { parseJunit } from '../evidence/evidence-manifest.mjs'
+import { parseJunit } from '../evidence/evidence-manifest.ts'
 
 const xml = (file: string, detail = '') => `<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="bun test" tests="1">

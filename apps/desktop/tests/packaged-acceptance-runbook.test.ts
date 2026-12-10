@@ -50,9 +50,9 @@ const REQUIRED_PATHS = [
   'apps/desktop/shell/scripts/packaged-install.ts',
   'apps/desktop/shell/src/desktop-auth-store.ts',
   'apps/desktop/shell/src/dev-runtime/vault.ts',
-  'apps/desktop/scripts/verify-release-target.mjs',
+  'apps/desktop/scripts/verify-release-target.ts',
   'apps/desktop/tests/packaged-worktree-credential-isolation.test.ts',
-  'scripts/dev-runtime/test-m10-33-packaged-vault.mjs',
+  'scripts/dev-runtime/test-m10-33-packaged-vault.ts',
   'scripts/release/release-target-verifier.test.ts',
   'scripts/database/fresh-postgres-acceptance/auth-lifecycle.ts',
 ]
@@ -65,7 +65,7 @@ const REQUIRED_SPECS = [
 ]
 
 const REQUIRED_SCRIPTS: Record<string, string> = {
-  'test:packaged:vault': 'bun scripts/dev-runtime/test-m10-33-packaged-vault.mjs',
+  'test:packaged:vault': 'bun scripts/dev-runtime/test-m10-33-packaged-vault.ts',
   'test:packaged:owner-journey': 'bun apps/desktop/shell/scripts/packaged-owner-journey.ts',
 }
 

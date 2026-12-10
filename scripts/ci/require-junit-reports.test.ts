@@ -4,10 +4,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { main, missingJunitReports, reportFiles } from './require-junit-reports.mjs'
+import { main, missingJunitReports, reportFiles } from './require-junit-reports.ts'
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)))
-const script = join(root, 'scripts/ci/require-junit-reports.mjs')
+const script = join(root, 'scripts/ci/require-junit-reports.ts')
 const ci = Bun.YAML.parse(readFileSync(join(root, '.gitlab-ci.yml'), 'utf8')) as Record<
   string,
   { script?: string[] }
@@ -100,12 +100,12 @@ test('the integration and E2E jobs check their reports in a qualification run', 
   // Only then: outside one, lane selection can leave a lane with nothing to run and so no report.
   const integration = ci['integration']!.script!
   expect(integration.at(-1)).toBe(
-    'if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/ci/require-junit-reports.mjs "$ADEA_JUNIT_DIR" integration-packages- $([ "${CI_NODE_INDEX:-1}" = 1 ] && echo integration-routes-); fi'
+    'if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/ci/require-junit-reports.ts "$ADEA_JUNIT_DIR" integration-packages- $([ "${CI_NODE_INDEX:-1}" = 1 ] && echo integration-routes-); fi'
   )
   expect(integration.at(-2)).toBe('bun run test:integration')
   const e2e = ci['e2e']!.script!
   expect(e2e.at(-1)).toBe(
-    'if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/ci/require-junit-reports.mjs "$ADEA_JUNIT_DIR" e2e-; fi'
+    'if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/ci/require-junit-reports.ts "$ADEA_JUNIT_DIR" e2e-; fi'
   )
   expect(e2e.at(-2)).toBe('bun run test:e2e')
 })

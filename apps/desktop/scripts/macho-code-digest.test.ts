@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { macho } from '../tests/fixtures/macho'
-import { machoCodeDigest } from './macho-code-digest.mjs'
+import { machoCodeDigest } from './macho-code-digest.ts'
 
 const intel = (signature?: Buffer) => {
   const binary = macho(signature ? { signature } : {})

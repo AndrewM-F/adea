@@ -184,7 +184,7 @@ function isolatedDesktopProfile(
   return profile !== null || isolatedDesktopDataDir(env) !== null
 }
 
-/** The variable the Adea (Dev) developer app's launcher sets (`apps/desktop/scripts/live.mjs`). */
+/** The variable the Adea (Dev) developer app's launcher sets (`apps/desktop/scripts/live.ts`). */
 const DEVELOPER_APP_ENV = 'ADEA_DEVELOPER_APP'
 
 /**

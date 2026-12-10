@@ -7,7 +7,7 @@ import {
   SIGNING_PENDING,
   dailyGate,
   downloadsMarkdown,
-} from '../scripts/daily-gate.mjs'
+} from '../scripts/daily-gate.ts'
 
 const tag = 'v1.2.3'
 const plan = planDailyReleaseMatrix(releaseConfig, tag)

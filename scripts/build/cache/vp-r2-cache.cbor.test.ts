@@ -6,7 +6,7 @@ import {
   decode,
   encode,
   ownField,
-} from './vp-r2-cache.cbor.mjs'
+} from './vp-r2-cache.cbor.ts'
 
 describe('the CBOR codec', () => {
   test('reads back every value of the subset', () => {

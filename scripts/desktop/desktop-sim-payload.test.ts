@@ -8,7 +8,7 @@ import {
   inspectArchive,
   inspectClient,
   simPayloadOffenders,
-} from '../checks/check-desktop-sim-payload.mjs'
+} from '../checks/check-desktop-sim-payload.ts'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -93,7 +93,7 @@ test('CLI invoked through an absolute symlink cannot skip private-payload reject
   await writeFile(join(root, 'engine.js'), 'private')
   const entry = join(await client(), 'checker.mjs')
   await symlink(
-    fileURLToPath(new URL('../checks/check-desktop-sim-payload.mjs', import.meta.url)),
+    fileURLToPath(new URL('../checks/check-desktop-sim-payload.ts', import.meta.url)),
     entry
   )
   const result = spawnSync('node', [entry, '--client', root], { encoding: 'utf8' })

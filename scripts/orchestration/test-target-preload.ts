@@ -1,6 +1,6 @@
 // Bun test preload: refuse to start a test process whose database or server
-// target is not local (see scripts/orchestration/test-target-guard.mjs).
-import { assertLocalTestTargets } from './test-target-guard.mjs'
+// target is not local (see scripts/orchestration/test-target-guard.ts).
+import { assertLocalTestTargets } from './test-target-guard.ts'
 
 assertLocalTestTargets()
 

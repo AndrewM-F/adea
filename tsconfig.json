@@ -9,6 +9,9 @@
     "esModuleInterop": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    // Operator scripts, fixtures and the root tooling import each other by their real extension
+    // because `node` and `bun` execute them directly, with no build step to rewrite specifiers.
+    "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "preserve",

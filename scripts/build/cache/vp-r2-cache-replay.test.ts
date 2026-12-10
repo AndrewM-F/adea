@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 
-import { LIMITS, trustDomain } from './vp-r2-cache.mjs'
-import { createMemoryStore } from './vp-r2-cache-fixtures.mjs'
+import { LIMITS, trustDomain } from './vp-r2-cache.ts'
+import { createMemoryStore } from './vp-r2-cache-fixtures.ts'
 import {
   pinnedClient,
   replayPinnedClient,
   serveTransport,
-} from './vp-r2-cache-replay.mjs'
+} from './vp-r2-cache-replay.ts'
 
 // The replay drives the pinned `vite-plus` client of this checkout. A checkout without dependencies reports that
 // plainly and the test says so; a checkout with the client runs the whole proof.

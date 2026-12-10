@@ -71,14 +71,14 @@ test('an interrupted fixture build stops its owned group and restores the redire
     await mkdir(join(web, 'node_modules/.bin'), { recursive: true })
     await mkdir(join(web, 'dist'), { recursive: true })
     await copyFile(
-      join(webSource, 'start/build-auth-fixture.mjs'),
-      join(web, 'start/build-auth-fixture.mjs')
+      join(webSource, 'start/build-auth-fixture.ts'),
+      join(web, 'start/build-auth-fixture.ts')
     )
     await copyFile(
-      join(webSource, 'start/auth-fixture-markers.mjs'),
-      join(web, 'start/auth-fixture-markers.mjs')
+      join(webSource, 'start/auth-fixture-markers.ts'),
+      join(web, 'start/auth-fixture-markers.ts')
     )
-    await writeFile(join(root, 'scripts/build/assets/sync-assets.mjs'), 'export {}\n')
+    await writeFile(join(root, 'scripts/build/assets/sync-assets.ts'), 'export {}\n')
     await writeFile(join(web, 'dist/index.html'), '<!doctype html>\n')
     // \`bun run vite\` resolves the workspace's node_modules/.bin, as the production build does.
     await writeFile(join(web, 'node_modules/.bin/vite'), `#!/usr/bin/env node\n${stubVite}`)
@@ -87,7 +87,7 @@ test('an interrupted fixture build stops its owned group and restores the redire
     await mkdir(join(web, '.wrangler/deploy'), { recursive: true })
     await writeFile(redirect, original)
 
-    builder = spawn('node', [join(web, 'start/build-auth-fixture.mjs')], {
+    builder = spawn('node', [join(web, 'start/build-auth-fixture.ts')], {
       cwd: web,
       stdio: ['ignore', 'pipe', 'pipe'],
     })

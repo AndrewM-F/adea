@@ -92,7 +92,7 @@
     {
       "id": "db",
       "root": "packages/db",
-      "reason": "Server-only durable data package (Drizzle, postgres); imported by the web Worker and scripts, and blocked from client bundles by apps/web/start/client-policy.mjs."
+      "reason": "Server-only durable data package (Drizzle, postgres); imported by the web Worker and scripts, and blocked from client bundles by apps/web/start/client-policy.ts."
     }
   ]
 }

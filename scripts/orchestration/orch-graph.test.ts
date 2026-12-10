@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 
-import { PUBLIC_ENV_NAMES } from '../../apps/web/start/client-policy.mjs'
+import { PUBLIC_ENV_NAMES } from '../../apps/web/start/client-policy.ts'
 import {
   buildTasks,
   checkoutIdentity,
@@ -23,7 +23,7 @@ import {
   PACKAGE_RULES,
   TEST_INPUTS,
   VOLATILE_INPUTS,
-} from './orch-graph.mjs'
+} from './orch-graph.ts'
 
 const root = resolve(import.meta.dir, '../..')
 test('uncached validation is explicit', () => {
@@ -91,7 +91,9 @@ describe('orch task graph mirrors the package manifests', () => {
     // Every unit suite can write its own JUnit file; the expansion is empty unless ADEA_JUNIT_DIR is set.
     expect(tasks['orch:desktop-watcher'].command).toEndWith(junit('desktop-watcher'))
     expect(tasks['orch:desktop:test'].command).toContain(junit('desktop'))
-    const suites = tasks['orch:test'].dependsOn.filter((name: string) => name.endsWith(':test'))
+    const suites = (tasks['orch:test'].dependsOn ?? []).filter((name: string) =>
+      name.endsWith(':test')
+    )
     expect(suites.length).toBeGreaterThan(5)
     for (const name of suites) {
       expect(tasks[name].command).toContain(junit(name.split(':')[1]))
@@ -196,10 +198,10 @@ describe('orch task graph mirrors the package manifests', () => {
     for (const [name, definition] of Object.entries(windows)) {
       if (!definition.cache) continue
       expect(definition.command, name).toContain(
-        'node scripts/orchestration/orch-clean-env.mjs FORCE_COLOR'
+        'node scripts/orchestration/orch-clean-env.ts FORCE_COLOR'
       )
       expect(definition.command, name).not.toContain(' env -u ')
-      expect(definition.cache.input, name).toContain('scripts/orchestration/orch-clean-env.mjs')
+      expect(definition.cache.input, name).toContain('scripts/orchestration/orch-clean-env.ts')
       expect(definition.dependsOn, name).toContain('orch:toolchain')
       expect(posix[name]!.command, name).toContain('env -u FORCE_COLOR')
     }
@@ -305,7 +307,7 @@ describe('orch task graph mirrors the package manifests', () => {
   })
 
   test('a solid condition is found at any depth of the exports map', async () => {
-    const { exportsSolidSource } = await import('./orch-graph.mjs')
+    const { exportsSolidSource } = await import('./orch-graph.ts')
     expect(exportsSolidSource({ exports: { '.': { solid: './src/index.ts' } } })).toBe(true)
     expect(exportsSolidSource({ exports: { './a': { types: 'x', import: 'y' } } })).toBe(false)
     expect(exportsSolidSource({})).toBe(false)
@@ -347,7 +349,7 @@ describe('orch task graph mirrors the package manifests', () => {
       '!node_modules/.vite-temp',
     ])
     // The files stay inputs: only the exact directory paths are excluded.
-    for (const path of ['scripts/build/assets/sync-assets.mjs', 'bun.lock'])
+    for (const path of ['scripts/build/assets/sync-assets.ts', 'bun.lock'])
       expect(inputs).toContain(path)
     expect(inputsOf('orch:ui:build').some((input) => input.startsWith('!apps/web'))).toBe(false)
   })
@@ -464,7 +466,7 @@ describe('the web build declares everything it reads that no glob can see', () =
         visit(relative(root, resolve(root, dirname(file), match[1]!)))
       }
     }
-    visit('scripts/build/assets/sync-assets.mjs')
+    visit('scripts/build/assets/sync-assets.ts')
     for (const file of seen) expect(inputs.has(file), file).toBe(true)
   })
 
@@ -499,7 +501,7 @@ describe('the web build declares everything it reads that no glob can see', () =
 
 const stripJsonc = (text: string) => text.replace(/^\s*\/\/.*$/gm, '').replace(/,(\s*[}\]])/g, '$1')
 // The tsconfig each workspace's `typecheck` script names (`-p` or the package default).
-const configOf = (workspace: { dir: string; scripts: Record<string, string> }) => {
+const configOf = (workspace: { dir: string; scripts: Record<string, string | undefined> }) => {
   const project = /-p\s+(\S+)/.exec(workspace.scripts.typecheck ?? '')?.[1]
   return join(workspace.dir, project ?? 'tsconfig.json')
 }

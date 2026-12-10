@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseArguments, prepareLocalReleaseVersion } from './prepare-local-release-version.mjs'
+import { parseArguments, prepareLocalReleaseVersion } from './prepare-local-release-version.ts'
 
 function fixture() {
   const rootDir = mkdtempSync(join(tmpdir(), 'adea-local-version-'))
@@ -37,7 +37,7 @@ function refs({
   stale = false,
   subjects = 'feat: local release preparation\nfix: guard tag collisions',
 } = {}) {
-  return (_rootDir: string, args: string[]) => {
+  return (_rootDir: string, args: readonly string[]) => {
     if (args[0] === 'status') return dirty
     if (args[0] === 'rev-parse') return 'abc123'
     if (args[0] === 'tag') return localTag ? 'v0.113.0' : ''
@@ -102,7 +102,7 @@ describe('prepareLocalReleaseVersion', () => {
     })
     for (const args of [[], ['0.113.0', '0.114.0'], ['0.113.0', '--apply', '--apply']])
       expect(() => parseArguments(args)).toThrow(
-        'usage: node scripts/release/prepare-local-release-version.mjs'
+        'usage: node scripts/release/prepare-local-release-version.ts'
       )
   })
 
@@ -294,7 +294,7 @@ describe('the prepare-local-release-version command', () => {
     const result = Bun.spawnSync(
       [
         process.execPath,
-        join(import.meta.dir, 'prepare-local-release-version.mjs'),
+        join(import.meta.dir, 'prepare-local-release-version.ts'),
         '0.113.0',
         '--force',
       ],
@@ -302,7 +302,7 @@ describe('the prepare-local-release-version command', () => {
     )
     expect(result.exitCode).toBe(1)
     expect(result.stderr.toString()).toContain(
-      'usage: node scripts/release/prepare-local-release-version.mjs <x.y.z> [--apply]'
+      'usage: node scripts/release/prepare-local-release-version.ts <x.y.z> [--apply]'
     )
   })
 })

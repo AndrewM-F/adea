@@ -11,7 +11,7 @@ bun run build:cloudflare          # root: frozen install, workspace builds, vite
 bun run deploy                    # from apps/web: build:cloudflare + cf-wrangler build + cf deploy --prebuilt
 ```
 
-`build:cloudflare` (`scripts/build/build-cloudflare.mjs`) installs from the root
+`build:cloudflare` (`scripts/build/build-cloudflare.ts`) installs from the root
 lockfile, builds the workspace packages the app depends on, syncs the scene
 manifests, and runs `vite build`. The build emits the Worker entry at
 `dist/server/index.js` and the browser assets under `dist/client/`.
@@ -60,7 +60,7 @@ No preview is deployed from merge requests: no isolated preview resources
 exist, and creating them is a separate decision.
 
 The GitLab merge request job `cloudflare-preview-guard` (`.gitlab-ci.yml`)
-proves that state with `scripts/desktop/preview-availability.mjs`, which applies the
+proves that state with `scripts/desktop/preview-availability.ts`, which applies the
 same rules as `previewEnv`:
 
 - **Unavailable, no isolated resources** (none of the seven `ADEA_PREVIEW_*`
@@ -69,7 +69,7 @@ same rules as `previewEnv`:
   guard message. No Cloudflare credential is present in the job.
 - **Configured or invalid** (any `ADEA_PREVIEW_*` value is set). The job fails:
   a partial, production-valued or non-preview selection fails
-  `preview-availability.mjs`, and a complete selection is not `unavailable`.
+  `preview-availability.ts`, and a complete selection is not `unavailable`.
   Deploying a preview needs a deploy step first.
 
 `test/cloudflare-config.test.ts` pins the rules.
@@ -165,7 +165,7 @@ send through another provider.
   day-long cache with stale-while-revalidate for scene manifests.
 - Every dynamic response the Worker produces is `Cache-Control: private,
   no-store` with `X-Robots-Tag: noindex, nofollow, noarchive`
-  (`src/start/http-policy.mjs`).
+  (`src/start/http-policy.ts`).
 
 ## Scene manifests and the hosted Agent Sim
 
@@ -189,7 +189,7 @@ launch, session and private-asset boundaries.
   fetch engine code or require credentials, and Chat and Dev do not depend on
   Sim availability.
 
-`scripts/build/assets/sync-assets.mjs` stages the tracked protocol manifests
+`scripts/build/assets/sync-assets.ts` stages the tracked protocol manifests
 (`packages/spatial/data`) into the app's public assets directory, so
 plain checkouts build and test with zero setup.
 
@@ -197,12 +197,12 @@ plain checkouts build and test with zero setup.
 - **Cloudflare Builds:** no asset variables needed.
 - **Desktop release lane:** the GitLab tag pipeline builds the desktop
   bundle without the engine, and its contents gate
-  (`apps/desktop/scripts/verify-release-payload.mjs`) rejects Agent Sim payload
+  (`apps/desktop/scripts/verify-release-payload.ts`) rejects Agent Sim payload
   in the app archive before publication.
 
 ## Release attribution (telemetry)
 
-`scripts/build/build-cloudflare.mjs` stamps `DEPLOY_GIT_COMMIT_SHA` (plus the
+`scripts/build/build-cloudflare.ts` stamps `DEPLOY_GIT_COMMIT_SHA` (plus the
 `NEXT_PUBLIC_` twin the client bundle reads) from `git rev-parse HEAD`, so scene
 telemetry keeps release labels without a hosting provider. An explicit
 `DEPLOY_GIT_COMMIT_SHA` in the build environment always wins; Workers Builds
@@ -294,5 +294,5 @@ not open is sent to `/auth/sign-in`, never to a 404. The root opens `/today`.
 Open paths are `/auth/*`, `/invite`, `/api/*` (each route answers for itself),
 framework `/_*` endpoints and files. The browser workspace document is gone
 from the deployed site; only local development keeps it at `/`, for the
-browser tests. The policy lives in `src/start/http-policy.mjs`
+browser tests. The policy lives in `src/start/http-policy.ts`
 (`documentGate`).

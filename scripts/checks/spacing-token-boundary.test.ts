@@ -10,7 +10,7 @@ import {
   main,
   scanRepository,
   scanSource,
-} from './ui/check-spacing-tokens.mjs'
+} from './ui/check-spacing-tokens.ts'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 

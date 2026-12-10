@@ -97,7 +97,7 @@ the bridges in the main frame and none in a cross-origin child frame.
 A read-only precondition for a future owned source build is:
 
 ```sh
-node apps/desktop/shell/scripts/check-acceptance-native-source.mjs <clean-pinned-electrobun-checkout>
+node apps/desktop/shell/scripts/check-acceptance-native-source.ts <clean-pinned-electrobun-checkout>
 ```
 
 It verifies the exact commit, clean checkout, all seven input hashes and whether the

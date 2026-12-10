@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 // output before it starts any process, and must exit promptly rather than hang.
 // These cases never reach PostgreSQL; the port is only a syntactic placeholder.
 const harness = fileURLToPath(
-  new URL('../../../apps/web/start/test-auth-fixture-worker.mjs', import.meta.url)
+  new URL('../../../apps/web/start/test-auth-fixture-worker.ts', import.meta.url)
 )
 const productionDist = fileURLToPath(new URL('../../../apps/web/dist', import.meta.url))
 

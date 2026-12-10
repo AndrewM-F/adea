@@ -5,7 +5,7 @@ import {
   acceptanceShellPort,
   restrictAcceptanceClientResponse,
 } from '../shell/src/acceptance/browser-policy'
-import { acceptanceEntryFrom } from '../shell/scripts/acceptance-entry.mjs'
+import { acceptanceEntryFrom } from '../shell/scripts/acceptance-entry.ts'
 
 describe('acceptance browser boundaries', () => {
   test('requires an explicit canonical bounded listener port', () => {

@@ -5,7 +5,7 @@ import {
   assertPinnedNativeInputs,
   INPUTS,
   UPSTREAM_COMMIT,
-} from '../shell/scripts/check-acceptance-native-source.mjs'
+} from '../shell/scripts/check-acceptance-native-source.ts'
 
 test('native source provenance refuses changed commits, dirty checkouts and changed inputs', () => {
   expect(() => assertPinnedNativeInputs(UPSTREAM_COMMIT, '', INPUTS)).not.toThrow()

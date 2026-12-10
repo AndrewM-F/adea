@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildOrder, main, pendingBuildPackages, readBuildPlan } from './publish-build-plan.mjs'
+import { buildOrder, main, pendingBuildPackages, readBuildPlan } from './publish-build-plan.ts'
 const audio = { path: 'packages/audio', name: '@adea-ai/audio', version: '1.0.0' }
 const spatial = { path: 'packages/spatial', name: '@adea-ai/spatial', version: '1.0.0' }
 test('published versions have no build', () => {

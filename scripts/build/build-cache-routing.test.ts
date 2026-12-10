@@ -56,7 +56,7 @@ describe('build cache routing', () => {
           expect(result.status, result.stderr).toBe(status)
           const expected = ci
             ? ['vp', 'run', 'orch:build', cache]
-            : ['node', 'scripts/orchestration/vp-local-run.mjs', 'orch:build', cache]
+            : ['node', 'scripts/orchestration/vp-local-run.ts', 'orch:build', cache]
           expect(readFileSync(receipt, 'utf8').trim().split('\n')).toEqual(expected)
         } finally {
           rmSync(fixture, { recursive: true, force: true })

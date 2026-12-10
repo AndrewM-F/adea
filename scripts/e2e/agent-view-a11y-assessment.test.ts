@@ -10,7 +10,7 @@ import {
   assessStreamingAnnouncements,
   buildAuditArtifact,
   summarizeAxe,
-} from './agent-view-a11y-assessment.mjs'
+} from './agent-view-a11y-assessment.ts'
 
 describe('axe summary', () => {
   test('counts nodes by impact and fails only on serious or critical', () => {

@@ -51,7 +51,15 @@ import {
   summarize,
   validateCandidateArtifacts,
   valueWorkspaceImports,
-} from './evidence-candidate-certification.mjs'
+  type CandidateArtifacts,
+  type CertificationCheckout,
+  type CertificationReport,
+  type CertificationRow,
+  type DiscoveredLead,
+  type JourneyConsumer,
+  type JourneyTestResult,
+} from './evidence-candidate-certification.ts'
+import type { EvidenceEntry, ManifestDocument } from './evidence-manifest.ts'
 
 const root = resolve(import.meta.dir, '../..')
 const SHA = 'a'.repeat(40)
@@ -59,7 +67,7 @@ const BASE = 'b'.repeat(40)
 const ROOT_COMMIT = 'c'.repeat(40)
 const CONTRACT = 'pi-durable-2026-10'
 
-const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const sha256Of = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 function linkCertificationParser(directory: string) {
   const require = createRequire(import.meta.url)
@@ -69,8 +77,19 @@ function linkCertificationParser(directory: string) {
   symlinkSync(parser, join(modules, 'saxes'), 'dir')
 }
 
+/** The checkout a case reads, with the commit history it reports. */
+interface CheckoutFake extends CertificationCheckout {
+  rootCommits(sha: string): string[]
+}
+
 /** A checkout fake whose committed blobs are keyed `<sha>:<path>`. */
-function checkoutFake({ commits = [SHA], blobs = {} } = {}) {
+function checkoutFake({
+  commits = [SHA],
+  blobs = {},
+}: {
+  commits?: readonly string[]
+  blobs?: Record<string, { content?: string }>
+} = {}): CheckoutFake {
   return {
     root: root,
     commitExists: (sha) => commits.includes(sha),
@@ -84,10 +103,13 @@ function checkoutFake({ commits = [SHA], blobs = {} } = {}) {
   }
 }
 
-const packageBlob = (name, version) =>
+const packageBlob = (name: string, version: string) =>
   JSON.stringify({ name, version, private: true, exports: { '.': { import: './dist/index.js' } } })
 
-function manifestFor(entries, overrides = {}) {
+function manifestFor(
+  entries: readonly EvidenceEntry[],
+  overrides: Partial<ManifestDocument> = {}
+): ManifestDocument {
   return {
     schemaVersion: 1,
     issue: 1225,
@@ -100,11 +122,141 @@ function manifestFor(entries, overrides = {}) {
   }
 }
 
-const testReference = (path, name) => ({
+const testReference = (path: string, name: string) => ({
   kind: 'test-reference',
   repository: 'adea',
   path,
   name,
+})
+
+/**
+ * A certification row with the fields a case does not set, so a case names only what it is about.
+ */
+const rowBase: CertificationRow = {
+  id: 'A01',
+  group: 'acceptance',
+  status: CLASS_STATUS.pending,
+  disposition: 'untestable',
+  evidenceClass: null,
+  commit: null,
+  package: null,
+  test: null,
+  titles: [],
+  reasons: [],
+  gaps: [],
+  blockingGates: [],
+}
+
+const row = (overrides: Partial<CertificationRow> = {}): CertificationRow => ({
+  ...rowBase,
+  ...overrides,
+})
+
+/** The row a map holds for one id; the map covers every required id. */
+function rowOf(rows: readonly CertificationRow[], id: string): CertificationRow {
+  const found = rows.find((item) => item.id === id)
+  if (found === undefined) throw new Error(`no certification row for ${id}`)
+  return found
+}
+
+/** A journey test result with the fields the status decision does not read. */
+const testResult = (overrides: Partial<JourneyTestResult> = {}): JourneyTestResult => ({
+  file: 'packages/db/tests/unit/a.test.ts',
+  command: 'bun test packages/db/tests/unit/a.test.ts',
+  exitCode: 0,
+  status: 'passed',
+  pass: 1,
+  fail: 0,
+  timeouts: 0,
+  durationMs: 1,
+  passing: ['a title'],
+  failed: [],
+  stderr: null,
+  ...overrides,
+})
+
+/** A packed consumer check with the fields the status decision does not read. */
+const consumer = (overrides: Partial<JourneyConsumer> = {}): JourneyConsumer => ({
+  kind: 'package-consumer',
+  package: '@adea-ai/certification-probe',
+  status: 'passed',
+  command: 'bun install',
+  exitCode: 0,
+  reason: null,
+  ...overrides,
+})
+
+/** The certification block a report carries unless a case names one of its fields. */
+const DEFAULT_CERTIFICATION: CertificationReport['certification'] = {
+  certified: 0,
+  sourceVerified: 0,
+  total: 0,
+  state: 'incomplete',
+  statement: 'certification: incomplete',
+}
+
+/**
+ * A certification report with the fields a case does not set, so a case names only what it reads.
+ */
+function reportFixture({
+  certification: certificationOverride,
+  ...overrides
+}: Partial<Omit<CertificationReport, 'certification'>> & {
+  certification?: Partial<CertificationReport['certification']>
+} = {}): CertificationReport {
+  return {
+    schema: 'adea.evidence.candidate-certification.v1',
+    issues: [1225, 1223, 1224],
+    generatedFrom: SHA,
+    base: { repository: 'adea', commit: BASE, branch: 'main', clean: true },
+    candidate: {
+      repository: 'adea',
+      commit: BASE,
+      packageVersion: '0.99.0',
+      frozen: true,
+      note: '',
+    },
+    manifest: {
+      path: 'docs/plans/m18-evidence-manifest.json',
+      pinnedCommit: SHA,
+      contractVersions: [],
+      behind: 0,
+      sourceComparisonAvailable: true,
+      relation: 'current',
+      stale: false,
+      changedTests: [],
+      changedReceipts: [],
+      receiptProblems: [],
+    },
+    counts: {
+      byStatus: {},
+      byClass: {},
+      total: 0,
+      certified: 0,
+      sourceVerified: 0,
+      byDisposition: {},
+      pendingGates: 0,
+    },
+    classes: { all: [], machine: [] },
+    readinessProbes: [],
+    unrunnableQualifications: [],
+    entries: [],
+    candidates: { status: 'missing', accepted: [], rejected: [] },
+    journeys: [],
+    gates: [],
+    ...overrides,
+    certification: Object.assign({}, DEFAULT_CERTIFICATION, certificationOverride ?? {}),
+  }
+}
+
+/** A discovered lead with the fields the disposition decision does not read. */
+const lead = (overrides: Partial<DiscoveredLead> = {}): DiscoveredLead => ({
+  file: 'packages/db/tests/unit/a.test.ts',
+  score: 1,
+  tokens: ['a'],
+  lane: 'unit',
+  laneReason: null,
+  ...overrides,
 })
 
 describe('evidence classes', () => {
@@ -197,7 +349,7 @@ describe('candidate artifact validation', () => {
   const artifactPath = 'docs/evidence/candidate-artifact.txt'
   const artifactBytes = Buffer.from('candidate artifact\n')
 
-  const candidate = (overrides = {}) => ({
+  const candidate = (overrides: Record<string, unknown> = {}) => ({
     candidateId: 'pr-1542',
     repository: 'adea',
     commit: BASE,
@@ -212,7 +364,7 @@ describe('candidate artifact validation', () => {
     ...overrides,
   })
 
-  const artifactManifest = (overrides = {}) => ({
+  const artifactManifest = (overrides: Record<string, unknown> = {}) => ({
     schema: 'adea.evidence.candidate-artifacts.v1',
     issue: 1225,
     baseHead: BASE,
@@ -221,7 +373,7 @@ describe('candidate artifact validation', () => {
     ...overrides,
   })
 
-  const setup = (raw) => {
+  const setup = (raw: unknown): CandidateArtifacts => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-artifact-'))
     writeArtifact(scratch)
     const checkout = checkoutFake({ commits: [SHA, BASE] })
@@ -236,39 +388,39 @@ describe('candidate artifact validation', () => {
   }
 
   /** Writes the declared artifact where the validator looks for it. */
-  function writeArtifact(scratch) {
+  function writeArtifact(scratch: string) {
     mkdirSync(join(scratch, 'docs', 'evidence'), { recursive: true })
     writeFileSync(join(scratch, artifactPath), artifactBytes)
   }
 
   test('a missing manifest is reported as missing, never as an empty candidate list', () => {
     const result = setup(null)
-    expect(result.status, result.stderr).toBe('missing')
+    expect(result.status).toBe('missing')
     expect(result.candidates).toHaveLength(0)
     expect(result.rejections[0].reason).toContain('No candidate artifact manifest')
   })
 
   test('a manifest with another schema is incompatible', () => {
     const result = setup(artifactManifest({ schema: 'adea.evidence.other.v1' }))
-    expect(result.status, result.stderr).toBe('incompatible')
+    expect(result.status).toBe('incompatible')
     expect(result.candidates).toHaveLength(0)
   })
 
   test('a manifest pinned to another base is stale', () => {
     const result = setup(artifactManifest({ baseHead: SHA }))
-    expect(result.status, result.stderr).toBe('stale')
+    expect(result.status).toBe('stale')
     expect(result.candidates).toHaveLength(0)
   })
 
   test('a manifest that does not pin a base commit is incompatible', () => {
     const result = setup(artifactManifest({ baseHead: undefined }))
-    expect(result.status, result.stderr).toBe('incompatible')
+    expect(result.status).toBe('incompatible')
     expect(result.candidates).toHaveLength(0)
   })
 
   test('a contract version the evidence manifest does not declare is incompatible', () => {
     const result = setup(artifactManifest({ contractVersion: 'other-contract' }))
-    expect(result.status, result.stderr).toBe('incompatible')
+    expect(result.status).toBe('incompatible')
   })
 
   test('an evidence manifest with no compatible contract rejects every candidate', () => {
@@ -282,7 +434,7 @@ describe('candidate artifact validation', () => {
       root: scratch,
     })
     rmSync(scratch, { recursive: true, force: true })
-    expect(result.status, result.stderr).toBe('incompatible')
+    expect(result.status).toBe('incompatible')
     expect(result.candidates).toHaveLength(0)
   })
 
@@ -295,7 +447,7 @@ describe('candidate artifact validation', () => {
       root: scratch,
     })
     rmSync(scratch, { recursive: true, force: true })
-    expect(result.status, result.stderr).toBe('unavailable')
+    expect(result.status).toBe('unavailable')
     expect(
       result.rejections.some((entry) => entry.reason.includes('not present in this checkout'))
     ).toBe(true)
@@ -322,7 +474,7 @@ describe('candidate artifact validation', () => {
       }
     )
     rmSync(scratch, { recursive: true, force: true })
-    expect(result.status, result.stderr).toBe('rejected')
+    expect(result.status).toBe('rejected')
     expect(
       result.rejections.some((entry) => entry.reason.includes('helper or fixture module'))
     ).toBe(true)
@@ -343,7 +495,7 @@ describe('candidate artifact validation', () => {
       }
     )
     rmSync(scratch, { recursive: true, force: true })
-    expect(result.status, result.stderr).toBe('rejected')
+    expect(result.status).toBe('rejected')
     expect(
       result.rejections.some((entry) => entry.reason.includes('does not match its sha256'))
     ).toBe(true)
@@ -362,7 +514,7 @@ describe('candidate artifact validation', () => {
       }
     )
     rmSync(scratch, { recursive: true, force: true })
-    expect(result.status, result.stderr).toBe('rejected')
+    expect(result.status).toBe('rejected')
     expect(result.rejections.some((entry) => entry.reason.includes('unknown ids'))).toBe(true)
   })
 
@@ -381,19 +533,20 @@ describe('candidate artifact validation', () => {
       }
     )
     rmSync(scratch, { recursive: true, force: true })
-    expect(result.status, result.stderr).toBe('incompatible')
+    expect(result.status).toBe('incompatible')
   })
 
   test('manifest and candidate contracts cannot be omitted with a nonempty compatibility list', () => {
     expect(setup(artifactManifest({ contractVersion: undefined })).status).toBe('incompatible')
-    const omittedContract = artifactManifest()
-    omittedContract.candidates[0].contractVersion = undefined
-    expect(setup(omittedContract).candidates).toEqual([])
+    expect(
+      setup(artifactManifest({ candidates: [candidate({ contractVersion: undefined })] }))
+        .candidates
+    ).toEqual([])
   })
 
   test('a valid candidate is accepted', () => {
     const result = setup(artifactManifest())
-    expect(result.status, result.stderr).toBe('accepted')
+    expect(result.status).toBe('accepted')
     expect(result.candidates).toHaveLength(1)
     expect(result.candidates[0].candidateId).toBe('pr-1542')
     expect(result.candidates[0].commit).toBe(BASE)
@@ -475,14 +628,14 @@ describe('certification map', () => {
   })
 
   test('an id with no mapped evidence stays pending and keeps its reason', () => {
-    const entry = build().find((item) => item.id === 'REQ-005')
+    const entry = rowOf(build(), 'REQ-005')
     expect(entry.status).toBe(CLASS_STATUS.pending)
     expect(entry.reasons.join(' ')).toContain('no evidence is mapped')
     expect(entry.gaps).toEqual([])
   })
 
   test('a mapped id names the commit, the package and its version, the test and the class', () => {
-    const entry = build().find((item) => item.id === 'A01')
+    const entry = rowOf(build(), 'A01')
     expect(entry.evidenceClass).toBe(CLASS.source)
     expect(entry.package?.name).toBe('@adea-ai/workspace-ui')
     expect(entry.package?.version).toBe('0.99.0')
@@ -495,82 +648,91 @@ describe('certification map', () => {
   })
 
   test('evidence whose cited test changed since the pin is stale', () => {
-    const entry = build({
-      changedTestFiles: new Set([
-        'packages/workspace-ui/tests/unit/lead-conversation-model.test.ts',
-      ]),
-    }).find((item) => item.id === 'A01')
+    const entry = rowOf(
+      build({
+        changedTestFiles: new Set([
+          'packages/workspace-ui/tests/unit/lead-conversation-model.test.ts',
+        ]),
+      }),
+      'A01'
+    )
     expect(entry.status).toBe(CLASS_STATUS.stale)
     expect(entry.reasons.join(' ')).toContain('changed between')
   })
 
   test('a missing historical pin cannot carry a receipt, while fresh reproduction remains evidence', () => {
     const missingHistory = checkoutFake({ commits: [BASE] })
-    const row = build({ checkout: missingHistory }).find((item) => item.id === 'A01')
-    expect(row.status).toBe(CLASS_STATUS.unavailable)
-    expect(row.package).toBeNull()
-    expect(row.reasons.join(' ')).toContain('pinned source object is unavailable')
+    const unavailable = rowOf(build({ checkout: missingHistory }), 'A01')
+    expect(unavailable.status).toBe(CLASS_STATUS.unavailable)
+    expect(unavailable.package).toBeNull()
+    expect(unavailable.reasons.join(' ')).toContain('pinned source object is unavailable')
     const reproduced = new Map([
       [
         'packages/workspace-ui/tests/unit/lead-conversation-model.test.ts',
         { status: 'passed', passing: ['only the designated lead'] },
       ],
     ])
-    const fresh = build({ checkout: missingHistory, reproduced }).find((item) => item.id === 'A01')
+    const fresh = rowOf(build({ checkout: missingHistory, reproduced }), 'A01')
     expect(fresh.status).toBe(CLASS_STATUS.verified)
   })
 
   test('evidence whose cited test is unchanged is carried, not verified', () => {
-    const entry = build().find((item) => item.id === 'A01')
+    const entry = rowOf(build(), 'A01')
     expect(entry.status).toBe(CLASS_STATUS.carried)
     expect(entry.reasons.join(' ')).toContain('still describes the certification base')
   })
 
   test('evidence that was reproduced at the base is verified and bound to the base', () => {
-    const entry = build({
-      reproduced: new Map([
-        [
-          'packages/workspace-ui/tests/unit/lead-conversation-model.test.ts',
-          { status: 'passed', passing: ['only the designated lead'] },
-        ],
-      ]),
-    }).find((item) => item.id === 'A01')
+    const entry = rowOf(
+      build({
+        reproduced: new Map([
+          [
+            'packages/workspace-ui/tests/unit/lead-conversation-model.test.ts',
+            { status: 'passed', passing: ['only the designated lead'] },
+          ],
+        ]),
+      }),
+      'A01'
+    )
     expect(entry.status).toBe(CLASS_STATUS.verified)
     expect(entry.commit).toBe(BASE)
   })
 
   test('a reproduction that did not pass the declared title does not verify the id', () => {
-    const entry = build({
-      reproduced: new Map([
-        [
-          'packages/workspace-ui/tests/unit/lead-conversation-model.test.ts',
-          { status: 'passed', passing: ['another title'] },
-        ],
-      ]),
-    }).find((item) => item.id === 'A01')
+    const entry = rowOf(
+      build({
+        reproduced: new Map([
+          [
+            'packages/workspace-ui/tests/unit/lead-conversation-model.test.ts',
+            { status: 'passed', passing: ['another title'] },
+          ],
+        ]),
+      }),
+      'A01'
+    )
     expect(entry.status).toBe(CLASS_STATUS.carried)
     expect(entry.reasons.join(' ')).toContain('did not pass')
   })
 
   test('evidence that rests only on a helper or fixture module is rejected', () => {
-    const entry = build().find((item) => item.id === 'A02')
+    const entry = rowOf(build(), 'A02')
     expect(entry.status).toBe(CLASS_STATUS.rejected)
     expect(entry.reasons.join(' ')).toContain('helper or fixture module')
   })
 })
 
 /** Writes an execution receipt into a scratch directory. */
-function writeReceipt(scratch, name, record) {
+function writeReceipt(scratch: string, name: string, record: unknown) {
   const path = join(scratch, name)
   writeFileSync(path, JSON.stringify(record))
   return path
 }
 
 /** Runs the certification runner as a command. */
-function runRunner(extra = []) {
+function runRunner(extra: readonly string[] = []) {
   return spawnSync(
     'bun',
-    [join(root, 'scripts', 'evidence', 'evidence-candidate-certification.mjs'), ...extra],
+    [join(root, 'scripts', 'evidence', 'evidence-candidate-certification.ts'), ...extra],
     {
       cwd: root,
       encoding: 'utf8',
@@ -699,8 +861,8 @@ describe('execution receipts', () => {
 describe('counts, lanes and summary', () => {
   test('counts name every status and every class', () => {
     const counts = countEntries([
-      { status: CLASS_STATUS.verified, evidenceClass: CLASS.source },
-      { status: CLASS_STATUS.stale, evidenceClass: CLASS.disposableIntegration },
+      row({ status: CLASS_STATUS.verified, evidenceClass: CLASS.source }),
+      row({ status: CLASS_STATUS.stale, evidenceClass: CLASS.disposableIntegration }),
     ])
     expect(counts.total).toBe(2)
     expect(counts.byStatus[CLASS_STATUS.verified]).toBe(1)
@@ -712,21 +874,21 @@ describe('counts, lanes and summary', () => {
 
   test('the non-UI lane leaves out browser-condition files and the disposable lane', () => {
     const entries = [
-      {
+      row({
         test: { path: 'packages/db/tests/unit/a.test.ts' },
         evidenceClass: CLASS.source,
         titles: ['t'],
-      },
-      {
+      }),
+      row({
         test: { path: 'apps/web/test/account-directory-pages.test.ts' },
         evidenceClass: CLASS.source,
         titles: ['t'],
-      },
-      {
+      }),
+      row({
         test: { path: 'packages/db/tests/integration/b.test.ts' },
         evidenceClass: CLASS.disposableIntegration,
         titles: ['t'],
-      },
+      }),
     ]
     const lane = nonUiLane(entries)
     expect(lane.map((file) => file.path)).toEqual(['packages/db/tests/unit/a.test.ts'])
@@ -743,32 +905,43 @@ describe('counts, lanes and summary', () => {
   })
 
   test('the summary states the certification outcome and the open gates', () => {
-    const report = {
-      base: { repository: 'adea', commit: BASE, branch: 'codex/test' },
-      candidate: { repository: 'adea', commit: BASE, packageVersion: '0.99.0' },
+    const report = reportFixture({
+      base: { repository: 'adea', commit: BASE, branch: 'codex/test', clean: true },
+      candidate: {
+        repository: 'adea',
+        commit: BASE,
+        packageVersion: '0.99.0',
+        frozen: true,
+        note: '',
+      },
       manifest: {
         path: 'm.json',
         pinnedCommit: SHA,
         stale: true,
         behind: 3,
         contractVersions: [],
+        sourceComparisonAvailable: true,
+        relation: 'behind',
+        changedTests: [],
+        changedReceipts: [],
         receiptProblems: [],
       },
       counts: {
         byStatus: {},
         byClass: {},
-        byDisposition: { passed: 1 },
+        total: 0,
         certified: 0,
+        sourceVerified: 0,
+        byDisposition: { passed: 1 },
+        pendingGates: 0,
       },
-      candidates: { rejected: [] },
-      journeys: [],
-      gates: [{ id: 'owner-acceptance', owner: 'owner' }],
-      entries: [],
-      readinessProbes: [],
+      gates: [
+        { id: 'owner-acceptance', label: 'owner acceptance', owner: 'owner', reason: 'not run' },
+      ],
       certification: {
         statement: 'certification: incomplete (0 of 64 certified; 9 external gates open)',
       },
-    }
+    })
     const summary = summarize(report)
     expect(summary).toContain('certification: incomplete')
     expect(summary).toContain('gate owner-acceptance: open (owner)')
@@ -813,7 +986,7 @@ describe('clean checkout', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-git-'))
     const repo = join(scratch, 'repo')
     mkdirSync(repo, { recursive: true })
-    const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+    const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
     git('init', '-q')
     git('config', 'user.email', 'certification@example.invalid')
     git('config', 'user.name', 'Certification')
@@ -895,7 +1068,7 @@ describe('revision distance and changed files', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-revision-'))
     const repo = join(scratch, 'repo')
     mkdirSync(repo, { recursive: true })
-    const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+    const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
     git('init', '-q')
     git('config', 'user.email', 'certification@example.invalid')
     git('config', 'user.name', 'Certification')
@@ -943,7 +1116,7 @@ describe('the packages a clean checkout has to build', () => {
 
   test('the packages to build are the value-imported ones and their workspace dependencies, in order', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-build-'))
-    const write = (directory, name, dependencies = []) => {
+    const write = (directory: string, name: string, dependencies: Record<string, string> = {}) => {
       mkdirSync(join(scratch, directory), { recursive: true })
       writeFileSync(
         join(scratch, directory, 'package.json'),
@@ -997,7 +1170,7 @@ describe('the package-consumer journey', () => {
       packagePath: 'packages/probe',
       declared,
     })
-    expect(result.status, result.stderr).toBe('passed')
+    expect(result.status).toBe('passed')
     expect(result.installed).toEqual({ name: '@adea-ai/certification-probe', version: '1.2.3' })
     expect(result.artifactDigest).toMatch(/^[0-9a-f]{64}$/)
     rmSync(scratch, { recursive: true, force: true })
@@ -1018,15 +1191,17 @@ describe('the package-consumer journey', () => {
       packagePath: 'packages/probe',
       declared,
     })
-    expect(result.status, result.stderr).toBe('failed')
+    expect(result.status).toBe('failed')
     expect(result.reason).toContain('does not contain')
     rmSync(scratch, { recursive: true, force: true })
   })
 })
 
 describe('the strict exit code', () => {
-  const incomplete = { certification: { state: 'incomplete', certified: 0 } }
-  const complete = { certification: { state: 'complete', certified: 64 } }
+  const incomplete = reportFixture({
+    certification: { state: 'incomplete', certified: 0 },
+  })
+  const complete = reportFixture({ certification: { state: 'complete', certified: 64 } })
 
   test('a plain run exits zero even while ids are uncertified', () => {
     expect(certificationExitCode(incomplete)).toBe(0)
@@ -1044,28 +1219,28 @@ describe('the strict exit code', () => {
   test('the command exits one in strict mode and prints the exact line', () => {
     const result = spawnSync(
       'bun',
-      [join(root, 'scripts', 'evidence', 'evidence-candidate-certification.mjs'), '--strict'],
+      [join(root, 'scripts', 'evidence', 'evidence-candidate-certification.ts'), '--strict'],
       {
         cwd: root,
         encoding: 'utf8',
         maxBuffer: 1024 * 1024 * 16,
       }
     )
-    expect(result.status, result.stderr).toBe(1)
+    expect(result.status).toBe(1)
     expect(result.stdout, result.stderr).toContain('strict: not every id is certified')
   }, 120_000)
 
   test('the command exits zero without strict mode', () => {
     const result = spawnSync(
       'bun',
-      [join(root, 'scripts', 'evidence', 'evidence-candidate-certification.mjs')],
+      [join(root, 'scripts', 'evidence', 'evidence-candidate-certification.ts')],
       {
         cwd: root,
         encoding: 'utf8',
         maxBuffer: 1024 * 1024 * 16,
       }
     )
-    expect(result.status, result.stderr).toBe(0)
+    expect(result.status).toBe(0)
     expect(result.stdout).not.toContain('strict: not every id is certified')
   }, 120_000)
 
@@ -1073,13 +1248,13 @@ describe('the strict exit code', () => {
     const result = spawnSync(
       'bun',
       [
-        join(root, 'scripts', 'evidence', 'evidence-candidate-certification.mjs'),
+        join(root, 'scripts', 'evidence', 'evidence-candidate-certification.ts'),
         '--not-an-option',
         'value',
       ],
       { cwd: root, encoding: 'utf8', maxBuffer: 1024 * 1024 * 16 }
     )
-    expect(result.status, result.stderr).toBe(1)
+    expect(result.status).toBe(1)
     expect(result.stderr).toContain('unknown option --not-an-option')
   }, 120_000)
 })
@@ -1113,7 +1288,13 @@ describe('the row disposition', () => {
         status: CLASS_STATUS.pending,
         hasEvidence: false,
         rowDiscovered: [
-          { gap: 'g', tokens: ['g'], subject: 'g', leads: [{ file: 'a.test.ts', score: 2 }] },
+          {
+            gap: 'g',
+            tokens: ['g'],
+            subject: 'g',
+            leads: [lead({ file: 'a.test.ts', score: 2 })],
+            unmentioned: [],
+          },
         ],
         reproduced,
       })
@@ -1136,7 +1317,13 @@ describe('the row disposition', () => {
         status: CLASS_STATUS.pending,
         hasEvidence: false,
         rowDiscovered: [
-          { gap: 'g', tokens: ['g'], subject: 'g', leads: [{ file: 'a.test.ts', score: 2 }] },
+          {
+            gap: 'g',
+            tokens: ['g'],
+            subject: 'g',
+            leads: [lead({ file: 'a.test.ts', score: 2 })],
+            unmentioned: [],
+          },
         ],
       })
     ).toBe('skipped')
@@ -1205,7 +1392,7 @@ describe('the gap search', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-gap-'))
     const repo = join(scratch, 'repo')
     mkdirSync(join(repo, 'packages', 'db', 'tests', 'unit'), { recursive: true })
-    const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+    const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
     git('init', '-q')
     git('config', 'user.email', 'certification@example.invalid')
     git('config', 'user.name', 'Certification')
@@ -1239,7 +1426,7 @@ describe('the gap search', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-gap-'))
     const repo = join(scratch, 'repo')
     mkdirSync(join(repo, 'packages', 'db', 'tests', 'unit'), { recursive: true })
-    const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+    const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
     git('init', '-q')
     git('config', 'user.email', 'certification@example.invalid')
     git('config', 'user.name', 'Certification')
@@ -1273,18 +1460,18 @@ describe('the gap search', () => {
 describe('the browser-condition lane', () => {
   test('the browser-condition file is in its own lane and not in the source lane', () => {
     const entries = [
-      {
+      row({
         test: { path: 'apps/web/test/account-directory-pages.test.ts' },
         tests: ['apps/web/test/account-directory-pages.test.ts'],
         evidenceClass: CLASS.source,
         titles: ['t'],
-      },
-      {
+      }),
+      row({
         test: { path: 'packages/db/tests/unit/a.test.ts' },
         tests: ['packages/db/tests/unit/a.test.ts'],
         evidenceClass: CLASS.source,
         titles: ['t'],
-      },
+      }),
     ]
     expect(browserConditionLane(entries)).toEqual(['apps/web/test/account-directory-pages.test.ts'])
     expect(nonUiLane(entries).map((file) => file.path)).toEqual([
@@ -1376,7 +1563,7 @@ describe("the repository's own lanes", () => {
 describe('the runner as a command', () => {
   test('it reports the pinned manifest, the open gates and an incomplete certification', () => {
     const result = runRunner(['--json'])
-    expect(result.status, result.stderr).toBe(0)
+    expect(result.status).toBe(0)
     const report = JSON.parse(result.stdout)
     expect(report.schema).toBe('adea.evidence.candidate-certification.v1')
     expect(report.entries).toHaveLength(REQUIRED_IDS.length)
@@ -1387,13 +1574,13 @@ describe('the runner as a command', () => {
 
   test('strict mode fails while the certification is incomplete', () => {
     const result = runRunner(['--strict'])
-    expect(result.status, result.stderr).toBe(1)
+    expect(result.status).toBe(1)
     expect(result.stdout, result.stderr).toContain('strict: not every id is certified')
   }, 60_000)
 
   test('the committed evidence manifest is pinned to a revision this runner reports as stale', () => {
     const result = runRunner(['--json'])
-    const report = JSON.parse(result.stdout)
+    const report: CertificationReport = JSON.parse(result.stdout)
     expect(report.manifest.pinnedCommit).toMatch(/^[0-9a-f]{40}$/)
     expect(report.manifest.stale).toBe(true)
     if (report.manifest.sourceComparisonAvailable) {
@@ -1409,7 +1596,7 @@ describe('the runner as a command', () => {
 describe('fail-closed certification boundaries', () => {
   test('a moving base reference is refused before certification', () => {
     const result = runRunner(['--base', 'main', '--json'])
-    expect(result.status, result.stderr).toBe(1)
+    expect(result.status).toBe(1)
     expect(result.stderr).toContain('full 40-character commit SHA')
   })
 
@@ -1425,9 +1612,9 @@ describe('fail-closed certification boundaries', () => {
     }
     try {
       for (const file of [
-        'evidence/evidence-candidate-certification.mjs',
-        'evidence/evidence-manifest.mjs',
-        'ci/integration-inventory.mjs',
+        'evidence/evidence-candidate-certification.ts',
+        'evidence/evidence-manifest.ts',
+        'ci/integration-inventory.ts',
       ]) {
         mkdirSync(join(scratch, 'scripts', dirname(file)), { recursive: true })
         writeFileSync(join(scratch, 'scripts', file), readFileSync(join(root, 'scripts', file)))
@@ -1467,7 +1654,7 @@ describe('fail-closed certification boundaries', () => {
         spawnSync(
           'bun',
           [
-            join(scratch, 'scripts/evidence/evidence-candidate-certification.mjs'),
+            join(scratch, 'scripts/evidence/evidence-candidate-certification.ts'),
             '--base',
             requestedBase,
             '--json',
@@ -1475,7 +1662,7 @@ describe('fail-closed certification boundaries', () => {
           { cwd: scratch, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
         )
       const result = run(head)
-      expect(result.status, result.stderr).toBe(0)
+      expect(result.status).toBe(0)
       const report = JSON.parse(result.stdout)
       expect(report.base).toMatchObject({ commit: head, clean: true })
       expect(report.certification.certified).toBe(0)
@@ -1505,7 +1692,12 @@ describe('fail-closed certification boundaries', () => {
     expect(
       testExecutionStatus(
         { status: 1, stderr: 'this test timed out after 100ms' },
-        { passCount: 0, failCount: 1 }
+        {
+          passed: new Set<string>(),
+          failed: new Set(['a title']),
+          passCount: 0,
+          failCount: 1,
+        }
       )
     ).toBe('failed')
   })
@@ -1513,9 +1705,9 @@ describe('fail-closed certification boundaries', () => {
   test('empty or skipped runs and failed consumers cannot pass a journey', () => {
     expect(testExecutionStatus({ status: 0 }, null)).toBe('skipped')
     expect(journeyStatus([])).toBe('failed')
-    expect(journeyStatus([{ status: 'skipped' }])).toBe('failed')
-    expect(journeyStatus([{ status: 'passed' }], [{ status: 'failed' }])).toBe('failed')
-    expect(journeyStatus([{ status: 'passed' }], [{ status: 'workspace-only' }])).toBe('passed')
+    expect(journeyStatus([testResult({ status: 'skipped' })])).toBe('failed')
+    expect(journeyStatus([testResult()], [consumer({ status: 'failed' })])).toBe('failed')
+    expect(journeyStatus([testResult()], [consumer({ status: 'workspace-only' })])).toBe('passed')
   })
 })
 
@@ -1535,13 +1727,17 @@ describe('receipt citation bindings', () => {
     junit: '<testsuites><testsuite><testcase name="policy" /></testsuite></testsuites>',
   }
 
-  function read(record, { hash, referenceFile = file } = {}) {
+  function read(
+    record: unknown,
+    { hash, referenceFile = file }: { hash?: string; referenceFile?: string } = {}
+  ) {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-receipt-bindings-'))
     try {
       writeReceipt(scratch, 'r.json', record)
       const manifest = manifestFor([
         {
           id: 'A09',
+          candidateEvidence: [],
           repoEvidence: [
             testReference(referenceFile, 'policy'),
             {
@@ -1582,6 +1778,7 @@ describe('receipt citation bindings', () => {
     const manifest = manifestFor([
       {
         id: 'A09',
+        candidateEvidence: [],
         repoEvidence: [
           testReference(file, 'policy'),
           { kind: 'execution-reference', repository: 'adea', path: 'valid.json' },
@@ -1589,15 +1786,32 @@ describe('receipt citation bindings', () => {
         ],
       },
     ])
-    const row = buildCertificationMap({
-      manifest,
-      receipts: new Map([['valid.json', { sourceSha: SHA }]]),
-      checkout: checkoutFake(),
-      baseHead: SHA,
-      reproduced: new Map([[file, { status: 'passed', passing: ['policy'] }]]),
-    }).find((entry) => entry.id === 'A09')
-    expect(row.status).toBe(CLASS_STATUS.rejected)
-    expect(row.disposition).toBe('failed')
+    const rejected = rowOf(
+      buildCertificationMap({
+        manifest,
+        receipts: new Map([
+          [
+            'valid.json',
+            {
+              path: 'valid.json',
+              file,
+              command: 'bun test policy',
+              sourceSha: SHA,
+              ids: ['A09'],
+              pass: 1,
+              fail: 0,
+              passing: ['policy'],
+            },
+          ],
+        ]),
+        checkout: checkoutFake(),
+        baseHead: SHA,
+        reproduced: new Map([[file, { status: 'passed', passing: ['policy'] }]]),
+      }),
+      'A09'
+    )
+    expect(rejected.status).toBe(CLASS_STATUS.rejected)
+    expect(rejected.disposition).toBe('failed')
   })
 })
 
@@ -1613,11 +1827,22 @@ test('a lexical discovery lead cannot certify a missing manifest row in the full
     clean: true,
     candidateArtifacts: { status: 'missing', candidates: [], rejections: [] },
     discovered: new Map([
-      ['A09', [{ leads: [{ file: 'matching-word.test.ts', status: 'passed' }] }]],
+      [
+        'A09',
+        [
+          {
+            gap: 'the invariant is not tested',
+            tokens: ['invariant'],
+            subject: 'invariant',
+            leads: [lead({ file: 'matching-word.test.ts', score: 3 })],
+            unmentioned: [],
+          },
+        ],
+      ],
     ]),
   })
   expect(report.certification.certified).toBe(0)
-  expect(report.entries.find((entry) => entry.id === 'A09').status).toBe(CLASS_STATUS.pending)
+  expect(rowOf(report.entries, 'A09').status).toBe(CLASS_STATUS.pending)
   expect(Object.values(report.counts.byDisposition).every((count) => Number.isFinite(count))).toBe(
     true
   )
@@ -1635,16 +1860,16 @@ test('a depth-one synthetic merge reports unavailable historical comparison with
   const scratch = mkdtempSync(join(tmpdir(), 'adea-shallow-certification-'))
   const repo = join(scratch, 'source')
   const shallow = join(scratch, 'shallow')
-  const git = (...args) => {
+  const git = (...args: string[]) => {
     const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
     if (result.status !== 0) throw new Error(result.stderr)
     return result.stdout.trim()
   }
   try {
     for (const file of [
-      'evidence/evidence-candidate-certification.mjs',
-      'evidence/evidence-manifest.mjs',
-      'ci/integration-inventory.mjs',
+      'evidence/evidence-candidate-certification.ts',
+      'evidence/evidence-manifest.ts',
+      'ci/integration-inventory.ts',
     ]) {
       mkdirSync(join(repo, 'scripts', dirname(file)), { recursive: true })
       writeFileSync(join(repo, 'scripts', file), readFileSync(join(root, 'scripts', file)))
@@ -1679,24 +1904,21 @@ test('a depth-one synthetic merge reports unavailable historical comparison with
       const result = spawnSync(
         'bun',
         [
-          'scripts/evidence/evidence-candidate-certification.mjs',
+          'scripts/evidence/evidence-candidate-certification.ts',
           '--json',
           ...(strict ? ['--strict'] : []),
         ],
         { cwd: shallow, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
       )
-      expect(result.status, result.stderr).toBe(strict ? 1 : 0)
-      const report = JSON.parse(result.stdout)
+      expect(result.status).toBe(strict ? 1 : 0)
+      const report: CertificationReport = JSON.parse(result.stdout)
       expect(report.manifest.stale).toBe(true)
       expect(report.manifest.behind).toBeNull()
       expect(report.manifest.relation).toBe('unknown')
       expect(report.manifest.sourceComparisonAvailable).toBe(false)
       expect(report.certification.certified).toBe(0)
-      expect(
-        report.entries.some((entry) =>
-          [CLASS_STATUS.carried, CLASS_STATUS.verified].includes(entry.status)
-        )
-      ).toBe(false)
+      const carrying: readonly string[] = [CLASS_STATUS.carried, CLASS_STATUS.verified]
+      expect(report.entries.some((entry) => carrying.includes(entry.status))).toBe(false)
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true })

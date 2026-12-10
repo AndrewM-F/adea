@@ -10,14 +10,14 @@ import {
   gateAcceptanceReceipt,
   main,
   parseAcceptanceReceipt,
-} from './ci-fresh-account-acceptance.mjs'
-import { buildAcceptanceReceipt } from '../database/fresh-postgres-acceptance/acceptance-receipt.mjs'
+} from './ci-fresh-account-acceptance.ts'
+import { buildAcceptanceReceipt } from '../database/fresh-postgres-acceptance/acceptance-receipt.ts'
 import {
   assertDatabaseProof,
   recoveryArtifact,
-} from '../database/fresh-postgres-acceptance/recovery.mjs'
+} from '../database/fresh-postgres-acceptance/recovery.ts'
 
-const scriptPath = resolve(import.meta.dir, 'ci-fresh-account-acceptance.mjs')
+const scriptPath = resolve(import.meta.dir, 'ci-fresh-account-acceptance.ts')
 const head = 'a'.repeat(40)
 const other = 'b'.repeat(40)
 
@@ -168,7 +168,8 @@ describe('the fresh-account acceptance receipt gate', () => {
 
 describe('the published artifact', () => {
   test('it carries the class the source may claim and keeps the lane’s own', () => {
-    const artifact = buildFreshAccountArtifact(receipt(), {
+    const lane = receipt()
+    const artifact = buildFreshAccountArtifact(lane, {
       environment: { GITHUB_ACTIONS: 'true' },
       head,
       runId: '42',
@@ -185,7 +186,7 @@ describe('the published artifact', () => {
     })
     // The lane’s own fields are untouched.
     expect(artifact.proofKind).toBe('fresh-schema-acceptance')
-    expect(artifact.desktopPrincipal.accounts).toBe(3)
+    expect(artifact.desktopPrincipal).toEqual(lane.desktopPrincipal)
     // The evidence the job publishes is sanitized: it names the commit, the
     // class and the measured counts, and nothing that could carry a credential.
     const published = JSON.stringify(artifact)
@@ -300,7 +301,7 @@ describe('the gate as the job runs it', () => {
   test('a missing argument exits with the usage', () => {
     const result = runGate([join(tmpdir(), 'nothing.out')])
     expect(result.status).toBe(2)
-    expect(result.stderr).toContain('usage: ci-fresh-account-acceptance.mjs')
+    expect(result.stderr).toContain('usage: ci-fresh-account-acceptance.ts')
   })
 })
 

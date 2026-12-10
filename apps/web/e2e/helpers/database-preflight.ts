@@ -8,7 +8,7 @@ type Spawn = (
 
 /**
  * psql's environment: only what the URL names, so no inherited PG* variable
- * reroutes the connection (as scripts/database/database-health.mjs does; that module
+ * reroutes the connection (as scripts/database/database-health.ts does; that module
  * cannot load under Playwright's loader).
  */
 function libpqEnvironment(rawUrl: string): NodeJS.ProcessEnv {

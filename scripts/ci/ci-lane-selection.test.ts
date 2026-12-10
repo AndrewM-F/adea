@@ -5,9 +5,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { fullSelection, selectLane } from './ci-lane-selection.mjs'
+import { fullSelection, selectLane } from './ci-lane-selection.ts'
 
-const selector = fileURLToPath(new URL('./ci-lane-selection.mjs', import.meta.url))
+const selector = fileURLToPath(new URL('./ci-lane-selection.ts', import.meta.url))
 const workspaceSpec = 'apps/web/e2e/conventional-workspace.spec.ts'
 const workspaceBaseline = `${workspaceSpec}-snapshots/workspace-settings-light-linux.png`
 const chatSpec = 'apps/web/e2e/chat-view-visual.spec.ts'
@@ -34,10 +34,10 @@ test('shared product code runs both pixel suites instead of one sampled suite', 
     'apps/web/src/components/workspace-settings.tsx',
     'packages/ui/src/styles/theme.css',
     'packages/dev-view/src/chat/composer/index.ts',
-    'scripts/build/build-cloudflare.mjs',
-    'scripts/e2e/e2e-run.mjs',
-    'scripts/ci/ci-lane-selection.mjs',
-    'scripts/ci/ci-changed-paths.mjs',
+    'scripts/build/build-cloudflare.ts',
+    'scripts/e2e/e2e-run.ts',
+    'scripts/ci/ci-lane-selection.ts',
+    'scripts/ci/ci-changed-paths.ts',
     'scripts/ci/ci-changed-paths.test.ts',
     'bun.lock',
     'package.json',
@@ -53,17 +53,17 @@ test('shared product code runs both pixel suites instead of one sampled suite', 
 })
 
 test('the E2E-only Playwright scheduler does not select pixel suites', () => {
-  expect(selectLane('visual', ['scripts/e2e/e2e-playwright.mjs'])).toEqual({
+  expect(selectLane('visual', ['scripts/e2e/e2e-playwright.ts'])).toEqual({
     applicable: false,
     workspace: false,
     chat: false,
   })
   expect(
-    selectLane('visual', ['scripts/e2e/e2e-playwright.mjs', 'packages/ui/src/styles/theme.css'])
+    selectLane('visual', ['scripts/e2e/e2e-playwright.ts', 'packages/ui/src/styles/theme.css'])
   ).toEqual({ applicable: true, workspace: true, chat: true })
   // It remains a scripts input for the host lane; only its verified visual-lane
   // irrelevance is special-cased.
-  expect(selectLane('host', ['scripts/e2e/e2e-playwright.mjs'])).toEqual({ applicable: true })
+  expect(selectLane('host', ['scripts/e2e/e2e-playwright.ts'])).toEqual({ applicable: true })
 })
 
 test('a suite is skipped only when the change is limited to the other suite', () => {
@@ -94,7 +94,7 @@ test('the host lane follows the web, database and workflow inputs', () => {
   for (const path of [
     'apps/web/src/server/chat.ts',
     'packages/db/src/schema/index.ts',
-    'scripts/e2e/e2e-setup.mjs',
+    'scripts/e2e/e2e-setup.ts',
     'bun.lock',
     'vite.config.ts',
     'tsconfig.base.json',
@@ -244,8 +244,8 @@ test('database proofs skip only a positively identified documentation-only chang
     'packages/db/src/schema/index.ts',
     'packages/ui/src/styles/theme.css',
     'apps/web/src/server/auth.ts',
-    'scripts/ci/ci-lane-selection.mjs',
-    'scripts/ci/ci-changed-paths.mjs',
+    'scripts/ci/ci-lane-selection.ts',
+    'scripts/ci/ci-changed-paths.ts',
     '.gitlab-ci.yml',
     'bun.lock',
     'docs/specs/runtime.json',
@@ -429,7 +429,7 @@ async function selectorEntry(
       GITHUB_EVENT_PATH: eventPath,
       GITHUB_OUTPUT: outputPath,
     }
-    await import(`./ci-lane-selection.mjs?entry=${crypto.randomUUID()}`)
+    await import(`./ci-lane-selection.ts?entry=${crypto.randomUUID()}`)
     return {
       output: readFileSync(outputPath, 'utf8'),
       gitCalls: [...git.mock.calls],

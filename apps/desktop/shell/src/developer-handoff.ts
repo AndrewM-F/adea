@@ -19,7 +19,7 @@ export const developerLauncherIdentifier = (identifier: string): string => `${id
 
 /**
  * The file a handoff leaves for the launcher: "start the app", not "bring its window forward".
- * The launcher's supervisor (`--take-handoff`, apps/desktop/scripts/live-launcher.mjs) reads it from
+ * The launcher's supervisor (`--take-handoff`, apps/desktop/scripts/live-launcher.ts) reads it from
  * its state folder, which is this one.
  */
 export const developerHandoffRequestPath = (home: string = homedir()): string =>

@@ -3,19 +3,23 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { e2ePreparationCommands, runE2ePreparation } from './e2e-preparation.mjs'
+import {
+  e2ePreparationCommands,
+  runE2ePreparation,
+  type PreparationCommand,
+} from './e2e-preparation.ts'
 
 test('starts database, browser dependencies, and web build before waiting', async () => {
-  const started: { command: string; args: string[] }[] = []
+  const started: PreparationCommand[] = []
   const finish: (() => void)[] = []
   const preparation = runE2ePreparation((command, args) => {
     started.push({ command, args })
     return new Promise<void>((resolve) => finish.push(resolve))
   })
 
-  expect(started).toEqual(e2ePreparationCommands)
+  expect(started).toEqual([...e2ePreparationCommands])
   expect(started.map(({ command, args }) => [command, ...args])).toEqual([
-    ['bun', 'scripts/e2e/e2e-setup.mjs'],
+    ['bun', 'scripts/e2e/e2e-setup.ts'],
     ['bunx', 'playwright', 'install', '--with-deps', 'chromium'],
     ['bun', 'run', 'build:web-deps'],
   ])
@@ -50,6 +54,19 @@ test('waits for sibling preparation processes before surfacing a failure', async
   expect(error.errors[0].message).toContain('database setup failed')
 })
 
+/**
+ * The environment these cases run with: exactly `variables`, and nothing inherited.
+ *
+ * The environment is built rather than written as a literal because the generated
+ * `apps/web/cloudflare-env.d.ts` makes six Cloudflare bindings `NodeJS.ProcessEnv`
+ * members, and a clean environment legitimately has none of them.
+ */
+function replacedEnvironment(variables: Record<string, string>): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = { ...process.env }
+  for (const name of Object.keys(environment)) delete environment[name]
+  return Object.assign(environment, variables)
+}
+
 async function withPreparationCommands(mode: string, run: (log: string) => Promise<void>) {
   const directory = mkdtempSync(join(tmpdir(), 'adea-prep-command-'))
   const previous = process.env
@@ -64,7 +81,7 @@ async function withPreparationCommands(mode: string, run: (log: string) => Promi
       )
       chmodSync(executable, 0o755)
     }
-    process.env = { PATH: directory, PREP_LOG: log, PREP_MODE: mode }
+    process.env = replacedEnvironment({ PATH: directory, PREP_LOG: log, PREP_MODE: mode })
     await run(log)
   } finally {
     process.env = previous
@@ -98,7 +115,7 @@ test('aggregates missing executables and preserves non-Error failure causes', as
   const directory = mkdtempSync(join(tmpdir(), 'adea-prep-missing-'))
   const previous = process.env
   try {
-    process.env = { PATH: directory }
+    process.env = replacedEnvironment({ PATH: directory })
     const error = (await runE2ePreparation().catch((caught: unknown) => caught)) as AggregateError
     expect(error.errors).toHaveLength(3)
     for (const failure of error.errors)

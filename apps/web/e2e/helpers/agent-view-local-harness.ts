@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 
 import type { Page } from '@playwright/test'
 
-import { stagePiHostBundle } from '../../../desktop/scripts/stage-shell.mjs'
+import { stagePiHostBundle } from '../../../desktop/scripts/stage-shell.ts'
 
 export const AGENT_VIEW_LOCAL_HARNESS_PATH = '/__adea-agent-view-local-harness'
 export const AGENT_VIEW_LOCAL_WORKSPACE_ID = '7f0f7a9e-3b0c-4a45-8f6d-2f5d1e7b9a10'

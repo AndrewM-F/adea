@@ -12,14 +12,14 @@ From a clean Adea checkout with the pinned Bun toolchain:
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
-bun scripts/orchestration/setup-source-contract-tests.mjs
+bun scripts/orchestration/setup-source-contract-tests.ts
 bun test ./apps/web/test/lead-source-contract.test.ts
 ```
 
 Normal `bun run --cwd apps/web test` runs the same setup automatically. Direct
 test invocation requires the explicit setup above. Missing or changed fixtures,
 dependency or generated runtime fail visibly; coverage is never silently skipped.
-Use `bun scripts/orchestration/setup-source-contract-tests.mjs --verify-only` to check an
+Use `bun scripts/orchestration/setup-source-contract-tests.ts --verify-only` to check an
 already prepared fixture without installing or generating anything.
 
 Setup verifies the source/setup/license hashes, installs only the frozen private

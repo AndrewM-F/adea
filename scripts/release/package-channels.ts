@@ -45,6 +45,7 @@ type Summary = {
   schema: string
   tag: string
   phase: string
+  catalogSourceSha?: string
   planner: { status: string }
   channels: Outcome[]
   commands: unknown[]

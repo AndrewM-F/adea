@@ -18,7 +18,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { runPackagedLane } from './test-dev-runtime-packaged.mjs'
+import { runPackagedLane } from './test-dev-runtime-packaged.ts'
 
 /** The signal the lane's exit seam raises, so the exit code is observable. */
 class LaneExit extends Error {

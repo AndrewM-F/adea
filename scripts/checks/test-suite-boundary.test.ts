@@ -3,28 +3,31 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 
-import { E2E_DEV_SERVER_SPECS } from '../e2e/e2e-dev-server-specs.mjs'
-import { E2E_NOT_IN_LANE, e2eLaneSpecs, e2eSpecFiles } from '../e2e/e2e-inventory.mjs'
+import { E2E_DEV_SERVER_SPECS } from '../e2e/e2e-dev-server-specs.ts'
+import { E2E_NOT_IN_LANE, e2eLaneSpecs, e2eSpecFiles } from '../e2e/e2e-inventory.ts'
 
 const root = resolve(import.meta.dir, '../..')
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
   scripts: Record<string, string>
+  devDependencies: Record<string, string>
 }
 
-// scripts/e2e/e2e-playwright.mjs as a script for runInNewContext: its imports become context values
+// scripts/e2e/e2e-playwright.ts as a script for runInNewContext: its imports become context values
 // (spawnSync is the test's own; readFileSync reads from the repository root, as the runner does).
 function e2eRunnerScript() {
-  return readFileSync(resolve(root, 'scripts/e2e/e2e-playwright.mjs'), 'utf8')
+  const source = readFileSync(resolve(root, 'scripts/e2e/e2e-playwright.ts'), 'utf8')
     .replace("import { spawnSync } from 'node:child_process'", '')
     .replace("import { readFileSync } from 'node:fs'", '')
     .replace(
-      "import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.mjs'",
+      "import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.ts'",
       `const E2E_DEV_SERVER_SPECS = ${JSON.stringify(E2E_DEV_SERVER_SPECS)}`
     )
     .replace(
-      "import { e2eLaneSpecs } from './e2e-inventory.mjs'",
+      "import { e2eLaneSpecs } from './e2e-inventory.ts'",
       `const e2eLaneSpecs = () => ${JSON.stringify(e2eLaneSpecs(root))}`
     )
+  // The runner is TypeScript and runInNewContext executes JavaScript: strip the types last.
+  return new Bun.Transpiler({ loader: 'ts' }).transformSync(source)
 }
 const runnerReadFileSync = (path: string, encoding: BufferEncoding) =>
   readFileSync(resolve(root, path), encoding)
@@ -49,7 +52,7 @@ describe('test suite boundaries', () => {
   })
 
   test('builds the data consumer state dependency before integration route-flow tests', () => {
-    const runner = readFileSync(resolve(root, 'scripts/ci/test-integration.mjs'), 'utf8')
+    const runner = readFileSync(resolve(root, 'scripts/ci/test-integration.ts'), 'utf8')
     const routeFlow = runner.slice(runner.indexOf('if (plan.routeFiles.length > 0)'))
     const stateBuild = routeFlow.indexOf(
       "run('bun', ['run', '--cwd', 'packages/state', 'build'], process.env)"
@@ -60,7 +63,7 @@ describe('test suite boundaries', () => {
   })
 
   test('loads the Solid test transform for the integration route-flow run', () => {
-    const runner = readFileSync(resolve(root, 'scripts/ci/test-integration.mjs'), 'utf8')
+    const runner = readFileSync(resolve(root, 'scripts/ci/test-integration.ts'), 'utf8')
     const routeFlow = runner.slice(runner.indexOf('if (plan.routeFiles.length > 0)'))
     const routeRun = routeFlow.slice(0, routeFlow.indexOf('environment\n      )'))
     // Route modules reach `.tsx`; Bun's default JSX transform links those as dev JSX that solid-js cannot export, so the
@@ -149,16 +152,16 @@ describe('test suite boundaries', () => {
     expect(packageJson.scripts.test).toBe('bun run test:unit')
     // CI caps how many suites run at once to the unit container's CPUs (ADEA_TEST_CONCURRENCY).
     expect(packageJson.scripts['test:unit']).toBe(
-      'bun scripts/orchestration/run-with-defaults.mjs ADEA_TEST_CONCURRENCY=4 -- vp run --concurrency-limit {ADEA_TEST_CONCURRENCY} orch:unit'
+      'bun scripts/orchestration/run-with-defaults.ts ADEA_TEST_CONCURRENCY=4 -- vp run --concurrency-limit {ADEA_TEST_CONCURRENCY} orch:unit'
     )
     expect(packageJson.scripts['test:integration']).toBe(
-      'bun scripts/ci/integration-shard-entry.mjs'
+      'bun scripts/ci/integration-shard-entry.ts'
     )
     const localValidation = readFileSync(resolve(root, '.github/code-foundry.yml'), 'utf8')
     expect(localValidation).toContain('features: validation,release')
-    const localRunner = readFileSync(resolve(root, 'scripts/ci/test-integration.mjs'), 'utf8')
+    const localRunner = readFileSync(resolve(root, 'scripts/ci/test-integration.ts'), 'utf8')
     expect(localRunner).toContain(
-      "import {\n  captureProvisioningDatabaseUrlVariable,\n  startCaptureProvisioning,\n} from '../smoke/capture-provisioning.mjs'"
+      "import {\n  captureProvisioningDatabaseUrlVariable,\n  startCaptureProvisioning,\n} from '../smoke/capture-provisioning.ts'"
     )
     expect(localRunner).toMatch(
       /captureProvisioning = startCaptureProvisioning\(\s*\(handle\) => \{/
@@ -167,29 +170,29 @@ describe('test suite boundaries', () => {
       'environment[captureProvisioningDatabaseUrlVariable] = captureProvisioning.databaseUrl'
     )
     const captureProvisioning = readFileSync(
-      resolve(root, 'scripts/smoke/capture-provisioning.mjs'),
+      resolve(root, 'scripts/smoke/capture-provisioning.ts'),
       'utf8'
     )
     expect(captureProvisioning).toContain(
       "export const captureProvisioningDatabaseUrlVariable = 'MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL'"
     )
-    const integrationRunner = readFileSync(resolve(root, 'scripts/ci/test-integration.mjs'), 'utf8')
+    const integrationRunner = readFileSync(resolve(root, 'scripts/ci/test-integration.ts'), 'utf8')
     expect(integrationRunner).toContain('DATABASE_MIGRATION_URL')
     expect(integrationRunner).toContain("spawnSync('docker'")
     expect(integrationRunner).toContain("'compose'")
     // The package and route-flow locations live in the inventory module the runner imports.
     const integrationInventory = readFileSync(
-      resolve(root, 'scripts/ci/integration-inventory.mjs'),
+      resolve(root, 'scripts/ci/integration-inventory.ts'),
       'utf8'
     )
-    expect(integrationRunner).toContain("from './integration-inventory.mjs'")
+    expect(integrationRunner).toContain("from './integration-inventory.ts'")
     expect(integrationInventory).toContain("'tests', 'integration'")
     expect(integrationInventory).toContain("'apps', 'web', 'test', 'integration'")
-    expect(packageJson.scripts['test:e2e']).toBe('bun scripts/e2e/e2e-run.mjs')
+    expect(packageJson.scripts['test:e2e']).toBe('bun scripts/e2e/e2e-run.ts')
     expect(packageJson.scripts['test:e2e:dev-view-terminal']).toContain(
-      'bun scripts/e2e/e2e-setup.mjs &&'
+      'bun scripts/e2e/e2e-setup.ts &&'
     )
-    const e2eRunner = readFileSync(resolve(root, 'scripts/e2e/e2e-run.mjs'), 'utf8')
+    const e2eRunner = readFileSync(resolve(root, 'scripts/e2e/e2e-run.ts'), 'utf8')
     const prepare = e2eRunner.indexOf('await Promise.allSettled(')
     const rejectFailures = e2eRunner.indexOf('if (failures.length) throw')
     const execute = e2eRunner.indexOf('await runInheritedCommand(')
@@ -200,10 +203,10 @@ describe('test suite boundaries', () => {
     // dial: the check script carries the raise rationale, and this pin makes
     // any further raise a deliberate test edit.
     expect(packageJson.scripts['test:bundle:dev-view']).toContain(
-      'node scripts/checks/check-dev-view-bundle.mjs'
+      'node scripts/checks/check-dev-view-bundle.ts'
     )
     const bundleCheck = readFileSync(
-      resolve(root, 'scripts/checks/check-dev-view-bundle.mjs'),
+      resolve(root, 'scripts/checks/check-dev-view-bundle.ts'),
       'utf8'
     )
     expect(bundleCheck).toContain('112 * 1024')
@@ -467,7 +470,7 @@ describe('test suite boundaries', () => {
     // is fixed, never moved out of the lane.
     expect(left).toEqual([])
     // The runner reads the inventory instead of listing specs itself.
-    const runner = readFileSync(resolve(root, 'scripts/e2e/e2e-playwright.mjs'), 'utf8')
+    const runner = readFileSync(resolve(root, 'scripts/e2e/e2e-playwright.ts'), 'utf8')
     expect(runner).toContain('const specs = e2eLaneSpecs()')
     expect(runner.match(/^ {2}'apps\/web\/e2e\/[\w./-]+\.spec\.ts',$/gm)).toBeNull()
   })
@@ -557,17 +560,14 @@ describe('test suite boundaries', () => {
         command: expect.stringContaining('.e2e-build'),
       })
     }
-    expect(scripts['build:e2e']).toBe('node start/build-e2e.mjs')
-    const cloudflareBuild = readFileSync(
-      resolve(root, 'scripts/build/build-cloudflare.mjs'),
-      'utf8'
-    )
+    expect(scripts['build:e2e']).toBe('node start/build-e2e.ts')
+    const cloudflareBuild = readFileSync(resolve(root, 'scripts/build/build-cloudflare.ts'), 'utf8')
     expect(cloudflareBuild).not.toContain('e2e')
     // The build restores the deploy redirect and refuses a Worker that could reach octy.ink.
-    const build = web('start/build-e2e.mjs')
+    const build = web('start/build-e2e.ts')
     expect(build).toContain('the deploy redirect was not restored after the e2e build')
     expect(build).toContain('worker.name !== E2E_WORKER_NAME || routes.length > 0')
-    expect(web('start/e2e-build-paths.mjs')).not.toContain("'octy-web'")
+    expect(web('start/e2e-build-paths.ts')).not.toContain("'octy-web'")
   })
 
   test('pins the named M12 evidence lanes (#426) to durable harnesses', () => {
@@ -576,7 +576,7 @@ describe('test suite boundaries', () => {
     // rename or drop them silently. This is the documented-raise surface for
     // them (package.json itself carries no comments).
     expect(packageJson.scripts['test:packaged']).toBe(
-      'bun scripts/dev-runtime/test-dev-runtime-packaged.mjs'
+      'bun scripts/dev-runtime/test-dev-runtime-packaged.ts'
     )
     expect(packageJson.scripts['test:packaged:owner-journey']).toBe(
       'bun apps/desktop/shell/scripts/packaged-owner-journey.ts'
@@ -593,16 +593,13 @@ describe('test suite boundaries', () => {
     // Soak stays a bounded loop: rounds are parameterized through the
     // environment (default 20, hard-capped), the first failing round exits
     // nonzero, and every run retains its lane summary artifact.
-    const soak = readFileSync(
-      resolve(root, 'scripts/dev-runtime/test-dev-runtime-soak.mjs'),
-      'utf8'
-    )
+    const soak = readFileSync(resolve(root, 'scripts/dev-runtime/test-dev-runtime-soak.ts'), 'utf8')
     expect(soak).toContain('ADEA_DEV_RUNTIME_SOAK_ROUNDS ?? 20')
     expect(soak).toContain('rounds > 1000')
     expect(soak).toContain("writeLaneSummary('soak'")
     expect(soak).toContain("if (laneStatus !== 'passed') process.exit(1)")
     // The chat phase (#536) runs beside the terminal phase and can fail the lane.
-    expect(soak).toContain('scripts/performance/chat-multi-conversation-soak.mjs')
+    expect(soak).toContain('scripts/performance/chat-multi-conversation-soak.ts')
     expect(soak).toContain('chatExitCode !== 0')
     // The #424 scale lane is a named durable harness: it seeds the production
     // registrar seams at 100 sessions / 1,000 processes and pins the issue's
@@ -612,7 +609,7 @@ describe('test suite boundaries', () => {
     // edit to the harness plus this pin.
     expect(packageJson.scripts['test:scale']).toBe('bun run test:scale:dev-runtime')
     const scale = readFileSync(
-      resolve(root, 'scripts/dev-runtime/test-dev-runtime-scale.mjs'),
+      resolve(root, 'scripts/dev-runtime/test-dev-runtime-scale.ts'),
       'utf8'
     )
     expect(scale).toContain("writeLaneSummary('scale'")
@@ -636,7 +633,7 @@ describe('test suite boundaries', () => {
 
   test('enforces the repository coverage goal on durable core code', () => {
     expect(packageJson.scripts['test:coverage']).toBe(
-      'bun scripts/orchestration/run-with-defaults.mjs ADEA_TEST_TIMEOUT_MS=5000 -- bun test --conditions=react-server --timeout={ADEA_TEST_TIMEOUT_MS} packages/auth/tests/unit packages/db/tests/unit packages/auth/tests/integration/adapter.test.ts packages/auth/tests/integration/better-auth-server.test.ts packages/auth/tests/integration/server-auth-delivery.test.ts apps/web/test/client-policy.test.ts packages/types/tests/workspace-primitives.test.ts packages/types/tests/identifiers.test.ts apps/web/test/cloudflare-config.test.ts packages/types/tests/execution-location.test.ts packages/types/tests/migration-snapshot.test.ts packages/types/tests/artifact-reference.test.ts packages/types/tests/desktop-permissions.test.ts packages/types/tests/group-participation.test.ts packages/types/tests/management.test.ts packages/types/tests/retained-child-observation.test.ts packages/types/tests/agent-profile-execution.test.ts packages/types/tests/device-lead-profile.test.ts packages/types/tests/harness-catalog.test.ts packages/types/tests/harness-launch-options.test.ts packages/types/tests/notification-preferences.test.ts packages/ui/tests/app-icon.test.ts scripts/orchestration/test-target-guard.test.ts scripts/tooling/zstd-shim.test.ts scripts/*.test.ts scripts/*.test.mjs scripts/build/*.test.ts scripts/build/*.test.mjs scripts/build/cache/*.test.ts scripts/checks/*.test.ts scripts/checks/*.test.mjs scripts/checks/auth/*.test.ts scripts/ci/*.test.ts scripts/ci/*.test.mjs scripts/database/*.test.ts scripts/database/fresh-postgres-acceptance/fresh-postgres-acceptance-modules.test.ts scripts/database/fresh-postgres-acceptance/fresh-postgres-acceptance-policy.test.ts scripts/database/fresh-postgres-acceptance/fresh-postgres-acceptance-scanner.test.ts scripts/desktop/*.test.ts scripts/dev-runtime/*.test.ts scripts/diagnostics/*.test.ts scripts/e2e/*.test.ts scripts/e2e/*.test.mjs scripts/evidence/*.test.ts scripts/installed-app/installed-app-acceptance-evidence.test.ts scripts/installed-app/installed-app-acceptance-host.test.ts scripts/installed-app/installed-app-acceptance.test.ts scripts/installed-app/installed-app-native-descriptors.test.ts scripts/installed-app/installed-app-native-run.test.ts scripts/installed-app/installed-app-optional-view-verdicts.test.ts scripts/installed-app/installed-app-ui-rows.test.ts scripts/orchestration/*.test.ts scripts/performance/*.test.ts scripts/release/changelog-history.test.ts scripts/release/desktop-release.test.ts scripts/release/package-channel-proof.test.ts scripts/release/package-channels.test.ts scripts/release/package-pin-matrix.test.ts scripts/release/prepare-local-release-version.test.ts scripts/release/publish-build-plan.test.ts scripts/release/publish-packages.test.ts scripts/release/release-target-verifier.test.ts scripts/release/sync-release-package-pins.test.ts scripts/smoke/capture-provisioning-smoke-faults.test.ts scripts/smoke/capture-provisioning.test.ts scripts/tooling/*.test.ts --coverage'
+      'bun scripts/orchestration/run-with-defaults.ts ADEA_TEST_TIMEOUT_MS=5000 -- bun test --conditions=react-server --timeout={ADEA_TEST_TIMEOUT_MS} packages/auth/tests/unit packages/db/tests/unit packages/auth/tests/integration/adapter.test.ts packages/auth/tests/integration/better-auth-server.test.ts packages/auth/tests/integration/server-auth-delivery.test.ts apps/web/test/client-policy.test.ts packages/types/tests/workspace-primitives.test.ts packages/types/tests/identifiers.test.ts apps/web/test/cloudflare-config.test.ts packages/types/tests/execution-location.test.ts packages/types/tests/migration-snapshot.test.ts packages/types/tests/artifact-reference.test.ts packages/types/tests/desktop-permissions.test.ts packages/types/tests/group-participation.test.ts packages/types/tests/management.test.ts packages/types/tests/retained-child-observation.test.ts packages/types/tests/agent-profile-execution.test.ts packages/types/tests/device-lead-profile.test.ts packages/types/tests/harness-catalog.test.ts packages/types/tests/harness-launch-options.test.ts packages/types/tests/notification-preferences.test.ts packages/ui/tests/app-icon.test.ts scripts/orchestration/test-target-guard.test.ts scripts/tooling/zstd-shim.test.ts scripts/*.test.ts scripts/*.test.mjs scripts/build/*.test.ts scripts/build/*.test.mjs scripts/build/cache/*.test.ts scripts/checks/*.test.ts scripts/checks/*.test.mjs scripts/checks/auth/*.test.ts scripts/ci/*.test.ts scripts/ci/*.test.mjs scripts/database/*.test.ts scripts/database/fresh-postgres-acceptance/fresh-postgres-acceptance-modules.test.ts scripts/database/fresh-postgres-acceptance/fresh-postgres-acceptance-policy.test.ts scripts/database/fresh-postgres-acceptance/fresh-postgres-acceptance-scanner.test.ts scripts/desktop/*.test.ts scripts/dev-runtime/*.test.ts scripts/diagnostics/*.test.ts scripts/e2e/*.test.ts scripts/e2e/*.test.mjs scripts/evidence/*.test.ts scripts/installed-app/installed-app-acceptance-evidence.test.ts scripts/installed-app/installed-app-acceptance-host.test.ts scripts/installed-app/installed-app-acceptance.test.ts scripts/installed-app/installed-app-native-descriptors.test.ts scripts/installed-app/installed-app-native-run.test.ts scripts/installed-app/installed-app-optional-view-verdicts.test.ts scripts/installed-app/installed-app-ui-rows.test.ts scripts/orchestration/*.test.ts scripts/performance/*.test.ts scripts/release/changelog-history.test.ts scripts/release/desktop-release.test.ts scripts/release/package-channel-proof.test.ts scripts/release/package-channels.test.ts scripts/release/package-pin-matrix.test.ts scripts/release/prepare-local-release-version.test.ts scripts/release/publish-build-plan.test.ts scripts/release/publish-packages.test.ts scripts/release/release-target-verifier.test.ts scripts/release/sync-release-package-pins.test.ts scripts/smoke/capture-provisioning-smoke-faults.test.ts scripts/smoke/capture-provisioning.test.ts scripts/tooling/*.test.ts --coverage'
     )
 
     const bunfig = readFileSync(resolve(root, 'bunfig.toml'), 'utf8')
@@ -678,7 +675,7 @@ describe('test suite boundaries', () => {
     const proofs = ['db-proof-disposable', 'db-proof-fresh-account', 'db-proof-built-worker']
 
     expect(packageJson.scripts['test:integration']).toBe(
-      'bun scripts/ci/integration-shard-entry.mjs'
+      'bun scripts/ci/integration-shard-entry.ts'
     )
     const base = pipeline['.adea-db-proof']!
     // The full proof is excluded from MR pipelines and retained for qualification.
@@ -707,7 +704,7 @@ describe('test suite boundaries', () => {
       'scripts/ci/**',
       'scripts/tsconfig.*',
       'scripts/database/fresh-postgres-acceptance/**/*',
-      'scripts/database/db-proof-service.mjs',
+      'scripts/database/db-proof-service.ts',
     ]) {
       expect(changes).toContain(path)
     }
@@ -717,8 +714,8 @@ describe('test suite boundaries', () => {
     for (const file of [
       'apps/web/start/solid-compile.ts',
       'tsconfig.base.json',
-      'scripts/ci/ci-lane-selection.mjs',
-      'scripts/ci/ci-changed-paths.mjs',
+      'scripts/ci/ci-lane-selection.ts',
+      'scripts/ci/ci-changed-paths.ts',
       'packages/ui/src/index.ts',
       'scripts/database/disposable-postgres-signal/child.ts',
     ]) {
@@ -729,7 +726,7 @@ describe('test suite boundaries', () => {
     }
     expect(base.rules).toHaveLength(4)
     expect(pipeline['.adea-db-proof-selection']!.script!.join('\n')).toContain(
-      'node scripts/ci/ci-lane-selection.mjs database'
+      'node scripts/ci/ci-lane-selection.ts database'
     )
     // Every proof gets its own disposable service on loopback and no hosted database or secret.
     expect(base.services!.map((service) => service.alias)).toEqual(['postgres'])
@@ -790,8 +787,8 @@ describe('test suite boundaries', () => {
   })
 
   test('partitions the integration inventory explicitly instead of delegating to Bun --shard', () => {
-    const runner = readFileSync(resolve(root, 'scripts/ci/test-integration.mjs'), 'utf8')
-    expect(runner).toContain("from './integration-inventory.mjs'")
+    const runner = readFileSync(resolve(root, 'scripts/ci/test-integration.ts'), 'utf8')
+    expect(runner).toContain("from './integration-inventory.ts'")
     expect(runner).not.toContain('--shard=')
     expect(runner).toContain('...plan.packageFiles')
     expect(runner).toContain('plan.routeFiles.length > 0')
@@ -842,7 +839,7 @@ describe('test suite boundaries', () => {
     expect(visual.jobs.gate!.needs).toEqual(['changes', 'visual'])
     expect(visual.jobs.gate!.if).toContain('always()')
     expect(visual.jobs.visual!.needs).toBe('changes')
-    expect(visualSource).toContain('node scripts/ci/ci-lane-selection.mjs visual')
+    expect(visualSource).toContain('node scripts/ci/ci-lane-selection.ts visual')
     expect(required).toContain('Visual gate')
 
     // The host lane is one runner: the required job selects, verifies and reports itself, so it
@@ -872,7 +869,7 @@ describe('test suite boundaries', () => {
     expect(hostGate.if).toContain('github.event.pull_request.draft == false')
     expect(hostGate['continue-on-error']).toBeUndefined()
     const selection = hostGate.steps.findIndex((step) => step.id === 'select')
-    expect(hostGate.steps[selection]!.run).toBe('node scripts/ci/ci-lane-selection.mjs host')
+    expect(hostGate.steps[selection]!.run).toBe('node scripts/ci/ci-lane-selection.ts host')
     expect(hostGate.steps[selection]!.if).toBeUndefined()
     const applicable = "steps.select.outputs.applicable == 'true'"
     for (const [index, step] of hostGate.steps.entries()) {
@@ -933,16 +930,16 @@ describe('test suite boundaries', () => {
     // produces build/dev-* bundles, which must never reach a release.
     expect(build).toContain("'build', '--env=stable'")
     expect(build).toContain('ADEA_APP_RELEASE_VERSION')
-    expect(build).toContain('build-windows-electrobun-extractor.mjs')
-    expect(build).toContain('hutch-cottontail-preflight.mjs')
-    expect(build).toContain('verify-release-toolchain.mjs')
+    expect(build).toContain('build-windows-electrobun-extractor.ts')
+    expect(build).toContain('hutch-cottontail-preflight.ts')
+    expect(build).toContain('verify-release-toolchain.ts')
     // Herdr Core, the framework's update helper and the pinned Voice helpers are
     // staged before Electrobun's copy stage picks them up; a release stages the
     // Voice helpers in release mode, which fails instead of falling back.
     expect(build).toContain(
       "stageShellBuildInputs({ ...process.env, ADEA_DESKTOP_RELEASE_BUILD: 'true' })"
     )
-    const stage = readFileSync(resolve(root, 'apps/desktop/scripts/stage-shell.mjs'), 'utf8')
+    const stage = readFileSync(resolve(root, 'apps/desktop/scripts/stage-shell.ts'), 'utf8')
     expect(stage).toContain('stageHerdrCore')
     expect(stage).toContain('@adea-ai/app-framework/update-helper.js')
     // The device Pi host is staged only at its pinned release and digest.
@@ -975,7 +972,7 @@ describe('test suite boundaries', () => {
     expect(existsSync(resolve(iconset, 'icon_512x512@2x.png'))).toBeTrue()
     // The old post-build stamp workaround must not come back: it cannot reach
     // the already-packed artifacts.
-    const shellScript = readFileSync(resolve(root, 'apps/desktop/scripts/shell.mjs'), 'utf8')
+    const shellScript = readFileSync(resolve(root, 'apps/desktop/scripts/shell.ts'), 'utf8')
     expect(shellScript).not.toContain('stampAppIcons')
   })
 
@@ -983,7 +980,7 @@ describe('test suite boundaries', () => {
     const releaseConfig = JSON.parse(
       readFileSync(resolve(root, 'release-please-config.json'), 'utf8')
     )
-    const extraFiles = new Set(
+    const extraFiles = new Set<string>(
       releaseConfig['extra-files'].map((entry: { path: string }) => entry.path)
     )
 
@@ -1016,7 +1013,7 @@ test('the exact Playwright dependency, lock and browser images stay aligned', ()
   for (const [path, count] of [
     ['.gitlab-ci.yml', 1],
     ['scripts/fixtures/retired-github-workflows/visual-lane.yml', 2],
-    ['scripts/e2e/e2e-browser-server.mjs', 1],
+    ['scripts/e2e/e2e-browser-server.ts', 1],
   ] as const) {
     const source = readFileSync(resolve(root, path), 'utf8')
     const images = [
@@ -1032,6 +1029,6 @@ test('the exact Playwright dependency, lock and browser images stay aligned', ()
     }
   }
   expect(digests.size).toBe(1)
-  const browserServer = readFileSync(resolve(root, 'scripts/e2e/e2e-browser-server.mjs'), 'utf8')
+  const browserServer = readFileSync(resolve(root, 'scripts/e2e/e2e-browser-server.ts'), 'utf8')
   expect(browserServer).toContain("installed.version !== '" + version + "'")
 })
