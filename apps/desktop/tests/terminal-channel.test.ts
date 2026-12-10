@@ -1132,7 +1132,7 @@ describe('terminal runtime over the m10 gate', () => {
         `while [ ! -e '${flag}' ]; do sleep 0.05; done\n` +
         `printf '\\033]7501;state=working:app=probe\\007'\n` +
         `sleep 0.3\n` +
-        `printf '\\033]7501;state=blocked:kind=permission\\007'\n` +
+        `printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=QXBwcm92ZSBtZXJnZSBvZiAhODE=\\007'\n` +
         `sleep 30`,
     })
     const backend = createTerminalBackend({ core: harness.core.host, scope })
@@ -1157,6 +1157,18 @@ describe('terminal runtime over the m10 gate', () => {
       [terminalId, 1, 'working', undefined],
       [terminalId, 1, 'blocked', 'permission'],
     ])
+    // The terminal's record carries the program's own words (base64 on the wire) and name, for
+    // Home's Needs you.
+    const listed = (await harness.execute('dev.terminal.list', { worktreeId })) as {
+      value: { items: Array<{ id: string; agentStatus?: unknown }> }
+    }
+    expect(devOperationDecoders['dev.terminal.list'].reply(listed).ok).toBe(true)
+    expect(listed.value.items.find((item) => item.id === terminalId)?.agentStatus).toEqual({
+      state: 'blocked',
+      kind: 'permission',
+      message: 'Approve merge of !81',
+      app: 'claude',
+    })
   })
 
   test('a terminal operation while Core is unavailable fails typed', async () => {

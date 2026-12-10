@@ -18,6 +18,7 @@ import { buildDevCommand } from './browser/command'
 import type { DevRuntimeService } from './platform'
 import { ACTIVITY_STATE_LABELS } from './resources/activity-model'
 import { createScmClient } from './source-control-app/client'
+import { detectCliAgent } from './terminal/agents'
 import { providerOf, type ScmProvider } from './source-control-app/model/types'
 
 /** What a row's status dot says (structurally the Home view's `HomeTone`). */
@@ -218,8 +219,50 @@ export type HomeDevTerminal = Readonly<{
   id: string
   runtimeSessionId: string
   state: string
-  agentStatus?: Readonly<{ state: string; kind?: string }>
+  agentStatus?: Readonly<{ state: string; kind?: string; message?: string; app?: string }>
 }>
+
+/** The verbs the host starts a permission prompt with (`Run npm test`, `Edit src/app.ts`). */
+const APPROVAL_VERBS = /^(Run|Edit|Delete|Move|Read|Fetch|Use) /
+
+/**
+ * A permission request as a headline: "Claude Code wants to run npm test" when the prompt is one
+ * of the host's verb-first lines, else the harness's own words after its name.
+ */
+export function homeApprovalHeadline(who: string, prompt: string): string {
+  const line = oneLine(prompt)
+  if (!line) return homeNeedHeadline(who, 'Approval')
+  return APPROVAL_VERBS.test(line)
+    ? `${who} wants to ${line.slice(0, 1).toLowerCase()}${line.slice(1)}`
+    : `${who}: ${line}`
+}
+
+/** One line of a program's own words, for a Needs you headline. */
+function oneLine(text: string | undefined): string | undefined {
+  const line = text?.replace(/\s+/g, ' ').trim()
+  return line ? line : undefined
+}
+
+/**
+ * Needs you headlines say who asks for what, in the agent's or the program's own words where it
+ * gave them: "Claude Code wants to run npm test", or what a terminal agent reported over OSC 7501
+ * ("Claude needs your permission to use Bash"). The session's own name moves to the detail.
+ */
+export function homeNeedHeadline(who: string, need: string | undefined, words?: string): string {
+  const said = oneLine(words)
+  if (said) return said
+  switch (need) {
+    case 'Approval':
+      return `${who} is waiting for your approval`
+    case 'Reply':
+    case 'Answer':
+      return `${who} is waiting for your reply`
+    case 'Sign-in':
+      return `${who} needs you to sign in`
+    default:
+      return `${who} is waiting for you`
+  }
+}
 
 /**
  * Needs you: sessions waiting on an answer or an approval, the same ones the Dev sidebar marks.
@@ -247,7 +290,7 @@ export function homeAttentionItems(
         items.push({
           id: `${HARNESS_APPROVAL}${run.id}:${approval.requestId}`,
           who: runName(run) ?? 'Agent',
-          title: approval.prompt,
+          title: homeApprovalHeadline(runName(run) ?? 'Agent', approval.prompt),
           detail: [sessionLabel(context, run), context.place].filter(Boolean).join(' · '),
           need: 'Approval',
           since: approval.requestedAt,
@@ -264,12 +307,20 @@ export function homeAttentionItems(
     }
     if (run.state === 'awaiting_input' && context.session?.hasActivity === false) continue
     seen.add(run.runtimeSessionId)
+    const who = runName(run) ?? 'Agent'
+    // A terminal agent's own words about what it waits for, when it reported them.
+    const bound = run.terminalId
+      ? terminals.find((terminal) => terminal.id === run.terminalId)
+      : undefined
+    const words =
+      bound?.state === 'running' && bound.agentStatus?.state === 'blocked'
+        ? bound.agentStatus.message
+        : undefined
     items.push({
       id: `session:${run.runtimeSessionId}`,
-      who: runName(run) ?? 'Agent',
-      title: sessionLabel(context, run),
-      detail:
-        [ACTIVITY_STATE_LABELS[run.state], context.place].filter(Boolean).join(' · ') || undefined,
+      who,
+      title: homeNeedHeadline(who, RUN_NEEDS[run.state], words),
+      detail: [sessionLabel(context, run), context.place].filter(Boolean).join(' · ') || undefined,
       need: RUN_NEEDS[run.state],
       runtimeSessionId: run.runtimeSessionId,
       projectId: context.session?.projectId,
@@ -283,11 +334,13 @@ export function homeAttentionItems(
     if (!context.session) continue
     seen.add(terminal.runtimeSessionId)
     const need = TERMINAL_NEEDS[terminal.agentStatus.kind ?? ''] ?? 'Input'
+    const app = terminal.agentStatus.app
+    const who = (app ? detectCliAgent(app)?.name : undefined) ?? 'Terminal'
     items.push({
       id: `session:${terminal.runtimeSessionId}`,
-      who: 'Terminal',
-      title: context.title || 'Terminal session',
-      detail: [`Waiting for ${need.toLowerCase()}`, context.place].filter(Boolean).join(' · '),
+      who,
+      title: homeNeedHeadline(who, need, terminal.agentStatus.message),
+      detail: [context.title || 'Terminal session', context.place].filter(Boolean).join(' · '),
       need,
       runtimeSessionId: terminal.runtimeSessionId,
       projectId: context.session.projectId,
