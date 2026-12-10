@@ -613,6 +613,21 @@ function neighbourOfFocusedRow(): HTMLElement | undefined {
 type PendingDelete = {
   channel: ChannelSummary
   toastId: number | undefined
+  /** Where the main pane went when the deleted conversation was the one open; Undo comes back. */
+  movedTo?: string | null
+}
+
+/**
+ * The conversation to open when the open one is deleted: the next one in the list as it is shown,
+ * else the one before it. None when it was the only one.
+ */
+export function conversationAfterDelete(
+  shown: readonly Pick<ChannelSummary, 'id'>[],
+  deletedId: string
+): string | null {
+  const at = shown.findIndex(({ id }) => id === deletedId)
+  if (at < 0) return null
+  return (shown[at + 1] ?? shown[at - 1])?.id ?? null
 }
 
 /**
@@ -776,16 +791,48 @@ export function AgentSidebar(props: Props) {
     })
   }
   const undoDelete = (channelId: string) => {
-    if (settleDelete(channelId)) showChannel(channelId)
+    const pending = settleDelete(channelId)
+    if (!pending) return
+    showChannel(channelId)
+    // Undo opens the conversation again if the delete moved off it and nothing has moved since.
+    if (pending.movedTo !== undefined && highlightedChannelId() === pending.movedTo)
+      props.onSelectChannel(channelId)
+  }
+  // The conversations in the order the list shows them, without those waiting to be deleted.
+  const shownConversations = () => {
+    const ordered = agentViewConversations(
+      {
+        directAgentChannels: listed(props.navigation.directAgentChannels),
+        groupChannels: listed(props.navigation.groupChannels),
+      },
+      props.agents,
+      props.readState
+    )
+    return [...ordered.direct, ...ordered.group]
+  }
+  // Deleting the open conversation leaves it: the main pane opens the next conversation, or the
+  // Agents page when none is left, instead of keeping the deleted one open.
+  const leaveDeleted = (
+    channel: ChannelSummary,
+    shown: readonly ChannelSummary[]
+  ): string | null | undefined => {
+    if (props.view !== 'agent' || highlightedChannelId() !== channel.id) return undefined
+    const next = conversationAfterDelete(shown, channel.id)
+    if (next) props.onSelectChannel(next)
+    else props.onOpenAgents()
+    return next
   }
   const archiveChannel = (channel: ChannelSummary) => {
     if (pendingDeletes.has(channel.id)) return
     setActionError(null)
     const keepFocus = neighbourOfFocusedRow()
+    // Read before the row leaves the list, so the next conversation is the one below it.
+    const shown = shownConversations()
     setDeleting((current) => new Set(current).add(channel.id))
     keepFocus?.focus()
     const duration = props.deleteUndoMs ?? DELETE_UNDO_MS
-    pendingDeletes.set(channel.id, { channel, toastId: undefined })
+    const movedTo = leaveDeleted(channel, shown)
+    pendingDeletes.set(channel.id, { channel, toastId: undefined, movedTo })
     if (duration <= 0) {
       commitDelete(channel.id)
       return
