@@ -11,10 +11,18 @@ const AppearanceControl = lazyComponent(
   { ssr: false, loading: () => <AppearanceLoading /> }
 )
 
-// The Global, Terminal and Code rows load with the panel, not with the top bar.
+// The Global, Terminal and Code rows load with the panel, not with the top bar. Global's rows come
+// in two parts with the UI and Content fonts between them, right under Agent view.
 const GlobalAppearanceRows = lazyComponent<Record<never, never>>(
   () =>
     import('@adea-ai/workspace-ui/appearance-rows').then((module) => module.GlobalAppearanceRows),
+  { ssr: false }
+)
+const GlobalAppearanceRowsAfterFonts = lazyComponent<Record<never, never>>(
+  () =>
+    import('@adea-ai/workspace-ui/appearance-rows').then(
+      (module) => module.GlobalAppearanceRowsAfterFonts
+    ),
   { ssr: false }
 )
 const TerminalAppearanceRows = lazyComponent<{ runtime?: DevRuntimeService }>(
@@ -125,6 +133,7 @@ export function WorkspaceAppearanceControl() {
           tab={panelTab()}
           onTabChange={setPanelTab}
           globalRows={<GlobalAppearanceRows />}
+          globalRowsAfterFonts={<GlobalAppearanceRowsAfterFonts />}
           terminalRows={<TerminalAppearanceRows runtime={panelRuntime()} />}
           codeRows={<CodeAppearanceRows />}
         />

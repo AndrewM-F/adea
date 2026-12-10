@@ -394,15 +394,16 @@ test.describe('appearance', () => {
       await expect(accent.getByRole('radio', { name, exact: true })).toHaveCount(1)
     }
 
-    // The text (font) settings close the editor's own option list (owner-requested order). The
-    // The app appends its own rows after the shared font group: Tabs, Agent view, then Tooltips.
+    // The app's rows follow the theme library: Tabs and Agent view, then the shared font group
+    // right under Agent view (Andrew, Dec 10), then Tooltips.
     const stack = editor(panel).locator(':scope > div.divide-y')
+    const beforeFonts = stack.locator(':scope > :has(~ .global-appearance-font-settings)')
     const afterFonts = stack.locator(':scope > .global-appearance-font-settings ~ *')
-    await expect(afterFonts).toHaveCount(3)
-    await expect(afterFonts.nth(0)).toContainText('Tabs')
-    await expect(afterFonts.nth(0).getByRole('group', { name: 'Tabs' })).toBeVisible()
-    await expect(afterFonts.nth(1)).toContainText('Agent view')
-    const agentView = afterFonts.nth(1).getByRole('group', { name: 'Agent view' })
+    await expect(afterFonts).toHaveCount(1)
+    await expect(beforeFonts.nth(-2)).toContainText('Tabs')
+    await expect(beforeFonts.nth(-2).getByRole('group', { name: 'Tabs' })).toBeVisible()
+    await expect(beforeFonts.nth(-1)).toContainText('Agent view')
+    const agentView = beforeFonts.nth(-1).getByRole('group', { name: 'Agent view' })
     await expect(agentView.getByRole('button', { name: 'Agent TUI' })).toHaveAttribute(
       'aria-pressed',
       'true'
@@ -411,7 +412,7 @@ test.describe('appearance', () => {
       'aria-pressed',
       'false'
     )
-    const tooltips = afterFonts.nth(2).getByRole('group', { name: 'Tooltips' })
+    const tooltips = afterFonts.nth(0).getByRole('group', { name: 'Tooltips' })
     await expect(tooltips.getByRole('button', { name: 'Theme' })).toHaveAttribute(
       'aria-pressed',
       'true'
