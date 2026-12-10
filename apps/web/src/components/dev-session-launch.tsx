@@ -192,12 +192,16 @@ export function DevSessionLaunch(
     if (!chosen) throw new Error('No harness ready. Check Settings › Agents.')
     const level = effort()
     const text = prompt().trim()
-    // A CLI that runs in the terminal under this chat gets its first message from chat once it is
-    // up (Chat UI for any CLI), so the message and its reply read as a turn here.
-    const typed = props.typesIntoTerminal === true && !chosen.installation.acp && text !== ''
+    // Chat UI is a view of the harness's own TUI: the harness starts in the terminal under this
+    // chat, whatever structured mode it also has, so Agent view can flip to the TUI and back on
+    // the same live session. Chat types the first message in once the CLI is up, so the message
+    // and its reply read as a turn here.
+    const intoTerminal = props.typesIntoTerminal === true
+    const typed = intoTerminal && text !== ''
     // The composer keeps the draft and shows a rejection as its own error.
     const launched = await props.model.launch(props.conversation.runtimeSessionId, {
       ...deviceLaunchInput(current, chosen, typed ? '' : text, crypto.randomUUID()),
+      ...(intoTerminal ? { attachTerminal: true } : {}),
       ...(level ? { effort: level } : {}),
     })
     if (typed) queueTuiPrompt(launched.runtimeSessionId, text)

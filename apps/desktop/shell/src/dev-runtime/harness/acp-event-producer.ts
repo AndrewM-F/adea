@@ -146,12 +146,17 @@ export function createAcpEventProducer(input: {
   model?: Readonly<{ providerId: string; modelId: string }>
   /** The session's worktree root, from the host. Without it diff content records nothing. */
   worktreeRoot?: string
+  /**
+   * Who reported the updates: an ACP lane (`acp`, the default), or the harness's own session log
+   * read by the host (`native`, native-transcript.ts), whose lines are mapped to the same shapes.
+   */
+  source?: 'acp' | 'native'
 }): AcpEventProducer {
   const base = {
     runtimeSessionId: input.session.id,
     generation: input.session.generation,
     harnessRunId: input.harnessRunId,
-    source: 'acp' as const,
+    source: input.source ?? ('acp' as const),
     confidence: 'authoritative' as const,
   }
 
@@ -198,7 +203,7 @@ export function createAcpEventProducer(input: {
           sourceEventId,
           ...(occurredAt === undefined ? {} : { occurredAt }),
         },
-        ownedActivityKinds ? { source: 'acp', ownedActivityKinds } : undefined
+        ownedActivityKinds ? { source: base.source, ownedActivityKinds } : undefined
       )
       return event ? { outcome: 'appended', event } : { outcome: 'duplicate' }
     } catch (error) {

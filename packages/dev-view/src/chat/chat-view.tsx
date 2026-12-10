@@ -54,6 +54,8 @@ import {
 } from './model/handoff'
 import { createHistoryControl, type HistoryControlState } from './model/history-control'
 import {
+  nativeCallOpen,
+  nativeTurnOpen,
   sessionEndedRun,
   sessionRunAwaitingFirstMessage,
   sessionRunEnded,
@@ -66,7 +68,8 @@ import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/av
 import { keepEqual } from '../source-control-app/model/keep-equal'
 import { tuiBridge } from '../terminal/tui-bridge'
 import { createTuiConversation } from './tui-conversation'
-import { TuiTranscript } from './tui-transcript'
+import { TuiPromptPanel, TuiTranscript } from './tui-transcript'
+import { tuiScreenTail } from './model/tui-reply'
 import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
 import './chat.css'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
@@ -251,6 +254,9 @@ export type ChatViewProps = Readonly<{
 
 type StreamState = 'idle' | 'connecting' | 'connected' | 'disconnected'
 
+/** How long the CLI's screen stays still, with a tool call open, before chat shows its question. */
+const CLI_QUESTION_STILL_MS = 1_200
+
 /** Run states after which nothing more happens in the run. */
 const ENDED_RUN_STATES: ReadonlySet<string> = new Set([
   'completed',
@@ -335,7 +341,12 @@ export function ChatView(props: ChatViewProps): JSX.Element {
         runtimeSessionId: sessionId(),
         generation: generation(),
       }),
-    { equals: (left, right) => left?.harnessRunId === right?.harnessRunId }
+    {
+      equals: (left, right) =>
+        left?.harnessRunId === right?.harnessRunId &&
+        left?.terminalId === right?.terminalId &&
+        left?.transcript === right?.transcript,
+    }
   )
   const runsInTerminal = createMemo(() => terminalRun() !== undefined)
   // Chat UI for any CLI: the terminal the run lives in stays mounted under this chat, so chat types
@@ -348,11 +359,57 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     sessionKey: () => `${sessionId()}:${terminalRun()?.terminalId ?? ''}`,
     bridge: terminalBridge,
   })
+  // Chat UI is a view of the harness the TUI runs: where the host follows that harness's own
+  // session log, the run's events are its real transcript (messages, tool calls, replies), drawn
+  // like any structured run's, and chat only types the person's messages into the TUI. Switching
+  // Agent view never stops, restarts or forks the harness. Elsewhere chat reads the CLI's screen.
+  const followsLog = createMemo(() => wrapsTerminal() && terminalRun()?.transcript !== undefined)
+  const logTurnOpen = createMemo(() => {
+    const run = terminalRun()
+    return (
+      followsLog() && run !== undefined && nativeTurnOpen(transcript().events, run.harnessRunId)
+    )
+  })
+  // The CLI holding a tool call with its screen still is most likely asking the person (Claude
+  // Code's permission menu): its screen's bottom shows in chat with the keys that answer it.
+  const [screenStill, setScreenStill] = createSignal(false)
+  const [screenTail, setScreenTail] = createSignal('')
+  createEffect(
+    () => {
+      const run = terminalRun()
+      return followsLog() &&
+        run !== undefined &&
+        nativeCallOpen(transcript().events, run.harnessRunId)
+        ? terminalBridge()
+        : undefined
+    },
+    (bridge) => {
+      setScreenStill(false)
+      if (!bridge) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const wait = () => {
+        setScreenStill(false)
+        if (timer !== undefined) clearTimeout(timer)
+        timer = setTimeout(() => {
+          setScreenTail(tuiScreenTail(bridge.screen()))
+          setScreenStill(true)
+        }, CLI_QUESTION_STILL_MS)
+      }
+      wait()
+      const unsubscribe = bridge.onChange(wait)
+      return () => {
+        unsubscribe()
+        if (timer !== undefined) clearTimeout(timer)
+      }
+    }
+  )
+  const cliQuestion = () => (screenStill() && screenTail() !== '' ? screenTail() : undefined)
   // Continue in chat: the terminal run stops and the same harness reopens its conversation here.
   const [handingOff, setHandingOff] = createSignal(false)
   const [handoffError, setHandoffError] = createSignal<string | undefined>()
+  // Not where chat already follows the harness's own log: it is the same session either way.
   const canContinueInChat = () =>
-    !conversation().archived && props.model?.handoffToChat !== undefined
+    !conversation().archived && props.model?.handoffToChat !== undefined && !followsLog()
   const continueInChat = async () => {
     const run = terminalRun()
     const model = props.model
@@ -1128,7 +1185,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   runsInTerminal={runsInTerminal() && !wrapsTerminal()}
                   drivesTerminal={wrapsTerminal()}
                   restartsOnSend={restartLaunch() !== undefined}
-                  busy={wrapsTerminal() ? tui.working() : busy()}
+                  busy={followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy()}
                   onSend={wrapsTerminal() || props.onSend || props.model ? send : undefined}
                   // A CLI takes a message while it works: it queues or acts on it itself.
                   onSteer={wrapsTerminal() ? send : props.onSteer}
@@ -1182,7 +1239,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
             : undefined
           return (
             <Show
-              when={!wrapsTerminal()}
+              when={!wrapsTerminal() || followsLog()}
               fallback={
                 <TuiTranscript
                   resetKey={scopeKey}
@@ -1197,7 +1254,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 resetKey={scopeKey}
                 projection={projection()}
                 transcript={transcript()}
-                running={responding()}
+                running={followsLog() ? logTurnOpen() && !cliQuestion() : responding()}
                 detail={detail()}
                 awaitingApproval={props.awaitingApproval}
                 onResolveApproval={resolveApproval()}
@@ -1215,6 +1272,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   props.onReadingPositionChange?.(readingIdentity, position)
                 }
               />
+              <Show when={cliQuestion()}>
+                {(screen) => <TuiPromptPanel screen={screen()} onPress={tui.press} />}
+              </Show>
             </Show>
           )
         }}

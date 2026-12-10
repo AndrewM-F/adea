@@ -9,7 +9,16 @@ import type { ConversationLaunchInput } from './types'
  * Code) leaves the last lifecycle fact at `session.starting` for as long as it runs. Chat reads
  * that run from the session's own events instead of waiting on a "preparing" that never ends.
  */
-export type SessionTerminalRun = Readonly<{ harnessRunId: string; terminalId?: string }>
+export type SessionTerminalRun = Readonly<{
+  harnessRunId: string
+  terminalId?: string
+  /**
+   * The host follows this harness's own session log (a `terminal.transcript_reference` fact names
+   * the run): its messages, tool calls and replies arrive as the run's events, so chat draws them
+   * as for a structured run and only types the person's messages into the TUI.
+   */
+  transcript?: string
+}>
 
 const RUN_ENDED_KINDS: ReadonlySet<string> = new Set([
   'run.completed',
@@ -50,6 +59,7 @@ export function sessionTerminalRun(
   let newest: { harnessRunId: string; seq: bigint } | undefined
   const terminals = new Map<string, string | undefined>()
   const ended = new Set<string>()
+  const transcripts = new Map<string, string>()
   for (const event of events) {
     if (
       event.runtimeSessionId !== identity.runtimeSessionId ||
@@ -69,13 +79,20 @@ export function sessionTerminalRun(
       if (payload?.transport === 'pty_process' || terminalId)
         terminals.set(harnessRunId, terminalId ?? terminals.get(harnessRunId))
     }
+    if (event.kind === 'terminal.transcript_reference' && typeof payload?.format === 'string')
+      transcripts.set(harnessRunId, payload.format)
     if (RUN_ENDED_KINDS.has(event.kind) || SESSION_ENDED_KINDS.has(event.kind))
       ended.add(harnessRunId)
   }
   if (!newest || !terminals.has(newest.harnessRunId) || ended.has(newest.harnessRunId))
     return undefined
   const terminalId = terminals.get(newest.harnessRunId)
-  return { harnessRunId: newest.harnessRunId, ...(terminalId ? { terminalId } : {}) }
+  const transcript = transcripts.get(newest.harnessRunId)
+  return {
+    harnessRunId: newest.harnessRunId,
+    ...(terminalId ? { terminalId } : {}),
+    ...(transcript ? { transcript } : {}),
+  }
 }
 
 /**
@@ -259,4 +276,36 @@ export function sessionRunAwaitingFirstMessage(
   if (!created) return false
   const id = created.harnessRunId
   return !terminal.has(id) && !engaged.has(id) && !ended.has(id)
+}
+
+/**
+ * Whether the person's newest message to a run whose transcript comes from the harness's own log
+ * still waits for the turn's end: a `turn.user_input` of that run after its last `turn.result`.
+ */
+export function nativeTurnOpen(events: readonly RuntimeEvent[], harnessRunId: string): boolean {
+  let input = -1n
+  let result = -1n
+  for (const event of events) {
+    if (event.harnessRunId !== harnessRunId || event.source !== 'native') continue
+    const seq = sequenceOf(event)
+    if (event.kind === 'turn.user_input' && seq > input) input = seq
+    if (event.kind === 'turn.result' && seq > result) result = seq
+  }
+  return input > result
+}
+
+/**
+ * Whether a tool call of the run is still open (started, not completed or failed): a CLI that
+ * asks before it runs a tool waits on the person in its own screen meanwhile.
+ */
+export function nativeCallOpen(events: readonly RuntimeEvent[], harnessRunId: string): boolean {
+  const open = new Set<string>()
+  for (const event of events) {
+    if (event.harnessRunId !== harnessRunId || event.source !== 'native') continue
+    const callId = payloadOf(event)?.callId
+    if (typeof callId !== 'string') continue
+    if (event.kind === 'tool.requested' || event.kind === 'tool.started') open.add(callId)
+    if (event.kind === 'tool.completed' || event.kind === 'tool.failed') open.delete(callId)
+  }
+  return open.size > 0
 }

@@ -1703,9 +1703,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         void untrack(() => startTerminal('device-default', leafId))
         return
       }
-      // Agent view is Chat UI: the session's chat starts the harness with its first message, so
-      // no CLI starts underneath it.
-      if (untrack(sessionSurface) === 'chat') return
+      // On Chat UI too: chat is a view of the harness's own TUI, which starts here under it, so
+      // Agent view flips between the two on the same live session.
       // The launch reads the layout and selection as it starts, like a click would.
       void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
     }
