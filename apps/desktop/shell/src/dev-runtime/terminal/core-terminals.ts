@@ -101,11 +101,15 @@ type TerminalExit = Readonly<{
 type ViewerHandlers = Readonly<{
   onData: (bytes: Uint8Array) => void
   onClose: (close: CoreStreamClose) => void
+  /** The owner returns credit with `credit`; Core then paces the viewer (see herdr-core/connection.ts). */
+  manualCredit?: boolean
 }>
 
 export type TerminalViewer = Readonly<{
   write: (bytes: Uint8Array) => void
   resize: (cols: number, rows: number) => void
+  /** Tells Core this many output bytes were taken, so it may send that many more. */
+  credit: (bytes: number) => void
   detach: () => void
 }>
 
@@ -520,6 +524,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
             viewers.get(terminalId)?.delete(viewer)
             handlers.onClose(close)
           },
+          manualCredit: handlers.manualCredit === true,
         }
       )
       // Until Core answers, input for this terminal waits for this viewer (see writerFor).
@@ -546,6 +551,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
           viewer.rows = rows
           attached.stream.resize(cols, rows)
         },
+        credit: (bytes) => attached.stream.credit(bytes),
         detach: () => {
           viewers.get(terminalId)?.delete(viewer)
           attached.stream.detach()

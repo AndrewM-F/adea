@@ -34,6 +34,7 @@ type HarnessOptions = {
   }>
   connectFailures?: unknown[]
   heartbeatMode?: 'bidirectional' | 'server_only'
+  deferOutputCompletion?: boolean
   sendFailures?: Array<{
     attempt: number
     type: DevStreamFrame['type']
@@ -56,6 +57,7 @@ function makeHarness(
   const output: Array<{ sequence: string; text: string }> = []
   /** Output and repaint resets, in the order the terminal would see them. */
   const timeline: string[] = []
+  const completions: Array<() => void> = []
   const states: string[] = []
   const gaps: Array<{ expected: string; received: string }> = []
   const resyncs: string[] = []
@@ -126,10 +128,12 @@ function makeHarness(
   const transport = createTerminalTransport({
     connect,
     heartbeatMode: harnessOptions.heartbeatMode,
-    onOutput: (sequence, bytes) => {
+    onOutput: (sequence, bytes, parsed) => {
       const text = new TextDecoder().decode(bytes)
       output.push({ sequence, text })
       timeline.push(`output ${text}`)
+      if (harnessOptions.deferOutputCompletion) completions.push(parsed)
+      else parsed()
     },
     onRepaint: () => timeline.push('reset'),
     onConnectionState: (state) => states.push(state),
@@ -159,6 +163,7 @@ function makeHarness(
     contexts,
     output,
     timeline,
+    completions,
     states,
     gaps,
     resyncs,
@@ -648,7 +653,7 @@ describe('terminal transport', () => {
     harness.transport.dispose()
   })
 
-  test('a burst of output frames is acknowledged with one ack', async () => {
+  test('a burst of output is acknowledged in parser batches, not per incoming frame', async () => {
     const harness = makeHarness()
     harness.transport.start('0')
     await Bun.sleep(5)
@@ -661,8 +666,70 @@ describe('terminal transport', () => {
     )
     await Bun.sleep(30)
     const acks = harness.server!.frames.filter((frame) => frame.type === 'ack').slice(before)
-    expect(acks).toEqual([{ type: 'ack', throughSequence: '49', availableCreditBytes: 50 }])
+    expect(acks.at(-1)).toMatchObject({ throughSequence: '49' })
+    expect(acks.length).toBeLessThanOrEqual(2)
+    expect(acks.reduce((total, ack) => total + ack.availableCreditBytes, 0)).toBe(50)
     expect(harness.transport.snapshot().unackedBytes).toBe(0)
+    harness.transport.dispose()
+  })
+
+  test('a full window issues no credit while the renderer parser is paused', async () => {
+    const window = Array.from({ length: 1024 }, (_, index) => kibibyteFrame(index))
+    const harness = makeHarness(
+      {},
+      {
+        heartbeatMode: 'server_only',
+        deferOutputCompletion: true,
+        synchronousFrames: [[openedFrame('0'), ...window]],
+      }
+    )
+    harness.transport.start('0')
+    harness.transport.flushOutput()
+    const acks = () => harness.server!.frames.filter((frame) => frame.type === 'ack')
+    harness.server!.deliver({
+      type: 'heartbeat',
+      throughSequence: '1023',
+      observedAt: new Date(0).toISOString(),
+    })
+    await waitFor(() => acks().length === 1, 'the no-credit liveness acknowledgement')
+    expect(acks()).toEqual([{ type: 'ack', throughSequence: '0', availableCreditBytes: 0 }])
+    expect(harness.transport.snapshot().unackedBytes).toBe(1024 * 1024)
+    // Xterm parses the immediate write and each joined write in order.
+    const [first, ...rest] = harness.completions
+    first!()
+    for (const completed of rest) completed()
+    first!() // An accidental duplicate callback must not double-count.
+    await waitFor(() => acks().at(-1)?.throughSequence === '1023', 'the final parsed sequence')
+    expect(acks().reduce((total, ack) => total + ack.availableCreditBytes, 0)).toBe(1024 * 1024)
+    expect(harness.transport.snapshot().unackedBytes).toBe(0)
+    harness.transport.dispose()
+  })
+
+  test('delayed callbacks from old writes do not acknowledge the repaint stream', async () => {
+    const harness = makeHarness(
+      {},
+      {
+        deferOutputCompletion: true,
+        synchronousFrames: [
+          [openedFrame('0'), data('0', 'old '), data('1', 'screen')],
+          [openedFrame('5'), data('5', 'repaint')],
+        ],
+      }
+    )
+    harness.transport.start('0')
+    harness.transport.resyncFrom('5')
+    expect(harness.timeline).toEqual(['output old ', 'output screen', 'reset', 'output repaint'])
+    const [previous, held, repaint] = harness.completions
+    previous!()
+    held!()
+    await Bun.sleep(25)
+    expect(harness.server!.frames.filter((frame) => frame.type === 'ack')).toEqual([])
+    expect(harness.transport.snapshot().unackedBytes).toBe(7)
+    repaint!()
+    await waitFor(() => harness.transport.snapshot().unackedBytes === 0, 'parsed repaint')
+    expect(harness.server!.frames.filter((frame) => frame.type === 'ack')).toEqual([
+      { type: 'ack', throughSequence: '5', availableCreditBytes: 7 },
+    ])
     harness.transport.dispose()
   })
 

@@ -31,7 +31,15 @@ import {
 } from '../../../packages/types/src/dev-runtime'
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
-import { registerTerminalRuntime } from '../shell/src/dev-runtime/terminal/register'
+import {
+  CORE_INITIAL_WINDOW_BYTES,
+  READ_WINDOW_BYTES,
+  registerTerminalRuntime,
+} from '../shell/src/dev-runtime/terminal/register'
+import {
+  createFileStreamRelay,
+  FILE_STREAM_RELAY_EVENT,
+} from '../shell/src/dev-runtime/stream-relay'
 import type { CoreHost } from '../shell/src/herdr-core'
 import { createTerminalBackend } from '../shell/src/dev-runtime/terminal/core-terminals'
 import { TERMINAL_LIMITS } from '../shell/src/dev-runtime/terminal/limits'
@@ -317,6 +325,104 @@ async function writeGrant(harness: Awaited<ReturnType<typeof makeHarness>>, term
   })
   if (!reply.ok) throw new Error(`input grant failed: ${JSON.stringify(reply.error)}`)
   return decodeDevStreamGrant(reply.value)
+}
+
+/**
+ * A terminal read stream as the desktop renderer gets one: the relay runs the real attach contract,
+ * the frames cross the page's multiplexed event stream, and the page's acknowledgements come back
+ * through the relay's frame path. A page with `reads: false` neither reads its event stream nor
+ * acknowledges anything.
+ */
+async function relayedRead(
+  harness: Awaited<ReturnType<typeof makeHarness>>,
+  terminalId: string,
+  page: { reads: boolean }
+) {
+  const { authority, identity, secret } = harness
+  const gateway = createChannelGateway({
+    authority,
+    invoke: () => ({ ok: false, error: 'not used by this test' }),
+    shellOrigin: SHELL_ORIGIN,
+  })
+  const relay = createFileStreamRelay({
+    authority,
+    providerFor: (protocol) =>
+      protocol === 'terminal-bytes-v1' ? (harness.streamProvider() ?? undefined) : undefined,
+    publish: (event, payload, json) => gateway.publish(event, payload, json),
+    listening: (listener) => gateway.isListening(FILE_STREAM_RELAY_EVENT, listener.channelId),
+  })
+  // The page's event stream opens before the relay publishes anything, as the bridge's does.
+  const { token } = authority.mintEventsToken(identity, FILE_STREAM_RELAY_EVENT)
+  const response = await gateway.handle(
+    new Request(
+      `${SHELL_ORIGIN}/__adea/events?event=${FILE_STREAM_RELAY_EVENT}&channel=${identity.channelId}&credential=${identity.clientCredentialId}&token=${token}&mux=1`,
+      { headers: { host: SHELL_HOST, origin: SHELL_ORIGIN } }
+    ),
+    () => false
+  )
+  expect(response.status).toBe(200)
+  const reader = response.body!.getReader()
+  const grant = await readGrant(harness, terminalId)
+  const attach = {
+    schemaVersion: 1,
+    grantId: grant.grantId,
+    requestId: randomUUID(),
+    nonce: Buffer.from(randomUUID()).toString('base64url'),
+    fromSequence: '0',
+    proof: '',
+  }
+  attach.proof = createHmac('sha256', secret)
+    .update(devStreamAttachProofMessage({ channelId: identity.channelId, attach }), 'utf8')
+    .digest('base64url')
+  expect((await relay.open({ identity, attach })).status).toBe('granted')
+
+  let received = 0
+  const closes: string[] = []
+  const onMessage = (message: {
+    event?: string
+    payload?: {
+      streamId?: string
+      frame?: { type?: string; sequence?: string; bytes?: string; code?: string }
+    }
+  }) => {
+    const frame = message.payload?.frame
+    if (message.event !== FILE_STREAM_RELAY_EVENT || message.payload?.streamId !== grant.grantId)
+      return
+    if (!frame) return
+    if (frame.type === 'close') closes.push(frame.code ?? '')
+    if (frame.type !== 'data') return
+    const bytes = Buffer.from(frame.bytes ?? '', 'base64').byteLength
+    received += bytes
+    // The page takes each frame as it arrives and acknowledges the bytes it took.
+    relay.frame({
+      identity,
+      streamId: grant.grantId,
+      frame: { type: 'ack', throughSequence: frame.sequence, availableCreditBytes: bytes },
+    })
+  }
+  if (page.reads) {
+    void (async () => {
+      const decoder = new TextDecoder()
+      let buffer = ''
+      for (;;) {
+        const chunk = await reader.read().catch(() => ({ done: true, value: undefined }))
+        if (chunk.done || !chunk.value) return
+        buffer += decoder.decode(chunk.value, { stream: true })
+        for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+          const block = buffer.slice(0, end)
+          buffer = buffer.slice(end + 2)
+          const line = block.split('\n').find((entry) => entry.startsWith('data: '))
+          if (line) onMessage(JSON.parse(line.slice('data: '.length)))
+        }
+      }
+    })()
+  }
+  return {
+    gateway,
+    received: () => received,
+    closes: () => closes,
+    stop: () => reader.cancel().catch(() => undefined),
+  }
 }
 
 /** A fixed set of shells: the test's script is the login shell, and zsh, bash and fish are installed. */
@@ -724,6 +830,176 @@ describe('terminal runtime over the m10 gate', () => {
     // Restarting from the first paint works.
     const restarted = harness.openStream(await readGrant(harness, terminalId))
     await until(() => restarted.frames.some((f) => f.type === 'data') || undefined, 'first paint')
+  })
+
+  // Terminal output is paced by credit (docs/specs/dev-runtime.md, "Output and replay"): Core sends
+  // at most the read window, and resumes only as the renderer acknowledges what it took.
+  test('a stalled terminal viewer is paced: Core sends its read window and nothing more until acknowledged', async () => {
+    const harness = await makeHarness({ shell: () => 'exec yes' })
+    const terminalId = await harness.createTerminal()
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    const delivered = () => dataBytes(stream.frames).byteLength
+    const lastSequence = () =>
+      stream.frames.filter((frame) => frame.type === 'data').at(-1)?.sequence as string
+    expect(READ_WINDOW_BYTES).toBeGreaterThanOrEqual(1024 * 1024)
+    await until(() => (delivered() >= READ_WINDOW_BYTES ? true : undefined), 'the read window')
+    await Bun.sleep(400)
+    // Exactly the window: Core's initial window, then the rest granted when the viewer attached.
+    expect(CORE_INITIAL_WINDOW_BYTES).toBeLessThan(READ_WINDOW_BYTES)
+    expect(delivered()).toBe(READ_WINDOW_BYTES)
+    // The renderer takes what it was sent and acknowledges it: Core sends that much more, then stops.
+    stream.send({
+      type: 'ack',
+      throughSequence: lastSequence(),
+      availableCreditBytes: delivered(),
+    })
+    await until(
+      () => (delivered() >= 2 * READ_WINDOW_BYTES ? true : undefined),
+      'the acknowledged window'
+    )
+    await Bun.sleep(400)
+    expect(delivered()).toBe(2 * READ_WINDOW_BYTES)
+    expect(stream.closes).toEqual([])
+  })
+
+  // The same output through the path the desktop renderer uses: relay, multiplexed event stream and
+  // the page's acknowledgements. Twelve MiB is more than the event stream's bound.
+  test('a terminal viewer that keeps acknowledging keeps flowing, and its event stream is never closed by the bound', async () => {
+    const harness = await makeHarness({ shell: () => 'exec yes' })
+    const terminalId = await harness.createTerminal()
+    const wire = await relayedRead(harness, terminalId, { reads: true })
+    await until(
+      () => (wire.received() >= 12 * 1024 * 1024 ? true : undefined),
+      'twelve MiB of output',
+      20_000
+    )
+    expect(wire.gateway.isListening(FILE_STREAM_RELAY_EVENT, harness.identity.channelId)).toBe(true)
+    expect(wire.closes()).toEqual([])
+    await wire.stop()
+  }, 40_000)
+
+  test('a terminal viewer that stops reading holds about its window in the event stream, well under the bound', async () => {
+    const harness = await makeHarness({ shell: () => 'exec yes' })
+    const terminalId = await harness.createTerminal()
+    const wire = await relayedRead(harness, terminalId, { reads: false })
+    const queued = () => wire.gateway.queuedBytes(harness.identity.channelId)
+    await until(
+      () => (queued() >= READ_WINDOW_BYTES ? true : undefined),
+      'the window to queue',
+      10_000
+    )
+    await Bun.sleep(400)
+    const held = queued()
+    // The window counts output bytes. As base64 events, with a frame of framing per chunk, the same
+    // output is about 2.3 MB here: one stalled viewer stays far below the 8 MiB event bound.
+    expect(held).toBeGreaterThan(READ_WINDOW_BYTES)
+    expect(held).toBeLessThan(8 * 1024 * 1024)
+    await Bun.sleep(400)
+    expect(queued()).toBe(held)
+    expect(wire.gateway.isListening(FILE_STREAM_RELAY_EVENT, harness.identity.channelId)).toBe(true)
+    await wire.stop()
+  }, 40_000)
+
+  // Each line is an OSC 6974 sequence the shell-event filter removes (it carries no verified key),
+  // followed by "ok". The renderer is sent only the "ok"s, so the window must count only those.
+  test('output the shell-event filter drops is credited at once, so the window counts only what is sent', async () => {
+    const junk = 'x'.repeat(80)
+    const harness = await makeHarness({
+      shell: () => `exec yes "$(printf '\\033]6974;P;${junk}\\007ok')"`,
+    })
+    const terminalId = await harness.createTerminal()
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    const sent = () => dataBytes(stream.frames).byteLength
+    // The window is full once what is sent is within a held sequence (at most 4 KiB) of it.
+    await until(
+      () => (sent() >= READ_WINDOW_BYTES - 4096 ? true : undefined),
+      'the window of sent output',
+      20_000
+    )
+    await Bun.sleep(400)
+    const sentWhileStalled = sent()
+    // Without the credit for dropped output, the window would be used up after about 1 MiB of
+    // program output, which is roughly 11,000 lines: far less than the window of sent bytes.
+    expect(sentWhileStalled).toBeGreaterThanOrEqual(READ_WINDOW_BYTES - 4096)
+    expect(sentWhileStalled).toBeLessThanOrEqual(READ_WINDOW_BYTES)
+    await Bun.sleep(300)
+    expect(sent()).toBe(sentWhileStalled)
+  }, 40_000)
+
+  // The shell-state frame sent at attach is the host's own report, not Core's output: acknowledging it
+  // must return no credit, so Core's window still counts the program's output alone.
+  test('the shell-state frame sent at attach earns no credit: the window counts the program output alone', async () => {
+    const harness = await makeHarness({
+      shell: () => 'exec yes',
+      shellIntegration: {
+        launch: ({ shellPath }: { shellPath: string }) => ({ argv: [shellPath], env: {} }),
+        keyFor: () => 'k'.repeat(32),
+        forget: () => undefined,
+      } as never,
+    })
+    const terminalId = await harness.createTerminal()
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    await until(
+      () => stream.frames.some((frame) => frame.type === 'data') || undefined,
+      'the shell state'
+    )
+    const shellState = stream.frames.find((frame) => frame.type === 'data')!
+    const shellStateBytes = shellState.type === 'data' ? shellState.bytes.byteLength : 0
+    expect(shellStateBytes).toBeGreaterThan(0)
+    const program = () => dataBytes(stream.frames).byteLength - shellStateBytes
+    await until(() => (program() >= READ_WINDOW_BYTES ? true : undefined), 'the program window')
+    await Bun.sleep(400)
+    expect(program()).toBe(READ_WINDOW_BYTES)
+    // The renderer acknowledges the shell state alone: that returns no credit, so Core stays stalled.
+    const shellSequence = shellState.type === 'data' ? shellState.sequence : '0'
+    stream.send({
+      type: 'ack',
+      throughSequence: shellSequence,
+      availableCreditBytes: shellStateBytes,
+    })
+    await Bun.sleep(400)
+    expect(program()).toBe(READ_WINDOW_BYTES)
+    // Then the program output it was sent: Core sends exactly that much more.
+    const data = stream.frames.filter((frame) => frame.type === 'data')
+    stream.send({
+      type: 'ack',
+      throughSequence: data.at(-1)?.sequence as string,
+      availableCreditBytes: program(),
+    })
+    await until(
+      () => (program() >= 2 * READ_WINDOW_BYTES ? true : undefined),
+      'the acknowledged window'
+    )
+    await Bun.sleep(400)
+    expect(program()).toBe(2 * READ_WINDOW_BYTES)
+  })
+
+  // An acknowledgement returns at most what was sent (the relay checks no byte count), and a count that
+  // is not a whole non-negative number closes the stream.
+  test('an acknowledgement returns at most what was sent, and a malformed one closes the stream', async () => {
+    const harness = await makeHarness({ shell: () => 'exec yes' })
+    const terminalId = await harness.createTerminal()
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    const delivered = () => dataBytes(stream.frames).byteLength
+    const lastSequence = () =>
+      stream.frames.filter((frame) => frame.type === 'data').at(-1)?.sequence as string
+    await until(() => (delivered() >= READ_WINDOW_BYTES ? true : undefined), 'the read window')
+    await Bun.sleep(300)
+    stream.send({
+      type: 'ack',
+      throughSequence: lastSequence(),
+      availableCreditBytes: 64 * 1024 * 1024,
+    })
+    await until(
+      () => (delivered() >= 2 * READ_WINDOW_BYTES ? true : undefined),
+      'the acknowledged window'
+    )
+    await Bun.sleep(400)
+    expect(delivered()).toBe(2 * READ_WINDOW_BYTES)
+    expect(stream.closes).toEqual([])
+    stream.send({ type: 'ack', throughSequence: lastSequence(), availableCreditBytes: -1 })
+    expect(stream.closes).toHaveLength(1)
+    expect(stream.closes[0]).toContain('incompatible')
   })
 
   test('read heartbeat reports the output chunk cursor and stops with the registration', async () => {

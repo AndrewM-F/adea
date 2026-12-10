@@ -4856,9 +4856,12 @@ it is not a byte offset and is not stable across sessions. Core cannot replay
 from a cursor, so an attach whose `fromSequence` is not `0` receives
 `resync { reason: 'checkpoint_required', checkpointSequence: '0' }` and the
 stream closes with `backpressure`: the client restarts from the first paint.
-Core's credit-based flow control paces a slow viewer (256 KiB initial window,
-replenished by the app as bytes are consumed); output is never dropped to catch
-a viewer up. The history the product searches (`dev.terminal.search`) is the
+Core's credit-based flow control paces a slow viewer. The app grants a 1 MiB initial
+window (Core's 256 KiB plus a top-up at attach) and returns credit from the viewer's
+cumulative acknowledgements. Core keeps up to its 4 MiB terminal ring of unsent output
+for a paused viewer. Beyond the ring, Core does not replay the skipped output: it
+resyncs the viewer with an in-band repaint of the current screen, and the stream does
+not report how much output was skipped. The history the product searches (`dev.terminal.search`) is the
 screen and scrollback Core retains, read through `terminal.read`.
 Adea keeps no terminal history of its own, so there are no checkpoint or
 history-delete operations (`dev.terminal.checkpoint` and

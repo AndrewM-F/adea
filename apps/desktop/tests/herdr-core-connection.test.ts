@@ -84,6 +84,29 @@ function scriptedCore(respond: (message: { id: number; method: string }) => Uint
   return { transport, push: (bytes: Uint8Array) => onData?.(bytes) }
 }
 
+/** Records every write the client makes from now on, so a test sees only the frames it caused. */
+function recordWrites(transport: CoreTransport): Uint8Array[] {
+  const writes: Uint8Array[] = []
+  const write = transport.write
+  transport.write = (bytes) => {
+    writes.push(bytes)
+    write(bytes)
+  }
+  return writes
+}
+
+/** Every credit frame the client wrote: its channel and the bytes it returned to the core. */
+function creditsWritten(writes: readonly Uint8Array[]): { channel: number; bytes: number }[] {
+  const decode = createFrameDecoder()
+  return writes
+    .flatMap((bytes) => decode(bytes))
+    .filter((frame) => frame.kind === FRAME_KIND.credit)
+    .map((frame) => ({
+      channel: frame.channel,
+      bytes: new DataView(frame.payload.buffer, frame.payload.byteOffset).getUint32(0, true),
+    }))
+}
+
 describe('the frame decoder', () => {
   test('a large frame split over many reads is copied once, not once per read', () => {
     const payload = new Uint8Array(4 * 1024 * 1024).fill(7)
@@ -140,6 +163,60 @@ describe('a framed Herdr Core connection', () => {
       { onData: (bytes) => seen.push(decoder.decode(bytes)), onClose: () => {} }
     )
     expect(seen).toEqual([])
+  })
+
+  test('a viewer without manual credit is credited with each chunk it receives', async () => {
+    const core = scriptedCore((message) =>
+      reply(message.id, { channel: 9, terminal: terminal('t1') })
+    )
+    const connection = await connectCore({ transport: core.transport, pinnedVersion: pin.version })
+    const writes = recordWrites(core.transport)
+    await connection.attach(
+      { terminal: 't1', cols: 80, rows: 24 },
+      { onData: () => undefined, onClose: () => undefined }
+    )
+    core.push(encodeFrame(9, FRAME_KIND.data, encoder.encode('output')))
+    expect(creditsWritten(writes)).toEqual([{ channel: 9, bytes: 6 }])
+  })
+
+  test('a manual-credit viewer returns credit only when its owner does, never on receipt', async () => {
+    const core = scriptedCore((message) =>
+      reply(message.id, { channel: 9, terminal: terminal('t1') })
+    )
+    const connection = await connectCore({ transport: core.transport, pinnedVersion: pin.version })
+    const writes = recordWrites(core.transport)
+    const { stream } = await connection.attach(
+      { terminal: 't1', cols: 80, rows: 24 },
+      { onData: () => undefined, onClose: () => undefined, manualCredit: true }
+    )
+    core.push(encodeFrame(9, FRAME_KIND.data, encoder.encode('output')))
+    expect(creditsWritten(writes)).toEqual([])
+    stream.credit(6)
+    expect(creditsWritten(writes)).toEqual([{ channel: 9, bytes: 6 }])
+  })
+
+  test('credit for a stream that already ended is not sent to the core', async () => {
+    const core = scriptedCore((message) =>
+      reply(message.id, { channel: 9, terminal: terminal('t1') })
+    )
+    const connection = await connectCore({ transport: core.transport, pinnedVersion: pin.version })
+    const writes = recordWrites(core.transport)
+    const closes: string[] = []
+    const { stream } = await connection.attach(
+      { terminal: 't1', cols: 80, rows: 24 },
+      {
+        onData: () => undefined,
+        onClose: (close) => closes.push(close.reason),
+        manualCredit: true,
+      }
+    )
+    stream.credit(4096)
+    expect(creditsWritten(writes)).toEqual([{ channel: 9, bytes: 4096 }])
+    core.push(encodeFrame(9, FRAME_KIND.close, encoder.encode('{"reason":"exited"}')))
+    expect(closes).toEqual(['exited'])
+    // A credit that races the close has no channel left to pay: nothing is written for it.
+    stream.credit(4096)
+    expect(creditsWritten(writes)).toEqual([{ channel: 9, bytes: 4096 }])
   })
 
   test('the host keeps an event that arrives right behind the subscribe snapshot', async () => {

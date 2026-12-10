@@ -525,6 +525,44 @@ describe('real Herdr Core', () => {
     connection.close()
   })
 
+  // Credit paces a viewer (schema "Framed mode"): Core sends at most the window a viewer holds, and
+  // more only as credit comes back. Terminal reads return credit as the renderer takes output, so a
+  // renderer that stops reading stops the program instead of growing the app's memory.
+  test('a viewer that returns no credit gets its initial window, then more only with credit', async () => {
+    const connection = await openSession(scratch)
+    const created = await connection.request<CoreTerminal>('terminal.run', {
+      argv: ['sh', '-c', 'exec yes'],
+      cwd: tmpdir(),
+    })
+    let received = 0
+    const viewer = await connection.attach(
+      { terminal: created.address, cols: 80, rows: 24 },
+      {
+        onData: (bytes) => {
+          received += bytes.byteLength
+        },
+        onClose: () => undefined,
+        manualCredit: true,
+      }
+    )
+    await Bun.sleep(1_000)
+    const window = received
+    await Bun.sleep(500)
+    // The pinned core's initial window is 256 KiB (docs/specs/dev-runtime.md, Output and replay).
+    expect(window).toBe(256 * 1024)
+    // Core pauses rather than drops: nothing more arrives until credit is returned.
+    expect(received).toBe(window)
+    viewer.stream.credit(1024 * 1024)
+    await until(
+      () => (received >= window + 512 * 1024 ? true : undefined),
+      'credited output',
+      10_000
+    )
+    viewer.stream.detach()
+    await connection.request('terminal.kill', { terminal: created.address })
+    connection.close()
+  })
+
   // adea#348 Q36, Core's side: the last viewer's detach (an app quit) resizes the PTY to Core's
   // headless size, so the shell redraws its prompt for 200 columns with nobody watching and a
   // relaunched viewer that attaches at Core's size gets a 200x120 first paint. The app attaches at
