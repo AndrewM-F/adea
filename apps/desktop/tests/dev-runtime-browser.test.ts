@@ -770,6 +770,21 @@ describe('diagnostics and screenshots', () => {
     expect(second.items.length).toBe(500)
   })
 
+  test('every page names its ring, and a ring built again names another (adea#366)', () => {
+    const ring = createLaneDiagnostics()
+    ring.console('info', 'first')
+    const page = ring.page(undefined, 500)
+    // An empty read past the end still names the ring, so an idle poll can see a rebuild.
+    expect(ring.page('5', 500)).toEqual({ items: [], epoch: page.epoch })
+    expect(page.epoch).toMatch(/^[0-9a-f-]{36}$/)
+    const rebuilt = createLaneDiagnostics()
+    rebuilt.console('info', 'first')
+    const again = rebuilt.page(undefined, 500)
+    // The same row id at the same position: only the epoch tells the rings apart.
+    expect(again.items[0]?.id).toBe(page.items[0]?.id)
+    expect(again.epoch).not.toBe(page.epoch)
+  })
+
   test('screenshots enforce size limits and carry provenance', () => {
     const store = createScreenshotStore({
       scope,

@@ -86,7 +86,7 @@
       "capabilities": ["dev.browser.read"],
       "resource": "browser_lane:required",
       "body": "{ browserLaneId: string; expectedGeneration: integer; cursor?: string; limit?: integer(1..500) }",
-      "reply": "Page<BrowserDiagnostic>"
+      "reply": "BrowserDiagnosticsPage"
     },
     "dev.browser.input": {
       "capabilities": ["dev.browser.control"],

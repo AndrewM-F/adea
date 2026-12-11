@@ -6,7 +6,11 @@
  * it fills. So a position names a different row once rows were dropped. The pane keeps how many
  * ring rows it has taken and reads on from the newest one it holds: that row comes back first, and
  * when it does not, the ring moved (or the lane was replaced) and the pane reads the ring from its
- * start. Row ids (`diag-N`) are monotonic per lane, so the newest id identifies the row.
+ * start. Row ids (`diag-N`) are monotonic per ring, so the newest id identifies the row.
+ *
+ * A host that builds a lane's ring again (same lane and generation) starts its ids and positions
+ * over, so the newest row's id can come back at the same position from a different ring. Each page
+ * names its ring (`epoch`, adea#366): a page from another ring sends the pane back to the start.
  */
 
 /** Rows per page asked of the host (its maximum). */
@@ -21,6 +25,8 @@ const MAX_PAGES = 5
 export type DiagnosticsTailPage<Item> = Readonly<{
   items: readonly Item[]
   nextCursor?: string
+  /** The ring the page came from; hosts from before adea#366 send none. */
+  epoch?: string
 }>
 
 export type DiagnosticsTailRead<Item> = (
@@ -33,25 +39,33 @@ export type DiagnosticsTail<Item> = Readonly<{
   items: readonly Item[]
   /** Ring rows taken since the ring's start, dropped rows included. */
   taken: number
+  /** The ring those rows came from. */
+  epoch?: string
 }>
 
 /** Reads the ring from its start: the first read of a lane, and any read after the ring moved. */
 async function readRingFromStart<Item>(
-  read: DiagnosticsTailRead<Item>
+  read: DiagnosticsTailRead<Item>,
+  retried = false
 ): Promise<DiagnosticsTail<Item>> {
   const items: Item[] = []
   let taken = 0
   let cursor: string | undefined
+  let epoch: string | undefined
   for (let index = 0; index < MAX_PAGES; index += 1) {
     const page = await read(cursor)
     if (!page) break
+    if (index === 0) epoch = page.epoch
+    // The ring was built again between pages: what was read belongs to the old one.
+    else if (page.epoch !== epoch)
+      return retried ? { items, taken, epoch } : readRingFromStart(read, true)
     items.push(...page.items)
     taken += page.items.length
     if (items.length > DIAGNOSTICS_SHOWN) items.splice(0, items.length - DIAGNOSTICS_SHOWN)
     if (!page.nextCursor || page.nextCursor === cursor) break
     cursor = page.nextCursor
   }
-  return { items, taken }
+  return { items, taken, epoch }
 }
 
 export async function readDiagnosticsTail<Item>(
@@ -77,7 +91,8 @@ export async function advanceDiagnosticsTail<Item extends { id: string }>(
     // Starts at the newest row taken, which must come back first: any other row means the ring moved.
     const page = await read(String(taken - 1))
     if (!page) break
-    if (page.items[0]?.id !== newest.id) return readRingFromStart(read)
+    if (page.epoch !== previous.epoch || page.items[0]?.id !== newest.id)
+      return readRingFromStart(read)
     const fresh = page.items.slice(1)
     if (fresh.length === 0) break
     items.push(...fresh)
@@ -86,5 +101,5 @@ export async function advanceDiagnosticsTail<Item extends { id: string }>(
     if (items.length > DIAGNOSTICS_SHOWN) items.splice(0, items.length - DIAGNOSTICS_SHOWN)
     if (!page.nextCursor) break
   }
-  return { items, taken }
+  return { items, taken, epoch: previous.epoch }
 }

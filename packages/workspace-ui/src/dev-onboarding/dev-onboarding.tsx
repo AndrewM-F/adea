@@ -150,7 +150,8 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
     const timer = setInterval(() => {
       if (state().stage === 'machines') void readTargets()
     }, MACHINE_POLL_MS)
-    onCleanup(() => clearInterval(timer))
+    // onSettled takes its cleanup as a return value: onCleanup inside it halts Solid's dev build.
+    return () => clearInterval(timer)
   })
 
   /** The setup's machines as today's directory lists them: one entry per machine. */

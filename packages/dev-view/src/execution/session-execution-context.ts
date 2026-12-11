@@ -35,7 +35,6 @@ import {
 
 import type { DevRuntimeService } from '../platform'
 import { readLiveWorktrees } from '../worktree-list'
-import { readSandboxReport, sandboxContextOf } from './sandbox-session'
 
 /** The session record fields the context is read from (`DevNavSession`, `LocalRuntimeSession`). */
 export type SessionExecutionRecord = Readonly<{
@@ -200,6 +199,8 @@ export async function readSessionExecutionContext(
   ) {
     const hostId = session.hostId ?? deviceFolderHostId(scope.runtimeNodeId)
     try {
+      // Loaded here, for a Sandbox session only, so it stays out of the Dev view entry (adea#364).
+      const { readSandboxReport, sandboxContextOf } = await import('./sandbox-session')
       const report = await readSandboxReport(runtime, scope, session.id)
       return sandboxContextOf(report, { id: session.id, projectId, hostId })
     } catch {

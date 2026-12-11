@@ -156,3 +156,36 @@ test('loads Dev View only through the selected-view lazy boundary and intent pre
   expect(navigation).toContain("when={view() !== 'dev'}")
   expect(withoutLazyBoundaries).not.toMatch(/(?:from\s*|import\()\s*['"]@adea-ai\/dev-view['"]/)
 })
+
+function workspaceMountChunk(source: string) {
+  return { file: 'workspace-mount-abc.js', bytes: 10, gzipBytes: 10, source }
+}
+
+test('an initial chunk may carry the BrowserLane reply decoder, never the browser pane', () => {
+  // The Dev Runtime decoders name the `BrowserLane` reply type; the workspace mount loads them.
+  expect(() =>
+    inspectDevViewChunks([
+      devEntry(40_000),
+      layoutRenderer(34_209),
+      workspaceMountChunk('if(e===`BrowserLane`){}'),
+    ])
+  ).not.toThrow()
+  expect(() =>
+    inspectDevViewChunks([
+      devEntry(40_000),
+      layoutRenderer(34_209),
+      workspaceMountChunk('const label="Browser navigation";'),
+    ])
+  ).toThrow('workspace-mount-abc.js eagerly contains Browser navigation')
+})
+
+test('measures the desktop client, the build that carries the workspace', () => {
+  const check = readFileSync(resolve(import.meta.dir, 'check-dev-view-bundle.ts'), 'utf8')
+  expect(check).toContain("'apps/web/dist-desktop/client/assets'")
+  const packageJson = JSON.parse(
+    readFileSync(resolve(import.meta.dir, '../../package.json'), 'utf8')
+  ) as { scripts: Record<string, string> }
+  expect(packageJson.scripts['test:bundle:dev-view']).toStartWith(
+    'bun apps/desktop/scripts/client.ts &&'
+  )
+})

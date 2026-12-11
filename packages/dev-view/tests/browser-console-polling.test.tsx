@@ -10,7 +10,7 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { Loading } = await import('solid-js')
+const { createSignal, Loading } = await import('solid-js')
 const { BrowserPane } = await import('../src/browser/browser-pane')
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 type DevUtilityContext = import('../src/utility-context').DevUtilityContext
@@ -37,9 +37,13 @@ const until = async (predicate: () => boolean) => {
  * The lane's ring as the host keeps it: ids count up for every row, the oldest rows go first once
  * the ring is full, and a cursor is a position in the rows the ring holds now.
  */
-function hostRing(initial: number, capacity = 2000) {
+function hostRing(initial: number, capacity = 2000, named = false) {
   let ordinal = 0
+  // The ring's epoch (adea#366), sent only by a host that names its ring.
+  let ring = 1
+  let label = 'row'
   const entries: Array<{ id: string; level: string; category: string; message: string }> = []
+  const ringName = () => (named ? { epoch: `ring-${ring}` } : {})
   const append = (count: number) => {
     for (let index = 0; index < count; index += 1) {
       ordinal += 1
@@ -47,7 +51,7 @@ function hostRing(initial: number, capacity = 2000) {
         id: `diag-${ordinal}`,
         level: 'info',
         category: 'console',
-        message: `row ${ordinal}`,
+        message: `${label} ${ordinal}`,
       })
       if (entries.length > capacity) entries.splice(0, entries.length - capacity)
     }
@@ -55,14 +59,22 @@ function hostRing(initial: number, capacity = 2000) {
   append(initial)
   return {
     append,
+    /** The host builds the lane's ring again: ids and positions start over, as does the epoch. */
+    rebuild(count: number, nextLabel: string) {
+      ring += 1
+      ordinal = 0
+      label = nextLabel
+      entries.length = 0
+      append(count)
+    },
     page(cursor: string | undefined, limit = 500) {
       const offset = cursor ? Number.parseInt(cursor, 10) || 0 : 0
-      if (offset >= entries.length) return { items: [] }
+      if (offset >= entries.length) return { items: [], ...ringName() }
       const pageSize = Math.min(Math.max(limit, 1), 500)
       const items = entries.slice(offset, offset + pageSize)
       return offset + pageSize < entries.length
-        ? { items, nextCursor: String(offset + pageSize) }
-        : { items }
+        ? { items, nextCursor: String(offset + pageSize), ...ringName() }
+        : { items, ...ringName() }
     },
   }
 }
@@ -144,7 +156,7 @@ function setPageHidden(hidden: boolean) {
   document.dispatchEvent(new Event('visibilitychange'))
 }
 
-function mountPane(runtime: DevRuntimeService) {
+function mountPane(runtime: DevRuntimeService, visible?: () => boolean) {
   const context = (): DevUtilityContext => ({
     view: 'dev',
     runtime,
@@ -159,7 +171,7 @@ function mountPane(runtime: DevRuntimeService) {
   const dispose = render(
     () => (
       <Loading fallback={null}>
-        <BrowserPane context={context} />
+        <BrowserPane context={context} {...(visible ? { visible } : {})} />
       </Loading>
     ),
     container
@@ -257,5 +269,55 @@ describe('console tool reads its lane diagnostics while it is shown', () => {
     expect(shown.at(-1)).toContain('row 5')
     dispose()
     setPageHidden(false)
+  })
+  test('a hidden pane reads nothing, and shows the rows it missed once shown (adea#366)', async () => {
+    const ring = hostRing(3)
+    const { runtime, commands } = fakeRuntime(ring)
+    const [visible, setVisible] = createSignal(true)
+    const { container, dispose } = mountPane(runtime, visible)
+    try {
+      for (let tick = 0; tick < 5; tick += 1) await settle()
+      await openConsole(container)
+      const reads = () =>
+        commands.filter((command) => command.operation === 'dev.browser.diagnostics')
+      // Its dev tab is hidden while the page itself stays visible.
+      setVisible(false)
+      for (let tick = 0; tick < 3; tick += 1) await settle()
+      const whileHidden = reads().length
+      ring.append(2)
+      await Bun.sleep(1_700)
+      expect(reads().length).toBe(whileHidden)
+      setVisible(true)
+      await Bun.sleep(1_700)
+      expect(reads().length).toBeGreaterThan(whileHidden)
+      const shown = [...container.querySelectorAll('.dev-browser__diagnostic')].map(
+        (row) => row.textContent ?? ''
+      )
+      expect(shown.at(-1)).toContain('row 5')
+    } finally {
+      dispose()
+    }
+  })
+
+  test('a ring the host built again shows its own rows, not the old ones (adea#366)', async () => {
+    const ring = hostRing(3, 2000, true)
+    const { runtime } = fakeRuntime(ring)
+    const { container, dispose } = mountPane(runtime)
+    const shown = () =>
+      [...container.querySelectorAll('.dev-browser__diagnostic')].map(
+        (row) => row.textContent ?? ''
+      )
+    try {
+      for (let tick = 0; tick < 5; tick += 1) await settle()
+      await openConsole(container)
+      await until(() => shown().at(-1)?.includes('row 3') === true)
+      // Same lane and generation, ids restart: diag-3 is at position 2 again, in another ring.
+      ring.rebuild(4, 'rebuilt')
+      await until(() => shown().at(-1)?.includes('rebuilt 4') === true)
+      expect(shown()).toHaveLength(4)
+      expect(shown().every((row) => row.includes('rebuilt'))).toBe(true)
+    } finally {
+      dispose()
+    }
   })
 })

@@ -14,6 +14,9 @@ const MAX_PAGE = 500
 export function createLaneDiagnostics() {
   const entries: DiagnosticEntry[] = []
   let nextOrdinal = 0
+  // Names this ring (adea#366). Row ids and cursors start over in a ring built again for the same
+  // lane and generation, so a reader compares the epoch to tell the new ring from the old one.
+  const epoch = crypto.randomUUID()
 
   function append(
     level: BrowserDiagnostic['level'],
@@ -21,9 +24,7 @@ export function createLaneDiagnostics() {
     message: string
   ): DiagnosticEntry {
     const bounded =
-      message.length > MAX_MESSAGE_LENGTH
-        ? `${message.slice(0, MAX_MESSAGE_LENGTH - 1)}\u2026`
-        : message
+      message.length > MAX_MESSAGE_LENGTH ? `${message.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : message
     const entry: DiagnosticEntry = {
       id: `diag-${(nextOrdinal += 1)}`,
       level,
@@ -55,13 +56,14 @@ export function createLaneDiagnostics() {
     ): {
       items: readonly DiagnosticEntry[]
       nextCursor?: string
+      epoch: string
     } {
       const pageSize = Math.min(Math.max(limit ?? 100, 1), MAX_PAGE)
       const offset = cursor ? Number.parseInt(cursor, 10) || 0 : 0
-      if (offset >= entries.length) return { items: [] }
+      if (offset >= entries.length) return { items: [], epoch }
       const items = entries.slice(offset, offset + pageSize)
       const nextCursor = offset + pageSize < entries.length ? String(offset + pageSize) : undefined
-      return { items, nextCursor }
+      return { items, nextCursor, epoch }
     },
     size(): number {
       return entries.length

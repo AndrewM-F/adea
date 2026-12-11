@@ -60,7 +60,6 @@ import { createProjectionLoad } from './projection-load'
 import { centerEmptyChoice } from './center-empty'
 import { DevEmptyView } from './dev-empty-view'
 import { createKeptPanes } from './terminal/kept-panes'
-import { KeyringNotice } from './keyring-notice'
 import { locationFolderLabel } from './locations/location-label'
 import {
   closePane,
@@ -83,7 +82,6 @@ import {
   type DevLayoutState,
 } from './layout/operations'
 import { chooseSplitPlacement } from './layout/placement'
-import { equalizeLayout, leafInDirection, resizeInDirection } from './layout/directional'
 import type { DevPaneActionHandlers } from './layout/layout-view'
 import { AgentPaneSurface } from './layout/agent-pane-surface'
 import type { LayoutStorage } from './layout/storage'
@@ -208,6 +206,12 @@ const DevLayoutView = lazy(() =>
 const DevNameDialog = lazy(() =>
   import('./sidebar/dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
 )
+// Shown only when this computer's keyring cannot be used (Linux), so its copy loads then (adea#364).
+const KeyringNotice = lazy(() =>
+  import('./keyring-notice').then((module) => ({ default: module.KeyringNotice }))
+)
+// Moving focus or a divider by direction, and evening panes out, load on the first such shortcut.
+const directionalLayout = () => import('./layout/directional')
 
 // Test transport and fake output are development-only, never production code.
 const FixtureTerminalPane = import.meta.env.DEV
@@ -2125,22 +2129,31 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         },
         focusPaneInDirection: (direction) => {
           if (chatShown() || zoomedLeaf()) return
-          const target = leafInDirection(layout(), layout().focusedLeafId, direction)
-          if (!target) return
-          updateLayout((current) => focusPane(current, target.id))
-          focusPaneElement(target.id, { typing: true })
+          void directionalLayout().then(({ leafInDirection }) => {
+            if (chatShown() || zoomedLeaf()) return
+            const target = leafInDirection(layout(), layout().focusedLeafId, direction)
+            if (!target) return
+            updateLayout((current) => focusPane(current, target.id))
+            focusPaneElement(target.id, { typing: true })
+          })
         },
         resizePane: (direction) => {
           if (chatShown() || zoomedLeaf()) return
-          const before = layout()
-          const next = resizeInDirection(before, before.focusedLeafId, direction)
-          if (next === before) setAnnouncement('No divider to move that way')
-          else updateLayout(() => next)
+          void directionalLayout().then(({ resizeInDirection }) => {
+            if (chatShown() || zoomedLeaf()) return
+            const before = layout()
+            const next = resizeInDirection(before, before.focusedLeafId, direction)
+            if (next === before) setAnnouncement('No divider to move that way')
+            else updateLayout(() => next)
+          })
         },
         equalizePanes: () => {
           if (chatShown() || countLeaves(layout().center) < 2) return
-          updateLayout(equalizeLayout)
-          setAnnouncement('Panes evened out')
+          void directionalLayout().then(({ equalizeLayout }) => {
+            if (chatShown() || countLeaves(layout().center) < 2) return
+            updateLayout(equalizeLayout)
+            setAnnouncement('Panes evened out')
+          })
         },
         closeSession: () => {
           sessionTabs?.closeSelected()
@@ -3034,12 +3047,19 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             aria-label="Developer workspace panes"
             tabindex={-1}
           >
-            <KeyringNotice
-              problem={(() => {
+            <Show
+              when={(() => {
                 const state = runtimeState()
                 return state.status === 'unavailable' ? state.keyringProblem : undefined
               })()}
-            />
+              keyed
+            >
+              {(problem) => (
+                <Loading fallback={null}>
+                  <KeyringNotice problem={problem} />
+                </Loading>
+              )}
+            </Show>
             <Show
               when={selectedPeer()}
               fallback={

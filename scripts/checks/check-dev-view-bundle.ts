@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const assets = path.join(root, 'apps/web/dist/client/start-assets')
+// The desktop client is the build that carries the workspace: the octy.ink build (apps/web/dist)
+// has no Dev View at all (src/start/workspace-mount-lazy.ts). A directory argument overrides it.
+const assets = path.join(root, 'apps/web/dist-desktop/client/assets')
 
 // The entry's pane landmark (aria-label in dev-workspace-entry.tsx). The empty
 // state copy lives in DevEmptyView, so it is not a marker for the entry itself.
@@ -125,7 +127,9 @@ function assertNotEagerlyImported(
     if (chunk.source.includes(DEV_LAYOUT_MARKER)) {
       throw new Error(`${file} eagerly contains Dev View layout renderer`)
     }
-    for (const forbiddenModule of ['@xterm/xterm', '@codemirror/', 'BrowserLane']) {
+    // The browser pane by its toolbar's landmark label: the bare type name `BrowserLane` is also
+    // a Dev Runtime reply decoder's name, which the workspace mount loads on purpose.
+    for (const forbiddenModule of ['@xterm/xterm', '@codemirror/', 'Browser navigation']) {
       if (chunk.source.includes(forbiddenModule))
         throw new Error(`${file} eagerly contains ${forbiddenModule}`)
     }
@@ -195,5 +199,5 @@ export async function inspectDevViewAssets(directory = assets): Promise<DevViewM
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await inspectDevViewAssets()
+  await inspectDevViewAssets(process.argv[2] ? path.resolve(process.argv[2]) : undefined)
 }
