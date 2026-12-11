@@ -20,20 +20,27 @@
 // hashes are checked before every load like any other app's.
 import { createHash, randomBytes } from 'node:crypto'
 import {
+  closeSync,
+  constants,
   copyFileSync,
+  createReadStream,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
-  statSync,
+  type Stats,
 } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
+import { Readable } from 'node:stream'
 
 import { writeFileDurably } from '../durable-file'
-import { archiveUrl, downloadableUrl, type CatalogEntry } from './catalog'
+import { archiveUrl, downloadableUrl, type CatalogEntry, type CatalogRevocation } from './catalog'
 import { downloadToFile, type SourceAuth, type SourceFetchOptions } from './fetch'
 import {
   APP_MANIFEST_FILE,
@@ -42,6 +49,7 @@ import {
   isAppId,
   isManifestRefusal,
   isPackagePath,
+  isSemver,
   parseAppManifest,
 } from './manifest'
 import { unpackTarGz } from './tar'
@@ -82,6 +90,7 @@ export type StagedPackage = Readonly<{
 const MAX_LINK_ARCHIVE_BYTES = 256 * 1024 * 1024
 const MAX_LOOSE_UNPACKED_BYTES = 1024 * 1024 * 1024
 const MAX_LOOSE_FILES = 20_000
+const MAX_MANIFEST_BYTES = 128 * 1024
 /** A staged package nobody answered is dropped after this long. */
 const STAGED_TTL_MS = 30 * 60 * 1000
 /** Files the author-repo layout copies from the folder root besides `dist/` (as adea-app-pack). */
@@ -92,6 +101,11 @@ type StateFile = {
   schemaVersion: 1
   apps: Record<string, InstalledApp>
   sequences: Record<string, number>
+  /** Optional for state written by older Adea versions. */
+  catalogProofs?: Record<
+    string,
+    Readonly<{ digest: string; revoked: readonly CatalogRevocation[] }>
+  >
   /** Default apps the user removed; never reinstalled by themselves. */
   removedDefaults: string[]
 }
@@ -122,11 +136,55 @@ function sha256(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex')
 }
 
+/**
+ * Check package-owned path components before opening, and inspect the open file rather than
+ * following a final link. The supplied root may have user-managed parents (for example XDG).
+ */
+function openRegularFile(root: string, segments: readonly string[]): { fd: number; stat: Stats } {
+  let path = root
+  if (!lstatSync(path).isDirectory()) throw new Error('not a directory')
+  for (const segment of segments.slice(0, -1)) {
+    path = join(path, segment)
+    if (!lstatSync(path).isDirectory()) throw new Error('not a directory')
+  }
+  path = join(path, segments.at(-1)!)
+  if (!lstatSync(path).isFile()) throw new Error('not a file')
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+  )
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile()) throw new Error('not a file')
+    return { fd, stat }
+  } catch (error) {
+    closeSync(fd)
+    throw error
+  }
+}
+
+function hashFile(fd: number, buffer: Buffer): string {
+  const hash = createHash('sha256')
+  let offset = 0
+  for (;;) {
+    const bytes = readSync(fd, buffer, 0, buffer.length, offset)
+    if (bytes === 0) return hash.digest('hex')
+    hash.update(buffer.subarray(0, bytes))
+    offset += bytes
+  }
+}
+
 function hashTree(dir: string, paths: readonly string[]): Record<string, InstalledFile> {
-  const files: Record<string, InstalledFile> = {}
+  const files: Record<string, InstalledFile> = Object.create(null)
+  const buffer = Buffer.allocUnsafe(64 * 1024)
   for (const path of paths.toSorted()) {
-    const data = readFileSync(join(dir, ...path.split('/')))
-    files[path] = { sha256: sha256(data), bytes: data.length }
+    if (!isPackagePath(path)) throw new InstallError('archive_invalid', 'invalid package path')
+    const { fd, stat } = openRegularFile(dir, path.split('/'))
+    try {
+      files[path] = { sha256: hashFile(fd, buffer), bytes: stat.size }
+    } finally {
+      closeSync(fd)
+    }
   }
   return files
 }
@@ -145,9 +203,8 @@ function readPackageManifest(
   paths: readonly string[],
   expectedSha256?: string
 ): Readonly<{ manifest: AppManifest; manifestSha256: string }> {
-  const manifestPath = join(unpacked, APP_MANIFEST_FILE)
-  if (!existsSync(manifestPath)) throw new InstallError('manifest_invalid', 'missing')
-  const manifestBytes = readFileSync(manifestPath)
+  if (!paths.includes(APP_MANIFEST_FILE)) throw new InstallError('manifest_invalid', 'missing')
+  const manifestBytes = readManifestBytes(unpacked)
   if (expectedSha256 !== undefined && sha256(manifestBytes) !== expectedSha256)
     throw new InstallError('manifest_mismatch')
   let parsedJson: unknown
@@ -168,6 +225,21 @@ function readPackageManifest(
     if (!isPackagePath(path) || !paths.includes(path))
       throw new InstallError('manifest_invalid', `missing ${path}`)
   return { manifest, manifestSha256: sha256(manifestBytes) }
+}
+
+function readManifestBytes(root: string): Buffer {
+  const { fd, stat } = openRegularFile(root, [APP_MANIFEST_FILE])
+  try {
+    if (stat.size > MAX_MANIFEST_BYTES) throw new InstallError('manifest_invalid', 'too large')
+    return readFileSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function makeDirectory(path: string, mode: number): void {
+  mkdirSync(path, { recursive: true, mode })
+  if (!lstatSync(path).isDirectory()) throw new Error('not a directory')
 }
 
 /**
@@ -202,8 +274,17 @@ function folderFiles(root: string, icon: string | undefined): Map<string, string
   if (existsSync(dist) && lstatSync(dist).isDirectory()) {
     add(APP_MANIFEST_FILE, join(root, APP_MANIFEST_FILE))
     for (const name of FOLDER_DOCS) if (existsSync(join(root, name))) add(name, join(root, name))
-    if (icon && isPackagePath(icon) && existsSync(join(root, ...icon.split('/'))))
-      add(icon, join(root, ...icon.split('/')))
+    if (icon && isPackagePath(icon)) {
+      const iconParts = icon.split('/')
+      let parent = root
+      for (const part of iconParts.slice(0, -1)) {
+        parent = join(parent, part)
+        if (!existsSync(parent) || !lstatSync(parent).isDirectory())
+          throw new InstallError('folder_invalid', 'invalid icon path')
+      }
+      const iconFile = join(parent, iconParts.at(-1)!)
+      if (existsSync(iconFile)) add(icon, iconFile)
+    }
     const licenses = join(root, FOLDER_LICENSES)
     if (existsSync(licenses) && lstatSync(licenses).isDirectory()) walk(licenses, FOLDER_LICENSES)
     walk(dist, '')
@@ -225,8 +306,9 @@ export function createAppInstaller(
   const dataRoot = join(options.root, 'data')
   const tmpRoot = join(options.root, 'tmp')
   const busy = new Set<string>()
-  // Per-file verification is cached by size + mtime so a launch rehashes only what changed.
+  // Changes in identity or metadata invalidate a cached hash, even when size and mtime match.
   const verifiedStamp = new Map<string, string>()
+  const hashBuffer = Buffer.allocUnsafe(64 * 1024)
 
   function readState(): StateFile {
     if (!existsSync(stateFile))
@@ -242,38 +324,64 @@ export function createAppInstaller(
   }
 
   function packageDir(id: string, version: string): string {
-    if (!isAppId(id)) throw new Error('invalid app id')
+    if (!isAppId(id) || !isSemver(version)) throw new Error('invalid package identity')
     return join(packagesRoot, id, version)
   }
 
   /** Clears unfinished work a crash left behind. Call once at start. */
   function recover(): void {
     rmSync(tmpRoot, { recursive: true, force: true })
-    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 })
+    makeDirectory(tmpRoot, 0o700)
     // Package folders no record points at are leftovers of an interrupted update.
     const state = readState()
     if (!existsSync(packagesRoot)) return
     for (const id of safeList(packagesRoot)) {
-      const keep = state.apps[id]?.version
-      for (const version of safeList(join(packagesRoot, id)))
-        if (version !== keep)
-          rmSync(join(packagesRoot, id, version), { recursive: true, force: true })
-      if (!keep) rmSync(join(packagesRoot, id), { recursive: true, force: true })
+      const app = state.apps[id]
+      const parent = join(packagesRoot, id)
+      const versions = safeList(parent)
+      if (
+        app &&
+        isAppId(id) &&
+        isSemver(app.version) &&
+        versions.includes(`.${app.version}.previous`)
+      ) {
+        const target = packageDir(id, app.version)
+        const previous = join(parent, `.${app.version}.previous`)
+        if (!verifyPackage(app).ok) {
+          rmSync(target, { recursive: true, force: true })
+          renameSync(previous, target)
+        }
+      }
+      for (const version of versions)
+        if (version !== app?.version)
+          rmSync(join(parent, version), { recursive: true, force: true })
+      if (!app) rmSync(parent, { recursive: true, force: true })
     }
   }
 
   /** Moves an unpacked, checked package into packages/ and records it as the installed version. */
   function commit(unpacked: string, record: InstalledApp): void {
     const target = packageDir(record.id, record.version)
-    rmSync(target, { recursive: true, force: true })
-    mkdirSync(join(packagesRoot, record.id), { recursive: true, mode: 0o755 })
-    renameSync(unpacked, target)
+    makeDirectory(packagesRoot, 0o755)
+    makeDirectory(join(packagesRoot, record.id), 0o755)
+    makeDirectory(dataRoot, 0o700)
+    makeDirectory(join(dataRoot, record.id), 0o700)
     const state = readState()
     const previous = state.apps[record.id]
-    state.apps[record.id] = record
-    state.removedDefaults = state.removedDefaults.filter((id) => id !== record.id)
-    writeState(state)
-    mkdirSync(join(dataRoot, record.id), { recursive: true, mode: 0o700 })
+    const backup = join(packagesRoot, record.id, `.${record.version}.previous`)
+    const replacing = existsSync(target)
+    if (replacing) renameSync(target, backup)
+    try {
+      renameSync(unpacked, target)
+      state.apps[record.id] = record
+      state.removedDefaults = state.removedDefaults.filter((id) => id !== record.id)
+      writeState(state)
+    } catch (error) {
+      rmSync(target, { recursive: true, force: true })
+      if (replacing) renameSync(backup, target)
+      throw error
+    }
+    if (replacing) rmSync(backup, { recursive: true, force: true })
     for (const key of verifiedStamp.keys())
       if (key.startsWith(`${record.id}/`)) verifiedStamp.delete(key)
     if (previous && previous.version !== record.version)
@@ -379,8 +487,7 @@ export function createAppInstaller(
     if (!isAbsolute(path)) throw new InstallError('folder_invalid', 'not absolute')
     let manifestRaw: unknown
     try {
-      if (!statSync(path).isDirectory()) throw new Error('not a folder')
-      manifestRaw = JSON.parse(readFileSync(join(path, APP_MANIFEST_FILE), 'utf8'))
+      manifestRaw = JSON.parse(readManifestBytes(path).toString('utf8'))
     } catch {
       throw new InstallError('folder_invalid', 'no adea-app.json')
     }
@@ -456,10 +563,12 @@ export function createAppInstaller(
       auth: SourceAuth | null
       grants: readonly AppPermissionGrant[]
       onProgress?: (bytes: number, total: number) => void
+      beforeCommit?: () => void
     }>
   ): Promise<InstalledApp> {
     const { entry } = input
     if (busy.has(entry.id)) throw new InstallError('busy')
+    packageDir(entry.id, entry.version)
     if (!input.grants.every((grant) => entry.permissions.includes(grant)))
       throw new InstallError('grants_invalid')
     busy.add(entry.id)
@@ -518,6 +627,7 @@ export function createAppInstaller(
         manifest.id !== entry.id ||
         manifest.version !== entry.version ||
         manifest.kind !== entry.kind ||
+        manifest.minAdea !== entry.minAdea ||
         !samePermissions
       )
         throw new InstallError('manifest_mismatch')
@@ -535,12 +645,47 @@ export function createAppInstaller(
         files: hashTree(unpacked, paths),
       })
 
+      input.beforeCommit?.()
       commit(unpacked, record)
       return record
     } finally {
       rmSync(work, { recursive: true, force: true })
       busy.delete(entry.id)
     }
+  }
+
+  /** Return an owned descriptor only after checking the exact file the installer recorded. */
+  function openVerified(app: InstalledApp, path: string): { fd: number; stat: Stats } | undefined {
+    if (!isPackagePath(path) || !Object.hasOwn(app.files, path) || !isSemver(app.version)) return
+    const expected = app.files[path]!
+    let opened: { fd: number; stat: Stats } | undefined
+    try {
+      opened = openRegularFile(packagesRoot, [app.id, app.version, ...path.split('/')])
+      const { fd, stat } = opened
+      if (stat.size !== expected.bytes) return
+      const key = `${app.id}/${path}`
+      const stamp = `${app.version}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+      if (verifiedStamp.get(key) !== stamp) {
+        if (hashFile(fd, hashBuffer) !== expected.sha256) return
+        verifiedStamp.set(key, stamp)
+      }
+      const result = opened
+      opened = undefined
+      return result
+    } catch {
+      return undefined
+    } finally {
+      if (opened) closeSync(opened.fd)
+    }
+  }
+
+  function verifyPackage(app: InstalledApp): Readonly<{ ok: true } | { ok: false; path: string }> {
+    for (const path of Object.keys(app.files)) {
+      const opened = openVerified(app, path)
+      if (!opened) return { ok: false, path }
+      closeSync(opened.fd)
+    }
+    return { ok: true }
   }
 
   return Object.freeze({
@@ -559,20 +704,33 @@ export function createAppInstaller(
       return Object.values(readState().apps)
     },
     get(id: string): InstalledApp | undefined {
-      return readState().apps[id]
+      return isAppId(id) ? readState().apps[id] : undefined
     },
     packageDir,
     dataDir(id: string): string {
       if (!isAppId(id)) throw new Error('invalid app id')
       return join(dataRoot, id)
     },
-    lastSequence(source: string): number | undefined {
-      return readState().sequences[source]
-    },
-    recordSequence(source: string, sequence: number): void {
+    catalogCheckpoint(source: string) {
       const state = readState()
-      if ((state.sequences[source] ?? -1) >= sequence) return
-      state.sequences[source] = sequence
+      const sequence = Object.hasOwn(state.sequences, source) ? state.sequences[source] : undefined
+      const proof =
+        state.catalogProofs && Object.hasOwn(state.catalogProofs, source)
+          ? state.catalogProofs[source]
+          : undefined
+      return { sequence, digest: proof?.digest, revoked: proof?.revoked ?? [] }
+    },
+    recordCatalog(
+      source: string,
+      sequence: number,
+      digest: string,
+      revoked: readonly CatalogRevocation[]
+    ): void {
+      const state = readState()
+      if (Object.hasOwn(state.catalogProofs ?? {}, source) && state.sequences[source] === sequence)
+        return
+      state.sequences = { ...state.sequences, [source]: sequence }
+      state.catalogProofs = { ...state.catalogProofs, [source]: { digest, revoked } }
       writeState(state)
     },
     removedDefaults(): readonly string[] {
@@ -581,7 +739,7 @@ export function createAppInstaller(
     /** Narrows or widens grants within what the manifest asks for. */
     setGrants(id: string, grants: readonly AppPermissionGrant[]): InstalledApp {
       const state = readState()
-      const app = state.apps[id]
+      const app = isAppId(id) ? state.apps[id] : undefined
       if (!app) throw new Error('not_installed')
       if (!grants.every((grant) => app.manifest.permissions.includes(grant)))
         throw new InstallError('grants_invalid')
@@ -590,41 +748,42 @@ export function createAppInstaller(
       writeState(state)
       return next
     },
-    /**
-     * Rehashes an installed app's files (only those whose size or mtime moved since the last check)
-     * and reports the first that no longer matches. Run before every load.
-     */
+    /** Checks the installed files before loading a module or running a sidecar. */
     verify(id: string): Readonly<{ ok: true } | { ok: false; path: string }> {
-      const app = readState().apps[id]
-      if (!app) return { ok: false, path: '' }
-      const dir = packageDir(app.id, app.version)
-      for (const [path, expected] of Object.entries(app.files)) {
-        const full = join(dir, ...path.split('/'))
-        let stamp: string
-        try {
-          const stat = statSync(full)
-          if (!stat.isFile() || stat.size !== expected.bytes) return { ok: false, path }
-          stamp = `${app.version}:${stat.size}:${stat.mtimeMs}`
-        } catch {
-          return { ok: false, path }
-        }
-        const key = `${id}/${path}`
-        if (verifiedStamp.get(key) === stamp) continue
-        if (sha256(readFileSync(full)) !== expected.sha256) return { ok: false, path }
-        verifiedStamp.set(key, stamp)
+      const app = isAppId(id) ? readState().apps[id] : undefined
+      return app ? verifyPackage(app) : { ok: false, path: '' }
+    },
+    /** Streams the exact regular file that passed verification. */
+    asset(
+      app: InstalledApp,
+      path: string
+    ): Readonly<{ body: ReadableStream<Uint8Array>; bytes: number }> | undefined {
+      const opened = openVerified(app, path)
+      if (!opened) return
+      return {
+        // The Node and DOM stream declarations use different reader overloads.
+        body: Readable.toWeb(
+          createReadStream('', { fd: opened.fd })
+        ) as unknown as ReadableStream<Uint8Array>,
+        bytes: opened.stat.size,
       }
-      return { ok: true }
     },
     /** Removes the app's package and record; its data folder goes too unless kept. */
-    uninstall(id: string, options_: Readonly<{ keepData: boolean; wasDefault?: boolean }>): void {
-      if (busy.has(id)) throw new InstallError('busy')
+    uninstall(
+      id: string,
+      options_: Readonly<{ keepData: boolean; wasDefault?: boolean; revoke?: boolean }>
+    ): void {
+      if (!isAppId(id)) return
+      if (!options_.revoke && busy.has(id)) throw new InstallError('busy')
       const state = readState()
       if (!state.apps[id]) return
       delete state.apps[id]
       if (options_.wasDefault && !state.removedDefaults.includes(id)) state.removedDefaults.push(id)
       writeState(state)
-      rmSync(join(packagesRoot, id), { recursive: true, force: true })
-      if (!options_.keepData) rmSync(join(dataRoot, id), { recursive: true, force: true })
+      if (existsSync(packagesRoot) && lstatSync(packagesRoot).isDirectory())
+        rmSync(join(packagesRoot, id), { recursive: true, force: true })
+      if (!options_.keepData && existsSync(dataRoot) && lstatSync(dataRoot).isDirectory())
+        rmSync(join(dataRoot, id), { recursive: true, force: true })
       for (const key of verifiedStamp.keys())
         if (key.startsWith(`${id}/`)) verifiedStamp.delete(key)
     },
@@ -646,7 +805,7 @@ function walkFiles(dir: string, prefix = ''): string[] {
 
 function safeList(dir: string): string[] {
   try {
-    return readdirSync(dir)
+    return lstatSync(dir).isDirectory() ? readdirSync(dir) : []
   } catch {
     return []
   }

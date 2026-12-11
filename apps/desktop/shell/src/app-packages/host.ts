@@ -27,7 +27,7 @@
 // asks (`mcpServers`), and at startup (`startMcpSidecars`) only when the network policy allows
 // background work. Turning an app off (`setEnabled`) stops it and keeps it from being offered.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
@@ -41,6 +41,7 @@ import {
   MAX_CATALOG_ICON_BYTES,
   verifyCatalog,
   type CatalogBody,
+  type CatalogRevocation,
 } from './catalog'
 import { fetchBytes, fetchJson, SourceFetchError } from './fetch'
 import {
@@ -52,7 +53,9 @@ import {
 import {
   compareSemver,
   isAppId,
+  isPackagePath,
   isPermissionGrant,
+  isSidecarCommand,
   type AppManifestSetting,
   type AppPermissionGrant,
 } from './manifest'
@@ -191,6 +194,7 @@ const SIDECAR_ENV_KEEP = [
 ]
 
 const SIDECAR_READY_MS = 20_000
+const SIDECAR_READY_BYTES = 64 * 1024
 /** How long a harness launch waits for app sidecars it started to report ready. */
 const LAUNCH_SIDECAR_WAIT_MS = 5_000
 
@@ -230,6 +234,8 @@ export const APP_ROUTE_PREFIX = '/__apps/'
 /** Catalog icons: `/__apps/_icons/<source>/<id>/<version>` (`_icons` is never an app id). */
 export const APP_ICON_ROUTE_PREFIX = `${APP_ROUTE_PREFIX}_icons/`
 const ICON_TYPES = new Set(['.png', '.svg'])
+const SVG_DOCUMENT_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 function sha256Of(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex')
@@ -296,18 +302,25 @@ function bunSpawn(
   }
   const { promise: firstLine, resolve: answer } = Promise.withResolvers<string | null>()
   void (async () => {
-    const decoder = new TextDecoder()
-    let buffer: string | undefined = ''
+    let chunks: Uint8Array[] | undefined = []
+    let bytes = 0
     try {
       for await (const chunk of child.stdout) {
         // After the ready line every chunk is read and dropped.
-        if (buffer === undefined) continue
-        buffer += decoder.decode(chunk, { stream: true })
-        const newline = buffer.indexOf('\n')
-        if (newline >= 0) answer(buffer.slice(0, newline))
-        else if (buffer.length > 64 * 1024) answer(null)
-        else continue
-        buffer = undefined
+        if (!chunks) continue
+        const newline = chunk.indexOf(0x0a)
+        const data = newline === -1 ? chunk : chunk.subarray(0, newline)
+        bytes += data.byteLength
+        if (bytes > SIDECAR_READY_BYTES) {
+          answer(null)
+          chunks = undefined
+          continue
+        }
+        chunks.push(data)
+        if (newline !== -1) {
+          answer(Buffer.concat(chunks, bytes).toString('utf8'))
+          chunks = undefined
+        }
       }
     } catch {
       // The pipe closed under us: the sidecar is gone.
@@ -317,20 +330,25 @@ function bunSpawn(
   return { process: { stop, exited: child.exited }, firstLine }
 }
 
+function isProcessText(value: unknown): value is string {
+  return typeof value === 'string' && !value.includes('\0')
+}
+
 /** Reads a sidecar's `stdio` MCP server from its ready line, or undefined. */
 function stdioServer(info: Readonly<Record<string, unknown>>) {
   const stdio = info.stdio
   if (!stdio || typeof stdio !== 'object' || Array.isArray(stdio)) return undefined
   const { command, args, env } = stdio as Record<string, unknown>
-  if (typeof command !== 'string' || command === '') return undefined
-  if (args !== undefined && !(Array.isArray(args) && args.every((arg) => typeof arg === 'string')))
-    return undefined
+  if (!isProcessText(command) || command === '') return undefined
+  if (args !== undefined && !(Array.isArray(args) && args.every(isProcessText))) return undefined
   if (
     env !== undefined &&
     (typeof env !== 'object' ||
       env === null ||
       Array.isArray(env) ||
-      !Object.values(env).every((value) => typeof value === 'string'))
+      !Object.entries(env).every(
+        ([name, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && isProcessText(value)
+      ))
   )
     return undefined
   return {
@@ -379,7 +397,13 @@ export function createAppPackagesHost(
   const secretService = options.secretService ?? APP_SECRET_SERVICE
   const offFile = join(options.root, APPS_OFF_FILE)
   const off = new Set<string>(readOffList(offFile))
-  const catalogs = new Map<string, CatalogBody>()
+  const catalogs = new Map<string, Readonly<{ catalog: CatalogBody; verified: boolean }>>()
+  const refreshing = new Map<string, symbol>()
+  const knownRevocations = new Map<string, readonly CatalogRevocation[]>()
+  for (const source of sources.list()) {
+    const checkpoint = installer.catalogCheckpoint(source.id)
+    if (checkpoint.revoked.length > 0) knownRevocations.set(source.id, checkpoint.revoked)
+  }
   const statuses = new Map<string, AppSourceStatus>()
   const progress = new Map<string, { bytes: number; total: number }>()
   const revoked: { id: string; reason: string }[] = []
@@ -399,12 +423,32 @@ export function createAppPackagesHost(
     if ((source.kind === 'adea' || source.kind === 'community') && source.keys.length === 0)
       return 'not_set_up'
     if (source.auth && !sources.auth(source)) return 'needs_token'
+    if (statuses.get(source.id) === 'ready' && !currentCatalog(source.id)) return 'invalid'
     return statuses.get(source.id) ?? 'not_checked'
+  }
+
+  function currentCatalog(sourceId: string): CatalogBody | undefined {
+    const entry = catalogs.get(sourceId)
+    const expires = entry?.catalog.expiresAt
+    if (
+      entry?.verified &&
+      expires !== undefined &&
+      Date.parse(expires) <= (options.now?.() ?? Date.now())
+    )
+      return undefined
+    return entry?.catalog
+  }
+
+  function sourceRevocation(sourceId: string, id: string, version: string) {
+    const revocations = knownRevocations.get(sourceId) ?? catalogs.get(sourceId)?.catalog.revoked
+    return revocations ? isRevoked({ revoked: revocations }, id, version) : null
   }
 
   async function refreshSource(source: AppSource): Promise<void> {
     const early = sourceStatus(source)
     if (early === 'not_set_up' || early === 'needs_token') return
+    const request = Symbol()
+    refreshing.set(source.id, request)
     let raw: unknown
     try {
       raw = await fetchJson(source.catalogUrl, {
@@ -415,6 +459,7 @@ export function createAppPackagesHost(
         maxBytes: MAX_CATALOG_BYTES,
       })
     } catch (error) {
+      if (refreshing.get(source.id) !== request) return
       statuses.set(
         source.id,
         error instanceof SourceFetchError && error.code === 'forbidden'
@@ -423,11 +468,14 @@ export function createAppPackagesHost(
       )
       return
     }
+    if (refreshing.get(source.id) !== request) return
+    const checkpoint = installer.catalogCheckpoint(source.id)
     const verified = verifyCatalog(raw, {
       source: source.id,
       keys: source.keys,
       now: options.now?.(),
-      lastSequence: installer.lastSequence(source.id),
+      lastSequence: checkpoint.sequence,
+      lastDigest: checkpoint.digest,
     })
     if (!verified.ok) {
       statuses.set(source.id, 'invalid')
@@ -435,8 +483,11 @@ export function createAppPackagesHost(
     }
     const catalog = verified.value.catalog
     // An unsigned catalog's sequence proves nothing, so it never raises the replay floor.
-    if (verified.value.verified) installer.recordSequence(source.id, catalog.sequence)
-    catalogs.set(source.id, catalog)
+    if (verified.value.verified) {
+      installer.recordCatalog(source.id, catalog.sequence, verified.value.digest, catalog.revoked)
+      knownRevocations.set(source.id, catalog.revoked)
+    }
+    catalogs.set(source.id, verified.value)
     statuses.set(source.id, 'ready')
     for (const app of installer.list()) {
       // Adea's revocations reach apps from every source; another source's only its own.
@@ -444,7 +495,7 @@ export function createAppPackagesHost(
       const revocation = isRevoked(catalog, app.id, app.version)
       if (!revocation) continue
       stopSidecars(app.id)
-      installer.uninstall(app.id, { keepData: true })
+      installer.uninstall(app.id, { keepData: true, revoke: true })
       revoked.push({ id: app.id, reason: revocation.reason })
     }
   }
@@ -456,8 +507,7 @@ export function createAppPackagesHost(
   /** Adea's revocation of this id (or this id and version), from the catalogs read so far. */
   function adeaRevocation(id: string, version: string) {
     for (const source of adeaSources()) {
-      const catalog = catalogs.get(source.id)
-      const revocation = catalog ? isRevoked(catalog, id, version) : null
+      const revocation = sourceRevocation(source.id, id, version)
       if (revocation) return revocation
     }
     return null
@@ -467,7 +517,7 @@ export function createAppPackagesHost(
   async function readAdeaRevocations(): Promise<void> {
     await Promise.all(
       adeaSources()
-        .filter((source) => !catalogs.has(source.id))
+        .filter((source) => !currentCatalog(source.id))
         .map((source) => refreshSource(source))
     )
   }
@@ -482,7 +532,7 @@ export function createAppPackagesHost(
     return (
       source !== undefined &&
       (source.kind === 'adea' || source.kind === 'private') &&
-      source.keys.length > 0
+      catalogs.get(sourceId)?.verified === true
     )
   }
 
@@ -496,7 +546,7 @@ export function createAppPackagesHost(
     const installed = new Map(installer.list().map((app) => [app.id, app]))
     const apps = new Map<string, AppLibraryApp>()
     for (const source of sources.list()) {
-      const catalog = catalogs.get(source.id)
+      const catalog = currentCatalog(source.id)
       if (!catalog) continue
       for (const id of new Set(catalog.apps.map((entry) => entry.id))) {
         if (apps.has(id)) continue
@@ -569,22 +619,49 @@ export function createAppPackagesHost(
   ): Promise<{ source: AppSource; catalog: CatalogBody }> {
     const source = sources.get(sourceId)
     if (!source) throw new Error('source_not_found')
-    if (!catalogs.has(source.id)) await refreshSource(source)
-    const catalog = catalogs.get(source.id)
-    if (!catalog) throw new Error(`source_${sourceStatus(source)}`)
+    if (!currentCatalog(source.id)) await refreshSource(source)
+    const catalog = currentCatalog(source.id)
+    if (!catalog)
+      throw new Error(catalogs.has(source.id) ? 'expired' : `source_${sourceStatus(source)}`)
     return { source, catalog }
   }
 
   async function installFrom(
     sourceId: string,
     id: string,
-    grants: readonly AppPermissionGrant[]
+    grants: readonly AppPermissionGrant[],
+    previous?: InstalledApp
   ): Promise<InstalledApp> {
     const { source, catalog } = await catalogFor(sourceId)
     const entry = latestEntry(catalog, id, options.adeaVersion)
     if (!entry) throw new Error('app_not_available')
     if (source.kind !== 'adea') await readAdeaRevocations()
     if (adeaRevocation(entry.id, entry.version)) throw new Error('app_revoked')
+    const checkCurrent = () => {
+      const current = installer.get(id)
+      if (!previous && current) throw new Error('already_installed')
+      if (
+        previous &&
+        (current?.source !== previous.source ||
+          current.version !== previous.version ||
+          current.grants.length !== previous.grants.length ||
+          !current.grants.every((grant) => previous.grants.includes(grant)))
+      )
+        throw new Error('app_not_available')
+      if (adeaRevocation(id, entry.version) || sourceRevocation(source.id, id, entry.version))
+        throw new Error('app_revoked')
+      const currentSourceCatalog = currentCatalog(source.id)
+      if (!currentSourceCatalog)
+        throw new Error(catalogs.has(source.id) ? 'expired' : 'app_not_available')
+      const currentEntry = latestEntry(currentSourceCatalog, id, options.adeaVersion)
+      if (
+        currentEntry?.version !== entry.version ||
+        currentEntry.sha256 !== entry.sha256 ||
+        currentEntry.manifestSha256 !== entry.manifestSha256
+      )
+        throw new Error('app_not_available')
+    }
+    checkCurrent()
     progress.set(id, { bytes: 0, total: entry.bytes })
     try {
       return await installer.install({
@@ -594,6 +671,10 @@ export function createAppPackagesHost(
         auth: sources.auth(source),
         grants,
         onProgress: (bytes, total) => progress.set(id, { bytes, total }),
+        beforeCommit: () => {
+          checkCurrent()
+          if (previous) stopSidecars(id)
+        },
       })
     } finally {
       progress.delete(id)
@@ -622,11 +703,11 @@ export function createAppPackagesHost(
       if (!repository || thirdPartyReleaseRepository(current.origin) !== repository)
         throw new InstallError('author_changed')
     }
-    stopSidecars(id)
     await installFrom(
       current.source,
       id,
-      current.grants.filter((grant) => entry.permissions.includes(grant))
+      current.grants.filter((grant) => entry.permissions.includes(grant)),
+      current
     )
     return state()
   }
@@ -660,6 +741,7 @@ export function createAppPackagesHost(
     const source = parseAppSource(raw)
     if (!source) throw new Error('source_invalid')
     sources.add(source, token)
+    refreshing.delete(source.id)
     catalogs.delete(source.id)
     statuses.delete(source.id)
     return state()
@@ -727,6 +809,7 @@ export function createAppPackagesHost(
       if (!source) throw new Error('link_invalid')
       const existing = sources.get(source.id)
       if (!existing) sources.add(source, null)
+      refreshing.delete(source.id)
       catalogs.delete(source.id)
       statuses.delete(source.id)
       await refreshSource(existing ?? source)
@@ -779,6 +862,7 @@ export function createAppPackagesHost(
   function removeSource(id: string): AppLibraryState {
     if (installer.list().some((app) => app.source === id)) throw new Error('source_in_use')
     sources.remove(id)
+    refreshing.delete(id)
     catalogs.delete(id)
     statuses.delete(id)
     return state()
@@ -789,6 +873,8 @@ export function createAppPackagesHost(
     return installer.list().flatMap((app) => {
       const entry = app.manifest.module?.entry
       if (app.manifest.kind !== 'module' || !entry || app.manifest.sdk === undefined) return []
+      if (adeaRevocation(app.id, app.version) || sourceRevocation(app.source, app.id, app.version))
+        return []
       if (!installer.verify(app.id).ok) return []
       const beside = `${entry.slice(0, -'.js'.length)}.css`
       const css =
@@ -800,8 +886,8 @@ export function createAppPackagesHost(
           version: app.version,
           name: app.manifest.name,
           sdk: app.manifest.sdk,
-          url: `${base}${entry}`,
-          ...(css ? { css: `${base}${css}` } : {}),
+          url: base + entry.split('/').map(encodeURIComponent).join('/'),
+          ...(css ? { css: base + css.split('/').map(encodeURIComponent).join('/') } : {}),
           base,
           grants: app.grants,
           ...(app.manifest.settings ? { settings: app.manifest.settings } : {}),
@@ -810,7 +896,7 @@ export function createAppPackagesHost(
     })
   }
 
-  /** Icons read this session, by hash; a read in flight is shared. */
+  /** A read in flight is shared; completed icons are cached on disk. */
   const icons = new Map<string, Promise<Buffer | null>>()
 
   /**
@@ -819,12 +905,19 @@ export function createAppPackagesHost(
    */
   function readIcon(source: AppSource, url: string, sha256: string, ext: string) {
     const file = join(options.root, 'icons', `${sha256}${ext}`)
-    let pending = icons.get(sha256)
+    const key = `${sha256}${ext}`
+    let pending = icons.get(key)
+    const valid = (data: Buffer) =>
+      sha256Of(data) === sha256 &&
+      (ext !== '.png' || data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE))
     if (!pending) {
       pending = (async () => {
         if (existsSync(file)) {
-          const kept = readFileSync(file)
-          if (sha256Of(kept) === sha256) return kept
+          const stat = lstatSync(file)
+          if (stat.isFile() && stat.size <= MAX_CATALOG_ICON_BYTES) {
+            const kept = readFileSync(file)
+            if (valid(kept)) return kept
+          }
         }
         const data = await fetchBytes(downloadableUrl(new URL(url, source.catalogUrl)), {
           fetch: options.fetch,
@@ -833,16 +926,12 @@ export function createAppPackagesHost(
           timeoutMs: 20_000,
           maxBytes: MAX_CATALOG_ICON_BYTES,
         })
-        if (sha256Of(data) !== sha256) return null
-        mkdirSync(join(options.root, 'icons'), { recursive: true })
-        writeFileSync(file, data)
+        if (!valid(data)) return null
+        writeFileDurably(file, data)
         return data
       })().catch(() => null)
-      icons.set(sha256, pending)
-      // A failed read is tried again the next time the App Library asks.
-      void pending.then((data) => {
-        if (!data) icons.delete(sha256)
-      })
+      icons.set(key, pending)
+      void pending.then(() => icons.delete(key))
     }
     return pending
   }
@@ -853,10 +942,17 @@ export function createAppPackagesHost(
     const [sourceId, id, version, ...rest] = pathname.slice(APP_ICON_ROUTE_PREFIX.length).split('/')
     if (!sourceId || !id || !version || rest.length > 0) return notFound()
     const source = sources.get(sourceId)
-    const entry = catalogs
-      .get(sourceId)
-      ?.apps.find((candidate) => candidate.id === id && candidate.version === version)
-    if (!source || !entry?.icon || !entry.iconSha256) return notFound()
+    const entry = currentCatalog(sourceId)?.apps.find(
+      (candidate) => candidate.id === id && candidate.version === version
+    )
+    if (
+      !source ||
+      !entry?.icon ||
+      !entry.iconSha256 ||
+      adeaRevocation(id, version) ||
+      sourceRevocation(sourceId, id, version)
+    )
+      return notFound()
     const ext = extname(entry.icon).toLowerCase()
     if (!ICON_TYPES.has(ext)) return notFound()
     const data = await readIcon(source, entry.icon, entry.iconSha256, ext)
@@ -866,7 +962,7 @@ export function createAppPackagesHost(
         'content-type': CONTENT_TYPES[ext]!,
         'x-content-type-options': 'nosniff',
         // An SVG opened on its own runs nothing.
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+        'content-security-policy': SVG_DOCUMENT_POLICY,
         'cache-control': 'private, max-age=86400',
       },
     })
@@ -876,17 +972,34 @@ export function createAppPackagesHost(
   function serve(pathname: string): Response {
     if (!pathname.startsWith(APP_ROUTE_PREFIX)) return notFound()
     const [id, version, ...rest] = pathname.slice(APP_ROUTE_PREFIX.length).split('/')
-    const path = rest.join('/')
-    if (!id || !isAppId(id) || !version || !path) return notFound()
+    if (!id || !isAppId(id) || !version) return notFound()
+    let path: string
+    try {
+      const segments = rest.map(decodeURIComponent)
+      if (segments.some((segment) => segment.includes('/'))) return notFound()
+      path = segments.join('/')
+    } catch {
+      return notFound()
+    }
+    if (!isPackagePath(path)) return notFound()
     const app = installer.get(id)
-    if (!app || app.version !== version || !Object.hasOwn(app.files, path)) return notFound()
-    if (!installer.verify(id).ok) return notFound()
-    const body = readFileSync(join(installer.packageDir(id, version), ...path.split('/')))
-    return new Response(body, {
+    if (
+      !app ||
+      app.version !== version ||
+      adeaRevocation(id, version) ||
+      sourceRevocation(app.source, id, version)
+    )
+      return notFound()
+    const extension = extname(path).toLowerCase()
+    const asset = installer.asset(app, path)
+    if (!asset) return notFound()
+    return new Response(asset.body, {
       headers: {
-        'content-type': CONTENT_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream',
+        'content-type': CONTENT_TYPES[extension] ?? 'application/octet-stream',
+        'content-length': String(asset.bytes),
         'x-content-type-options': 'nosniff',
         'cache-control': 'no-cache',
+        ...(extension === '.svg' ? { 'content-security-policy': SVG_DOCUMENT_POLICY } : {}),
       },
     })
   }
@@ -926,7 +1039,8 @@ export function createAppPackagesHost(
     },
     set(id: string, key: unknown, value: unknown): void {
       checkSecretKey(id, key)
-      if (typeof value !== 'string' || value === '') throw new Error('secret_value_invalid')
+      if (typeof value !== 'string' || value === '' || value.includes('\0'))
+        throw new Error('secret_value_invalid')
       if (Buffer.byteLength(value) > SECRET_MAX_BYTES) throw new Error('secret_value_too_large')
       const names = secretNames(id)
       if (names.some((name) => name !== key && appSecretEnvName(name) === appSecretEnvName(key)))
@@ -965,8 +1079,8 @@ export function createAppPackagesHost(
       if (declared && !declared.some((field) => field.key === key && field.type === 'secret'))
         continue
       try {
-        const value = options.vault.get(secretService, `${id}/${key}`)
-        if (value) env[appSecretEnvName(key)] = value.toString('utf8')
+        const value = options.vault.get(secretService, `${id}/${key}`)?.toString('utf8')
+        if (value && !value.includes('\0')) env[appSecretEnvName(key)] = value
       } catch {
         // The credential store is unavailable: the sidecar starts without this secret.
       }
@@ -1024,7 +1138,16 @@ export function createAppPackagesHost(
   function startSidecar(id: string, project?: string): Promise<SidecarState> {
     const app = installer.get(id)
     const sidecar = app?.manifest.sidecar
-    if (!app || !sidecar) return Promise.resolve({ status: 'unavailable' })
+    if (
+      !app ||
+      !sidecar ||
+      off.has(id) ||
+      adeaRevocation(id, app.version) ||
+      sourceRevocation(app.source, id, app.version)
+    )
+      return Promise.resolve({ status: 'unavailable' })
+    if (!isSidecarCommand(sidecar.command))
+      return Promise.resolve({ status: 'failed', message: 'sidecar_command_invalid' })
     const key = sidecarKey(id, project)
     const existing = sidecars.get(key)
     if (existing && existing.state.status !== 'failed') return existing.ready
@@ -1055,6 +1178,7 @@ export function createAppPackagesHost(
       ADEA_APP_STORAGE_FILE: join(dataDir, APP_STORAGE_FILE),
       ADEA_APP_PACKAGE_DIR: dir,
       ADEA_APP_GRANTS: app.grants.join(','),
+      ...(root ? { ADEA_APP_PROJECT_ROOT: root } : {}),
     })
     const record: {
       app: string
@@ -1111,7 +1235,10 @@ export function createAppPackagesHost(
     const key = sidecarKey(id, project)
     const record = sidecars.get(key)
     sidecars.delete(key)
-    record?.process?.stop()
+    if (record) {
+      record.state = { status: 'unavailable' }
+      record.process?.stop()
+    }
   }
 
   /** Stops the app's sidecar and starts a fresh one, which reads current settings and secrets. */
@@ -1157,6 +1284,7 @@ export function createAppPackagesHost(
     for (const [key, record] of sidecars) {
       if (id !== undefined && !key.startsWith(`${id}\u0000`)) continue
       sidecars.delete(key)
+      record.state = { status: 'unavailable' }
       record.process?.stop()
     }
   }

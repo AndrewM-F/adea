@@ -55,8 +55,9 @@ export function sidecarContext(
   const id = env.ADEA_APP_ID
   const dataDir = env.ADEA_APP_DATA_DIR
   if (!id || !dataDir) throw new AppSidecarError('not started by Adea (ADEA_APP_ID is not set)')
-  const at = argv.indexOf('--root')
-  const root = at >= 0 ? argv[at + 1] : undefined
+  const at = argv.lastIndexOf('--root')
+  // Older Adea hosts append the resolved root to the manifest's arguments.
+  const root = env.ADEA_APP_PROJECT_ROOT ?? (at >= 0 ? argv[at + 1] : undefined)
   return Object.freeze({
     id,
     dataDir,

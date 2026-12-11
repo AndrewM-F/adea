@@ -5,8 +5,15 @@ import { HOST_MODULES } from '../../src/host-modules'
 import { SHARED_MODULE_EXPORTS } from '../../src/shared-module-exports'
 import { SHARED_MODULE_SPECIFIERS } from '../../src/shared-modules'
 
-/** Solid and @solidjs/web offer their client API, lucide some icons; the rest offer everything. */
-const CURATED = new Set(['solid-js', '@solidjs/web', '@lucide/solid'])
+/** These modules keep selected host-only or unused exports out of the installed-app bridge. */
+const CURATED = new Set(['solid-js', '@solidjs/web', '@lucide/solid', '@adea-ai/app-sdk'])
+
+test('an installed module has no SDK mutations for the shell registry', () => {
+  const sdk = HOST_MODULES['@adea-ai/app-sdk']
+  expect(sdk.registeredApps).toBeFunction()
+  expect(sdk.registerApps).toBeUndefined()
+  expect(sdk.unregisterApp).toBeUndefined()
+})
 
 test('the static export table covers every shared module', () => {
   expect(Object.keys(SHARED_MODULE_EXPORTS).toSorted()).toEqual(

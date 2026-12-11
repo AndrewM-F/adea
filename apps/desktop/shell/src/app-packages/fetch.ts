@@ -5,6 +5,8 @@
 import { createHash } from 'node:crypto'
 import { closeSync, openSync, writeSync } from 'node:fs'
 
+import { downloadableUrl } from './catalog'
+
 export type SourceAuth = Readonly<{ header: string; value: string }>
 
 export type SourceFetchOptions = Readonly<{
@@ -33,7 +35,8 @@ export class SourceFetchError extends Error {
 
 async function request(url: string, options: SourceFetchOptions): Promise<Response> {
   const fetcher = options.fetch ?? fetch
-  let current = new URL(url)
+  let current = new URL(downloadableUrl(new URL(url)))
+  const signal = AbortSignal.timeout(options.timeoutMs)
   for (let hop = 0; hop < 6; hop++) {
     const headers: Record<string, string> = {}
     if (options.auth && options.authOrigin && current.origin === options.authOrigin)
@@ -43,7 +46,7 @@ async function request(url: string, options: SourceFetchOptions): Promise<Respon
       response = await fetcher(current, {
         headers,
         redirect: 'manual',
-        signal: AbortSignal.timeout(options.timeoutMs),
+        signal,
       })
     } catch {
       throw new SourceFetchError('unreachable')
@@ -52,16 +55,22 @@ async function request(url: string, options: SourceFetchOptions): Promise<Respon
       const location = response.headers.get('location')
       await response.body?.cancel()
       if (!location) throw new SourceFetchError('http_error', response.status)
-      const next = new URL(location, current)
-      if (next.protocol !== 'https:' && current.protocol === 'https:')
+      try {
+        const next = new URL(downloadableUrl(new URL(location, current)))
+        if (current.protocol === 'https:' && next.protocol !== 'https:') throw new Error()
+        current = next
+      } catch {
         throw new SourceFetchError('http_error', response.status)
-      current = next
+      }
       continue
     }
-    if (response.status === 404) throw new SourceFetchError('not_found', 404)
-    if (response.status === 401 || response.status === 403)
-      throw new SourceFetchError('forbidden', response.status)
-    if (!response.ok) throw new SourceFetchError('http_error', response.status)
+    if (!response.ok) {
+      await response.body?.cancel()
+      if (response.status === 404) throw new SourceFetchError('not_found', 404)
+      if (response.status === 401 || response.status === 403)
+        throw new SourceFetchError('forbidden', response.status)
+      throw new SourceFetchError('http_error', response.status)
+    }
     const length = Number(response.headers.get('content-length') ?? Number.NaN)
     if (Number.isFinite(length) && length > options.maxBytes) {
       await response.body?.cancel()

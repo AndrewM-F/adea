@@ -206,6 +206,41 @@ describe('host calls', () => {
     expect(host.assetUrl('a.svg')).toBeUndefined()
   })
 
+  test('host notifications, project access and supplied clipboard require their grants', async () => {
+    const calls: string[] = []
+    const grants = new Set<string>()
+    const project = { id: 'project', root: '/workspace', name: 'Workspace' }
+    const host = createAppHost({
+      app: { id: 'example.notes', name: 'Notes' },
+      granted: (permission) => grants.has(permission),
+      project: () => project,
+      notify: (notice) => {
+        calls.push(notice.title)
+      },
+      clipboard: {
+        readText: async () => 'clipboard contents',
+        writeText: async (value) => {
+          calls.push(value)
+        },
+      },
+    })
+    host.notify({ title: 'Hidden' })
+    expect(host.project()).toBeUndefined()
+    await expect(host.clipboard.readText()).rejects.toBeInstanceOf(AppHostError)
+    await expect(host.clipboard.writeText('Hidden')).rejects.toBeInstanceOf(AppHostError)
+    expect(calls).toEqual([])
+
+    grants.add('project-files')
+    grants.add('notifications')
+    grants.add('clipboard-read')
+    grants.add('clipboard-write')
+    host.notify({ title: 'Visible' })
+    expect(host.project()).toEqual(project)
+    expect(await host.clipboard.readText()).toBe('clipboard contents')
+    await host.clipboard.writeText('Copied')
+    expect(calls).toEqual(['Visible', 'Copied'])
+  })
+
   test('sidecarFetch waits for the sidecar, then calls its port with its token', async () => {
     let state: { status: 'starting' } | { status: 'running'; info: Record<string, unknown> } = {
       status: 'starting',

@@ -119,6 +119,7 @@ export function parseAppSource(raw: unknown): AppSource | null {
   const keys: CatalogKey[] = []
   for (const key of rawKeys) {
     if (!isRecord(key) || typeof key.keyId !== 'string' || !KEY_ID.test(key.keyId)) return null
+    if (keys.some((existing) => existing.keyId === key.keyId)) return null
     if (typeof key.publicKey !== 'string' || Buffer.from(key.publicKey, 'base64').length !== 32)
       return null
     keys.push(Object.freeze({ keyId: key.keyId, publicKey: key.publicKey }))
@@ -199,10 +200,19 @@ export function createAppSourceStore(
     add(source: AppSource, token: string | null): void {
       if (options.builtIn.some((builtIn) => builtIn.id === source.id))
         throw new Error('source_reserved')
-      write([...added().filter((existing) => existing.id !== source.id), source])
+      const existingSources = added()
+      const existing = existingSources.find((item) => item.id === source.id)
+      if (
+        existing &&
+        (new URL(existing.catalogUrl).origin !== new URL(source.catalogUrl).origin ||
+          existing.auth !== source.auth)
+      )
+        options.vault.delete(APP_SOURCE_TOKEN_SERVICE, source.id)
+      write([...existingSources.filter((item) => item.id !== source.id), source])
       if (token) options.vault.set(APP_SOURCE_TOKEN_SERVICE, source.id, Buffer.from(token, 'utf8'))
     },
     remove(id: string): void {
+      if (options.builtIn.some((builtIn) => builtIn.id === id)) throw new Error('source_reserved')
       write(added().filter((existing) => existing.id !== id))
       options.vault.delete(APP_SOURCE_TOKEN_SERVICE, id)
     },
