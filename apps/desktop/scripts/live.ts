@@ -361,9 +361,9 @@ const onShellSourceChange = createShellRestarter({
 // Shell (main process) edits cannot hot-reload; restart the shell on change unless `dev.pull`
 // is actively fast-forwarding and installing dependencies (in which case `dev.pull` triggers
 // the exact restart once install + dep build finish).
-shellWatcher = watch(join(shellRoot, 'src'), { recursive: true }, (event, filename) => {
+shellWatcher = watch(join(shellRoot, 'src'), { recursive: true }, (_event, filename) => {
   if (isPullLockActive(pullLockPath)) return
-  onShellSourceChange(event, filename)
+  onShellSourceChange(filename)
 })
 
 function shutdown(code: number): void {
