@@ -91,6 +91,60 @@ describe('detectTerminalProgram', () => {
     expect(id('npx @openai/codex')).toBe('codex')
   })
 
+  // Dec 11: `sbx` (Docker Sandboxes, which ADEA's sandbox panes run) and many more apps had no tile.
+  test.each([
+    ['sbx ls', 'docker', 'Docker Sandboxes'],
+    ['sbx run claude', 'docker', 'Docker Sandboxes'],
+    ['sbx exec -it adea-1 tmux new-session -A', 'docker', 'Docker Sandboxes'],
+    ['docker sandbox run claude', 'docker', 'Docker Sandboxes'],
+    ['docker buildx build .', 'docker', 'Docker Buildx'],
+    ['minikube start', 'kubernetes', 'minikube'],
+    ['stern api', 'kubernetes', 'stern'],
+    ['oc get pods', 'openshift', 'OpenShift'],
+    ['colima start', 'lima', 'Colima'],
+    ['next dev', 'nextjs', 'Next.js'],
+    ['vitest --watch', 'vitest', 'Vitest'],
+    ['bunx playwright test', 'playwright', 'Playwright'],
+    ['npx @biomejs/biome check', 'biome', 'Biome'],
+    ['tsc -w', 'typescript', 'TypeScript'],
+    ['cargo tauri dev', 'tauri', 'Tauri'],
+    ['php artisan serve', 'laravel', 'Laravel'],
+    ['python manage.py runserver', 'django', 'Django'],
+    ['pytest -x', 'pytest', 'pytest'],
+    ['mvn package', 'maven', 'Maven'],
+    ['rg TODO', 'ripgrep', 'ripgrep'],
+    ['hyperfine "bun test"', 'benchmark', 'hyperfine'],
+    ['mprocs', 'process-runner', 'mprocs'],
+    ['just dev', 'just', 'just'],
+    ['tail -f server.log', 'journal', 'tail'],
+    ['ping 1.1.1.1', 'gping', 'ping'],
+    ['dig adea.dev', 'dns', 'dig'],
+    ['wget https://example.com/x.tgz', 'download', 'Wget'],
+    ['nvidia-smi -l 1', 'nvtop', 'nvidia-smi'],
+    ['systemctl status sshd', 'systemd', 'systemctl'],
+    ['wg-quick up wg0', 'wireguard', 'WireGuard'],
+    ['qemu-system-x86_64 -m 4G', 'qemu', 'QEMU'],
+    ['gpg --decrypt x.gpg', 'gnupg', 'GnuPG'],
+    ['flatpak update', 'flatpak', 'Flatpak'],
+    ['valkey-cli', 'valkey', 'Valkey'],
+    ['kcat -b localhost:9092 -C -t events', 'kafka', 'kcat'],
+    ['typst watch doc.typ', 'typst', 'Typst'],
+    ['ghostty', 'ghostty', 'Ghostty'],
+    ['ollama run llama3', 'ollama', 'Ollama'],
+  ])('%s is %s', (line, expected, name) => {
+    const program = detectTerminalProgram(line)
+    expect(program?.id).toBe(expected)
+    expect(program?.name).toBe(name)
+  })
+
+  test('names a program through secret and proxy runners', () => {
+    expect(id('op run --env-file .env -- bun dev')).toBe('bun')
+    expect(id('doppler run -- vite')).toBe('vite')
+    expect(id('aws-vault exec prod -- terraform plan')).toBe('terraform')
+    expect(id('torsocks lynx https://example.com')).toBe('web-browser')
+    expect(id('proxychains4 -q nmap -sT host')).toBe('network-scan')
+  })
+
   test('an unknown command names nothing', () => {
     expect(detectTerminalProgram('./my-script --flag')).toBeUndefined()
     expect(detectTerminalProgram('')).toBeUndefined()
@@ -115,6 +169,12 @@ describe('terminalProgram', () => {
       'posting'
     )
     expect(terminalProgram({ command: './run.sh', foreground: 'bash' })).toBeUndefined()
+  })
+
+  test('a Sandbox pane shows the guest program, and Docker Sandboxes at its prompt', () => {
+    expect(terminalProgram({ command: 'nvim app.ts', foreground: 'sbx' })?.id).toBe('neovim')
+    expect(terminalProgram({ foreground: 'sbx' })?.name).toBe('Docker Sandboxes')
+    expect(terminalProgram({ command: 'sbx ls', foreground: 'sbx' })?.name).toBe('Docker Sandboxes')
   })
 
   test('an agent the command line names stays named', () => {
