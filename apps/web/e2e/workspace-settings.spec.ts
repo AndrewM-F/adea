@@ -628,7 +628,7 @@ const KEY_SECRET_CANARY = 'canary-provider-key-0b7e'
 async function openControlPlaneHarness(
   page: Page,
   mode: 'scoped' | 'unavailable',
-  section: 'providers',
+  section: 'providers' | 'octy',
   options: { connections?: boolean; modelSeed?: 'registered' } = {}
 ): Promise<void> {
   const path = '/__workspace-settings'
@@ -1184,7 +1184,8 @@ test('opening another workspace settings section resets its panel scroll positio
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 540 })
-  await openControlPlaneHarness(page, 'scoped', 'providers')
+  // Octy (agent models, who pays, Pi host) is the tall machine section since Providers lost its models.
+  await openControlPlaneHarness(page, 'scoped', 'octy')
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   // The shared settings layout scrolls its panels in one viewport beside the navigation.
   const scrollport = dialog.locator('[data-slot="settings-layout-panels"]')

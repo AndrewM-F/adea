@@ -70,9 +70,13 @@ test('no account: add a provider from the list, and its models are ready to choo
   })
   await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
 
+  // The models agents use are in Octy's own section, right after Providers.
+  await dialog.getByRole('tab', { name: 'Octy', exact: true }).click()
+  const octy = dialog.getByRole('tabpanel', { name: 'Octy', exact: true })
+  await expect(octy.getByRole('heading', { name: 'Agent models' })).toBeVisible()
   for (const role of [/^Lead\b/u, /^Threads\b/u, /^Direct sessions\b/u]) {
     // The default-model trigger is a select-only combobox.
-    const trigger = panel.getByRole('combobox', { name: role })
+    const trigger = octy.getByRole('combobox', { name: role })
     await expectReachable(trigger)
     await trigger.click()
     await page
