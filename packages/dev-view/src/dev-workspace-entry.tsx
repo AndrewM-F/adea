@@ -93,7 +93,6 @@ import {
   createSandboxRestartWatch,
   restartSandbox,
   sandboxGuestPending as sandboxGuestPendingFor,
-  sandboxPaneRuntime,
   sandboxTerminalEndedOnItsOwn,
 } from './execution/sandbox-session'
 import {
@@ -2366,12 +2365,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 () => (
                   <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
                     <RuntimeTerminalPane
-                      // A Sandbox session's pane runs no harnesses: its agent menu says so.
-                      runtime={
-                        sandboxGuestFor(current.runtimeSessionId)
-                          ? sandboxPaneRuntime(props.runtime)
-                          : props.runtime
-                      }
+                      // A Sandbox session's agent menu types the harness into the guest's shell,
+                      // which runs the sandbox's own install.
+                      runtime={props.runtime}
                       scope={current.scope}
                       runtimeSessionId={current.runtimeSessionId}
                       worktreeId={current.worktreeId}
@@ -2458,6 +2454,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         pendingStarts.progress().get(selectedProject() ?? '') ??
         (sandboxPreparing() ? 'Preparing sandbox' : undefined)
       }
+      // Only a sandbox's start reports progress, so a line on show is a sandbox being made.
+      sandbox={pendingStarts.progress().has(selectedProject() ?? '') || sandboxPreparing()}
     />
   )
   // A project whose session is being started shows its terminal coming, not a "no session" page.
@@ -3438,6 +3436,20 @@ function FileSourceControlSlot(props: {
   // Memos, so a width change (a new preference object per resize step) never re-creates the pane.
   const runtimeReady = createMemo(() => props.runtime.state().status === 'ready')
   const shownPane = createMemo(() => props.visiblePane?.pane)
+  // The pane body reads only these memos. Reading the props themselves tracked the signals behind
+  // them: a Sandbox session's context is read again every 10 seconds (each read a new object), and
+  // `guestPending` reads it, so every read built a new Files pane and the tree reloaded.
+  const guestWaiting = createMemo(() => props.guestPending === true)
+  const location = createMemo(() => props.location)
+  const paneScope = createMemo(() => props.scope, {
+    equals: (previous, next) =>
+      previous === next ||
+      (previous !== undefined &&
+        next !== undefined &&
+        previous.accountId === next.accountId &&
+        previous.workspaceId === next.workspaceId &&
+        previous.runtimeNodeId === next.runtimeNodeId),
+  })
   const isFileSourceControlSlot = () =>
     props.panes.some((item) => item.pane === 'files') &&
     props.panes.some((item) => item.pane === 'source_control')
@@ -3488,8 +3500,8 @@ function FileSourceControlSlot(props: {
   }
   const barIcon = () => (props.location || shownPane() === 'files' ? 'folder' : 'branch')
   const paneBody = (pane: DevUtilityPane) => {
-    const folder = props.location
-    const scope = props.scope
+    const folder = location()
+    const scope = paneScope()
     if (runtimeReady() && folder && scope && (pane === 'files' || pane === 'source_control')) {
       const label = locationFolderLabel(folder)
       return (
@@ -3519,7 +3531,7 @@ function FileSourceControlSlot(props: {
     if (runtimeReady() && label !== undefined && (pane === 'files' || pane === 'source_control'))
       return <SessionToolState label={label} action={props.sessionToolAction?.()} />
     // A Sandbox session's guest has not answered: nothing is read from the host meanwhile.
-    if (props.guestPending && (pane === 'files' || pane === 'source_control'))
+    if (guestWaiting() && (pane === 'files' || pane === 'source_control'))
       return <LoadingIndicator label="Loading" />
     if (pane === 'files') {
       return runtimeReady() ? (

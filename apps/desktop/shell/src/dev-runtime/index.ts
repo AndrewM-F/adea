@@ -181,6 +181,7 @@ import { createGitRemoteEnvResolver } from './connections/transport-env'
 import { createPiSessionResolver } from './pi-sessions/resolver'
 import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
 import { createHostExecutionProviders, type HostExecutionProviders } from './execution'
+import { readSandboxKits, readSandboxSource } from './execution/sandbox/preferences'
 import { createSbxRunner, findSbx } from './execution/sandbox/sbx'
 import { registerSandboxRuntime } from './execution/sandbox/register'
 import { createSandboxSessions, type SandboxSessions } from './execution/sandbox/sessions'
@@ -1210,14 +1211,14 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           // A Sandbox session's terminals are panes in its guest (adea#329), never host shells.
           sandbox: {
             isSandboxSession: (id) => sandboxSessions?.isSandboxSession(id) === true,
-            launch: (id, terminalId, live) => {
+            launch: (id, terminalId, live, wrapper) => {
               if (!sandboxSessions)
                 return Promise.reject({
                   code: 'capability_unavailable',
                   retryable: false,
                   message: 'Sandboxes are not available on this machine.',
                 } satisfies DevError)
-              return sandboxSessions.terminalLaunch(id, terminalId, live)
+              return sandboxSessions.terminalLaunch(id, terminalId, live, wrapper)
             },
           },
           // A shell (New terminal, or the fallback when a harness is refused) re-proves the root too.
@@ -1459,6 +1460,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             ),
             handoffDir: join(input.dataDir, 'dev-runtime', 'sandboxes', 'handoff'),
             git: (args, cwd) => runGit(args, { cwd, timeoutMs: 120_000 }),
+            // A Worktree-sourced sandbox's host worktree goes where Worktree sessions' go.
+            worktreeBaseDir: (root) => worktrees.baseDirFor({ id: '', canonicalRoot: root }),
           },
         })
       : undefined
@@ -1469,6 +1472,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       session: (id) => projectSession?.getSession(id),
       basePath: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot,
       sbxExecutable: () => findSbx(),
+      source: () => readSandboxSource(input.dataDir),
+      kits: () => readSandboxKits(input.dataDir),
     })
     registerSandboxRuntime({ authority: input.authority, sessions: sandboxSessions })
     // Half-made sandboxes a failed create could not remove (#336 Q15) are removed on start.

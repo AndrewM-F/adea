@@ -35,6 +35,7 @@ import { createInputAuthority, fencedWrite, type InputFence } from './input-auth
 import { prepareCredentialLaunch } from './launch-credential'
 import {
   createHarnessShellWatcher,
+  guestHarnessCommand,
   harnessCommandLine,
   type HarnessShellWatcher,
 } from './harness-in-shell'
@@ -49,6 +50,7 @@ import {
   isShellStateEvent,
   posixIntegratedShell,
   rememberShellState,
+  type GuestBashWrapper,
   type PromptMode,
   type ShellIntegration,
   type VerifiedShellEvent,
@@ -95,16 +97,26 @@ export type RegisterTerminalRuntimeInput = {
   assertWorktreeRoot?: (worktreeId: string) => void
   /**
    * Sandbox sessions (adea#329): a terminal of one runs the provider's pane launch on a host PTY
-   * (`sbx exec -it <name> tmux new-session -A ...`), never a host shell. `launch` is told the
-   * session's terminals that are still running, so a pane whose terminal is gone is reattached.
+   * (`sbx exec -it <name> bash ...`, with ADEA's wrapper when `wrapper` is given), never a host
+   * shell. `launch` is told the session's terminals that are still running.
    */
   sandbox?: Readonly<{
     isSandboxSession(runtimeSessionId: string): boolean
     launch(
       runtimeSessionId: string,
       terminalId: string,
-      liveTerminalIds: readonly string[]
-    ): Promise<Readonly<{ argv: readonly string[]; env: Readonly<Record<string, string>> }>>
+      liveTerminalIds: readonly string[],
+      wrapper?: GuestBashWrapper
+    ): Promise<
+      Readonly<{
+        argv: readonly string[]
+        env: Readonly<Record<string, string>>
+        /** Whether the guest shell runs ADEA's wrapper. */
+        wrapped?: boolean
+        /** The pane's folder in the guest. */
+        cwd?: string
+      }>
+    >
   }>
   /** An approved root on an SSH machine, proven on the machine: where a remote terminal may run. */
   resolveMachineRoot?: (
@@ -411,6 +423,19 @@ export function scanSubmittedText(
   return { pending, submitted }
 }
 
+/**
+ * A sandbox pane's wrapped guest shell, read from the host PTY's argv (`sbx exec -it ... -w
+ * <guest folder> ... bash --init-file ...`): its folder in the guest. Undefined for any other
+ * terminal.
+ */
+function sandboxPaneShell(argv: readonly string[]): Readonly<{ cwd: string }> | undefined {
+  const program = argv.find((word) => /(^|[\\/])sbx(\.exe)?$/.test(word))
+  if (!program || !argv.includes('--init-file')) return undefined
+  const at = argv.indexOf('-w')
+  const cwd = at >= 0 ? argv[at + 1] : undefined
+  return cwd?.startsWith('/') ? { cwd } : undefined
+}
+
 export function registerTerminalRuntime(
   input: RegisterTerminalRuntimeInput
 ): TerminalRuntimeRegistration {
@@ -450,12 +475,14 @@ export function registerTerminalRuntime(
     if (integration()?.launched?.(entry.terminalId) !== true) return known
     const program = entry.core.argv[0]
     if (!program) return known
-    const cwd = entry.core.foreground?.cwd || entry.core.cwd
+    // A sandbox pane's shell runs in the guest: its folder is the guest's, never a host path.
+    const guest = sandboxPaneShell(entry.core.argv)
+    const cwd = guest?.cwd ?? (entry.core.foreground?.cwd || entry.core.cwd)
     const seeded = initialShellState({
-      shell: shellKindOf(program),
+      shell: guest ? 'bash' : shellKindOf(program),
       promptMode: 'adea',
       cwd,
-      branch: readGitBranch(cwd),
+      branch: guest ? undefined : readGitBranch(cwd),
       command: foregroundProgramLabel(entry.core),
     })
     terminalShellState.set(entry.terminalId, seeded)
@@ -1589,14 +1616,19 @@ export function registerTerminalRuntime(
     runtimeSessionId: string,
     worktreeId: string,
     cwd: string,
-    body: Readonly<Record<string, unknown>>
+    body: Readonly<Record<string, unknown>>,
+    terminalId: string = randomUUID()
   ): Promise<TerminalRecord> {
-    const terminalId = randomUUID()
     const live = backend
       .list()
       .filter((entry) => entry.runtimeSessionId === runtimeSessionId && stateOf(entry) !== 'exited')
       .map((entry) => entry.terminalId)
-    const launch = await input.sandbox!.launch(runtimeSessionId, terminalId, live)
+    // The guest's bash runs ADEA's wrapper, so the pane is the normal terminal view (blocks,
+    // command input), its events checked against this terminal's key like a host shell's.
+    const promptMode: PromptMode = body.promptMode === 'shell' ? 'shell' : 'adea'
+    const wrapper = integration()?.guestBash?.({ terminalId, promptMode })
+    const launch = await input.sandbox!.launch(runtimeSessionId, terminalId, live, wrapper)
+    if (!launch.wrapped) integration()?.forget(terminalId)
     try {
       const created = await backend.create({
         terminalId,
@@ -1609,6 +1641,11 @@ export function registerTerminalRuntime(
         keep: false,
       })
       inputAuthorityFor(terminalId)
+      if (launch.wrapped && launch.cwd && !terminalShellState.has(terminalId))
+        terminalShellState.set(
+          terminalId,
+          initialShellState({ shell: 'bash', promptMode, cwd: launch.cwd })
+        )
       return recordFor(backend.get(terminalId) ?? created)
     } catch (error) {
       throw coreFailure(error)
@@ -1631,13 +1668,9 @@ export function registerTerminalRuntime(
     if (request.shell.length === 0 || request.shell.includes('\0')) {
       return { ok: false, code: 'identity_mismatch', message: 'harness executable is unresolved' }
     }
-    // A harness of a Sandbox session would run on the host: it is not offered there (adea#329).
+    // A Sandbox session's harness runs in its sandbox: typed at the guest shell's first prompt.
     if (input.sandbox?.isSandboxSession(request.runtimeSessionId))
-      return {
-        ok: false,
-        code: 'capability_unavailable',
-        message: 'Harnesses do not run in a sandbox yet.',
-      }
+      return spawnSandboxHarness(request)
     const cwd = input.resolveWorktreeRoot(request.worktreeId)
     if (cwd === null) {
       return {
@@ -1721,6 +1754,106 @@ export function registerTerminalRuntime(
     return launch ? { ...launch, shellProfileId: shell.id } : null
   }
 
+  /**
+   * Types a harness at a wrapped shell's first prompt and ends the run when the shell's verified
+   * events say the harness finished. The terminal itself lives on.
+   */
+  function watchHarnessShell(
+    terminalId: string,
+    generation: number,
+    key: string,
+    command: string
+  ): void {
+    const watcher = createHarnessShellWatcher({
+      key,
+      command,
+      write: (text) =>
+        void backend.write(terminalId, new TextEncoder().encode(text)).catch(() => undefined),
+      // The harness quit and the shell is back at its prompt: the run ends with the status the
+      // wrapper verified, as a program's exit would end it. The terminal lives on.
+      onEnded: (exitCode) => {
+        stopHarnessWatcher(terminalId)
+        notifyExit({ terminalId, generation, exitCode })
+      },
+      // The host's viewer sees the harness start and finish even with no pane attached; a pane
+      // attaching mid-run is told it runs (encodeShellState) instead of showing its prompt input.
+      onEvent: (event) => rememberTerminalShellEvent(terminalId, event),
+      ...(input.harnessShellReadyTimeoutMs !== undefined
+        ? { readyTimeoutMs: input.harnessShellReadyTimeoutMs }
+        : {}),
+    })
+    let detach: () => void = () => undefined
+    harnessWatchers.set(terminalId, { watcher, detach: () => detach() })
+    // A viewer of the host's own, so the prompt and the exit are seen with no pane open.
+    void backend
+      .attach(terminalId, {
+        onData: (bytes) => watcher.onData(bytes),
+        onClose: () => undefined,
+      })
+      .then((viewer) => {
+        if (harnessWatchers.get(terminalId)?.watcher === watcher) detach = () => viewer.detach()
+        else viewer.detach()
+      })
+      .catch(() => undefined)
+  }
+
+  /**
+   * A Sandbox session's harness: a new sandbox terminal (the guest's bash under ADEA's wrapper)
+   * with the harness typed at its first prompt, by its command name: the sandbox has its own
+   * install (Settings › Machines › Execution › Sandbox agents), never the host's executable path.
+   * The host's harness environment stays on the host.
+   */
+  async function spawnSandboxHarness(
+    request: Parameters<TerminalRuntimeRegistration['spawnHarnessTerminal']>[0]
+  ): Promise<
+    | { ok: true; terminalId: string; terminalGeneration: number }
+    | { ok: false; code: DevError['code']; message: string }
+  > {
+    if (request.launchCredential)
+      return {
+        ok: false,
+        code: 'capability_unavailable',
+        message: 'Workspace harness accounts do not reach a sandbox. Sign in inside it once.',
+      }
+    const cwd = input.resolveWorktreeRoot(request.worktreeId)
+    if (cwd === null)
+      return {
+        ok: false,
+        code: 'not_found',
+        message: 'worktree root is not authorized on this runtime node',
+      }
+    const name = guestHarnessCommand(request.shell)
+    if (!name)
+      return { ok: false, code: 'spawn_failed', message: 'the harness has no command name' }
+    const terminalId = randomUUID()
+    let record: TerminalRecord
+    try {
+      record = await createSandboxTerminal(
+        request.runtimeSessionId,
+        request.worktreeId,
+        cwd,
+        { promptMode: 'adea', cols: request.cols ?? 80, rows: request.rows ?? 24 },
+        terminalId
+      )
+    } catch (error) {
+      if (isDevError(error)) return { ok: false, code: error.code, message: error.message }
+      return { ok: false, code: 'spawn_failed', message: (error as Error).message }
+    }
+    const command = harnessCommandLine({
+      executable: name,
+      ...(request.args ? { args: request.args } : {}),
+    })
+    const integrated = integration()
+    if (integrated?.launched?.(terminalId))
+      watchHarnessShell(terminalId, record.generation, integrated.keyFor(terminalId), command)
+    // A guest shell without the wrapper reads the line once it starts.
+    else
+      void backend
+        .write(terminalId, new TextEncoder().encode(`${command}\r`))
+        .catch(() => undefined)
+    return { ok: true, terminalId, terminalGeneration: record.generation }
+  }
+
   async function spawnHarnessInShell(
     terminalId: string,
     cwd: string,
@@ -1757,41 +1890,16 @@ export function registerTerminalRuntime(
       })
       inputAuthorityFor(terminalId)
       const generation = created.generation
-      const watcher = createHarnessShellWatcher({
+      watchHarnessShell(
+        terminalId,
+        generation,
         key,
-        command: harnessCommandLine({
+        harnessCommandLine({
           executable: request.shell,
           ...(request.args ? { args: request.args } : {}),
           ...(request.env ? { env: request.env } : {}),
-        }),
-        write: (text) =>
-          void backend.write(terminalId, new TextEncoder().encode(text)).catch(() => undefined),
-        // The harness quit and the shell is back at its prompt: the run ends with the status the
-        // wrapper verified, as a program's exit would end it. The terminal lives on.
-        onEnded: (exitCode) => {
-          stopHarnessWatcher(terminalId)
-          notifyExit({ terminalId, generation, exitCode })
-        },
-        // The host's viewer sees the harness start and finish even with no pane attached; a pane
-        // attaching mid-run is told it runs (encodeShellState) instead of showing its prompt input.
-        onEvent: (event) => rememberTerminalShellEvent(terminalId, event),
-        ...(input.harnessShellReadyTimeoutMs !== undefined
-          ? { readyTimeoutMs: input.harnessShellReadyTimeoutMs }
-          : {}),
-      })
-      let detach: () => void = () => undefined
-      harnessWatchers.set(terminalId, { watcher, detach: () => detach() })
-      // A viewer of the host's own, so the prompt and the exit are seen with no pane open.
-      void backend
-        .attach(terminalId, {
-          onData: (bytes) => watcher.onData(bytes),
-          onClose: () => undefined,
         })
-        .then((viewer) => {
-          if (harnessWatchers.get(terminalId)?.watcher === watcher) detach = () => viewer.detach()
-          else viewer.detach()
-        })
-        .catch(() => undefined)
+      )
       return { ok: true, terminalId, terminalGeneration: generation }
     } catch (error) {
       await backend.end(terminalId).catch(() => undefined)

@@ -1,0 +1,87 @@
+import {
+  SANDBOX_HARNESSES,
+  SANDBOX_SOURCES,
+  sandboxKitsFor,
+  type SandboxSource,
+} from '@adea-ai/types/sandbox-session'
+import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+import { Switch } from '@adea-ai/ui/components/ui/switch'
+import { For, Show } from 'solid-js'
+
+const SOURCE_LABELS: Readonly<Record<SandboxSource, string>> = {
+  clone: 'Private clone',
+  folder: 'Project folder',
+  worktree: 'New worktree',
+  forge: 'Clone from remote',
+}
+
+const SOURCE_HELP: Readonly<Record<SandboxSource, string>> = {
+  clone: 'A copy inside the sandbox. Your folder is read-only to it.',
+  folder: 'The sandbox edits your project folder directly.',
+  worktree: 'A new worktree on this computer, edited by the sandbox.',
+  forge: 'Nothing from this computer. The sandbox clones from the remote.',
+}
+
+/**
+ * Settings › Machines › Execution › This computer: how a new sandbox gets the project's code, and
+ * which harnesses every sandbox has (installed once, signed in once).
+ */
+export function SandboxSettings(props: {
+  source: SandboxSource
+  harnesses: readonly string[]
+  onSourceChange: (source: SandboxSource) => void
+  onHarnessesChange: (harnesses: readonly string[]) => void
+}) {
+  const left = () => sandboxKitsFor(props.harnesses).left
+  const toggle = (id: string, on: boolean) =>
+    props.onHarnessesChange(
+      on
+        ? SANDBOX_HARNESSES.map((harness) => harness.id).filter(
+            (entry) => entry === id || props.harnesses.includes(entry)
+          )
+        : props.harnesses.filter((entry) => entry !== id)
+    )
+  return (
+    <>
+      <SettingsRow label="Sandbox code" description={SOURCE_HELP[props.source]}>
+        <NativeSelect
+          aria-label="Sandbox code"
+          size="sm"
+          value={props.source}
+          options={SANDBOX_SOURCES.map((source) => ({
+            value: source,
+            label: SOURCE_LABELS[source],
+          }))}
+          onChange={(event) => props.onSourceChange(event.currentTarget.value as SandboxSource)}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="Sandbox agents"
+        help="Docker's prebuilt agent kits, added to every new sandbox. Sign in once on this computer: sbx secret set openai --oauth for Codex, sbx secret set anthropic for an Anthropic API key."
+        orientation="vertical"
+      >
+        <div class="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3" data-sandbox-harnesses>
+          <For each={SANDBOX_HARNESSES}>
+            {(harness) => (
+              <Switch
+                checked={props.harnesses.includes(harness.id)}
+                onChange={(checked: boolean) => toggle(harness.id, checked)}
+                label={harness.name}
+                data-sandbox-harness={harness.id}
+              />
+            )}
+          </For>
+        </div>
+        <Show when={left().length > 0}>
+          <p class="text-xs text-muted-foreground" role="status" data-sandbox-harness-left>
+            {left()
+              .map((id) => SANDBOX_HARNESSES.find((harness) => harness.id === id)!.name)
+              .join(', ')}{' '}
+            shares a sign-in with an agent above, so it is left out of sandboxes.
+          </p>
+        </Show>
+      </SettingsRow>
+    </>
+  )
+}

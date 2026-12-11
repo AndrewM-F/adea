@@ -125,6 +125,20 @@ const terminal = () =>
     scope,
     body: { worktreeId: ANCHOR, runtimeSessionId: 'session-1', cols: 80, rows: 24 },
   })
+const launchHarness = (attachTerminal: boolean) =>
+  buildDevCommand({
+    operation: 'dev.session.launchHarness',
+    scope,
+    body: {
+      runtimeSessionId: 'session-1',
+      expectedGeneration: 1,
+      harnessInstallationId: 'h1',
+      agentProfileId: 'p1',
+      agentProfileVersion: 1,
+      attachTerminal,
+    },
+    resource: { kind: 'runtime_session', id: 'session-1', generation: 1 },
+  })
 const writeFile = () =>
   buildDevCommand({
     operation: 'dev.files.write',
@@ -356,6 +370,19 @@ describe('routing a Sandbox session', () => {
         ['dev.files.write', 'dev.files.read'].includes(command.operation)
       )
     ).toEqual([])
+  })
+
+  test('a CLI agent in its terminal goes to the host, which runs it in the guest; chat does not', async () => {
+    const host = fakeHost(() => readyReport)
+    const { runtime } = routed(host)
+    expect((await runtime.execute(launchHarness(true))).ok).toBe(true)
+    expect(await runtime.execute(launchHarness(false))).toMatchObject({
+      ok: false,
+      error: { code: 'capability_unavailable', message: 'Unavailable in Sandbox' },
+    })
+    expect(
+      host.received.filter((command) => command.operation === 'dev.session.launchHarness')
+    ).toHaveLength(1)
   })
 
   test('without a guest bridge, or while stopped, every tool is refused with its label', async () => {

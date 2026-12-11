@@ -3,10 +3,10 @@
  * (`dev.sandbox.status`), its restart, and the guest bridge (adea#338) Files, search and Source
  * control read through.
  *
- * The bridge serves the session's terminals (the host runs them as panes in the guest) and the
- * guest reads in `SANDBOX_GUEST_OPERATIONS`. Writes, staging, commits, opening a file's bytes,
- * watchers, harnesses, dev-server previews and port forwarding stay "Unavailable in Sandbox": none
- * of them is ever served from the host instead.
+ * The bridge serves the session's terminals and CLI agents (the host runs them as panes in the
+ * guest) and the guest reads in `SANDBOX_GUEST_OPERATIONS`. Writes, staging, commits, opening a
+ * file's bytes, watchers, chat-view agents, dev-server previews and port forwarding stay
+ * "Unavailable in Sandbox": none of them is ever served from the host instead.
  */
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import {
@@ -26,7 +26,6 @@ import type {
   SandboxResource,
   SessionTool,
 } from '@adea-ai/types/session-execution-routing'
-import { SANDBOX_UNAVAILABLE_LABEL } from '@adea-ai/types/session-execution-routing'
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
@@ -36,6 +35,8 @@ type Execute = Pick<DevRuntimeService, 'execute'>
 /** The tools a sandbox session runs through its guest. */
 const GUEST_TOOLS: ReadonlySet<SessionTool> = new Set([
   'terminal',
+  // A CLI agent runs in the sandbox's own terminal (its install, Settings › Machines › Execution).
+  'harness_tui',
   'dev_server',
   'files_read',
   'search',
@@ -288,45 +289,6 @@ export function createRuntimeGuestBridge(
     closePort: async () => undefined,
     closeSession: async () => undefined,
   }
-}
-
-const sandboxPaneRuntimes = new WeakMap<DevRuntimeService, DevRuntimeService>()
-
-/**
- * The runtime a Sandbox session's terminal pane uses. A harness never runs in the guest
- * (Unavailable in Sandbox), so the pane's agent menu reads that label instead of the host's
- * harnesses, and nothing types a harness command into the guest's shell (#344 Q08). Every other
- * operation passes through unchanged.
- */
-export function sandboxPaneRuntime(runtime: DevRuntimeService): DevRuntimeService {
-  const known = sandboxPaneRuntimes.get(runtime)
-  if (known) return known
-  const execute = async (command: DevCommand): Promise<DevReply> =>
-    command.operation.startsWith('dev.harness.')
-      ? {
-          schemaVersion: 1,
-          operation: command.operation,
-          requestId: command.requestId,
-          ok: false,
-          error: {
-            code: 'capability_unavailable',
-            retryable: false,
-            message: SANDBOX_UNAVAILABLE_LABEL,
-            observedAt: new Date().toISOString(),
-          },
-        }
-      : runtime.execute(command)
-  const wrapped = new Proxy(runtime, {
-    get(target, property, receiver) {
-      if (property === 'execute') return execute
-      const value = Reflect.get(target, property, receiver) as unknown
-      return typeof value === 'function'
-        ? (value as (...args: unknown[]) => unknown).bind(target)
-        : value
-    },
-  })
-  sandboxPaneRuntimes.set(runtime, wrapped)
-  return wrapped
 }
 
 /**

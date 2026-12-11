@@ -1,0 +1,48 @@
+/*
+ * The Docker Sandboxes mark a sandbox's wait shows (terminal-attaching.tsx), in the blue diagonal
+ * the sandbox's shell gives it (palette "blue" of 01-dhi.sh), with a light band sweeping through
+ * it: the text's background is a wide gradient clipped to the glyphs, and only its position
+ * animates, which the compositor runs off the main thread.
+ */
+.dev-sandbox-whale {
+  margin: 0;
+  font-family: var(--dev-terminal-font, var(--font-mono));
+  font-size: var(--dev-terminal-font-size, var(--text-xs));
+  line-height: 1.1;
+  --dev-sandbox-whale-light: rgb(209 228 255);
+  --dev-sandbox-whale-mid: rgb(97 114 255);
+  --dev-sandbox-whale-deep: rgb(51 69 214);
+  white-space: pre;
+  color: transparent;
+  background-image: linear-gradient(
+    120deg,
+    var(--dev-sandbox-whale-mid) 0%,
+    var(--dev-sandbox-whale-deep) 30%,
+    var(--dev-sandbox-whale-mid) 42%,
+    var(--dev-sandbox-whale-light) 50%,
+    var(--dev-sandbox-whale-mid) 58%,
+    var(--dev-sandbox-whale-deep) 70%,
+    var(--dev-sandbox-whale-mid) 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: dev-sandbox-whale-wave 2.4s linear infinite;
+  user-select: none;
+}
+
+@keyframes dev-sandbox-whale-wave {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dev-sandbox-whale {
+    animation: none;
+    background-position: 50% 0;
+  }
+}

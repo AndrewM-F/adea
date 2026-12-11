@@ -2,18 +2,30 @@
 // microVM, driven through the `sbx` CLI on the project's host. What the device runs proved
 // (docs/329 feasibility gate, sbx 0.55.0) shapes every step:
 //
-// - One sandbox per session, created detached (`sbx run -d`) so it outlives every client. Panes
-//   run under tmux inside the guest, so a pane's process survives its client closing and a new
-//   client reattaches to the same guest session. Many panes share one guest.
-// - Clone mode only, from the project's main checkout: `sbx` refuses linked worktrees and bare
-//   repositories as clone sources, and mounts the source read-only. The session's ref is chosen
-//   after create, in the guest, by fetching it from `/run/sandbox/source`. The guest's working
-//   directory is asked from the guest (`git rev-parse --show-toplevel`) and stored per session.
+// - One sandbox per session, created detached (`sbx run -d`) so it outlives every client. Each pane
+//   is `sbx exec -it` of the guest's own login shell on a host PTY, which the terminal host keeps
+//   like any other terminal. The shell runs ADEA's shell wrapper (shell-integration.ts) when the
+//   guest's shell is bash, so the pane is the normal ADEA terminal view: blocks, command input,
+//   folder and branch. Panes used to run under guest tmux, which drew its own screen on the
+//   alternate buffer: no scrollback, no blocks, and the wrapper's events never got through.
+// - The code gets in one of four ways (`SandboxSource`, Settings › Machines › Execution):
+//   - Clone (default), from the project's main checkout: `sbx` refuses linked worktrees and bare
+//     repositories as clone sources, and mounts the source read-only. The session's ref is chosen
+//     after create, in the guest, by fetching it from `/run/sandbox/source`.
+//   - Folder: the main checkout itself, mounted read-write at its own path. Nothing is switched:
+//     the sandbox works on what the folder has checked out, and its edits are the folder's.
+//   - Worktree: a new host worktree for the session (`git worktree add -b <branch>` in ADEA's
+//     worktree folder), mounted read-write with the repository's git folder beside it at its own
+//     path, so git works in the guest. The worktree stays when the session is deleted.
+//   - Forge, below.
+//   The guest's working directory is asked from the guest (`git rev-parse --show-toplevel`) and
+//   stored per session. Folder and worktree work lives on this computer, so delete has nothing to
+//   export from them.
 // - Forge mode (mountless) never exposes the base checkout: the guest clones from the project's
 //   forge itself. The guest has no forge credentials, and the default network policy blocks some
 //   hosts (package mirrors among them); a refusal is reported as `network_blocked`, never retried
 //   silently or downgraded.
-// - A Docker Sandboxes restart stops every sandbox and loses the guest's tmux state. A sandbox
+// - A Docker Sandboxes restart stops every sandbox and ends every guest shell. A sandbox
 //   found stopped that ADEA did not stop is reported as stopped by something else, with a
 //   restart action; its panes are reported lost, never presented as surviving.
 // - Stop is `sbx stop`, archive is stop and keep, delete exports the session's work first and only
@@ -45,6 +57,7 @@ import {
   type SessionExecutionContext,
 } from '../../../../../../../packages/types/src/execution-mode'
 import type { PrerequisiteStatus } from '../../../../../../../packages/types/src/dev-runtime-prerequisites'
+import type { SandboxSource } from '../../../../../../../packages/types/src/sandbox-session'
 import type { SessionWorkState } from '../../../../../../../packages/types/src/session-execution-routing'
 import type { DevScope } from '../../authority'
 import type { WorktreeService } from '../../worktrees/service'
@@ -204,8 +217,7 @@ export function classifySbxFailure(output: string): SandboxFailure {
 const FAILURE_MESSAGES: Readonly<Record<SandboxFailure, string>> = {
   network_blocked:
     'The sandbox network policy blocked a host it needs. Allow it with sbx policy allow network.',
-  packages_blocked:
-    'tmux is missing in the sandbox and the network policy blocks its package mirrors.',
+  packages_blocked: 'The sandbox network policy blocked a package download the sandbox needs.',
   signed_out: 'Sign in to Docker with sbx login.',
   keyring_locked: KEYRING_LOCKED_MESSAGE,
   not_main_checkout: "Sandboxes start from the project's main checkout.",
@@ -280,7 +292,16 @@ function safeRef(value: string, what: string): string {
   return value
 }
 
-/** A tmux session name for a pane. */
+/** An agent kit reference: a registry image (`docker.io/sbx/claude-mixin:latest`), never a flag. */
+function safeKit(value: string): string {
+  if (
+    !/^[a-z0-9][a-z0-9._/-]{0,200}(?::[A-Za-z0-9._-]{1,128})?(?:@sha256:[0-9a-f]{64})?$/.test(value)
+  )
+    throw new ExecutionError('context_unavailable', 'an agent kit is a registry reference')
+  return value
+}
+
+/** A pane's name, as the record keeps it. */
 function safePane(value: string): string {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(value))
     throw new ExecutionError('context_unavailable', 'a pane id is letters, digits, - and _')
@@ -318,8 +339,10 @@ type SandboxPrepareRequest = ExecutionPrepareRequest &
   Readonly<{
     /** The ref the session starts from; the project's default base ref when absent. */
     ref?: string
-    /** `clone` (default): a private clone of the main checkout. `forge`: mountless. */
-    source?: 'clone' | 'forge'
+    /** How the code gets in (`SandboxSource`); `clone` when absent. */
+    source?: SandboxSource
+    /** Docker agent kits the sandbox is made with (`sbx create --kit`), in order. */
+    kits?: readonly string[]
   }>
 
 export type GuestBinding = 'all' | 'loopback_only' | 'not_listening' | 'unknown'
@@ -338,7 +361,7 @@ type SandboxSessionStatus = Readonly<{
   state: 'running' | 'stopped' | 'missing' | 'unknown'
   /** Who stopped it: `outside` is a Docker Sandboxes restart or an `sbx stop` ADEA did not run. */
   stoppedBy?: 'adea' | 'outside'
-  /** Panes whose guest tmux session is gone. */
+  /** Panes whose guest shell is gone (the sandbox stopped or went away under them). */
   lostPanes: readonly string[]
   /** `restart`: start the same sandbox again (its files are kept). */
   action?: 'restart'
@@ -355,10 +378,27 @@ type SandboxHandoff = Readonly<{
   ref?: string
 }>
 
+/**
+ * ADEA's shell wrapper for a pane's guest bash (shell-integration.ts): the files it runs, their
+ * version, and the pane's key. The host checks every event the guest shell sends against the key.
+ */
+export type GuestShellWrapper = Readonly<{
+  version: string
+  /** The wrapper's bash init file. */
+  init: string
+  /** Its pull request lookup helper. */
+  prLookup: string
+  /** The pane's key (`ShellIntegration.keyFor(terminalId)`). */
+  key: string
+  promptMode: 'adea' | 'shell'
+}>
+
 type SandboxPaneLaunch = Readonly<{
   /** `sbx` arguments for a host PTY; run them with `sbxChildEnv`. */
   args: readonly string[]
-  tmuxSession: string
+  pane: string
+  /** Whether the pane's shell runs ADEA's wrapper. */
+  wrapped: boolean
   /** The guest's login shell the pane runs, when the guest named it. */
   shell?: string
 }>
@@ -372,6 +412,8 @@ export type SandboxExecutionProviderInput = Readonly<{
   store: SandboxStore
   /** Where delete writes each sandbox's exported work. */
   handoffDir: string
+  /** The folder a `worktree` session's host worktree is made in, for a main checkout. */
+  worktreeBaseDir?: (repoCanonicalRoot: string) => string
   git: HostGit
   defaultBaseRef?: (projectId: string) => string | undefined
   /** A free loopback port on this host. */
@@ -393,16 +435,17 @@ export type SandboxExecutionProvider = ExecutionProvider &
     restart(context: SessionExecutionContext): Promise<SessionExecutionContext>
     /** A restored session's sandbox: no longer archived, still stopped until it is restarted. */
     unarchive(context: SessionExecutionContext): Promise<SessionExecutionContext>
-    /** The `sbx exec -it … tmux new-session -A` a pane runs: attaches when it exists. */
+    /** The `sbx exec -it … <login shell>` a pane runs, without ADEA's wrapper. */
     paneLaunch(context: SessionExecutionContext, paneId: string): SandboxPaneLaunch
     /**
-     * The pane a new host terminal shows: a pane whose guest tmux session is still running but
-     * whose terminal is gone (an app or terminal host restart) is reattached, else a new one.
+     * The pane a new host terminal shows: the guest's login shell, with ADEA's wrapper installed in
+     * the guest first when one is given and the guest's shell is bash.
      */
     claimPane(
       context: SessionExecutionContext,
       terminalId: string,
-      liveTerminalIds: readonly string[]
+      liveTerminalIds: readonly string[],
+      wrapper?: GuestShellWrapper
     ): Promise<SandboxPaneLaunch>
     /** Why Sandbox can or cannot start on this machine now. */
     readiness(): Promise<Readonly<{ state: SandboxCapabilityState; hint: string }>>
@@ -685,15 +728,6 @@ export function createSandboxExecutionProvider(
     return result.exitCode === 0 ? lastLine(result.stdout) : undefined
   }
 
-  async function tmuxSessions(name: string): Promise<readonly string[] | undefined> {
-    const result = await guest(name, "tmux ls -F '#{session_name}' 2>/dev/null || true")
-    if (result.exitCode !== 0) return undefined
-    return result.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-  }
-
   async function forgeUrl(basePath: string, remote: string | undefined): Promise<string> {
     let url = remote ? forgeCloneUrl(remote) : undefined
     if (!url) {
@@ -708,16 +742,53 @@ export function createSandboxExecutionProvider(
     return url
   }
 
+  /**
+   * A `worktree` session's host worktree: made once, on the session's branch from its ref, in
+   * ADEA's worktree folder for the repository, and kept in the record before the sandbox mounts it.
+   */
+  async function hostWorktree(record: SandboxRecord): Promise<SandboxRecord> {
+    if (record.worktreePath) return record
+    const base = input.worktreeBaseDir?.(record.basePath)
+    if (!base) throw failure('sbx_failed', 'this computer has no folder for new worktrees')
+    const path = join(base, record.name)
+    const made = await input.git(
+      ['worktree', 'add', '-b', record.branch, '--', path, record.ref ?? 'HEAD'],
+      record.basePath
+    )
+    if (made.exitCode !== 0)
+      throw failure('sbx_failed', made.stderr.trim() || 'git worktree add failed')
+    return save(record, { worktreePath: path })
+  }
+
   /** Creates, detaches and provisions the sandbox; throws a labelled failure. */
   async function provision(
-    record: SandboxRecord,
-    repoRemote: string | undefined
+    initial: SandboxRecord,
+    repoRemote: string | undefined,
+    kits: readonly string[] = []
   ): Promise<SandboxRecord> {
+    let record = initial
     const { name } = record
+    let mounts: readonly string[] = []
+    if (record.source === 'folder') mounts = [record.basePath]
+    if (record.source === 'worktree') {
+      record = await hostWorktree(record)
+      // The worktree's `.git` file names the repository's git folder: mounted at its own path, git
+      // in the guest finds it.
+      const common = await input.git(
+        ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+        record.basePath
+      )
+      const gitDir = lastLine(common.stdout)
+      if (common.exitCode !== 0 || !gitDir.startsWith('/'))
+        throw failure('sbx_failed', "the project's git folder could not be read")
+      mounts = [record.worktreePath!, gitDir]
+    }
+    // The chosen harnesses: Docker's agent kits, layered on the shell sandbox.
+    const kitArgs = kits.flatMap((kit) => ['--kit', safeKit(kit)])
     const created = await sbx(
       record.source === 'clone'
-        ? ['create', '--clone', '--name', name, 'shell', record.basePath]
-        : ['create', '--name', name, 'shell'],
+        ? ['create', '--clone', '--name', name, ...kitArgs, 'shell', record.basePath]
+        : ['create', '--name', name, ...kitArgs, 'shell', ...mounts],
       600_000
     )
     if (created.exitCode !== 0)
@@ -728,7 +799,22 @@ export function createSandboxExecutionProvider(
       throw failure(classifySbxFailure(outputOf(detached)), outputOf(detached))
 
     let selected: SbxResult
-    if (record.source === 'clone') {
+    if (record.source === 'folder' || record.source === 'worktree') {
+      // Mounted at its own path. The guest user may not own the host's files, and git refuses a
+      // repository another user owns: this sandbox's git trusts its mounts.
+      selected = await guest(
+        name,
+        [
+          'set -e',
+          'git config --global --add safe.directory "$1"',
+          'cd "$1"',
+          'git rev-parse HEAD',
+          'git rev-parse --show-toplevel',
+        ].join('\n'),
+        [mounts[0]!],
+        300_000
+      )
+    } else if (record.source === 'clone') {
       const top = await sbx(['exec', name, 'git', 'rev-parse', '--show-toplevel'])
       const workdir = lastLine(top.stdout)
       if (top.exitCode !== 0 || !workdir.startsWith('/'))
@@ -773,22 +859,11 @@ export function createSandboxExecutionProvider(
     const baseSha = lines.at(-2)
     if (!guestPath.startsWith('/')) throw failure('sbx_failed', 'the guest named no working folder')
 
-    // Panes need tmux in the guest to outlive their clients. The guest user's login shell, which
-    // tmux runs in each pane, is printed last: pane tabs are named for it, not the host's shell.
-    const tmux = await guest(
-      name,
-      [
-        'command -v tmux >/dev/null 2>&1 || { sudo -n apt-get install -y -q tmux >/dev/null 2>&1 || { echo "tmux install failed"; sudo -n apt-get install -y -q tmux 2>&1 | tail -3; exit 1; }; }',
-        'getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true',
-      ].join('\n'),
-      [],
-      300_000
-    )
-    if (tmux.exitCode !== 0) {
-      const code = classifySbxFailure(outputOf(tmux))
-      throw failure(code === 'network_blocked' ? 'packages_blocked' : 'sbx_failed', outputOf(tmux))
-    }
-    const guestShell = guestShellName(lastLine(tmux.stdout))
+    // The guest user's login shell, which each pane runs: pane tabs are named for it, not the
+    // host's shell, and only bash gets ADEA's wrapper.
+    const login = await guest(name, 'getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true')
+    if (login.exitCode !== 0) throw failure(classifySbxFailure(outputOf(login)), outputOf(login))
+    const guestShell = guestShellName(lastLine(login.stdout))
     return save(record, {
       state: 'running',
       guestPath,
@@ -814,7 +889,7 @@ export function createSandboxExecutionProvider(
     if (entry === 'missing')
       return contextOf(save(record, { generation: record.generation + 1 }), 'failed')
     if (entry.state !== 'running') {
-      // Stopped under the session: the guest's processes and tmux sessions are gone.
+      // Stopped under the session: the guest's processes and shells are gone.
       if (record.state === 'running')
         record = save(record, {
           state: 'stopped',
@@ -859,8 +934,10 @@ export function createSandboxExecutionProvider(
     let changesPath: string | undefined
     let untrackedPath: string | undefined
     let ref: string | undefined
-    // A sandbox already gone holds nothing left to save; any other must answer for its work.
-    if (record.guestPath && (await listed(record.name)) !== 'missing') {
+    // A sandbox already gone holds nothing left to save; any other must answer for its work. A
+    // folder or worktree session's work is in its folder on this computer already.
+    const hostBacked = record.source === 'folder' || record.source === 'worktree'
+    if (!hostBacked && record.guestPath && (await listed(record.name)) !== 'missing') {
       // Exec starts a stopped sandbox first.
       const status = await guest(
         record.name,
@@ -943,28 +1020,110 @@ export function createSandboxExecutionProvider(
     await input.git(['remote', 'remove', `sandbox-${record.name}`], record.basePath)
   }
 
-  /** The `sbx exec -it … tmux new-session -A` a pane runs. */
-  function launchPane(context: SessionExecutionContext, paneId: string): SandboxPaneLaunch {
-    const record = requireRecord(routableExecutionContext(context))
-    if (record.state !== 'running')
-      throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
-    const tmuxSession = safePane(paneId)
-    if (!record.panes.includes(tmuxSession)) save(record, { panes: [...record.panes, tmuxSession] })
-    return {
-      tmuxSession,
-      ...(record.guestShell ? { shell: record.guestShell } : {}),
-      args: [
-        'exec',
-        '-it',
-        record.name,
-        'tmux',
-        'new-session',
-        '-A',
-        '-s',
-        tmuxSession,
-        '-c',
-        record.guestPath!,
+  /**
+   * Installs ADEA's wrapper in the guest (once per wrapper version) and the pane's key file, and
+   * answers where they are. Undefined when the guest could not take them: the pane then runs its
+   * shell plain, as a terminal without the wrapper does on the host.
+   */
+  async function installWrapper(
+    record: SandboxRecord,
+    pane: string,
+    wrapper: GuestShellWrapper
+  ): Promise<Readonly<{ dir: string; keyFile: string; cache: string }> | undefined> {
+    if (!/^[0-9a-f]{8,64}$/.test(wrapper.version) || !/^[0-9a-f]{16,128}$/.test(wrapper.key))
+      return undefined
+    const result = await guest(
+      record.name,
+      [
+        'set -e',
+        'umask 077',
+        'root="$HOME/.adea/shell"',
+        'dir="$root/$1"',
+        'if [ ! -f "$dir/.installed" ]; then',
+        ' mkdir -p "$dir/bash"',
+        ' printf %s "$2" | base64 -d > "$dir/bash/init.bash"',
+        ' printf %s "$3" | base64 -d > "$dir/pr.sh"',
+        ' : > "$dir/.installed"',
+        'fi',
+        'mkdir -p "$root/keys" "$root/cache"',
+        'printf \'%s\\n\' "$4" > "$root/keys/$5"',
+        'printf \'%s\\n\' "$HOME"',
+      ].join('\n'),
+      [
+        wrapper.version,
+        Buffer.from(wrapper.init, 'utf8').toString('base64'),
+        Buffer.from(wrapper.prLookup, 'utf8').toString('base64'),
+        wrapper.key,
+        pane,
       ],
+      60_000
+    ).catch(() => undefined)
+    const home = result?.exitCode === 0 ? lastLine(result.stdout) : ''
+    if (!home.startsWith('/')) return undefined
+    const root = `${home}/.adea/shell`
+    return {
+      dir: `${root}/${wrapper.version}`,
+      keyFile: `${root}/keys/${pane}`,
+      cache: `${root}/cache`,
+    }
+  }
+
+  /**
+   * The `sbx exec -it` a pane runs: the guest's login shell in the session's guest folder, with a
+   * colour terminal (the guest's banner and prompt use 24-bit colour, and `sbx exec` passes no
+   * `TERM` or `COLORTERM` of its own), and ADEA's wrapper when `wrapped` names where it is.
+   */
+  function paneArgs(
+    record: SandboxRecord,
+    wrapped?: Readonly<{ dir: string; keyFile: string; cache: string; promptMode: string }>
+  ): string[] {
+    const env = ['-e', 'TERM=xterm-256color', '-e', 'COLORTERM=truecolor']
+    const head = ['exec', '-it', ...env, '-w', record.guestPath!]
+    if (wrapped)
+      return [
+        ...head,
+        '-e',
+        `ADEA_SHELL_KEY_FILE=${wrapped.keyFile}`,
+        '-e',
+        `ADEA_SHELL_HELPERS=${wrapped.dir}`,
+        '-e',
+        `ADEA_SHELL_CACHE=${wrapped.cache}`,
+        '-e',
+        `ADEA_PROMPT_MODE=${wrapped.promptMode}`,
+        '-e',
+        'ADEA_SHELL_LOGIN=1',
+        record.name,
+        'bash',
+        '--init-file',
+        `${wrapped.dir}/bash/init.bash`,
+        '-i',
+      ]
+    // The guest user's own login shell, as `sbx exec -it <name> bash` would start it.
+    return [...head, record.name, 'sh', '-c', 'exec "${SHELL:-/bin/bash}" -l']
+  }
+
+  /** Records the pane, so a sandbox that stops under it reports it lost. */
+  function notePane(record: SandboxRecord, paneId: string): SandboxRecord {
+    const pane = safePane(paneId)
+    return record.panes.includes(pane) ? record : save(record, { panes: [...record.panes, pane] })
+  }
+
+  /** The record of a running sandbox a pane can open in. */
+  function runningRecord(context: SessionExecutionContext): SandboxRecord {
+    const record = requireRecord(routableExecutionContext(context))
+    if (record.state !== 'running' || !record.guestPath)
+      throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+    return record
+  }
+
+  /** A pane without ADEA's wrapper. */
+  function launchPane(context: SessionExecutionContext, paneId: string): SandboxPaneLaunch {
+    const record = notePane(runningRecord(context), paneId)
+    return {
+      pane: safePane(paneId),
+      wrapped: false,
+      ...(record.guestShell ? { shell: record.guestShell } : {}),
+      args: paneArgs(record),
     }
   }
 
@@ -1061,7 +1220,7 @@ export function createSandboxExecutionProvider(
       inFlight.add(request.sessionId)
       try {
         request.signal?.throwIfAborted()
-        const ready = await provision(record, repo.remote)
+        const ready = await provision(record, repo.remote, request.kits)
         return contextOf(ready, 'ready')
       } catch (error) {
         // Nothing was done in it yet: remove it rather than leave a half-made sandbox. When the
@@ -1072,6 +1231,14 @@ export function createSandboxExecutionProvider(
         // the project before it can fail (#336 Q15): they go with the half-made sandbox.
         if (await removeHalfMade(name)) {
           await cleanBaseRefs(record).catch(() => undefined)
+          // A worktree made for this create holds nothing yet: it goes with the sandbox.
+          const made = input.store.get(request.sessionId)?.worktreePath
+          if (made) {
+            await input
+              .git(['worktree', 'remove', '--force', '--', made], record.basePath)
+              .catch(() => undefined)
+            await input.git(['branch', '-D', record.branch], record.basePath).catch(() => undefined)
+          }
           input.store.delete(request.sessionId)
         }
         throw error
@@ -1104,11 +1271,8 @@ export function createSandboxExecutionProvider(
         const stoppedBy = record.state === 'stopped' ? (record.stoppedBy ?? 'adea') : 'outside'
         return { state: 'stopped', stoppedBy, lostPanes: record.panes, action: 'restart' }
       }
-      const live = await tmuxSessions(record.name)
-      return {
-        state: 'running',
-        lostPanes: live ? record.panes.filter((pane) => !live.includes(pane)) : [],
-      }
+      // A running sandbox keeps its panes' shells: each is its host terminal's own process.
+      return { state: 'running', lostPanes: [] }
     },
 
     async restart(context): Promise<SessionExecutionContext> {
@@ -1167,24 +1331,37 @@ export function createSandboxExecutionProvider(
 
     paneLaunch: launchPane,
 
-    async claimPane(context, terminalId, liveTerminalIds): Promise<SandboxPaneLaunch> {
-      const record = requireRecord(routableExecutionContext(context))
-      if (record.state !== 'running')
-        throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+    async claimPane(context, terminalId, liveTerminalIds, wrapper): Promise<SandboxPaneLaunch> {
+      let record = runningRecord(context)
+      // One pane per host terminal: its shell lives as long as that terminal does. Panes of
+      // terminals that are gone are forgotten.
+      const pane = `p-${createHash('sha256').update(terminalId).digest('hex').slice(0, 12)}`
       const live = new Set(liveTerminalIds)
       const kept: Record<string, string> = {}
-      for (const [terminal, pane] of Object.entries(record.paneTerminals ?? {}))
-        if (live.has(terminal)) kept[terminal] = pane
-      const shown = new Set(Object.values(kept))
-      const guestPanes = (await tmuxSessions(record.name)) ?? []
-      const orphan = record.panes.find((pane) => guestPanes.includes(pane) && !shown.has(pane))
-      const pane =
-        orphan ?? `p-${createHash('sha256').update(terminalId).digest('hex').slice(0, 12)}`
+      for (const [terminal, shown] of Object.entries(record.paneTerminals ?? {}))
+        if (live.has(terminal)) kept[terminal] = shown
       kept[terminalId] = pane
-      // Panes whose guest session is gone are dropped; the claimed one is kept.
-      const panes = record.panes.filter((entry) => guestPanes.includes(entry) || entry === pane)
-      save(record, { paneTerminals: kept, panes: panes.includes(pane) ? panes : [...panes, pane] })
-      return launchPane(context, pane)
+      const panes = new Set(Object.values(kept))
+      record = save(record, {
+        paneTerminals: kept,
+        panes: record.panes
+          .filter((entry) => panes.has(entry))
+          .concat(record.panes.includes(pane) ? [] : [pane]),
+      })
+      const shell = record.guestShell
+      const installed =
+        wrapper && (shell === undefined || shell === 'bash')
+          ? await installWrapper(record, pane, wrapper)
+          : undefined
+      return {
+        pane,
+        wrapped: installed !== undefined,
+        ...(shell ? { shell } : {}),
+        args: paneArgs(
+          record,
+          installed ? { ...installed, promptMode: wrapper!.promptMode } : undefined
+        ),
+      }
     },
 
     async readiness() {

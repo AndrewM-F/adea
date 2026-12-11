@@ -1,6 +1,11 @@
 import { defaultAppIcon, isAppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import { isExecutionMode } from '@adea-ai/types/execution-mode'
 import { normalizeNotificationPreferences } from '@adea-ai/types/notification-preferences'
+import {
+  DEFAULT_SANDBOX_HARNESSES,
+  isSandboxHarnessId,
+  isSandboxSource,
+} from '@adea-ai/types/sandbox-session'
 
 import {
   defaultWorkspacePreferences,
@@ -50,6 +55,14 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
       candidate.worktreeFolder.length <= 4096
         ? candidate.worktreeFolder
         : '',
+    sandboxSource: isSandboxSource(candidate.sandboxSource) ? candidate.sandboxSource : 'clone',
+    sandboxHarnesses: Array.isArray(candidate.sandboxHarnesses)
+      ? Object.freeze(
+          [...new Set(candidate.sandboxHarnesses)].filter((id): id is string =>
+            isSandboxHarnessId(id)
+          )
+        )
+      : DEFAULT_SANDBOX_HARNESSES,
     version: 1,
   })
 }
