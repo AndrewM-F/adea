@@ -570,7 +570,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     // server table fits. The published inset cap keeps it inside the window.
     <SheetContent
       side="end"
-      class="w-150"
+      data-resources-sheet=""
       // No second fade: the panel takes the pending one's place (resources-pane.css).
       data-replaces-pending={props.replacesPending ? '' : undefined}
       closeLabel="Close runtime resources"
@@ -633,7 +633,9 @@ export function ResourcesPane(props: ResourcesPaneProps) {
         </div>
       </SheetHeader>
 
-      <SheetBody>
+      {/* The sheet never scrolls sideways as a whole: a part too wide for it (the tab strip, a
+          legend) scrolls on its own line. */}
+      <SheetBody class="overflow-x-hidden">
         <div class="dev-resources" role="region" aria-label="Runtime resources">
           <Show
             when={serviceReady()}

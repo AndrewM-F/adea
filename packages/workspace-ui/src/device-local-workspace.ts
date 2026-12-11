@@ -76,7 +76,12 @@ export function createDeviceLocalIdentity(
     /** The workspace as this device has customized it. Reactive. */
     apply(workspace: WorkspaceSummary): WorkspaceSummary {
       const identity = identities()[workspace.id]
-      return identity ? { ...workspace, ...identity } : workspace
+      const applied = identity ? { ...workspace, ...identity } : workspace
+      // Home's default mark is the house. A saved `box` or `monogram` can only be an older
+      // build's default (picking the box in Settings saves it as an icon), so it draws the house.
+      return applied.isPersonal && (applied.logo.kind === 'box' || applied.logo.kind === 'monogram')
+        ? { ...applied, logo: { kind: 'home' } }
+        : applied
     },
     /** Saves a change for one workspace; a storage failure rejects so the panel can say so. */
     async update(workspaceId: string, update: WorkspaceUpdate): Promise<void> {

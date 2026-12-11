@@ -53,4 +53,23 @@ describe('device-local workspace identity', () => {
     await expect(identity.update('home-1', { name: '   ' })).rejects.toThrow()
     expect(createDeviceLocalIdentity(memoryStorage('{not json')).apply(home).name).toBe('Home')
   })
+
+  test('Home draws the house when an older default (box or monogram) was saved', () => {
+    for (const kind of ['box', 'monogram'] as const) {
+      const stored = JSON.stringify({ 'home-1': { logo: { kind } } })
+      const identity = createDeviceLocalIdentity(memoryStorage(stored))
+      expect(identity.apply(home).logo).toEqual({ kind: 'home' })
+      expect(identity.apply({ ...home, logo: { kind } }).logo).toEqual({ kind: 'home' })
+      // Another workspace keeps its box.
+      expect(
+        identity.apply({ ...home, id: 'other', isPersonal: false, logo: { kind } }).logo
+      ).toEqual({ kind })
+    }
+    // A box picked in Settings is an icon, and stays.
+    const picked = JSON.stringify({ 'home-1': { logo: { kind: 'icon', value: 'box' } } })
+    expect(createDeviceLocalIdentity(memoryStorage(picked)).apply(home).logo).toEqual({
+      kind: 'icon',
+      value: 'box',
+    })
+  })
 })

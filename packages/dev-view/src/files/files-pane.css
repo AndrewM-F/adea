@@ -38,12 +38,26 @@
   border-block-end: 1px solid var(--border);
 }
 
-/* The right-click region around the tree: it takes the tree's place in the pane's column. */
+/* The right-click region around the tree: it takes the tree's place in the pane's column. It
+   also places the overlay scrollbar over the tree's right edge. */
 [data-files-tree-menu] {
+  position: relative;
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
+  transition: opacity 120ms ease-out;
+}
+/* A tab or project switch: the previous tree stays, dimmed, until the next one lists, then the new
+   rows come up to full strength (files-pane.tsx, SWITCH_HOLD_MS). */
+[data-files-tree-menu][data-stale] {
+  opacity: 0.45;
+  transition-duration: 80ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-files-tree-menu] {
+    transition: none;
+  }
 }
 
 .dev-files__tree,
@@ -58,6 +72,49 @@
    * the content edge, while the reveal math aligns with the padding edge —
    * the two disagree by the padding and leave the last row half-clipped. */
   padding: 0.25rem 0 0;
+}
+
+/* The tree scrolls natively but draws no bar of its own, so its rows (and their hover and selection)
+   run the pane's full width; overlay-scrollbar.tsx draws the thumb over them instead. */
+[data-overlay-scrollbar-host] {
+  scrollbar-width: none;
+}
+[data-overlay-scrollbar-host]::-webkit-scrollbar {
+  display: none;
+}
+.dev-overlay-scrollbar {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: calc(var(--spacing) * 2.5);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+[data-files-tree-menu]:hover > .dev-overlay-scrollbar,
+.dev-overlay-scrollbar[data-dragging] {
+  opacity: 1;
+}
+.dev-overlay-scrollbar__thumb {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: calc(var(--spacing) * 0.75);
+  height: var(--thumb-size, 0);
+  transform: translateY(var(--thumb-offset, 0));
+  border-radius: 9999px;
+  background: var(--muted-foreground);
+  opacity: 0.45;
+  pointer-events: auto;
+  cursor: default;
+}
+.dev-overlay-scrollbar__thumb:hover,
+.dev-overlay-scrollbar[data-dragging] > .dev-overlay-scrollbar__thumb {
+  opacity: 0.75;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dev-overlay-scrollbar {
+    transition: none;
+  }
 }
 
 .dev-files__icon {

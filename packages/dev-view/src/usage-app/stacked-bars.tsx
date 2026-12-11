@@ -6,6 +6,10 @@
  * The plot is drawn in real pixels at a fixed height: its width is measured, never stretched, so
  * two months of bars read like thirty days do. Bars keep a maximum width and sit centred in their
  * slot, and labels thin out when the slots get narrow.
+ *
+ * The axis and label room come from the labels as drawn: two hidden probes in the tick font hold
+ * the widest value and period label, so "$1,000" or a larger UI font widens the axis and deepens
+ * the label band instead of clipping (the font follows the Appearance UI size and Cmd +/-).
  */
 import { For, createMemo, createSignal, onSettled } from 'solid-js'
 
@@ -13,9 +17,12 @@ export type StackedSeries = Readonly<{ label: string; data: readonly number[]; c
 
 /** The plot's height in pixels, labels included (the 30-day day view's proportions). */
 export const CHART_HEIGHT = 240
+/** The label band and axis at the default font, and the least they ever are. */
 const LABEL_BAND = 22
-const PLOT = CHART_HEIGHT - LABEL_BAND
 const AXIS = 48
+/** Room between a value label and the plot, and between period labels. */
+const AXIS_GAP = 8
+const LABEL_GAP = 8
 const MAX_BAR = 44
 /** Width used before the first measurement (and in tests without layout). */
 const FALLBACK_WIDTH = 640
@@ -28,17 +35,25 @@ export function niceMax(value: number): number {
   return 10 * magnitude
 }
 
-/** Bar geometry for `count` periods across `width` pixels of plot. */
-export function barLayout(count: number, width: number) {
+/** The longest of `texts` by character count: the probe's stand-in for the widest label. */
+function widest(texts: readonly string[]): string {
+  return texts.reduce((longest, text) => (text.length > longest.length ? text : longest), '')
+}
+
+/**
+ * Bar geometry for `count` periods across `width` pixels of plot, with the value axis `axis`
+ * pixels wide and each period label `label` pixels wide at most.
+ */
+export function barLayout(count: number, width: number, axis = AXIS, label = 36) {
   const slots = Math.max(count, 1)
-  const band = Math.max(width - AXIS, 1) / slots
+  const band = Math.max(width - axis, 1) / slots
   const bar = Math.max(2, Math.min(MAX_BAR, band * 0.7))
-  // Every label when they fit (about 44 px each), else every n-th, always keeping the newest.
-  const every = Math.max(1, Math.ceil(44 / band))
+  // Every label when they fit, else every n-th, always keeping the newest.
+  const every = Math.max(1, Math.ceil((label + LABEL_GAP) / band))
   return {
     band,
     bar,
-    x: (index: number) => AXIS + index * band + (band - bar) / 2,
+    x: (index: number) => axis + index * band + (band - bar) / 2,
     labelShown: (index: number) => (count - 1 - index) % every === 0,
   }
 }
@@ -50,18 +65,27 @@ export function StackedBars(props: {
   summary: string
 }) {
   const [host, setHost] = createSignal<HTMLDivElement>()
+  const [valueProbe, setValueProbe] = createSignal<HTMLSpanElement>()
+  const [labelProbe, setLabelProbe] = createSignal<HTMLSpanElement>()
   const [width, setWidth] = createSignal(FALLBACK_WIDTH)
+  const [valueText, setValueText] = createSignal({ width: 0, height: 0 })
+  const [labelText, setLabelText] = createSignal({ width: 0, height: 0 })
   onSettled(() => {
     const element = host()
     if (!element) return
     const measure = () => {
       const measured = element.clientWidth
       if (measured > 0) setWidth(Math.round(measured))
+      const value = valueProbe()
+      if (value) setValueText({ width: value.offsetWidth, height: value.offsetHeight })
+      const label = labelProbe()
+      if (label) setLabelText({ width: label.offsetWidth, height: label.offsetHeight })
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
+    // The probes resize with their text and font, the host with the card.
     const observer = new ResizeObserver(measure)
-    observer.observe(element)
+    for (const target of [element, valueProbe(), labelProbe()]) if (target) observer.observe(target)
     return () => observer.disconnect()
   })
 
@@ -72,13 +96,26 @@ export function StackedBars(props: {
     )
   )
   const max = createMemo(() => niceMax(Math.max(0, ...totals())))
-  const y = (value: number) => PLOT - (value / max()) * (PLOT - 6)
-  const layout = createMemo(() => barLayout(props.labels.length, width()))
   const ticks = () => [0, 1 / 3, 2 / 3, 1].map((fraction) => fraction * max())
+  const axis = () => Math.max(AXIS, Math.ceil(valueText().width) + AXIS_GAP)
+  const labelBand = () => Math.max(LABEL_BAND, Math.ceil(labelText().height) + 6)
+  const plot = () => CHART_HEIGHT - labelBand()
+  // The top tick's label is centred on its line: leave half a line above it.
+  const top = () => Math.max(6, Math.ceil(valueText().height / 2))
+  const y = (value: number) => plot() - (value / max()) * (plot() - top())
+  const layout = createMemo(() =>
+    barLayout(props.labels.length, width(), axis(), Math.ceil(labelText().width) || 36)
+  )
 
   return (
     <figure class="dev-usage__figure">
       <div class="dev-usage__plot" ref={setHost}>
+        <span class="dev-usage__tick dev-usage__probe" aria-hidden="true" ref={setValueProbe}>
+          {widest(ticks().map(props.format))}
+        </span>
+        <span class="dev-usage__tick dev-usage__probe" aria-hidden="true" ref={setLabelProbe}>
+          {widest(props.labels)}
+        </span>
         <svg
           class="dev-usage__bars"
           width={width()}
@@ -92,12 +129,18 @@ export function StackedBars(props: {
               <>
                 <line
                   class="dev-usage__gridline"
-                  x1={AXIS}
+                  x1={axis()}
                   x2={width()}
                   y1={y(tick)}
                   y2={y(tick)}
                 />
-                <text class="dev-usage__tick" x={AXIS - 8} y={y(tick) + 4} text-anchor="end">
+                <text
+                  class="dev-usage__tick"
+                  x={axis() - AXIS_GAP}
+                  y={y(tick)}
+                  dominant-baseline="central"
+                  text-anchor="end"
+                >
                   {props.format(tick)}
                 </text>
               </>
@@ -135,7 +178,8 @@ export function StackedBars(props: {
                     <text
                       class="dev-usage__tick"
                       x={x() + layout().bar / 2}
-                      y={PLOT + 16}
+                      y={plot() + 4}
+                      dominant-baseline="hanging"
                       text-anchor="middle"
                     >
                       {label}

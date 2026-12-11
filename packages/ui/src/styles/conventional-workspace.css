@@ -386,6 +386,20 @@
 .conventional-sidebar__quick-actions button {
   width: 100%;
 }
+/* At large text sizes in a narrow sidebar the chord would push past the
+   edge. The row wraps it onto a hidden second line instead, so it is shown
+   whole or not at all and the label keeps the room. */
+.conventional-sidebar__quick-actions button:has(> [data-slot='kbd-group']) {
+  flex-wrap: wrap;
+  overflow: hidden;
+  height: calc(1lh + var(--spacing) * 4);
+  row-gap: calc(var(--spacing) * 8);
+}
+/* The label stays on the first line beside its icon (about 1lh wide) and
+   ellipsizes there. */
+.conventional-sidebar__quick-actions button:has(> [data-slot='kbd-group']) > span {
+  max-width: calc(100% - 1lh - var(--spacing) * 2.5);
+}
 /* The mark-all-read chord rides the shared KbdChord caps; the button
    keeps its accessible name and aria-keyshortcuts. */
 [data-conventional-sidebar] [data-slot='sidebar-nav-content'] {
@@ -758,7 +772,11 @@
    short role or a missing note never leaves a row of ragged buttons. */
 .conventional-agent-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
+  /* Cards widen with the UI font, so a larger size keeps their labels and buttons whole. */
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(calc(var(--spacing) * 58 * var(--font-ui-scale, 1)), 100%), 1fr)
+  );
   align-items: stretch;
   gap: 0.75rem;
   max-width: 78rem;
@@ -1418,6 +1436,23 @@
   width: 1.75rem;
   height: 1.75rem;
   border-radius: 9999px;
+}
+
+/* Home's column: 48rem at the default size on a small window, wider on wide windows (up to 68rem) and
+   in step with the UI font, so larger text gets room instead of truncating. It never takes more
+   than about two thirds of the window, which leaves the art its side. */
+[data-home-page] {
+  max-width: min(
+    calc(
+      clamp(calc(var(--spacing) * 192), 58vw, calc(var(--spacing) * 272)) * var(--font-ui-scale, 1)
+    ),
+    max(calc(var(--spacing) * 192), 64vw)
+  );
+}
+@media (min-width: 900px) {
+  [data-home-grid] {
+    max-height: calc(var(--spacing) * 160 * var(--font-ui-scale, 1));
+  }
 }
 
 /* Home › Customize › Image: scenes, Rotate, your image and Upload are one 16:9 tile size, sharing

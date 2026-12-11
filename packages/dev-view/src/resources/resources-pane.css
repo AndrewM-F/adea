@@ -173,6 +173,9 @@
   flex-wrap: nowrap;
   justify-content: space-between;
   gap: calc(var(--spacing) * 3);
+  /* A larger UI font can make the line wider than the sheet: it scrolls by itself, like the tabs. */
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 /* ADEA's share of memory: one row that reads like a legend entry promoted to
@@ -970,4 +973,13 @@
    repeated attribute outranks the sheet's own enter animation. */
 [data-replaces-pending][data-replaces-pending][data-expanded] {
   animation: none;
+}
+
+/* The sheet is 37.5rem at the default size and widens with the UI font (Appearance size, Cmd +/-)
+   so its cards and rows keep their proportions, never wider than the window allows. */
+[data-resources-sheet] {
+  width: min(
+    calc(var(--spacing) * 150 * var(--font-ui-scale, 1)),
+    calc(100vw - var(--spacing) * 8)
+  );
 }

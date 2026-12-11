@@ -356,7 +356,7 @@ function GlobalQuickActions(props: {
         onClick={() => props.onMarkAllRead()}
       >
         <MessageCircle aria-hidden="true" />
-        Mark all read
+        <span class="min-w-0 truncate">Mark all read</span>
         {/* The keys follow Settings › Keyboard shortcuts and go away while the shortcut is off.
             The caps are for the eye: the chord is in `aria-keyshortcuts`. */}
         <Show when={shortcutTooltip('agent.mark-all-read')}>
@@ -586,7 +586,7 @@ function ConversationsSection(props: {
       <Show when={!props.directChannels.length && !props.groupChannels.length}>
         <SidebarNavButton type="button" onClick={() => props.onOpenAgents()}>
           <MessageCircle aria-hidden="true" />
-          Start with an Agent
+          <span class="min-w-0 truncate">Start with an Agent</span>
         </SidebarNavButton>
       </Show>
     </SidebarNavSection>

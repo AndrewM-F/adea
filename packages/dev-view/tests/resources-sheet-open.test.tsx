@@ -39,5 +39,7 @@ test('the sheet shows its skeleton at once, then the pane without a second open'
     'the pane'
   )
   expect(pending()).toBeNull()
-  expect(document.querySelector('.w-150')?.hasAttribute('data-replaces-pending')).toBe(true)
+  expect(
+    document.querySelector('[data-resources-sheet]')?.hasAttribute('data-replaces-pending')
+  ).toBe(true)
 })
