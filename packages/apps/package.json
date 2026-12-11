@@ -1,6 +1,6 @@
 {
   "name": "@adea-ai/apps",
-  "version": "0.156.0",
+  "version": "0.157.0",
   "private": true,
   "description": "Every built-in Adea app in one place: one folder per app, each a defineApp() from @adea-ai/app-sdk.",
   "license": "Apache-2.0",
