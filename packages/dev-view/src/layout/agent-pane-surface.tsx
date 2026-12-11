@@ -12,6 +12,7 @@ export function AgentPaneSurface<Target>(props: {
   /** The session chat shows for, while this pane shows chat; undefined shows the terminal. */
   chat: Target | undefined
   renderChat(target: Target): JSX.Element
+  contributions?: JSX.Element
   children: JSX.Element
 }) {
   return (
@@ -31,6 +32,7 @@ export function AgentPaneSurface<Target>(props: {
       >
         {props.children}
       </div>
+      {props.contributions}
     </div>
   )
 }

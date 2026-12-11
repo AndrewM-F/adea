@@ -325,6 +325,9 @@ export type DevWorkspaceEntryProps = Readonly<{
    * view offers terminals only.
    */
   renderSessionChat?: (session: DevSessionChatTarget) => JSX.Element
+  renderAgentPane?: (
+    target: Readonly<{ projectId: string; runtimeSessionId: string }>
+  ) => JSX.Element
   /**
    * Starts the person's default CLI harness (the remembered harness and model) in a new terminal
    * of a session the sidebar just created, and resolves with that terminal or why none opened.
@@ -2996,6 +2999,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           ended: endedTerminals(),
         })
       : undefined
+  const agentPaneTarget = createMemo(() => {
+    const projectId = selectedProject()
+    const runtimeSessionId = selectedSession()
+    if (!projectId || !runtimeSessionId || !activeScope()) return undefined
+    return { projectId, runtimeSessionId }
+  })
   /** Such a pane's surface: its own move, else Agent view. */
   const paneAgentSurfaceOf = (terminalId: string): SessionSurface =>
     paneAgentSurface(paneSurfaces(), terminalId, sessionSurfacePreferences().defaultSurface)
@@ -3358,6 +3367,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                         : paneChatTarget(leaf)
                                     }
                                     renderChat={(target) => props.renderSessionChat?.(target)}
+                                    contributions={
+                                      <Show
+                                        when={agentLeafId() === leaf.id && agentPaneTarget()}
+                                        keyed
+                                      >
+                                        {(target) => props.renderAgentPane?.(target)}
+                                      </Show>
+                                    }
                                   >
                                     {renderRuntimeTerminalLeaf(leaf)}
                                   </AgentPaneSurface>

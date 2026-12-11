@@ -9420,6 +9420,15 @@ a single override. Pi has no MCP, and OpenCode, Gemini CLI, Antigravity and the 
 servers only from settings files Adea does not change, so their terminal launches get none
 (`harness/mcp-servers.ts`).
 
+An installed app can contribute a view in the primary local agent pane. The shell
+gives the view the selected project and runtime session, and adds
+`ADEA_APP_AGENT_PANE_SESSION_ID` to the installed apps' stdio MCP servers for
+that same primary session. External HTTP servers and alongside terminal runs
+receive no pane identity. The app can correlate its own local activity with the
+pane without putting a preview in the conversation transcript. Agent Threads can
+show the same contribution when a scope-checked local session read confirms the
+exact runtime session and its project binding.
+
 ### Usage app: estimates across every agent (ccusage)
 
 `dev.usage.status`, `dev.usage.setEnabled` and `dev.usage.report` serve the Usage app, which shows

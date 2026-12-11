@@ -68,6 +68,7 @@ export async function loadDevView(): Promise<Component> {
         externalOpen={entry?.externalOpen}
         openExternalUrl={entry?.openExternalUrl}
         renderSessionChat={entry?.renderSessionChat}
+        renderAgentPane={entry?.renderAgentPane}
         launchHarnessTerminal={entry?.launchHarnessTerminal}
         prepareHarnessTerminal={entry?.prepareHarnessTerminal}
         renderFirstRun={entry?.renderFirstRun}

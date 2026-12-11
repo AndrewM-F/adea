@@ -95,7 +95,12 @@ import {
   isHarnessConversationId,
   resumesHarnessConversation,
 } from './launch-options'
-import { mergeCodexMcpOverrides, terminalMcpArgs, type HarnessMcpServer } from './mcp-servers'
+import {
+  appMcpServersForAgentPane,
+  mergeCodexMcpOverrides,
+  terminalMcpArgs,
+  type HarnessMcpServer,
+} from './mcp-servers'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import {
   createNativeTranscriptMapper,
@@ -1022,11 +1027,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
    * connections and installed apps' sidecar servers.
    */
   async function designMcpFor(
-    cwd: string | undefined
+    cwd: string | undefined,
+    runtimeSessionId: string | undefined
   ): Promise<{ mcpServers?: readonly HarnessMcpServer[] }> {
     const servers = [
       ...(input.designMcpServers?.() ?? []),
-      ...((await input.appMcpServers?.(cwd)) ?? []),
+      ...appMcpServersForAgentPane((await input.appMcpServers?.(cwd)) ?? [], runtimeSessionId),
     ]
     return servers.length > 0 ? { mcpServers: servers } : {}
   }
@@ -2317,7 +2323,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...options,
           ...(resume ? { resumeConversationId: resume.conversationId } : {}),
           ...nativeSettingsFor(installation.id),
-          ...(await designMcpFor(cwd)),
+          ...(await designMcpFor(cwd, params.session.id)),
         })
       } catch (error) {
         // The lane records why it refused. Nothing else would run this harness, so the launch is
@@ -2420,7 +2426,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...(input.sandboxHarnessView?.(params.session.id) === undefined
             ? terminalMcpArgs(
                 installation.family,
-                (await designMcpFor(isolationCwd)).mcpServers ?? []
+                (await designMcpFor(isolationCwd, alongside ? undefined : params.session.id))
+                  .mcpServers ?? []
               )
             : []),
           ...(openCodeServer ? ['--port', String(openCodeServer.port)] : []),
@@ -2901,7 +2908,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         installation,
         ...(cwd ? { cwd } : {}),
         ...nativeSettingsFor(installation.id),
-        ...(await designMcpFor(cwd ?? undefined)),
+        ...(await designMcpFor(cwd ?? undefined, session.id)),
         ...(typeof body.protocolVersion === 'string'
           ? { protocolVersion: body.protocolVersion }
           : {}),
