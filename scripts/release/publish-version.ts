@@ -52,3 +52,16 @@ export function shouldPublishVersion(
   }
   return true
 }
+
+/**
+ * npm trusted publishing (OIDC) only works for a package that already exists on the registry, so
+ * a package's first version is published by hand. Until then CI's attempt is refused with an auth
+ * or not-found error; that refusal must not turn every release red.
+ */
+export function isFirstPublishRefusal(
+  latestVersion: string | null | undefined,
+  output: string
+): boolean {
+  if (latestVersion) return false
+  return /\b(E404|E401|E403|ENEEDAUTH)\b/.test(output)
+}

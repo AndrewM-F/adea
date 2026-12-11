@@ -3,7 +3,7 @@ import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.ts'
+import { isFirstPublishRefusal, PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.ts'
 import { readBuildPlan } from './publish-build-plan.ts'
 
 // Publishes the moat-free shared packages (@adea-ai/audio, @adea-ai/spatial)
@@ -174,6 +174,14 @@ ${result.stderr ?? ''}`
         console.log(`[publish] ${name}@${version} won by a concurrent lane; continuing.`)
         continue
       }
+    }
+    if (isFirstPublishRefusal(latestVersion, output)) {
+      console.warn(
+        `[publish] ${name} is not on npm yet, and trusted publishing cannot create it. ` +
+          `Publish ${name}@${version} once by hand and add the GitLab trusted publisher; ` +
+          `later releases publish from CI. Skipping.`
+      )
+      continue
     }
     console.error(result.stdout, result.stderr)
     throw new Error(`[publish] failed for ${name}@${version}`)
