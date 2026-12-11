@@ -1,6 +1,5 @@
-// The packages scripts/release/publish-packages.ts publishes, in order. Never add an engine package.
-// The GitLab publish job checks scripts/release/publish-pending.ts to see whether any still
-// needs a version, so every list consumer reads this one.
+// The public npm packages, in publish order. Bump a package's version in its own manifest
+// when it is ready to publish. Engine packages are private.
 export const PUBLISH_PACKAGES: readonly string[] = [
   'packages/app-sdk',
   'packages/audio',

@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { buildOrder, main, pendingBuildPackages, readBuildPlan } from './publish-build-plan.ts'
 const audio = { path: 'packages/audio', name: '@adea-ai/audio', version: '1.0.0' }
 const spatial = { path: 'packages/spatial', name: '@adea-ai/spatial', version: '1.0.0' }
-const appSdk = { path: 'packages/app-sdk', name: '@adea-ai/app-sdk', version: '1.0.0' }
 test('published versions have no build', () => {
   expect(pendingBuildPackages([audio, spatial], () => '1.0.0')).toEqual([])
 })
@@ -47,20 +46,33 @@ test('unknown dependencies, changed versions and cycles fail closed', () => {
   ).toThrow('cycle')
 })
 
-test('the plan and build commands bind selection to source and build only its closure', () => {
+test('the plan builds only the pending package when workspace versions diverge', () => {
   const root = mkdtempSync(join(tmpdir(), 'publish-plan-fixture-'))
   const bin = join(root, 'bin')
   const priorPath = process.env.PATH
   const priorLog = process.env.PUBLISH_TEST_LOG
+  const appSdk = { path: 'packages/app-sdk', name: '@adea-ai/app-sdk', version: '3.0.0' }
+  const pendingSpatial = { ...spatial, version: '2.0.0' }
   try {
     mkdirSync(bin)
-    for (const pkg of [appSdk, audio, spatial]) {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '4.0.0' }))
+    for (const pkg of [appSdk, audio, pendingSpatial]) {
       mkdirSync(join(root, pkg.path), { recursive: true })
       writeFileSync(join(root, pkg.path, 'package.json'), JSON.stringify(pkg))
     }
     const commands: Record<string, string> = {
       git: '#!/bin/sh\nprintf "%040d\\n" 1\n',
-      npm: '#!/bin/sh\ncase "$2" in @adea-ai/audio@1.0.0|@adea-ai/app-sdk@1.0.0) echo 1.0.0;; *@1.0.0) echo E404 >&2; exit 1;; *) echo 0.9.0;; esac\n',
+      npm:
+        [
+          '#!/bin/sh',
+          'case "$*" in',
+          '  "view @adea-ai/audio@1.0.0 version") echo 1.0.0;;',
+          '  "view @adea-ai/app-sdk@3.0.0 version") echo 3.0.0;;',
+          '  "view @adea-ai/spatial@2.0.0 version") echo E404 >&2; exit 1;;',
+          '  "view @adea-ai/spatial dist-tags.latest") echo 1.0.0;;',
+          '  *) echo "Unexpected npm query: $*" >&2; exit 1;;',
+          'esac',
+        ].join('\n') + '\n',
       bun: '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PUBLISH_TEST_LOG"\n',
     }
     for (const [name, content] of Object.entries(commands)) {
@@ -72,7 +84,7 @@ test('the plan and build commands bind selection to source and build only its cl
     const file = join(root, 'plan.json')
     expect(() => main(['bad', file], root)).toThrow('Usage:')
     main(['plan', file], root)
-    expect(readBuildPlan(root, file)).toEqual([spatial])
+    expect(readBuildPlan(root, file)).toEqual([pendingSpatial])
     expect(() => main(['plan', file], root)).toThrow()
     main(['build', file], root)
     expect(readFileSync(join(root, 'builds'), 'utf8').trim().split('\n')).toEqual([
@@ -84,11 +96,14 @@ test('the plan and build commands bind selection to source and build only its cl
     expect(() => readBuildPlan(root, file)).toThrow('Duplicate')
     writeFileSync(
       join(root, spatial.path, 'package.json'),
-      JSON.stringify({ ...spatial, version: '2.0.0' })
+      JSON.stringify({ ...pendingSpatial, version: '2.0.1' })
     )
-    writeFileSync(file, JSON.stringify({ source: '0'.repeat(39) + '1', packages: [spatial] }))
+    writeFileSync(
+      file,
+      JSON.stringify({ source: '0'.repeat(39) + '1', packages: [pendingSpatial] })
+    )
     expect(() => readBuildPlan(root, file)).toThrow('Publication plan changed')
-    writeFileSync(join(root, spatial.path, 'package.json'), JSON.stringify(spatial))
+    writeFileSync(join(root, spatial.path, 'package.json'), JSON.stringify(pendingSpatial))
     writeFileSync(join(bin, 'git'), '#!/bin/sh\necho invalid\n')
     expect(() => readBuildPlan(root, file)).toThrow('Cannot identify release source')
     writeFileSync(join(bin, 'git'), '#!/bin/sh\nprintf "%040d\\n" 1\n')
