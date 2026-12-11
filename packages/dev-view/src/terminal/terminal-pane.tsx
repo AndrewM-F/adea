@@ -194,6 +194,11 @@ export type TerminalPaneProps = {
   onAgent?: (agent: CliAgent | undefined) => void
   /** What runs at the prompt now (the agent's name, else the command), undefined when idle. */
   onRunningCommand?: (running: string | undefined) => void
+  /**
+   * The process in the terminal's foreground, as the host reports it (undefined: the shell). Names
+   * the app a pane runs where the command line cannot (an alias, a script, `git commit`'s editor).
+   */
+  onForeground?: (program: string | undefined) => void
   /** Told each time the stream to the terminal closes for good, as it does when the terminal exits. */
   onConnectionClosed?: () => void
   /**
@@ -567,6 +572,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
   )
   onCleanup(() => props.onRunningCommand?.(undefined))
+  onCleanup(() => props.onForeground?.(undefined))
   // Keys typed straight into the terminal, kept only to read the command line at Enter.
   let typedLine = ''
   let lastInterruptAt = 0
@@ -728,6 +734,10 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
     if (event.kind === 'W') {
       props.onWorktreeCwd?.(event.relativePath)
+      return true
+    }
+    if (event.kind === 'F') {
+      props.onForeground?.(event.program === '' ? undefined : event.program)
       return true
     }
     if (blockTracker.apply(event) || event.kind === 'S') {

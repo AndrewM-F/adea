@@ -21,6 +21,7 @@ import {
   createShellIntegration,
   encodeShellState,
   initialShellState,
+  FOREGROUND_STATE_KEY,
   rememberShellState,
   encodeVerifiedEvent,
   isShellStateEvent,
@@ -242,6 +243,24 @@ describe('shell event filter', () => {
       ['S', 'bash;shell'],
       ['P', '/tmp'],
     ])
+  })
+
+  test('the process in front of the shell is sent after the command it runs, as F', () => {
+    // Core names what an alias or script really runs (`lg` is lazygit); a pane attaching while it
+    // runs is told it after the command, so its tab and title show that app at once.
+    const seeded = initialShellState({
+      shell: 'zsh',
+      promptMode: 'adea',
+      cwd: '/repo',
+      command: 'lazygit',
+      foreground: 'lazygit',
+    })
+    expect(seeded.get(FOREGROUND_STATE_KEY)).toBe('lazygit')
+    expect(text(encodeShellState(seeded))).toBe(
+      '\x1b]6974;S;zsh;adea\x07\x1b]6974;P;/repo\x07' +
+        '\x1b]6974;A;\x07\x1b]6974;C;lazygit\x07\x1b]6974;F;lazygit\x07'
+    )
+    expect(text(encodeVerifiedEvent({ kind: 'F', payload: '' }))).toBe('\x1b]6974;F;\x07')
   })
 
   test('the seeded branch is read from HEAD, through a linked worktree, or a detached hash', () => {

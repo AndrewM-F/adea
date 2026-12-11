@@ -6,8 +6,10 @@ import { type JSX } from '@solidjs/web'
 import {
   colorIconUrl,
   colorTileUrl,
+  glyphTileUrl,
   harnessTileUrl,
   type ColorSvgIcon,
+  type GlyphTile,
   type TileAppearance,
 } from './harness-tile'
 
@@ -40,18 +42,24 @@ const marks: Readonly<Record<string, { viewBox: string; d: string; evenodd?: boo
   },
 }
 
-type ColorIconLookup = (appId: string, appearance: TileAppearance) => ColorSvgIcon | undefined
+type IconLookups = Readonly<{
+  /** A brand's full-colour logo. */
+  color: (appId: string, appearance: TileAppearance) => ColorSvgIcon | undefined
+  /** Our own glyph tile for an app with no logo of its own. */
+  glyph: (appId: string) => GlyphTile | undefined
+}>
 
-const [colorLookup, setColorLookup] = createSignal<ColorIconLookup>()
+const [colorLookup, setColorLookup] = createSignal<IconLookups>()
 let colorLookupRequested = false
 
-function loadColorLookup(): ColorIconLookup | undefined {
+function loadColorLookup(): IconLookups | undefined {
   const loaded = colorLookup()
   if (loaded) return loaded
   if (!colorLookupRequested) {
     colorLookupRequested = true
     void import('./harness-mark-more').then(
-      (module) => setColorLookup(() => module.thesvgColorIcon),
+      (module) =>
+        setColorLookup(() => ({ color: module.thesvgColorIcon, glyph: module.appGlyphTile })),
       () => {
         colorLookupRequested = false
       }
@@ -98,8 +106,11 @@ export function HarnessMark(props: {
     const lookup = loadColorLookup()
     if (!lookup) return undefined
     const mode = appearance()
-    const icon = lookup(props.harnessId, mode)
-    return icon ? colorIconUrl(props.harnessId, icon, mode) : undefined
+    const icon = lookup.color(props.harnessId, mode)
+    if (icon) return colorIconUrl(props.harnessId, icon, mode)
+    // An app with no logo shows its tile, small: the glyph alone would read as a plain icon.
+    const glyph = lookup.glyph(props.harnessId)
+    return glyph ? glyphTileUrl(props.harnessId, glyph) : undefined
   }
   const fallbackMark = () => marks[props.harnessId]
   return (
@@ -184,8 +195,10 @@ export function HarnessTile(props: { harnessId?: string; name?: string }): JSX.E
     const lookup = loadColorLookup()
     if (lookup) {
       const mode = appearance()
-      const icon = lookup(id, mode)
+      const icon = lookup.color(id, mode)
       if (icon) return colorTileUrl(id, icon, mode)
+      const glyph = lookup.glyph(id)
+      if (glyph) return glyphTileUrl(id, glyph)
     }
     const known = marks[id]
     if (known)

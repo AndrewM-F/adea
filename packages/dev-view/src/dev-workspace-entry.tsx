@@ -187,7 +187,11 @@ import { agentPathMention, dispatchInsertText, findInsertTextReceiver } from './
 import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
 import { Popover, PopoverContent, PopoverTitle } from '@adea-ai/ui/components/ui/popover'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { runningTerminalAgent, runningTerminalCommand } from './terminal/running-agents'
+import {
+  runningTerminalAgent,
+  runningTerminalCommand,
+  runningTerminalProgram,
+} from './terminal/running-agents'
 import { HarnessMark } from './harness-mark'
 import type { CliAgent } from './terminal/agents'
 import { layoutOwnerAfterEdit, reportSessionPanes, type SessionPane } from './layout/session-panes'
@@ -3143,9 +3147,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                   ? terminalShellName(paneTerminalId(leaf))
                                   : undefined
                               }
+                              // The pane is named for what runs in it: its agent, else the TUI
+                              // or CLI app (lazygit, btop, Neovim) with that app's mark.
                               paneAgent={(leaf) =>
                                 leaf.pane === 'terminal'
-                                  ? runningTerminalAgent(paneTerminalId(leaf))
+                                  ? runningTerminalProgram(paneTerminalId(leaf))
                                   : undefined
                               }
                               onFocus={(leafId) =>

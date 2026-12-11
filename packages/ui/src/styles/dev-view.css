@@ -258,13 +258,34 @@
   display: none;
 }
 
-/* Session tabs get room to breathe: a floor wide enough for the tiles and a short name, and
-   more padding before the tiles. */
+/* Session tabs get room to breathe: a floor wide enough for the tiles and a short name, more
+   padding before the tiles, a wider gap before the name and a little air between tabs. */
+.dev-session-tabs [data-slot='tabs-list'] {
+  gap: calc(var(--spacing) * 1);
+}
 .dev-session-tabs [data-slot='tabs-trigger'] {
-  min-width: 9rem;
-  max-width: 16rem;
-  gap: calc(var(--spacing) * 2);
-  padding-inline-start: calc(var(--spacing) * 2.5);
+  min-width: 10rem;
+  max-width: 17rem;
+  gap: calc(var(--spacing) * 2.5);
+  padding-inline-start: calc(var(--spacing) * 3);
+}
+
+/* App tiles (harness-tile.ts) are squircles drawn in the image itself, like app icons in a dock:
+   the tile box under one has no fill, edge or rounding of its own, so its transparent corners show
+   what is behind it. A soft shadow keeps tiles stacked on a tab apart. */
+[data-slot='entity-icon']:has([data-harness-tile]) {
+  border-color: transparent;
+  border-radius: 0;
+  background: transparent;
+}
+[data-slot='entity-icon-stack-tile']:has([data-harness-tile]) {
+  border-radius: 0;
+  background: transparent;
+  filter: drop-shadow(0 0.5px 0.75px color-mix(in oklab, var(--foreground) 30%, transparent));
+}
+/* Stacked squircles overlap by half, so each one behind still reads as its app. */
+.dev-session-tabs [data-slot='entity-icon-stack-tile']:not(:last-child) {
+  margin-inline-start: calc(var(--spacing) * -2.5);
 }
 
 /* A session tab holds its close button inside its highlight, like a browser tab: the trigger

@@ -1,0 +1,185 @@
+// Dec 11: every TUI run in ADEA shows as that app (tile and name) on its session tab and pane
+// title, found through wrappers and package runners on the command line, and through the process
+// in the terminal's foreground where the command line cannot say (an alias, `git commit`'s editor).
+import { describe, expect, test } from 'bun:test'
+
+import appGlyphs from '../src/app-icons/app-glyphs.json'
+import glyphPaths from '../src/app-icons/glyph-paths.json'
+import subset from '../src/app-icons/thesvg-subset.json'
+import { appGlyphTile, thesvgColorIcon } from '../src/harness-mark-more'
+import { SQUIRCLE_PATH, colorTileUrl, glyphTileUrl, harnessTileUrl } from '../src/harness-tile'
+import { parseShellEvent } from '../src/terminal/command-blocks'
+import { detectTerminalProgram, programByName, terminalProgram } from '../src/terminal/programs'
+
+const id = (line: string) => detectTerminalProgram(line)?.id
+const decoded = (url: string) => decodeURIComponent(url.split(',')[1]!)
+
+describe('detectTerminalProgram', () => {
+  test.each([
+    ['lazygit', 'lazygit'],
+    ['gitui', 'gitui'],
+    ['tig log', 'tig'],
+    ['yazi ~/Downloads', 'yazi'],
+    ['ranger', 'ranger'],
+    ['nnn -de', 'nnn'],
+    ['lf', 'lf'],
+    ['btop', 'btop'],
+    ['btm', 'bottom'],
+    ['k9s --context prod', 'k9s'],
+    ['lazydocker', 'lazydocker'],
+    ['nvim src/main.ts', 'neovim'],
+    ['hx .', 'helix'],
+    ['emacs -nw notes.org', 'emacs'],
+    ['kak file', 'kakoune'],
+    ['micro README.md', 'micro'],
+    ['pgcli postgres://localhost/app', 'postgresql'],
+    ['harlequin db.duckdb', 'harlequin'],
+    ['posting', 'posting'],
+    ['spotify_player', 'spotify'],
+    ['neomutt', 'mutt'],
+    ['newsboat', 'newsboat'],
+    ['impala', 'impala'],
+    ['vd data.csv', 'visidata'],
+    ['ollama run llama3', 'ollama'],
+    ['gh dash', 'github'],
+  ])('%s is %s', (line, expected) => {
+    expect(id(line)).toBe(expected)
+  })
+
+  test('names a TUI through wrappers and their own flags', () => {
+    expect(id('sudo -u root btop')).toBe('btop')
+    expect(id('env TERM=xterm-256color -u LANG lazygit')).toBe('lazygit')
+    expect(id('DEBUG=1 nice -n 10 htop')).toBe('htop')
+    expect(id('timeout 5m btop')).toBe('btop')
+    expect(id('watch -n 1 lazydocker')).toBe('lazydocker')
+    expect(id('command nvim')).toBe('neovim')
+    expect(id('exec yazi')).toBe('yazi')
+  })
+
+  test('names a TUI a package runner or tool manager starts', () => {
+    expect(id('npx -y lazygit')).toBe('lazygit')
+    expect(id('bunx posting@latest')).toBe('posting')
+    expect(id('uvx harlequin')).toBe('harlequin')
+    expect(id('uvx --from harlequin-postgres harlequin')).toBe('harlequin')
+    expect(id('uv run --with rich posting')).toBe('posting')
+    expect(id('uv tool run visidata')).toBe('visidata')
+    expect(id('pipx run visidata')).toBe('visidata')
+    expect(id('pnpm dlx lazygit')).toBe('lazygit')
+    expect(id('npm exec -- yazi')).toBe('yazi')
+    expect(id('mise exec node@22 -- nvim')).toBe('neovim')
+    expect(id('nix run nixpkgs#btop')).toBe('btop')
+    expect(id('nix shell nixpkgs#gitui -c gitui')).toBe('gitui')
+    expect(id('direnv exec . k9s')).toBe('k9s')
+    expect(id('python -m visidata data.csv')).toBe('visidata')
+    expect(id('python3 -m http.server')).toBe('python')
+  })
+
+  test('reads versions, paths and Windows suffixes off the program', () => {
+    expect(id('/opt/homebrew/bin/lazygit')).toBe('lazygit')
+    expect(id('C:\\tools\\btop.exe')).toBe('btop')
+    expect(id('./node_modules/.bin/vite')).toBe('vite')
+  })
+
+  test('a runner whose program it does not know shows as itself', () => {
+    expect(id('deno run main.ts')).toBe('deno')
+    expect(id('uv run app.py')).toBe('uv')
+    expect(id('uv tool install posting')).toBe('uv')
+  })
+
+  test('agents keep their agent ids', () => {
+    expect(id('claude')).toBe('claude-code')
+    expect(id('npx @openai/codex')).toBe('codex')
+  })
+
+  test('an unknown command names nothing', () => {
+    expect(detectTerminalProgram('./my-script --flag')).toBeUndefined()
+    expect(detectTerminalProgram('')).toBeUndefined()
+    expect(detectTerminalProgram(undefined)).toBeUndefined()
+  })
+})
+
+describe('terminalProgram', () => {
+  test('the foreground names what an alias or script runs', () => {
+    expect(terminalProgram({ command: 'lg', foreground: 'lazygit' })?.id).toBe('lazygit')
+    expect(terminalProgram({ command: 'dev-tools', foreground: 'btop' })?.id).toBe('btop')
+    expect(terminalProgram({ foreground: 'yazi' })?.id).toBe('yazi')
+  })
+
+  test('the editor a command opens wins over the command', () => {
+    expect(terminalProgram({ command: 'git commit', foreground: 'nvim' })?.id).toBe('neovim')
+  })
+
+  test('a host process in front leaves the command line to say', () => {
+    expect(terminalProgram({ command: 'npx lazygit', foreground: 'node' })?.id).toBe('lazygit')
+    expect(terminalProgram({ command: 'uv run posting', foreground: 'python3.12' })?.id).toBe(
+      'posting'
+    )
+    expect(terminalProgram({ command: './run.sh', foreground: 'bash' })).toBeUndefined()
+  })
+
+  test('an agent the command line names stays named', () => {
+    expect(terminalProgram({ command: 'claude', foreground: 'git' })?.id).toBe('claude-code')
+  })
+
+  test('an unknown foreground leaves the command line to say', () => {
+    expect(terminalProgram({ command: 'htop', foreground: '2.1.334' })?.id).toBe('htop')
+  })
+})
+
+describe('app icons', () => {
+  const catalog = (subset as { catalog: Record<string, unknown> }).catalog
+  const glyphs = appGlyphs as Record<string, { glyph: string; color: string }>
+
+  test('every app id the detector names has a logo or a glyph tile', async () => {
+    const source = Bun.file(new URL('../src/terminal/programs.ts', import.meta.url))
+    const ids = new Set(
+      [...(await source.text()).matchAll(/app\('([^']+)'/g)].map((match) => match[1]!)
+    )
+    const missing = [...ids].filter((appId) => !catalog[appId] && !glyphs[appId])
+    // Agents and runtimes the inline marks or the harness catalog already draw.
+    expect(missing.filter((appId) => !['aider', 'pi'].includes(appId))).toEqual([])
+  })
+
+  test('every glyph tile has its glyph shapes and a colour', () => {
+    for (const [appId, spec] of Object.entries(glyphs)) {
+      expect(Object.hasOwn(glyphPaths, spec.glyph)).toBe(true)
+      expect(spec.color).toMatch(/^#[0-9a-f]{6}$/)
+      expect(appGlyphTile(appId)?.nodes.length).toBeGreaterThan(0)
+    }
+    expect(appGlyphTile('no-such-app')).toBeUndefined()
+    expect(appGlyphTile('constructor')).toBeUndefined()
+    expect(thesvgColorIcon('constructor', 'dark')).toBeUndefined()
+  })
+
+  test('tiles are squircles with transparent corners', () => {
+    expect(SQUIRCLE_PATH.startsWith('M24.00 12.00')).toBe(true)
+    const glyph = decoded(glyphTileUrl('lazygit', appGlyphTile('lazygit')!))
+    expect(glyph).toContain(`<path d="${SQUIRCLE_PATH}" fill="#f05133"/>`)
+    expect(glyph).not.toContain('<rect width="24" height="24"')
+    expect(glyph).toContain('stroke-linecap="round"')
+    const color = decoded(colorTileUrl('neovim', thesvgColorIcon('neovim', 'dark')!, 'dark'))
+    expect(color).toContain(`<path d="${SQUIRCLE_PATH}" fill="url(#t)"/>`)
+    const shell = decoded(harnessTileUrl(undefined, undefined))
+    expect(shell).toContain(SQUIRCLE_PATH)
+  })
+
+  test('a dark-glyph tile draws its glyph in its own colour', () => {
+    const yazi = decodeURIComponent(glyphTileUrl('yazi', appGlyphTile('yazi')!).split(',')[1]!)
+    expect(yazi).toContain('stroke="#1c1917"')
+  })
+
+  test('programByName ignores folders, case and versions', () => {
+    expect(programByName('/usr/bin/BTOP')?.id).toBe('btop')
+    expect(programByName('lazygit@0.44.1')?.id).toBe('lazygit')
+    expect(programByName(undefined)).toBeUndefined()
+  })
+})
+
+describe('foreground events', () => {
+  test('the host F event carries a bare executable name, or none', () => {
+    expect(parseShellEvent('F;lazygit')).toEqual({ kind: 'F', program: 'lazygit' })
+    expect(parseShellEvent('F;')).toEqual({ kind: 'F', program: '' })
+    expect(parseShellEvent('F;/bin/sh -c x')).toBeNull()
+    expect(parseShellEvent('F;../evil')).toBeNull()
+  })
+})

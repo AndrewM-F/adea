@@ -3,6 +3,7 @@
 import { createCurrentSignal } from '../current-signal'
 
 import type { CliAgent } from './agents'
+import { terminalProgram } from './programs'
 
 type RunningAgent = Readonly<{ agent: CliAgent; runtimeSessionId?: string }>
 
@@ -175,4 +176,37 @@ export function reportTerminalCommand(terminalId: string, running: string | unde
   if (running) next.set(terminalId, running)
   else next.delete(terminalId)
   setCommands(next)
+}
+
+const [foregrounds, setForegrounds] = createCurrentSignal<ReadonlyMap<string, string>>(new Map())
+
+/**
+ * The name of the process in the terminal's foreground as the host last reported it (from Herdr
+ * Core), or undefined while its shell is in front.
+ */
+export function runningTerminalForeground(terminalId: string | undefined): string | undefined {
+  return terminalId === undefined ? undefined : foregrounds().get(terminalId)
+}
+
+/** Called by the terminal pane whenever the host reports a new foreground process (or none). */
+export function reportTerminalForeground(terminalId: string, name: string | undefined): void {
+  const current = foregrounds()
+  if (current.get(terminalId) === name) return
+  const next = new Map(current)
+  if (name) next.set(terminalId, name)
+  else next.delete(terminalId)
+  setForegrounds(next)
+}
+
+/**
+ * The app the terminal runs now (its agent, else the TUI or CLI its command line or foreground
+ * process names), for tiles and titles; undefined at an idle prompt or for an app ADEA does not know.
+ */
+export function runningTerminalProgram(terminalId: string | undefined): CliAgent | undefined {
+  const agent = runningTerminalAgent(terminalId)
+  if (agent) return agent
+  const command = runningTerminalCommand(terminalId)
+  const foreground = runningTerminalForeground(terminalId)
+  if (!command && !foreground) return undefined
+  return terminalProgram({ command, foreground })
 }

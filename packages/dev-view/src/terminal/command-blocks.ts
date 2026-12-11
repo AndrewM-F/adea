@@ -24,6 +24,11 @@ export type ShellEvent =
   | { kind: 'X'; field: PromptContextField; value: string }
   /** The host's own event: the working directory relative to the worktree root, after each P. */
   | { kind: 'W'; relativePath: string | undefined }
+  /**
+   * The host's own event: the name of the process in the terminal's foreground (from Herdr Core),
+   * '' when the shell is in front again. Names what runs past aliases, functions and scripts.
+   */
+  | { kind: 'F'; program: string }
 
 /** Parses the body of one OSC 6974 sequence (`<kind>;<payload>`). */
 export function parseShellEvent(data: string): ShellEvent | null {
@@ -59,6 +64,11 @@ export function parseShellEvent(data: string): ShellEvent | null {
         ? { kind, field, value: payload.slice(equals + 1).trim() }
         : null
     }
+    case 'F':
+      // A bare executable name; anything else (a path, arguments) is not one the host sends.
+      return /^(?:[A-Za-z0-9][A-Za-z0-9_.+-]{0,127})?$/.test(payload)
+        ? { kind, program: payload }
+        : null
     case 'W':
       // '' is outside the worktree, '.' its root, anything else a relative path.
       if (payload === '') return { kind, relativePath: undefined }
@@ -280,6 +290,7 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
           return false
         }
         case 'W':
+        case 'F':
           return false
         case 'A': {
           const last = blocks.at(-1)
