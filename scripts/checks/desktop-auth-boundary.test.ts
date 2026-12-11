@@ -452,7 +452,7 @@ describe('desktop packaging and single-UI client boundary', () => {
     )
 
     expect(workspaceMount).toContain('<SoundProvider>')
-    expect(workspaceMount).toContain('<ThemeProvider>')
+    expect(workspaceMount).toContain('<ThemeProvider {...THEME_STYLESHEETS}>')
     expect(navigation).toContain('<ApplicationUtilities')
     // The framework shell draws the rail, labelled after the application.
     expect(navigation).toContain('name="ADEA"')

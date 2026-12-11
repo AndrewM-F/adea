@@ -1,9 +1,11 @@
 @import 'tailwindcss';
-/* Published UI owns structural and framework tokens, and the catalogue sheet
-   (theme-variants.css) that applies the same projections before hydration. */
+/* Published UI owns structural and framework tokens. Only the default theme pair's
+   [data-theme] rules are bundled; every other catalogue theme's own sheet is loaded when it is
+   chosen (start/theme-stylesheets.ts, BUNDLED_THEME_IDS in src/lib/theme-stylesheets.ts). */
 @import '@adea-ai/ui/base.css';
 @import '@adea-ai/ui/theme.css';
-@import '@adea-ai/ui/theme-variants.css';
+@import '@adea-ai/ui/themes/adea-light.css';
+@import '@adea-ai/ui/themes/adea-dark.css';
 @import '@adea-ai/ui/appearance-font-settings.css';
 @import '@adea-ai/app-ui/base.css';
 @import '@adea-ai/app-ui/theme.css';

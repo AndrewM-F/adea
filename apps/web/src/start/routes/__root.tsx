@@ -5,6 +5,7 @@ import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { restoreNativeHistoryScript } from '../../lib/native-history'
 import { PRODUCT } from '../../lib/product'
+import { THEME_STYLESHEETS } from '../../lib/theme-stylesheets'
 import '../globals.css'
 // The self-hosted faces load from JS, not from globals.css: Tailwind's PostCSS
 // compiler re-parses the inlined import chain without source files, so Vite
@@ -125,7 +126,6 @@ function Document(props: { children: JSX.Element }) {
             dropped the light variant. */}
         <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
         <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#11161d" />
-        <ThemeScript />
         <script
           // Router hydration normalization restores the server-side URL and
           // drops the boot-time fragment (hashes never reach the server). The
@@ -137,6 +137,11 @@ function Document(props: { children: JSX.Element }) {
         <script innerHTML={restoreNativeHistoryScript} />
       </head>
       <body>
+        {/* First in the body, not in the head: the head's stylesheet links are emitted after the
+            head's own children, and the theme's own sheet this script links must come after the
+            boot stylesheet so its [data-theme] rules win over theme.css at equal specificity. An
+            inline script here waits for that stylesheet and still runs before the first paint. */}
+        <ThemeScript {...THEME_STYLESHEETS} />
         {props.children}
         <Scripts />
       </body>
