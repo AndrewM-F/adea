@@ -413,13 +413,14 @@ export function isRevoked(
 export function latestEntry(
   catalog: CatalogBody,
   id: string,
-  adeaVersion: string
+  adeaVersion: string,
+  additionallyRevoked?: (entry: CatalogEntry) => boolean
 ): CatalogEntry | null {
   let best: CatalogEntry | null = null
   for (const entry of catalog.apps) {
     if (entry.id !== id) continue
     if (compareSemver(entry.minAdea, adeaVersion) > 0) continue
-    if (isRevoked(catalog, entry.id, entry.version)) continue
+    if (isRevoked(catalog, entry.id, entry.version) || additionallyRevoked?.(entry)) continue
     if (!best || compareSemver(entry.version, best.version) > 0) best = entry
   }
   return best

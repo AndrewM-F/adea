@@ -19,6 +19,7 @@ import type { AppSettingField } from '@adea-ai/app-sdk/settings'
 import { invoke, pickDesktopFolder } from './desktop-bridge'
 
 const loaded = new Map<string, LoadableAppPackage>()
+const unloading = new Map<string, Promise<void>>()
 let sharedExposed: Promise<void> | undefined
 
 /**
@@ -34,6 +35,8 @@ function exposeShared(): Promise<void> {
 
 async function load(): Promise<readonly string[]> {
   const apps = await invoke<readonly LoadableAppPackage[]>('app_packages_loadable')
+  const appIds = new Set(apps.map((app) => app.id))
+  await Promise.all([...loaded.keys()].filter((id) => !appIds.has(id)).map(unload))
   if (apps.length === 0) return [...loaded.keys()]
   await exposeShared()
   const [{ attachAppStylesheet, detachAppStylesheet, loadAppModule }, { registerApps }] =
@@ -42,6 +45,7 @@ async function load(): Promise<readonly string[]> {
       import('@adea-ai/app-sdk/registry'),
     ])
   for (const app of apps) {
+    await unloading.get(app.id)
     const current = loaded.get(app.id)
     if (current?.version === app.version) {
       loaded.set(app.id, app)
@@ -74,6 +78,27 @@ async function load(): Promise<readonly string[]> {
     }
   }
   return [...loaded.keys()]
+}
+
+function unload(id: string): Promise<void> {
+  const pending = unloading.get(id)
+  if (pending) return pending
+  loaded.delete(id)
+  const result = Promise.all([
+    import('@adea-ai/app-sdk/registry').then(({ unregisterApp }) => unregisterApp(id)),
+    import('@adea-ai/app-sdk/shared-modules').then(({ detachAppStylesheet }) =>
+      detachAppStylesheet(id)
+    ),
+  ])
+    .then(() => undefined)
+    .finally(() => unloading.delete(id))
+  unloading.set(id, result)
+  return result
+}
+
+async function applyLibraryRevocations(state: AppPackagesState): Promise<AppPackagesState> {
+  await Promise.all(state.revoked.filter((app) => loaded.has(app.id)).map((app) => unload(app.id)))
+  return state
 }
 
 /**
@@ -137,8 +162,8 @@ function storageFor(id: string): AppPackageStorage {
 
 export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPackagesLibraryService {
   return Object.freeze({
-    state: () => invoke<AppPackagesState>('app_packages_state'),
-    refresh: () => invoke<AppPackagesState>('app_packages_refresh'),
+    state: () => invoke<AppPackagesState>('app_packages_state').then(applyLibraryRevocations),
+    refresh: () => invoke<AppPackagesState>('app_packages_refresh').then(applyLibraryRevocations),
     install: (source: string, id: string, grants: readonly string[]) =>
       invoke<AppPackagesState>('app_packages_install', { source, id, grants }),
     update: (id: string) => invoke<AppPackagesState>('app_packages_update', { id }),
@@ -157,11 +182,7 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
       invoke<AppPackagesState>('app_packages_uninstall', { id, keepData }),
     load,
     unload(id: string) {
-      loaded.delete(id)
-      void import('@adea-ai/app-sdk/registry').then(({ unregisterApp }) => unregisterApp(id))
-      void import('@adea-ai/app-sdk/shared-modules').then(({ detachAppStylesheet }) =>
-        detachAppStylesheet(id)
-      )
+      void unload(id).catch(() => undefined)
     },
     storage: storageFor,
     settings: (id: string) => ({

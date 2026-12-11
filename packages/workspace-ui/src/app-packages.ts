@@ -52,7 +52,7 @@ export type AppPackagesState = Readonly<{
   }>[]
   apps: readonly AppPackage[]
   /** Apps a catalog revoked and this machine removed (their data kept), with the reason. */
-  revoked: readonly Readonly<{ id: string; reason: string }>[]
+  revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
 }>
 
 /** A package from a link or a folder, staged by the shell until the owner installs or cancels. */
