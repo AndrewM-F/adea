@@ -6,7 +6,7 @@ import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
 import type { UpdateChannelService } from '@adea-ai/app-framework/update-adapter'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
-import { DEFAULT_SANDBOX_HARNESSES, type SandboxSource } from '@adea-ai/types/sandbox-session'
+import { DEFAULT_SANDBOX_HARNESSES, type SandboxSource } from '@adea-ai/types/sandbox-preferences'
 import {
   defaultNotificationPreferences,
   type CompletionSound,

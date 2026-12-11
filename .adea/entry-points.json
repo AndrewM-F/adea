@@ -176,6 +176,7 @@
         "./execution-mode": "client",
         "./session-execution-routing": "client",
         "./sandbox-guest-operations": "client",
+        "./sandbox-preferences": "client",
         "./sandbox-session": "client",
         "./machine-prerequisites": "client",
         "./project-binding": "client",

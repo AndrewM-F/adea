@@ -61,6 +61,11 @@
       "development": "./src/sandbox-guest-operations.ts",
       "import": "./dist/sandbox-guest-operations.js"
     },
+    "./sandbox-preferences": {
+      "types": "./dist/sandbox-preferences.d.ts",
+      "development": "./src/sandbox-preferences.ts",
+      "import": "./dist/sandbox-preferences.js"
+    },
     "./sandbox-session": {
       "types": "./dist/sandbox-session.d.ts",
       "development": "./src/sandbox-session.ts",
