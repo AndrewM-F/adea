@@ -147,7 +147,7 @@ async function openSessionTerminal(page: Page, branch: string) {
     .getByRole('treeitem', { name: new RegExp(project()) })
     .first()
     .hover()
-  await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
+  await newWorktreeRow(page).click()
   const worktree = page.getByRole('dialog', { name: new RegExp(`New worktree in ${project()}`) })
   await worktree.getByRole('textbox', { name: 'Branch name' }).fill(branch)
   await createWorktree(worktree)
@@ -216,7 +216,7 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
+      await newWorktreeRow(page).click()
       const worktree = page.getByRole('dialog', {
         name: new RegExp(`New worktree in ${project()}`),
       })
@@ -255,7 +255,7 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
+      await newWorktreeRow(page).click()
       const worktree = page.getByRole('dialog', {
         name: new RegExp(`New worktree in ${project()}`),
       })
@@ -284,7 +284,7 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
+      await newWorktreeRow(page).click()
       const worktree = page.getByRole('dialog', {
         name: new RegExp(`New worktree in ${project()}`),
       })
@@ -422,7 +422,7 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
+      await newWorktreeRow(page).click()
       const worktree = page.getByRole('dialog', {
         name: new RegExp(`New worktree in ${project()}`),
       })
@@ -465,9 +465,7 @@ for (const window of MAC_WINDOWS) {
       const row = page.getByRole('treeitem', { name: new RegExp(project()) }).first()
       await row.hover()
       // Worktrees off: the project offers New session and no New worktree.
-      await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toHaveCount(
-        0
-      )
+      await expect(newWorktreeRow(page)).toHaveCount(0)
       await expect(page.getByRole('button', { name: `New session in ${project()}` })).toBeVisible()
 
       // Nothing asks for a worktree folder, and nothing says the checkout is missing.
@@ -524,9 +522,7 @@ test.describe('with an older GitButler on PATH and worktrees on Auto', () => {
       // A supported GitButler elsewhere on this computer wins over the old one on PATH.
       await expect(page.getByText(/^Using your GitButler /)).toBeVisible()
       await expect(page.getByRole('button', { name: `New session in ${project()}` })).toBeVisible()
-      await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toHaveCount(
-        0
-      )
+      await expect(newWorktreeRow(page)).toHaveCount(0)
       return
     }
     // The toast says it; the live-region announcer repeats the same words for screen readers while
@@ -539,9 +535,14 @@ test.describe('with an older GitButler on PATH and worktrees on Auto', () => {
     await expect(page.getByText(/^Using your GitButler /)).toHaveCount(0)
     await expect(page.getByRole('alertdialog', { name: /Hate worktrees\?/ })).toHaveCount(0)
     // Auto keeps worktrees on for a GitButler ADEA cannot drive.
-    await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toBeVisible()
+    await expect(newWorktreeRow(page)).toBeVisible()
   })
 })
+
+/** The New worktree row above the projects: the only button that opens the New worktree popover. */
+function newWorktreeRow(page: Page) {
+  return page.locator('[data-slot="dev-new-worktree-row"]')
+}
 
 /** Settings › Source control, opened the way a person opens it. */
 async function openSourceControlSettings(page: Page) {
@@ -574,7 +575,7 @@ test.describe('with a supported GitButler on PATH and worktrees on Auto', () => 
       .getByRole('treeitem', { name: new RegExp(project()) })
       .first()
       .hover()
-    await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toHaveCount(0)
+    await expect(newWorktreeRow(page)).toHaveCount(0)
     await page.getByRole('button', { name: `New session in ${project()}` }).click()
     await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
     await page.locator('.xterm-screen').click()
@@ -611,7 +612,7 @@ test.describe('with a supported GitButler on PATH and worktrees on Auto', () => 
       .getByRole('treeitem', { name: new RegExp(project()) })
       .first()
       .hover()
-    await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
+    await newWorktreeRow(page).click()
     const worktree = page.getByRole('dialog', { name: new RegExp(`New worktree in ${project()}`) })
     await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/back-on')
     await createWorktree(worktree)

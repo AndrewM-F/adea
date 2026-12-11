@@ -272,3 +272,34 @@ test('projects only: rows list no leaves, select the project and mark the select
   expect(projectRow('p3').getAttribute('aria-selected')).toBe('true')
   expect(projectRow('p1').getAttribute('aria-selected')).not.toBe('true')
 })
+
+// Dev view: where a project's new sessions start in a worktree, its New session shows the
+// worktree icon and still starts a session with one press.
+test("a host's create icon replaces the + and the button still creates", async () => {
+  const { GitBranchPlus } = await import('@lucide/solid')
+  created.length = 0
+  dispose = render(
+    () => (
+      <WorkspaceNav
+        tree={tree}
+        groupBy="project"
+        onGroupByChange={() => undefined}
+        onSelectLeaf={() => undefined}
+        onCreateLeaf={(target) => created.push(target.id)}
+        projectCreateIcon={(navProject) => (navProject.id === 'p2' ? GitBranchPlus : undefined)}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const icon = (label: string) => control(label).querySelector('svg')!.getAttribute('class') ?? ''
+  expect(icon('New session in Project 2')).toContain('git-branch-plus')
+  expect(icon('New session in Project 3')).toContain('plus')
+  expect(icon('New session in Project 3')).not.toContain('git-branch')
+  // Mounted, the real button keeps the icon.
+  projectRow('p2').focus()
+  await settle()
+  expect(icon('New session in Project 2')).toContain('git-branch-plus')
+  control('New session in Project 2').click()
+  expect(created).toEqual(['p2'])
+})

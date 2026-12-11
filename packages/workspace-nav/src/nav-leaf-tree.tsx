@@ -14,7 +14,7 @@ import {
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Archive, House, Pin, Plus } from '@lucide/solid'
+import { Archive, House, Pin, Plus, type LucideIcon } from '@lucide/solid'
 import { For, Show, createMemo, createSignal, onSettled, type Accessor } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -71,6 +71,8 @@ export type NavLeafTreeProps = {
   projectActions?: (project: NavProject, actions: RowActions) => JSX.Element
   /** A menu after the create button; see `WorkspaceNavProps.projectCreateMenu`. */
   projectCreateMenu?: (project: NavProject) => JSX.Element
+  /** The create button's icon on a project row; see `WorkspaceNavProps.projectCreateIcon`. */
+  projectCreateIcon?: (project: NavProject) => LucideIcon | undefined
   /**
    * Projects only, with no leaves under them (Dev's horizontal layout, where sessions are tabs):
    * a project row selects instead of expanding, and the selected one is marked.
@@ -96,7 +98,11 @@ function RowName(props: { text: string; mono?: boolean; fileRows?: boolean }) {
   return (
     <Show
       when={props.fileRows}
-      fallback={<Text variant={props.mono ? 'code' : 'label'}>{props.text}</Text>}
+      fallback={
+        <Text variant={props.mono ? 'code' : 'label'} data-slot="workspace-nav-name">
+          {props.text}
+        </Text>
+      }
     >
       <span class="min-w-0 truncate" data-slot="workspace-nav-name">
         {props.text}
@@ -551,6 +557,11 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                     : (props.adapter.projectRowMenu?.(group().project) ?? [])
                 const [menuOpen, setMenuOpen] = createSignal(false)
                 const createName = () => `${createLabel()} in ${projectLabel().text}`
+                // The host's icon for what the button starts (Dev: a worktree), else the +.
+                const createIcon = () => {
+                  const Icon = props.projectCreateIcon?.(rowProject()) ?? Plus
+                  return <Icon aria-hidden="true" />
+                }
                 // Built once and handed over as values: TreeRow reads its slots twice.
                 const leading = createMemo(
                   () =>
@@ -637,7 +648,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                               aria-label={createName()}
                               onActivate={() => props.onCreateLeaf?.(group().project)}
                             >
-                              <Plus aria-hidden="true" />
+                              {createIcon()}
                             </RowActionPlaceholder>
                           }
                         >
@@ -649,7 +660,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                             data-row-action="create"
                             onClick={() => props.onCreateLeaf?.(group().project)}
                           >
-                            <Plus aria-hidden="true" />
+                            {createIcon()}
                           </ActionButton>
                         </Show>
                         <Show when={actions.mounted() && props.projectCreateMenu} keyed>
