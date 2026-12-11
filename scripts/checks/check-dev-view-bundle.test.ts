@@ -134,27 +134,31 @@ test('rejects an initial shell chunk that statically imports the Dev entry', () 
   ).toThrow('src-entry.js eagerly imports Dev View entry')
 })
 
-test('loads Dev View only through the selected-view lazy boundary and intent preloader', () => {
-  const navigation = readFileSync(
-    resolve(import.meta.dir, '../../apps/web/src/components/workspace-navigation.tsx'),
-    'utf8'
-  )
-  const devEntryStart = navigation.indexOf('const DevWorkspace = lazyComponent(')
-  const devEntryEnd = navigation.indexOf('\n)\n', devEntryStart) + 3
+const readSource = (path: string) => readFileSync(resolve(import.meta.dir, '../..', path), 'utf8')
+
+test("loads Dev View only through the Dev app's lazy region and the shell's app preloader", () => {
+  const navigation = readSource('apps/web/src/components/workspace-navigation.tsx')
+  const app = readSource('packages/apps/src/dev/app.ts')
+  const view = readSource('packages/apps/src/dev/dev-app-view.tsx')
   const preloadStart = navigation.indexOf('function preloadView(')
   const preloadEnd = navigation.indexOf('\n}', preloadStart) + 2
-  const devEntrySource = navigation.slice(devEntryStart, devEntryEnd)
   const preload = navigation.slice(preloadStart, preloadEnd)
-  const withoutLazyBoundaries = navigation.replace(devEntrySource, '').replace(preload, '')
 
-  expect(devEntrySource).toContain("import('@adea-ai/dev-view')")
-  expect(preload).toContain("else if (nextView === 'dev')")
+  // The Dev app's main region is its only way in, and it stays lazy.
+  expect(app).toContain("main: () => import('./dev-app-view')")
+  expect(app).not.toMatch(/from\s*['"]@adea-ai\/dev-view['"]/)
   // A bare namespace import keeps every barrel export (the DEV-only fixture
   // workspace among them) in the production Dev entry chunk.
-  expect(preload).toMatch(/void import\('@adea-ai\/dev-view'\)\s*\.then\(\s*\(\{/)
-  expect(devEntrySource).toContain('import.meta.env.DEV')
+  expect(view).toMatch(/import \{[^}]*\bDevWorkspaceEntry\b[^}]*\} from '@adea-ai\/dev-view'/)
+  expect(view).not.toMatch(/import \* as \w+ from '@adea-ai\/dev-view'/)
+  expect(view).toContain(
+    "import.meta.env.DEV\n    ? await import('@adea-ai/dev-view/fixtures/sidebar')"
+  )
+  // The shell preloads Dev through the SDK's region loader, never by importing the Dev entry.
+  expect(preload).toContain('preloadApp(nextView)')
+  expect(navigation).toContain('void preloadAppRegion(definition)')
   expect(navigation).toContain("when={view() !== 'dev'}")
-  expect(withoutLazyBoundaries).not.toMatch(/(?:from\s*|import\()\s*['"]@adea-ai\/dev-view['"]/)
+  expect(navigation).not.toMatch(/(?:from\s*|import\()\s*['"]@adea-ai\/dev-view['"]/)
 })
 
 function workspaceMountChunk(source: string) {

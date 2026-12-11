@@ -23,6 +23,20 @@ describe('built-in apps', () => {
     ])
   })
 
+  test('only Virtual, Agent and Kanban are still drawn by the shell', () => {
+    expect(builtInApps.filter((app) => app.shellDrawn).map((app) => app.id)).toEqual([
+      'virtual',
+      'agent',
+      'kanban',
+    ])
+  })
+
+  test('Dev draws its workspace and its utilities through the SDK', () => {
+    const dev = builtInApps.find((app) => app.id === 'dev')
+    expect(typeof dev?.main).toBe('function')
+    expect(typeof dev?.utilities).toBe('function')
+  })
+
   test('apps the shell does not draw load their view lazily', () => {
     for (const app of builtInApps) {
       if (app.shellDrawn) continue
