@@ -152,6 +152,7 @@ import {
   runningSessionAgent,
   runningTerminalAgent,
   runningTerminalCommand,
+  runningTerminalDetail,
   runningTerminalProgram,
 } from '../terminal/running-agents'
 import { terminalShellName } from '../terminal/terminal-shells'
@@ -3064,6 +3065,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         const paneAgent = runningTerminalAgent(pane.terminalId)
         const runningCommand = runningTerminalCommand(pane.terminalId)
         const paneProgram = paneAgent ?? runningTerminalProgram(pane.terminalId)
+        // What the app shows (Neovim's file, an agent's task), unless the person named the pane.
+        const detail =
+          paneProgram && pane.title === undefined
+            ? runningTerminalDetail(pane.terminalId)
+            : undefined
         const runningProgram = runningCommand ? commandProgramName(runningCommand) : undefined
         const folder = sandboxSession
           ? guestFolder(guestRoot, pane.folder)
@@ -3077,6 +3083,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             terminalShellName(pane.terminalId) ??
             'Terminal',
           ...(paneProgram ? { agent: paneProgram } : {}),
+          ...(detail ? { detail } : {}),
           ...(folder ? { folder } : {}),
           ...(sandboxSession ? { where: SANDBOX_PANE_WHERE } : {}),
           status: paneAgent ? leafStatusLabel[leaf.status] : runningCommand ? 'Running' : 'Idle',
@@ -3087,8 +3094,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return {
         id: leaf.id,
         ...(execution ? { execution } : {}),
-        // The tab is named for its focused pane, unless the person named the session.
-        label: renamed.has(leaf.id) ? label : (panes[0]?.name ?? label),
+        // The tab is named for its focused pane, unless the person named the session: for an app,
+        // what it shows (its tile already says which app), else the pane's name.
+        label: renamed.has(leaf.id) ? label : (panes[0]?.detail ?? panes[0]?.name ?? label),
         status: leaf.status,
         ...(leaf.statusDetail ? { detail: leaf.statusDetail } : {}),
         ...(agent ? { agent } : {}),

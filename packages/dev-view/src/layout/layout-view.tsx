@@ -136,17 +136,25 @@ function paneLabel(
   // A pane the person named keeps its name; otherwise an agent's pane is named for the agent.
   const title = () => leaf().title ?? agent()?.name ?? paneTitle(leaf())
   const label = (
-    <span class="dev-center-pane-label" title={title()} data-pane-agent={agent()?.id}>
+    <span
+      class="dev-center-pane-label"
+      title={agent() && detail?.(leaf()) ? `${title()} · ${detail(leaf())}` : title()}
+      data-pane-agent={agent()?.id}
+    >
       <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
         <Show when={agent()} fallback={<Terminal aria-hidden="true" />}>
           {(running) => <HarnessMark harnessId={running().id} name={running().name} />}
         </Show>
       </Show>
       <span class="truncate">{title()}</span>
-      <Show when={agent() ? undefined : detail?.(leaf())}>
-        {(shell) => (
-          <span class="dev-center-pane-detail" data-pane-shell="">
-            {shell()}
+      {/* Beside a shell, its name (zsh); beside an app, what its window title shows (main.ts). */}
+      <Show when={detail?.(leaf())}>
+        {(text) => (
+          <span
+            class="dev-center-pane-detail"
+            {...(agent() ? { 'data-pane-window-title': '' } : { 'data-pane-shell': '' })}
+          >
+            {text()}
           </span>
         )}
       </Show>

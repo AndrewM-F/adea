@@ -33,6 +33,7 @@ import {
   reportTerminalAgent,
   reportTerminalCommand,
   reportTerminalForeground,
+  reportTerminalTitle,
 } from './running-agents'
 import {
   forgetTerminal,
@@ -372,6 +373,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
           if (result.status !== 'ready' && result.ended) {
             reportTerminalAgent(terminal.id, undefined)
             reportTerminalForeground(terminal.id, undefined)
+            reportTerminalTitle(terminal.id, undefined)
             // A session always keeps a terminal: a shell takes this one's place (or the pane
             // closes beside other terminals) instead of an ended screen.
             props.onEnded?.(terminal.id)
@@ -638,6 +640,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                   onForeground={(program) =>
                     reportTerminalForeground(untrack(shown).terminal.id, program)
                   }
+                  onWindowTitle={(title) => reportTerminalTitle(untrack(shown).terminal.id, title)}
                   branch={props.branch}
                   commandHistory={projectCommandHistory(historyKey())}
                   onCommand={(command) => rememberProjectCommand(untrack(historyKey), command)}

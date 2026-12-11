@@ -190,6 +190,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   runningTerminalAgent,
   runningTerminalCommand,
+  runningTerminalDetail,
   runningTerminalProgram,
 } from './terminal/running-agents'
 import { HarnessMark } from './harness-mark'
@@ -3142,11 +3143,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                               }}
                               onClose={closeLeaf}
                               onRenamePane={setRenamingPaneId}
-                              paneDetail={(leaf) =>
-                                leaf.pane === 'terminal'
-                                  ? terminalShellName(paneTerminalId(leaf))
-                                  : undefined
-                              }
+                              // Beside a shell, its name; beside an app, its window title's
+                              // part (the file open in Neovim, an agent's task).
+                              paneDetail={(leaf) => {
+                                if (leaf.pane !== 'terminal') return undefined
+                                const terminalId = paneTerminalId(leaf)
+                                return runningTerminalProgram(terminalId)
+                                  ? runningTerminalDetail(terminalId)
+                                  : terminalShellName(terminalId)
+                              }}
                               // The pane is named for what runs in it: its agent, else the TUI
                               // or CLI app (lazygit, btop, Neovim) with that app's mark.
                               paneAgent={(leaf) =>

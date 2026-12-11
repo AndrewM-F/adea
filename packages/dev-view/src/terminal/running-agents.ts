@@ -2,8 +2,9 @@
 // (a session tab, a session row) can show the same mark as the terminal's own toolbar.
 import { createCurrentSignal } from '../current-signal'
 
-import type { CliAgent } from './agents'
+import { commandProgramName, commandWords, type CliAgent } from './agents'
 import { terminalProgram } from './programs'
+import { windowTitleDetail } from './window-title'
 
 type RunningAgent = Readonly<{ agent: CliAgent; runtimeSessionId?: string }>
 
@@ -209,4 +210,41 @@ export function runningTerminalProgram(terminalId: string | undefined): CliAgent
   const foreground = runningTerminalForeground(terminalId)
   if (!command && !foreground) return undefined
   return terminalProgram({ command, foreground })
+}
+
+const [titles, setTitles] = createCurrentSignal<ReadonlyMap<string, string>>(new Map())
+
+/**
+ * Called by the terminal pane with the window title its program set (OSC 0 or 2), and with
+ * undefined when a command starts or ends (a title belongs to the program that set it) or on close.
+ */
+export function reportTerminalTitle(terminalId: string, title: string | undefined): void {
+  const current = titles()
+  if (current.get(terminalId) === title) return
+  if (!title && !current.has(terminalId)) return
+  const next = new Map(current)
+  if (title) next.set(terminalId, title)
+  else next.delete(terminalId)
+  setTitles(next)
+}
+
+/**
+ * What the app the terminal runs shows now, from its window title, beside its name: the file
+ * open in Neovim, the folder in Yazi, an agent's task. Undefined at an idle prompt, for a title
+ * that only repeats the app's name, or a shell's default title.
+ */
+export function runningTerminalDetail(terminalId: string | undefined): string | undefined {
+  if (terminalId === undefined) return undefined
+  const title = titles().get(terminalId)
+  if (!title) return undefined
+  const command = runningTerminalCommand(terminalId)
+  const program = runningTerminalProgram(terminalId)
+  if (!command && !program) return undefined
+  return windowTitleDetail(title, [
+    program?.name,
+    program?.id,
+    runningTerminalForeground(terminalId),
+    command ? commandProgramName(command) : undefined,
+    command ? commandWords(command)[0]?.split('/').pop() : undefined,
+  ])
 }

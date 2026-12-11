@@ -199,6 +199,11 @@ export type TerminalPaneProps = {
    * the app a pane runs where the command line cannot (an alias, a script, `git commit`'s editor).
    */
   onForeground?: (program: string | undefined) => void
+  /**
+   * The window title the running program set (OSC 0 or 2): Neovim's file, an agent's task. Cleared
+   * (undefined) as a command starts or ends, since a title belongs to the program that set it.
+   */
+  onWindowTitle?: (title: string | undefined) => void
   /** Told each time the stream to the terminal closes for good, as it does when the terminal exits. */
   onConnectionClosed?: () => void
   /**
@@ -573,6 +578,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   )
   onCleanup(() => props.onRunningCommand?.(undefined))
   onCleanup(() => props.onForeground?.(undefined))
+  onCleanup(() => props.onWindowTitle?.(undefined))
   // Keys typed straight into the terminal, kept only to read the command line at Enter.
   let typedLine = ''
   let lastInterruptAt = 0
@@ -701,6 +707,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       terminal.clear()
       setLaunching(false)
     }
+    // A title belongs to the program that set it: a new command, or the prompt coming back, clears it.
+    if (event.kind === 'C' || event.kind === 'A') props.onWindowTitle?.(undefined)
     if (event.kind === 'C') {
       recordObservation(
         { kind: 'preexec', command: event.command, at: new Date().toISOString(), sequence },
@@ -1364,6 +1372,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     // Verified shell-wrapper events. The host strips any 6974 a program prints and
     // re-emits only events it verified, so this channel is the wrapper's own.
     terminal.parser.registerOscHandler(6974, onShellEvent)
+    // The window title a program sets (Neovim's file, an agent's task) names what its pane shows.
+    const titled = terminal.onTitleChange((title) => props.onWindowTitle?.(title || undefined))
     const bufferChange = terminal.buffer.onBufferChange((buffer) => {
       setAltScreen(buffer.type === 'alternate')
       setHover(undefined)
@@ -1385,6 +1395,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     })
     cleanups.push(() => {
       bufferChange.dispose()
+      titled.dispose()
       scrolled.dispose()
       written.dispose()
       resized.dispose()
