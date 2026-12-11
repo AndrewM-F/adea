@@ -57,11 +57,14 @@ function requested(requestId: string, prompt: string, fill: string) {
 
 const json = (body: unknown) => ({ contentType: 'application/json', json: body })
 
+/** The channel list, read a page at a time (`channels?limit=256`); an array is one page. */
+const channelList = (url: URL) => url.pathname === `/api/v1/workspaces/${workspace.id}/channels`
+
 /** Adea's routes for one personal workspace with two conversations and one running turn. */
 async function mockWorkspace(page: Page) {
   const base = `**/api/v1/workspaces/${workspace.id}`
   await page.route('**/api/workspaces', (route) => route.fulfill(json([workspace])))
-  await page.route(`${base}/channels`, (route) =>
+  await page.route(channelList, (route) =>
     route.fulfill(
       json([
         channel('chn-launch', 'Launch plan', 'project', '2026-11-13T03:00:00.000Z'),
@@ -408,7 +411,7 @@ test.describe('chat', () => {
         })
       )
     )
-    await page.route(`${base}/channels`, (route) =>
+    await page.route(channelList, (route) =>
       route.fulfill(
         json([{ ...channel('chn-octy', 'Octy', 'direct_agent', timestamp), agentId: 'agent-lead' }])
       )
