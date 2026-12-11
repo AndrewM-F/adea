@@ -732,7 +732,12 @@ export function idsOf(list: unknown, path: string): number[] {
 
 // ─── Registrar ──────────────────────────────────────────────────────────────
 
-type GitLabRepoContext = Readonly<{ repoId: string; canonicalRoot: string }>
+type GitLabRepoContext = Readonly<{
+  repoId: string
+  canonicalRoot: string
+  /** The remote URL the repository was registered with, if it had one. */
+  remote?: string
+}>
 
 export type GitLabRegistrarInput = {
   authority: ChannelAuthority
