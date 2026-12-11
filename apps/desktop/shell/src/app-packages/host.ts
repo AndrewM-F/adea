@@ -66,6 +66,7 @@ import {
   sourceFromCatalogLink,
   type AppSource,
 } from './sources'
+import { THIRD_PARTY_SOURCE_ID, thirdPartyReleaseRepository } from './third-party-origin'
 
 export type AppSourceStatus =
   | 'ready'
@@ -393,9 +394,10 @@ export function createAppPackagesHost(
     }
   >()
 
-  /** Adea's own sources are only read signed; until their key ships they are not set up. */
+  /** Adea and Community require a key before their catalogs can be read. */
   function sourceStatus(source: AppSource): AppSourceStatus {
-    if (source.kind !== 'private' && source.keys.length === 0) return 'not_set_up'
+    if ((source.kind === 'adea' || source.kind === 'community') && source.keys.length === 0)
+      return 'not_set_up'
     if (source.auth && !sources.auth(source)) return 'needs_token'
     return statuses.get(source.id) ?? 'not_checked'
   }
@@ -477,7 +479,11 @@ export function createAppPackagesHost(
    */
   function sourceVerified(sourceId: string): boolean {
     const source = sources.get(sourceId)
-    return source !== undefined && source.kind !== 'community' && source.keys.length > 0
+    return (
+      source !== undefined &&
+      (source.kind === 'adea' || source.kind === 'private') &&
+      source.keys.length > 0
+    )
   }
 
   /** Reads every source's catalog. Called when the App Library opens and by actions. */
@@ -498,6 +504,11 @@ export function createAppPackagesHost(
         if (!entry || adeaRevocation(entry.id, entry.version)) continue
         const mine = installed.get(id)
         if (mine && mine.source !== source.id) continue
+        if (source.kind === 'third-party') {
+          const repository = thirdPartyReleaseRepository(entry.url)
+          if (!repository || (mine && thirdPartyReleaseRepository(mine.origin) !== repository))
+            continue
+        }
         apps.set(id, {
           id,
           name: entry.name,
@@ -606,6 +617,11 @@ export function createAppPackagesHost(
     const { catalog } = await catalogFor(current.source)
     const entry = latestEntry(catalog, id, options.adeaVersion)
     if (!entry || compareSemver(entry.version, current.version) <= 0) return state()
+    if (current.source === THIRD_PARTY_SOURCE_ID) {
+      const repository = thirdPartyReleaseRepository(entry.url)
+      if (!repository || thirdPartyReleaseRepository(current.origin) !== repository)
+        throw new InstallError('author_changed')
+    }
     stopSidecars(id)
     await installFrom(
       current.source,

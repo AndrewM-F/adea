@@ -191,27 +191,32 @@ export function AppPackagesSection(props: {
     (state()?.apps ?? []).filter((app) =>
       `${app.name} ${app.publisher} ${app.description}`.toLowerCase().includes(query())
     )
-  const communitySources = () =>
-    new Set(
-      (state()?.sources ?? [])
-        .filter((source) => source.kind === 'community')
-        .map((source) => source.id)
-    )
-  const isCommunity = (app: AppPackage) => communitySources().has(app.source)
-  const official = () => apps().filter((app) => !isCommunity(app))
-  const community = () => apps().filter(isCommunity)
-  const communityReady = () =>
-    (state()?.sources ?? []).some(
-      (source) => source.kind === 'community' && source.status === 'ready'
+  const discoverySections = [
+    {
+      kind: 'community',
+      title: 'Community',
+      description:
+        "Apps ported from open-source plugins, under their authors' licenses. Nobody reviews them, and each one runs with full access.",
+    },
+    {
+      kind: 'third-party',
+      title: 'Third-party',
+      description: "Apps published in their authors' repositories.",
+    },
+  ] as const
+  const appSourceKind = (app: AppPackage) =>
+    state()?.sources.find((source) => source.id === app.source)?.kind
+  const official = () =>
+    apps().filter(
+      (app) => !discoverySections.some((section) => section.kind === appSourceKind(app))
     )
   const unavailableSources = () =>
     (state()?.sources ?? []).filter((source) => source.status !== 'ready')
-  /** Whether the open step (consent or uninstall) is for a community app: it opens below that grid. */
-  const stepInCommunity = () => {
+  const stepSection = () => {
     const target = consent()
-    if (target) return target.token === undefined && isCommunity(target.app)
+    if (target) return target.token === undefined ? appSourceKind(target.app) : undefined
     const app = removing() ?? lastActed()
-    return app !== undefined && isCommunity(app)
+    return app && appSourceKind(app)
   }
 
   const tile = (app: AppPackage, inCommunity: boolean) => (
@@ -426,9 +431,7 @@ export function AppPackagesSection(props: {
             Couldn't read your app sources.
           </Text>
         </Show>
-        <Show
-          when={state() && official().length === 0 && community().length === 0 && !unreadable()}
-        >
+        <Show when={state() && apps().length === 0 && !unreadable()}>
           <Text variant="caption">
             No apps to install{query() ? ' match this search' : ' yet'}.
           </Text>
@@ -438,7 +441,9 @@ export function AppPackagesSection(props: {
             <For each={official()}>{(app) => tile(app, false)}</For>
           </div>
         </Show>
-        <Show when={!stepInCommunity()}>{steps()}</Show>
+        <Show when={!discoverySections.some((section) => section.kind === stepSection())}>
+          {steps()}
+        </Show>
         <Show when={!linkOpen()}>
           <div>
             <Button size="sm" variant="ghost" onClick={() => setLinkOpen(true)}>
@@ -501,36 +506,48 @@ export function AppPackagesSection(props: {
           )}
         </For>
       </section>
-      <Show when={communityReady()}>
-        <section
-          class="flex flex-col gap-3"
-          aria-labelledby="workspace-app-library-community"
-          data-app-packages-community=""
-        >
-          <div class="flex flex-col gap-1">
-            <Heading as="h2" size="section" id="workspace-app-library-community">
-              Community
-            </Heading>
-            <Text variant="caption">
-              Apps ported from open-source plugins, under their authors' licenses. Nobody reviews
-              them, and each one runs with full access.
-            </Text>
-          </div>
-          <Show
-            when={community().length > 0}
-            fallback={
-              <Text variant="caption">
-                No community apps{query() ? ' match this search' : ' yet'}.
-              </Text>
-            }
-          >
-            <div class="workspace-app-library__grid">
-              <For each={community()}>{(app) => tile(app, true)}</For>
-            </div>
-          </Show>
-          <Show when={stepInCommunity()}>{steps()}</Show>
-        </section>
-      </Show>
+      <For each={discoverySections}>
+        {(section) => {
+          const listings = () => apps().filter((app) => appSourceKind(app) === section.kind)
+          const headingId = `workspace-app-library-${section.kind}`
+          return (
+            <Show
+              when={
+                state()?.sources.some(
+                  (source) => source.kind === section.kind && source.status === 'ready'
+                ) ||
+                (section.kind === 'third-party' && listings().length > 0)
+              }
+            >
+              <section
+                class="flex flex-col gap-3"
+                aria-labelledby={headingId}
+                data-app-packages-community={section.kind === 'community' ? '' : undefined}
+              >
+                <div class="flex flex-col gap-1">
+                  <Heading as="h2" size="section" id={headingId}>
+                    {section.title}
+                  </Heading>
+                  <Text variant="caption">{section.description}</Text>
+                </div>
+                <Show
+                  when={listings().length > 0}
+                  fallback={
+                    <Text variant="caption">
+                      No {section.kind} apps{query() ? ' match this search' : ' yet'}.
+                    </Text>
+                  }
+                >
+                  <div class="workspace-app-library__grid">
+                    <For each={listings()}>{(app) => tile(app, section.kind === 'community')}</For>
+                  </div>
+                </Show>
+                <Show when={stepSection() === section.kind}>{steps()}</Show>
+              </section>
+            </Show>
+          )
+        }}
+      </For>
     </div>
   )
 }

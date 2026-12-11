@@ -1,0 +1,21 @@
+export const THIRD_PARTY_SOURCE_ID = 'third-party'
+
+/** The repository an app's release URL belongs to, across releases of that repository. */
+export function thirdPartyReleaseRepository(input: string | undefined): string | undefined {
+  if (!input || !URL.canParse(input)) return undefined
+  const url = new URL(input)
+  if (url.username || url.password || url.hash || url.search) return undefined
+  if (url.origin === 'https://github.com') {
+    const owner = /^\/(?<repo>[a-z0-9_.-]+\/[a-z0-9_.-]+)\/releases\/download\/[^/]+\/[^/]+$/i.exec(
+      url.pathname
+    )?.groups?.repo
+    return owner && `github.com/${owner.toLowerCase()}`
+  }
+  if (url.origin === 'https://gitlab.com') {
+    const id = /^\/api\/v4\/projects\/(?<id>\d+)\/packages\/generic\/[^/]+\/[^/]+\/[^/]+$/.exec(
+      url.pathname
+    )?.groups?.id
+    return id && `gitlab.com/${id}`
+  }
+  return undefined
+}

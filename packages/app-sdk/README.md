@@ -40,6 +40,6 @@ Settings may also be declared in `adea-app.json` (`"settings": [...]`, the same 
 
 An app can also add to other views. `widgets` are cards on Home (`id`, `title`, `icon`, `body`; `defaultShown`, `defaultColumn`); a widget body reads its card with `useWidgetFrame()` from `@adea-ai/app-sdk/shell` and sets the card's header (`count`, `urgent`, `onOpen`, `action`) through `frame.header(...)`. `settingsPages` are pages in Settings (`id`, `label`, `group`, `icon`, `description`, `body`); an app's `settings` fields get a page of their own without one. Each lazy `body` loads when its card or page first shows, under the app's host. An app with only contributions needs no `main`. Home, Settings and the App Library are built-in apps too (`system: true`): they are part of the frame and never listed in the App Library.
 
-An installed app ships as a signed package with an `adea-app.json` manifest. Apps run in Adea's window with the permissions the person granted at install.
+To list an app in the App Library, publish its archive and SHA-256 file in a public GitHub or GitLab.com release and add the `adea-app` repository topic. Commit `adea-app.json` at the repository root and include it in the archive. The App Library indexes the release URL, and installs download from your repository. Third-party apps appear as **Unverified** and require full-access consent. See [Publish an App Library package](https://adea.dev/docs/cookbook/publish-an-app-library-package/).
 
 License: Apache-2.0
