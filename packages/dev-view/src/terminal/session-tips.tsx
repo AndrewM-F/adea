@@ -97,14 +97,15 @@ export function TerminalSessionTips(props: {
       <dl class="dev-terminal-session-tips__keys">
         <For each={tipRows()}>
           {(row) => (
-            <>
+            // One row per shortcut, so its keys always sit right after its name.
+            <div class="dev-terminal-session-tips__key">
               <dt>{row.label}</dt>
               <dd>
                 <KbdGroup>
                   <For each={row.keys}>{(key) => <Kbd>{key}</Kbd>}</For>
                 </KbdGroup>
               </dd>
-            </>
+            </div>
           )}
         </For>
       </dl>

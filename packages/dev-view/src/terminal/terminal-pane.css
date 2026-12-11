@@ -316,20 +316,57 @@
   gap: calc(var(--spacing) * 1.5);
 }
 
+/* The shortcuts in two columns (one when the card is narrow). Each column is a name column and a
+   keys column sized to their content, so the keys sit right after the longest name, left
+   aligned, however wide the window: the old auto-fill grid put names and keys in separate
+   cells that drifted apart (Andrew, Dec 11). */
+.dev-terminal-session-tips {
+  container-type: inline-size;
+}
+
 .dev-terminal-session-tips__keys {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-  gap: var(--spacing) calc(var(--spacing) * 6);
+  grid-template-columns:
+    minmax(0, max-content) max-content
+    calc(var(--spacing) * 3)
+    minmax(0, max-content) max-content;
+  justify-content: start;
+  gap: var(--spacing) calc(var(--spacing) * 3);
   margin: 0;
   color: var(--muted-foreground);
 }
 
-.dev-terminal-session-tips__keys > dt {
-  grid-column: auto;
+.dev-terminal-session-tips__key {
+  display: grid;
+  grid-column: 1 / span 2;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-width: 0;
 }
 
-.dev-terminal-session-tips__keys > dd {
+.dev-terminal-session-tips__key:nth-child(even) {
+  grid-column: 4 / span 2;
+}
+
+.dev-terminal-session-tips__key > dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dev-terminal-session-tips__key > dd {
   margin: 0;
+  white-space: nowrap;
+}
+
+@container (max-width: 30rem) {
+  .dev-terminal-session-tips__keys {
+    grid-template-columns: minmax(0, max-content) max-content;
+  }
+
+  .dev-terminal-session-tips__key,
+  .dev-terminal-session-tips__key:nth-child(even) {
+    grid-column: 1 / span 2;
+  }
 }
 
 .dev-terminal-session-tips__footer {
