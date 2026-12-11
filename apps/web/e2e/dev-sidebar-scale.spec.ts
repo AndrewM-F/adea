@@ -28,9 +28,10 @@ test('cert scale: the sidebar renders a 2,000-row fixture tree with named rows',
   })
   const renderMs = Date.now() - startedAt
 
-  // No generated row mushes its name: role + name stay per-row.
+  // No generated row mushes its name: role + name stay per-row. A Dev session row leads with its
+  // worktree mark and states only a status that asks for attention, so an idle one says none.
   const first = sidebar.getByRole('treeitem', { name: /Session 3$/ }).first()
-  await expect(first).toHaveAccessibleName('Idle Worktree on This computer Session 3')
+  await expect(first).toHaveAccessibleName('Worktree on This computer Session 3')
 
   // Keyboard reachability at depth: the tree's roving focus reaches the row.
   await first.focus()

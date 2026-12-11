@@ -18,7 +18,10 @@ export function devWorkspaceRuntimeTerminalHtml(options?: { themeTokens?: boolea
     // against. Only the no-project scenario reads token colors.
     ...(options?.themeTokens ? ['<link rel="stylesheet" href="/e2e/helpers/harness.css" />'] : []),
     `<link rel="stylesheet" href="${xtermCss}" />`,
-    '<style>html,body{margin:0;min-height:100%;}#harness-root{min-height:100vh;}</style>',
+    // Without the app stylesheet an icon that sizes itself by class (the Dev app tiles and
+    // worktree marks) fills its container. Hold such icons at icon size, as the app does, so the
+    // tiles do not push the terminal below the fold, where xterm stops painting.
+    '<style>html,body{margin:0;min-height:100%;}#harness-root{min-height:100vh;}svg:not([width]),img{width:1rem;height:1rem;}</style>',
     '</head><body><div id="harness-root"></div></body></html>',
   ].join('')
 }
