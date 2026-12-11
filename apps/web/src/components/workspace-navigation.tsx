@@ -159,10 +159,20 @@ import {
   reorderWorkspaceAppsRelativeTo,
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
-  workspaceApps,
+  allWorkspaceApps,
+  findWorkspaceApp,
   workspaceFrameLayout,
+  type WorkspaceApp,
   type WorkspaceAppId,
 } from '@adea-ai/workspace-ui/workspace-apps'
+import {
+  createAppHost,
+  type AppHost,
+  type AppProject,
+  type AppSidecarState,
+} from '@adea-ai/app-sdk/host'
+import { AppRegion } from '@adea-ai/app-sdk/shell'
+import '@adea-ai/apps/services'
 import {
   resolveWorkspacePersistenceOwner,
   useWorkspacePersistence,
@@ -382,79 +392,6 @@ const DevWorkspace = lazyComponent(
   { loading: () => <WorkspaceEntryLoading /> }
 )
 
-const SourceControlView = lazyComponent(
-  () =>
-    Promise.all([
-      import('@adea-ai/dev-view/source-control-app'),
-      import('@adea-ai/dev-view/platform'),
-    ]).then(
-      ([
-        { SourceControlApp },
-        { createUnavailableDevRuntimeService: createSourceControlRuntime },
-      ]) => {
-        return (entryProps: {
-          runtime?: WorkspacePlatformServices['devRuntime']
-          toolbarMount?: HTMLElement
-          onOpenDev(): void
-          onOpenGitHosting?: () => void
-        }) => (
-          <SourceControlApp
-            runtime={
-              entryProps.runtime ??
-              createSourceControlRuntime({ reason: 'channel_unauthenticated' })
-            }
-            toolbarMount={entryProps.toolbarMount}
-            onOpenDev={entryProps.onOpenDev}
-            onOpenGitHosting={entryProps.onOpenGitHosting}
-            hostToaster
-          />
-        )
-      }
-    ),
-  { loading: () => <WorkspaceEntryLoading /> }
-)
-// The Design app (canvases in the built-in browser, design MCP servers for agents): its own lazy
-// chunk, which carries the browser pane with it.
-const DesignView = lazyComponent(
-  () =>
-    Promise.all([
-      import('@adea-ai/dev-view/design-app'),
-      import('@adea-ai/dev-view/platform'),
-    ]).then(([{ DesignApp }, { createUnavailableDevRuntimeService: createDesignRuntime }]) => {
-      return (entryProps: {
-        runtime?: WorkspacePlatformServices['devRuntime']
-        openExternal?: (url: string) => void
-      }) => (
-        <DesignApp
-          runtime={entryProps.runtime ?? createDesignRuntime({ reason: 'channel_unauthenticated' })}
-          openExternal={entryProps.openExternal}
-        />
-      )
-    }),
-  { loading: () => <WorkspaceEntryLoading /> }
-)
-// The Usage app (ccusage estimates across every agent on this Mac): its own lazy chunk.
-const UsageView = lazyComponent(
-  () =>
-    Promise.all([import('@adea-ai/dev-view/usage-app'), import('@adea-ai/dev-view/platform')]).then(
-      ([{ UsageApp }, { createUnavailableDevRuntimeService: createUsageRuntime }]) => {
-        return (entryProps: {
-          runtime?: WorkspacePlatformServices['devRuntime']
-          openExternal?: (url: string) => void
-          onTurnedOff(): void
-        }) => (
-          <UsageApp
-            runtime={
-              entryProps.runtime ?? createUsageRuntime({ reason: 'channel_unauthenticated' })
-            }
-            openExternal={entryProps.openExternal}
-            onTurnedOff={entryProps.onTurnedOff}
-          />
-        )
-      }
-    ),
-  { loading: () => <WorkspaceEntryLoading /> }
-)
 const SharedDevUtilityHost = lazyComponent(
   () => import('@adea-ai/dev-view/utility-host').then(({ SharedDevUtilityHost: Host }) => Host),
   { loading: () => null }
@@ -840,7 +777,7 @@ function railMoveAnnouncementFor(
   const position = enabledWorkspaceApps(next).findIndex((app) => app.id === id) + 1
   const moved = position !== enabledWorkspaceApps(previous).findIndex((app) => app.id === id) + 1
   return railMoveAnnouncement(
-    workspaceApps.find((app) => app.id === id)?.name ?? id,
+    findWorkspaceApp(id)?.name ?? id,
     position,
     enabledWorkspaceApps(next).length,
     moved
@@ -857,7 +794,7 @@ function appLibraryMoveAnnouncementFor(
   const ordered = orderedWorkspaceApps(next)
   const position = ordered.findIndex((app) => app.id === id) + 1
   return railMoveAnnouncement(
-    workspaceApps.find((app) => app.id === id)?.name ?? id,
+    findWorkspaceApp(id)?.name ?? id,
     position,
     ordered.length,
     position !== previousPosition
@@ -1142,6 +1079,84 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const activeApp = createMemo(() => resolveWorkspaceApp(railPreferences(), requestedAppId()))
   const activeAppId = (): WorkspaceAppId => activeApp()?.id ?? 'agent'
   const libraryOpen = () => currentSearch().app === 'library' || !activeApp()
+  // Apps drawn through the App SDK (`packages/apps`): the shell gives each one a host and mounts
+  // its main region; the shell-drawn surfaces (Agent, Dev, Virtual, Kanban) keep their branches.
+  const sdkApp = createMemo(() => {
+    const app = activeApp()
+    return app && !app.definition.shellDrawn && app.definition.main ? app : undefined
+  })
+  const setAppEnabled = (id: WorkspaceAppId, enabled: boolean) => {
+    persistRailPreferences(setWorkspaceAppEnabled(railPreferences(), id, enabled))
+    markRailApp(id, enabled)
+    if (!enabled) void findWorkspaceApp(id)?.definition.onDisabled?.({ devRuntime: utilityRuntime })
+  }
+  // Installed apps get the project open in Dev (its first repository's root bookmark and folder)
+  // when they hold project-files; read only while an installed app is registered.
+  const appPackages = props.services.appPackages
+  const [installedAppProject, setInstalledAppProject] = createSignal<AppProject>()
+  createEffect(
+    () =>
+      appPackages && allWorkspaceApps().some((app) => app.origin === 'installed')
+        ? currentSearch().devProject
+        : undefined,
+    (projectId) => {
+      setInstalledAppProject(undefined)
+      if (!projectId || !appPackages) return
+      void appPackages.project(projectId).then((project) => {
+        if (currentSearch().devProject !== projectId || !project) return
+        setInstalledAppProject({
+          ...project,
+          name: devProjectNames().get(projectId) ?? project.name,
+        })
+      })
+    }
+  )
+  const installedAppHostInput = (app: WorkspaceApp) => {
+    const granted = (permission: string) =>
+      appPackages?.grants(app.id)?.includes(permission) ?? false
+    const sidecars = new Map<string, Accessor<AppSidecarState>>()
+    return {
+      // Installed apps reach ADEA only through what they were granted: no Dev Runtime.
+      services: {},
+      granted,
+      project: () => (granted('project-files') ? installedAppProject() : undefined),
+      sidecar: (scope?: string): Accessor<AppSidecarState> => {
+        const key = scope ?? installedAppProject()?.id ?? ''
+        const existing = sidecars.get(key)
+        if (existing) return existing
+        const [state, setState] = createSignal<AppSidecarState>({ status: 'starting' })
+        if (!appPackages) setState({ status: 'unavailable' })
+        else
+          void appPackages
+            .startSidecar(app.id, key === '' ? undefined : key)
+            .then(setState, () => setState({ status: 'failed', message: 'start_failed' }))
+        sidecars.set(key, state)
+        return state
+      },
+    }
+  }
+  const appHosts = new Map<string, AppHost>()
+  const appHostFor = (app: WorkspaceApp): AppHost => {
+    const existing = appHosts.get(app.id)
+    if (existing) return existing
+    const host = createAppHost({
+      app: { id: app.id, name: app.name },
+      ...(app.origin === 'installed'
+        ? installedAppHostInput(app)
+        : { services: { devRuntime: utilityRuntime } }),
+      active: () => activeAppId() === app.id && !libraryOpen(),
+      openExternal,
+      openApp: (id) => changeApp(id as WorkspaceAppId),
+      openSettings: (section) => openSettings((section ?? 'workspace-general') as SettingsSection),
+      turnOff: () => {
+        setAppEnabled(app.id, false)
+        openAppLibrary(true)
+      },
+      toolbarMount,
+    })
+    appHosts.set(app.id, host)
+    return host
+  }
   // Home is a fixed rail destination, not a rail app: it lays over the Agent view's route.
   const homeOpen = () => currentSearch().app === 'home' && !libraryOpen()
   const surface = () => workspaceSurface({ home: homeOpen(), library: libraryOpen() })
@@ -1811,10 +1826,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         view: destination.view,
         roomDesigner: undefined,
         characterDesigner: undefined,
-        app:
-          id === 'kanban' || id === 'source-control' || id === 'usage' || id === 'design'
-            ? id
-            : undefined,
+        // An app that is not one of the surfaces (Kanban, Usage...) rides in `app`.
+        app: id === destination.view ? undefined : id,
       } as never,
       hash: '',
       replace,
@@ -3071,19 +3084,22 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                             return appLibraryMoveAnnouncementFor(id, previous, next)
                           }}
                           onSetEnabled={(id, enabled) => {
-                            persistRailPreferences(
-                              setWorkspaceAppEnabled(railPreferences(), id, enabled)
-                            )
-                            markRailApp(id, enabled)
-                            // Turning Usage off in the library also clears its saved results.
-                            if (id === 'usage' && !enabled && utilityRuntime)
-                              void import('@adea-ai/dev-view/usage-app').then(({ turnOffUsage }) =>
-                                turnOffUsage(utilityRuntime)
-                              )
+                            setAppEnabled(id, enabled)
                           }}
                           onOpen={(id) => changeApp(id)}
                           onReset={() => persistRailPreferences(defaultRailPreferences)}
                           cortanaAddOn={props.services.cortanaAddOn}
+                          appPackages={props.services.appPackages}
+                          onAppInstalled={(id) => {
+                            appHosts.delete(id)
+                            setAppEnabled(id as WorkspaceAppId, true)
+                          }}
+                          onAppUninstalled={(id) => {
+                            appHosts.delete(id)
+                            persistRailPreferences(
+                              setWorkspaceAppEnabled(railPreferences(), id, false)
+                            )
+                          }}
                         />
                       </Show>
                     }
@@ -3094,11 +3110,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                         <Show when={toolbarMount()} fallback={<WorkspaceEntryLoading />}>
                           {(mount) => (
                             <Show
-                              when={
-                                activeAppId() === 'source-control' ||
-                                activeAppId() === 'usage' ||
-                                activeAppId() === 'design'
-                              }
+                              when={sdkApp()}
+                              keyed
                               fallback={
                                 <Show
                                   when={props.remoteDevActive?.()}
@@ -3131,38 +3144,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                                 </Show>
                               }
                             >
-                              <Show
-                                when={activeAppId() === 'usage'}
-                                fallback={
-                                  <Show
-                                    when={activeAppId() === 'design'}
-                                    fallback={
-                                      <SourceControlView
-                                        runtime={utilityRuntime}
-                                        toolbarMount={mount()}
-                                        onOpenDev={() => changeApp('dev')}
-                                        onOpenGitHosting={() => openSettings('workspace-overrides')}
-                                      />
-                                    }
-                                  >
-                                    <DesignView
-                                      runtime={utilityRuntime}
-                                      openExternal={openExternal}
-                                    />
-                                  </Show>
-                                }
-                              >
-                                <UsageView
-                                  runtime={utilityRuntime}
-                                  openExternal={openExternal}
-                                  onTurnedOff={() => {
-                                    persistRailPreferences(
-                                      setWorkspaceAppEnabled(railPreferences(), 'usage', false)
-                                    )
-                                    openAppLibrary(true)
-                                  }}
-                                />
-                              </Show>
+                              {(app) => <AppRegion app={app.definition} host={appHostFor(app)} />}
                             </Show>
                           )}
                         </Show>

@@ -204,6 +204,11 @@ export type HarnessRuntimeInput = {
    * Claude Code launch receives them next to Adea's own, which is none by default.
    */
   designMcpServers?: () => readonly HarnessMcpServer[]
+  /**
+   * Stdio MCP servers that installed App Library apps' sidecars offer to a launch in `cwd`
+   * (app-packages/host.ts `mcpServers`). Absent, none.
+   */
+  appMcpServers?: (cwd: string | undefined) => readonly HarnessMcpServer[]
   /** Test seam for the harness CLI sign-in; production spawns the discovered executable. */
   runHarnessSignIn?: (executable: string, args: readonly string[]) => Promise<void>
   /**
@@ -975,9 +980,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return workspace?.nativeSettings === true ? { nativeSettings: true } : {}
   }
 
-  /** The Design app's MCP servers for a launch starting now, when there are any. */
-  function designMcpFor(): { mcpServers?: readonly HarnessMcpServer[] } {
-    const servers = input.designMcpServers?.() ?? []
+  /**
+   * The MCP servers for a launch starting now in `cwd`, when there are any: the Design app's
+   * connections and installed apps' sidecar servers.
+   */
+  function designMcpFor(cwd: string | undefined): { mcpServers?: readonly HarnessMcpServer[] } {
+    const servers = [...(input.designMcpServers?.() ?? []), ...(input.appMcpServers?.(cwd) ?? [])]
     return servers.length > 0 ? { mcpServers: servers } : {}
   }
 
@@ -2151,7 +2159,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...options,
           ...(resume ? { resumeConversationId: resume.conversationId } : {}),
           ...nativeSettingsFor(installation.id),
-          ...designMcpFor(),
+          ...designMcpFor(cwd),
         })
       } catch (error) {
         // The lane records why it refused. Nothing else would run this harness, so the launch is
@@ -2241,7 +2249,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...isolation.args,
           ...fullscreen.args,
           ...harnessLaunchArgs(installation.family, options),
-          ...terminalMcpArgs(installation.family, designMcpFor().mcpServers ?? []),
+          ...terminalMcpArgs(installation.family, designMcpFor(isolationCwd).mcpServers ?? []),
           ...(openCodeServer ? ['--port', String(openCodeServer.port)] : []),
           ...(terminalConversation
             ? harnessConversationArgs(installation.family, terminalConversation)
@@ -2696,7 +2704,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         installation,
         ...(cwd ? { cwd } : {}),
         ...nativeSettingsFor(installation.id),
-        ...designMcpFor(),
+        ...designMcpFor(cwd ?? undefined),
         ...(typeof body.protocolVersion === 'string'
           ? { protocolVersion: body.protocolVersion }
           : {}),

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { buildOrder, main, pendingBuildPackages, readBuildPlan } from './publish-build-plan.ts'
 const audio = { path: 'packages/audio', name: '@adea-ai/audio', version: '1.0.0' }
 const spatial = { path: 'packages/spatial', name: '@adea-ai/spatial', version: '1.0.0' }
+const appSdk = { path: 'packages/app-sdk', name: '@adea-ai/app-sdk', version: '1.0.0' }
 test('published versions have no build', () => {
   expect(pendingBuildPackages([audio, spatial], () => '1.0.0')).toEqual([])
 })
@@ -53,13 +54,13 @@ test('the plan and build commands bind selection to source and build only its cl
   const priorLog = process.env.PUBLISH_TEST_LOG
   try {
     mkdirSync(bin)
-    for (const pkg of [audio, spatial]) {
+    for (const pkg of [appSdk, audio, spatial]) {
       mkdirSync(join(root, pkg.path), { recursive: true })
       writeFileSync(join(root, pkg.path, 'package.json'), JSON.stringify(pkg))
     }
     const commands: Record<string, string> = {
       git: '#!/bin/sh\nprintf "%040d\\n" 1\n',
-      npm: '#!/bin/sh\ncase "$2" in @adea-ai/audio@1.0.0) echo 1.0.0;; *@1.0.0) echo E404 >&2; exit 1;; *) echo 0.9.0;; esac\n',
+      npm: '#!/bin/sh\ncase "$2" in @adea-ai/audio@1.0.0|@adea-ai/app-sdk@1.0.0) echo 1.0.0;; *@1.0.0) echo E404 >&2; exit 1;; *) echo 0.9.0;; esac\n',
       bun: '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PUBLISH_TEST_LOG"\n',
     }
     for (const [name, content] of Object.entries(commands)) {

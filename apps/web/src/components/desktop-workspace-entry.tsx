@@ -44,6 +44,7 @@ import {
 } from '../lib/desktop-dev-scope'
 import { localContentAuthority } from '../lib/desktop-local-content'
 import { createDesktopLocalAgentPort, localAgentServesWorkspace } from '../lib/desktop-local-agent'
+import { createDesktopAppPackages } from '../lib/desktop-app-packages'
 import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
 import { desktopMemoryService } from '../lib/desktop-memory'
@@ -893,6 +894,7 @@ function DesktopWorkspace(props: {
     expectedWorkspaceId: props.devScopeWorkspaceId,
   })
   const connections = createDesktopWorkspaceConnectionsService(devRuntime)
+  const appPackages = createDesktopAppPackages(devRuntime)
   const nativeSessionInventoryDiagnostics = createMemo(() => {
     const context = props.nativeInventoryContext?.()
     if (!context || context.admission !== context.identity) return undefined
@@ -1010,6 +1012,8 @@ function DesktopWorkspace(props: {
   // run here and stay disabled, with the reason, when nothing can.
   const voice = createDesktopVoice()
   onSettled(() => void migrateLegacyDictationPreferences(voice, desktopSettingsProvider))
+  // Installed apps load from this machine's app store (no network); each verifies before it's served.
+  onSettled(() => void appPackages.load().catch(() => undefined))
   onCleanup(() => voice.dispose())
   // The Dev session chat is off the first screen's path; fetch it once the workspace is idle so
   // opening Dev does not wait on it.
@@ -1074,6 +1078,7 @@ function DesktopWorkspace(props: {
     spendAlert: desktopSpendAlert,
     cortanaMemoryProposals: cortanaMemoryProposals(),
     cortanaAddOn: desktopCortanaAddOn,
+    appPackages,
     plugins: props.plugins,
     settings: desktopSettingsProvider,
     updates: {

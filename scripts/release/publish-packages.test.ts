@@ -22,9 +22,15 @@ function fallbackBuildPackages(job: string) {
 describe('GitLab shared package publishing contract', () => {
   const job = gitlabPublishJob()
 
-  test('preserves the public audio/spatial boundary and excludes the shared UI package', () => {
-    expect(PUBLISH_PACKAGES.toSorted()).toEqual(['packages/audio', 'packages/spatial'])
-    expect(fallbackBuildPackages(job).toSorted()).toEqual(PUBLISH_PACKAGES.toSorted())
+  test('preserves the public app-sdk/audio/spatial boundary and excludes the shared UI package', () => {
+    expect(PUBLISH_PACKAGES.toSorted()).toEqual([
+      'packages/app-sdk',
+      'packages/audio',
+      'packages/spatial',
+    ])
+    // The fallback build only runs for releases cut before publish-build-plan.ts existed, which
+    // published audio and spatial alone; newer releases build from the plan.
+    expect(fallbackBuildPackages(job).toSorted()).toEqual(['packages/audio', 'packages/spatial'])
   })
 
   test('selects the exact release and runs the same version guard before publishing', () => {
@@ -139,12 +145,14 @@ describe('GitLab publish decision covers every published package', () => {
   test('nothing is pending once every package has the version, or latest is newer', () => {
     expect(
       pending('1.2.0', {
+        '@adea-ai/app-sdk': { versions: ['1.2.0'], latest: '1.2.0' },
         '@adea-ai/audio': { versions: ['1.2.0'], latest: '1.2.0' },
         '@adea-ai/spatial': { versions: ['1.2.0'], latest: '1.2.0' },
       }).status
     ).toBe(1)
     expect(
       pending('1.2.0', {
+        '@adea-ai/app-sdk': { versions: ['1.2.0'], latest: '1.2.0' },
         '@adea-ai/audio': { versions: ['1.2.0'], latest: '1.2.0' },
         '@adea-ai/spatial': { versions: ['1.3.0'], latest: '1.3.0' },
       }).status
@@ -155,6 +163,7 @@ describe('GitLab publish decision covers every published package', () => {
     const result = pending(
       '1.2.0',
       {
+        '@adea-ai/app-sdk': { versions: ['1.2.0'], latest: '1.2.0' },
         '@adea-ai/audio': { versions: ['1.2.0'], latest: '1.2.0' },
         '@adea-ai/spatial': { versions: ['1.2.0'], latest: '1.2.0' },
       },

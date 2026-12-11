@@ -140,6 +140,8 @@ export const PACKAGE_RULES: Record<string, PackageRule> = {
   // `vp run orch:auth:test` and the like.
   'packages/auth': { testedByCoverage: true },
   'packages/db': { testedByCoverage: true },
+  'packages/app-sdk': { build: ['scripts/build/solid-library-vite-config.mts'] },
+  'packages/apps': { build: ['scripts/build/solid-library-vite-config.mts'] },
   'packages/audio': { build: ['scripts/build/solid-library-vite-config.mts'] },
   // `ai-elements-composition.test.ts` checks the AI Elements coverage record.
   'packages/dev-view': {

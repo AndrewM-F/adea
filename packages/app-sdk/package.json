@@ -1,0 +1,115 @@
+{
+  "name": "@adea-ai/app-sdk",
+  "version": "0.155.0",
+  "description": "Build Adea apps: defineApp, the host API, and the shell pieces every view shares.",
+  "keywords": [
+    "adea",
+    "apps",
+    "plugin",
+    "sdk",
+    "solid"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://gitlab.com/adea-ai/ade/adea.git",
+    "directory": "packages/app-sdk"
+  },
+  "files": [
+    "dist",
+    "src",
+    "tsconfig.json",
+    "README.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "solid": "./src/index.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./define": {
+      "types": "./dist/define.d.ts",
+      "solid": "./src/define.ts",
+      "development": "./src/define.ts",
+      "import": "./dist/define.js",
+      "default": "./dist/define.js"
+    },
+    "./registry": {
+      "types": "./dist/registry.d.ts",
+      "solid": "./src/registry.ts",
+      "development": "./src/registry.ts",
+      "import": "./dist/registry.js",
+      "default": "./dist/registry.js"
+    },
+    "./host": {
+      "types": "./dist/host.d.ts",
+      "solid": "./src/host.tsx",
+      "development": "./src/host.tsx",
+      "import": "./dist/host.js",
+      "default": "./dist/host.js"
+    },
+    "./settings": {
+      "types": "./dist/settings.d.ts",
+      "solid": "./src/settings.ts",
+      "development": "./src/settings.ts",
+      "import": "./dist/settings.js",
+      "default": "./dist/settings.js"
+    },
+    "./settings-page": {
+      "types": "./dist/settings-page.d.ts",
+      "solid": "./src/settings-page.tsx",
+      "development": "./src/settings-page.tsx",
+      "import": "./dist/settings-page.js",
+      "default": "./dist/settings-page.js"
+    },
+    "./shell": {
+      "types": "./dist/shell.d.ts",
+      "solid": "./src/shell.tsx",
+      "development": "./src/shell.tsx",
+      "import": "./dist/shell.js",
+      "default": "./dist/shell.js"
+    },
+    "./host-modules": {
+      "types": "./dist/host-modules.d.ts",
+      "solid": "./src/host-modules.ts",
+      "development": "./src/host-modules.ts",
+      "import": "./dist/host-modules.js",
+      "default": "./dist/host-modules.js"
+    },
+    "./shared-modules": {
+      "types": "./dist/shared-modules.d.ts",
+      "solid": "./src/shared-modules.ts",
+      "development": "./src/shared-modules.ts",
+      "import": "./dist/shared-modules.js",
+      "default": "./dist/shared-modules.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "development": "./src/vite.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
+    }
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
+    "dev": "vite build --watch",
+    "lint": "oxlint",
+    "test": "bun ../../scripts/orchestration/run-with-defaults.ts ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} --conditions=browser --preload @adea-ai/ui/testing/solid-transform tests/unit",
+    "typecheck": "bun check -p tsconfig.json"
+  },
+  "dependencies": {
+    "@adea-ai/ui": "0.179.4",
+    "@lucide/solid": "1.85.0",
+    "@solidjs/web": "2.0.4",
+    "solid-js": "2.0.4"
+  },
+  "devDependencies": {
+    "vite": "^8.3.7"
+  }
+}

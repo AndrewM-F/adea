@@ -1,4 +1,5 @@
 import type { WindowOpacityChoice } from './window-opacity'
+import type { AppPackagesLibraryService } from './app-packages'
 import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from './cortana-add-on'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
@@ -653,6 +654,8 @@ export type WorkspacePlatformServices = Readonly<{
   cortanaMemoryProposals?: CortanaMemoryProposalService
   /** Desktop-only: install, activate and remove the Cortana add-on from the App Library. */
   cortanaAddOn?: CortanaAddOnLibraryService
+  /** Desktop-only: apps installed on demand from the owner's app sources. */
+  appPackages?: AppPackagesLibraryService
   plugins?: WorkspacePluginsProvider
   settings?: WorkspaceSettingsProvider
   /** Dictation and read aloud: the desktop shell's voice services, or the browser's. */
