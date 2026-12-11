@@ -72,9 +72,10 @@ import {
   rememberedLaunchSelection,
   readLaunchFacts,
   type LaunchFacts,
+  type LaunchInstallation,
   type LaunchSelection,
 } from '../lib/dev-launch-decision'
-import { chatSessionNeedsLaunch, DevSessionLaunch } from './dev-session-launch'
+import { chatSessionNeedsLaunch, DevSessionLaunch, liveHarnessOffer } from './dev-session-launch'
 
 type WorktreePage = Readonly<{ items: readonly DesktopFirstRunWorktree[] }>
 
@@ -128,13 +129,40 @@ export function DevSessionChat(
   // read only when a launch is asked for. Reading a session starts and reads nothing else.
   const [launchFacts, setLaunchFacts] = createSignal<LaunchFacts>()
   const [launchSelection, setLaunchSelection] = createSignal<LaunchSelection>({})
+  // Chat UI over a running TUI shows the session's model and reasoning level: this machine's
+  // installations, read once for this target the first time a live session asks for its harness.
+  const [liveInstallations, setLiveInstallations] = createSignal<readonly LaunchInstallation[]>()
+  let installationsRead: Promise<void> | undefined
   createEffect(
     () => props.target,
     () => {
       setLaunchFacts(undefined)
       setLaunchSelection({})
+      setLiveInstallations(undefined)
+      installationsRead = undefined
     }
   )
+  const harnessOffer = (installationId: string) => {
+    const installations = launchFacts()?.installations ?? liveInstallations()
+    if (!installations) {
+      const current = untrack(conversation)
+      if (current && !installationsRead) {
+        const pending: Promise<void> = readInstallations(props.runtime, current.scope).then(
+          (installed) => {
+            if (installationsRead === pending) setLiveInstallations(installed)
+          },
+          () => {
+            // Asked again by the next live session that needs it.
+            if (installationsRead === pending) installationsRead = undefined
+          }
+        )
+        installationsRead = pending
+      }
+      return undefined
+    }
+    const installation = installations.find((entry) => entry.id === installationId)
+    return installation ? liveHarnessOffer(installation) : undefined
+  }
 
   // Each target owns its async attach; a newer target, retry or unmount
   // rejects the older response without opening a transcript.
@@ -739,6 +767,7 @@ export function DevSessionChat(
                       : undefined
                   }
                   {...launchProps()}
+                  harnessOffer={harnessOffer}
                   onOpenChild={leadSupply().turn ? openChild : undefined}
                   childOpening={remoteOpening()}
                   openableChildIds={openableChildIds()}

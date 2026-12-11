@@ -14,6 +14,7 @@ export {
   type DirectSessionHandoffControlsProps,
 } from './handoff-controls'
 export { ChatView, type ChatViewProps } from './chat-view'
+export { type LiveHarnessOffer } from './live-session-controls'
 export { queueTuiPrompt } from './tui-conversation'
 export * from './presentation'
 export * from './notifications'

@@ -18,6 +18,10 @@ export type SessionTerminalRun = Readonly<{
    * as for a structured run and only types the person's messages into the TUI.
    */
   transcript?: string
+  /** The installation, model and reasoning level the run was launched with, from its `run.created`. */
+  installationId?: string
+  modelId?: string
+  effort?: string
 }>
 
 const RUN_ENDED_KINDS: ReadonlySet<string> = new Set([
@@ -56,7 +60,7 @@ export function sessionTerminalRun(
   events: readonly RuntimeEvent[],
   identity: Readonly<{ runtimeSessionId: string; generation: number }>
 ): SessionTerminalRun | undefined {
-  let newest: { harnessRunId: string; seq: bigint } | undefined
+  let newest: { harnessRunId: string; seq: bigint; payload?: Record<string, unknown> } | undefined
   const terminals = new Map<string, string | undefined>()
   const ended = new Set<string>()
   const transcripts = new Map<string, string>()
@@ -72,7 +76,8 @@ export function sessionTerminalRun(
     if (!harnessRunId) continue
     if (event.kind === 'run.created') {
       const seq = sequenceOf(event)
-      if (!newest || seq > newest.seq) newest = { harnessRunId, seq }
+      if (!newest || seq > newest.seq)
+        newest = { harnessRunId, seq, ...(payload ? { payload } : {}) }
     }
     if (event.kind === 'run.created' || event.kind === 'run.starting') {
       const terminalId = typeof payload?.terminalId === 'string' ? payload.terminalId : undefined
@@ -88,10 +93,14 @@ export function sessionTerminalRun(
     return undefined
   const terminalId = terminals.get(newest.harnessRunId)
   const transcript = transcripts.get(newest.harnessRunId)
+  const facts = newest.payload
   return {
     harnessRunId: newest.harnessRunId,
     ...(terminalId ? { terminalId } : {}),
     ...(transcript ? { transcript } : {}),
+    ...(typeof facts?.installationId === 'string' ? { installationId: facts.installationId } : {}),
+    ...(typeof facts?.modelId === 'string' ? { modelId: facts.modelId } : {}),
+    ...(typeof facts?.effort === 'string' ? { effort: facts.effort } : {}),
   }
 }
 

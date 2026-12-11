@@ -24,6 +24,7 @@ import {
   queueTuiPrompt,
   type ChatConversation,
   type ChatConversationModel,
+  type LiveHarnessOffer,
 } from '@adea-ai/dev-view/chat'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
@@ -120,6 +121,33 @@ export function newThreadModelOptions(
     }
   }
   return options
+}
+
+const liveOffers = new WeakMap<LaunchInstallation, LiveHarnessOffer>()
+
+/**
+ * One installation's models and reasoning levels for Chat UI over its running TUI (the session's
+ * model pills). Built once per installation read, so the selector keeps its identity.
+ */
+export function liveHarnessOffer(installation: LaunchInstallation): LiveHarnessOffer {
+  const known = liveOffers.get(installation)
+  if (known) return known
+  const provider = harnessDisplayName(installation.family)
+  const offer: LiveHarnessOffer = {
+    family: installation.family,
+    name: provider,
+    models: installation.models.map((model) => {
+      const levels = offeredEffortLevels(installation.family, model)
+      return {
+        id: model.id,
+        label: model.displayName,
+        provider,
+        ...(levels.length > 0 ? { efforts: effortOptions(levels) } : {}),
+      }
+    }),
+  }
+  liveOffers.set(installation, offer)
+  return offer
 }
 
 export function DevSessionLaunch(
