@@ -104,8 +104,9 @@ test('a root snapshot turns JIT off ahead of the reader, and nested reads reuse 
     return inReadSnapshot(snapshot, async () => 'nested')
   })
   expect(result).toBe('nested')
-  // The setting is issued before the reader's first statement, and the nested read asks nothing.
-  expect(statements).toEqual(['set local jit = off', 'reader'])
+  // The snapshot sends nothing of its own before the reader (JIT is off on the runtime role), and
+  // the nested read asks nothing.
+  expect(statements).toEqual(['reader'])
 })
 
 test('missing, weak and uppercase isolation evidence has explicit outcomes', async () => {

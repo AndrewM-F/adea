@@ -32,3 +32,6 @@ RESET ROLE;
 
 ALTER ROLE adea_local_app IN DATABASE adea SET search_path = app, public;
 ALTER ROLE adea_local_migration IN DATABASE adea SET search_path = app, public;
+-- Product reads are short OLTP statements; JIT compilation cost more than it saved (#370).
+-- Production sets the same on adea_prod_app.
+ALTER ROLE adea_local_app IN DATABASE adea SET jit = off;

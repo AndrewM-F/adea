@@ -626,11 +626,10 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
 
     // One for the project access scope, one canonical read of this user's group
     // admissions, then one channel aggregate and one thread aggregate. The
-    // measured total includes the read snapshot's begin, isolation setup, its
-    // JIT setting (sent with the first read, no round trip of its own), and
+    // measured total includes the read snapshot's begin, isolation setup and
     // commit — never one read per channel, thread, or message.
     const small = await countQueries(bob)
-    expect(small.queries).toBe(8)
+    expect(small.queries).toBe(7)
     expect(small.result).toEqual(bobState)
 
     for (let index = 0; index < 5; index += 1) {
@@ -640,7 +639,7 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
       await post(workspaceId, channelId, owner, { threadRootMessageId: root.id })
     }
     const large = await countQueries(bob)
-    expect(large.queries).toBe(8)
+    expect(large.queries).toBe(7)
     expect(large.result).toHaveLength(6)
     expect(large.result).toEqual(await reference(workspaceId, bob))
   })

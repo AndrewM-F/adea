@@ -139,11 +139,11 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
     const listLarge = await counted((database) =>
       listChannelsForUser(database, large.workspaceId, large.member)
     )
-    // Begin, isolation, the JIT setting, the project scope, the channel rows, every listed
-    // channel's participants at once, commit.
-    expect(listSmall.statements).toHaveLength(7)
-    expect(listLarge.statements).toHaveLength(7)
-    expect(listLarge.statements).toContain('set local jit = off')
+    // Begin, isolation, the project scope, the channel rows, every listed channel's participants
+    // at once, commit. JIT is off on the runtime role, not per read.
+    expect(listSmall.statements).toHaveLength(6)
+    expect(listLarge.statements).toHaveLength(6)
+    expect(listLarge.statements).not.toContain('set local jit = off')
     // The answer is what the per-channel reader returned: the member's own topic is listed
     // with its roster, the owner's private topic is not, and every workspace channel is.
     const ids = listLarge.result.map((channel) => channel.id)
@@ -164,9 +164,9 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
       listMessagesForUser(database, workspaceId, channelIds[0]!, owner, { limit: 50, tail: true })
     )
     expect(page.result.messages).toHaveLength(3)
-    // Begin, isolation, the JIT setting, the project scope, the channel, the page, its mentions
-    // and its artifact references, commit.
-    expect(page.statements).toHaveLength(9)
+    // Begin, isolation, the project scope, the channel, the page, its mentions and its artifact
+    // references, commit.
+    expect(page.statements).toHaveLength(8)
   })
 
   test('a search applies channel access inside its own statement', async () => {
@@ -178,10 +178,9 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
     const searchLarge = await counted((database) =>
       searchWorkspaceForUser(database, large.workspaceId, large.member, 'Statements')
     )
-    // Begin, isolation, the JIT setting, the project scope, the group admissions, five
-    // searches, commit.
-    expect(searchSmall.statements).toHaveLength(11)
-    expect(searchLarge.statements).toHaveLength(11)
+    // Begin, isolation, the project scope, the group admissions, five searches, commit.
+    expect(searchSmall.statements).toHaveLength(10)
+    expect(searchLarge.statements).toHaveLength(10)
     // The twelve channels and the project's primary channel, which shares its name.
     const channelHits = searchLarge.result.results.filter((hit) => hit.kind === 'channel')
     expect(channelHits).toHaveLength(13)
@@ -204,9 +203,9 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
     )
     expect(nested.result.again).toBe(nested.result.first)
     expect(nested.result.first).toMatchObject({ privileged: true, role: 'owner' })
-    // Begin, isolation, the JIT setting, one scope read, commit: no isolation probe for the
-    // nested use and no second scope read.
-    expect(nested.statements).toHaveLength(5)
+    // Begin, isolation, one scope read, commit: no isolation probe for the nested use and no
+    // second scope read.
+    expect(nested.statements).toHaveLength(4)
     // Outside a snapshot every call reads afresh.
     const loose = await counted(async (database) => {
       await resolveProjectAccessScope(database, workspaceId, owner.userId)
