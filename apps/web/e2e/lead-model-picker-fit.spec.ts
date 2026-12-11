@@ -6,7 +6,7 @@ import {
 } from './helpers/bundled-harness-server'
 
 // Layout acceptance for the Agent view's lead composer: the model pill leads with its icon and
-// folds to it in a narrow composer like Reasoning and Who pays, and the searchable model list is
+// folds to it in a narrow composer like Reasoning, and the searchable model list is
 // the menu's one scroll, with its search box in view however short the window.
 
 let harness: BundledHarnessServer | undefined
@@ -21,7 +21,7 @@ test.afterAll(async () => {
   await harness?.close()
 })
 
-const PILLS = ['Model', 'Reasoning', 'Who pays'] as const
+const PILLS = ['Model', 'Reasoning'] as const
 
 /** Each pill in one composer: whether it leads with an icon and whether its value shows. */
 function pillLayout(composer: Locator) {
@@ -85,7 +85,7 @@ for (const pick of [false, true]) {
     await page.goto(`${url}?widths=wide${pick ? '&pick' : ''}`)
     const composer = page.locator('[data-composer-width="wide"]')
     await expect(composer.getByRole('button', { name: /^Model: / })).toBeVisible()
-    await expect(composer.getByRole('button', { name: /^Who pays: / })).toBeVisible()
+    await expect(composer.getByRole('button', { name: /^Reasoning: / })).toBeVisible()
     const clipped: string[] = []
     for (let width = 360; width <= 900; width += 10) {
       const fit = await composer.evaluate((element, next) => {

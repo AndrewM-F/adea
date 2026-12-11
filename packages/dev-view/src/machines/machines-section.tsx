@@ -8,8 +8,9 @@ import { Show } from 'solid-js'
 
 import type { DevUtilityContextReader } from '../utility-context'
 import { createMachinesController } from './machines-controller'
-import { MachinesPane } from './machines-pane'
-import type { MachinePage } from './machine-directory'
+import { MachinesPane, type MachinesSectionParts } from './machines-pane'
+import type { DirectoryEntry, MachinePage } from './machine-directory'
+import { type JSX } from '@solidjs/web'
 import { pathBrowseFor } from '../path-picker/path-browser'
 
 export type MachinesSectionProps = {
@@ -18,6 +19,10 @@ export type MachinesSectionProps = {
   variant?: 'pane' | 'settings'
   /** Opens a machine's Execution or Agents page; Settings passes it, the Agents pane does not. */
   onOpenMachinePage?: (machineId: string, page: MachinePage) => void
+  /** Settings: draws the Your machines section around its parts (see MachinesPane). */
+  frame?: (parts: MachinesSectionParts) => JSX.Element
+  /** Settings: rows the frame draws itself. */
+  hideEntry?: (entry: DirectoryEntry) => boolean
 }
 
 export function MachinesSection(props: MachinesSectionProps) {
@@ -67,6 +72,8 @@ export function MachinesSection(props: MachinesSectionProps) {
           void machines.pairNearby(machine, code, name, options)
         }
         {...(props.onOpenMachinePage ? { onOpenMachinePage: props.onOpenMachinePage } : {})}
+        {...(props.frame ? { frame: props.frame } : {})}
+        {...(props.hideEntry ? { hideEntry: props.hideEntry } : {})}
       />
     </Show>
   )

@@ -86,6 +86,10 @@ function summary(grant: ControlGrant): MachineControlGrant {
     id: grant.id,
     peerLabel: grant.peerLabel,
     ...(grant.peerCode ? { peerCode: grant.peerCode } : {}),
+    // A direct or SSH peer is always another machine; an account grant says which it is.
+    ...(grant.peerKind || grant.via !== 'account'
+      ? { peerKind: grant.peerKind ?? ('machine' as const) }
+      : {}),
     access: grant.access,
     direction: grant.direction,
     via: grant.via,

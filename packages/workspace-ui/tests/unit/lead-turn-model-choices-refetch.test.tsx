@@ -132,16 +132,9 @@ test('a read of the models again keeps every pill, its rows and its open menu', 
   expect(row.isConnected).toBe(true)
 })
 
-test('the payer menu keeps its rows through a read again', async () => {
-  const harness = mount()
+test('the composer has no payer pill: who pays is set in Settings › Machines › Octy', async () => {
+  mount()
   await settle()
-  pill('Who pays')!.click()
-  await settle()
-  const rows = [...document.querySelectorAll('[role="menuitemradio"]')]
-  expect(rows.length).toBe(3)
-  harness.refetch()
-  await settle()
-  harness.release()
-  await settle()
-  for (const row of rows) expect(row.isConnected).toBe(true)
+  expect(pill('Model')).not.toBeNull()
+  expect(pill('Who pays')).toBeNull()
 })

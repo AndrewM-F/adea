@@ -808,7 +808,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
   ): Promise<LocalAgentResponse> {
     const running = options.keyHost?.()
     // Start needs no running host (it is how the person starts it), nor do the machine's own keys.
-    const hostStart = segments.join('/') === 'provider-keys/host/start'
+    const hostStart =
+      segments.join('/') === 'provider-keys/host/start' ||
+      segments.join('/') === 'provider-keys/host'
     const machineKeys = segments[0] === 'provider-keys' && segments[1] === 'machine'
     const target = running?.workspaceId ?? (hostStart || machineKeys ? workspaceId : undefined)
     if (!target) {

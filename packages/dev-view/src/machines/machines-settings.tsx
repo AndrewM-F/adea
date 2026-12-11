@@ -1,22 +1,36 @@
 /*
- * Settings › Machines › SSH: the same machines the Agents pane lists, with Add
- * machine as the section's action. Settings has no Dev session, so the
- * context is the local runtime's preference scope, as Archived sessions uses.
+ * Settings › Machines › Your machines: the same machines the Agents pane lists, with Add machine as
+ * the section's action, and who can control this machine after it. Settings has no Dev session, so
+ * the context is the local runtime's preference scope, as Archived sessions uses. The page that
+ * holds it (workspace-ui machine-settings.tsx) may draw the section itself (`frame`), to list the
+ * machines its workspace knows in the same table.
  */
-import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { DevRuntimeService } from '../platform'
 import type { DevUtilityContext } from '../utility-context'
 import { ControlLinksSection } from './control-links'
-import { MachinesSection } from './machines-section'
-import type { MachinePage } from './machine-directory'
+import { MachinesSection as MachinesSectionBody } from './machines-section'
+import { MachinesSection, type MachinesSectionParts } from './machines-pane'
+import type { DirectoryEntry, MachinePage } from './machine-directory'
+
+const unavailableRows = () => (
+  <EmptyDescription role="status">Other machines need the local runtime.</EmptyDescription>
+)
 
 function settingsContext(runtime: DevRuntimeService): DevUtilityContext {
   const scope = runtime.preferenceScope?.()
   return { view: 'workspace', runtime, ...(scope ? { scope } : {}), revision: 0 }
 }
+
+/**
+ * The Your machines section's parts, what follows it (Who can control this machine), and the
+ * section itself, for a frame that adds rows of its own to the same table.
+ */
+export type MachinesSettingsParts = MachinesSectionParts &
+  Readonly<{ after?: JSX.Element; Section: typeof MachinesSection }>
 
 export function MachinesSettings(props: {
   runtime?: DevRuntimeService | undefined
@@ -25,24 +39,56 @@ export function MachinesSettings(props: {
    * passes it; the id is the directory's (`local`, `ssh:`, `direct:`, `device:`).
    */
   onOpenMachinePage?: ((machineId: string, page: MachinePage) => void) | undefined
+  /** Draws the Your machines section around its parts; by default it is drawn with them alone. */
+  frame?: ((parts: MachinesSettingsParts) => JSX.Element) | undefined
+  /** Rows the frame draws itself, left out of the directory's. */
+  hideEntry?: ((entry: DirectoryEntry) => boolean) | undefined
 }) {
-  const unavailable = (
-    <SettingsSection title="Your machines" bodyLayout="content">
-      <EmptyDescription role="status">Other machines need the local runtime.</EmptyDescription>
-    </SettingsSection>
-  )
+  const unavailable = () =>
+    props.frame ? (
+      props.frame({ action: undefined, rows: unavailableRows(), Section: MachinesSection })
+    ) : (
+      <MachinesSection>{unavailableRows()}</MachinesSection>
+    )
   return (
-    <Show when={props.runtime} fallback={unavailable}>
+    <Show when={props.runtime} fallback={unavailable()}>
       {(runtime) => (
-        <Show when={runtime().state().status === 'ready'} fallback={unavailable}>
-          <MachinesSection
-            variant="settings"
-            context={() => settingsContext(runtime())}
-            {...(props.onOpenMachinePage ? { onOpenMachinePage: props.onOpenMachinePage } : {})}
+        <Show when={runtime().state().status === 'ready'} fallback={unavailable()}>
+          <MachinesSettingsBody
+            runtime={runtime()}
+            onOpenMachinePage={props.onOpenMachinePage}
+            frame={props.frame}
+            hideEntry={props.hideEntry}
           />
-          <ControlLinksSection context={() => settingsContext(runtime())} />
         </Show>
       )}
     </Show>
+  )
+}
+
+/** The ready runtime's Your machines, then who can control this machine (unless framed). */
+function MachinesSettingsBody(props: {
+  runtime: DevRuntimeService
+  onOpenMachinePage?: ((machineId: string, page: MachinePage) => void) | undefined
+  frame?: ((parts: MachinesSettingsParts) => JSX.Element) | undefined
+  hideEntry?: ((entry: DirectoryEntry) => boolean) | undefined
+}) {
+  const after = () => <ControlLinksSection context={() => settingsContext(props.runtime)} />
+  return (
+    <>
+      <MachinesSectionBody
+        variant="settings"
+        context={() => settingsContext(props.runtime)}
+        {...(props.onOpenMachinePage ? { onOpenMachinePage: props.onOpenMachinePage } : {})}
+        {...(props.frame
+          ? {
+              frame: (parts: MachinesSectionParts) =>
+                props.frame!({ ...parts, after: after(), Section: MachinesSection }),
+            }
+          : {})}
+        {...(props.hideEntry ? { hideEntry: props.hideEntry } : {})}
+      />
+      <Show when={!props.frame}>{after()}</Show>
+    </>
   )
 }

@@ -192,6 +192,7 @@ import {
   createClaudeStreamDriver,
   createFamilyDriver,
 } from '../dev-runtime/harness/claude-stream-driver'
+import { createPiHostSwitch, piHostSwitchPath } from '../pi-device/host-switch'
 import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
@@ -896,9 +897,17 @@ if (!nonessentialTrafficDisabled())
 // account. `piDevice` is declared below; the host is only read once a command runs.
 // Settings › Providers names why the Pi host is not serving, and its Start button starts it.
 // Before the first reconcile answers, the host is on its way up (it starts at boot, below).
+// Settings › Machines › Octy turns the host off (and on again): off stops it and keeps it stopped,
+// across restarts too, until the person turns it on.
+const piHostSwitch = createPiHostSwitch(piHostSwitchPath(DATA_DIR))
 const piHostControl = {
   status: () => piDevice.status() ?? 'host_starting',
   start: () => piDevice.start(),
+  enabled: () => piHostSwitch.enabled(),
+  setEnabled: async (enabled: boolean) => {
+    piHostSwitch.setEnabled(enabled)
+    return enabled ? piDevice.start() : piDevice.reconcile()
+  },
 }
 /** How long the boot waits on the Cortana add-on before starting the Pi host without its lane. */
 const PI_HOST_BOOT_FALLBACK_MS = 15_000
@@ -1588,6 +1597,7 @@ const piDevice = createPiDeviceManager({
     identity.identityKind() === 'guest' ? undefined : identity.currentScope().workspaceId,
   localWorkspaceId: () => identity.currentScope().workspaceId,
   displayName: machineName(),
+  enabled: () => piHostSwitch.enabled(),
   platform: `${process.platform}-${process.arch}`,
   softwareVersion: APP_VERSION,
   // Kept in the shell's on-disk log too (shell-log.ts): a packaged app's stderr goes nowhere, and

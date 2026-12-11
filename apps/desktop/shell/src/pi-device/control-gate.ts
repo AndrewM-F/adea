@@ -71,6 +71,7 @@ export async function grantForEntry(
     peerId: (input.peerId ?? controlPeerId)(entry),
     peerLabel: input.label ?? (entry.kind === 'device' ? `Machine ${code}` : `Session ${code}`),
     peerCode: code,
+    peerKind: entry.kind === 'device' ? 'machine' : 'session',
     workspaceId: input.workspaceId,
     access: controlAccessFromScope(entry.scope),
     direction: 'it-controls-this',

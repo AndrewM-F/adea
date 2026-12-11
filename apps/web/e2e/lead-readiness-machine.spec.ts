@@ -152,10 +152,9 @@ test('without an approved machine the lead stays blocked and nothing is asked of
     timeout: 30_000,
   })
   await expect(
-    page.getByText(
-      'Couldn’t load model settings: this workspace’s machine isn’t connected. Open the Agent view to connect it, then retry.',
-      { exact: true }
-    )
+    page.getByText('Couldn’t load model settings: this workspace’s machine isn’t connected yet.', {
+      exact: true,
+    })
   ).toBeVisible()
   const snapshot = await machine(page)
   // The client refuses before any request: no envelope, and Adea served no model-connections route.

@@ -14,6 +14,10 @@ export function errorFields(error: unknown): ErrorLike {
  */
 const PI_HOST_REASONS: Readonly<Record<string, Readonly<{ text: string; start: boolean }>>> = {
   host_starting: { text: 'Pi host is starting.', start: false },
+  disabled: {
+    text: 'Octy is off on this machine. Turn it on in Settings › Machines › Octy.',
+    start: false,
+  },
   no_bundle: { text: 'This build has no Pi host, so keys cannot be stored here.', start: false },
   host_owner_record_malformed: {
     text: "Pi host's data is damaged and needs repair before it can start.",

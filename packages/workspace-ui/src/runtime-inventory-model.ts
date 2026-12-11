@@ -35,6 +35,40 @@ export function runtimeNodeApproval(
 }
 
 /**
+ * A machine's status in one chip, as Your machines shows it: online or offline once approved, or
+ * why it cannot run work yet. `off` dims the row and its mark.
+ */
+export function runtimeNodeStatus(
+  node: Pick<
+    ApiRuntimeNodeConnectionsResponse['node'],
+    'pairingState' | 'controlPlaneRuntimeNodeRefId'
+  >,
+  machine: RelayMachine | undefined,
+  denied = false
+): Readonly<{
+  label: string
+  tone: 'success' | 'neutral' | 'warning' | 'danger' | 'info'
+  off: boolean
+}> {
+  if (node.pairingState === 'revoked') return { label: 'Revoked', tone: 'danger', off: true }
+  const state = machine?.deviceId === node.controlPlaneRuntimeNodeRefId ? machine?.state : undefined
+  if (denied && (state === undefined || state === 'not_approved'))
+    return { label: 'Denied', tone: 'danger', off: true }
+  switch (state) {
+    case undefined:
+      return { label: 'Paired', tone: 'info', off: false }
+    case 'online':
+      return { label: 'Online', tone: 'success', off: false }
+    case 'offline':
+      return { label: 'Offline', tone: 'neutral', off: true }
+    case 'not_approved':
+      return { label: 'Waiting for approval', tone: 'warning', off: false }
+    case 'revoked':
+      return { label: 'Revoked', tone: 'danger', off: true }
+  }
+}
+
+/**
  * A machine's role for the workspace's devices: whether it approves new devices and sessions and
  * can revoke them (`Manages devices`), or only runs work (`Member`). Unknown before this browser
  * reads the keyring.

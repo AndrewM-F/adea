@@ -31,6 +31,7 @@ import {
   selectMachineSettingsTarget,
 } from '@adea-ai/dev-view/machine-settings-target'
 import { createGitButlerClient } from '@adea-ai/dev-view/gitbutler'
+import type { MachinesSettingsParts } from '@adea-ai/dev-view/machines'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import {
   createPrerequisiteFleet,
@@ -110,14 +111,30 @@ export type MachineSettingsProps = {
   localPermissions?: () => JSX.Element
   /** This computer's harnesses, in the person's order (the device's connections service). */
   localHarnesses?: () => JSX.Element
-  /** This computer's sign-ins, API keys and agent models. */
+  /** This computer's sign-ins and API keys. */
   localProviders?: () => JSX.Element
+  /** Octy on this computer: its Pi host, agent models and who pays. */
+  localOcty?: () => JSX.Element
   /** This computer's command-line tools. */
   localConnections?: () => JSX.Element
-  /** The machines paired through the person's account, below SSH and direct on Your machines. */
-  pairedMachines?: () => JSX.Element
+  /**
+   * The machines on the person's account, drawn in the same Your machines table as SSH and direct
+   * (`parts`), This computer first.
+   */
+  pairedMachines?: (parts: YourMachinesParts) => JSX.Element
   onSelectSection: (section: Section) => void
 }
+
+/**
+ * What Your machines hands the account machines: the table's parts (dev-view's), This computer's
+ * runtime node, and the Execution and Agents links for a machine's row.
+ */
+export type YourMachinesParts = MachinesSettingsParts &
+  Readonly<{
+    thisNodeId: string | undefined
+    onSelfNode: (listed: boolean) => void
+    pageLinks: (machineId: string, title: string) => JSX.Element
+  }>
 
 /** The readiness list's mode switcher: every mode, ready or not, so its needs can be read. */
 const readinessOptions = () =>
@@ -189,6 +206,26 @@ export function MachineSettings(props: MachineSettingsProps) {
     selectMachineSettingsTarget(target?.id ?? (machineId as MachineTarget['id']))
     props.onSelectSection(page === 'execution' ? 'machine-execution' : 'machine-agents')
   }
+  // This computer's row comes from the account inventory once it lists this machine's node.
+  const [selfListed, setSelfListed] = createSignal(false)
+  /** A machine row's Execution and Agents links, when Settings has pages for that machine. */
+  const pageLinks = (machineId: string, title: string) => (
+    <Show when={findMachineTarget(targets(), machineId)}>
+      <For each={['execution', 'agents'] as const}>
+        {(page) => (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`${page === 'execution' ? 'Execution' : 'Agents'} on ${title}`}
+            onClick={() => openMachinePage(machineId, page)}
+          >
+            {page === 'execution' ? 'Execution' : 'Agents'}
+          </Button>
+        )}
+      </For>
+    </Show>
+  )
   const access = () => machineAccess(selected(), runtimeReady(props.runtime))
   const readOnlyReason = () => {
     const current = access()
@@ -214,9 +251,34 @@ export function MachineSettings(props: MachineSettingsProps) {
       </Show>
       <Show when={props.section === 'machines'}>
         <Loading fallback={<SectionLoading label="Loading machines" />}>
-          <MachinesSettings runtime={props.runtime} onOpenMachinePage={openMachinePage} />
+          <Show
+            when={props.pairedMachines}
+            fallback={
+              <MachinesSettings runtime={props.runtime} onOpenMachinePage={openMachinePage} />
+            }
+          >
+            {(paired) => (
+              <MachinesSettings
+                runtime={props.runtime}
+                onOpenMachinePage={openMachinePage}
+                // The account's machines are listed from its inventory, This computer first, so the
+                // directory leaves out the rows that inventory draws.
+                hideEntry={(entry) =>
+                  (entry.id === 'local' && selfListed()) ||
+                  entry.routes.every((route) => route.via === 'account')
+                }
+                frame={(parts) =>
+                  paired()({
+                    ...parts,
+                    thisNodeId: props.runtime?.preferenceScope?.()?.runtimeNodeId,
+                    onSelfNode: setSelfListed,
+                    pageLinks,
+                  })
+                }
+              />
+            )}
+          </Show>
         </Loading>
-        {props.pairedMachines?.()}
       </Show>
       <Show when={props.section === 'machine-execution' && selectedId()} keyed>
         {(_id) => (
@@ -250,6 +312,15 @@ export function MachineSettings(props: MachineSettingsProps) {
             target={target}
             render={props.localProviders}
             elsewhere={`Provider keys never leave the machine that holds them. Add them in ADEA on ${target.title}.`}
+          />
+        )}
+      </Show>
+      <Show when={props.section === 'machine-octy' && selected()} keyed>
+        {(target) => (
+          <OnThisComputer
+            target={target}
+            render={props.localOcty}
+            elsewhere={`Octy on ${target.title} is set up in ADEA there: its Pi host, models and who pays.`}
           />
         )}
       </Show>

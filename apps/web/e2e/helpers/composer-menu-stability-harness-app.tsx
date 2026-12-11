@@ -19,7 +19,7 @@ import { publishMachineSelection } from '../../../../packages/workspace-ui/src/m
 import { MessageComposer } from '../../../../packages/workspace-ui/src/message-composer'
 
 /**
- * The Agent view's lead composer (machine, model, reasoning and payer pills) as the app keeps it
+ * The Agent view's lead composer (machine, model and reasoning pills) as the app keeps it
  * live: `window.composerLive` re-reads the machine's models the way a machine coming back online
  * or a workspace reconnect does (the read takes `?delay=` ms, 400 by default), republishes the
  * machines with a new last-seen time as the 30-second presence read does, and types into the

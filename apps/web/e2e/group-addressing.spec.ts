@@ -29,6 +29,13 @@ const guest = (page: Page) =>
   picker(page).getByRole('button', { name: 'Agent 55555555 · Another workspace' })
 const addressed = (page: Page) => page.getByRole('list', { name: 'Addressed Agents' })
 
+/** The default payer Settings › Machines › Octy keeps for the harness's workspace. */
+const setDefaultPayer = (page: Page, payer: string) =>
+  page.evaluate(
+    (value) => localStorage.setItem('adea.octy-payer.11111111-0000-4000-8000-0000000000a1', value),
+    payer
+  )
+
 async function send(page: Page, text: string) {
   const box = page.getByRole('textbox')
   await box.fill(text)
@@ -86,21 +93,13 @@ test('a message with no recipient chosen addresses no one', async ({ page }) => 
   expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(0)
 })
 
-test('the group composer picks who pays, and the pick rides on the address request', async ({
+test('the group composer has no payer pill; the machine’s default payer rides on the address request', async ({
   page,
 }) => {
   await open(page)
-  const payer = page.getByRole('group', { name: 'Payer for the next lead turn' })
-  // A group's lead runs its own models: only the payer is offered.
-  await expect(payer.getByRole('button', { name: /^Lead model: / })).toHaveCount(0)
-  const pill = payer.getByRole('button', { name: /^Who pays: / })
-  await expect(pill).toHaveAccessibleName('Who pays: Any payer')
-  await pill.click()
-  await page
-    .getByRole('menuitemradio')
-    .filter({ hasText: /^Your API key/ })
-    .click()
-  await expect(pill).toHaveAccessibleName('Who pays: Your API key')
+  // Who pays is set once in Settings › Machines › Octy, so the composer offers no pill for it.
+  await expect(page.getByRole('button', { name: /^Who pays: / })).toHaveCount(0)
+  await setDefaultPayer(page, 'byo_api')
   await aria(page).click()
   await send(page, 'Who pays for this one?')
   await expect(addressed(page)).toContainText('Dispatched')
@@ -134,14 +133,7 @@ test('a payer picked for a request whose admission failed is kept for a retry af
   page,
 }) => {
   await open(page)
-  const pill = page
-    .getByRole('group', { name: 'Payer for the next lead turn' })
-    .getByRole('button', { name: /^Who pays: / })
-  await pill.click()
-  await page
-    .getByRole('menuitemradio')
-    .filter({ hasText: /^Your API key/ })
-    .click()
+  await setDefaultPayer(page, 'byo_api')
   await aria(page).click()
   await page.evaluate(() => window.addressingHarness.failNextAddressBeforeAdmission())
   await send(page, 'Pay with my key')

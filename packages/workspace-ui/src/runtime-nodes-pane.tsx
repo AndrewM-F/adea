@@ -13,15 +13,18 @@ import {
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Item } from '@adea-ai/ui/components/ui/item'
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
+import { HostKindIcon, HostRow } from '@adea-ai/workspace-nav/host-mark'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import {
   connectionFreshness,
   conservativeNodeProof,
   deviceChangeNotice,
   nodeProofState,
   runtimeInspectionState,
-  runtimeNodeApproval,
   runtimeNodeRole,
+  runtimeNodeStatus,
   runtimeInventoryLoadNotice,
   runtimeStateLabel,
   type NodeProof,
@@ -51,6 +54,27 @@ const HELP = 'Machines paired with this workspace: desktops and servers running 
 const PAIRED_SECTION_ID = 'machines-paired'
 const ENROLLMENT_RENEWAL_NOTICE_MS = 10_000
 
+/** The workspace's machines as rows of the Your machines table (see `frame`). */
+export type RuntimeNodeRows = Readonly<{
+  /** Refresh, for the table's header. */
+  action: JSX.Element
+  /** This computer's own row, first in the table. */
+  self: JSX.Element
+  /** Every other machine on the account, after the directory's rows. */
+  others: JSX.Element
+}>
+
+const PLATFORM_NAMES: Readonly<Record<string, string>> = {
+  darwin: 'macOS',
+  linux: 'Linux',
+  win32: 'Windows',
+}
+
+/** A runtime node's platform as a person reads it: `darwin-arm64` is macOS. */
+export function platformName(platform: string): string {
+  return PLATFORM_NAMES[platform.split('-')[0] ?? ''] ?? platform
+}
+
 export default function RuntimeNodesPane(props: {
   client?: AgentHqApiClient
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
@@ -71,6 +95,18 @@ export default function RuntimeNodesPane(props: {
    * approval holds.
    */
   selfApprovesRelaySession?: boolean
+  /**
+   * Settings › Machines › Your machines: draws this machine list in that table, this computer's
+   * node first (`self`) and the others after the directory's rows. Without it the list is its own
+   * Paired section.
+   */
+  frame?: (parts: RuntimeNodeRows) => JSX.Element
+  /** This computer's runtime node id (its Dev scope's), drawn as This computer. */
+  thisNodeId?: string
+  /** Whether this computer's node is listed, so the directory leaves out its own This computer row. */
+  onSelfNode?: (listed: boolean) => void
+  /** A machine's Execution and Agents links, by its machine page id (`local`, `device:<node>`). */
+  pageLinks?: (machineId: string, title: string) => JSX.Element
   workspaceId: string
 }) {
   const scope = createMemo(() =>
@@ -90,11 +126,15 @@ export default function RuntimeNodesPane(props: {
         when={scope()}
         keyed
         fallback={
-          <SettingsSection id={PAIRED_SECTION_ID} title="Paired" help={HELP}>
-            <EmptyDescription role="status">
-              Machines are unavailable in this view.
-            </EmptyDescription>
-          </SettingsSection>
+          props.frame ? (
+            props.frame({ action: undefined, self: undefined, others: undefined })
+          ) : (
+            <SettingsSection id={PAIRED_SECTION_ID} title="Paired" help={HELP}>
+              <EmptyDescription role="status">
+                Machines are unavailable in this view.
+              </EmptyDescription>
+            </SettingsSection>
+          )
         }
       >
         {(current) => (
@@ -110,6 +150,10 @@ export default function RuntimeNodesPane(props: {
             createRecoveryKey={props.createRecoveryKey}
             useRecoveryKey={props.useRecoveryKey}
             selfApprovesRelaySession={props.selfApprovesRelaySession === true}
+            frame={props.frame}
+            thisNodeId={props.thisNodeId}
+            onSelfNode={props.onSelfNode}
+            pageLinks={props.pageLinks}
             workspaceId={current.workspaceId}
           />
         )}
@@ -247,6 +291,18 @@ function RuntimeNodesContent(props: {
   createRecoveryKey?: RelayApprovalService['createRecoveryKey']
   useRecoveryKey?: RelayApprovalService['useRecoveryKey']
   selfApprovesRelaySession: boolean
+  /**
+   * Settings › Machines › Your machines: draws this machine list in that table, this computer's
+   * node first (`self`) and the others after the directory's rows. Without it the list is its own
+   * Paired section.
+   */
+  frame?: (parts: RuntimeNodeRows) => JSX.Element
+  /** This computer's runtime node id (its Dev scope's), drawn as This computer. */
+  thisNodeId?: string
+  /** Whether this computer's node is listed, so the directory leaves out its own This computer row. */
+  onSelfNode?: (listed: boolean) => void
+  /** A machine's Execution and Agents links, by its machine page id (`local`, `device:<node>`). */
+  pageLinks?: (machineId: string, title: string) => JSX.Element
   workspaceId: string
 }) {
   const nodes = useRuntimeNodesQuery(props.client, () => props.workspaceId)
@@ -420,211 +476,241 @@ function RuntimeNodesContent(props: {
         ])
       )
   )
-  return (
+  const refreshButton = () => (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={nodes.isFetching}
+      onClick={() => {
+        setNow(Date.now())
+        void nodes.refetch()
+      }}
+    >
+      Refresh
+    </Button>
+  )
+  /** This computer's own node: the runtime node the window's Dev scope is bound to. */
+  const isSelf = (node: ApiRuntimeNode) =>
+    props.thisNodeId !== undefined && node.id === props.thisNodeId
+  const selfNode = () => inventory()?.nodes.find(isSelf)
+  const otherNodes = () => (inventory()?.nodes ?? []).filter((node) => !isSelf(node))
+  createEffect(
+    () => selfNode() !== undefined,
+    (found) => props.onSelfNode?.(found)
+  )
+  const inventoryNotices = () => (
     <>
-      <SettingsSection
-        id={PAIRED_SECTION_ID}
-        title="Paired"
-        help={HELP}
-        action={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={nodes.isFetching}
-            onClick={() => {
-              setNow(Date.now())
-              void nodes.refetch()
-            }}
+      <Show when={nodes.isFetching}>
+        <EmptyDescription>
+          <LoadingIndicator label="Loading" />
+        </EmptyDescription>
+      </Show>
+      <Show when={nodes.isError}>
+        <EmptyDescription role="status">{runtimeInventoryLoadNotice(nodes.error)}</EmptyDescription>
+      </Show>
+      <Show when={!props.frame && inventory()?.nodes.length === 0}>
+        <EmptyDescription role="status">No machines yet.</EmptyDescription>
+      </Show>
+    </>
+  )
+  /** One machine on one line, like every row of Your machines, with its controls at the end. */
+  const nodeRow = (node: ApiRuntimeNode) => {
+    const self = isSelf(node)
+    const machine = () => relayMachinesByNode().get(node.id)
+    const denied = () =>
+      enrollment()?.denied === true && enrollment()?.deviceId === node.controlPlaneRuntimeNodeRefId
+    const status = () => runtimeNodeStatus(node, machine(), denied())
+    const role = () => runtimeNodeRole(machine())
+    const seen = () =>
+      machine()?.state === 'online'
+        ? undefined
+        : lastSeenCopy(machine()?.lastSeenAt ?? node.lastSeenAt ?? null, new Date(now()))
+    const proof = () => nodeProofState(node, now())
+    const detail = () =>
+      [
+        self ? node.displayName : undefined,
+        platformName(node.platform),
+        `v${node.softwareVersion}`,
+        seen(),
+        proof() === 'Recent proof' ? undefined : proof(),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    const live = () => node.pairingState !== 'revoked'
+    return (
+      <HostRow
+        data-machine-id={self ? 'local' : `device:${node.id}`}
+        icon={
+          <HostKindIcon kind={self ? 'this-computer' : 'desktop'} off={!self && status().off} />
+        }
+        title={self ? 'This computer' : node.displayName}
+        muted={!self && status().off}
+        detail={detail()}
+        badges={
+          <>
+            <StatusChip label={status().label} tone={status().tone} />
+            <Show when={role()?.manager}>
+              <Badge variant="secondary" data-machine-role="manager">
+                {role()!.label}
+              </Badge>
+            </Show>
+          </>
+        }
+        actions={
+          <span
+            class="flex flex-wrap items-center justify-end gap-1"
+            data-runtime-inventory-machine-row
           >
-            Refresh hosts
-          </Button>
+            {props.pageLinks?.(
+              self ? 'local' : `device:${node.id}`,
+              self ? 'This computer' : node.displayName
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`View runtimes on ${node.displayName}`}
+              aria-pressed={selectedId() === node.id ? 'true' : 'false'}
+              onClick={() => setSelectedId(selectedId() === node.id ? undefined : node.id)}
+            >
+              Runtimes
+            </Button>
+            <Show when={live() && renaming() !== node.id}>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy()}
+                aria-label={`Rename ${node.displayName}`}
+                onClick={() => {
+                  setDraftName(node.displayName)
+                  setRenaming(node.id)
+                }}
+              >
+                Rename
+              </Button>
+            </Show>
+            <Show
+              when={live() && props.setDeviceManager && role() && node.controlPlaneRuntimeNodeRefId}
+            >
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy()}
+                onClick={() =>
+                  void change(node.id, () =>
+                    props.setDeviceManager!(
+                      props.workspaceId,
+                      node.controlPlaneRuntimeNodeRefId!,
+                      !role()!.manager
+                    )
+                  )
+                }
+              >
+                {role()?.manager ? 'Stop managing' : 'Make manager'}
+              </Button>
+            </Show>
+            <Show when={live() && !self && confirmingRevoke() !== node.id}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy()}
+                aria-label={`Revoke ${node.displayName}`}
+                onClick={() => setConfirmingRevoke(node.id)}
+              >
+                Revoke
+              </Button>
+            </Show>
+          </span>
         }
       >
-        <Show when={nodes.isFetching}>
-          <EmptyDescription>
-            <LoadingIndicator label="Loading" />
-          </EmptyDescription>
+        <Show when={renaming() === node.id}>
+          <form
+            class="flex items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void rename(node)
+            }}
+          >
+            <Input
+              class="h-8 w-56"
+              aria-label={`New name for ${node.displayName}`}
+              maxlength={120}
+              value={draftName()}
+              onInput={(event) => {
+                setDraftName(event.currentTarget.value)
+              }}
+            />
+            <Button size="sm" type="submit">
+              Save
+            </Button>
+            <Button size="sm" variant="ghost" type="button" onClick={() => setRenaming(undefined)}>
+              Cancel
+            </Button>
+          </form>
         </Show>
-        <Show when={nodes.isError}>
-          <EmptyDescription role="status">
-            {runtimeInventoryLoadNotice(nodes.error)}
-          </EmptyDescription>
+        <Show when={confirmingRevoke() === node.id}>
+          <div class="flex flex-wrap items-center gap-2">
+            <Show when={machine()?.genesis}>
+              <EmptyDescription role="alert" class="basis-full">
+                {GENESIS_REVOKE_WARNING}
+              </EmptyDescription>
+            </Show>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={busy()}
+              onClick={() => void revoke(node)}
+            >
+              Revoke {node.displayName}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmingRevoke(undefined)}>
+              Cancel
+            </Button>
+          </div>
         </Show>
-        <Show when={inventory()}>
-          {(page) => (
-            <>
-              <Show when={page().nodes.length === 0}>
-                <EmptyDescription role="status">No machines yet.</EmptyDescription>
+        <Show when={changeNotice()?.nodeId === node.id ? changeNotice() : null}>
+          {(notice) => <EmptyDescription role="alert">{notice().text}</EmptyDescription>}
+        </Show>
+      </HostRow>
+    )
+  }
+  return (
+    <>
+      <Show
+        when={props.frame}
+        fallback={
+          <SettingsSection
+            id={PAIRED_SECTION_ID}
+            title="Paired"
+            help={HELP}
+            action={refreshButton()}
+          >
+            {inventoryNotices()}
+            <For each={inventory()?.nodes ?? []}>{(node) => nodeRow(node)}</For>
+          </SettingsSection>
+        }
+      >
+        {(frame) =>
+          frame()({
+            action: refreshButton(),
+            self: <Show when={selfNode()}>{(node) => nodeRow(node())}</Show>,
+            others: (
+              <Show when={!inventory() || otherNodes().length > 0 || nodes.isError}>
+                <div
+                  id={PAIRED_SECTION_ID}
+                  role="list"
+                  aria-label="Machines on your account"
+                  class="flex flex-col divide-y divide-border"
+                >
+                  {inventoryNotices()}
+                  <For each={otherNodes()}>
+                    {(node) => <div role="listitem">{nodeRow(node)}</div>}
+                  </For>
+                </div>
               </Show>
-              <For each={page().nodes}>
-                {(node) => {
-                  const approval = () =>
-                    runtimeNodeApproval(
-                      node,
-                      relayMachinesByNode().get(node.id),
-                      enrollment()?.denied === true &&
-                        enrollment()?.deviceId === node.controlPlaneRuntimeNodeRefId
-                    )
-                  const machine = () => relayMachinesByNode().get(node.id)
-                  const role = () => runtimeNodeRole(machine())
-                  const seen = () =>
-                    machine()?.state === 'online'
-                      ? 'online'
-                      : lastSeenCopy(
-                          machine()?.lastSeenAt ?? node.lastSeenAt ?? null,
-                          new Date(now())
-                        )
-                  const live = () => node.pairingState !== 'revoked'
-                  return (
-                    <SettingsRow
-                      label={node.displayName}
-                      description={`${node.platform} · v${node.softwareVersion} · ${seen()}`}
-                      class="flex-wrap"
-                      data-runtime-inventory-machine-row
-                    >
-                      <div class="flex flex-wrap items-center gap-2">
-                        <Show when={role()}>
-                          {(current) => (
-                            <Badge
-                              variant={current().manager ? 'secondary' : 'outline'}
-                              data-machine-role={current().manager ? 'manager' : 'member'}
-                            >
-                              {current().label}
-                            </Badge>
-                          )}
-                        </Show>
-                        <Badge variant={approval().variant}>{approval().label}</Badge>
-                        <Badge variant="secondary">{nodeProofState(node, now())}</Badge>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-label={`View runtimes on ${node.displayName}`}
-                          aria-pressed={selectedId() === node.id ? 'true' : 'false'}
-                          onClick={() => setSelectedId(node.id)}
-                        >
-                          View runtimes
-                        </Button>
-                        <Show when={live()}>
-                          <Show
-                            when={renaming() === node.id}
-                            fallback={
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                disabled={busy()}
-                                aria-label={`Rename ${node.displayName}`}
-                                onClick={() => {
-                                  setDraftName(node.displayName)
-                                  setRenaming(node.id)
-                                }}
-                              >
-                                Rename
-                              </Button>
-                            }
-                          >
-                            <form
-                              class="flex items-center gap-1"
-                              onSubmit={(event) => {
-                                event.preventDefault()
-                                void rename(node)
-                              }}
-                            >
-                              <Input
-                                class="h-8 w-40"
-                                aria-label={`New name for ${node.displayName}`}
-                                maxlength={120}
-                                value={draftName()}
-                                onInput={(event) => {
-                                  setDraftName(event.currentTarget.value)
-                                }}
-                              />
-                              <Button size="sm" type="submit">
-                                Save
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                type="button"
-                                onClick={() => setRenaming(undefined)}
-                              >
-                                Cancel
-                              </Button>
-                            </form>
-                          </Show>
-                          <Show
-                            when={
-                              props.setDeviceManager && role() && node.controlPlaneRuntimeNodeRefId
-                            }
-                          >
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={busy()}
-                              onClick={() =>
-                                void change(node.id, () =>
-                                  props.setDeviceManager!(
-                                    props.workspaceId,
-                                    node.controlPlaneRuntimeNodeRefId!,
-                                    !role()!.manager
-                                  )
-                                )
-                              }
-                            >
-                              {role()?.manager ? 'Stop managing' : 'Make manager'}
-                            </Button>
-                          </Show>
-                          <Show
-                            when={confirmingRevoke() === node.id}
-                            fallback={
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                disabled={busy()}
-                                aria-label={`Revoke ${node.displayName}`}
-                                onClick={() => setConfirmingRevoke(node.id)}
-                              >
-                                Revoke
-                              </Button>
-                            }
-                          >
-                            <Show when={machine()?.genesis}>
-                              <EmptyDescription role="alert" class="basis-full">
-                                {GENESIS_REVOKE_WARNING}
-                              </EmptyDescription>
-                            </Show>
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              disabled={busy()}
-                              onClick={() => void revoke(node)}
-                            >
-                              Revoke {node.displayName}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setConfirmingRevoke(undefined)}
-                            >
-                              Cancel
-                            </Button>
-                          </Show>
-                        </Show>
-                      </div>
-                      <Show when={changeNotice()?.nodeId === node.id ? changeNotice() : null}>
-                        {(notice) => (
-                          <EmptyDescription role="alert" class="basis-full">
-                            {notice().text}
-                          </EmptyDescription>
-                        )}
-                      </Show>
-                    </SettingsRow>
-                  )
-                }}
-              </For>
-            </>
-          )}
-        </Show>
-      </SettingsSection>
+            ),
+          })
+        }
+      </Show>
       <Show when={props.chooseManagers && managerChoice()}>
         {(choice) => (
           <ManagerChoiceSection

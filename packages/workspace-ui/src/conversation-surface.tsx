@@ -46,6 +46,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { createClientRequestId, leadRequestedChoicesKey } from './request-id'
 import type { LeadRequestedChoices } from './lead-model-request'
+import { octyDefaultPayer } from './octy-payer'
 import { keyedRows } from './keyed-rows'
 import {
   canAddPeopleToConversation,
@@ -716,7 +717,10 @@ export function ConversationSurface(props: {
   // rather than a conditional prop: the composer reads it while sending, outside any root.
   const submissionContext = () =>
     isActiveGroup()
-      ? recipientsSubmissionContext(addressing()?.recipients() ?? [], requestedChoices().payer)
+      ? recipientsSubmissionContext(
+          addressing()?.recipients() ?? [],
+          requestedChoices().payer ?? octyDefaultPayer(props.workspaceId)
+        )
       : isWorkspaceLeadConversation(props.channel, directAgent())
         ? leadRequestedChoicesKey(requestedChoices())
         : undefined
@@ -824,9 +828,14 @@ export function ConversationSurface(props: {
     })
     try {
       const useLead = isWorkspaceLeadConversation(props.channel, directAgent())
-      const choices: LeadRequestedChoices = choicesCleared
+      const picked: LeadRequestedChoices = choicesCleared
         ? {}
         : (pickedChoices ?? requestedChoices())
+      // Who pays is set once in Settings › Machines › Octy and goes with every lead turn.
+      const defaultPayer = picked.payer ?? octyDefaultPayer(submittedWorkspaceId)
+      const choices: LeadRequestedChoices = defaultPayer
+        ? { ...picked, payer: defaultPayer }
+        : picked
       if (useLead && (choices.lead || choices.child) && !modelRequests) {
         const module = await import('./lead-chat')
         if (!stillCurrent()) return { clearDraft: false }
@@ -1124,14 +1133,15 @@ export function ConversationSurface(props: {
                         >
                           <WorkspaceMachinePicker workspaceId={props.workspaceId} />
                         </Show>
-                        <LeadTurnModelChoices
-                          client={client}
-                          workspaceId={props.workspaceId}
-                          choices={requestedChoices()}
-                          onChange={setRequestedChoices}
-                          // A group's addressed lead turn takes a payer pick; its models are its lead's.
-                          payerOnly={isActiveGroup()}
-                        />
+                        {/* Who pays lives in Settings › Machines › Octy; a group's lead runs its own models. */}
+                        <Show when={!isActiveGroup()}>
+                          <LeadTurnModelChoices
+                            client={client}
+                            workspaceId={props.workspaceId}
+                            choices={requestedChoices()}
+                            onChange={setRequestedChoices}
+                          />
+                        </Show>
                       </Loading>
                     )}
                   </Show>

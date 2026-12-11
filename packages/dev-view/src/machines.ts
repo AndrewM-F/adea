@@ -1,5 +1,5 @@
 // Settings › Machines › Your machines, and the add-machine picker onboarding reuses (adea#331).
-export { MachinesSettings } from './machines/machines-settings'
+export { MachinesSettings, type MachinesSettingsParts } from './machines/machines-settings'
 // Settings › Machines › Agents: the harnesses on one machine, by its stable host id (#332).
 export { MachineHarnessesPanel } from './machines/machine-harnesses-panel'
 export {

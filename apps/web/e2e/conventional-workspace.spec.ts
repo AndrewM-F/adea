@@ -3693,6 +3693,7 @@ for (const { width, fontSize } of [
       ['Execution', /#settings\/machine-execution$/],
       ['Harnesses', /#settings\/machine-agents$/],
       ['Providers', /#settings\/machine-providers$/],
+      ['Octy', /#settings\/machine-octy$/],
       ['Connections', /#settings\/machine-connections$/],
       ['Permissions & capabilities', /#settings\/machine-permissions$/],
     ] as const) {

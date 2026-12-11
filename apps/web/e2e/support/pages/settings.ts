@@ -28,6 +28,7 @@ const expectedSettingsLabels: Readonly<Record<SettingsSection, string>> = {
   'machine-execution': 'Execution',
   'machine-agents': 'Harnesses',
   'machine-providers': 'Providers',
+  'machine-octy': 'Octy',
   'machine-connections': 'Connections',
   'machine-permissions': 'Permissions & capabilities',
   workspaces: 'Your workspaces',

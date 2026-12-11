@@ -253,14 +253,14 @@ async function openWorkspaceSettings(page: Page) {
 }
 
 /**
- * The lead's setup status now lives only in Settings › Providers › Agent models; the Agents
+ * The lead's setup status now lives only in Settings › Machines › Octy › Agent models; the Agents
  * roster provisions the lead without a visible status block.
  */
 async function openAgentModels(page: Page) {
   await openWorkspaceSettings(page)
   const details = page.getByRole('dialog', { name: 'Settings', exact: true })
   await expect(details).toBeVisible()
-  await details.getByRole('tab', { name: 'Providers', exact: true }).click()
+  await details.getByRole('tab', { name: 'Octy', exact: true }).click()
   await expect(details.getByRole('heading', { name: 'Agent models' })).toBeVisible()
   return details
 }
@@ -445,7 +445,7 @@ test('without an approved machine the lead stays blocked before a key', async ({
   })
   await expect(
     details.getByText(
-      'Couldn’t load model settings: this workspace’s machine isn’t connected. Open the Agent view to connect it, then retry.',
+      'Couldn’t load model settings: this workspace’s machine isn’t connected yet.',
       { exact: true }
     )
   ).toBeVisible()

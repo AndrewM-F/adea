@@ -72,13 +72,13 @@ export class Conversations {
   get sendStatus() {
     return this.composer.locator(':scope > p[role="status"]')
   }
-  /** A bottom-bar pill by its label ("Talking to", "Model", "Who pays"). */
-  pill(label: 'Talking to' | 'Model' | 'Who pays'): Locator {
+  /** A bottom-bar pill by its label ("Talking to", "Model"). */
+  pill(label: 'Talking to' | 'Model'): Locator {
     // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - fixed label union, anchored
     return this.composer.getByRole('button', { name: new RegExp(`^${label}: `) })
   }
   /** The menu a pill opens, named like the pill. */
-  pillMenu(label: 'Talking to' | 'Model' | 'Who pays'): Locator {
+  pillMenu(label: 'Talking to' | 'Model'): Locator {
     // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - fixed label union, anchored
     return this.page.getByRole('menu', { name: new RegExp(`^${label}: `) })
   }

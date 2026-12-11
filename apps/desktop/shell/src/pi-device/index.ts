@@ -26,6 +26,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { accountControlPeerId, createAccountControlGate } from './account-control-gate'
+import { nameControlGrants } from './control-grant-names'
 import { controlGrantsPath, createControlGrantStore } from './control-grants'
 import { createDirectDevHandler, type PeerDevHost } from './direct-dev'
 import { PEER_DEV_RELAY_SCHEMA_VERSION } from '../../../../../packages/types/src/peer-dev'
@@ -168,6 +169,8 @@ export type PiDeviceStatus =
   | 'insecure_cloud'
   | 'credential_store_unavailable'
   | 'relay_primary_changed'
+  /** The person turned the Pi host off on this machine (Settings › Machines › Octy). */
+  | 'disabled'
   | `pairing_${PiDevicePairingError['code']}`
 
 /** How often a manager device looks for sessions waiting on its approval. */
@@ -237,6 +240,11 @@ export function createPiDeviceManager(
      * `host_not_ready`, `reason` is the code the host named for not starting, when it named one.
      */
     onStatus?: (status: PiDeviceStatus, reason?: string) => void
+    /**
+     * Whether the person lets the Pi host run on this machine (Settings › Machines › Octy). Read on
+     * every reconcile: off stops the host and its relay, and nothing starts until it is on again.
+     */
+    enabled?: () => boolean
     /**
      * Asks this machine's person whether to let a browser or phone session send commands, after
      * comparing both fingerprints. Without it this machine approves nothing.
@@ -518,6 +526,12 @@ export function createPiDeviceManager(
       reaped = true
       reapStalePiHost(join(options.dataDir, 'pi-host.pid'))
     }
+    if (options.enabled && !options.enabled()) {
+      relayUpdateRequiredFor = undefined
+      relayRevokedFor = undefined
+      const stopped = await stopRunning()
+      return stopped ? 'disabled' : 'host_not_ready'
+    }
     let target
     try {
       target = readTarget()
@@ -749,10 +763,25 @@ export function createPiDeviceManager(
     // Every machine keeps the content key wraps the managers made for it where its host reads
     // them, now and every membership round, so a rotation reaches the host without a restart.
     // The keyring is read first, so wraps from a manager added since are accepted.
+    // Grants listed under a key's code take the machine's name, or say whose session it is.
+    const nameGrants = () =>
+      storedRelayKeyring(keyringStatePath, pairing).then((keyring) =>
+        keyring
+          ? nameControlGrants({
+              store: controlGrants,
+              workspaceId: pairing.controlPlaneWorkspaceId,
+              keyring,
+              principalId: pairing.relay.principalId,
+              deviceName: (deviceId) => relayDeviceName(keyringInput, deviceId),
+            })
+          : 0
+      )
     const keepWraps = () =>
       void verifiedRelayKeyring(keyringInput)
         .catch(() => undefined)
         .then(() => keepHostContentKeyWraps({ ...keyringInput, dataDir: options.dataDir }))
+        .catch(() => undefined)
+        .then(nameGrants)
         .catch(() => undefined)
     const wrapsKeeper = setInterval(keepWraps, RELAY_MEMBERSHIP_POLL_MS)
     // A manager device keeps the workspace's sender keyring published, and wraps the content key,

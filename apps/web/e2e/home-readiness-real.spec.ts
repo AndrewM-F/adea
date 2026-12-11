@@ -107,10 +107,7 @@ function modelConnectionRequests(seen: readonly { url: string }[]) {
 }
 
 /** Opens the active workspace's settings section the way the real-shell specs do. */
-async function openWorkspaceSettings(
-  page: Page,
-  section: 'workspace-general' | 'machine-providers'
-) {
+async function openWorkspaceSettings(page: Page, section: 'workspace-general' | 'machine-octy') {
   await page.evaluate((name) => {
     window.location.hash = `settings/${name}`
   }, section)
@@ -120,11 +117,11 @@ async function openWorkspaceSettings(
 }
 
 /**
- * The lead's setup state, read where it is shown: Settings › Machines › Providers › Agent models. The
+ * The lead's setup state, read where it is shown: Settings › Machines › Octy › Agent models. The
  * Agents roster provisions the lead without a visible status block.
  */
 async function leadSetupState(page: Page) {
-  const settings = await openWorkspaceSettings(page, 'machine-providers')
+  const settings = await openWorkspaceSettings(page, 'machine-octy')
   await expect(settings.getByRole('heading', { name: 'Agent models' })).toBeVisible({
     timeout: 30_000,
   })
@@ -381,7 +378,7 @@ test('without an approved machine the lead stays blocked before a key, with no h
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await expect(
     settings.getByText(
-      'Couldn’t load model settings: this workspace’s machine isn’t connected. Open the Agent view to connect it, then retry.',
+      'Couldn’t load model settings: this workspace’s machine isn’t connected yet.',
       { exact: true }
     )
   ).toBeVisible({

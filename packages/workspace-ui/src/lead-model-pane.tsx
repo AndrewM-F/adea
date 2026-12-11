@@ -375,7 +375,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         text:
           connections.error instanceof MachineNotConnectedError ||
           defaults.error instanceof MachineNotConnectedError
-            ? 'Couldn’t load model settings: this workspace’s machine isn’t connected. Open the Agent view to connect it, then retry.'
+            ? 'Couldn’t load model settings: this workspace’s machine isn’t connected yet.'
             : 'Couldn’t load model settings.',
         action: { label: 'Retry', onClick: refresh },
       }

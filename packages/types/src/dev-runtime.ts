@@ -2028,6 +2028,8 @@ export type MachineControlGrant = Readonly<{
   peerLabel: string
   /** The peer key's code, as the peer showed it when it paired. */
   peerCode?: string
+  /** Another machine, or a browser, phone or app session; absent while the machine cannot say. */
+  peerKind?: 'machine' | 'session'
   access: 'full' | 'view'
   direction: 'it-controls-this' | 'both'
   via: 'direct' | 'account' | 'ssh'
@@ -5387,12 +5389,14 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['id', 'peerLabel', 'access', 'direction', 'via', 'grantedAt'],
-      ['peerCode', 'migrated', 'revokedAt'],
+      ['peerCode', 'peerKind', 'migrated', 'revokedAt'],
       path
     )
     stringValue(item.id, `${path}.id`, 1, 64)
     stringValue(item.peerLabel, `${path}.peerLabel`, 1, 128)
     if (item.peerCode !== undefined) stringValue(item.peerCode, `${path}.peerCode`, 1, 128)
+    if (item.peerKind !== undefined && !['machine', 'session'].includes(item.peerKind as string))
+      fail(`${path}.peerKind`, 'expected machine or session')
     if (!['full', 'view'].includes(item.access as string))
       fail(`${path}.access`, 'expected full or view')
     if (!['it-controls-this', 'both'].includes(item.direction as string))

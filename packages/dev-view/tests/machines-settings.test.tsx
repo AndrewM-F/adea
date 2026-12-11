@@ -169,8 +169,12 @@ test('lists who can control this machine, revokes one, and shows the machines it
   const section = container.querySelector('[aria-label="Who can control this machine"]')
   expect(section).not.toBeNull()
   expect(section!.textContent).toContain('Laptop')
-  expect(section!.textContent).toContain('Can run work · Paired directly · Both ways · ABCD-1234')
-  expect(section!.textContent).toContain('Can read history · Your account')
+  // One row per grant, like Your machines: the peer, its access chip, then kind · route · direction.
+  expect(section!.textContent).toContain(
+    'LaptopCan run workMachine · Paired directly · Both ways · ABCD-1234'
+  )
+  expect(section!.textContent).toContain('PhoneCan read historyMachine · Through your account')
+  expect(section!.querySelectorAll('[data-slot="host-row"]').length).toBe(2)
   const controls = container.querySelector('[aria-label="This machine controls"]')
   expect(controls!.textContent).toContain('nas')
   expect(controls!.textContent).toContain('Run adea serve --listen here')
