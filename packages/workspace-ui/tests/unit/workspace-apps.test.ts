@@ -1,16 +1,18 @@
 import { expect, test } from 'bun:test'
+
+import '../fixtures/built-in-apps'
 import {
   defaultRailPreferences,
   readRailPreferences,
   writeRailPreferences,
 } from '../../src/rail-preferences'
 import {
+  allWorkspaceApps,
   enabledWorkspaceApps,
   orderedWorkspaceApps,
   reorderWorkspaceAppsRelativeTo,
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
-  workspaceApps,
   workspaceFrameLayout,
 } from '../../src/workspace-apps'
 
@@ -110,7 +112,7 @@ test('unknown external contribution IDs cannot register destinations and survive
   )
 })
 
-const layoutOf = (id: string) => workspaceApps.find((app) => app.id === id)?.layout
+const layoutOf = (id: string) => allWorkspaceApps().find((app) => app.id === id)?.layout
 
 test('each view composes its frame, and full-width pages have no sidebar to toggle', () => {
   expect(layoutOf('agent')).toEqual({ sidebar: true, utilities: true })
@@ -120,7 +122,7 @@ test('each view composes its frame, and full-width pages have no sidebar to togg
   expect(layoutOf('kanban')).toEqual({ sidebar: false, utilities: false })
   expect(layoutOf('usage')).toEqual({ sidebar: false, utilities: false })
 
-  const agent = workspaceApps.find((app) => app.id === 'agent')
+  const agent = allWorkspaceApps().find((app) => app.id === 'agent')
   const none = { sidebar: false, utilities: false }
   // The App Library is a page of its own, whatever app was open before it.
   expect(workspaceFrameLayout({ app: agent, libraryOpen: true })).toEqual(none)

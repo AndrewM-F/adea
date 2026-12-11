@@ -28,6 +28,7 @@ import {
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
 } from '@adea-ai/workspace-ui/workspace-apps'
+import { registerBuiltInApps } from '@adea-ai/apps/registry'
 
 import {
   FILE_CHOOSER_MISSING,
@@ -36,6 +37,9 @@ import {
   pickDesktopFolder,
   type DesktopShell,
 } from '../src/lib/desktop-bridge'
+
+// The shell registers the built-in apps at start; these rules read them from the same registry.
+registerBuiltInApps()
 
 const originalWindow = (globalThis as { window?: unknown }).window
 

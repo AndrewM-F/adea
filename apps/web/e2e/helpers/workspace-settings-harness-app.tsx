@@ -14,6 +14,7 @@ import {
   appearanceSettingsPlacement,
   settingsSectionHash,
   workspaceSettingsSections,
+  type SettingsSection,
 } from '@adea-ai/workspace-ui/workspace-settings-sections'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
@@ -28,8 +29,12 @@ import {
   desktopDeviceSyncService,
 } from '../../src/lib/desktop-platform-services'
 import { localContentAuthority } from '../../src/lib/desktop-local-content'
+import { registerBuiltInApps } from '@adea-ai/apps/registry'
 import { desktopMacPermissionsService } from '../../src/lib/desktop-permissions'
 import { controlPlaneSettingsClient } from './control-plane-settings-fixture'
+
+// The shell registers the built-in apps; the harness lists them the same way.
+registerBuiltInApps()
 
 // The browser's voice client, as the web app builds it: the Voice section renders the framework
 // panel over it.
@@ -389,7 +394,9 @@ function Harness() {
   // rebuilt when it changes.
   const adeaSections = workspaceSettingsSections({
     workspaceName: () => workspace().name,
-    render: (panel) => <WorkspaceSettingsPanel {...panelProps()} section={panel} />,
+    render: (page) => (
+      <WorkspaceSettingsPanel {...panelProps()} section={page.key as SettingsSection} />
+    ),
     voice: () => voice,
   })
   // The framework's Appearance section needs its theme provider, which the app always

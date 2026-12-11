@@ -12,21 +12,28 @@ export type HomeRotation = 'hourly' | 'daily' | 'launch'
 export type HomeClock = '12h' | '24h' | 'off'
 export type HomeUsageView = 'bars' | 'gauges'
 
-export const HOME_WIDGETS = [
-  { id: 'needs-you', label: 'Needs you' },
-  { id: 'running', label: 'Running now' },
-  { id: 'pull-requests', label: 'Pull requests' },
-  { id: 'usage', label: 'Usage left' },
-  { id: 'reminders', label: 'Reminders' },
-  { id: 'recent', label: 'Recent sessions' },
-  { id: 'tasks', label: 'Tasks' },
-] as const
+/**
+ * A widget's key on Home: a built-in app's widget id (`usage`), an installed app's id and widget id
+ * joined by dashes (`contributionKey` in `@adea-ai/app-sdk/registry`).
+ */
+export type HomeWidgetId = string
 
-export type HomeWidgetId = (typeof HOME_WIDGETS)[number]['id']
+/** Where a widget goes the first time Home shows it. */
+export type HomeWidgetPlacement = Readonly<{
+  id: HomeWidgetId
+  /** Shown until the person hides it in Customize. */
+  defaultShown?: boolean
+  /** The column it joins at the end of; the second by default. */
+  defaultColumn?: 0 | 1
+}>
 
 /** Home's two columns, each top to bottom, holding every widget (shown or hidden). */
 export type HomeLayout = readonly [readonly HomeWidgetId[], readonly HomeWidgetId[]]
 
+/**
+ * Where the built-in widgets start on a fresh profile. Any other widget joins its default column's
+ * end the first time Home shows it.
+ */
 export const defaultHomeLayout: HomeLayout = Object.freeze([
   Object.freeze(['running', 'pull-requests', 'usage', 'tasks']),
   Object.freeze(['needs-you', 'reminders', 'recent']),
@@ -89,6 +96,7 @@ export type HomeSettingsV1 = Readonly<{
   rotation: HomeRotation
   /** 0 to 80, in percent, in steps of 5. */
   dim: number
+  /** The person's show or hide choice per widget; a widget with none uses its default. */
   widgets: Readonly<Record<HomeWidgetId, boolean>>
   layout: HomeLayout
   usageView: HomeUsageView
@@ -113,15 +121,7 @@ export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
   rotate: Object.freeze(homeCatalog.map((entry) => entry.id)),
   rotation: 'daily',
   dim: 20,
-  widgets: Object.freeze({
-    'needs-you': true,
-    running: true,
-    'pull-requests': true,
-    usage: true,
-    reminders: true,
-    recent: false,
-    tasks: false,
-  }),
+  widgets: Object.freeze({}),
   layout: defaultHomeLayout,
   usageView: 'gauges',
   clock: '24h',
@@ -149,12 +149,12 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
   if (typeof raw !== 'object' || raw === null) return d
   const r = raw as Record<string, unknown>
   if (r.version !== 1) return d
+  // Every stored choice is kept, also for a widget whose app is not loaded yet (an installed app).
   const widgetsRaw = (typeof r.widgets === 'object' && r.widgets) || {}
   const widgets = Object.fromEntries(
-    HOME_WIDGETS.map(({ id }) => [
-      id,
-      flag((widgetsRaw as Record<string, unknown>)[id], d.widgets[id]),
-    ])
+    Object.entries(widgetsRaw as Record<string, unknown>)
+      .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
+      .slice(0, MAX_WIDGETS)
   ) as Record<HomeWidgetId, boolean>
   const catalogIds = homeCatalog.map((entry) => entry.id)
   const rotate = Array.isArray(r.rotate)
@@ -220,15 +220,22 @@ function normalizeHomeCatalogPick(r: Record<string, unknown>): HomeSettingsV1['c
   return Object.freeze({ dark: pickFor('dark'), light: pickFor('light') })
 }
 
-const WIDGET_IDS: readonly string[] = HOME_WIDGETS.map((widget) => widget.id)
+/** More widget ids than any Home holds; a stored record past it was not written by Home. */
+const MAX_WIDGETS = 64
+const WIDGET_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 
-/** A stored layout with unknown and repeated ids dropped and missing widgets back in their default column. */
+/**
+ * A stored layout with repeated and malformed ids dropped and the built-in widgets it lacks back in
+ * their default column. Ids of widgets Home does not offer now are kept (an installed app's, whose
+ * app registers later); `homeLayoutFor` places the widgets Home has.
+ */
 export function normalizeHomeLayout(raw: unknown): HomeLayout {
   if (!Array.isArray(raw) || raw.length !== 2) return defaultHomeLayout
   const seen = new Set<string>()
   const columns = raw.map((column) =>
     (Array.isArray(column) ? column : []).filter((id): id is HomeWidgetId => {
-      if (typeof id !== 'string' || !WIDGET_IDS.includes(id) || seen.has(id)) return false
+      if (typeof id !== 'string' || !WIDGET_ID.test(id) || seen.has(id)) return false
+      if (seen.size >= MAX_WIDGETS) return false
       seen.add(id)
       return true
     })
@@ -237,6 +244,27 @@ export function normalizeHomeLayout(raw: unknown): HomeLayout {
     for (const id of column) if (!seen.has(id)) columns[index]!.push(id)
   })
   return Object.freeze([Object.freeze(columns[0]!), Object.freeze(columns[1]!)]) as HomeLayout
+}
+
+/**
+ * The layout of the widgets Home offers now: the stored order of the ones it has, then any it has
+ * not placed yet at the end of their default column.
+ */
+export function homeLayoutFor(
+  layout: HomeLayout,
+  widgets: readonly HomeWidgetPlacement[]
+): HomeLayout {
+  const offered = new Set(widgets.map((widget) => widget.id))
+  const columns = layout.map((column) => column.filter((id) => offered.has(id)))
+  const placed = new Set(columns.flat())
+  for (const widget of widgets)
+    if (!placed.has(widget.id)) columns[widget.defaultColumn ?? 1]!.push(widget.id)
+  return Object.freeze([Object.freeze(columns[0]!), Object.freeze(columns[1]!)]) as HomeLayout
+}
+
+/** Whether a widget is on Home: the person's choice, else the widget's default. */
+export function homeWidgetShown(settings: HomeSettingsV1, widget: HomeWidgetPlacement): boolean {
+  return settings.widgets[widget.id] ?? widget.defaultShown ?? false
 }
 
 /** The shown widgets per column, with empty columns removed. */

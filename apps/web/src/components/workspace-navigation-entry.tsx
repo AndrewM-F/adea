@@ -14,7 +14,7 @@ import { createMemo, onCleanup, onSettled } from 'solid-js'
 import lazyComponent from './lazy-component'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
-import type { WorkspaceShellProps } from './workspace-shell'
+import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import { version as appVersion } from '../../package.json'
 
 // Both lanes remain available in local development. The production web build

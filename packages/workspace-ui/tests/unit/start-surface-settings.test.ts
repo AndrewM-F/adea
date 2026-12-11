@@ -1,10 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import { settingsSectionGroups, settingsSectionLabels } from '../../src/settings-section'
-
 // Section icons are Solid elements: register the DOM before loading the section definitions.
 GlobalRegistrator.register()
+await import('../fixtures/built-in-apps')
 const { startSurfaceSettings, startSurfaceSettingsSections, workspaceSettingsSections } =
   await import('../../src/workspace-settings-sections')
 afterAll(() => GlobalRegistrator.unregister())
@@ -37,8 +36,8 @@ describe('Settings on the start surface', () => {
     const full = workspaceSettingsSections({ workspaceName: () => '', render: () => null })
     for (const section of build(true)) {
       const same = full.find((candidate) => candidate.id === section.id)!
-      expect(section.label).toBe(settingsSectionLabels[section.id as 'keyboard'])
-      expect(section.group).toBe(settingsSectionGroups[section.id as 'keyboard'])
+      expect(section.label).toBe(same.label)
+      expect(section.group).toBe(same.group)
       expect(section.description).toBe(same.description)
     }
   })

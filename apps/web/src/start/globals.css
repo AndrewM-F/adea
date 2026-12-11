@@ -19,6 +19,7 @@
 @source '../../../../packages/workspace-ui/src';
 @source '../../../../packages/workspace-nav/src';
 @source '../../../../packages/dev-view/src';
+@source '../../../../packages/apps/src';
 /* The framework's Manage themes dialog names `max-w-104` in its published bundle, which the
    source scan does not reach. Without the rule the dialog's class replaces the default width cap
    and nothing caps it, so it fills the window. */

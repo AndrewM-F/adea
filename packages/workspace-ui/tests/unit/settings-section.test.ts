@@ -7,9 +7,8 @@ import {
   isMachineScopedSection,
   isWorkspaceScopedSection,
   settingsSectionForWorkspaceSection,
-  settingsSectionGroups,
+  orderSettingsPages,
   settingsSectionHash,
-  settingsSectionLabels,
   settingsSections,
   workspaceScopedSettingsSections,
   workspaceSettingsSectionLabels,
@@ -19,11 +18,17 @@ import {
 // Section icons are Solid elements, and Solid's browser build decides what it is
 // when it is imported: register the DOM before loading the section definitions.
 GlobalRegistrator.register()
+await import('../fixtures/built-in-apps')
+const { settingsPageContributions } = await import('@adea-ai/app-sdk/registry')
 const { workspaceSettingsSections: defineSections } =
   await import('../../src/workspace-settings-sections')
 const { createSignal, flush } = await import('solid-js')
 const { render } = await import('@solidjs/web')
 afterAll(() => GlobalRegistrator.unregister())
+
+const page = (key: string) => settingsPageContributions().find((entry) => entry.key === key)!
+const groupOf = (key: string) => page(key).group
+const labelOf = (key: string) => page(key).label
 
 describe('Adea settings sections', () => {
   test('Settings holds the workspace sections between Account and Workflows', () => {
@@ -67,20 +72,20 @@ describe('Adea settings sections', () => {
 
   test('the framework Appearance section sits after Account in the Account group', () => {
     expect(appearanceSettingsPlacement).toEqual({ position: 1, group: 'Account' })
-    expect(settingsSectionGroups.account).toBe('Account')
+    expect(groupOf('account')).toBe('Account')
   })
 
   test('Device sync sits in Data & access, after Privacy & data', () => {
-    expect(settingsSectionGroups['device-sync']).toBe('Data & access')
-    expect(settingsSectionLabels['device-sync']).toBe('Device sync')
+    expect(groupOf('device-sync')).toBe('Data & access')
+    expect(labelOf('device-sync')).toBe('Device sync')
     expect(settingsSections.indexOf('device-sync')).toBe(
       settingsSections.indexOf('privacy-data') + 1
     )
   })
 
   test('Archived sessions closes Data & access, after Permissions', () => {
-    expect(settingsSectionGroups['archived-sessions']).toBe('Data & access')
-    expect(settingsSectionLabels['archived-sessions']).toBe('Archived sessions')
+    expect(groupOf('archived-sessions')).toBe('Data & access')
+    expect(labelOf('archived-sessions')).toBe('Archived sessions')
     expect(settingsSections.at(-1)).toBe('archived-sessions')
   })
 
@@ -96,31 +101,33 @@ describe('Adea settings sections', () => {
     expect(settingsSections.filter((section) => isMachineScopedSection(section))).toEqual([
       ...machinePages,
     ])
-    for (const section of machinePages) expect(settingsSectionGroups[section]).toBe('Machines')
-    expect(settingsSectionLabels.machines).toBe('Your machines')
-    expect(settingsSectionLabels['machine-execution']).toBe('Execution')
-    expect(settingsSectionLabels['machine-providers']).toBe('Providers')
-    expect(settingsSectionLabels['machine-connections']).toBe('Connections')
+    for (const section of machinePages) expect(groupOf(section)).toBe('Machines')
+    expect(labelOf('machines')).toBe('Your machines')
+    expect(labelOf('machine-execution')).toBe('Execution')
+    expect(labelOf('machine-providers')).toBe('Providers')
+    expect(labelOf('machine-connections')).toBe('Connections')
     expect(isMachineScopedSection('workspace-machines')).toBe(false)
     expect(settingsSectionHash('machine-execution')).toBe('#settings/machine-execution')
   })
 
   test('Source control sits in Workflows, after Agents', () => {
-    expect(settingsSectionGroups['source-control']).toBe('Workflows')
-    expect(settingsSectionLabels['source-control']).toBe('Source control')
+    expect(groupOf('source-control')).toBe('Workflows')
+    expect(labelOf('source-control')).toBe('Source control')
     expect(settingsSections.indexOf('source-control')).toBe(settingsSections.indexOf('agents') + 1)
   })
 
   test('Voice sits in Workflows, after Input & notifications', () => {
-    expect(settingsSectionGroups.voice).toBe('Workflows')
-    expect(settingsSectionLabels.voice).toBe('Voice')
+    expect(groupOf('voice')).toBe('Workflows')
+    expect(labelOf('voice')).toBe('Voice')
     expect(settingsSections.indexOf('voice')).toBe(
       settingsSections.indexOf('input-notifications') + 1
     )
   })
 
   test('groups the sections in their listed order', () => {
-    const groups = [...new Set(settingsSections.map((section) => settingsSectionGroups[section]))]
+    const groups = [
+      ...new Set(orderSettingsPages(settingsPageContributions()).map((entry) => entry.group)),
+    ]
     expect(groups).toEqual(['Account', 'Machines', 'Workspaces', 'Workflows', 'Data & access'])
     expect(settingsSections).not.toContain('updates')
   })
@@ -130,7 +137,7 @@ describe('Adea settings sections', () => {
     const sections = defineSections({
       workspaceName: () => 'Studio',
       render: (section) => {
-        rendered.push(section)
+        rendered.push(section.key)
         return null
       },
     })

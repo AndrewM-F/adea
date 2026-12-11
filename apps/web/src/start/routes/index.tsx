@@ -28,7 +28,8 @@ if (__ADEA_DESKTOP_COMPONENTS__ && !import.meta.env.SSR && isDesktopRuntime()) {
   void import('../workspace-mount')
   void import('../../components/workspace-navigation-entry')
   void import('../../components/desktop-workspace-entry')
-  void import('../../components/conventional-workspace-entry')
+  // The Agent app's own region loader: the import its region mounts with.
+  void import('@adea-ai/apps').then(({ agentApp }) => agentApp.main?.())
   void import('@adea-ai/workspace-ui/home-view')
   startRendererStorageCarryOver()
   startExternalLinkHandoff()

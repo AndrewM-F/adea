@@ -2,6 +2,7 @@ import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
+await import('../fixtures/built-in-apps')
 
 const { render } = await import('@solidjs/web')
 const { CortanaAddOnCard } = await import('../../src/cortana-add-on-card')

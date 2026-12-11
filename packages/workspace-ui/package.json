@@ -389,6 +389,13 @@
       "import": "./dist/app-library-page.js",
       "default": "./dist/app-library-page.js"
     },
+    "./home-widget-kit": {
+      "types": "./dist/home-widget-kit.d.ts",
+      "solid": "./src/home-widget-kit.tsx",
+      "development": "./src/home-widget-kit.tsx",
+      "import": "./dist/home-widget-kit.js",
+      "default": "./dist/home-widget-kit.js"
+    },
     "./home-view": {
       "types": "./dist/home-view.d.ts",
       "solid": "./src/home-view.tsx",
@@ -402,6 +409,13 @@
       "development": "./src/notifications-sheet.tsx",
       "import": "./dist/notifications-sheet.js",
       "default": "./dist/notifications-sheet.js"
+    },
+    "./home-customize": {
+      "types": "./dist/home-customize.d.ts",
+      "solid": "./src/home-customize.tsx",
+      "development": "./src/home-customize.tsx",
+      "import": "./dist/home-customize.js",
+      "default": "./dist/home-customize.js"
     },
     "./home-settings": {
       "types": "./dist/home-settings.d.ts",
@@ -424,7 +438,6 @@
     "@adea-ai/app-framework": "0.78.5",
     "@adea-ai/app-sdk": "workspace:*",
     "@adea-ai/app-ui": "workspace:*",
-    "@adea-ai/apps": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/data": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",

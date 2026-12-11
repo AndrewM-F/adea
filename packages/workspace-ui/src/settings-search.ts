@@ -3,7 +3,7 @@
 // section and flashes the row (see `settings-highlight.ts`). A test reads the panels' sources and
 // fails when an entry names a label no panel renders, so a renamed row cannot leave a dead link.
 import { defaultShortcuts, shortcutRows } from '@adea-ai/dev-view/shortcuts'
-import { settingsSectionLabels, type SettingsSection } from './settings-section'
+import { settingsPageLabel, type SettingsSection } from './settings-section'
 
 /** A section id the palette can open: Adea's own, or the framework's Appearance. */
 type SettingsSearchSection = SettingsSection | 'appearance'
@@ -22,12 +22,9 @@ export type SettingsSearchEntry = Readonly<{
   flash: boolean
 }>
 
-const sectionNames: Readonly<Record<SettingsSearchSection, string>> = {
-  ...settingsSectionLabels,
-  appearance: 'Appearance',
-}
-
-export const settingsSectionName = (section: SettingsSearchSection) => sectionNames[section]
+/** A section's name as Settings lists it: its page's label (the framework's own Appearance). */
+export const settingsSectionName = (section: SettingsSearchSection): string =>
+  section === 'appearance' ? 'Appearance' : (settingsPageLabel(section) ?? section)
 
 const kebab = (text: string) =>
   text
@@ -408,7 +405,7 @@ export function scoreSetting(query: string, entry: SettingsSearchEntry): number 
   const best = Math.max(label, keyword > 0 ? keyword - 1 : 0)
   if (best > 0) return best
   if (needle.length >= 3 && inOrder(needle, entry.label)) return 40
-  const section = sectionNames[entry.section].toLowerCase()
+  const section = settingsSectionName(entry.section).toLowerCase()
   return section.includes(needle) ? 20 : 0
 }
 

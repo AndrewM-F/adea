@@ -1,8 +1,10 @@
-import { createEffect, createSignal, Show } from 'solid-js'
-import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
+import { useAppHost } from '@adea-ai/app-sdk/host'
+import { createEffect, createSignal, Show, type Component } from 'solid-js'
+import { Dynamic } from '@solidjs/web'
+import { createApiClient } from '@adea-ai/api-client'
 import type { HqSceneId } from '@adea-ai/app-core'
 import { workspaceStore } from '@adea-ai/state'
-import { hqHomeManifest, hqWorkManifest, type SceneStartPosition } from '@adea-ai/spatial'
+import { hqHomeManifest, hqWorkManifest } from '@adea-ai/spatial'
 // Subpath imports keep this chunk's static graph shallow: the package barrel
 // re-exports the dialogs and the conventional shell, which would otherwise be
 // preloaded with the virtual scene.
@@ -13,10 +15,8 @@ import {
   VirtualSceneMap,
   type VirtualWireScene,
 } from '@adea-ai/workspace-ui/virtual-scene-map'
-import { HostedSimEntry } from './hosted-sim-entry'
-import type { WorkspaceNavHost } from '@adea-ai/workspace-ui/conventional-workspace-shell'
-import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
-import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
+
+import type { VirtualSimProps, WorkspaceShellProps } from '../services'
 
 const sceneOptions = [
   {
@@ -45,29 +45,26 @@ const sceneById = Object.fromEntries(sceneOptions.map((option) => [option.id, op
   (typeof sceneOptions)[number]
 >
 
-export type WorkspaceShellProps = {
-  apiClient?: AgentHqApiClient
-  restoreFocusRef?: () => HTMLElement | undefined
-  initialScene: HqSceneId
-  initialCharacter: string
-  startPosition?: SceneStartPosition
-  cameraViewMode?: 'perspective' | 'orthographic'
-  onWorkspaceViewChange?: (view: WorkspaceView) => void
-  onOpenRoomDesigner?: () => void
-  workspaceView?: WorkspaceView
-  services?: WorkspacePlatformServices
-  /** The frame's workspace switching for the contextual sidebar's accordion. */
-  workspaceHost?: WorkspaceNavHost
-  /**
-   * False while the host keeps this view behind another one. Its sidebar, scene and map stay
-   * mounted but do no work until it shows again.
-   */
-  showing?: boolean
-  /** Starts sign-in, for the Agent Sim's signed-out notice. */
-  onSignIn?: () => void
+/**
+ * The Virtual app's main region: the rooms sidebar, the scene and its map. The props and the hosted
+ * Agent Sim come from the host's `virtualWorkspace` service; while the app is hidden (kept behind
+ * another view) its sidebar, scene and map stay mounted but do no work until it shows again.
+ */
+export function VirtualView() {
+  const host = useAppHost()
+  const service = () => host.services.virtualWorkspace
+  return (
+    <Show when={service()}>
+      {(virtual) => (
+        <WorkspaceShell {...virtual().shell} Sim={virtual().Sim} showing={host.active()} />
+      )}
+    </Show>
+  )
 }
 
-export function WorkspaceShell(props: WorkspaceShellProps) {
+function WorkspaceShell(
+  props: WorkspaceShellProps & { Sim: Component<VirtualSimProps>; showing: boolean }
+) {
   const [fallbackApiClient] = createSignal(createApiClient())
   const apiClient = () => props.apiClient ?? fallbackApiClient()
   // The scene is a router fact (`?scene=`, reconciled to the active workspace
@@ -76,7 +73,7 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
   const sceneId = () => props.initialScene
   const scene = () => sceneById[sceneId()]
 
-  const showing = () => props.showing !== false
+  const showing = () => props.showing
   const [simLoaded, setSimLoaded] = createSignal(showing())
   createEffect(showing, (shown) => {
     if (shown) {
@@ -132,7 +129,8 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
             released after HIDDEN_SIM_RELEASE_MS hidden. */}
         <div class="workspace-scene-viewport">
           <Show when={simLoaded()}>
-            <HostedSimEntry
+            <Dynamic
+              component={props.Sim}
               client={apiClient()}
               character={props.initialCharacter}
               scene={sceneId()}

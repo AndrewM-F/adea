@@ -4,6 +4,7 @@ import { createSignal, Show } from 'solid-js'
 import { render } from '@solidjs/web'
 
 import { AppLibraryPage } from '../../../../packages/workspace-ui/src/app-library-page'
+import { registerBuiltInApps } from '../../../../packages/apps/src/registry'
 import {
   defaultRailPreferences,
   type RailPreferencesV1,
@@ -18,6 +19,9 @@ import {
   appLibraryNavigationForRequestedView,
   type AppLibraryNavigation,
 } from '../../src/lib/app-library-navigation'
+
+// The shell registers the built-in apps at start; the harness lists them the same way.
+registerBuiltInApps()
 
 // The App Library page and the navigation rules are the real modules. The shell that owns them is
 // reduced to the signals below: no router, no workspace store and no native surface is involved.

@@ -29,6 +29,46 @@ export type AppSurface = 'agent' | 'dev' | 'virtual'
 /** How an app's region loads. Always lazy, so an app costs nothing until it is opened. */
 export type AppViewLoader = () => Promise<Component>
 
+/** A panel the shell opens over the view on screen, drawn by the app that offers it. */
+export type AppPanel = 'search'
+
+/** The rail, App Library, widget, settings and utility icon. */
+export type AppIcon = Component<{ class?: string; size?: number }>
+
+/**
+ * A card an app puts on Home. Home draws the card (its title, icon, count, the drag handle and the
+ * loading rows) and lays the cards out; the body is the app's own. The body reads how many rows
+ * the card has room for, and tells the header what to show, through `useWidgetFrame()`.
+ */
+export type AppWidget = Readonly<{
+  /** Unique in the app. An installed app's widget is keyed `<app id, dashed>-<id>`. */
+  id: string
+  title: string
+  icon: AppIcon
+  /** On Home on a fresh profile; the person shows or hides any widget in Customize. */
+  defaultShown?: boolean
+  /** Which of Home's two columns it starts in on a fresh profile (the second by default). */
+  defaultColumn?: 0 | 1
+  body: AppViewLoader
+}>
+
+/**
+ * A page an app adds to Settings. The shell lists it under `group` and draws its heading; the body
+ * is the app's own, under the app's host. An app's `settings` fields get a page of their own
+ * without one of these.
+ */
+export type AppSettingsPage = Readonly<{
+  /** The `#settings/<id>` deep link. An installed app's is `#settings/<app id, dashed>-<id>`. */
+  id: string
+  label: string
+  /** The Settings group it is listed under (`Account`, `Workflows`, ...). */
+  group: string
+  icon: AppIcon
+  /** One line under the page's heading. */
+  description?: string
+  body: AppViewLoader
+}>
+
 export type AppCommand = Readonly<{
   id: string
   title: string
@@ -49,7 +89,7 @@ export type AppDefinition = Readonly<{
   /** The rail button's label and tooltip, when it differs from `name` (`Agent view`). */
   railLabel?: string
   /** The rail and App Library icon. */
-  icon: Component<{ class?: string; size?: number }>
+  icon: AppIcon
   layout: AppLayout
   surface: AppSurface
   /**
@@ -58,18 +98,42 @@ export type AppDefinition = Readonly<{
    */
   defaultEnabled?: boolean
   /**
-   * Drawn by the shell itself rather than through `main` (Agent, Dev, Virtual, Kanban while they
-   * move onto the SDK). The shell still reads their identity, layout and settings from here.
+   * Part of the frame itself (Home, Settings, the App Library): always on, never in the rail's app
+   * list or the App Library. Only a built-in app can be one.
    */
-  shellDrawn?: boolean
-  /** The app's main content. */
+  system?: boolean
+  /**
+   * The app's main content. Every app has one, unless it is a mode of another app (`modeOf`) or
+   * only contributes Home widgets or Settings pages.
+   */
   main?: AppViewLoader
+  /**
+   * Keep `main` mounted, hidden, once it has shown: switching back reuses it (scroll, focus,
+   * drafts, terminals) instead of building it again. `useAppActive()` is false while it is hidden;
+   * a kept view should do no work then (timers, polling, window shortcuts).
+   */
+  keepMounted?: boolean
+  /**
+   * Opens another app's `main` in a mode instead of drawing a region of its own: Kanban is the
+   * Agent app in its `board` mode. The other app reads the mode with `useAppMode()`; a kept-mounted
+   * one changes mode only while it shows, so leaving this app never rebuilds it in the background.
+   */
+  modeOf?: Readonly<{ app: string; mode: string }>
+  /**
+   * Shell panels the app's kept-mounted `main` opens over whichever view shows (Agent's `search`
+   * palette). Asking for one mounts the region, hidden, if it has not shown yet.
+   */
+  panels?: readonly AppPanel[]
   /** The left sidebar's content, when `layout.sidebar`. */
   sidebar?: AppViewLoader
   /** The right utilities' content, when `layout.utilities`. */
   utilities?: AppViewLoader
   /** Settings the shell renders as the app's page in Settings and stores per workspace. */
   settings?: readonly AppSettingField[]
+  /** Cards the app adds to Home. */
+  widgets?: readonly AppWidget[]
+  /** Pages the app adds to Settings, besides the one its `settings` fields get. */
+  settingsPages?: readonly AppSettingsPage[]
   /** Commands for the palette and the shortcut registry. */
   commands?: readonly AppCommand[]
   /**
@@ -83,6 +147,7 @@ export type AppDefinition = Readonly<{
 
 const BUILT_IN_ID = /^[a-z][a-z0-9-]{1,30}$/
 const INSTALLED_ID = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){1,4}$/
+const CONTRIBUTION_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+){0,8}$/
 
 export class AppDefinitionError extends Error {}
 
@@ -98,11 +163,31 @@ export function defineApp(definition: AppDefinition): AppDefinition {
   if (!definition.name.trim() || definition.name.length > 40) fail('name must be 1-40 characters')
   if (!definition.description.trim() || definition.description.length > 200)
     fail('description must be 1-200 characters')
-  if (!definition.shellDrawn && !definition.main) fail('needs main (or shellDrawn)')
+  const contributes = Boolean(definition.widgets?.length || definition.settingsPages?.length)
+  if (definition.modeOf) {
+    if (definition.main || definition.sidebar || definition.utilities)
+      fail('a mode of another app draws no region of its own')
+    if (definition.modeOf.app === definition.id) fail('an app cannot be a mode of itself')
+    if (!definition.modeOf.mode.trim()) fail('modeOf needs a mode')
+  } else if (!definition.main && !contributes)
+    fail('needs main (or modeOf, or widgets or settings pages)')
+  if (definition.keepMounted && !definition.main) fail('keepMounted needs main')
+  if (definition.panels?.length && !definition.keepMounted) fail('panels need keepMounted')
+  if (definition.system && !BUILT_IN_ID.test(definition.id)) fail('only a built-in app is system')
   if (definition.sidebar && !definition.layout.sidebar)
     fail('sidebar given but layout.sidebar is off')
   if (definition.utilities && !definition.layout.utilities)
     fail('utilities given but layout.utilities is off')
+  const unique = (kind: string, ids: readonly string[]) => {
+    const seen = new Set<string>()
+    for (const id of ids) {
+      if (!CONTRIBUTION_ID.test(id)) fail(`invalid ${kind} id ${id}`)
+      if (seen.has(id)) fail(`duplicate ${kind} ${id}`)
+      seen.add(id)
+    }
+  }
+  unique('widget', definition.widgets?.map((widget) => widget.id) ?? [])
+  unique('settings page', definition.settingsPages?.map((page) => page.id) ?? [])
   const keys = new Set<string>()
   for (const field of definition.settings ?? []) {
     if (keys.has(field.key)) fail(`duplicate setting ${field.key}`)
@@ -113,7 +198,20 @@ export function defineApp(definition: AppDefinition): AppDefinition {
     if (commands.has(command.id)) fail(`duplicate command ${command.id}`)
     commands.add(command.id)
   }
-  return Object.freeze({ ...definition, layout: Object.freeze({ ...definition.layout }) })
+  return Object.freeze({
+    ...definition,
+    layout: Object.freeze({ ...definition.layout }),
+    ...(definition.modeOf ? { modeOf: Object.freeze({ ...definition.modeOf }) } : {}),
+    ...(definition.panels ? { panels: Object.freeze([...definition.panels]) } : {}),
+    ...(definition.widgets ? { widgets: frozen(definition.widgets) } : {}),
+    ...(definition.settingsPages ? { settingsPages: frozen(definition.settingsPages) } : {}),
+  })
+}
+
+function frozen<Item extends object>(
+  items: readonly Item[] | undefined
+): readonly Item[] | undefined {
+  return items ? Object.freeze(items.map((item) => Object.freeze({ ...item }))) : undefined
 }
 
 /** Lazy view helper: `view(() => import('./usage'), 'UsageView')`. */

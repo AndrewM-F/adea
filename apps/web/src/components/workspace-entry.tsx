@@ -1,9 +1,13 @@
 import lazyComponent from './lazy-component'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { isDesktopRuntime } from '../lib/desktop-bridge'
+import { registerBuiltInApps } from '@adea-ai/apps/registry'
 import { readRailPreferences } from '@adea-ai/workspace-ui/rail-preferences'
 import { resolveWorkspaceApp } from '@adea-ai/workspace-ui/workspace-apps'
-import type { WorkspaceShellProps } from './workspace-shell'
+import type { WorkspaceShellProps } from '@adea-ai/apps/services'
+
+// Apps are listed from the SDK registry; the built-in ones register once, here or in the shell.
+registerBuiltInApps()
 
 // Only the desktop build retains the native entry; the web build defines this
 // false and drops the import below. Unit tests run without the define.
@@ -14,9 +18,10 @@ const desktopComponents =
 // Warm the chunks the mounted lane is about to need. Without this, the boot
 // path is a waterfall: the navigation chunk finishes, renders, mounts, and only
 // then starts fetching the view chunk underneath it. The specifiers match the
-// lazy boundaries inside workspace-navigation exactly, so the module map
-// deduplicates the work — firing now just lets the view chunk download in
-// parallel instead of a render cycle later.
+// lazy boundaries inside workspace-navigation exactly (an app's own region
+// loader, called here directly so the SDK's shell module stays off the boot
+// path), so the module map deduplicates the work — firing now just lets the
+// view chunk download in parallel instead of a render cycle later.
 if (typeof window !== 'undefined') {
   const params = new URLSearchParams(window.location.search)
   void import('./workspace-navigation-entry')
@@ -37,12 +42,12 @@ if (typeof window !== 'undefined') {
     'agent'
   const destination = resolveWorkspaceApp(preferences, requested)
   if (requested !== 'library' && destination?.id === 'virtual') {
-    void import('./workspace-shell')
+    void destination.definition.main?.()
     if (roomDesigner !== null && roomDesigner !== '0') void import('./room-designer-entry')
     if (characterDesigner !== null && characterDesigner !== '0')
       void import('./character-designer-entry')
   } else if (requested !== 'library' && destination?.id === 'agent') {
-    void import('./conventional-workspace-entry')
+    void destination.definition.main?.()
   }
   // Agent view is the fallback surface every lane can reach: once the predicted
   // view is on the wire, warm it during idle so the first switch renders
@@ -52,8 +57,8 @@ if (typeof window !== 'undefined') {
     typeof requestIdleCallback === 'function'
       ? requestIdleCallback
       : (run: () => void) => setTimeout(run, 2_000)
-  if (resolveWorkspaceApp(preferences, 'agent')?.id === 'agent')
-    idle(() => void import('./conventional-workspace-entry'))
+  const agent = resolveWorkspaceApp(preferences, 'agent')
+  if (agent?.id === 'agent') idle(() => void agent.definition.main?.())
 }
 
 // The workspace entry stays a deferred chunk: a failed import surfaces as the

@@ -1,7 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
 import {
-  settingsSectionLabels,
   settingsSections,
   type SettingsSection,
 } from '../../../../../packages/workspace-ui/src/settings-section'
@@ -16,8 +15,40 @@ export type AppearanceHandoffSection = (typeof appearanceHandoffSections)[number
 /** Every Settings section the app lists, from the app's own table, in order. */
 export const allSettingsSections: readonly SettingsSection[] = settingsSections
 
+/**
+ * The tab each Settings section shows. The apps contribute these pages with their labels; the specs
+ * run outside the browser, where the pages (and their icons) cannot load, so they state the labels
+ * they expect to read.
+ */
+const expectedSettingsLabels: Readonly<Record<SettingsSection, string>> = {
+  account: 'Account & app',
+  terminal: 'Terminal',
+  code: 'Code',
+  machines: 'Your machines',
+  'machine-execution': 'Execution',
+  'machine-agents': 'Harnesses',
+  'machine-providers': 'Providers',
+  'machine-connections': 'Connections',
+  'machine-permissions': 'Permissions & capabilities',
+  workspaces: 'Your workspaces',
+  'workspace-general': 'General',
+  'workspace-machines': 'Machines',
+  'workspace-overrides': 'Overrides',
+  'workspace-memory': 'Memory',
+  agents: 'Agents',
+  'source-control': 'Source control',
+  'input-notifications': 'Input & notifications',
+  voice: 'Voice',
+  prompts: 'Prompt templates',
+  keyboard: 'Keyboard shortcuts',
+  'privacy-data': 'Privacy & data',
+  'device-sync': 'Device sync',
+  permissions: 'Permissions',
+  'archived-sessions': 'Archived sessions',
+}
+
 export function settingsLabel(section: SettingsSection): string {
-  return settingsSectionLabels[section]
+  return expectedSettingsLabels[section]
 }
 
 /** The Settings dialog: a sectioned tab list on the left and the selected section's panel. */

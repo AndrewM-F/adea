@@ -4,45 +4,17 @@ import {
   type VoiceClient,
   type VoicePermission,
 } from '@adea-ai/app-framework/voice'
-import {
-  ArchiveRestore,
-  AudioLines,
-  Blocks,
-  Bot,
-  Boxes,
-  Brain,
-  Cable,
-  Code2,
-  EyeOff,
-  GitBranch,
-  Keyboard,
-  MessageSquareText,
-  MessagesSquare,
-  Mic,
-  Network,
-  Play,
-  RefreshCw,
-  Server,
-  Settings2,
-  ShieldCheck,
-  SlidersHorizontal,
-  ShieldHalf,
-  SquareTerminal,
-  UserRound,
-} from '@lucide/solid'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
+import { settingsPageContributions, type SettingsPageContribution } from '@adea-ai/app-sdk/registry'
 import { createSignal, onSettled, Show } from 'solid-js'
-import { type JSX } from '@solidjs/web'
+import { Dynamic, type JSX } from '@solidjs/web'
 
 import {
-  isWorkspaceScopedSection,
-  settingsSectionGroups,
-  settingsSectionLabels,
-  settingsSections,
+  orderSettingsPages,
   workspaceScopedSettingsSections,
-  type SettingsSection,
+  type WorkspaceScopedSettingsSection,
 } from './settings-section'
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
 import {
@@ -50,59 +22,6 @@ import {
   microphoneSettingsOpener,
   observePermission,
 } from './voice-microphone-note'
-
-const sectionIcons = {
-  account: UserRound,
-  machines: Network,
-  'machine-execution': Play,
-  'machine-agents': Blocks,
-  'machine-providers': Bot,
-  'machine-connections': Cable,
-  'machine-permissions': ShieldHalf,
-  agents: MessagesSquare,
-  'source-control': GitBranch,
-  'input-notifications': Mic,
-  voice: AudioLines,
-  prompts: MessageSquareText,
-  terminal: SquareTerminal,
-  code: Code2,
-  keyboard: Keyboard,
-  'privacy-data': EyeOff,
-  'device-sync': RefreshCw,
-  permissions: ShieldCheck,
-  'archived-sessions': ArchiveRestore,
-  workspaces: Boxes,
-  'workspace-general': Settings2,
-  'workspace-machines': Server,
-  'workspace-overrides': SlidersHorizontal,
-  'workspace-memory': Brain,
-} satisfies Record<SettingsSection, typeof UserRound>
-
-const sectionDescriptions: Record<
-  Exclude<SettingsSection, keyof typeof workspaceScopedSettingsSections>,
-  string
-> = {
-  account: 'Session and installed product information.',
-  machines: 'This computer and the machines it reaches.',
-  'machine-execution': 'How new sessions run on this machine.',
-  'machine-agents': 'Harnesses installed on this machine.',
-  'machine-providers': 'Sign-ins, API keys and the models agents use.',
-  'machine-connections': 'Command-line tools agents can use here.',
-  'machine-permissions': 'What this machine allows and can do.',
-  agents: 'Sessions and agents on this device.',
-  'source-control': 'Agent branches and worktrees.',
-  'input-notifications': 'Composer, background music and notification preferences.',
-  voice: 'Dictation, read aloud and speech models.',
-  prompts: 'Your own prompts for new conversations.',
-  terminal: 'Theme, font, shell and toolbar for terminals.',
-  code: 'Theme, font and editor options for code.',
-  keyboard: 'Every chord ADEA binds, and where it works.',
-  'privacy-data': 'What this device can read, and what never leaves it.',
-  'device-sync': 'Reach your files from any device, even when this one is off.',
-  permissions: 'macOS access granted to ADEA, and what this device can do.',
-  'archived-sessions': 'Unarchive or delete archived sessions.',
-  workspaces: 'Switch, add or customize workspaces.',
-}
 
 /**
  * What a workspace-scoped settings section says about itself above its panel.
@@ -187,11 +106,12 @@ function VoiceSettings(props: { client: VoiceClient }) {
 }
 
 /**
- * Adea's sections for the shared settings dialog. The framework owns the dialog,
- * its navigation and the Appearance section; each section here only names
- * itself and renders its app-owned panel, which the host loads on demand.
+ * The Settings dialog's sections: every app's Settings pages (Adea's own come from the built-in
+ * Settings app), in `orderSettingsPages` order. The framework owns the dialog, its navigation and
+ * the Appearance section; each section names itself from its page and renders the page's panel,
+ * which the host loads on demand under the page's app.
  *
- * Build the list once per dialog and read changing workspace context through
+ * Build the list once per page list and read changing workspace context through
  * `workspaceName`. The framework keys panels by section id and keeps the active
  * panel mounted when the list is rebuilt, so a replacement renderer for the
  * same id does not replace it. Workspace descriptions must remain reactive to
@@ -200,22 +120,24 @@ function VoiceSettings(props: { client: VoiceClient }) {
 export function workspaceSettingsSections(options: {
   workspaceName(): string
   machineApprovalCount?: () => number
-  render(section: SettingsSection): JSX.Element
+  /** A page's panel: its body, under its app's host. */
+  render(page: SettingsPageContribution): JSX.Element
   /** The device's voice client; the Voice section renders the framework's panel over it. */
   voice?: () => VoiceClient | undefined
+  /** The pages to list; every registered app's by default. */
+  pages?: readonly SettingsPageContribution[]
 }): ApplicationSettingsSection[] {
-  const describe = (section: keyof typeof workspaceScopedSettingsSections) =>
+  const describe = (section: WorkspaceScopedSettingsSection) =>
     workspaceSectionDescription(workspaceScopedSettingsSections[section], options.workspaceName())
-  return settingsSections.map((section) => {
-    const Icon = sectionIcons[section]
+  return orderSettingsPages(options.pages ?? settingsPageContributions()).map((page) => {
     const base = {
-      id: section,
-      label: settingsSectionLabels[section],
-      group: settingsSectionGroups[section],
+      id: page.key,
+      label: page.label,
+      group: page.group,
       icon:
-        section === 'machines' && options.machineApprovalCount ? (
+        page.key === 'machines' && options.machineApprovalCount ? (
           <span class="inline-flex items-center gap-1">
-            <Icon aria-hidden="true" />
+            <Dynamic component={page.icon} aria-hidden="true" />
             <Show when={options.machineApprovalCount?.()}>
               {(count) => (
                 <span class="inline-flex items-center" data-slot="machine-approvals">
@@ -230,31 +152,32 @@ export function workspaceSettingsSections(options: {
             </Show>
           </span>
         ) : (
-          <Icon aria-hidden="true" />
+          <Dynamic component={page.icon} aria-hidden="true" />
         ),
     }
-    if (section === 'voice')
+    if (page.key === 'voice')
       return {
         ...base,
-        description: sectionDescriptions[section],
+        description: page.description,
         render: () => (
-          <Show when={options.voice?.()} fallback={options.render(section)}>
+          <Show when={options.voice?.()} fallback={options.render(page)}>
             {(client) => <VoiceSettings client={client()} />}
           </Show>
         ),
       }
-    if (!isWorkspaceScopedSection(section))
+    if (!Object.hasOwn(workspaceScopedSettingsSections, page.key))
       return {
         ...base,
-        description: sectionDescriptions[section],
-        render: () => options.render(section),
+        description: page.description,
+        render: () => options.render(page),
       }
+    const section = page.key as WorkspaceScopedSettingsSection
     return {
       ...base,
       render: () => {
         // The panel is made when the section renders, as for every other section; only the
         // description above it follows the workspace name.
-        const panel = options.render(section)
+        const panel = options.render(page)
         return (
           <>
             <Show when={describe(section)}>{(text) => <Text tone="muted">{text()}</Text>}</Show>
@@ -280,18 +203,23 @@ export function startSurfaceSettings(options: {
   hasPermissions: boolean
   render(section: StartSurfaceSettingsSection): JSX.Element
 }): ApplicationSettingsSection[] {
+  const pages = settingsPageContributions()
   return startSurfaceSettingsSections
     .filter((section) => section !== 'permissions' || options.hasPermissions)
-    .map((section) => {
-      const Icon = sectionIcons[section]
-      return {
-        id: section,
-        label: settingsSectionLabels[section],
-        group: settingsSectionGroups[section],
-        icon: <Icon aria-hidden="true" />,
-        description: sectionDescriptions[section],
-        render: () => options.render(section),
-      }
+    .flatMap((section) => {
+      const page = pages.find((candidate) => candidate.key === section)
+      return page
+        ? [
+            {
+              id: section,
+              label: page.label,
+              group: page.group,
+              icon: <Dynamic component={page.icon} aria-hidden="true" />,
+              description: page.description,
+              render: () => options.render(section),
+            },
+          ]
+        : []
     })
 }
 

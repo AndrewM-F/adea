@@ -1,7 +1,7 @@
 import '../src/start/globals.css'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { render } from '@solidjs/web'
-import type { WorkspaceShellProps } from '../src/components/workspace-shell'
+import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import {
   recordEntryMount,
   rotationBridge,

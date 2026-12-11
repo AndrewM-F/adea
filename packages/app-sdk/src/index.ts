@@ -13,6 +13,7 @@
  *     main: view(() => import('./notes'), 'NotesView'),
  *     sidebar: view(() => import('./notes-sidebar'), 'NotesSidebar'),
  *     settings: [{ key: 'sort', label: 'Sort', type: 'choice', default: 'recent', options: [...] }],
+ *     widgets: [{ id: 'today', title: 'Today', icon: NotebookIcon, body: view(...) }],
  *   })
  *
  * Views read Adea through hooks (`useAppHost`, `useService`, `useAppSetting`, `useNotify`) and
@@ -26,10 +27,14 @@ export {
   view,
   type AppCommand,
   type AppDefinition,
+  type AppIcon,
   type AppLayout,
   type AppOrigin,
+  type AppPanel,
+  type AppSettingsPage,
   type AppSurface,
   type AppViewLoader,
+  type AppWidget,
 } from './define'
 export {
   APP_SETTINGS_STORAGE_KEY,
@@ -45,12 +50,18 @@ export {
   type AppValueSettingField,
 } from './settings'
 export {
+  APP_SETTINGS_GROUP,
+  contributionKey,
   findApp,
   registerApps,
   registeredApps,
   registeredAppsSnapshot,
+  settingsPageContributions,
   unregisterApp,
+  widgetContributions,
+  type AppContribution,
   type RegisteredApp,
+  type SettingsPageContribution,
 } from './registry'
 export {
   AppHostError,
@@ -60,6 +71,7 @@ export {
   fetchFromSidecar,
   useAppActive,
   useAppHost,
+  useAppMode,
   useAppSecrets,
   useAppSetting,
   useAppSettings,

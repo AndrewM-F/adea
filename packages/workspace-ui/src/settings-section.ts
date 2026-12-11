@@ -1,7 +1,9 @@
+import { settingsPageContributions } from '@adea-ai/app-sdk/registry'
+
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
 
 /**
- * Adea's Settings sections. The shared framework dialog owns the layout,
+ * Adea's Settings sections, in the dialog's order. The shared framework dialog owns the layout,
  * navigation, `#settings/<section>` deep links and the Appearance section; these
  * are the app-owned destinations it lists. Terminal and Code sit beside Appearance and, like
  * it, open the Appearance panel on their tab. App-wide and account settings come
@@ -80,58 +82,24 @@ export function isMachineScopedSection(
   return (machineScopedSettingsSections as readonly string[]).includes(section)
 }
 
-export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = {
-  account: 'Account',
-  machines: 'Machines',
-  'machine-execution': 'Machines',
-  'machine-agents': 'Machines',
-  'machine-providers': 'Machines',
-  'machine-connections': 'Machines',
-  'machine-permissions': 'Machines',
-  workspaces: 'Workspaces',
-  'workspace-general': 'Workspaces',
-  'workspace-machines': 'Workspaces',
-  'workspace-overrides': 'Workspaces',
-  'workspace-memory': 'Workspaces',
-  agents: 'Workflows',
-  'source-control': 'Workflows',
-  'input-notifications': 'Workflows',
-  voice: 'Workflows',
-  prompts: 'Workflows',
-  terminal: 'Account',
-  code: 'Account',
-  keyboard: 'Workflows',
-  'privacy-data': 'Data & access',
-  'device-sync': 'Data & access',
-  permissions: 'Data & access',
-  'archived-sessions': 'Data & access',
+/**
+ * Settings pages in the dialog's order: Adea's own in `settingsSections` order, then every other
+ * page (an app's own page, or its `settings` fields) in the order the apps registered. The pages
+ * themselves (label, group, icon, description) are the apps' `settingsPages`.
+ */
+export function orderSettingsPages<Page extends Readonly<{ key: string }>>(
+  pages: readonly Page[]
+): Page[] {
+  const rank = (page: Page) => {
+    const index = (settingsSections as readonly string[]).indexOf(page.key)
+    return index < 0 ? settingsSections.length : index
+  }
+  return pages.toSorted((left, right) => rank(left) - rank(right))
 }
 
-export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = {
-  account: 'Account & app',
-  machines: 'Your machines',
-  'machine-execution': 'Execution',
-  'machine-agents': 'Harnesses',
-  'machine-providers': 'Providers',
-  'machine-connections': 'Connections',
-  'machine-permissions': 'Permissions & capabilities',
-  agents: 'Agents',
-  'source-control': 'Source control',
-  'input-notifications': 'Input & notifications',
-  voice: 'Voice',
-  prompts: 'Prompt templates',
-  terminal: 'Terminal',
-  code: 'Code',
-  keyboard: 'Keyboard shortcuts',
-  'privacy-data': 'Privacy & data',
-  'device-sync': 'Device sync',
-  permissions: 'Permissions',
-  'archived-sessions': 'Archived sessions',
-  workspaces: 'Your workspaces',
-  'workspace-general': 'General',
-  'workspace-machines': 'Machines',
-  'workspace-overrides': 'Overrides',
-  'workspace-memory': 'Memory',
+/** The label of a page by its key, from the apps' Settings pages. */
+export function settingsPageLabel(key: string): string | undefined {
+  return settingsPageContributions().find((page) => page.key === key)?.label
 }
 
 /** The Settings section for a workspace-scoped workspace section. */

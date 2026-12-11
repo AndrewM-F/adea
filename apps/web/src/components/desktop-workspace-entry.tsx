@@ -101,7 +101,7 @@ import { agentSessionScope, linkedAgentSessionId } from '../lib/agent-session-re
 import type { DesktopChatModelHost } from '../lib/desktop-chat-host'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
 import { setSessionSurface } from '@adea-ai/dev-view/session-surface'
-import type { WorkspaceShellProps } from './workspace-shell'
+import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import lazyComponent from './lazy-component'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { reportStartupWhenReady, startupMark } from '../lib/startup-marks'
@@ -114,6 +114,10 @@ import {
   retryPendingWorkspaceCloudCleanup,
   type PendingWorkspaceCleanup,
 } from '../lib/desktop-workspace-deletion'
+import { registerBuiltInApps } from '@adea-ai/apps/registry'
+
+// The start surface's Settings lists the apps' pages, which can open before the shell has loaded.
+registerBuiltInApps()
 
 // The Dev chat kit and the session views render only inside Dev's slots, so
 // they load on first use instead of on every desktop launch.
