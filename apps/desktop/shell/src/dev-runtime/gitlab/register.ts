@@ -99,6 +99,7 @@ import type {
   GitLabRegistrarInput,
   GlabRunResult,
   GlabRunner,
+  ParsedGitLabRemote,
   Parts,
   Plan,
   ProjectSettings,
@@ -231,6 +232,44 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     )
   }
 
+  /** A configured remote URL that names a trusted GitLab project, or undefined. */
+  function asGitLab(rawUrl: string | undefined) {
+    if (rawUrl === undefined || rawUrl.trim().length === 0) return undefined
+    try {
+      return parseGitLabRemote(rawUrl, trustedHosts)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * The GitLab project a registered repository points at: its `origin` remote, else the remote
+   * the repository was registered with, else any other configured remote on a trusted GitLab
+   * host (a checkout whose remote is named `gitlab` or `upstream`). Local config only.
+   */
+  async function gitLabRemoteOf(record: {
+    canonicalRoot: string
+    remote?: string
+  }): Promise<ParsedGitLabRemote | undefined> {
+    const origin = await runGit(['config', '--get', 'remote.origin.url'], {
+      cwd: record.canonicalRoot,
+    }).catch(() => undefined)
+    const fromOrigin = origin?.exitCode === 0 ? asGitLab(origin.stdout) : undefined
+    if (fromOrigin) return fromOrigin
+    const registered = asGitLab(record.remote)
+    if (registered) return registered
+    const listed = await runGit(['config', '--get-regexp', '^remote\\..*\\.url$'], {
+      cwd: record.canonicalRoot,
+    }).catch(() => undefined)
+    if (listed?.exitCode !== 0) return undefined
+    for (const line of listed.stdout.split('\n')) {
+      const url = line.slice(line.indexOf(' ') + 1)
+      const parsed = line.includes(' ') ? asGitLab(url) : undefined
+      if (parsed) return parsed
+    }
+    return undefined
+  }
+
   async function repoOf(
     command: DevCommand
   ): Promise<{ repoId: string; fullPath: string; host: string }> {
@@ -239,16 +278,12 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     const repoId = resourceOf(command, 'repository', body.repoId)
     const record = input.resolveRepo(repoId)
     if (!record) throw devError('not_found', 'repository is not registered on this runtime node')
-    const configured = await runGit(['config', '--get', 'remote.origin.url'], {
-      cwd: record.canonicalRoot,
-    }).catch(() => ({
-      stdout: '',
-      exitCode: 128,
-      stderr: '',
-    }))
-    if (configured.exitCode !== 0)
-      throw devError('invalid_state', 'the repository has no origin remote configured')
-    const parsed = parseGitLabRemote(configured.stdout.trim(), trustedHosts)
+    const parsed = await gitLabRemoteOf(record)
+    if (!parsed)
+      throw devError(
+        'invalid_state',
+        'the repository has no GitLab remote: add one with `git remote add origin <url>`'
+      )
     hosts.set(parsed.fullPath, parsed.host)
     return { repoId, fullPath: parsed.fullPath, host: parsed.host }
   }
@@ -256,17 +291,10 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
   /** The registered repository whose origin names this project, if any. */
   async function repoIdFor(fullPath: string): Promise<string> {
     for (const record of input.listRepos()) {
-      const configured = await runGit(['config', '--get', 'remote.origin.url'], {
-        cwd: record.canonicalRoot,
-      }).catch(() => undefined)
-      if (!configured || configured.exitCode !== 0) continue
-      try {
-        const parsed = parseGitLabRemote(configured.stdout.trim(), trustedHosts)
-        hosts.set(parsed.fullPath, parsed.host)
-        if (parsed.fullPath.toLowerCase() === fullPath.toLowerCase()) return record.repoId
-      } catch {
-        continue
-      }
+      const parsed = await gitLabRemoteOf(record)
+      if (!parsed) continue
+      hosts.set(parsed.fullPath, parsed.host)
+      if (parsed.fullPath.toLowerCase() === fullPath.toLowerCase()) return record.repoId
     }
     return `remote:${fullPath}`.slice(0, 128)
   }

@@ -207,17 +207,26 @@ afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true })
 })
 
-function harness(respond: Responder) {
+/** How the harness checkout names its GitLab remote, and what the registry recorded for it. */
+type RemoteSetup = Readonly<{ remoteName?: string | null; registeredRemote?: string }>
+
+function harness(respond: Responder, setup: RemoteSetup = {}) {
   const root = mkdtempSync(join(tmpdir(), 'adea-glprov-'))
   roots.push(root)
   const repoPath = realpathSync(initRepo(join(root, 'checkout')))
-  git(repoPath, ['remote', 'add', 'origin', `git@gitlab.com:${PROJECT}.git`])
+  const remoteName = setup.remoteName === undefined ? 'origin' : setup.remoteName
+  if (remoteName !== null)
+    git(repoPath, ['remote', 'add', remoteName, `git@gitlab.com:${PROJECT}.git`])
   const glab = scriptedGlab(respond)
   const authority = createChannelAuthority({
     shellHost: '127.0.0.1',
     shellOrigin: 'https://127.0.0.1:4789',
   })
-  const repo = { repoId: REPO_ID, canonicalRoot: repoPath }
+  const repo = {
+    repoId: REPO_ID,
+    canonicalRoot: repoPath,
+    ...(setup.registeredRemote !== undefined ? { remote: setup.registeredRemote } : {}),
+  }
   const registration = registerGitlabRuntime({
     authority,
     scope,
@@ -477,6 +486,36 @@ describe('merge request read models', () => {
     expect(summary.mergeMethods).toEqual(['merge', 'squash'])
     const listing = calls.find((call) => queryOf(call).includes('mergeRequests('))!
     expect((bodyOf(listing).variables as Record<string, unknown>).state).toBe('opened')
+  })
+
+  test('a checkout whose GitLab remote is not named origin still lists its merge requests', async () => {
+    const listing = baseResponder((path, call) =>
+      path === 'graphql' && queryOf(call).includes('mergeRequests(')
+        ? json({ data: { project: { mergeRequests: { pageInfo: {}, nodes: [mrNode()] } } } })
+        : undefined
+    )
+    const request = { repoId: REPO_ID, state: 'open', limit: 25 }
+    // A remote named `gitlab` (no origin at all).
+    const named = harness(listing, { remoteName: 'gitlab' })
+    expect(
+      valueOf<{ items: unknown[] }>(await named.run('dev.gitlab.pullRequestSummaries', request))
+        .items
+    ).toHaveLength(1)
+    // No remote in the checkout's config: the remote the repository was registered with.
+    const registered = harness(listing, {
+      remoteName: null,
+      registeredRemote: `https://gitlab.com/${PROJECT}.git`,
+    })
+    expect(
+      valueOf<{ items: unknown[] }>(
+        await registered.run('dev.gitlab.pullRequestSummaries', request)
+      ).items
+    ).toHaveLength(1)
+    // Nothing names a GitLab project: a typed refusal that says how to fix it.
+    const none = harness(listing, { remoteName: null })
+    const refused = await none.run('dev.gitlab.pullRequestSummaries', request)
+    expect(errorCode(refused)).toBe('invalid_state')
+    expect(refused.ok ? '' : refused.error.message).toContain('git remote add origin')
   })
 
   test('the summary reads behind-by from a compare against the target', async () => {
