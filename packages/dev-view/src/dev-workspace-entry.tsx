@@ -195,6 +195,7 @@ import {
 } from './terminal/running-agents'
 import { HarnessMark } from './harness-mark'
 import type { CliAgent } from './terminal/agents'
+import { markNeedsYouSeen, needsYouUnseen } from './layout/needs-you'
 import { layoutOwnerAfterEdit, reportSessionPanes, type SessionPane } from './layout/session-panes'
 import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -2730,6 +2731,28 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     leafId === undefined
       ? undefined
       : listLeaves(layout().center).find((leaf) => leaf.id === leafId)
+  // A session that waits for the person shows the app's dot on its tab and on its agent panes'
+  // headers. Focusing one of those panes is seeing the wait: both dots go (layout/needs-you).
+  const isAgentPane = (leaf: PaneLeaf | undefined) =>
+    leaf?.pane === 'terminal' && runningTerminalAgent(paneTerminalId(leaf)) !== undefined
+  const sessionNeedsYou = () => {
+    const sessionId = selectedSession()
+    return sessionId !== '' && needsYouUnseen([sessionId])
+  }
+  const seePane = (leafId: string) => {
+    if (isAgentPane(leafById(leafId))) markNeedsYouSeen(selectedSession())
+  }
+  // A wait that starts while the person is already in the agent's pane is seen at once.
+  createEffect(
+    () => (sessionNeedsYou() ? selectedSession() : undefined),
+    (sessionId) => {
+      if (!sessionId || !document.hasFocus()) return
+      const leafId = layout().focusedLeafId
+      if (!isAgentPane(leafById(leafId))) return
+      const pane = document.querySelector(`[data-pane-id="${CSS.escape(leafId)}"]`)
+      if (pane?.contains(document.activeElement)) markNeedsYouSeen(sessionId)
+    }
+  )
   const floatingLeaf = createMemo(() =>
     countLeaves(layout().center) > 1 ? leafById(floatingLeafId()) : undefined
   )
@@ -3159,9 +3182,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                   ? runningTerminalProgram(paneTerminalId(leaf))
                                   : undefined
                               }
-                              onFocus={(leafId) =>
+                              paneNeedsYou={(leaf) => isAgentPane(leaf) && sessionNeedsYou()}
+                              onFocus={(leafId) => {
                                 updateLayout((state) => focusPane(state, leafId))
-                              }
+                                seePane(leafId)
+                              }}
                               onResize={(splitId, ratio) =>
                                 updateLayout((state) =>
                                   resizeSplit(state, splitId, Math.round(ratio * 20) / 20)

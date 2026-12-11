@@ -14,7 +14,7 @@ import {
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Archive, CircleAlert, House, Pin, Plus } from '@lucide/solid'
+import { Archive, House, Pin, Plus } from '@lucide/solid'
 import { For, Show, createMemo, createSignal, onSettled, type Accessor } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -561,6 +561,23 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       />
                     )
                 )
+                // A project with a session that needs the person wears the app's dot on its icon,
+                // the one a session tab shows: a quiet mark, not a warning.
+                const markedLeading = createMemo(() => (
+                  <span
+                    class="relative inline-flex shrink-0"
+                    data-slot="workspace-nav-project-icon"
+                  >
+                    {leading()}
+                    <Show when={needing().length > 0}>
+                      <DotBadge
+                        data-slot="workspace-nav-needs-you-dot"
+                        placement="corner"
+                        class="-end-0.5 -top-0.5"
+                      />
+                    </Show>
+                  </span>
+                ))
                 const trailing = (
                   <>
                     <Show when={!expanded() && summary()}>
@@ -568,9 +585,6 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                         when={needing().length > 0 && tooltips()}
                         fallback={
                           <span class="workspace-nav-row-meta flex items-center gap-1">
-                            <Show when={needing().length > 0}>
-                              <CircleAlert aria-hidden="true" class="size-3.5 text-warning" />
-                            </Show>
                             <Text variant="caption" tone="muted">
                               {summary()}
                             </Text>
@@ -675,7 +689,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       onPointerOver={actions.onPointerOver}
                       onFocusIn={actions.onFocusIn}
                       onFocusOut={actions.onFocusOut}
-                      leading={leading()}
+                      leading={markedLeading()}
                       trailing={trailing}
                     >
                       <RowName text={projectLabel().text} fileRows={props.fileRows} />
@@ -891,7 +905,6 @@ function NeedsYouCard(props: {
     <HoverCard openDelay={200} placement="right-start">
       <HoverCardTrigger as="span" tabindex={-1} data-slot="workspace-nav-needs-you">
         <span class="workspace-nav-row-meta flex items-center gap-1">
-          <CircleAlert aria-hidden="true" class="size-3.5 text-warning" />
           <Text variant="caption" tone="muted">
             {props.summary}
           </Text>
@@ -909,7 +922,7 @@ function NeedsYouCard(props: {
                 data-slot="workspace-nav-needs-you-item"
                 onClick={() => props.onOpen(leaf())}
               >
-                <CircleAlert aria-hidden="true" class="mt-0.5 size-3.5 shrink-0 text-warning" />
+                <DotBadge class="mt-1.5" />
                 <span class="flex min-w-0 flex-col">
                   <span class="truncate">
                     <Text variant="label">{props.label(leaf())}</Text>

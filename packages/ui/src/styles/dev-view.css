@@ -356,6 +356,13 @@
   flex: none;
 }
 
+/* An agent pane's mark holds the needs-you dot in its corner, as the session tab's tile does. */
+.dev-center-pane-mark {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
 /* The shell a terminal pane runs, dimmed after its title. */
 .dev-center-pane-detail {
   flex: none;

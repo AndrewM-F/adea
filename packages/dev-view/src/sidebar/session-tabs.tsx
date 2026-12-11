@@ -44,6 +44,8 @@ export type DevSessionTab = Readonly<{
   id: string
   label: string
   status: LeafStatus
+  /** The person has seen the session's wait (focused one of its panes): no dot over its tiles. */
+  needsYouSeen?: boolean
   /** What a session that needs the person waits for, shown on hover over its status. */
   detail?: string
   /** The CLI agent running in one of the session's terminals, when one is. */
@@ -208,7 +210,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                         </Show>
                         <EntityIconStack
                           items={tiles(tab())}
-                          dot={tab().status === 'needs_you'}
+                          dot={tab().status === 'needs_you' && !tab().needsYouSeen}
                           data-dev-session-tab-agent={tab().agent?.id}
                         />
                         <Show when={tab().status === 'in_review'}>
