@@ -37,7 +37,7 @@ const psTable = (...rows) =>
 const SHELL =
   '/Applications/ADEs/Adea (Dev).app/Contents/MacOS/bun /Applications/ADEs/Adea (Dev).app/Contents/MacOS/../Resources/main.js'
 const HELPER =
-  '/Applications/ADEs/Adea (Dev).app/Contents/Resources/app/herdr-core/herdr-core serve'
+  '/Applications/ADEs/Adea (Dev).app/Contents/Resources/app/herdr-core/herdr-core connect'
 /** The runner owns an instance; without one, whatever the bundle runs is left over. */
 const RUNNER = '/repo/apps/desktop/scripts/live.ts --hosted'
 
@@ -160,6 +160,19 @@ describe('developer app preflight', () => {
       expect(staleInstancePids(rows)).toEqual([701, 702])
       const { run } = fakeRun({ ps: psTable([701, 1, SHELL], [702, 701, HELPER]) })
       expect(liveInstanceRunning({ run, checkout: '/repo' })).toBe(false)
+    })
+
+    test('leaves durable Herdr processes running when the shell is gone', () => {
+      const durable = HELPER.replace(/ connect$/, '')
+      const table = psTable(
+        [701, 1, SHELL],
+        [702, 701, HELPER],
+        [703, 1, durable + ' serve'],
+        [704, 1, durable + ' hold'],
+        [705, 1, durable + '.exe hold --fixture']
+      )
+      expect(staleInstancePids(parseProcessTable(table))).toEqual([701, 702])
+      expect(bundlePids({ run: fakeRun({ ps: table }).run, checkout: '/repo' })).toEqual([701, 702])
     })
 
     test('a runner belonging to this process is not a second instance', () => {
