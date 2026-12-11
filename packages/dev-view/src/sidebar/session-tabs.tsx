@@ -63,6 +63,8 @@ export type DevSessionTabPane = Readonly<{
   /** The pane's name: the one the person gave it, else its agent's, else its shell's. */
   name: string
   agent?: CliAgent
+  /** What its app shows, from the app's window title: the file open in Neovim, an agent's task. */
+  detail?: string
   /** Where its shell is, as a person reads a path. */
   folder?: string
   /** The machine (and sandbox) the pane runs on, when that is not the folder's own host. */
@@ -308,6 +310,13 @@ function SessionTabPanes(props: { tab: DevSessionTab }): JSX.Element {
                 <EntityIcon name={pane().name} size="xs" icon={paneTile(pane().agent)} />
                 <span class="flex min-w-0 flex-1 flex-col">
                   <span class="truncate text-sm">{pane().name}</span>
+                  <Show when={pane().detail}>
+                    {(detail) => (
+                      <span class="truncate text-xs" data-dev-session-tab-pane-detail="">
+                        {detail()}
+                      </span>
+                    )}
+                  </Show>
                   <Show when={pane().folder}>
                     {(folder) => (
                       <span class="truncate text-xs text-muted-foreground">{folder()}</span>

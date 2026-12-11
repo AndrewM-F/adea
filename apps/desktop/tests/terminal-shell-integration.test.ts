@@ -24,6 +24,7 @@ import {
   FOREGROUND_STATE_KEY,
   rememberShellState,
   encodeVerifiedEvent,
+  encodeWindowTitle,
   isShellStateEvent,
   worktreeRelativeCwd,
   wrapperFiles,
@@ -261,6 +262,16 @@ describe('shell event filter', () => {
         '\x1b]6974;A;\x07\x1b]6974;C;lazygit\x07\x1b]6974;F;lazygit\x07'
     )
     expect(text(encodeVerifiedEvent({ kind: 'F', payload: '' }))).toBe('\x1b]6974;F;\x07')
+  })
+
+  test('a reattached pane is told the window title its program set, without control bytes', () => {
+    expect(text(encodeWindowTitle('main.ts - NVIM'))).toBe('\x1b]2;main.ts - NVIM\x07')
+    // An escape or bell inside the title cannot end the sequence early or start another.
+    expect(text(encodeWindowTitle('a\x07b\x1b]52;c;x'))).toBe('\x1b]2;a b ]52;c;x\x07')
+    expect(encodeWindowTitle('').byteLength).toBe(0)
+    expect(encodeWindowTitle(' \x1b ').byteLength).toBe(0)
+    expect(encodeWindowTitle(undefined).byteLength).toBe(0)
+    expect(text(encodeWindowTitle('x'.repeat(400)))).toBe(`\x1b]2;${'x'.repeat(256)}\x07`)
   })
 
   test('the seeded branch is read from HEAD, through a linked worktree, or a detached hash', () => {

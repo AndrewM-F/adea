@@ -44,6 +44,7 @@ import {
   createShellEventFilter,
   createShellIntegration,
   encodeShellState,
+  encodeWindowTitle,
   encodeVerifiedEvent,
   FOREGROUND_STATE_KEY,
   initialShellState,
@@ -1232,6 +1233,14 @@ export function registerTerminalRuntime(
       state.outputCredit.append(bytes.byteLength, 0)
       session.send({ type: 'data', sequence, bytes })
     }
+    // The program's window title, after the command it belongs to (the pane clears it at a start).
+    const title = encodeWindowTitle(entry.core.title)
+    if (title.byteLength > 0) {
+      const sequence = state.nextSequence.toString()
+      state.nextSequence += 1n
+      state.outputCredit.append(title.byteLength, 0)
+      session.send({ type: 'data', sequence, bytes: title })
+    }
     session.onClose = () => {
       if (readSessions.get(grant.grantId) !== state) return
       readSessions.delete(grant.grantId)
@@ -1471,6 +1480,8 @@ export function registerTerminalRuntime(
     const knownState = shellStateFor(entry)
     if (knownState && knownState.size > 0)
       request.onData(encodeShellState(knownState, entry.core.cwd))
+    const title = encodeWindowTitle(entry.core.title)
+    if (title.byteLength > 0) request.onData(title)
     let viewer: Awaited<ReturnType<typeof backend.attach>>
     try {
       viewer = await backend.attach(terminalId, {

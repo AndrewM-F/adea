@@ -940,6 +940,21 @@ export function encodeShellState(
   return out
 }
 
+/** The longest window title replayed to a renderer that attaches again. */
+const MAX_WINDOW_TITLE = 256
+
+/**
+ * The window title a program set (OSC 0 or 2, which Core keeps), as the sequence that sets it
+ * again: Core repaints only the screen when a viewer attaches, so a reattached pane would otherwise
+ * not know the file Neovim has open until Neovim sets its title again. Empty when there is none.
+ */
+export function encodeWindowTitle(title: string | undefined): Uint8Array {
+  // oxlint-disable-next-line no-control-regex
+  const text = (title ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim()
+  if (!text) return new Uint8Array(0)
+  return textEncoder.encode(`\x1b]2;${text.slice(0, MAX_WINDOW_TITLE)}\x07`)
+}
+
 /**
  * What a new terminal's shell will report at its first prompt, known before it starts: its shell
  * and prompt mode (S), its folder (P) and the branch checked out there (G). The shell reports them
