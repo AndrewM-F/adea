@@ -3,7 +3,7 @@ import {
   SANDBOX_SOURCES,
   sandboxKitsFor,
   type SandboxSource,
-} from '@adea-ai/types/sandbox-session'
+} from '@adea-ai/types/sandbox-preferences'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'

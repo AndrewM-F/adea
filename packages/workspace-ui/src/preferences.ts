@@ -5,7 +5,7 @@ import {
   DEFAULT_SANDBOX_HARNESSES,
   isSandboxHarnessId,
   isSandboxSource,
-} from '@adea-ai/types/sandbox-session'
+} from '@adea-ai/types/sandbox-preferences'
 
 import {
   defaultWorkspacePreferences,

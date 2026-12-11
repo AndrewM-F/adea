@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { isSandboxSource, SANDBOX_HARNESSES, sandboxKitsFor } from '../src/sandbox-session'
 
@@ -30,4 +31,16 @@ describe('sandbox agents and code', () => {
       expect(isSandboxSource(source)).toBe(true)
     expect(isSandboxSource('branch')).toBe(false)
   })
+})
+
+// Workspace preferences read the Sandbox settings at startup. The reply decoders stay in the lazy
+// Dev chunks (scripts/build/client-bundle-budgets.ts, "runtime decoder contract lazy").
+test('the Sandbox settings module carries no reply decoder helpers', async () => {
+  const entry = join(import.meta.dir, '..', 'src', 'sandbox-preferences.ts')
+  const build = await Bun.build({ entrypoints: [entry], minify: true, target: 'browser' })
+  expect(build.success).toBe(true)
+  const code = await build.outputs[0]!.text()
+  expect(code).toContain('docker.io/sbx/codex-mixin:latest')
+  expect(code).not.toContain('unknown key')
+  expect(code).not.toContain('expected lowercase UUID')
 })
