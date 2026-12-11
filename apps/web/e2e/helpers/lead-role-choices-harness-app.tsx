@@ -10,6 +10,7 @@ import {
   type LeadRequestedChoices,
 } from '../../../../packages/workspace-ui/src/lead-model-request'
 import { leadRequestedChoicesKey } from '../../../../packages/workspace-ui/src/request-id'
+import { octyDefaultPayer } from '../../../../packages/workspace-ui/src/octy-payer'
 import { MessageComposer } from '../../../../packages/workspace-ui/src/message-composer'
 import { LeadTurnControls } from '../../../../packages/workspace-ui/src/lead-turn-controls'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
@@ -279,7 +280,14 @@ function Harness() {
             ...submission,
             leadTurn: true,
             ...(requestedModelSelections ? { requestedModelSelections } : {}),
-            ...(choices().payer ? { requestedPayer: { fundingSource: choices().payer! } } : {}),
+            // Who pays comes from Settings › Machines › Octy, as the conversation surface sends it.
+            ...((choices().payer ?? octyDefaultPayer('fixture'))
+              ? {
+                  requestedPayer: {
+                    fundingSource: (choices().payer ?? octyDefaultPayer('fixture'))!,
+                  },
+                }
+              : {}),
           })
           return { clearDraft: false }
         }}

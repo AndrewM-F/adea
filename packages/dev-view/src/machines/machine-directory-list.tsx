@@ -1,12 +1,12 @@
 /*
  * Settings › Machines › Your machines (adea#331): the directory, this computer first. Each row is
- * one machine however many ways it is reached, with its status, Reconnect while it is not online,
+ * one line (HostRow) for one machine however many ways it is reached, with its status, Reconnect while it is not online,
  * links to its Execution and Agents pages, and Remove or Revoke for the way it was added. Pure
  * rendering over machine-directory.ts; every action is the caller's.
  */
-import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import { HostRow } from '@adea-ai/workspace-nav/host-mark'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -66,6 +66,8 @@ export type MachineDirectoryListProps = {
   onRemove: (route: DirectoryRoute) => void
   /** Opens Add machine at Nearby, to pair a machine only seen on the network. */
   onPairNearby?: () => void
+  /** Badges after a row's status (a role the workspace gives the machine). */
+  badges?: (entry: DirectoryEntry) => JSX.Element
   /** Extra controls after a row's own (Edit, Run agents here). */
   actions?: (entry: DirectoryEntry) => JSX.Element
   /** What goes under a row: folders, the Edit form. */
@@ -88,7 +90,7 @@ export function removeLabel(route: DirectoryRoute): string | undefined {
 
 export function MachineDirectoryList(props: MachineDirectoryListProps) {
   return (
-    <ul aria-label="Your machines" class="flex flex-col">
+    <ul aria-label="Your machines" class="flex flex-col divide-y divide-border">
       <For each={props.entries}>
         {(entry) => {
           const removable = () =>
@@ -97,12 +99,25 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
             )
           return (
             <li data-machine-id={entry.id}>
-              <ListRowControl
-                as="div"
-                leading={<KindIcon kind={entry.kind} />}
-                description={routeSummary(entry) || undefined}
-                trailing={
-                  <span class="flex flex-wrap items-center justify-end gap-1">
+              <HostRow
+                icon={<KindIcon kind={entry.kind} />}
+                title={entry.title}
+                muted={entry.status === 'offline' || entry.status === 'revoked'}
+                detail={routeSummary(entry) || undefined}
+                badges={
+                  <>
+                    <StatusChip
+                      label={STATUS_LABEL[entry.status]}
+                      tone={STATUS_TONE[entry.status]}
+                    />
+                    <Show when={entry.direction ? DIRECTION_LABEL[entry.direction] : undefined}>
+                      {(label) => <StatusChip label={label()} tone="info" />}
+                    </Show>
+                    {props.badges?.(entry)}
+                  </>
+                }
+                actions={
+                  <>
                     <Show when={reconnectRoute(entry)}>
                       {(route) => (
                         <Button
@@ -159,18 +174,11 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
                         </Button>
                       )}
                     </Show>
-                  </span>
+                  </>
                 }
               >
-                <span class="flex flex-wrap items-center gap-2">
-                  {entry.title}
-                  <StatusChip label={STATUS_LABEL[entry.status]} tone={STATUS_TONE[entry.status]} />
-                  <Show when={entry.direction ? DIRECTION_LABEL[entry.direction] : undefined}>
-                    {(label) => <StatusChip label={label()} tone="info" />}
-                  </Show>
-                </span>
-              </ListRowControl>
-              {props.details?.(entry)}
+                {props.details?.(entry)}
+              </HostRow>
             </li>
           )
         }}

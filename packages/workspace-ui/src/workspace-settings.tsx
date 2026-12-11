@@ -50,6 +50,7 @@ import { ProfileSettings } from './profile-settings'
 import {
   MachineConnectionsBody,
   MachineHarnessesBody,
+  MachineOctyBody,
   MachineProvidersBody,
   PairedMachinesBody,
   WorkspaceSettingsSectionBody,
@@ -746,12 +747,41 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   workspace={props.workspace}
                 />
               )}
+              localOcty={() => (
+                <MachineOctyBody
+                  client={props.client}
+                  services={props.services}
+                  workspace={props.workspace}
+                />
+              )}
               localConnections={() => <MachineConnectionsBody services={props.services} />}
-              pairedMachines={() => (
+              pairedMachines={(parts) => (
                 <PairedMachinesBody
                   client={props.client}
                   services={props.services}
                   workspace={props.workspace}
+                  thisNodeId={parts.thisNodeId}
+                  onSelfNode={parts.onSelfNode}
+                  pageLinks={parts.pageLinks}
+                  // One Your machines table: the inventory's This computer, the directory's SSH and
+                  // direct machines, then the account's other machines; Who can control after it.
+                  frame={(nodes) => (
+                    <>
+                      <parts.Section
+                        action={
+                          <>
+                            {nodes.action}
+                            {parts.action}
+                          </>
+                        }
+                      >
+                        {nodes.self}
+                        {parts.rows}
+                        {nodes.others}
+                      </parts.Section>
+                      {parts.after}
+                    </>
+                  )}
                 />
               )}
               onSelectSection={props.onSelectSection}

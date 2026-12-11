@@ -13,6 +13,9 @@ import { WorkspaceArchivedProjectsSettings } from './workspace-archived-projects
 import { WorkspaceArchivedSettings } from './workspace-archived-settings'
 import { WorkspaceExportSettings, WorkspaceRestoreSettings } from './workspace-portable-settings'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { type JSX } from '@solidjs/web'
+import type { RuntimeNodeRows } from './runtime-nodes-pane'
+import { WorkspaceMachineLink } from './workspace-machine-link'
 
 // The panes load when their section opens, never with the dialog chrome — the
 // same lazy boundaries the app Settings dialog used for them.
@@ -32,8 +35,8 @@ const ProvidersPane = lazy(() =>
 const RuntimeNodesPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.RuntimeNodesPane }))
 )
-const LeadModelPane = lazy(() =>
-  import('./control-plane-hosts').then((module) => ({ default: module.LeadModelPane }))
+const OctySettings = lazy(() =>
+  import('./control-plane-hosts').then((module) => ({ default: module.OctySettings }))
 )
 const DesignToolsSettings = lazy(() =>
   import('@adea-ai/dev-view/design-app').then((module) => ({
@@ -208,9 +211,9 @@ export function WorkspaceSettingsSectionBody(props: {
 }
 
 /**
- * Settings › Machines › Providers on This computer: the harness sign-ins, this computer's own API
- * keys (every workspace inherits them; a workspace's Overrides can hold its own instead) and the
- * models agents use. Keys never leave the computer.
+ * Settings › Machines › Providers on This computer: the harness sign-ins and this computer's own
+ * API keys (every workspace inherits them; a workspace's Overrides can hold its own instead). Keys
+ * never leave the computer. The models Octy uses are under Octy.
  */
 export function MachineProvidersBody(props: {
   client?: AgentHqApiClient
@@ -229,10 +232,36 @@ export function MachineProvidersBody(props: {
           {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
         />
       </Loading>
-      <Loading fallback={<LoadingIndicator label="Loading agent models" />}>
-        <LeadModelPane client={client()} workspaceId={props.workspace.id} />
-      </Loading>
     </>
+  )
+}
+
+/**
+ * Settings › Machines › Octy on This computer: Octy's Pi host (on or off), the models each kind of
+ * chat uses, and who pays by default. The workspace's machine is connected here, so a signed-in
+ * workspace reads its models without the Agent view open.
+ */
+export function MachineOctyBody(props: {
+  client?: AgentHqApiClient
+  services?: WorkspacePlatformServices
+  workspace: WorkspaceSummary
+}) {
+  const client = () => props.client ?? props.services?.client
+  return (
+    <Show when={client()} keyed>
+      {(current) => (
+        <Loading fallback={<LoadingIndicator label="Loading Octy" />}>
+          <WorkspaceMachineLink
+            client={current}
+            workspaceId={props.workspace.id}
+            {...(props.services?.selfRelaySession
+              ? { selfRelaySession: props.services.selfRelaySession }
+              : {})}
+          />
+          <OctySettings client={current} workspaceId={props.workspace.id} />
+        </Loading>
+      )}
+    </Show>
   )
 }
 
@@ -286,10 +315,28 @@ export function PairedMachinesBody(props: {
   client?: AgentHqApiClient
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
+  /** Draws these machines in the Your machines table (runtime-nodes-pane.tsx `frame`). */
+  frame?: (parts: RuntimeNodeRows) => JSX.Element
+  thisNodeId?: string
+  onSelfNode?: (listed: boolean) => void
+  pageLinks?: (machineId: string, title: string) => JSX.Element
 }) {
   const relay = () => props.services?.relayApprovals
+  const client = () => props.client ?? props.services?.client
   return (
     <Loading fallback={<LoadingIndicator label="Loading machines" />}>
+      {/* The account's machines reach the directory (and their pages) over the connected machine. */}
+      <Show when={client()} keyed>
+        {(current) => (
+          <WorkspaceMachineLink
+            client={current}
+            workspaceId={props.workspace.id}
+            {...(props.services?.selfRelaySession
+              ? { selfRelaySession: props.services.selfRelaySession }
+              : {})}
+          />
+        )}
+      </Show>
       <RuntimeNodesPane
         client={props.client ?? props.services?.client}
         nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
@@ -303,6 +350,10 @@ export function PairedMachinesBody(props: {
         createRecoveryKey={relay()?.createRecoveryKey}
         useRecoveryKey={relay()?.useRecoveryKey}
         selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
+        frame={props.frame}
+        thisNodeId={props.thisNodeId}
+        onSelfNode={props.onSelfNode}
+        pageLinks={props.pageLinks}
         workspaceId={props.workspace.id}
       />
     </Loading>

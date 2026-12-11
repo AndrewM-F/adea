@@ -61,6 +61,8 @@ const MACHINE_ROUTE =
   /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys\/machine(?:\/(sync)|\/(crd_[0-9A-HJKMNP-TV-Z]{26})\/(rotate|revoke))?$/
 /** Settings › Providers' Start button. */
 const HOST_START_ROUTE = /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys\/host\/start$/
+/** Settings › Machines › Octy: the host's status, and the person's switch that lets it run. */
+const HOST_SWITCH_ROUTE = /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys\/host$/
 /** A host status as the manager names it (`PiDeviceStatus`), safe to hand to the window. */
 const HOST_STATUS = /^[a-z][a-z_]{0,63}$/
 
@@ -70,6 +72,10 @@ export type PiHostControl = Readonly<{
   status: () => string | undefined
   /** Starts the host when it is not serving, and answers its status after. */
   start: () => Promise<string>
+  /** Whether the person lets the host run here; on when the manager cannot say. */
+  enabled?: () => boolean
+  /** Turns the host on or off on this machine, and answers its status after. */
+  setEnabled?: (enabled: boolean) => Promise<string>
 }>
 
 /** The Pi host this machine runs for one workspace, while it runs. */
@@ -116,6 +122,8 @@ export async function handlePiDeviceCredentialRequest(
   const url = new URL(request.url)
   const hostStart = HOST_START_ROUTE.exec(url.pathname)
   if (hostStart) return startHost(request, hostStart[1]!, context)
+  const hostSwitch = HOST_SWITCH_ROUTE.exec(url.pathname)
+  if (hostSwitch) return switchHost(request, hostSwitch[1]!, context)
   const machine = MACHINE_ROUTE.exec(url.pathname)
   if (machine) return machineKeysRequest(request, machine, context)
   const route = ROUTE.exec(url.pathname)
@@ -256,6 +264,38 @@ async function startHost(
   }
   if (status !== 'running' && status !== 'host_starting') return hostUnavailable(context, status)
   return Response.json({ status }, { headers: { 'cache-control': 'private, no-store' } })
+}
+
+/**
+ * The host's switch: GET answers its status and whether it may run; POST `{ enabled }` turns it on
+ * or off. Only the workspace's managers may ask, as for Start.
+ */
+async function switchHost(
+  request: Request,
+  workspaceId: string,
+  context: LocalCredentialContext
+): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'POST')
+    return failure(405, 'method_not_allowed')
+  const text = request.method === 'POST' ? await boundedText(request) : ''
+  if (text === null) return failure(413, 'request_too_large')
+  const control = context.control
+  if (!control) return hostUnavailable(context)
+  const access = await managerAccess(request, workspaceId, context)
+  if (access instanceof Response) return access
+  if (!access) return failure(403, 'forbidden')
+  if (request.method === 'POST') {
+    const body = parseJson(text)
+    if (!isRecord(body) || typeof body.enabled !== 'boolean') return failure(400, 'invalid_request')
+    if (!control.setEnabled) return failure(501, 'not_supported')
+    try {
+      await control.setEnabled(body.enabled)
+    } catch {
+      return failure(503, 'pi_host_switch_failed')
+    }
+  }
+  const status = hostUnavailableReason(control) ?? 'host_starting'
+  return answer({ status, enabled: control.enabled?.() ?? true })
 }
 
 const answer = (body: unknown, status = 200) =>

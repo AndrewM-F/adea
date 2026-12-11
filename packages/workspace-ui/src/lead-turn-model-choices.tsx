@@ -6,17 +6,10 @@ import {
   useWorkspaceModelDefaultsQuery,
 } from '@adea-ai/data/model-connections'
 import { providerName } from '@adea-ai/types/model-providers'
-import {
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-} from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
-import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
-import { CreditCard } from '@lucide/solid'
-import { createEffect, createMemo, For, Show } from 'solid-js'
+import { ComposerEffortPill } from '@adea-ai/dev-view/chat/composer-controls'
+import { createEffect, createMemo, Show } from 'solid-js'
 import { readCostLatencyPreference } from './cost-latency-preference'
 import { HarnessMark } from './harness-mark'
 import { modelCostLatencyHint, rankSelectableModels } from './lead-model-ranking'
@@ -29,12 +22,10 @@ import {
 } from './lead-model-state'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { ModelSetupLine, useModelSetup } from './model-setup'
-import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { ProviderMark } from './provider-mark'
 
 type Role = 'lead' | 'child'
 const DEFAULT = 'default'
-const ANY_PAYER = 'any'
 
 const choiceId = (choice: ApiModelChoice) => `${choice.connectionRef}\u0000${choice.providerModel}`
 
@@ -45,20 +36,14 @@ const effortOptions = (levels: readonly ApiModelThinkingLevel[] | undefined) =>
 
 /**
  * The lead conversation's model controls, drawn as compact dropdowns in the composer bar: the lead
- * model, its reasoning effort, and who pays. A pick applies to the next saved message
- * only. It never changes workspace defaults or authorizes a model call: a payer pick is a request
- * Adea enforces at prepare, and the exact payer is still shown for review before the lead starts.
+ * model and its reasoning effort. A pick applies to the next saved message only and never changes
+ * workspace defaults. Who pays is set once per machine in Settings › Machines › Octy.
  */
 export function LeadTurnModelChoices(props: {
   client: AgentHqApiClient
   workspaceId: string
   choices: LeadRequestedChoices
   onChange: (choices: LeadRequestedChoices) => void
-  /**
-   * Only the "Who pays" pill: a group composer, whose addressed lead turn takes a payer pick with
-   * the same meaning as a direct lead turn's, while its models are the group lead's own.
-   */
-  payerOnly?: boolean
 }) {
   return (
     <Show when={props.client} keyed>
@@ -97,7 +82,6 @@ function LeadTurnModelChoicesForClient(props: {
   workspaceId: string
   choices: LeadRequestedChoices
   onChange: (choices: LeadRequestedChoices) => void
-  payerOnly?: boolean
 }) {
   const { inventory, currentInventory, defaultModel, defaultLevel, settled } =
     useLeadModelInventory(props)
@@ -114,11 +98,7 @@ function LeadTurnModelChoicesForClient(props: {
   // "Nothing ran". The pill starts on the first ready model instead, so the next message runs.
   createEffect(
     () =>
-      !props.payerOnly &&
-      settled() &&
-      !props.choices.lead &&
-      !defaultModel('lead') &&
-      models().length > 0
+      settled() && !props.choices.lead && !defaultModel('lead') && models().length > 0
         ? models()[0]!.choice
         : undefined,
     (first) => {
@@ -177,19 +157,6 @@ function LeadTurnModelChoicesForClient(props: {
     if (chosen) return models().find((item) => choiceId(item.choice) === choiceId(chosen)) ?? null
     return defaultModel(role)
   }
-  /** The payers the machine's inventory offers: each funding source with a ready model. */
-  const payers = createMemo(() => payerOptions(models()))
-  const pickPayer = (value: string) => {
-    const next = { ...props.choices }
-    const payer = payers().find((option) => option.fundingSource === value)
-    if (payer) next.payer = payer.fundingSource
-    else if (value === ANY_PAYER) delete next.payer
-    else return
-    props.onChange(next)
-  }
-  // A group's lead runs its own models, so only the 1:1 lead's model can be checked against the payer.
-  const conflict = () =>
-    props.payerOnly ? null : payerConflict(props.choices.payer, effective('lead'))
   /**
    * The role's menu as the shared ModelSelector (the chat composer's picker): one searchable,
    * scrolling list. The lead runs on Pi Durable, so there is no harness to choose, only a model.
@@ -263,87 +230,28 @@ function LeadTurnModelChoicesForClient(props: {
   return (
     <div
       role="group"
-      aria-label={props.payerOnly ? 'Payer for the next lead turn' : 'Models for next lead turn'}
+      aria-label="Models for next lead turn"
       class="flex min-w-0 items-center gap-0.5"
     >
-      <Show when={!props.payerOnly}>
-        <ModelSelector
-          label="Lead model"
-          providerIcon={providerIcon}
-          models={modelOptions('lead')}
-          value={props.choices.lead ? choiceId(props.choices.lead) : DEFAULT}
-          searchThreshold={0}
-          footer={setupFooter()}
-          onChange={(id) => pick('lead', id)}
-          {...(!models().length && inventory.isFetching ? { disabledReason: '' } : {})}
-        />
-        <Show when={!models().length && inventory.isFetching}>
-          <Spinner size="inline" label="Checking models" />
-        </Show>
-        {/* Beside the model, as in the Dev chat composer: always a real level. */}
-        <ComposerEffortPill
-          options={leadEfforts()}
-          value={leadEffort()}
-          onChange={(level) => pickEffort('lead', level)}
-        />
+      <ModelSelector
+        label="Lead model"
+        providerIcon={providerIcon}
+        models={modelOptions('lead')}
+        value={props.choices.lead ? choiceId(props.choices.lead) : DEFAULT}
+        searchThreshold={0}
+        footer={setupFooter()}
+        onChange={(id) => pick('lead', id)}
+        {...(!models().length && inventory.isFetching ? { disabledReason: '' } : {})}
+      />
+      <Show when={!models().length && inventory.isFetching}>
+        <Spinner size="inline" label="Checking models" />
       </Show>
-      <ComposerMenuPill
-        label="Who pays"
-        text={payerLabel(props.choices.payer)}
-        icon={<CreditCard aria-hidden="true" />}
-      >
-        <DropdownMenuRadioGroup
-          value={props.choices.payer ?? ANY_PAYER}
-          onChange={(value: unknown) => typeof value === 'string' && pickPayer(value)}
-        >
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Who pays</DropdownMenuLabel>
-            <DropdownMenuRadioItem closeOnSelect value={ANY_PAYER}>
-              <OptionText
-                name={payerLabel(undefined)}
-                detail={
-                  props.payerOnly
-                    ? 'Whoever pays for the group lead’s model'
-                    : 'Whoever pays for the lead model'
-                }
-              />
-            </DropdownMenuRadioItem>
-            <For each={payers()} keyed={(payer) => payer.fundingSource}>
-              {(payer) => (
-                <DropdownMenuRadioItem closeOnSelect value={payer().fundingSource}>
-                  <OptionText name={payer().label} detail={payer().detail} />
-                </DropdownMenuRadioItem>
-              )}
-            </For>
-          </DropdownMenuGroup>
-        </DropdownMenuRadioGroup>
-        <Show when={!payers().length}>
-          <Show
-            when={!inventory.isFetching}
-            fallback={
-              <div class="px-2 py-1.5">
-                <Spinner size="inline" label="Checking payers" />
-              </div>
-            }
-          >
-            <p role="status" class="text-muted-foreground px-2 py-1.5 text-xs">
-              No ready payers right now.
-            </p>
-          </Show>
-        </Show>
-        <Show when={conflict()}>
-          {(text) => (
-            <p role="status" class="text-warning px-2 py-1.5 text-xs" data-payer-conflict="">
-              {text()}
-            </p>
-          )}
-        </Show>
-        <p class="border-border text-muted-foreground mt-1 border-t px-2 pt-1.5 text-xs">
-          {props.payerOnly
-            ? 'ADEA holds the group lead’s turn to this payer. You still review the exact payer before it starts.'
-            : 'ADEA holds the turn to this payer. You still review the exact payer before the lead starts.'}
-        </p>
-      </ComposerMenuPill>
+      {/* Beside the model, as in the Dev chat composer: always a real level. */}
+      <ComposerEffortPill
+        options={leadEfforts()}
+        value={leadEffort()}
+        onChange={(level) => pickEffort('lead', level)}
+      />
     </div>
   )
 }
@@ -365,16 +273,5 @@ function LeadTurnSetupLineForClient(props: { client: AgentHqApiClient; workspace
         <ModelSetupLine setup={setup} />
       </div>
     </Show>
-  )
-}
-
-function OptionText(props: { name: string; detail?: string }) {
-  return (
-    <span class="flex min-w-0 items-baseline gap-2">
-      <span class="shrink-0 truncate text-sm font-medium">{props.name}</span>
-      <Show when={props.detail}>
-        <span class="text-muted-foreground min-w-0 truncate text-xs">{props.detail}</span>
-      </Show>
-    </span>
   )
 }

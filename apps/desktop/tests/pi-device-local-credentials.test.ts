@@ -562,6 +562,66 @@ describe("Settings › Providers names the host's reason and can start it", () =
   })
 })
 
+describe('Settings › Machines › Octy turns the Pi host on or off', () => {
+  const SWITCH = `${KEYS}/host`
+  const switchable = (initial: boolean) => {
+    let enabled = initial
+    const calls: boolean[] = []
+    return {
+      calls,
+      control: {
+        status: () => (enabled ? 'running' : 'disabled'),
+        start: async () => 'running',
+        enabled: () => enabled,
+        setEnabled: async (next: boolean) => {
+          calls.push(next)
+          enabled = next
+          return next ? 'running' : 'disabled'
+        },
+      },
+    }
+  }
+
+  test('answers the switch and the status, and a manager can turn it off and on', async () => {
+    const h = harness({ running: false })
+    const host = switchable(true)
+    const read = await handlePiDeviceCredentialRequest(request(SWITCH, { method: 'GET' }), {
+      ...h.context,
+      control: host.control,
+    })
+    expect(read?.status).toBe(200)
+    expect(await read!.json()).toEqual({ status: 'running', enabled: true })
+    const off = await handlePiDeviceCredentialRequest(
+      request(SWITCH, { method: 'POST', body: JSON.stringify({ enabled: false }) }),
+      { ...h.context, control: host.control }
+    )
+    expect(await off!.json()).toEqual({ status: 'disabled', enabled: false })
+    const on = await handlePiDeviceCredentialRequest(
+      request(SWITCH, { method: 'POST', body: JSON.stringify({ enabled: true }) }),
+      { ...h.context, control: host.control }
+    )
+    expect(await on!.json()).toEqual({ status: 'running', enabled: true })
+    expect(host.calls).toEqual([false, true])
+  })
+
+  test('refuses a non-manager and a malformed body', async () => {
+    const outsider = harness({ running: false, manager: false })
+    const host = switchable(true)
+    const forbidden = await handlePiDeviceCredentialRequest(
+      request(SWITCH, { method: 'POST', body: JSON.stringify({ enabled: false }) }),
+      { ...outsider.context, control: host.control }
+    )
+    expect(forbidden?.status).toBe(403)
+    const h = harness({ running: false })
+    const bad = await handlePiDeviceCredentialRequest(
+      request(SWITCH, { method: 'POST', body: JSON.stringify({ enabled: 'no' }) }),
+      { ...h.context, control: host.control }
+    )
+    expect(bad?.status).toBe(400)
+    expect(host.calls).toEqual([])
+  })
+})
+
 describe('request bodies on loopback', () => {
   test('a chunked body with no declared length is cut off at the cap, not buffered whole', async () => {
     let pulled = 0

@@ -7,6 +7,7 @@ import {
   runtimeInventoryLoadNotice,
   runtimeInspectionState,
   runtimeNodeApproval,
+  runtimeNodeStatus,
 } from '../../src/runtime-inventory-model'
 
 const now = Date.parse('2026-10-07T12:00:00.000Z')
@@ -134,4 +135,28 @@ test('machine approval matches the registered device and preserves a revocation'
   )
   expect(runtimeNodeApproval(node, machine, true).label).toBe('Approved and online')
   expect(runtimeNodeApproval(node, { ...machine, state: 'revoked' }, true).label).toBe('Revoked')
+})
+
+const presence = (state: string) => ({ deviceId: 'rnr_1', state }) as never
+
+test('Your machines names each machine’s status in one chip, dimming the ones that cannot run', () => {
+  const node = { pairingState: 'paired', controlPlaneRuntimeNodeRefId: 'rnr_1' } as const
+  expect(runtimeNodeStatus(node, undefined)).toEqual({ label: 'Paired', tone: 'info', off: false })
+  expect(runtimeNodeStatus(node, presence('online'))).toMatchObject({ label: 'Online', off: false })
+  expect(runtimeNodeStatus(node, presence('offline'))).toMatchObject({
+    label: 'Offline',
+    off: true,
+  })
+  expect(runtimeNodeStatus(node, presence('not_approved'))).toMatchObject({
+    label: 'Waiting for approval',
+  })
+  expect(runtimeNodeStatus(node, presence('not_approved'), true)).toMatchObject({ label: 'Denied' })
+  expect(runtimeNodeStatus({ ...node, pairingState: 'revoked' }, undefined)).toMatchObject({
+    label: 'Revoked',
+    off: true,
+  })
+  // Another machine's presence says nothing about this one.
+  expect(runtimeNodeStatus(node, { deviceId: 'rnr_2', state: 'online' } as never).label).toBe(
+    'Paired'
+  )
 })

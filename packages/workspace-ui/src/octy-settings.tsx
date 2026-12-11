@@ -1,0 +1,234 @@
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
+import { settledData } from '@adea-ai/data'
+import {
+  modelConnectionsQueryKeys,
+  useModelConnectionsQuery,
+  useWorkspaceModelDefaultsQuery,
+} from '@adea-ai/data/model-connections'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@adea-ai/ui/components/ui/select'
+import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import { Switch } from '@adea-ai/ui/components/ui/switch'
+import { useQueryClient } from '@tanstack/solid-query'
+import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
+import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { payerConflict, payerLabel, payerOptions } from './lead-payer'
+import { projectRoleModel, projectSelectableModels } from './lead-model-state'
+import { octyDefaultPayer, setOctyDefaultPayer } from './octy-payer'
+import LeadModelPane from './lead-model-pane'
+
+const HOST_HELP =
+  'Octy runs on this machine’s Pi host, which holds its provider keys and runs its turns. Off stops the host and keeps it from starting until you turn it back on.'
+const PAYER_HELP =
+  'Who pays for Octy’s turns unless a turn asks otherwise. ADEA holds each turn to it, and you still review the exact payer before Octy starts.'
+
+/** The Pi host's status as a chip: what the desktop names it (`PiDeviceStatus`). */
+function hostChip(status: string | undefined): Readonly<{ label: string; tone: StatusTone }> {
+  switch (status) {
+    case 'running':
+      return { label: 'Running', tone: 'success' }
+    case 'disabled':
+      return { label: 'Off', tone: 'neutral' }
+    case 'host_starting':
+    case 'idle':
+      return { label: 'Starting', tone: 'pending' }
+    case undefined:
+      return { label: 'Checking', tone: 'unknown' }
+    default:
+      return { label: 'Not running', tone: 'warning' }
+  }
+}
+
+/**
+ * Settings › Machines › Octy, "Pi host": whether Octy's Pi host runs on this machine. Only the
+ * desktop app hosts one, so a browser shows the row read-only.
+ */
+export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: string }) {
+  const queryClient = useQueryClient()
+  const keys = useProviderKeysQuery(props.client, () => props.workspaceId)
+  const [state, setState] = createSignal<Readonly<{ status: string; enabled: boolean }>>()
+  const [unavailable, setUnavailable] = createSignal(false)
+  const [busy, setBusy] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
+  const read = async (workspaceId: string) => {
+    try {
+      const next = await props.client.piHostSwitch(workspaceId)
+      if (workspaceId !== props.workspaceId) return
+      setState(next)
+      setUnavailable(false)
+    } catch {
+      if (workspaceId === props.workspaceId) setUnavailable(true)
+    }
+  }
+  createEffect(
+    () => props.workspaceId,
+    (workspaceId) => {
+      setState(undefined)
+      void read(workspaceId)
+    }
+  )
+  // A host on its way up is asked again shortly, so the chip settles on its own.
+  createEffect(
+    () => state()?.status,
+    (status) => {
+      if (status !== 'host_starting' && status !== 'idle') return
+      const timer = setTimeout(() => void read(props.workspaceId), 1_500)
+      return () => clearTimeout(timer)
+    }
+  )
+  const toggle = async (enabled: boolean) => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      setState(await props.client.setPiHostEnabled(props.workspaceId, enabled))
+      // The keys and models live behind the host: read them again for its new state.
+      await keys.refetch()
+      void queryClient.invalidateQueries({
+        queryKey: modelConnectionsQueryKeys.all(props.workspaceId),
+      })
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const chip = () => hostChip(state()?.status)
+  return (
+    <SettingsSection title="Pi host" help={HOST_HELP}>
+      <SettingsRow
+        label="Run Octy on this machine"
+        help="Turn off to stop Octy’s Pi host here. Octy can’t run turns on this machine while it is off."
+      >
+        <div class="flex items-center gap-2">
+          <Show
+            when={!unavailable()}
+            fallback={
+              <span role="status" class="text-sm text-muted-foreground">
+                Needs the ADEA desktop app on this machine.
+              </span>
+            }
+          >
+            <Show when={failed()}>
+              <span role="status" class="text-xs text-destructive">
+                Couldn’t change it. Try again.
+              </span>
+            </Show>
+            <StatusChip tone={chip().tone} label={chip().label} data-pi-host-status="" />
+            <Switch
+              checked={state()?.enabled ?? true}
+              disabled={busy() || !state()}
+              onChange={(checked: boolean) => void toggle(checked)}
+              aria-label="Run Octy on this machine"
+              children={false}
+            />
+          </Show>
+        </div>
+      </SettingsRow>
+    </SettingsSection>
+  )
+}
+
+type PayerChoice = Readonly<{ value: string; label: string; detail: string }>
+const ANY = 'any'
+
+/**
+ * Settings › Machines › Octy, "Who pays": the payer Octy's turns ask for by default. It used to be
+ * a pill on every message in the Agent view's composer.
+ */
+export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId: string }) {
+  const inventory = useModelConnectionsQuery(props.client, () => props.workspaceId)
+  const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
+  const models = createMemo(() => projectSelectableModels(settledData(inventory)))
+  const current = () => octyDefaultPayer(props.workspaceId)
+  const options = createMemo<PayerChoice[]>(() => {
+    const offered = payerOptions(models())
+    const picked = current()
+    return [
+      { value: ANY, label: payerLabel(undefined), detail: 'Whoever pays for the lead model' },
+      ...offered.map((option) => ({
+        value: option.fundingSource,
+        label: option.label,
+        detail: option.detail,
+      })),
+      // A saved payer this machine no longer offers stays shown, so the pick is never hidden.
+      ...(picked && !offered.some((option) => option.fundingSource === picked)
+        ? [{ value: picked, label: payerLabel(picked), detail: 'Not ready on this machine' }]
+        : []),
+    ]
+  })
+  const selected = () => options().find((option) => option.value === (current() ?? ANY))
+  const conflict = () => {
+    const page = settledData(defaults)
+    const lead = projectRoleModel(
+      settledData(inventory),
+      page?.availability === 'available' ? page.defaults : undefined,
+      'lead'
+    )
+    return payerConflict(current(), lead)
+  }
+  return (
+    <SettingsSection title="Who pays" help={PAYER_HELP}>
+      <SettingsRow label="Default payer" help="Used for every Octy turn in this workspace.">
+        <Select<PayerChoice>
+          options={options()}
+          value={selected()}
+          onChange={(option) => {
+            if (!option) return
+            setOctyDefaultPayer(
+              props.workspaceId,
+              option.value === ANY ? undefined : (option.value as ApiModelFundingSource)
+            )
+          }}
+          optionValue="value"
+          optionTextValue="label"
+          itemComponent={(item) => (
+            <SelectItem item={item.item}>
+              <span class="flex min-w-0 flex-col">
+                <span class="truncate">{item.item.rawValue.label}</span>
+                <span class="truncate text-xs text-muted-foreground">
+                  {item.item.rawValue.detail}
+                </span>
+              </span>
+            </SelectItem>
+          )}
+        >
+          <SelectTrigger class="w-58 max-w-full" aria-label="Default payer">
+            <SelectValue>
+              {(state) => (
+                <span class="truncate font-medium">
+                  {(state.selectedOption() as PayerChoice | undefined)?.label}
+                </span>
+              )}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent />
+        </Select>
+      </SettingsRow>
+      <Show when={conflict()}>
+        {(text) => (
+          <p role="status" class="p-4 text-xs text-warning" data-payer-conflict="">
+            {text()}
+          </p>
+        )}
+      </Show>
+    </SettingsSection>
+  )
+}
+
+/** Settings › Machines › Octy: the Pi host, the agent models and who pays. */
+export function OctySettings(props: { client: AgentHqApiClient; workspaceId: string }) {
+  return (
+    <>
+      <OctyHostSection client={props.client} workspaceId={props.workspaceId} />
+      <LeadModelPane client={props.client} workspaceId={props.workspaceId} />
+      <OctyPayerSection client={props.client} workspaceId={props.workspaceId} />
+    </>
+  )
+}

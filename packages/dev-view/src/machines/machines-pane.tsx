@@ -30,9 +30,11 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { For, Show, createMemo, createSignal, createUniqueId } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { PathBrowse } from '../path-picker/path-browser'
 
@@ -228,6 +230,27 @@ const directOf = (entry: DirectoryEntry) =>
     (route): route is Extract<DirectoryRoute, { via: 'direct' }> => route.via === 'direct'
   )?.machine
 
+/** What Settings › Machines › Your machines is drawn from: its Add machine button and its rows. */
+export type MachinesSectionParts = Readonly<{ action: JSX.Element; rows: JSX.Element }>
+
+/**
+ * The Your machines section: one padded table, like every Settings table, with Add machine (and
+ * any other section action) in its header.
+ */
+export function MachinesSection(props: { action?: JSX.Element; children?: JSX.Element }) {
+  return (
+    <SettingsSection
+      title="Your machines"
+      help={SETTINGS_HELP}
+      action={props.action}
+      aria-label="Your machines"
+      data-slot="machines-section"
+    >
+      {props.children}
+    </SettingsSection>
+  )
+}
+
 export function MachinesPane(props: {
   /**
    * `pane` draws the section with its own heading (the Agents pane, harnesses); `settings` draws it
@@ -293,6 +316,14 @@ export function MachinesPane(props: {
    * the directory's: `local`, `ssh:<name>`, `direct:<id>` or `device:<runtime node>`.
    */
   onOpenMachinePage?: (machineId: string, page: MachinePage) => void
+  /**
+   * Settings only: draws the Your machines section around its parts, so the machines the
+   * workspace lists (Settings › Machines, workspace-ui) join the same table. Without it the
+   * section is drawn here with these rows alone.
+   */
+  frame?: (parts: MachinesSectionParts) => JSX.Element
+  /** Settings only: rows to leave out, because the frame draws that machine itself. */
+  hideEntry?: (entry: DirectoryEntry) => boolean
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
   const [sheetOpen, setSheetOpen] = createSignal(false)
@@ -539,7 +570,9 @@ export function MachinesPane(props: {
   /** Settings: one row per machine, this computer first, with its folders and Edit under it. */
   const directoryView = () => (
     <MachineDirectoryList
-      entries={directory()}
+      entries={
+        props.hideEntry ? directory().filter((entry) => !props.hideEntry!(entry)) : directory()
+      }
       busy={props.busy}
       onOpenMachinePage={props.onOpenMachinePage}
       onReconnect={(route) => {
@@ -620,12 +653,22 @@ export function MachinesPane(props: {
   const body = () => (
     <>
       <Show when={props.readError}>
-        <p role="status" class="text-xs">
-          {props.readError}
-        </p>
+        {(message) =>
+          props.variant === 'settings' ? (
+            <EmptyDescription role="status">{message()}</EmptyDescription>
+          ) : (
+            <p role="status" class="text-xs">
+              {message()}
+            </p>
+          )
+        }
       </Show>
 
-      <Show when={!sheetOpen()}>{progress()}</Show>
+      <Show when={!sheetOpen() && (props.add.step !== 'idle' || (props.prompts ?? []).length > 0)}>
+        <div class={props.variant === 'settings' ? 'flex flex-col gap-2 p-4' : 'contents'}>
+          {progress()}
+        </div>
+      </Show>
 
       <Show when={sheetOpen()}>
         <AddMachineSheet
@@ -816,15 +859,12 @@ export function MachinesPane(props: {
         </section>
       }
     >
-      <SettingsSection
-        title="Your machines"
-        help={SETTINGS_HELP}
-        action={addButton()}
-        bodyLayout="content"
-        aria-label="Your machines"
+      <Show
+        when={props.frame}
+        fallback={<MachinesSection action={addButton()}>{body()}</MachinesSection>}
       >
-        <div class="dev-machines dev-machines--settings">{body()}</div>
-      </SettingsSection>
+        {(frame) => frame()({ action: addButton(), rows: body() })}
+      </Show>
     </Show>
   )
 }

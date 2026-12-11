@@ -879,9 +879,12 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
   await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
-  const panel = settingsPanel(page, 'Providers')
-  // Put the lead on Anthropic first, in Agent models, as a person would.
-  await panel.getByRole('combobox', { name: /^Lead\b/u }).click()
+  // Put the lead on Anthropic first, in Octy › Agent models, as a person would.
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('tab', { name: 'Octy', exact: true }).click()
+  await settingsPanel(page, 'Octy')
+    .getByRole('combobox', { name: /^Lead\b/u })
+    .click()
   await page
     .getByRole('option')
     .filter({ hasText: 'claude-sonnet-5-5' })
@@ -891,6 +894,8 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
     .poll(async () => (await modelState(page)).defaults.lead?.connectionRef)
     .toBe('mconn_seed_anthropic')
 
+  await settings.getByRole('tab', { name: 'Providers', exact: true }).click()
+  const panel = settingsPanel(page, 'Providers')
   await replaceOpenAiKey(page)
   await expect(
     panel.getByRole('status').filter({

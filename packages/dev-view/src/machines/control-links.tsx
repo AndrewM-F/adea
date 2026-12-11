@@ -5,11 +5,12 @@
  * so revoking here is what stops a peer, whichever way it connected.
  */
 import type { MachineControlGrant, MachineControlLink } from '@adea-ai/types/dev-runtime'
-import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
+import { HostKindIcon, HostRow } from '@adea-ai/workspace-nav/host-mark'
+import { AppWindow } from '@lucide/solid'
 import { For, Show, createSignal, onCleanup } from 'solid-js'
 
 import { createCurrentSignal } from '../current-signal'
@@ -24,8 +25,8 @@ import {
 
 const VIA_LABEL: Record<MachineControlGrant['via'], string> = {
   direct: 'Paired directly',
-  account: 'Your account',
-  ssh: 'SSH',
+  account: 'Through your account',
+  ssh: 'Over SSH',
 }
 
 const REVERSE_LABEL: Record<NonNullable<MachineControlLink['reverse']>, string> = {
@@ -34,12 +35,14 @@ const REVERSE_LABEL: Record<NonNullable<MachineControlLink['reverse']>, string> 
   refused: 'It did not take the offer to control this machine',
 }
 
-/** What a grant row says under the peer's name. */
+/**
+ * What a grant row says after the peer's name: how it connects, and whether this machine controls
+ * it too. Its key's code is left to the end, where the person compares it only if they need to.
+ */
 export function grantDescription(grant: MachineControlGrant): string {
-  const access = grant.access === 'full' ? 'Can run work' : 'Can read history'
-  const parts = [access, VIA_LABEL[grant.via]]
+  const parts = [grant.peerKind === 'session' ? 'Session' : 'Machine', VIA_LABEL[grant.via]]
   if (grant.direction === 'both') parts.push('Both ways')
-  if (grant.peerCode) parts.push(grant.peerCode)
+  if (grant.peerCode && !grant.peerLabel.includes(grant.peerCode)) parts.push(grant.peerCode)
   return parts.join(' · ')
 }
 
@@ -107,6 +110,22 @@ export function createControlLinksController(readContext: DevUtilityContextReade
   }
 }
 
+/** Why the section matters, behind its help icon. */
+const GRANTS_HELP =
+  'Machines and sessions listed here can send this machine work: run agents and terminals, or only read history. Revoke one to stop it, however it connected.'
+
+/** A grant's mark: a machine's kind, or a window for a browser, phone or app session. */
+function GrantIcon(props: { grant: MachineControlGrant }) {
+  return (
+    <Show
+      when={props.grant.peerKind === 'session'}
+      fallback={<HostKindIcon kind={props.grant.via === 'ssh' ? 'server' : 'desktop'} />}
+    >
+      <AppWindow aria-hidden="true" />
+    </Show>
+  )
+}
+
 export function ControlLinksPane(props: {
   grants: readonly MachineControlGrant[]
   links: readonly MachineControlLink[]
@@ -119,7 +138,7 @@ export function ControlLinksPane(props: {
     <>
       <SettingsSection
         title="Who can control this machine"
-        bodyLayout="content"
+        help={GRANTS_HELP}
         aria-label="Who can control this machine"
       >
         <Show
@@ -130,14 +149,24 @@ export function ControlLinksPane(props: {
             </EmptyDescription>
           }
         >
-          <ul aria-label="Machines that can control this one">
+          <ul
+            aria-label="Machines that can control this one"
+            class="flex flex-col divide-y divide-border"
+          >
             <For each={live()}>
               {(grant) => (
                 <li>
-                  <ListRowControl
-                    as="div"
-                    description={grantDescription(grant)}
-                    trailing={
+                  <HostRow
+                    icon={<GrantIcon grant={grant} />}
+                    title={grant.peerLabel}
+                    badges={
+                      <StatusChip
+                        label={grant.access === 'full' ? 'Can run work' : 'Can read history'}
+                        tone={grant.access === 'full' ? 'info' : 'neutral'}
+                      />
+                    }
+                    detail={grantDescription(grant)}
+                    actions={
                       <Button
                         type="button"
                         variant="outline"
@@ -149,9 +178,7 @@ export function ControlLinksPane(props: {
                         Revoke
                       </Button>
                     }
-                  >
-                    {grant.peerLabel}
-                  </ListRowControl>
+                  />
                 </li>
               )}
             </For>
@@ -162,29 +189,26 @@ export function ControlLinksPane(props: {
         </Show>
       </SettingsSection>
       <Show when={props.links.length > 0}>
-        <SettingsSection
-          title="This machine controls"
-          bodyLayout="content"
-          aria-label="This machine controls"
-        >
-          <ul aria-label="Machines this one controls">
+        <SettingsSection title="This machine controls" aria-label="This machine controls">
+          <ul aria-label="Machines this one controls" class="flex flex-col divide-y divide-border">
             <For each={props.links}>
               {(link) => (
                 <li>
-                  <ListRowControl
-                    as="div"
-                    {...(link.reverse ? { description: REVERSE_LABEL[link.reverse] } : {})}
-                  >
-                    <span class="flex items-center gap-2">
-                      {link.name}
-                      <Show when={link.direction === 'both'}>
-                        <StatusChip label="Both ways" tone="info" />
-                      </Show>
-                      <Show when={link.direction === 'it-controls-this'}>
-                        <StatusChip label="It controls this machine" tone="info" />
-                      </Show>
-                    </span>
-                  </ListRowControl>
+                  <HostRow
+                    icon={<HostKindIcon kind={link.via === 'ssh' ? 'server' : 'desktop'} />}
+                    title={link.name}
+                    badges={
+                      <>
+                        <Show when={link.direction === 'both'}>
+                          <StatusChip label="Both ways" tone="info" />
+                        </Show>
+                        <Show when={link.direction === 'it-controls-this'}>
+                          <StatusChip label="It controls this machine" tone="info" />
+                        </Show>
+                      </>
+                    }
+                    detail={link.reverse ? REVERSE_LABEL[link.reverse] : VIA_LABEL[link.via]}
+                  />
                 </li>
               )}
             </For>

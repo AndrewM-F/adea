@@ -791,6 +791,22 @@ export class AgentHqApiClient {
     return this.postJson(controlPlanePath(workspaceId, 'provider-keys/host/start'), {})
   }
 
+  /**
+   * The workspace machine's Pi host as Settings › Machines › Octy shows it: its status
+   * (`PiDeviceStatus`) and whether the person lets it run there.
+   */
+  async piHostSwitch(workspaceId: string): Promise<Readonly<{ status: string; enabled: boolean }>> {
+    return this.request(controlPlanePath(workspaceId, 'provider-keys/host'))
+  }
+
+  /** Turns the machine's Pi host on or off; answers its status after. */
+  async setPiHostEnabled(
+    workspaceId: string,
+    enabled: boolean
+  ): Promise<Readonly<{ status: string; enabled: boolean }>> {
+    return this.postJson(controlPlanePath(workspaceId, 'provider-keys/host'), { enabled })
+  }
+
   /** The secret travels in the body only, once; the response never carries it. */
   async createProviderKey(
     workspaceId: string,

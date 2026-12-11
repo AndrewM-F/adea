@@ -16,14 +16,14 @@ import {
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { providerName } from '@adea-ai/types/model-providers'
 import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
-import { Bot, CreditCard, Folder } from '@lucide/solid'
+import { Bot, Folder } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { readCostLatencyPreference } from './cost-latency-preference'
 import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
-import { payerConflict, payerLabel, payerOptions } from './lead-payer'
+import { octyDefaultPayer } from './octy-payer'
 import { rankSelectableModels } from './lead-model-ranking'
 import { leadEffortLevel, projectRoleModel, projectSelectableModels } from './lead-model-state'
 import { WorkspaceMachinePicker } from './machine-picker'
@@ -43,7 +43,6 @@ import {
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 
 const DEFAULT_MODEL = 'workspace-default'
-const ANY_PAYER = 'any'
 const NO_PROJECT = ''
 
 /** The lead conversation's marks: the workspace default runs on Pi Durable, so it wears Pi's. */
@@ -189,13 +188,9 @@ export function NewConversationSurface(props: {
       id,
       label: id === 'xhigh' ? 'Extra high' : id[0]!.toUpperCase() + id.slice(1),
     }))
-  // Who pays: a funding source the machine lists with ready models, or none asked for. The pick
-  // is sent with the first message and enforced by Adea at prepare; nothing here decides a payer.
-  const [chosenPayer, setChosenPayer] = createSignal<string>(ANY_PAYER)
-  const payers = createMemo(() => payerOptions(models()))
-  const payer = () =>
-    isLead() ? payers().find((option) => option.fundingSource === chosenPayer()) : undefined
-  const conflict = () => payerConflict(payer()?.fundingSource, chosenModel())
+  // Who pays: the machine's default from Settings › Machines › Octy, sent with the first message
+  // and enforced by Adea at prepare.
+  const payer = () => (isLead() ? octyDefaultPayer(props.workspaceId) : undefined)
   // Where it starts: one of the workspace's active projects, or none. This machine's own
   // workspaces keep their topics outside projects.
   const projectChoices = createMemo(() =>
@@ -209,7 +204,7 @@ export function NewConversationSurface(props: {
     const level =
       isLead() && picked && effectiveModel()?.thinkingLevels?.includes(picked) ? picked : undefined
     const model = isLead() ? (level ? effectiveModel() : chosenModel()) : undefined
-    const fundingSource = payer()?.fundingSource
+    const fundingSource = payer()
     return {
       ...(model ? { lead: level ? { ...model.choice, thinkingLevel: level } : model.choice } : {}),
       ...(fundingSource ? { payer: fundingSource } : {}),
@@ -282,7 +277,7 @@ export function NewConversationSurface(props: {
           draft={props.draft}
           onDraftChange={props.onDraftChange}
           placeholder={`Message ${name()}…`}
-          submissionContext={`${agent()?.id ?? ''}|${leadChoice()}|${chosenEffort() ?? ''}|${payer()?.fundingSource ?? ''}|${project()?.id ?? ''}`}
+          submissionContext={`${agent()?.id ?? ''}|${leadChoice()}|${chosenEffort() ?? ''}|${payer() ?? ''}|${project()?.id ?? ''}`}
           voice={props.voice}
           onSubmit={async (submission) => {
             const chosen = agent()
@@ -367,57 +362,6 @@ export function NewConversationSurface(props: {
                       </For>
                     </DropdownMenuRadioGroup>
                   </DropdownMenuGroup>
-                </ComposerPill>
-              </Show>
-              <Show when={isLead()}>
-                <ComposerPill
-                  label="Who pays"
-                  title="Who pays"
-                  icon={<CreditCard aria-hidden="true" />}
-                  value={payerLabel(payer()?.fundingSource)}
-                >
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>Who pays</DropdownMenuLabel>
-                    <DropdownMenuRadioGroup
-                      value={payer()?.fundingSource ?? ANY_PAYER}
-                      onChange={setChosenPayer}
-                    >
-                      <DropdownMenuRadioItem value={ANY_PAYER}>
-                        <span class="flex min-w-0 flex-col">
-                          <span>{payerLabel(undefined)}</span>
-                          <span class="text-muted-foreground truncate text-xs">
-                            Whoever pays for the lead model
-                          </span>
-                        </span>
-                      </DropdownMenuRadioItem>
-                      <For each={payers()} keyed={(option) => option.fundingSource}>
-                        {(option) => (
-                          <DropdownMenuRadioItem value={option().fundingSource}>
-                            <span class="flex min-w-0 flex-col">
-                              <span>{option().label}</span>
-                              <span class="text-muted-foreground truncate text-xs">
-                                {option().detail}
-                              </span>
-                            </span>
-                          </DropdownMenuRadioItem>
-                        )}
-                      </For>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuGroup>
-                  <Show when={conflict()}>
-                    {(text) => (
-                      <p
-                        role="status"
-                        class="text-warning px-2 py-1.5 text-xs"
-                        data-payer-conflict=""
-                      >
-                        {text()}
-                      </p>
-                    )}
-                  </Show>
-                  <p class="border-border text-muted-foreground mt-1 border-t px-2 pt-1.5 text-xs">
-                    ADEA holds the turn to this payer. You review the exact payer before it runs.
-                  </p>
                 </ComposerPill>
               </Show>
             </>

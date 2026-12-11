@@ -88,3 +88,72 @@ export function FolderHostMark(props: FolderHostMarkProps): JSX.Element {
     </Show>
   )
 }
+
+export type HostRowProps = {
+  /** The row's mark: a host kind's icon, or any 16px icon (a session's window). */
+  icon: JSX.Element
+  /** The machine's name, as the person knows it. */
+  title: string
+  /** Badges right after the name: its status, its role. */
+  badges?: JSX.Element
+  /** One muted line of detail after the badges (OS, version, how it is reached), truncated. */
+  detail?: string | undefined
+  /** The row's controls, at its end. */
+  actions?: JSX.Element
+  /** What opens under the row (an edit form, a confirmation); the row itself stays one line. */
+  children?: JSX.Element
+  /** Marks a muted row: a machine that is off, revoked or only seen nearby. */
+  muted?: boolean
+  'data-machine-id'?: string
+}
+
+/**
+ * One machine in a Settings table (Your machines, Who can control this machine): its mark, name,
+ * badges and detail on one line, its controls at the end. The mark sits in a 16px box centred on
+ * the name's line, so it lines up with the text however the row's controls wrap.
+ */
+export function HostRow(props: HostRowProps): JSX.Element {
+  return (
+    <div
+      data-slot="host-row"
+      data-machine-id={props['data-machine-id']}
+      class="flex flex-col gap-3 p-4"
+    >
+      <div class="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+        <span
+          data-slot="host-row-mark"
+          class={
+            props.muted
+              ? 'flex size-4 shrink-0 items-center justify-center text-muted-foreground/60 [&_svg]:size-4'
+              : 'flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4'
+          }
+        >
+          {props.icon}
+        </span>
+        <span class="flex min-w-0 flex-1 items-center gap-2">
+          <span data-slot="host-row-title" class="truncate text-sm font-medium">
+            {props.title}
+          </span>
+          {props.badges}
+          <Show when={props.detail}>
+            {(detail) => (
+              <span
+                data-slot="host-row-detail"
+                class="min-w-0 truncate text-sm text-muted-foreground"
+                title={detail()}
+              >
+                {detail()}
+              </span>
+            )}
+          </Show>
+        </span>
+        <Show when={props.actions}>
+          <span data-slot="host-row-actions" class="ms-auto flex shrink-0 items-center gap-1">
+            {props.actions}
+          </span>
+        </Show>
+      </div>
+      {props.children}
+    </div>
+  )
+}

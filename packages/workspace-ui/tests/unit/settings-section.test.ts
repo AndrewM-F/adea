@@ -40,6 +40,7 @@ describe('Adea settings sections', () => {
       'machine-execution',
       'machine-agents',
       'machine-providers',
+      'machine-octy',
       'machine-connections',
       'machine-permissions',
       'workspaces',
@@ -95,6 +96,7 @@ describe('Adea settings sections', () => {
       'machine-execution',
       'machine-agents',
       'machine-providers',
+      'machine-octy',
       'machine-connections',
       'machine-permissions',
     ] as const
@@ -105,6 +107,7 @@ describe('Adea settings sections', () => {
     expect(labelOf('machines')).toBe('Your machines')
     expect(labelOf('machine-execution')).toBe('Execution')
     expect(labelOf('machine-providers')).toBe('Providers')
+    expect(labelOf('machine-octy')).toBe('Octy')
     expect(labelOf('machine-connections')).toBe('Connections')
     expect(isMachineScopedSection('workspace-machines')).toBe(false)
     expect(settingsSectionHash('machine-execution')).toBe('#settings/machine-execution')

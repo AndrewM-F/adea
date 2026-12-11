@@ -28,6 +28,9 @@ export type ControlAccess = 'full' | 'view'
  * that controls the peer (a second grant, approved over there).
  */
 export type ControlDirection = 'it-controls-this' | 'both'
+/** What the peer is: another machine, or a browser, phone or app session. */
+export type ControlPeerKind = 'machine' | 'session'
+const PEER_KIND: ReadonlySet<string> = new Set(['machine', 'session'])
 /** How the peer reaches this machine. */
 export type ControlVia = 'direct' | 'account' | 'ssh'
 
@@ -38,6 +41,8 @@ export type ControlGrant = Readonly<{
   peerLabel: string
   /** The code the person compares (the peer key's fingerprint), when the peer has one. */
   peerCode?: string
+  /** Whether the peer is another machine or a browser, phone or app session; unknown on old grants. */
+  peerKind?: ControlPeerKind
   /** The workspace the peer's keyring entry belongs to (direct pairings have their own). */
   workspaceId: string
   access: ControlAccess
@@ -105,6 +110,7 @@ function parseGrant(value: unknown): ControlGrant | undefined {
     !VIA.has(item.via as string) ||
     !str(item.grantedAt, 64) ||
     (item.peerCode !== undefined && !str(item.peerCode, 128)) ||
+    (item.peerKind !== undefined && !PEER_KIND.has(item.peerKind as string)) ||
     (item.migrated !== undefined && item.migrated !== true) ||
     (item.revokedAt !== undefined && !str(item.revokedAt, 64))
   )
@@ -114,6 +120,7 @@ function parseGrant(value: unknown): ControlGrant | undefined {
     peerId: item.peerId,
     peerLabel: item.peerLabel,
     ...(item.peerCode === undefined ? {} : { peerCode: item.peerCode as string }),
+    ...(item.peerKind === undefined ? {} : { peerKind: item.peerKind as ControlPeerKind }),
     workspaceId: item.workspaceId,
     access: item.access as ControlAccess,
     direction: item.direction as ControlDirection,
@@ -245,6 +252,25 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
       if (!found) throw new ControlGrantStoreError('CONTROL_GRANT_UNKNOWN')
       if (found.direction === direction) return found
       const next: ControlGrant = { ...found, direction }
+      write({ ...file, grants: file.grants.map((grant) => (grant.id === id ? next : grant)) })
+      return next
+    },
+    /**
+     * Names one grant's peer as the person knows it (the machine's name), in place of the code it
+     * was first listed under. Only the label and kind change; access and revocation stay as they are.
+     */
+    describe(id: string, peer: Readonly<{ peerLabel: string; peerKind?: ControlPeerKind }>) {
+      const file = read()
+      const found = file.grants.find((grant) => grant.id === id)
+      if (!found) throw new ControlGrantStoreError('CONTROL_GRANT_UNKNOWN')
+      const peerLabel = peer.peerLabel.slice(0, 128)
+      if (found.peerLabel === peerLabel && found.peerKind === (peer.peerKind ?? found.peerKind))
+        return found
+      const next: ControlGrant = {
+        ...found,
+        peerLabel,
+        ...(peer.peerKind ? { peerKind: peer.peerKind } : {}),
+      }
       write({ ...file, grants: file.grants.map((grant) => (grant.id === id ? next : grant)) })
       return next
     },

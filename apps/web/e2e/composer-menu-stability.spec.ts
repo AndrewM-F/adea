@@ -9,7 +9,7 @@ import {
 // when I click dropdowns like on the agent view input the dropdown menus immediately close", Dec 4).
 // A refresh of the machine's model list (a reconnect, a machine coming back online, a stale read
 // remounting) blanked the lead's models for the length of the read: the Reasoning pill unmounted
-// with its open menu, and the model and payer menus lost their rows. The machine presence read
+// with its open menu, and the model menu lost its rows. The machine presence read
 // rebuilt the machine menu's rows every 30 seconds.
 
 let harness: BundledHarnessServer | undefined
@@ -39,7 +39,7 @@ const tag = (locator: Locator) =>
 
 const refetchModels = (page: Page) => page.evaluate(() => window.composerLive.refetchModels())
 
-for (const pill of ['Model', 'Reasoning', 'Who pays', 'Machine that runs Octy']) {
+for (const pill of ['Model', 'Reasoning', 'Machine that runs Octy']) {
   test(`${pill}: the open menu stays open and keeps its rows through live refreshes`, async ({
     page,
   }) => {
@@ -77,7 +77,7 @@ test('the machine menu keeps the row under the pointer through a presence read',
   await expect(row).toBeFocused()
 })
 
-for (const pill of ['Model', 'Reasoning', 'Who pays', 'Machine that runs Octy']) {
+for (const pill of ['Model', 'Reasoning', 'Machine that runs Octy']) {
   test(`${pill}: the menu stays open while the pointer crosses a hover-focus pane`, async ({
     page,
   }) => {

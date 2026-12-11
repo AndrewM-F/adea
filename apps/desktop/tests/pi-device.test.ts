@@ -1343,6 +1343,27 @@ describe('Pi device manager', () => {
     expect(started).toHaveLength(4)
   })
 
+  test('turned off in Settings › Machines › Octy, the host stops and stays off until turned on', async () => {
+    let enabled = true
+    const { instance, started, stopped } = manager({
+      enabled: () => enabled,
+      credentialStore: (() => {
+        const store = createInMemoryVaultKeyStore()
+        store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+        return store
+      })(),
+    })
+    expect(await instance.reconcile()).toBe('running')
+    enabled = false
+    expect(await instance.reconcile()).toBe('disabled')
+    expect(stopped).toEqual(['relay', 'host'])
+    expect(await instance.reconcile()).toBe('disabled')
+    expect(started.filter((entry) => entry.startsWith('host'))).toHaveLength(1)
+    enabled = true
+    expect(await instance.reconcile()).toBe('running')
+    expect(started.filter((entry) => entry.startsWith('host'))).toHaveLength(2)
+  })
+
   test('a session refresh keeps the host and relay, and later rounds present the new credential', async () => {
     const { instance, state, started, stopped, syncInputs } = manager({
       credentialStore: (() => {

@@ -21,19 +21,17 @@ test.afterAll(async () => {
   await harness?.close()
 })
 
-type PickerLabel = 'Lead model' | 'Who pays'
+type PickerLabel = 'Lead model'
 
 /**
  * The composer-bar control for a role. The lead model is the shared ModelSelector, a group named
- * for the role whose trigger reads "Model: <current pick>"; Who pays is a pill named "Who pays: <pick>".
+ * for the role whose trigger reads "Model: <current pick>".
  * Delegated agents use the workspace's model for them, so the composer has no picker for it.
  */
 const picker = (page: Page, label: PickerLabel) =>
-  label === 'Who pays'
-    ? page.getByRole('button', { name: /^Who pays: / })
-    : page.getByRole('group', { name: label, exact: true }).getByRole('button')
+  page.getByRole('group', { name: label, exact: true }).getByRole('button')
 
-/** One row in an open picker, by its name: a searchable model list, or the payer menu. */
+/** One row in an open picker, by its name, in its searchable model list. */
 const option = (page: Page, name: string) =>
   page
     .locator('[role="option"], [role="menuitemradio"]')
@@ -177,30 +175,14 @@ test("the lead model list is searchable, ranked, and says each model's price and
   await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Default')
 })
 
-test('who pays lists the payers the machine offers, and the pick goes with the message', async ({
+test('the machine’s default payer goes with the message, and is still reviewed before the lead starts', async ({
   page,
 }) => {
+  // Who pays is set once in Settings › Machines › Octy; the composer offers no pill for it.
+  await page.addInitScript(() => localStorage.setItem('adea.octy-payer.fixture', 'byo_api'))
   await page.goto(`${url}?payers`)
-  await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Any payer')
-  await picker(page, 'Who pays').click()
-  await expect(
-    page.getByRole('menuitemradio').filter({ hasText: /^(Any payer|Your API key|ADEA credits)/ })
-  ).toHaveCount(3)
-  await expect(option(page, 'Your API key')).toContainText('scripted · account-a')
-  await expect(option(page, 'ADEA credits')).toContainText('scripted · account-b')
-  await option(page, 'Your API key').click()
-  await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Your API key')
-  // A lead model paid another way is flagged before anything is sent: Adea would refuse it.
-  await pick(page, 'Lead model', 'model-b')
-  await picker(page, 'Who pays').click()
-  await expect(page.locator('[data-payer-conflict]')).toHaveText(
-    'model-b is paid with adea credits, so Adea will refuse to prepare this turn. Pick a model paid with your api key.'
-  )
-  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: /^Who pays: / })).toHaveCount(0)
   await pick(page, 'Lead model', 'model-a')
-  await picker(page, 'Who pays').click()
-  await expect(page.locator('[data-payer-conflict]')).toHaveCount(0)
-  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved payer')).toHaveText(
     JSON.stringify({ fundingSource: 'byo_api' })
@@ -216,11 +198,8 @@ test('who pays lists the payers the machine offers, and the pick goes with the m
   await expect(page.getByLabel('Lead starts')).toHaveText('1')
 })
 
-test('choosing any payer again sends none', async ({ page }) => {
+test('with no default payer the message asks for none', async ({ page }) => {
   await page.goto(`${url}?payers`)
-  await pick(page, 'Who pays', 'ADEA credits')
-  await pick(page, 'Who pays', 'Any payer')
-  await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Any payer')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved payer')).toHaveText('null')
 })
