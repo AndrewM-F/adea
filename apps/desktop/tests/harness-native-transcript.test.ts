@@ -32,7 +32,13 @@ type Family = 'claude-code' | 'pi' | 'opencode' | 'codex' | 'gemini'
 
 function fixture(
   family: Family,
-  options: { acp?: boolean; env?: Record<string, string>; version?: string } = {}
+  options: {
+    acp?: boolean
+    env?: Record<string, string>
+    version?: string
+    /** A Sandbox session's guest, as the sandbox provider names it. */
+    sandbox?: Readonly<{ guestPath: string; claudeHome?: string }> | null
+  } = {}
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-native-log-'))
   dirs.push(dataDir)
@@ -126,6 +132,9 @@ function fixture(
       session = next
     },
     resolveWorktreeRoot: () => dataDir,
+    ...(options.sandbox !== undefined ? { sandboxHarnessView: () => options.sandbox } : {}),
+    designMcpServers: () =>
+      [{ name: 'design', command: '/host/only/design-mcp', args: [], env: {} }] as never,
     onNativeTranscriptItem: (event) => nativeItems.push(event),
     isolateNativeConfig: async () => ({ ok: true, args: [], env: options.env ?? {} }),
     acpDriver: {
@@ -315,6 +324,45 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
     expect(reply?.payload).toMatchObject({ messageId: 'msg_2', text: 'It printed hi.' })
     // The harness keeps running: nothing ended it.
     expect(kinds(events, run.id)).not.toContain('run.completed')
+    harness.quit(run)
+  })
+
+  test("Sandbox: Claude Code in the guest is followed through the shared ~/.claude, by the guest's folder", async () => {
+    const claudeHome = mkdtempSync(join(tmpdir(), 'adea-sandbox-claude-'))
+    dirs.push(claudeHome)
+    const guestPath = '/home/agent/workspace/project'
+    const harness = fixture('claude-code', { sandbox: { guestPath, claudeHome } })
+    const run = await harness.launch({ attachTerminal: true })
+    // The host's design MCP servers are programs a sandbox does not have.
+    expect(harness.terminals[0]!.args).not.toContain('--mcp-config')
+    expect(harness.terminals[0]!.args).toContain('--session-id')
+    const folder = join(claudeHome, 'projects', claudeProjectFolder(guestPath))
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(
+      join(folder, `${run.nativeConversationId}.jsonl`),
+      line({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'hello from the guest' } })
+    )
+    await until(async () => kinds(await harness.history(), run.id).includes('turn.user_input'))
+    const events = await harness.history()
+    expect(events.find((event) => event.kind === 'terminal.transcript_reference')).toBeDefined()
+    expect(harness.nativeItems[0]?.worktreeRoot).toBe(guestPath)
+    harness.quit(run)
+  })
+
+  test('Sandbox: without the shared folder, or before the guest is known, chat reads the screen', async () => {
+    for (const sandbox of [{ guestPath: '/home/agent/workspace/project' }, null]) {
+      const harness = fixture('claude-code', { sandbox })
+      const run = await harness.launch({ attachTerminal: true })
+      await Bun.sleep(150)
+      expect(kinds(await harness.history(), run.id)).not.toContain('terminal.transcript_reference')
+      harness.quit(run)
+    }
+  })
+
+  test('outside a sandbox the design MCP servers still reach the harness', async () => {
+    const harness = fixture('claude-code')
+    const run = await harness.launch({ attachTerminal: true })
+    expect(harness.terminals[0]!.args).toContain('--mcp-config')
     harness.quit(run)
   })
 

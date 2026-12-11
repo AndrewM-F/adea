@@ -103,16 +103,16 @@ describe('a create that loses its target', () => {
 
   test('Docker Sandboxes going away mid-create fails as unavailable and removes the sandbox once it answers', async () => {
     const { sbx, gate, store, sessions, session } = setup()
-    // `create` succeeded; the daemon is gone when the sandbox is detached.
+    // `create` succeeded; the daemon is gone when the guest is first asked.
     gate.mode = 'gone'
-    gate.failOn = 'run'
+    gate.failOn = 'exec'
     sessions.start(session)
     await sessions.settled('session-1')
     expect(await sessions.status('session-1')).toMatchObject({
       state: 'failed',
       failure: { code: 'sbx_unavailable' },
     })
-    expect(sbx.calls.map((call) => call[0])).toEqual(['create', 'run', 'rm'])
+    expect(sbx.calls.map((call) => call[0])).toEqual(['create', 'exec', 'rm'])
     expect(sbx.sandboxes.size).toBe(0)
     expect(store.get('session-1')).toBeUndefined()
     // Nothing is retried on its own: no second create once the daemon is back.
@@ -128,7 +128,7 @@ describe('a create whose cleanup fails too', () => {
     const name = sandboxName('session-1')
     // `create` made the sandbox; the daemon is gone for the detach, the cleanup and the listing.
     gate.mode = 'gone'
-    gate.failOn = ['run', 'rm', 'ls']
+    gate.failOn = ['exec', 'rm', 'ls']
     sessions.start(session)
     await sessions.settled('session-1')
     expect(await sessions.status('session-1')).toMatchObject({
@@ -160,7 +160,7 @@ describe('a create whose cleanup fails too', () => {
     const { sbx, gate, store, provider, sessions, session } = setup()
     const name = sandboxName('session-1')
     gate.mode = 'gone'
-    gate.failOn = ['run', 'rm', 'ls']
+    gate.failOn = ['exec', 'rm', 'ls']
     sessions.start(session)
     await sessions.settled('session-1')
     expect(store.get('session-1')?.state).toBe('creating')
@@ -177,7 +177,7 @@ describe('a create whose cleanup fails too', () => {
     const { sbx, gate, store, sessions, session } = setup()
     const name = sandboxName('session-1')
     gate.mode = 'gone'
-    gate.failOn = ['run', 'rm', 'ls']
+    gate.failOn = ['exec', 'rm', 'ls']
     sessions.start(session)
     await sessions.settled('session-1')
     // The daemon answers listings again, but `rm` still fails: no second create over it.

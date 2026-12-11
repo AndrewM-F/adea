@@ -121,8 +121,9 @@ export function fakeSbx(options: FakeOptions = {}) {
     }
     if (verb === 'create') {
       const name = rest[rest.indexOf('--name') + 1]!
+      // sbx 0.55 starts a sandbox as it creates it (checked on omarchy, Dec 11).
       sandboxes.set(name, {
-        state: 'stopped',
+        state: 'running',
         ports: new Set(),
         dirty: false,
         untracked: [],
@@ -179,16 +180,22 @@ export function fakeSbx(options: FakeOptions = {}) {
       if (command.join(' ') === 'git rev-parse --show-toplevel') return ok(`${top}\n`)
       const [, , script = '', , ...scriptArgs] = command
       guestScripts.push({ script, args: scriptArgs })
-      if (script.includes('/run/sandbox/source') || script.includes('git fetch -q "$4"'))
-        return ok(`${'a'.repeat(40)}\n${top}\n`)
+      // The checkout scripts print the login shell in the same call; a guest that cannot answer
+      // its login shell probe fails them.
+      const selection = (sha: string, path: string) =>
+        options.shellProbe === 'fails'
+          ? fail('sbx: the sandbox did not answer', 125)
+          : ok(`ADEA_LOGIN_SHELL=/bin/bash\n${sha}\n${path}\n`)
+      if (script.includes('git fetch -q "$3"') && script.includes('ADEA_LOGIN_SHELL='))
+        return selection('a'.repeat(40), top)
       // Folder and worktree sandboxes: the mount is the working folder, at its host path.
-      if (script.includes('safe.directory')) return ok(`${'c'.repeat(40)}\n${scriptArgs[0]}\n`)
+      if (script.includes('safe.directory')) return selection('c'.repeat(40), scriptArgs[0]!)
       if (script.includes('git clone')) {
         if (options.forgeClone === 'refused')
           return fail('fatal: could not read Username for https://gitlab.example', 128)
         if (options.forgeClone === 'blocked')
           return fail('fatal: unable to access: The requested URL returned error: 403', 128)
-        return ok(`${'b'.repeat(40)}\n/home/agent/workspace/workspace\n`)
+        return selection('b'.repeat(40), '/home/agent/workspace/workspace')
       }
       if (script.includes('getent passwd'))
         return options.shellProbe === 'fails'

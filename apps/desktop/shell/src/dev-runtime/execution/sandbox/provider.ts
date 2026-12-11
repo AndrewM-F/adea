@@ -72,6 +72,15 @@ const SANDBOX_MINIMUM_SBX = '0.55.0'
 /** Where the guest reads the main checkout in clone mode. */
 const GUEST_SOURCE = '/run/sandbox/source'
 
+/** Docker's Claude Code kit. */
+const CLAUDE_KIT = /^docker\.io\/sbx\/claude-mixin(?::|@|$)/
+/** Claude Code's folder for the guest user of Docker's shell kit (`agent`). */
+const GUEST_CLAUDE_HOME = '/home/agent/.claude'
+/** Separates the login shell from the rest of a guest answer. */
+const SHELL_MARK = 'ADEA_LOGIN_SHELL='
+/** Prints the guest user's login shell after `SHELL_MARK`, in the same call as the checkout. */
+const LOGIN_SHELL_LINE = `printf '${SHELL_MARK}%s\\n' "$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"`
+
 // ─── Capability ──────────────────────────────────────────────────────────────
 
 /** The Docker Sandboxes prerequisite as the machine's #330 service reports it. */
@@ -421,6 +430,13 @@ export type SandboxExecutionProviderInput = Readonly<{
   now?: () => Date
   /** Waits between reads of a restarted sandbox's remote; a timer when absent. */
   sleep?: (ms: number) => Promise<void>
+  /**
+   * This computer's one Claude Code folder for every sandbox (owner-only, never the person's own
+   * `~/.claude`): mounted as the guest's `~/.claude` in each sandbox that has the Claude Code kit,
+   * so a `/login` in one sandbox signs in all of them, and its session logs (which chat follows)
+   * are on this host. Without it each sandbox keeps its own sign-in.
+   */
+  claudeHome?: string
 }>
 
 export type SandboxExecutionProvider = ExecutionProvider &
@@ -430,6 +446,12 @@ export type SandboxExecutionProvider = ExecutionProvider &
     storedContext(sessionId: string): SessionExecutionContext | undefined
     /** The branch the session's sandbox works on in its guest, while ADEA keeps its record. */
     storedBranch(sessionId: string): string | undefined
+    /**
+     * Where a harness in the session's sandbox keeps its session, seen from this host: the guest
+     * folder it runs in, and the shared Claude Code folder when the sandbox mounts it. Undefined
+     * until the guest named its folder.
+     */
+    harnessView(sessionId: string): Readonly<{ guestPath: string; claudeHome?: string }> | undefined
     status(context: SessionExecutionContext): Promise<SandboxSessionStatus>
     /** Starts a stopped sandbox again; its panes start fresh. */
     restart(context: SessionExecutionContext): Promise<SessionExecutionContext>
@@ -582,6 +604,18 @@ export function createSandboxExecutionProvider(
   const freePort = input.freePort ?? defaultFreePort
   /** Sessions whose create is running in this process: reconcile leaves their records alone. */
   const inFlight = new Set<string>()
+
+  /** The shared Claude Code folder, made owner-only on first use; undefined when it cannot be. */
+  function sharedClaudeHome(): string | undefined {
+    const dir = input.claudeHome
+    if (!dir || !dir.startsWith('/') || dir.includes(':') || dir.includes(',')) return undefined
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      return statSync(dir).isDirectory() ? dir : undefined
+    } catch {
+      return undefined
+    }
+  }
 
   function save(record: SandboxRecord, changes: Partial<SandboxRecord>): SandboxRecord {
     const next: SandboxRecord = { ...record, ...changes, updatedAt: now().toISOString() }
@@ -785,18 +819,24 @@ export function createSandboxExecutionProvider(
     }
     // The chosen harnesses: Docker's agent kits, layered on the shell sandbox.
     const kitArgs = kits.flatMap((kit) => ['--kit', safeKit(kit)])
+    // One Claude Code sign-in for every sandbox on this computer: an extra `host:guest` mount
+    // after the workspace (sbx 0.55 takes `--mount` only for a path a kit declares). A `forge`
+    // sandbox has no workspace mount to put it after, so it keeps its own sign-in.
+    const claudeHome =
+      record.source !== 'forge' && kits.some((kit) => CLAUDE_KIT.test(kit))
+        ? sharedClaudeHome()
+        : undefined
+    const shared = claudeHome ? [`${claudeHome}:${GUEST_CLAUDE_HOME}`] : []
+    if (claudeHome) record = save(record, { claudeHome })
+    // `sbx create` starts the sandbox, detached: it keeps running when every client is gone.
     const created = await sbx(
       record.source === 'clone'
-        ? ['create', '--clone', '--name', name, ...kitArgs, 'shell', record.basePath]
-        : ['create', '--name', name, ...kitArgs, 'shell', ...mounts],
+        ? ['create', '--clone', '--name', name, ...kitArgs, 'shell', record.basePath, ...shared]
+        : ['create', '--name', name, ...kitArgs, 'shell', ...mounts, ...shared],
       600_000
     )
     if (created.exitCode !== 0)
       throw failure(classifySbxFailure(outputOf(created)), outputOf(created))
-    // Detached for good: it keeps running when every client is gone.
-    const detached = await sbx(['run', '-d', '--name', name], 300_000)
-    if (detached.exitCode !== 0)
-      throw failure(classifySbxFailure(outputOf(detached)), outputOf(detached))
 
     let selected: SbxResult
     if (record.source === 'folder' || record.source === 'worktree') {
@@ -808,6 +848,7 @@ export function createSandboxExecutionProvider(
           'set -e',
           'git config --global --add safe.directory "$1"',
           'cd "$1"',
+          LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
         ].join('\n'),
@@ -815,21 +856,19 @@ export function createSandboxExecutionProvider(
         300_000
       )
     } else if (record.source === 'clone') {
-      const top = await sbx(['exec', name, 'git', 'rev-parse', '--show-toplevel'])
-      const workdir = lastLine(top.stdout)
-      if (top.exitCode !== 0 || !workdir.startsWith('/'))
-        throw failure(classifySbxFailure(outputOf(top)), outputOf(top))
+      // One guest call: each `sbx exec` costs a round trip into the sandbox.
       selected = await guest(
         name,
         [
           'set -e',
-          'cd "$1"',
-          'if [ -n "$2" ]; then git fetch -q "$4" "$2"; git checkout -q -B "$3" FETCH_HEAD',
-          'else git checkout -q -B "$3"; fi',
+          'cd "$(git rev-parse --show-toplevel)"',
+          'if [ -n "$1" ]; then git fetch -q "$3" "$1"; git checkout -q -B "$2" FETCH_HEAD',
+          'else git checkout -q -B "$2"; fi',
+          LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
         ].join('\n'),
-        [workdir, record.ref ?? '', record.branch, GUEST_SOURCE],
+        [record.ref ?? '', record.branch, GUEST_SOURCE],
         300_000
       )
     } else {
@@ -842,6 +881,7 @@ export function createSandboxExecutionProvider(
           'cd "$2"',
           'if [ -n "$3" ]; then git fetch -q origin "$3"; git checkout -q -B "$4" FETCH_HEAD',
           'else git checkout -q -B "$4"; fi',
+          LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
         ].join('\n'),
@@ -861,9 +901,8 @@ export function createSandboxExecutionProvider(
 
     // The guest user's login shell, which each pane runs: pane tabs are named for it, not the
     // host's shell, and only bash gets ADEA's wrapper.
-    const login = await guest(name, 'getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true')
-    if (login.exitCode !== 0) throw failure(classifySbxFailure(outputOf(login)), outputOf(login))
-    const guestShell = guestShellName(lastLine(login.stdout))
+    const login = lines.find((line) => line.startsWith(SHELL_MARK))
+    const guestShell = guestShellName(login?.slice(SHELL_MARK.length) ?? '')
     return save(record, {
       state: 'running',
       guestPath,
@@ -1250,6 +1289,15 @@ export function createSandboxExecutionProvider(
     reconcile,
 
     resume,
+
+    harnessView(sessionId) {
+      const record = input.store.get(sessionId)
+      if (!record || record.state === 'removed' || !record.guestPath) return undefined
+      return {
+        guestPath: record.guestPath,
+        ...(record.claudeHome ? { claudeHome: record.claudeHome } : {}),
+      }
+    },
 
     storedBranch(sessionId) {
       const record = input.store.get(sessionId)
