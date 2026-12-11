@@ -101,8 +101,14 @@ export function isSemver(value: unknown): value is string {
 }
 
 function parseSemver(value: string) {
-  const [core, pre] = value.split('-', 2) as [string, string | undefined]
-  return { core: core.split('.').map(Number), pre }
+  const split = value.indexOf('-')
+  const core = split === -1 ? value : value.slice(0, split)
+  return { core: core.split('.'), pre: split === -1 ? undefined : value.slice(split + 1) }
+}
+
+function compareNumeric(left: string, right: string): number {
+  const byLength = left.length - right.length
+  return byLength === 0 ? (left === right ? 0 : left < right ? -1 : 1) : Math.sign(byLength)
 }
 
 /** Compares two semver strings; prereleases sort before their release. */
@@ -110,13 +116,25 @@ export function compareSemver(left: string, right: string): number {
   const a = parseSemver(left)
   const b = parseSemver(right)
   for (let index = 0; index < 3; index++) {
-    const delta = (a.core[index] ?? 0) - (b.core[index] ?? 0)
-    if (delta !== 0) return Math.sign(delta)
+    const order = compareNumeric(a.core[index] ?? '0', b.core[index] ?? '0')
+    if (order !== 0) return order
   }
   if (a.pre === b.pre) return 0
   if (a.pre === undefined) return 1
   if (b.pre === undefined) return -1
-  return a.pre < b.pre ? -1 : 1
+  const aFields = a.pre.split('.')
+  const bFields = b.pre.split('.')
+  for (let index = 0; index < Math.min(aFields.length, bFields.length); index++) {
+    const leftField = aFields[index]!
+    const rightField = bFields[index]!
+    if (leftField === rightField) continue
+    const leftNumeric = /^[0-9]+$/.test(leftField)
+    const rightNumeric = /^[0-9]+$/.test(rightField)
+    if (leftNumeric && rightNumeric) return compareNumeric(leftField, rightField)
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1
+    return leftField < rightField ? -1 : 1
+  }
+  return Math.sign(aFields.length - bFields.length)
 }
 
 /**
@@ -126,9 +144,36 @@ export function compareSemver(left: string, right: string): number {
  */
 export function isPackagePath(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 512) return false
-  if (value.startsWith('/') || /^[A-Za-z]:/.test(value)) return false
-  if (value.includes('\\') || value.includes('\0')) return false
-  return value.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+  // Keep one spelling on Windows as well as POSIX: no alternate streams, DOS device
+  // names or segments Windows would silently trim.
+  if (/[<>:"\\|?*]/.test(value)) return false
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code < 32 || code === 127) return false
+  }
+  return value
+    .split('/')
+    .every(
+      (segment) =>
+        segment !== '' &&
+        !/[. ]$/.test(segment) &&
+        !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(segment)
+    )
+}
+
+/** The first word is a package file, and only the host can supply a project root. */
+export function isSidecarCommand(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= 16 &&
+    isPackagePath(value[0]) &&
+    value.every(
+      (part) =>
+        typeof part === 'string' && part.length > 0 && part.length < 256 && !part.includes('\0')
+    ) &&
+    !value.slice(1).some((part) => part === '--root' || part.startsWith('--root='))
+  )
 }
 
 export function isPermissionGrant(value: unknown): value is AppPermissionGrant {
@@ -327,20 +372,11 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
     const value = raw.sidecar
     if (!isRecord(value) || !onlyKeys(value, ['command', 'runtime', 'scope']))
       return refuse('sidecar')
-    if (
-      !Array.isArray(value.command) ||
-      value.command.length === 0 ||
-      value.command.length > 16 ||
-      !value.command.every(
-        (part) => typeof part === 'string' && part.length > 0 && part.length < 256
-      ) ||
-      !isPackagePath(value.command[0])
-    )
-      return refuse('sidecar.command')
+    if (!isSidecarCommand(value.command)) return refuse('sidecar.command')
     if (value.runtime !== 'bun') return refuse('sidecar.runtime')
     if (value.scope !== 'project' && value.scope !== 'app') return refuse('sidecar.scope')
     sidecar = Object.freeze({
-      command: Object.freeze([...(value.command as string[])]),
+      command: Object.freeze([...value.command]),
       runtime: 'bun',
       scope: value.scope,
     })

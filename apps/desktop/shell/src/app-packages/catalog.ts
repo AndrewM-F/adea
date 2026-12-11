@@ -130,20 +130,32 @@ const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 
 function isUrlOrPath(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 2048) return false
+  if (value.trim() !== value || value.includes('\\') || value.includes('#')) return false
   if (value.startsWith('https://')) {
     try {
-      const url = new URL(value)
-      return url.protocol === 'https:' && url.username === '' && url.password === ''
+      downloadableUrl(new URL(value))
+      return true
     } catch {
       return false
     }
   }
-  // A relative path below the catalog's own location: no scheme, no `..`, no leading slash.
-  return (
-    !/^[a-z][a-z0-9+.-]*:/i.test(value) &&
-    !value.startsWith('/') &&
-    !value.split('/').includes('..')
-  )
+  // Resolve relative paths only below the catalog directory, including URL-escaped segments.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return false
+  try {
+    const base = new URL('https://catalog.invalid/apps/catalog.json')
+    const resolved = new URL(value, base)
+    const path = decodeURIComponent(value.split('?')[0] ?? '')
+    return (
+      resolved.origin === base.origin &&
+      resolved.pathname.startsWith('/apps/') &&
+      path !== '' &&
+      !path.startsWith('/') &&
+      !path.includes('\\') &&
+      !path.split('/').some((part) => part === '..' || part === '.')
+    )
+  } catch {
+    return false
+  }
 }
 
 function isTimestamp(value: unknown): value is string {
@@ -182,7 +194,13 @@ function parseEntry(raw: unknown): CatalogEntry | null {
   if (!isAppId(raw.id) || !isSemver(raw.version) || !isSemver(raw.minAdea)) return null
   if (!text(raw.name, 40) || !text(raw.publisher, 80) || !text(raw.description, 200)) return null
   if (raw.kind !== 'module' && raw.kind !== 'content') return null
-  if (!Array.isArray(raw.permissions) || !raw.permissions.every(isPermissionGrant)) return null
+  if (
+    !Array.isArray(raw.permissions) ||
+    raw.permissions.length > 16 ||
+    !raw.permissions.every(isPermissionGrant) ||
+    new Set(raw.permissions).size !== raw.permissions.length
+  )
+    return null
   if (!isUrlOrPath(raw.url)) return null
   if (typeof raw.sha256 !== 'string' || !HEX64.test(raw.sha256)) return null
   if (typeof raw.manifestSha256 !== 'string' || !HEX64.test(raw.manifestSha256)) return null
@@ -194,7 +212,8 @@ function parseEntry(raw: unknown): CatalogEntry | null {
     raw.icon !== undefined &&
     (!isUrlOrPath(raw.icon) ||
       !/\.(?:png|svg)$/i.test(raw.icon) ||
-      !HEX64.test(String(raw.iconSha256)))
+      typeof raw.iconSha256 !== 'string' ||
+      !HEX64.test(raw.iconSha256))
   )
     return null
   return Object.freeze({
@@ -211,7 +230,7 @@ function parseEntry(raw: unknown): CatalogEntry | null {
     bytes: raw.bytes as number,
     unpackedBytes: raw.unpackedBytes as number,
     manifestSha256: raw.manifestSha256,
-    ...(raw.defaultInstall ? { defaultInstall: true } : {}),
+    ...(typeof raw.defaultInstall === 'boolean' ? { defaultInstall: raw.defaultInstall } : {}),
     ...(typeof raw.icon === 'string'
       ? { icon: raw.icon, iconSha256: raw.iconSha256 as string }
       : {}),
@@ -337,16 +356,20 @@ export function verifyCatalog(
     keys: readonly CatalogKey[]
     now?: number
     lastSequence?: number
+    /** Digest accepted at that sequence, when recorded by this version of the host. */
+    lastDigest?: string
   }>
 ): CatalogVerification {
   const signed = parseSignedCatalog(raw)
   if (!signed) return { ok: false, code: 'catalog_invalid' }
   if (signed.catalog.source !== options.source) return { ok: false, code: 'wrong_source' }
-  if (options.keys.length === 0)
+  if (options.keys.length === 0) {
+    if (options.lastSequence !== undefined) return { ok: false, code: 'signature_invalid' }
     return {
       ok: true,
       value: { catalog: signed.catalog, verified: false, digest: catalogDigest(signed.catalog) },
     }
+  }
   if (signed.keyId === undefined) return { ok: false, code: 'signature_invalid' }
   const key = options.keys.find((candidate) => candidate.keyId === signed.keyId)
   if (!key) return { ok: false, code: 'untrusted_key' }
@@ -356,22 +379,24 @@ export function verifyCatalog(
   if (issued - ISSUED_SKEW_MS > now) return { ok: false, code: 'not_yet_valid' }
   const { expiresAt } = signed.catalog
   if (expiresAt !== undefined && Date.parse(expiresAt) <= now) return { ok: false, code: 'expired' }
-  if (options.lastSequence !== undefined && signed.catalog.sequence < options.lastSequence)
+  const digest = catalogDigest(signed.catalog)
+  if (
+    options.lastSequence !== undefined &&
+    (signed.catalog.sequence < options.lastSequence ||
+      (signed.catalog.sequence === options.lastSequence &&
+        options.lastDigest !== undefined &&
+        digest !== options.lastDigest))
+  )
     return { ok: false, code: 'rolled_back' }
   return {
     ok: true,
-    value: {
-      catalog: signed.catalog,
-      keyId: signed.keyId,
-      verified: true,
-      digest: catalogDigest(signed.catalog),
-    },
+    value: { catalog: signed.catalog, keyId: signed.keyId, verified: true, digest },
   }
 }
 
 /** Whether a catalog revokes this exact installed version. */
 export function isRevoked(
-  catalog: CatalogBody,
+  catalog: Pick<CatalogBody, 'revoked'>,
   id: string,
   version: string
 ): CatalogRevocation | null {

@@ -18,6 +18,9 @@ import { createGunzip } from 'node:zlib'
 import { isPackagePath } from './manifest'
 
 const BLOCK = 512
+const MAX_EXTENDED_HEADER_BYTES = 64 * 1024
+const MAX_METADATA_BYTES = 16 * 1024 * 1024
+const MAX_END_PADDING_BYTES = 1024 * 1024
 
 export type UnpackLimits = Readonly<{ maxBytes: number; maxFiles: number }>
 
@@ -64,17 +67,30 @@ function checksumValid(header: Buffer): boolean {
 }
 
 function parsePax(data: Buffer): Record<string, string> {
-  const records: Record<string, string> = {}
+  const records: Record<string, string> = Object.create(null)
   let offset = 0
   while (offset < data.length) {
     const space = data.indexOf(0x20, offset)
-    if (space === -1) break
-    const length = Number.parseInt(data.subarray(offset, space).toString('ascii'), 10)
-    if (!Number.isSafeInteger(length) || length <= 0 || offset + length > data.length)
+    const digits = data.subarray(offset, space === -1 ? offset : space).toString('ascii')
+    const length = Number(digits)
+    const next = offset + length
+    if (
+      !/^[1-9][0-9]*$/.test(digits) ||
+      !Number.isSafeInteger(length) ||
+      next <= space + 2 ||
+      next > data.length ||
+      data[next - 1] !== 0x0a
+    )
       throw new UnpackError('archive_corrupt', 'pax record')
-    const record = data.subarray(space + 1, offset + length - 1).toString('utf8')
+    const record = data.subarray(space + 1, next - 1).toString('utf8')
     const equals = record.indexOf('=')
-    if (equals > 0) records[record.slice(0, equals)] = record.slice(equals + 1)
+    if (equals <= 0) throw new UnpackError('archive_corrupt', 'pax record')
+    const key = record.slice(0, equals)
+    if (key === 'path' || key === 'size') {
+      if (Object.hasOwn(records, key))
+        throw new UnpackError('archive_corrupt', 'duplicate pax field')
+      records[key] = record.slice(equals + 1)
+    }
     offset += length
   }
   return records
@@ -92,16 +108,16 @@ export async function unpackTarGz(
 ): Promise<readonly UnpackedFile[]> {
   // Pass 1 collects headers and decides whether to strip a shared top folder; pass 2 writes.
   // Two passes keep the stripping decision honest without buffering file bodies.
-  const names: string[] = []
+  const entries: Entry[] = []
   await walk(archive, limits, (entry) => {
-    names.push(entry.name)
+    entries.push(entry)
   })
-  const top = sharedTopFolder(names)
+  const top = sharedTopFolder(entries)
 
   mkdirSync(destination, { recursive: false, mode: 0o755 })
   const written = new Map<string, UnpackedFile>()
   const folders = new Set<string>()
-  let current: { fd: number; path: string; remaining: number } | null = null
+  let current: { fd: number; remaining: number } | null = null
 
   await walk(
     archive,
@@ -124,11 +140,13 @@ export async function unpackTarGz(
       const fd = openSync(target, 'wx', executable ? 0o755 : 0o644)
       written.set(path, Object.freeze({ path, bytes: entry.size, executable }))
       if (entry.size === 0) closeSync(fd)
-      else current = { fd, path, remaining: entry.size }
+      else current = { fd, remaining: entry.size }
     },
     (chunk) => {
       if (!current) return
-      writeSync(current.fd, chunk)
+      let writtenBytes = 0
+      while (writtenBytes < chunk.length)
+        writtenBytes += writeSync(current.fd, chunk, writtenBytes, chunk.length - writtenBytes)
       current.remaining -= chunk.length
       if (current.remaining === 0) {
         closeSync(current.fd)
@@ -141,13 +159,14 @@ export async function unpackTarGz(
   return [...written.values()]
 }
 
-function sharedTopFolder(names: readonly string[]): string | null {
-  const firsts = new Set(names.map((name) => name.split('/')[0]))
-  if (firsts.size !== 1) return null
-  const [first] = firsts
-  if (!first || !names.every((name) => name === first || name.startsWith(`${first}/`))) return null
-  // A single file at the root is not a folder to strip.
-  return names.some((name) => name.startsWith(`${first}/`)) ? first : null
+function sharedTopFolder(entries: readonly Entry[]): string | null {
+  const first = entries[0]?.name.split('/')[0]
+  if (!first || !entries.some((entry) => entry.name.startsWith(`${first}/`))) return null
+  return entries.every(
+    (entry) => entry.name.startsWith(`${first}/`) || (entry.name === first && entry.type === '5')
+  )
+    ? first
+    : null
 }
 
 /** Parses the archive, calling `onEntry` per file or folder and `onData` with each file body chunk. */
@@ -160,11 +179,16 @@ async function walk(
   let pending: Buffer = Buffer.alloc(0)
   let total = 0
   let files = 0
+  let headers = 0
+  let metadataBytes = 0
+  let endPadding = 0
+  let rootSeen = false
   let body: {
     remaining: number
     padding: number
     capture: Buffer[] | null
     entry: Entry | null
+    kind?: 'L' | 'x' | 'g'
   } | null = null
   let longName: string | null = null
   let pax: Record<string, string> = {}
@@ -186,7 +210,7 @@ async function walk(
         if (pending.length < body.padding) return
         pending = pending.subarray(body.padding)
         const captured = body.capture ? Buffer.concat(body.capture) : null
-        const kind = body.entry === null && captured ? (body as { kind?: string }).kind : undefined
+        const { kind } = body
         body = null
         if (captured && kind === 'L') longName = cString(captured)
         else if (captured && kind === 'x') pax = parsePax(captured)
@@ -196,9 +220,15 @@ async function walk(
       const header = pending.subarray(0, BLOCK)
       pending = pending.subarray(BLOCK)
       if (header.every((byte) => byte === 0)) {
+        if (longName !== null || Object.keys(pax).length > 0)
+          throw new UnpackError('archive_corrupt', 'orphan extended header')
         ended = true
         return
       }
+      headers += 1
+      // Each file may have a directory and extended headers. Bound all header work, not just files.
+      if (headers > limits.maxFiles * 4 + 32)
+        throw new UnpackError('archive_too_large', 'too many headers')
       if (!checksumValid(header)) throw new UnpackError('archive_corrupt', 'header checksum')
       const type = String.fromCharCode(header[156] ?? 0) || '0'
       let size = octal(header.subarray(124, 136))
@@ -206,12 +236,18 @@ async function walk(
       const padding = (BLOCK - (size % BLOCK)) % BLOCK
 
       if (type === 'L' || type === 'x' || type === 'g') {
-        if (size > 64 * 1024) throw new UnpackError('archive_corrupt', 'extended header too large')
-        const capture: Buffer[] = []
-        body = Object.assign(
-          { remaining: size, padding, capture: type === 'g' ? null : capture, entry: null },
-          { kind: type }
-        )
+        if (size > MAX_EXTENDED_HEADER_BYTES)
+          throw new UnpackError('archive_corrupt', 'extended header too large')
+        metadataBytes += size
+        if (metadataBytes > MAX_METADATA_BYTES)
+          throw new UnpackError('archive_too_large', 'too much metadata')
+        body = {
+          remaining: size,
+          padding,
+          capture: type === 'g' ? null : [],
+          entry: null,
+          kind: type,
+        }
         continue
       }
       if (type === '1' || type === '2')
@@ -224,18 +260,21 @@ async function walk(
       let name = pax.path ?? longName ?? (prefix ? `${prefix}/${shortName}` : shortName)
       if (pax.size !== undefined) {
         size = Number(pax.size)
-        if (!Number.isSafeInteger(size) || size < 0)
+        if (!/^[0-9]+$/.test(pax.size) || !Number.isSafeInteger(size))
           throw new UnpackError('archive_corrupt', 'pax size')
       }
       longName = null
       pax = {}
-      name = name.replace(/^\.\//, '')
       const isFolder = type === '5'
-      if (isFolder) name = name.replace(/\/+$/, '')
-      if (name === '' || name === '.') {
-        body = { remaining: 0, padding: 0, capture: null, entry: null }
+      if (isFolder && size !== 0) throw new UnpackError('archive_corrupt', 'directory has data')
+      if (isFolder && (name === '.' || name === './')) {
+        if (rootSeen) throw new UnpackError('archive_duplicate', name)
+        rootSeen = true
         continue
       }
+      name = name.replace(/^\.\//, '')
+      if (isFolder) name = name.replace(/\/$/, '')
+      if (!isPackagePath(name)) throw new UnpackError('archive_path', name)
       if (!isFolder) {
         files += 1
         total += size
@@ -258,14 +297,26 @@ async function walk(
     }
   }
 
-  const stream = createReadStream(archive).pipe(createGunzip())
-  for await (const chunk of stream as AsyncIterable<Buffer>) {
-    pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
-    consume()
-    if (ended) {
-      stream.destroy()
-      break
+  const input = createReadStream(archive)
+  const stream = input.pipe(createGunzip())
+  input.on('error', (error) => stream.destroy(error))
+  try {
+    for await (const chunk of stream as AsyncIterable<Buffer>) {
+      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
+      consume()
+      if (!ended) continue
+      // Read through the gzip checksum and permit only a bounded, zero-padded tar trailer.
+      endPadding += pending.length
+      if (endPadding > MAX_END_PADDING_BYTES)
+        throw new UnpackError('archive_too_large', 'too much trailing padding')
+      if (pending.some((byte) => byte !== 0))
+        throw new UnpackError('archive_corrupt', 'data after end of archive')
+      pending = Buffer.alloc(0)
     }
+  } finally {
+    input.destroy()
+    stream.destroy()
   }
-  if (!ended && (body || pending.length > 0)) throw new UnpackError('archive_corrupt', 'truncated')
+  if (!ended || endPadding < BLOCK || endPadding % BLOCK !== 0)
+    throw new UnpackError('archive_corrupt', 'truncated')
 }

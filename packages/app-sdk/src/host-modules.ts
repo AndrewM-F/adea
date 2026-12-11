@@ -1,7 +1,7 @@
 /**
  * The host's side of shared modules. Solid and @solidjs/web are imported by name, exactly the names
  * in shared-module-exports.ts, so the shell's bundle keeps only those (a namespace import would
- * keep all of Solid); the SDK modules and the shared @adea-ai/ui components are shared whole. Load this on demand, when the
+ * keep all of Solid); the SDK and UI modules publish the selected exports. Load this on demand, when the
  * first installed app loads. tests/unit/shared-module-exports.test.ts keeps it in step with the
  * table.
  */
@@ -231,6 +231,7 @@ import * as ui_composites_action_button from '@adea-ai/ui/components/composites/
 import * as ui_composites_list_row from '@adea-ai/ui/components/composites/list-row'
 import * as ui_layout_page from '@adea-ai/ui/components/layout/page'
 import * as ui_layout_sidebar_nav from '@adea-ai/ui/components/layout/sidebar-nav'
+import { SHARED_MODULE_EXPORTS } from './shared-module-exports'
 import { exposeSharedModules, type SharedModules } from './shared-modules'
 
 /**
@@ -424,7 +425,12 @@ export const HOST_MODULES: SharedModules = Object.freeze({
     Users: icon_Users,
     Wrench: icon_Wrench,
   }),
-  '@adea-ai/app-sdk': sdk,
+  // The live registry is owned by the shell. Its read API remains available to installed apps.
+  '@adea-ai/app-sdk': Object.freeze(
+    Object.fromEntries(
+      SHARED_MODULE_EXPORTS['@adea-ai/app-sdk'].map((name) => [name, sdk[name as keyof typeof sdk]])
+    )
+  ),
   '@adea-ai/app-sdk/define': define,
   '@adea-ai/app-sdk/host': host,
   '@adea-ai/app-sdk/settings': settings,

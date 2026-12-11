@@ -1,7 +1,8 @@
 /**
  * What an app can ask of Adea. The shell gives every app view an `AppHost` through context; apps
  * read it with the hooks below and never import the shell. Installed apps get the same host, with
- * each call checked against the permissions the user approved.
+ * host operations checked against the permissions the user approved. Installed modules share the
+ * page with Adea and sidecars run as the desktop user. Host grants do not isolate their code.
  *
  * Services are a typed bag the shell fills (`AppServices`). A package that owns a service declares
  * it by augmenting the interface, e.g. dev-view adds `devRuntime`:
@@ -229,7 +230,7 @@ export async function fetchFromSidecar(
   const headers = new Headers(init.headers)
   if (typeof token === 'string' && !headers.has('authorization'))
     headers.set('authorization', `Bearer ${token}`)
-  return fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers })
+  return fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers, redirect: 'error' })
 }
 
 /** A store in memory, for hosts that persist nothing (tests, previews, the web app). */
@@ -263,11 +264,15 @@ function memorySecrets(): AppSecrets {
   })
 }
 
-function systemClipboard(granted: (permission: string) => boolean): AppClipboard {
+function checkedClipboard(
+  granted: (permission: string) => boolean,
+  supplied?: AppClipboard
+): AppClipboard {
   const need = (permission: string) => {
     if (!granted(permission)) throw new AppHostError(`${permission} was not granted`)
-    if (!globalThis.navigator?.clipboard) throw new AppHostError('no clipboard here')
-    return globalThis.navigator.clipboard
+    const clipboard = supplied ?? globalThis.navigator?.clipboard
+    if (!clipboard) throw new AppHostError('no clipboard here')
+    return clipboard
   }
   return Object.freeze({
     readText: async () => need('clipboard-read').readText(),
@@ -289,7 +294,7 @@ export function createAppHost(
     app: input.app,
     granted,
     services: input.services ?? {},
-    project: input.project ?? (() => undefined),
+    project: () => (granted('project-files') ? input.project?.() : undefined),
     active: input.active ?? (() => true),
     mode: input.mode ?? (() => undefined),
     openExternal: input.openExternal,
@@ -297,7 +302,9 @@ export function createAppHost(
     canOpenApp: input.canOpenApp ?? (() => false),
     openSettings: input.openSettings ?? (() => {}),
     turnOff: input.turnOff ?? (() => {}),
-    notify: input.notify ?? (() => {}),
+    notify: (notice: AppNotice) => {
+      if (granted('notifications')) input.notify?.(notice)
+    },
     toolbarMount: input.toolbarMount ?? (() => undefined),
     settings: input.settings ?? (() => stored),
     setSetting:
@@ -315,7 +322,7 @@ export function createAppHost(
       ((path: string, init?: RequestInit, scope?: string) =>
         fetchFromSidecar(sidecar(scope), path, init)),
     assetUrl: input.assetUrl ?? (() => undefined),
-    clipboard: input.clipboard ?? systemClipboard(granted),
+    clipboard: checkedClipboard(granted, input.clipboard),
   })
 }
 
