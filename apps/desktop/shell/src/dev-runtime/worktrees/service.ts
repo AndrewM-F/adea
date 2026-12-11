@@ -39,6 +39,7 @@ import {
   provenManagedReposRoot,
 } from '../repos/managed'
 import { WorktreeError, type WorktreeErrorCode } from './errors'
+import { homeWorktreesRoot } from './location'
 import { mapWithConcurrency } from './concurrency'
 import { runGit, runGitChecked, gitRevParse } from './git-run'
 import {
@@ -312,7 +313,13 @@ function resolveBaseDir(input: { worktreeBaseDir: string; repoCanonicalRoot: str
   if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new WorktreeError('not_found', 'worktree base directory must be a real directory')
   }
-  return realpathSync(baseDir)
+  const real = realpathSync(baseDir)
+  // Again on the real path: a project's `.adea` that is a symlink must not turn the admitted
+  // `<project>/.adea/worktrees` into some other folder of the checkout.
+  if (!isSafeWorktreeBaseDir(real, realpathSync(input.repoCanonicalRoot))) {
+    throw new WorktreeError('dangerous_path', 'worktree base directory is a dangerous location')
+  }
+  return real
 }
 
 function sha256Text(text: string): string {
@@ -942,7 +949,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
           'a managed clone creates worktrees only under its managed worktree root'
         )
       }
-    } else if (baseDir === appOwnedBaseFor(repo)) {
+    } else if (baseDir === appOwnedBaseFor(repo) || inHomeWorktrees(baseDir)) {
       // No authorized folder sits above the repository (it was added on its own): its worktrees
       // live in Adea's own owner-only folder, the way Orca and T3 Code keep theirs. The repository
       // itself must still be under an active authorized root.
@@ -993,6 +1000,16 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
   }
 
   /** The app-owned worktree base of a repository, when it exists already (never created here). */
+  /** Worktree location › In your home folder: `~/.adea/worktrees` is ADEA's own, like the
+   *  app-owned base, so the repository's grant covers it. */
+  function inHomeWorktrees(baseDir: string): boolean {
+    try {
+      return isPathInside(realpathSync(homeWorktreesRoot()), baseDir)
+    } catch {
+      return false
+    }
+  }
+
   function appOwnedBaseFor(repo: RepoRecord): string | undefined {
     try {
       return realpathSync(join(dataDir, MANAGED_WORKTREES_DIR, repo.id))

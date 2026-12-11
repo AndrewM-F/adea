@@ -443,7 +443,7 @@ describe('Remove project, then add the same folder again', () => {
     }
   })
 
-  test('remove retires the app-owned worktrees and leaves no prepared checkout behind', async () => {
+  test("remove retires the project's worktrees and leaves no prepared checkout behind", async () => {
     const shell = await boot()
     try {
       // Exercise native worktrees even on a host with a supported GitButler binary.
@@ -451,11 +451,11 @@ describe('Remove project, then add the same folder again', () => {
         join(shell.dataDir, 'desktop-state', 'preferences.json'),
         JSON.stringify({ worktrees: 'on' })
       )
-      // Authorized on its own: its worktrees live in Adea's owner-only folder.
+      // Authorized on its own: its worktrees live in the project's own .adea/worktrees.
       const folder = gitFolder(shell.dataDir, 'alone')
       const first = await addProject(shell, folder)
       const repoId = first.primary.repoId
-      const managedBase = join(shell.dataDir, 'dev-runtime', 'managed-worktrees', repoId)
+      const managedBase = join(realpathSync(folder), '.adea', 'worktrees')
       const created = (await shell.run(
         commandFor('dev.worktree.create', SCOPE, {
           repoId,

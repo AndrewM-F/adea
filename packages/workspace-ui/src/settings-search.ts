@@ -116,7 +116,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ],
     ['Readiness', ['prerequisites', 'install', 'setup', 'gitbutler', 'requirements']],
     ['Projects', ['project override', 'project mode', 'per project']],
-    ['Worktree folder', ['worktree location', 'worktree path', 'directory', 'adea-worktrees']],
+    ['Worktree location', ['worktree folder', 'worktree path', 'directory', '.adea/worktrees']],
     ['Default shell', ['shell', 'zsh', 'bash', 'fish', 'powershell', 'login shell']],
   ],
   'machine-agents': [

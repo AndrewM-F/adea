@@ -250,6 +250,7 @@ describe('desktop workspace preferences boundary', () => {
       worktrees: 'auto',
       executionMode: null,
       worktreeCopyEnv: true,
+      worktreeLocation: 'project',
       worktreeFolder: '',
       sandboxSource: 'clone',
       sandboxHarnesses: ['claude-code', 'codex'],

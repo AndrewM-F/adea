@@ -16,6 +16,7 @@ import {
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { EXECUTION_MODE_LABELS, type ExecutionMode } from '@adea-ai/types/execution-mode'
 import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -37,7 +38,7 @@ import {
   Switch as SwitchCase,
 } from 'solid-js'
 
-import type { WorkspacePreferences } from './platform'
+import type { WorkspacePreferences, WorktreeLocation } from './platform'
 
 /** How often an install in progress re-reads the runtime's GitButler status. */
 export const GITBUTLER_INSTALL_POLL_MS = 700
@@ -63,22 +64,30 @@ export type SourceControlSettingsProps = {
 export type WorktreeFolderSettingProps = {
   /** Authorizes the picked folder through the runtime; omitted on the web. */
   gitbutler?: Pick<SourceControlGitButler, 'authorizeWorktreeFolder'>
-  /** Where new worktrees go; empty is the default under each project's folder. */
+  /** Where new worktrees go: in the project, in the home folder, or a picked folder. */
+  location: WorktreeLocation
+  /** The picked folder; empty unless `location` is custom. */
   worktreeFolder: string
-  onWorktreeFolderChange: (value: string) => Promise<unknown> | void
-  /** The desktop's native folder picker; without it the folder field has no Browse button. */
+  onWorktreeLocationChange: (location: WorktreeLocation, folder: string) => Promise<unknown> | void
+  /** The desktop's native folder picker; without it Choose folder… opens a path field. */
   pickFolder?: () => Promise<string | null>
   /** Lists folders for the folder field's typeahead (`dev.project.browse`). */
   browse?: PathBrowse
 }
 
-/**
- * Where worktrees go by default, as the runtime places them: `adea-worktrees` in the approved folder
- * above the project; a project added on its own has none, so ADEA keeps them in its own data
- * folder (adea#336).
- */
-export const DEFAULT_WORKTREE_FOLDER = '<folder above the project>/adea-worktrees/<repo>/<name>'
-const STANDALONE_WORKTREE_NOTE = 'A project added on its own keeps them in ADEA’s data folder.'
+/** The two folders ADEA offers, as the runtime places worktrees in them (./location in the shell). */
+const WORKTREE_LOCATION_PATHS: Readonly<Record<Exclude<WorktreeLocation, 'custom'>, string>> = {
+  project: '<project>/.adea/worktrees',
+  home: '~/.adea/worktrees/<project>',
+}
+
+const WORKTREE_LOCATION_LABELS: Readonly<Record<Exclude<WorktreeLocation, 'custom'>, string>> = {
+  project: 'In the project',
+  home: 'In your home folder',
+}
+
+/** The select's last entry: not a location, the action that picks one. */
+const CHOOSE_FOLDER = 'choose'
 
 /** The New worktree chord as the person has it bound (⌘⇧N by default). */
 const newWorktreeKeys = (): readonly string[] =>
@@ -454,20 +463,27 @@ export function SourceControlPanel(
 }
 
 /**
- * Where new worktrees go on this computer: a typed, listed or natively picked folder that the
- * runtime authorizes before its canonical path is saved. Settings › Machines › Execution shows it
- * for This computer, since the path only means something there.
+ * Where new worktrees go on this computer: inside the project (`.adea/worktrees`, the default, as
+ * Claude Code keeps `.claude/worktrees`), in `~/.adea/worktrees` beside ADEA's other files, or a
+ * folder the person chooses, which the runtime authorizes before its canonical path is saved.
+ * Settings › Machines › Execution shows it for This computer, since the path only means something
+ * there.
  */
 export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
   let disposed = false
   onCleanup(() => {
     disposed = true
   })
-  const folderLabel = () =>
-    props.worktreeFolder ? `${props.worktreeFolder}/<repo>/<name>` : DEFAULT_WORKTREE_FOLDER
+  const custom = () =>
+    props.location === 'custom' && props.worktreeFolder ? props.worktreeFolder : ''
+  const pattern = () =>
+    custom()
+      ? `${custom()}/<project>`
+      : WORKTREE_LOCATION_PATHS[props.location === 'home' ? 'home' : 'project']
   const [changingFolder, setChangingFolder] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string | null>(null)
-  /** What the folder field shows while it is typed in, before it is used. */
+  /** The typed path field, shown after Choose folder… where there is no native picker. */
+  const [typing, setTyping] = createSignal(false)
   const [typedFolder, setTypedFolder] = createSignal<string>()
   const useFolder = async (picked: string) => {
     const gitbutler = props.gitbutler
@@ -476,57 +492,85 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
     setFolderError(null)
     try {
       const canonical = await gitbutler.authorizeWorktreeFolder(picked.trim())
-      await props.onWorktreeFolderChange(canonical)
-      if (!disposed) setTypedFolder(undefined)
+      await props.onWorktreeLocationChange('custom', canonical)
+      if (!disposed) {
+        setTypedFolder(undefined)
+        setTyping(false)
+      }
     } catch (error) {
       if (!disposed) setFolderError(errorMessage(error, 'That folder could not be used.'))
     } finally {
       if (!disposed) setChangingFolder(false)
     }
   }
+  const choose = async (value: string) => {
+    setFolderError(null)
+    if (value === 'project' || value === 'home') {
+      setTyping(false)
+      await props.onWorktreeLocationChange(value, '')
+      return
+    }
+    if (value === 'custom') return
+    // Choose folder…: the native panel where there is one, else the path field.
+    if (!props.pickFolder) {
+      setTyping(true)
+      return
+    }
+    const picked = await props.pickFolder().catch(() => null)
+    if (picked && !disposed) await useFolder(picked)
+  }
+  const options = () => [
+    ...(['project', 'home'] as const).map((value) => ({
+      value,
+      label: `${WORKTREE_LOCATION_LABELS[value]} · ${WORKTREE_LOCATION_PATHS[value]}`,
+    })),
+    ...(custom() ? [{ value: 'custom', label: custom() }] : []),
+    { value: CHOOSE_FOLDER, label: 'Choose folder…' },
+  ]
+  /** The select shows the stored location; Choose folder… never stays selected. */
+  const selected = () => (custom() ? 'custom' : props.location === 'home' ? 'home' : 'project')
   return (
     <>
-      <SettingsRow label="Worktree folder">
-        <div class="flex min-w-0 items-center gap-2">
-          <div class="flex min-w-0 flex-col items-end gap-1">
-            {/* The shared path field: folder typeahead, and Browse for the native panel. */}
-            <Show when={props.gitbutler}>
-              <PathPicker
-                class="w-72 max-w-full"
-                size="sm"
-                aria-label="Worktree folder"
-                placeholder="<folder above the project>/adea-worktrees"
-                value={typedFolder() ?? props.worktreeFolder}
-                disabled={changingFolder()}
-                onValueChange={setTypedFolder}
-                onCommit={(path) => void useFolder(path)}
-                {...(props.browse ? { browse: props.browse } : {})}
-                {...(props.pickFolder ? { pick: props.pickFolder } : {})}
-              />
-            </Show>
-            <span
-              class="block min-w-0 max-w-full truncate font-mono text-xs text-muted-foreground"
-              data-slot="worktree-folder"
-              title={folderLabel()}
-            >
-              {folderLabel()}
-            </span>
-            <Show when={!props.worktreeFolder}>
-              <span class="text-xs text-muted-foreground" data-slot="worktree-folder-standalone">
-                {STANDALONE_WORKTREE_NOTE}
-              </span>
-            </Show>
-          </div>
-          <Show when={props.worktreeFolder}>
-            <Button
+      <SettingsRow
+        label="Worktree location"
+        help="Where new worktrees go on this computer. In the project, ADEA adds .adea/ to the repository's info/exclude so it never shows as a change."
+      >
+        <div class="flex min-w-0 flex-col items-end gap-1">
+          <NativeSelect
+            aria-label="Worktree location"
+            size="sm"
+            class="w-72 max-w-full"
+            value={selected()}
+            options={options()}
+            disabled={changingFolder() || !props.gitbutler}
+            onChange={(event) => {
+              const select = event.currentTarget
+              const value = select.value
+              // Choose folder… is an action: the select falls back to the stored location.
+              if (value === CHOOSE_FOLDER) select.value = selected()
+              void choose(value)
+            }}
+          />
+          <Show when={typing() && props.gitbutler}>
+            <PathPicker
+              class="w-72 max-w-full"
               size="sm"
-              variant="ghost"
+              aria-label="Worktree folder"
+              placeholder="/path/to/worktrees"
+              value={typedFolder() ?? ''}
               disabled={changingFolder()}
-              onClick={() => void props.onWorktreeFolderChange('')}
-            >
-              Reset
-            </Button>
+              onValueChange={setTypedFolder}
+              onCommit={(path) => void useFolder(path)}
+              {...(props.browse ? { browse: props.browse } : {})}
+            />
           </Show>
+          <span
+            class="block min-w-0 max-w-full truncate font-mono text-xs text-muted-foreground"
+            data-slot="worktree-folder"
+            title={`${pattern()}/<name>`}
+          >
+            {`${pattern()}/<name>`}
+          </span>
         </div>
       </SettingsRow>
       <Show when={folderError()}>
@@ -551,8 +595,9 @@ export function WorktreeFolderPanel(
   return (
     <WorktreeFolderSetting
       gitbutler={gitbutler()}
+      location={props.location}
       worktreeFolder={props.worktreeFolder}
-      onWorktreeFolderChange={props.onWorktreeFolderChange}
+      onWorktreeLocationChange={props.onWorktreeLocationChange}
       {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
       {...(browse() ? { browse: browse() } : {})}
     />

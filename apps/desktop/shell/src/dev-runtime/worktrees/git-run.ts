@@ -6,7 +6,7 @@
 // `GIT_OPTIONAL_LOCKS=0` so read paths never take the index lock. Time and
 // output budgets are enforced by the runner; the default child limits follow
 // the Dev Runtime limits registry (60 seconds and 10 MiB per git child).
-import { statSync } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { win32 } from 'node:path'
 import {
   childEnvPath,
@@ -83,6 +83,22 @@ export function gitChildEnv(
   }
 }
 
+/**
+ * A regular file this process may run. A `git` without its execute bit (a broken Homebrew keg) is
+ * skipped as a shell skips it, so the next one on PATH runs instead of every spawn failing EACCES.
+ * Windows has no execute bit: any regular file counts there.
+ */
+function isRunnableFile(path: string, platform: NodeJS.Platform): boolean {
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return false
+  if (platform === 'win32') return true
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Resolve a CLI executable by name for a spawn from this GUI process. A
  *  Dock-launched app inherits launchd's minimal PATH
  *  (/usr/bin:/bin:/usr/sbin:/sbin), so user-installed CLIs — Homebrew's
@@ -98,8 +114,7 @@ export function resolveCliExecutable(
   name: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = process.platform,
-  isFile: (path: string) => boolean = (path) =>
-    statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
+  isFile: (path: string) => boolean = (path) => isRunnableFile(path, platform)
 ): string | null {
   const home = envHome(env, platform)
   const pathDirs = splitPathList(envPath(env, platform), platform)
@@ -143,8 +158,7 @@ function windowsGitDirs(env: Readonly<Record<string, string | undefined>>): stri
 export function resolveGitExecutable(
   env: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = process.platform,
-  isFile: (path: string) => boolean = (path) =>
-    statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
+  isFile: (path: string) => boolean = (path) => isRunnableFile(path, platform)
 ): string | null {
   const found = resolveCliExecutable('git', env, platform, isFile)
   if (found || platform !== 'win32') return found

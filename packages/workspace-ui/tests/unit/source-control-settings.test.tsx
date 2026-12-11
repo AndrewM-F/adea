@@ -127,8 +127,12 @@ const status = (container: HTMLElement) =>
   container.querySelector('[data-slot="gitbutler-status"]')?.textContent
 const button = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === name)
-const browseButton = (container: HTMLElement) =>
-  container.querySelector<HTMLButtonElement>('button[aria-label="Browse for a folder"]')
+const locationSelect = (container: HTMLElement) =>
+  container.querySelector<HTMLSelectElement>('select[aria-label="Worktree location"]')!
+const pick = (select: HTMLSelectElement, value: string) => {
+  select.value = value
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+}
 const toggle = (container: HTMLElement, label: string) =>
   container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
 
@@ -170,14 +174,17 @@ function folderSetting(
   gitbutler: SourceControlGitButler,
   pickFolder?: () => Promise<string | null>
 ) {
+  const [location, setLocation] = createSignal<'project' | 'home' | 'custom'>('project')
   const [folder, setFolder] = createSignal('')
   const writes: unknown[] = []
   const container = mount(() => (
     <WorktreeFolderSetting
       gitbutler={gitbutler}
+      location={location()}
       worktreeFolder={folder()}
-      onWorktreeFolderChange={(value) => {
-        writes.push({ worktreeFolder: value })
+      onWorktreeLocationChange={(nextLocation, value) => {
+        writes.push({ worktreeLocation: nextLocation, worktreeFolder: value })
+        setLocation(nextLocation)
         setFolder(value)
       }}
       {...(pickFolder ? { pickFolder } : {})}
@@ -400,35 +407,43 @@ describe('source control settings', () => {
     expect(updates).toEqual([{ worktreeCopyEnv: false }])
   })
 
-  test('Browse picks a folder, has the runtime authorize it, and saves it; Reset restores the default', async () => {
+  test('the location defaults to the project; home and a chosen folder are saved', async () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
     const { container, writes } = folderSetting(gitbutler, async () => '/Users/x/Worktrees')
+    const select = locationSelect(container)
+    expect(select.value).toBe('project')
     expect(container.querySelector('[data-slot="worktree-folder"]')?.textContent).toBe(
-      '<folder above the project>/adea-worktrees/<repo>/<name>'
+      '<project>/.adea/worktrees/<name>'
     )
-    // A project added on its own has no folder above it: the setting says where its worktrees go.
-    expect(
-      container.querySelector('[data-slot="worktree-folder-standalone"]')?.textContent
-    ).toContain('ADEA’s data folder')
-    browseButton(container)!.click()
-    await waitFor(() => writes.length > 0, 'the folder saved')
-    expect(calls).toContain('authorize:/Users/x/Worktrees')
-    expect(writes).toEqual([{ worktreeFolder: '/Users/x/Worktrees' }])
+    pick(select, 'home')
+    await waitFor(() => writes.length === 1, 'home saved')
+    expect(writes[0]).toEqual({ worktreeLocation: 'home', worktreeFolder: '' })
     await waitFor(
       () =>
         container.querySelector('[data-slot="worktree-folder"]')?.textContent ===
-        '/Users/x/Worktrees/<repo>/<name>',
+        '~/.adea/worktrees/<project>/<name>',
+      'the home folder shown'
+    )
+    // Choose folder… opens the native picker, authorizes the folder and saves it as custom.
+    pick(select, 'choose')
+    await waitFor(() => writes.length === 2, 'the folder saved')
+    expect(calls).toContain('authorize:/Users/x/Worktrees')
+    expect(writes[1]).toEqual({ worktreeLocation: 'custom', worktreeFolder: '/Users/x/Worktrees' })
+    await waitFor(
+      () =>
+        container.querySelector('[data-slot="worktree-folder"]')?.textContent ===
+        '/Users/x/Worktrees/<project>/<name>',
       'the new folder shown'
     )
-    button(container, 'Reset')!.click()
-    await waitFor(() => writes.length === 2, 'the folder reset')
-    expect(writes[1]).toEqual({ worktreeFolder: '' })
+    pick(locationSelect(container), 'project')
+    await waitFor(() => writes.length === 3, 'back to the project')
+    expect(writes[2]).toEqual({ worktreeLocation: 'project', worktreeFolder: '' })
   })
 
   test('a cancelled pick saves nothing', async () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
     const { container, writes } = folderSetting(gitbutler, async () => null)
-    browseButton(container)!.click()
+    pick(locationSelect(container), 'choose')
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(writes).toEqual([])
     expect(calls.some((call) => call.startsWith('authorize:'))).toBe(false)
@@ -437,6 +452,9 @@ describe('source control settings', () => {
   test('a folder typed into the path field is authorized and saved on Enter', async () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
     const { container, writes } = folderSetting(gitbutler)
+    // Without a native picker, Choose folder… opens the path field.
+    pick(locationSelect(container), 'choose')
+    flush()
     const field = container.querySelector<HTMLInputElement>('input[aria-label="Worktree folder"]')!
     expect(field.getAttribute('role')).toBe('combobox')
     field.focus()
@@ -447,6 +465,6 @@ describe('source control settings', () => {
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await waitFor(() => writes.length > 0, 'the folder saved')
     expect(calls).toContain('authorize:/Users/x/Trees')
-    expect(writes).toEqual([{ worktreeFolder: '/Users/x/Trees' }])
+    expect(writes).toEqual([{ worktreeLocation: 'custom', worktreeFolder: '/Users/x/Trees' }])
   })
 })

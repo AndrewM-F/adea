@@ -94,11 +94,14 @@ export function createGitProvider(
     // The same search the git runner makes (#336 Q29): a git found anywhere else read Ready while
     // every git child failed to spawn.
     if (facts.platform !== 'darwin')
-      return resolveGitExecutable(facts.env, facts.platform, files.exists) ?? undefined
+      return (
+        resolveGitExecutable(facts.env, facts.platform, files.executable ?? files.exists) ??
+        undefined
+      )
     // A Homebrew or other Git wins over Apple's shim; the shim counts only with the tools behind it.
     const other = findExecutable(facts, ['git'], files, [], ['/usr/bin'])
     if (other) return other
-    if (!files.exists('/usr/bin/git')) return undefined
+    if (!(files.executable ?? files.exists)('/usr/bin/git')) return undefined
     return (await commandLineToolsInstalled()) ? '/usr/bin/git' : undefined
   }
 

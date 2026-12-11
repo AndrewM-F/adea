@@ -2,7 +2,7 @@
 // Linux distribution, and where its tools live. Read on this machine only, so a controller asking
 // through the peer route always gets the answering machine's facts, never its own.
 import { envPath } from '../env-path'
-import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { arch as osArch, homedir, release as osRelease } from 'node:os'
 import { delimiter, join } from 'node:path'
 
@@ -122,12 +122,30 @@ export function toolEnv(
 
 export type FileProbe = Readonly<{
   exists: (path: string) => boolean
+  /**
+   * Whether the path is a file this process may run. A shell skips a `git` that lost its execute
+   * bit (a broken Homebrew keg) and runs the next one on PATH; a probe has to do the same, or it
+   * picks the broken one and every spawn fails with EACCES. Absent: `exists` decides.
+   */
+  executable?: (path: string) => boolean
   /** Whether this process may read and write the path (KVM's device node). */
   readWrite: (path: string) => boolean
 }>
 
+/** A regular file this process may execute (on Windows, any regular file: no execute bit). */
+function isExecutableFile(path: string, platform: NodeJS.Platform = process.platform) {
+  try {
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return false
+    if (platform !== 'win32') accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export const fileProbe: FileProbe = {
   exists: existsSync,
+  executable: (path) => isExecutableFile(path),
   readWrite: (path) => {
     try {
       accessSync(path, constants.R_OK | constants.W_OK)
@@ -154,7 +172,7 @@ export function findExecutable(
   for (const dir of dirs)
     for (const name of executables) {
       const candidate = join(dir, name)
-      if (files.exists(candidate)) return candidate
+      if ((files.executable ?? files.exists)(candidate)) return candidate
     }
   return undefined
 }

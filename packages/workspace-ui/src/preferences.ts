@@ -25,6 +25,30 @@ export class PreferenceSaveOutcomeUnknown extends Error {
   }
 }
 
+/** The stored location; a folder saved before the location dropdown existed reads as custom. */
+function worktreeLocationOf(candidate: {
+  worktreeLocation?: unknown
+  worktreeFolder?: unknown
+}): Pick<WorkspacePreferences, 'worktreeLocation' | 'worktreeFolder'> {
+  const folder =
+    typeof candidate.worktreeFolder === 'string' &&
+    /^(?:\/|[A-Za-z]:[\\/])/.test(candidate.worktreeFolder) &&
+    candidate.worktreeFolder.length <= 4096
+      ? candidate.worktreeFolder
+      : ''
+  const stored =
+    candidate.worktreeLocation === 'project' ||
+    candidate.worktreeLocation === 'home' ||
+    candidate.worktreeLocation === 'custom'
+      ? candidate.worktreeLocation
+      : undefined
+  const location = stored ?? (folder ? 'custom' : 'project')
+  if (location !== 'custom') return { worktreeLocation: location, worktreeFolder: '' }
+  return folder
+    ? { worktreeLocation: 'custom', worktreeFolder: folder }
+    : { worktreeLocation: 'project', worktreeFolder: '' }
+}
+
 export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferences {
   if (!value || typeof value !== 'object') return defaultWorkspacePreferences
   const candidate = value as Partial<WorkspacePreferences>
@@ -49,12 +73,7 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
       candidate.worktrees === 'on' || candidate.worktrees === 'off' ? candidate.worktrees : 'auto',
     worktreeCopyEnv:
       typeof candidate.worktreeCopyEnv === 'boolean' ? candidate.worktreeCopyEnv : true,
-    worktreeFolder:
-      typeof candidate.worktreeFolder === 'string' &&
-      /^(?:\/|[A-Za-z]:[\\/])/.test(candidate.worktreeFolder) &&
-      candidate.worktreeFolder.length <= 4096
-        ? candidate.worktreeFolder
-        : '',
+    ...worktreeLocationOf(candidate),
     sandboxSource: isSandboxSource(candidate.sandboxSource) ? candidate.sandboxSource : 'clone',
     sandboxHarnesses: Array.isArray(candidate.sandboxHarnesses)
       ? Object.freeze(

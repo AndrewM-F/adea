@@ -34,6 +34,7 @@ import { buildCleanupPreview } from './cleanup-preview'
 import type { MergePlan as ServiceMergePlan } from './merge'
 import { ensureManagedWorktreeBase } from '../repos/managed'
 import { ensureWorktreeBaseDir } from './base-dir'
+import type { WorktreeLocationPreference } from './location'
 import { browseFolders } from '../projects/browse'
 
 const PLAN_TTL_MS = 10 * 60_000
@@ -73,8 +74,8 @@ type RegistrarInput = {
   gitButlerGuard?: (action: 'commit' | 'checkout' | 'merge', repoRoot?: string) => void
   /** Settings › Source control › "Copy into new worktrees" (`.env`, `.env.local`). */
   copyEnvFiles?: () => boolean
-  /** Settings › Source control › Worktree folder (empty: the default under the project folder). */
-  worktreeFolder?: () => string
+  /** Settings › Machines › Execution › Worktree location (absent: inside the project). */
+  worktreeLocation?: () => WorktreeLocationPreference
   dataDir: string
   scope: { accountId: string; workspaceId: string; runtimeNodeId: string }
   runtimeNodeId: string
@@ -276,12 +277,12 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
   }
 
   function worktreeBaseDir(repoCanonicalRoot: string): string {
-    const preferredFolder = input.worktreeFolder?.()
+    const location = input.worktreeLocation?.()
     return ensureWorktreeBaseDir({
       roots: input.roots,
       scope: input.scope,
       repoCanonicalRoot,
-      ...(preferredFolder ? { preferredFolder } : {}),
+      ...(location ? { location } : {}),
     })
   }
 

@@ -135,7 +135,7 @@ import { registerDesignRuntime } from './design/register'
 import {
   createGitButlerHost,
   readWorktreeCopyEnv,
-  readWorktreeFolder,
+  readWorktreeLocation,
   type GitButlerHost,
 } from '../gitbutler/host'
 import { withGitButlerSessions } from '../gitbutler/driver'
@@ -1430,7 +1430,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         ...(gitRemoteEnv ? { resolveFetchEnv: gitRemoteEnv } : {}),
         gitButlerGuard: gitButler.gitWriteGuard,
         copyEnvFiles: () => readWorktreeCopyEnv(input.dataDir),
-        worktreeFolder: () => readWorktreeFolder(input.dataDir),
+        worktreeLocation: () => readWorktreeLocation(input.dataDir),
       })
     : undefined
   worktreeRuntime = worktrees
