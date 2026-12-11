@@ -1215,11 +1215,6 @@ export function appPackagesCommands(
         return refusal(error)
       }
     },
-    app_packages_set_grants: (args) =>
-      host.setGrants(stringArg(args, 'id'), grantsFrom(args?.grants)),
-    app_packages_add_source: (args) =>
-      host.addSource(args?.source, optionalString(args, 'token') ?? null),
-    app_packages_remove_source: (args) => host.removeSource(stringArg(args, 'id')),
     // A pasted link: a catalog becomes an unsigned source, a package archive is staged for consent.
     app_packages_add_link: (args) => host.addLink(stringArg(args, 'url')),
     // A folder the owner picked with the desktop's folder picker. The window names the path only;
@@ -1240,10 +1235,6 @@ export function appPackagesCommands(
     },
     app_packages_sidecar_start: (args) =>
       host.startSidecar(stringArg(args, 'id'), optionalString(args, 'project')),
-    app_packages_sidecar_state: (args) =>
-      host.sidecarState(stringArg(args, 'id'), optionalString(args, 'project')),
-    app_packages_sidecar_stop: (args) =>
-      host.stopSidecar(stringArg(args, 'id'), optionalString(args, 'project')),
     // After a settings or secret change: a fresh sidecar reads the new values.
     app_packages_sidecar_restart: (args) =>
       host.restartSidecar(stringArg(args, 'id'), optionalString(args, 'project')),

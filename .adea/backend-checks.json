@@ -32,6 +32,16 @@
       "reason": "Client application core consumed by the browser and desktop shells, so it must not carry the server runtime."
     },
     {
+      "id": "app-sdk",
+      "root": "packages/app-sdk",
+      "reason": "The App SDK (defineApp, the host API and the shell regions) that the browser and desktop shells and every app import, so it must not carry the server runtime."
+    },
+    {
+      "id": "apps",
+      "root": "packages/apps",
+      "reason": "The built-in apps the browser and desktop shells register through the App SDK, so they must not carry the server runtime."
+    },
+    {
       "id": "app-ui",
       "root": "packages/ui",
       "reason": "Solid UI package the browser and desktop shells render; the client policy keeps the server runtime out of it."

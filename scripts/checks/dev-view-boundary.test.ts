@@ -19,9 +19,13 @@ function sourceTree(relativeDir: string): string[] {
 }
 
 describe('Dev View dependency and bundle boundaries', () => {
-  test('loads the Dev package only through the workspace navigation dynamic boundary', () => {
+  test('loads the Dev package only through the Dev app’s lazy main region', () => {
+    // The Dev app (packages/apps/src/dev) draws Dev through the App SDK: its main region is the
+    // only way in and stays a dynamic import, and the shell's navigation never imports the Dev
+    // entry (check-dev-view-bundle.test.ts covers the preloader and the built chunks).
     const navigation = read('apps/web/src/components/workspace-navigation.tsx')
-    expect(navigation).toContain("import('@adea-ai/dev-view')")
+    expect(read('packages/apps/src/dev/app.ts')).toContain("main: () => import('./dev-app-view')")
+    expect(navigation).not.toMatch(/(?:from\s*|import\()\s*['"]@adea-ai\/dev-view['"]/)
     expect(read('packages/dev-view/src/dev-workspace-entry.tsx')).toContain(
       "import '@adea-ai/app-ui/dev-view.css'"
     )

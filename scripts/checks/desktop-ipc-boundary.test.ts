@@ -9,6 +9,7 @@ const registrySource = join(root, 'apps/desktop/shell/src/commands.ts')
 // The Dev Runtime scope family composes in the shell entry (it needs the
 // identity authority and the gateway), not in the `commands.ts` registry.
 const identitySource = join(root, 'apps/desktop/shell/src/dev-runtime/channel/identity-commands.ts')
+const appPackagesSource = join(root, 'apps/desktop/shell/src/app-packages/host.ts')
 // The desktop client is the web app now; every browser-safe source in the web
 // app and the shared packages can reach the shell through the bridge.
 const client = join(root, 'apps/web/src')
@@ -29,7 +30,23 @@ async function registeredCommands(): Promise<Set<string>> {
   expect(deviceSync).not.toBeNull()
   for (const match of deviceSync![1]!.matchAll(/'([a-z][a-z0-9_]*)'/g)) registry.add(match[1]!)
   expect(body).toContain('...deviceSyncHandlers(')
+  // The App Library's `app_packages_*` family is spread into the registry from its host module.
+  expect(body).toContain('appPackagesCommands(options.appPackages)')
+  for (const command of await appPackagesCommands()) registry.add(command)
   return registry
+}
+
+/** The App Library commands `appPackagesCommands` (app-packages/host.ts) returns. */
+async function appPackagesCommands(): Promise<Set<string>> {
+  const source = await readFile(appPackagesSource, 'utf8')
+  const start = source.indexOf('export function appPackagesCommands(')
+  expect(start).toBeGreaterThan(-1)
+  const body = source.slice(start, source.indexOf('\n}\n', start))
+  const family = new Set(
+    [...body.matchAll(/^\s{4}([a-z][a-z0-9_]*):\s*(?:async\s*)?\(/gm)].map((match) => match[1]!)
+  )
+  expect(family.has('app_packages_state')).toBe(true)
+  return family
 }
 
 async function* typescriptSources(directory: string): AsyncGenerator<string> {
