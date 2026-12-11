@@ -1,18 +1,21 @@
 include:
-  - project: adea-ai/misc/ci-templates
+  - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
     # Pinned by commit: test-suite's qualification verifier rejects a mutable include ref.
     ref: d1300d07bd2bdf339b3987e1e8692688acfc7b42
     file:
       - templates/base.yml
       - templates/bun.yml
-  - project: adea-ai/misc/ci-templates
+  - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
     ref: 2420f8a0ed2fce2865703c52f0c7e09cb575dd78
     file: templates/security.yml
-  - project: adea-ai/misc/ci-templates
+  - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
     ref: f6248df05b20f2810b843dfa0976043994d4d411
     file:
       - templates/release.yml
       - templates/desktop-github-preview.yml
+  - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
+    ref: ef5cc9fb432a9df1bd1682b886f26ff8474364a1
+    file: templates/factory-route.yml
 
 workflow:
   auto_cancel:
@@ -630,7 +633,7 @@ cloudflare-preview-guard:
   # The CI image with the PostgreSQL 18 client tools: the backup-and-restore proof runs pg_dump and
   # pg_restore against the 18 server. Drop this once the v1 templates use it (ci-templates 1.5.9).
   image:
-    name: registry.gitlab.com/adea-ai/misc/ci-templates/ci:2026.11.5-7
+    name: registry.gitlab.com/${ADEA_FACTORY_CI_TEMPLATES_PROJECT}/ci:2026.11.5-7
   # Only a change that can reach a proof runs it. The list is closed over what the proofs execute:
   # the built-Worker proof builds the whole web app, which imports nearly every workspace package,
   # so all of apps/web and packages count, with the root build and TypeScript configs, the patches,
@@ -820,7 +823,7 @@ cloudflare-preview-tests:
 # Queue admission only. Ready same-project merge requests targeting main run verification directly.
 mr-admission:
   stage: static
-  image: registry.gitlab.com/adea-ai/misc/ci-templates/ci:2026.11.5-7
+  image: registry.gitlab.com/${ADEA_FACTORY_CI_TEMPLATES_PROJECT}/ci:2026.11.5-7
   tags: [linux-x64, size-tiny]
   variables:
     GIT_STRATEGY: none
@@ -1197,7 +1200,7 @@ desktop-daily-linux-catch-up:
 desktop-qualify-linux:
   extends: [.adea-linux, .desktop-release-lane]
   image:
-    name: registry.gitlab.com/adea-ai/misc/ci-templates/ci-desktop:2026.11.5-7
+    name: registry.gitlab.com/${ADEA_FACTORY_CI_TEMPLATES_PROJECT}/ci-desktop:2026.11.5-7
     docker:
       platform: $ADEA_RUNNER_PLATFORM
   tags: [linux-x64, size-medium-plus]
@@ -1269,7 +1272,7 @@ desktop-qualify-linux:
 desktop-qualify-linux-formats:
   extends: [.adea-linux, .desktop-release-lane]
   image:
-    name: registry.gitlab.com/adea-ai/misc/ci-templates/ci-desktop:2026.11.5-7
+    name: registry.gitlab.com/${ADEA_FACTORY_CI_TEMPLATES_PROJECT}/ci-desktop:2026.11.5-7
     docker:
       platform: $ADEA_RUNNER_PLATFORM
   tags: [linux-x64, size-medium-plus]
