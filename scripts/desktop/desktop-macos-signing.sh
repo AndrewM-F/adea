@@ -1,10 +1,10 @@
 # shellcheck shell=bash
 # Developer ID signing and notarization for the macOS daily (adea#290), sourced by
-# scripts/desktop-release.sh. Nothing here runs unless the adea-desktop-release CircleCI context
-# supplies the certificate; without it the daily stays ad-hoc signed, as before, and the Daily
+# scripts/release/desktop-release.sh. Without a certificate from the protected release job, the
+# daily stays ad-hoc signed and the Daily
 # gate (apps/desktop/scripts/daily-gate.ts) records it as unsigned.
 #
-# Environment (CircleCI context adea-desktop-release, added beside the update key):
+# Variables supplied by the protected release job:
 #   MACOS_SIGNING_P12_B64        base64 of the "Developer ID Application" certificate and key (.p12)
 #   MACOS_SIGNING_P12_PASSWORD   the .p12 export password
 #   APPLE_NOTARY_KEY_ID          App Store Connect API key id (notarytool --key-id)

@@ -1,5 +1,5 @@
 // The packages scripts/release/publish-packages.ts publishes, in order. Never add an engine package.
-// .circleci/config.yml decides through scripts/release/publish-pending.ts whether any of them still
+// The GitLab publish job checks scripts/release/publish-pending.ts to see whether any still
 // needs a version, so every list consumer reads this one.
 export const PUBLISH_PACKAGES: readonly string[] = [
   'packages/app-sdk',

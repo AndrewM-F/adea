@@ -1,4 +1,4 @@
-// Whether a release still has something to publish to npm, for .circleci/config.yml's publish
+// Whether a release still has something to publish to npm, for the GitLab publish
 // job. scripts/release/publish-packages.ts publishes each package in PUBLISH_PACKAGES and skips an exact
 // version npm already has, so a run where one package published and the next failed leaves the
 // release half out. Judging by one package would then halt every retry; this checks them all.

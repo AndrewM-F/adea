@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes this machine's platform for the release before the pipeline's tag when that release's
-# own lane never published it (.circleci/config.yml, job desktop-daily-linux-catch-up).
+# own lane never published it (GitLab job desktop-daily-linux-catch-up).
 #
 # A tag's desktop-release workflow can end before its Linux daily ran or finished: v0.137.0,
 # v0.137.1 and v0.138.1 have no linux-x64 files because their workflows were cancelled while
@@ -16,7 +16,7 @@
 # missingPlatforms entry dropped.
 set -euo pipefail
 say() { printf '%s\n' "$*"; }
-tag=${CI_COMMIT_TAG:-${CIRCLE_TAG:-}}
+tag=${CI_COMMIT_TAG:-}
 [ -n "$tag" ] || { say "refusing: catch-up runs only in a release tag pipeline"; exit 1; }
 case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) platform=macos-arm64 ;;

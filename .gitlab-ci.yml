@@ -947,17 +947,16 @@ publish:
 # --- Desktop release lane (tag-triggered) ----------------------------------------------------------
 #
 # A release tag (v<version>, created by the release job above) runs this lane. Every job is a thin
-# wrapper around scripts/release/desktop-release.sh, which reads GitLab's CI variables directly; the same
-# scripts run under CircleCI (a rejected re-run) or release-local.sh (a manual cut).
+# wrapper around scripts/release/desktop-release.sh, which reads GitLab's CI variables directly.
 #
 # Staged Daily (adea#290): each platform's daily publishes only the tag's own versioned files and
 # keeps its channel pointers in desktop-lane/held/<platform>; the jobs hand that tree on as job
-# artifacts, so one tag's lane shares it exactly as CircleCI's workspace did. desktop-daily-advance
+# artifacts. desktop-daily-advance
 # then runs the Daily gate (apps/desktop/scripts/daily-gate.ts) over the tag's published
 # release.json and desktop-lane/evidence/, and uploads the held pointers only when every required
 # installer is there and Linux qualified. A refused gate leaves the previous complete Daily.
 #
-# Ordering is a needs DAG, not CircleCI's serial-group: every job shares the
+# Every job in this needs DAG shares the
 # `adea-desktop-release` resource group, so one job of the lane runs at a time across all pipelines,
 # and `when: always` keeps a broken platform from holding back the platforms after it. needs are
 # optional wherever a skipped job (Linux formats and qualification do not run in a dry run) must not
@@ -1097,7 +1096,7 @@ desktop-daily-linux:
     - |
       set -euo pipefail
       test "$(uname -m)" = x86_64
-      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${CIRCLE_TAG:-${DESKTOP_RELEASE_TAG:-}}}"
+      export CI_COMMIT_TAG="${CI_COMMIT_TAG:-${DESKTOP_RELEASE_TAG:-}}"
       export CI_COMMIT_SHA="${CI_COMMIT_SHA:-$(git rev-parse HEAD)}"
       bash scripts/release/desktop-release.sh daily
       # The run id the Linux descriptors are signed with, for the .deb and AppImage job.

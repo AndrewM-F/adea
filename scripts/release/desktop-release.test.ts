@@ -174,7 +174,7 @@ describe('GitLab desktop release', () => {
     const needs = (name: string) =>
       (gitlab[name]!.needs ?? []).map((need) => (typeof need === 'string' ? need : need.job))
     const lanes = [...new Set(laneJobs.map((job) => gitlab[job]!.resource_group))]
-    // One lane at a time across the whole project, as CircleCI's serial-group was.
+    // One lane at a time across the whole project.
     expect(lanes).toEqual(['adea-desktop-release'])
     // Every job except the macOS one runs on the native x86-64 runner: Electrobun's linux-x64
     // Hutch cannot run under emulation.

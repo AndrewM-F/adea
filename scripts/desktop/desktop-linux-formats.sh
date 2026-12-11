@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux x64 .deb and AppImage candidates for a release tag (adea#290), on a disposable native
-# x86-64 VM (.circleci/config.yml, job desktop-daily-linux-formats).
+# x86-64 VM (GitLab job desktop-daily-linux-formats).
 #
 #   scripts/desktop/desktop-linux-formats.sh <linux-x64-run.json> <new-output-dir> [--build-only]
 #
@@ -16,8 +16,7 @@
 # smoke.json, unless --build-only defers all installs and launches to a separate clean VM.
 # Build-only output is not qualification evidence. This script never writes to the feed.
 #
-# Environment: APPIMAGETOOL_URL, APPIMAGE_RUNTIME_URL; CIRCLE_TAG and CIRCLE_SHA1 (or the GitLab
-# and GitHub names, as scripts/release/desktop-release.sh reads them).
+# Environment: APPIMAGETOOL_URL, APPIMAGE_RUNTIME_URL and the GitLab or GitHub release identity.
 set -euo pipefail
 say() { printf '%s\n' "$*"; }
 run_file=${1:?linux-x64-run.json}
@@ -28,8 +27,8 @@ case $#:${3:-} in
   3:--build-only) build_only=true ;;
   *) say "usage: $0 <linux-x64-run.json> <new-output-dir> [--build-only]"; exit 2 ;;
 esac
-tag=${CI_COMMIT_TAG:-${CIRCLE_TAG:-${GITHUB_REF_NAME:-}}}
-sha=${CI_COMMIT_SHA:-${CIRCLE_SHA1:-${GITHUB_SHA:-}}}
+tag=${CI_COMMIT_TAG:-${GITHUB_REF_NAME:-}}
+sha=${CI_COMMIT_SHA:-${GITHUB_SHA:-}}
 [ -n "$tag" ] && [ -n "$sha" ] || { say "refusing: needs a release tag pipeline"; exit 1; }
 [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || { say "refusing: Linux x64 packages build on Linux x64"; exit 1; }
 [ ! -e "$output" ] || { say "refusing: $output already exists"; exit 1; }

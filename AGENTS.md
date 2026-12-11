@@ -124,7 +124,7 @@ Run from the repository root unless a package directory is specified.
 - CI runs on the self-hosted GitLab runners, in `.gitlab-ci.yml`. Merge request
   pipelines run static checks, builds and security scans; full suites run in
   nightly qualification. The release and publish jobs run from `main`, and the
-  release tag runs the desktop lane. There is no CircleCI configuration.
+  release tag runs the desktop lane.
 
 ## Module specs: read the spec before touching the subsystem
 
