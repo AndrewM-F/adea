@@ -91,8 +91,11 @@ export function toolCallPaths(update: unknown): string[] {
 
 /** ACP tool kinds that change files. */
 const MUTATING_KINDS = new Set(['edit', 'delete', 'move'])
-/** Input fields that carry new file content, for a harness that does not report a kind. */
-const WRITE_INPUT_KEYS = ['content', 'new_string', 'edits', 'new_source']
+/**
+ * Input fields that carry new file content, for a harness that does not report a kind (Claude
+ * Code's Write, Edit and MultiEdit; Pi's write and edit, read from its session log).
+ */
+const WRITE_INPUT_KEYS = ['content', 'new_string', 'newText', 'edits', 'new_source']
 
 type ToolCallFacts = Readonly<{
   toolCallId?: string

@@ -213,6 +213,18 @@ export type HarnessRuntimeInput = {
   /** The last report of one terminal, so a run bound after the program reported still sees it. */
   readTerminalStatus?: (terminalId: string) => TerminalStatusNotice | undefined
   /**
+   * Each item a terminal run's own session log says (native-transcript.ts), after it is recorded:
+   * GitButler mode turns a prompt typed into the TUI into a session branch and turn (#344 Q06).
+   */
+  onNativeTranscriptItem?: (
+    event: Readonly<{
+      runtimeSessionId: string
+      harnessRunId: string
+      worktreeRoot: string
+      item: NativeTranscriptItem
+    }>
+  ) => void
+  /**
    * Whether a run's bound terminal still has its process (`undefined` when that cannot be asked).
    * An exit is normally observed as it happens, but one that happened while nothing was listening
    * (the app was restarted, or the terminal was closed first) leaves the run reading as active.
@@ -1447,6 +1459,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       }
     }
     const record = (item: NativeTranscriptItem) => {
+      recordItem(item)
+      input.onNativeTranscriptItem?.({
+        runtimeSessionId: session.id,
+        harnessRunId: run.id,
+        worktreeRoot: cwd,
+        item,
+      })
+    }
+    const recordItem = (item: NativeTranscriptItem) => {
       if (item.kind === 'user') {
         events.append({
           runtimeSessionId: session.id,

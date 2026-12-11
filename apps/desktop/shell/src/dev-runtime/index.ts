@@ -138,6 +138,7 @@ import {
   type GitButlerHost,
 } from '../gitbutler/host'
 import { withGitButlerSessions } from '../gitbutler/driver'
+import { createGitButlerTerminalTurns } from '../gitbutler/terminal-turns'
 import { registerGitButlerRuntime } from './gitbutler/register'
 import { registerPrerequisitesRuntime } from './prerequisites/register'
 import { createHostPrerequisiteService } from '../prerequisites'
@@ -582,6 +583,14 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   const gitButler: GitButlerHost =
     input.gitButlerHost ?? createGitButlerHost({ dataDir: input.dataDir })
   registerGitButlerRuntime({ authority: input.authority, host: gitButler })
+  const gitButlerSessionTitle = (id: string): string | undefined => {
+    const title = (projectSession?.getSession(id) as { title?: unknown } | undefined)?.title
+    return typeof title === 'string' ? title : undefined
+  }
+  const gitButlerTerminalTurns = createGitButlerTerminalTurns({
+    host: gitButler,
+    sessionTitle: gitButlerSessionTitle,
+  })
   // Execution prerequisites (#330): Git, GitButler and Docker Sandboxes on this machine, for
   // Settings › Machines › Execution, onboarding and the new-session menu, here or from a peer.
   const prerequisiteService = createHostPrerequisiteService({ dataDir: input.dataDir, gitButler })
@@ -1300,14 +1309,21 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ? {
               acpDriver: withGitButlerSessions(input.acpDriver, {
                 host: gitButler,
-                sessionTitle: (id) => {
-                  const title = (projectSession?.getSession(id) as { title?: unknown } | undefined)
-                    ?.title
-                  return typeof title === 'string' ? title : undefined
-                },
+                sessionTitle: gitButlerSessionTitle,
               }),
             }
           : {}),
+        // A prompt typed into a harness's own TUI makes the session's GitButler branch and turn as
+        // a chat prompt does (#344 Q06), from the harness's session log. Never for a Sandbox
+        // session: its harness runs in the guest, on no checkout GitButler manages.
+        onNativeTranscriptItem: ({ runtimeSessionId, worktreeRoot, item }) => {
+          if (projectSession?.getSession(runtimeSessionId)?.executionMode === 'sandbox') return
+          void gitButlerTerminalTurns.observe({
+            sessionId: runtimeSessionId,
+            repoRoot: worktreeRoot,
+            item,
+          })
+        },
         resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot,
         ...(assertSessionRoot ? { assertSessionRoot } : {}),
         checkpointRestoreAdapter: input.checkpointRestoreAdapter,

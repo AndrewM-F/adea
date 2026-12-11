@@ -11824,6 +11824,13 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   and no other session claimed them. `but` mutations are serialized per checkout. In this mode
   `dev.git.commit`, `dev.worktree.create` and `dev.worktree.mergeCommit` refuse `invalid_state`:
   GitButler owns commits and branches there.
+- **A prompt typed into an Agent TUI** (#344 Q06) never passes through the structured lane. For a
+  harness whose own session log the host follows (Claude Code, Pi; `native-transcript.ts`), the
+  log's user message creates the session's branch and starts a turn, its tool calls claim paths,
+  and its turn end commits, through the same coordinator (`gitbutler/terminal-turns.ts`). The
+  branch rule is not prefixed there: ADEA never rewrites what the person types into a TUI. A TUI
+  without a readable log (Codex, OpenCode and the rest) still makes no branch, and Sandbox sessions
+  never do.
 - **Strict CLI contract.** `cli.ts` spawns `but` argv-only (no shell) with `--json` first and paths
   after `--`, validates branch names and repo-relative paths before spawning, and decodes replies
   strictly against the 0.23.2 shapes in `apps/desktop/shell/src/gitbutler/fixtures`. A drifted

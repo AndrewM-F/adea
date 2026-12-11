@@ -99,6 +99,12 @@ function fixture(family: Family, options: { acp?: boolean; env?: Record<string, 
   >()
   const running = new Set<string>()
   const providers = new Map<DevOperation, (command: DevCommand) => unknown>()
+  const nativeItems: Array<{
+    runtimeSessionId: string
+    harnessRunId: string
+    worktreeRoot: string
+    item: { kind: string }
+  }> = []
   registerHarnessRuntime({
     authority: {
       ...createChannelAuthority({ shellHost: '127.0.0.1', shellOrigin: 'http://127.0.0.1:4789' }),
@@ -113,6 +119,7 @@ function fixture(family: Family, options: { acp?: boolean; env?: Record<string, 
       session = next
     },
     resolveWorktreeRoot: () => dataDir,
+    onNativeTranscriptItem: (event) => nativeItems.push(event),
     isolateNativeConfig: async () => ({ ok: true, args: [], env: options.env ?? {} }),
     acpDriver: {
       driverId: 'fixture',
@@ -195,7 +202,19 @@ function fixture(family: Family, options: { acp?: boolean; env?: Record<string, 
     } as DevCommand)) as { items: RuntimeEvent[] }
     return page.items
   }
-  return { launch, quit, cancel, terminals, structured, running, execute, history, dataDir }
+  return {
+    launch,
+    quit,
+    cancel,
+    terminals,
+    structured,
+    running,
+    execute,
+    history,
+    dataDir,
+    nativeItems,
+    sessionId: () => session.id,
+  }
 }
 
 const until = async (check: () => Promise<boolean>, ms = 3_000) => {
@@ -316,6 +335,19 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
       'turn.assistant_delta',
       'turn.assistant_message',
       'turn.result',
+    ])
+    // Each item also reaches the host's hook (GitButler turns from a TUI prompt, #344 Q06).
+    expect(
+      harness.nativeItems.map((event) => [
+        event.runtimeSessionId,
+        event.harnessRunId,
+        event.worktreeRoot,
+        event.item.kind,
+      ])
+    ).toEqual([
+      [harness.sessionId(), run.id, harness.dataDir, 'user'],
+      [harness.sessionId(), run.id, harness.dataDir, 'update'],
+      [harness.sessionId(), run.id, harness.dataDir, 'update'],
     ])
     harness.quit(run)
   })

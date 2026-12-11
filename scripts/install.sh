@@ -13,6 +13,10 @@
 #   ADEA_INSTALL_DIR        macOS only: where Adea.app goes
 #                           (default: /Applications, or ~/Applications if it is not writable)
 #   ADEA_NO_LAUNCH          macOS only: set to 1 to skip opening Adea after installing
+#   ADEA_PROFILE            macOS only: install a second copy (a past release, for a test) beside
+#                           your own Adea, in ~/Applications/Adea-<profile> unless ADEA_INSTALL_DIR
+#                           says otherwise. It is never opened; the installer prints the command
+#                           that runs it on its own data, Herdr Core session and keychain entries.
 #   ADEA_RELEASE_URL        where releases are published (default: https://adea.dev/releases/adea)
 #   ADEA_CLI_HOME           cli only: where CLI releases are unpacked
 #                           (default: ${XDG_DATA_HOME:-~/.local/share}/adea-cli-releases)
@@ -149,6 +153,19 @@ case "$os" in
     ;;
   *) fail "unsupported operating system ${os}; on Windows run: irm https://adea.dev/install.ps1 | iex" ;;
 esac
+# A profile keeps a side-by-side copy off the default install's data (desktop-profile.ts): the
+# same name rules, so a name the app would refuse is refused here before anything is installed.
+profile="${ADEA_PROFILE:-}"
+if [ -n "$profile" ]; then
+  [ "$product" = desktop ] || fail "ADEA_PROFILE installs the desktop app only"
+  [ "$os" = Darwin ] || fail "ADEA_PROFILE is for macOS only"
+  case "$profile" in
+    -* | *[!a-z0-9-]*) fail "ADEA_PROFILE must be 1-32 lowercase letters, digits or hyphens, starting with a letter or digit" ;;
+    default | adea | dev-runtime | pi-device | local-content) fail "ADEA_PROFILE=${profile} is reserved" ;;
+  esac
+  [ "${#profile}" -le 32 ] || fail "ADEA_PROFILE must be 1-32 lowercase letters, digits or hyphens, starting with a letter or digit"
+  if expr "$profile" : 'd[0-9a-f]\{12\}$' >/dev/null; then fail "ADEA_PROFILE=${profile} is reserved"; fi
+fi
 command -v tar >/dev/null 2>&1 || fail "tar is required"
 if command -v sha256sum >/dev/null 2>&1; then
   checksum() { sha256sum "$1" | cut -d' ' -f1; }
@@ -168,6 +185,19 @@ trap 'printf "\n" >&2; exit 143' TERM
 # One key per line, whether or not the API pretty-prints its JSON.
 json_lines() { tr ',{}[' '\n\n\n\n' < "$1"; }
 
+# The tag of the most recently published release in the ledger (index.json), or nothing.
+newest_published() {
+  json_lines "$1" | awk '
+    /^ *"tag": *"/ { tag = $0; sub(/^ *"tag": *"/, "", tag); sub(/".*$/, "", tag) }
+    /^ *"publishedAt": *"/ {
+      at = $0; sub(/^ *"publishedAt": *"/, "", at); sub(/".*$/, "", at)
+      if (tag != "" && at > best) { best = at; newest = tag }
+      tag = ""
+    }
+    END { print newest }
+  ' | sed -n '/^v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(-dev\.[0-9][0-9]*\)\{0,1\}$/p'
+}
+
 channel="${ADEA_CHANNEL:-stable}"
 version="${ADEA_VERSION:-}"
 release="${staging}/release.json"
@@ -186,7 +216,18 @@ else
   esac
   # The release scripts write the channel pointer last, after every file is uploaded.
   fetch "${release_url}/channels/${channel}.json" "$release" application/json || fetch_status=$?
-  [ "$fetch_status" -ne 44 ] || fail "there is no ${name} release yet; set ADEA_VERSION"
+  if [ "$fetch_status" -eq 44 ]; then
+    # A build becomes the channel's only once it passes that channel's gate, so a missing pointer
+    # is never filled in from the ledger; the newest published build is named for ADEA_VERSION.
+    newest=
+    if fetch "${release_url}/index.json" "${staging}/index.json" application/json 2>/dev/null; then
+      newest="$(newest_published "${staging}/index.json")"
+    fi
+    if [ -n "$newest" ]; then
+      fail "there is no ${name} release yet; the newest published build is ${newest}: set ADEA_VERSION=${newest}"
+    fi
+    fail "there is no ${name} release yet; set ADEA_VERSION"
+  fi
   [ "$fetch_status" -eq 0 ] || fail "could not find the latest ${name} release"
 fi
 tag="$(json_lines "$release" | sed -n 's/^ *"tag": *"\([^"]*\)" *$/\1/p' | head -n 1)"
@@ -263,7 +304,8 @@ case "$build" in
   *.dmg)
     step "Copying Adea.app..."
     target="${ADEA_INSTALL_DIR:-/Applications}"
-    if [ -z "${ADEA_INSTALL_DIR:-}" ] && [ ! -w "$target" ]; then target="$HOME/Applications"; fi
+    if [ -n "$profile" ]; then target="${ADEA_INSTALL_DIR:-$HOME/Applications/Adea-${profile}}"
+    elif [ -z "${ADEA_INSTALL_DIR:-}" ] && [ ! -w "$target" ]; then target="$HOME/Applications"; fi
     mkdir -p "$target"
     mount="${staging}/mount"
     mkdir "$mount"
@@ -275,7 +317,11 @@ case "$build" in
     if "$interactive"; then printf '\r\033[2K' >&2; fi
     printf '  %sInstalled Adea %s%s in %s\n\n' "$green" "$tag" "$reset" "$target" >&2
     # The app finishes unpacking itself on its first launch.
-    if [ "${ADEA_NO_LAUNCH:-}" = 1 ]; then
+    if [ -n "$profile" ]; then
+      # Opening it would share the default install's data: it shares its bundle id, so only the
+      # environment keeps it apart (docs/guides/packaged-desktop-acceptance-runbook.md).
+      printf '  Run it beside your own Adea, on its own data:\n\n    ADEA_PROFILE=%s ADEA_DATA_DIR="$HOME/Library/Application Support/Adea-%s" ADEA_SHELL_PORT=4790 "%s/Adea.app/Contents/MacOS/launcher"\n\n' "$profile" "$profile" "$target"
+    elif [ "${ADEA_NO_LAUNCH:-}" = 1 ]; then
       printf '  Open %sAdea%s from %s to finish setting it up.\n\n' "$bold" "$reset" "$target"
     else
       open "${target}/Adea.app" || printf '  Open %sAdea%s from %s to finish setting it up.\n\n' "$bold" "$reset" "$target"

@@ -143,7 +143,20 @@ if ($version) {
     default { Fail "ADEA_CHANNEL must be stable or daily" }
   }
   # The release scripts write the channel pointer last, after every file is uploaded.
-  $release = Get-Release "$releaseUrl/channels/$channel.json" "there is no $name release yet; set ADEA_VERSION"
+  # A build becomes the channel's only once it passes that channel's gate, so a missing pointer
+  # is never filled in from the ledger; the newest published build is named for ADEA_VERSION.
+  try {
+    $release = Invoke-RestMethod -Uri "$releaseUrl/channels/$channel.json" -Headers $headers
+  } catch {
+    if (-not ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 404)) { throw }
+    $newest = $null
+    try {
+      $ledger = Invoke-RestMethod -Uri "$releaseUrl/index.json" -Headers $headers
+      $newest = @($ledger.releases | Where-Object { $_.tag -is [string] -and $_.tag -match '^v\d+\.\d+\.\d+(-dev\.\d+)?$' -and $_.publishedAt } | Sort-Object -Property publishedAt -Descending)[0]
+    } catch { }
+    if ($newest) { Fail "there is no $name release yet; the newest published build is $($newest.tag): set ADEA_VERSION=$($newest.tag)" }
+    Fail "there is no $name release yet; set ADEA_VERSION"
+  }
 }
 $tag = $release.tag
 if (-not ($tag -is [string]) -or $tag -notmatch '^v\d+\.\d+\.\d+(-dev\.\d+)?$') { Fail "the release lookup returned no tag" }
