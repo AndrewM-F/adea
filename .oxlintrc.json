@@ -129,7 +129,8 @@
     "adea/icon-button-size": "error",
     "adea/shortcut-in-tooltip": "error",
     "adea/no-platform-pickers": "error",
-    "adea/loading-indicators": "error"
+    "adea/loading-indicators": "error",
+    "adea/overlay-bounds": "error"
   },
   "overrides": [
     {
