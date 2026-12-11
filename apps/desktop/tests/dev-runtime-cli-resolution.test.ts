@@ -55,4 +55,19 @@ describe('resolveCliExecutable', () => {
     process.env.HOME = tempDir()
     expect(resolveCliExecutable('definitely-not-installed-cli')).toBeNull()
   })
+
+  test('a copy without its execute bit is skipped, as a shell skips it', () => {
+    // A Homebrew keg whose git lost its execute bit: the shell runs the next git on PATH, and so
+    // must ADEA, or every git child fails with EACCES ("Git is installed but did not answer").
+    if (process.platform === 'win32') return
+    const broken = tempDir()
+    writeFileSync(join(broken, 'fake-cli'), '#!/bin/sh\n')
+    chmodSync(join(broken, 'fake-cli'), 0o644)
+    const working = tempDir()
+    writeFileSync(join(working, 'fake-cli'), '#!/bin/sh\n')
+    chmodSync(join(working, 'fake-cli'), 0o755)
+    process.env.PATH = `${broken}:${working}`
+    process.env.HOME = tempDir()
+    expect(resolveCliExecutable('fake-cli')).toBe(join(working, 'fake-cli'))
+  })
 })

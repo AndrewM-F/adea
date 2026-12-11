@@ -168,6 +168,11 @@ export function MachineSettings(props: MachineSettingsProps) {
   onSettled(() => void reload())
   const targets = () => listed() ?? machineTargets({})
   const selected = createMemo(() => findMachineTarget(targets(), machineSettingsTarget()))
+  /**
+   * The pages below are keyed on the machine's id, not its object: every reload (a saved default
+   * reloads the list) builds new target objects, and keying on those remounted the whole page.
+   */
+  const selectedId = createMemo(() => selected()?.id)
   const fleet = createMemo(
     () =>
       props.prerequisites ??
@@ -213,10 +218,10 @@ export function MachineSettings(props: MachineSettingsProps) {
         </Loading>
         {props.pairedMachines?.()}
       </Show>
-      <Show when={props.section === 'machine-execution' && selected()} keyed>
-        {(target) => (
+      <Show when={props.section === 'machine-execution' && selectedId()} keyed>
+        {(_id) => (
           <MachineExecution
-            target={target}
+            target={selected()!}
             access={access()}
             runtime={props.runtime}
             local={props.local}
@@ -484,11 +489,6 @@ function MachineExecution(props: {
       icon: <ExecutionModeIcon mode={mode} class="size-3.5" />,
       disabled: capabilities()?.[mode].state === 'unsupported',
     }))
-  const hints = () =>
-    EXECUTION_MODES.flatMap((mode) => {
-      const capability = capabilities()?.[mode]
-      return capability && capability.state !== 'ready' ? [{ mode, hint: capability.hint }] : []
-    })
   return (
     <>
       <SettingsSection title="Default execution mode" bodyLayout="content">
@@ -518,17 +518,6 @@ function MachineExecution(props: {
               <Show when={current().origin === 'legacy' && local()}>
                 <Text tone="muted">From your earlier Worktrees setting.</Text>
               </Show>
-              <Text tone="muted">New sessions use it. Open sessions keep their mode.</Text>
-              <For each={hints()}>
-                {(entry) => (
-                  <p class="flex items-center gap-2 text-xs text-muted-foreground">
-                    <ExecutionModeIcon mode={entry.mode} class="size-3.5" />
-                    <span>
-                      {EXECUTION_MODE_LABELS[entry.mode]}: {entry.hint}
-                    </span>
-                  </p>
-                )}
-              </For>
             </div>
           )}
         </Show>

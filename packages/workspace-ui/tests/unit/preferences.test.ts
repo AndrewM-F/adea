@@ -32,6 +32,7 @@ describe('workspace preferences boundary', () => {
       worktrees: 'auto',
       executionMode: null,
       worktreeCopyEnv: true,
+      worktreeLocation: 'project',
       worktreeFolder: '',
       sandboxSource: 'clone',
       sandboxHarnesses: ['claude-code', 'codex'],
@@ -61,6 +62,7 @@ describe('workspace preferences boundary', () => {
       worktrees: 'off',
       executionMode: 'local',
       worktreeCopyEnv: false,
+      worktreeLocation: 'custom',
       worktreeFolder: '/Users/x/Worktrees',
       sandboxSource: 'worktree',
       sandboxHarnesses: ['codex'],
@@ -104,5 +106,20 @@ describe('workspace preferences boundary', () => {
     for (const appIcon of [undefined, 'green', 'WHITE', 3, null])
       expect(normalizeWorkspacePreferences({ appIcon }).appIcon).toBe('white')
     expect(normalizeWorkspacePreferences(null).appIcon).toBe('white')
+  })
+
+  test('a worktree folder saved before the location dropdown reads as a custom location', () => {
+    expect(normalizeWorkspacePreferences({ worktreeFolder: '/Users/x/Trees' })).toMatchObject({
+      worktreeLocation: 'custom',
+      worktreeFolder: '/Users/x/Trees',
+    })
+    expect(normalizeWorkspacePreferences({ worktreeLocation: 'home' })).toMatchObject({
+      worktreeLocation: 'home',
+      worktreeFolder: '',
+    })
+    // Custom with no folder, or a relative one, falls back to the project default.
+    expect(
+      normalizeWorkspacePreferences({ worktreeLocation: 'custom', worktreeFolder: 'trees' })
+    ).toMatchObject({ worktreeLocation: 'project', worktreeFolder: '' })
   })
 })

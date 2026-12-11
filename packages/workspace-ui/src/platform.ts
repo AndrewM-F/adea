@@ -189,6 +189,9 @@ export type SpendAlertService = Readonly<{
   read(): Promise<SpendAlertNotice | undefined>
 }>
 
+/** Where new worktrees go on this computer (the shell's dev-runtime/worktrees/location). */
+export type WorktreeLocation = 'project' | 'home' | 'custom'
+
 export type WorkspacePreferences = Readonly<{
   /**
    * The Dock and desktop icon colourway. Only the desktop shell acts on it;
@@ -243,10 +246,12 @@ export type WorkspacePreferences = Readonly<{
   /** Copy `.env`, `.env.local` and what `.worktreeinclude` lists into each new worktree. */
   worktreeCopyEnv: boolean
   /**
-   * Settings › Source control › Worktree folder: new worktrees go in `<folder>/<repo>/<name>`.
-   * Empty means the default, `<folder above the project>/adea-worktrees/<repo>/<name>` (ADEA's
-   * data folder for a project added on its own).
+   * Settings › Machines › Execution › Worktree location: `<project>/.adea/worktrees/<name>`
+   * (project, the default), `~/.adea/worktrees/<project>/<name>` (home), or
+   * `<worktreeFolder>/<project>/<name>` (custom).
    */
+  worktreeLocation: WorktreeLocation
+  /** The custom worktree folder; empty unless `worktreeLocation` is custom. */
   worktreeFolder: string
   /** Settings › Machines › Execution › Sandbox code: how a new sandbox gets the project's code. */
   sandboxSource: SandboxSource
@@ -294,6 +299,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   executionMode: null,
   worktrees: 'auto',
   worktreeCopyEnv: true,
+  worktreeLocation: 'project',
   worktreeFolder: '',
   sandboxSource: 'clone',
   sandboxHarnesses: DEFAULT_SANDBOX_HARNESSES,

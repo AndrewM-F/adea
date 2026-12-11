@@ -25,6 +25,7 @@ import { isPathInside, pathApi, type PathPlatform, samePath } from '../../path-c
 
 import { mapWithConcurrency } from './concurrency'
 import { WorktreeError } from './errors'
+import { isProjectWorktreesBase } from './location'
 
 const { readFile, readdir, stat } = fsPromises
 
@@ -105,7 +106,8 @@ function isHomeShape(resolvedPath: string, platform: PathPlatform): boolean {
 /** Admit a worktree BASE directory. Unlike the deletion-target check below,
  *  a base that CONTAINS the repo is the intended layout (worktrees are
  *  siblings of the primary checkout inside one workspace). Refused: empty,
- *  the repo/primary checkout itself, anything inside the primary checkout, a
+ *  the repo/primary checkout itself, anything inside the primary checkout but
+ *  its own `.adea/worktrees`, a
  *  filesystem root, or a well-known home shape (/home, /home/<u>, /root,
  *  /Users/<u>, C:\Users\<u>, the home directory itself). Separator, case and
  *  drive rules follow `platform`, so a sibling `..\adea-worktrees` on Windows
@@ -123,8 +125,10 @@ export function isSafeWorktreeBaseDir(
   const resolvedBase = api.resolve(baseDir)
   const resolvedRepo = api.resolve(repoCanonicalRoot)
   if (isPathInside(resolvedRepo, resolvedBase, platform)) {
-    // The repo itself, or a base inside the primary checkout: worktrees would land in it.
-    return false
+    // The repo itself, or a base inside the primary checkout: worktrees would land in it. The one
+    // exception is the project's own `.adea/worktrees` (Worktree location › In the project),
+    // which ADEA lists in the repository's info/exclude.
+    return isProjectWorktreesBase(resolvedBase, resolvedRepo, platform)
   }
   if (samePath(resolvedBase, api.parse(resolvedBase).root, platform)) {
     return false

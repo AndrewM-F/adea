@@ -155,6 +155,23 @@ describe('Git provider', () => {
     expect((await git.probe(false)).state).toBe('failed')
   })
 
+  test("macOS skips a Homebrew git without its execute bit and checks Apple's git", async () => {
+    // A broken keg (git 0644): the shell runs /usr/bin/git, and the check must too.
+    const git = createGitProvider({
+      facts: mac,
+      files: {
+        exists: (path) => ['/opt/homebrew/bin/git', '/usr/bin/git'].includes(path),
+        executable: (path) => path === '/usr/bin/git',
+        readWrite: () => false,
+      },
+      run: runner({
+        '/usr/bin/xcode-select -p': { exitCode: 0, output: '/Library/Developer/CommandLineTools' },
+        '/usr/bin/git --version': { exitCode: 0, output: 'git version 2.54.0 (Apple Git-157)' },
+      }),
+    })
+    expect(await git.probe(false)).toMatchObject({ state: 'ready', version: '2.54.0' })
+  })
+
   test('Linux shows the package-manager command and never installs', async () => {
     const git = createGitProvider({ facts: linux(), files: files([]), run: runner({}) })
     expect(await git.probe(false)).toEqual({

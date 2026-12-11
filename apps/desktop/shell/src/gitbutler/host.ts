@@ -9,7 +9,7 @@
 // stay available: a session can still choose one.
 import { spawn } from 'node:child_process'
 import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type {
   GitButlerConsent,
@@ -35,6 +35,10 @@ import {
   type GitButlerInstaller,
 } from './install'
 import { createSessionBranchCoordinator, type SessionBranchCoordinator } from './session-branches'
+import {
+  parseWorktreeLocation,
+  type WorktreeLocationPreference,
+} from '../dev-runtime/worktrees/location'
 
 export type WorktreesPreference = 'auto' | 'on' | 'off'
 
@@ -115,17 +119,15 @@ export function readWorktreeCopyEnv(dataDir: string): boolean {
   }
 }
 
-/** Settings › Source control › Worktree folder; empty means the default location. */
-export function readWorktreeFolder(dataDir: string): string {
+/** Settings › Machines › Execution › Worktree location; unreadable means inside the project. */
+export function readWorktreeLocation(dataDir: string): WorktreeLocationPreference {
   try {
     const raw = JSON.parse(
       readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8')
-    ) as { worktreeFolder?: unknown }
-    return typeof raw.worktreeFolder === 'string' && isAbsolute(raw.worktreeFolder)
-      ? raw.worktreeFolder
-      : ''
+    ) as { worktreeLocation?: unknown; worktreeFolder?: unknown }
+    return parseWorktreeLocation(raw)
   } catch {
-    return ''
+    return { location: 'project', folder: '' }
   }
 }
 

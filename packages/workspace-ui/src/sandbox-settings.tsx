@@ -9,6 +9,8 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { For, Show } from 'solid-js'
 
+import { HarnessMark } from './harness-mark'
+
 const SOURCE_LABELS: Readonly<Record<SandboxSource, string>> = {
   clone: 'Private clone',
   folder: 'Project folder',
@@ -67,7 +69,16 @@ export function SandboxSettings(props: {
               <Switch
                 checked={props.harnesses.includes(harness.id)}
                 onChange={(checked: boolean) => toggle(harness.id, checked)}
-                label={harness.name}
+                label={
+                  <span class="inline-flex min-w-0 items-center gap-1.5">
+                    <HarnessMark
+                      harnessId={harness.id}
+                      name={harness.name}
+                      class="size-4 shrink-0"
+                    />
+                    <span class="truncate">{harness.name}</span>
+                  </span>
+                }
                 data-sandbox-harness={harness.id}
               />
             )}

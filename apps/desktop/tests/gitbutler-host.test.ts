@@ -11,7 +11,7 @@ import {
   GitButlerHostError,
   readWorktreeCopyEnv,
   readExecutionModePreference,
-  readWorktreeFolder,
+  readWorktreeLocation,
   readWorktreesPreference,
   type WorktreesPreference,
 } from '../shell/src/gitbutler/host'
@@ -399,50 +399,55 @@ describe('Worktree folder', () => {
 
   test('the preference is read from the desktop preferences file', () => {
     const dir = tempDir()
-    expect(readWorktreeFolder(dir)).toBe('')
+    const project = { location: 'project', folder: '' }
+    expect(readWorktreeLocation(dir)).toEqual(project)
     mkdirSync(join(dir, 'desktop-state'))
-    writeFileSync(
-      join(dir, 'desktop-state', 'preferences.json'),
-      JSON.stringify({ worktreeFolder: 'relative/path' })
-    )
-    expect(readWorktreeFolder(dir)).toBe('')
-    writeFileSync(
-      join(dir, 'desktop-state', 'preferences.json'),
-      JSON.stringify({ worktreeFolder: '/Users/x/Worktrees' })
-    )
-    expect(readWorktreeFolder(dir)).toBe('/Users/x/Worktrees')
+    const write = (value: unknown) =>
+      writeFileSync(join(dir, 'desktop-state', 'preferences.json'), JSON.stringify(value))
+    write({ worktreeFolder: 'relative/path' })
+    expect(readWorktreeLocation(dir)).toEqual(project)
+    // A folder saved before the location existed is a custom location.
+    write({ worktreeFolder: '/Users/x/Worktrees' })
+    expect(readWorktreeLocation(dir)).toEqual({ location: 'custom', folder: '/Users/x/Worktrees' })
+    write({ worktreeLocation: 'home', worktreeFolder: '/Users/x/Worktrees' })
+    expect(readWorktreeLocation(dir)).toEqual({ location: 'home', folder: '' })
+    write({ worktreeLocation: 'custom' })
+    expect(readWorktreeLocation(dir)).toEqual(project)
   })
 
-  test('an authorized chosen folder holds <folder>/<repo>; otherwise the default applies', () => {
+  test('an authorized chosen folder holds <folder>/<repo>; otherwise the project folder', () => {
     const dir = tempDir()
     const projects = join(dir, 'projects')
     const repo = join(projects, 'app')
     const chosen = join(dir, 'Worktrees')
     mkdirSync(repo, { recursive: true })
     mkdirSync(chosen)
-    const input = { scope, repoCanonicalRoot: repo, preferredFolder: chosen }
+    const inProject = join(repo, '.adea', 'worktrees')
+    const input = {
+      scope,
+      repoCanonicalRoot: repo,
+      location: { location: 'custom', folder: chosen } as const,
+    }
     expect(ensureWorktreeBaseDir({ ...input, roots: roots(projects, chosen) as never })).toBe(
       join(chosen, 'app')
     )
-    // Not authorized: fall back to the default under the project folder.
-    expect(ensureWorktreeBaseDir({ ...input, roots: roots(projects) as never })).toBe(
-      join(projects, 'adea-worktrees', 'app')
-    )
-    // Never inside the repository itself.
+    // Not authorized: fall back to the project's own folder.
+    expect(ensureWorktreeBaseDir({ ...input, roots: roots(projects) as never })).toBe(inProject)
+    // Never a picked folder inside the repository itself.
     expect(
       ensureWorktreeBaseDir({
         ...input,
-        preferredFolder: join(repo, 'wt'),
+        location: { location: 'custom', folder: join(repo, 'wt') },
         roots: roots(projects, repo) as never,
       })
-    ).toBe(join(projects, 'adea-worktrees', 'app'))
+    ).toBe(inProject)
     // The repository's own parent would make `<folder>/<repo>` the repository itself.
     expect(
       ensureWorktreeBaseDir({
         ...input,
-        preferredFolder: projects,
+        location: { location: 'custom', folder: projects },
         roots: roots(projects) as never,
       })
-    ).toBe(join(projects, 'adea-worktrees', 'app'))
+    ).toBe(inProject)
   })
 })

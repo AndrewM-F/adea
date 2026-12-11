@@ -4,12 +4,22 @@
 // cleanup preflight/commit with journal recovery, and the fingerprint-gated
 // refresh.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { ensureManagedWorktreeBase } from '../shell/src/dev-runtime/repos/managed'
 import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
+import { isSafeWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/identity'
 import { WorktreeError } from '../shell/src/dev-runtime/worktrees/errors'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { workflowDigest } from '../shell/src/dev-runtime/worktrees/bootstrap'
@@ -206,7 +216,7 @@ describe('the app-owned worktree base', () => {
 })
 
 describe('the derived worktree base directory', () => {
-  test('is created under the authorized root, so the first session on a project can start', () => {
+  test('is created in the project by default, so the first session on a project can start', () => {
     const f = fixture()
     try {
       const parent = scratch('adea-base-parent-')
@@ -223,12 +233,121 @@ describe('the derived worktree base directory', () => {
         scope,
         repoCanonicalRoot: realpathSync(primary),
       })
-      expect(base).toBe(join(realpathSync(parent), 'adea-worktrees', 'primary'))
+      // By default inside the project, listed in its info/exclude so status stays clean.
+      expect(base).toBe(join(realpathSync(primary), '.adea', 'worktrees'))
       expect(existsSync(base)).toBe(true)
+      expect(readFileSync(join(primary, '.git', 'info', 'exclude'), 'utf8')).toContain('/.adea/')
       // Asking again is fine and returns the same directory.
       expect(
         ensureWorktreeBaseDir({ roots: f.roots, scope, repoCanonicalRoot: realpathSync(primary) })
       ).toBe(base)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('home puts worktrees in ~/.adea/worktrees/<project>; a custom folder in <folder>/<project>', () => {
+    const f = fixture()
+    try {
+      const parent = scratch('adea-base-parent-')
+      const home = scratch('adea-base-home-')
+      const primary = initRepo(join(parent, 'primary'))
+      f.roots.mint({
+        scope,
+        label: 'Parent folder',
+        kind: 'directory',
+        absolutePath: parent,
+        approval: approved(),
+      })
+      const repoCanonicalRoot = realpathSync(primary)
+      expect(
+        ensureWorktreeBaseDir({
+          roots: f.roots,
+          scope,
+          repoCanonicalRoot,
+          location: { location: 'home', folder: '' },
+          home,
+        })
+      ).toBe(join(home, '.adea', 'worktrees', 'primary'))
+      const trees = join(realpathSync(parent), 'trees')
+      mkdirSync(trees)
+      expect(
+        ensureWorktreeBaseDir({
+          roots: f.roots,
+          scope,
+          repoCanonicalRoot,
+          location: { location: 'custom', folder: trees },
+        })
+      ).toBe(join(trees, 'primary'))
+      // A custom folder no grant covers falls back to the project.
+      expect(
+        ensureWorktreeBaseDir({
+          roots: f.roots,
+          scope,
+          repoCanonicalRoot,
+          location: { location: 'custom', folder: scratch('adea-base-elsewhere-') },
+        })
+      ).toBe(join(repoCanonicalRoot, '.adea', 'worktrees'))
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test("a project's .adea/worktrees is the only base admitted inside the checkout", () => {
+    expect(isSafeWorktreeBaseDir('/w/app/.adea/worktrees', '/w/app', 'linux', '/home/u')).toBe(true)
+    expect(isSafeWorktreeBaseDir('/w/app/.adea', '/w/app', 'linux', '/home/u')).toBe(false)
+    expect(isSafeWorktreeBaseDir('/w/app/src/worktrees', '/w/app', 'linux', '/home/u')).toBe(false)
+    expect(
+      isSafeWorktreeBaseDir('C:\\w\\app\\.adea\\worktrees', 'C:\\w\\app', 'win32', 'C:\\Users\\u')
+    ).toBe(true)
+  })
+
+  test("worktrees are created in the project's .adea/worktrees", async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const baseDir = ensureWorktreeBaseDir({
+        roots: f.roots,
+        scope,
+        repoCanonicalRoot: f.repoPath,
+      })
+      const result = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: baseDir,
+      })
+      expect(result.worktree.canonicalRoot.startsWith(join(f.repoPath, '.adea', 'worktrees'))).toBe(
+        true
+      )
+      // The primary checkout's status stays clean.
+      const status = Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: f.repoPath })
+      expect(status.stdout.toString()).toBe('')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test("a project's .adea that is a symlink into the checkout is refused", async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      mkdirSync(join(f.repoPath, 'src', 'worktrees'), { recursive: true })
+      symlinkSync(join(f.repoPath, 'src'), join(f.repoPath, '.adea'))
+      const error = await f.service
+        .createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          worktreeBaseDir: join(f.repoPath, '.adea', 'worktrees'),
+        })
+        .then(
+          () => undefined,
+          (failure: unknown) => failure
+        )
+      expect((error as { code?: string } | undefined)?.code).toBe('dangerous_path')
     } finally {
       f.cleanup()
     }

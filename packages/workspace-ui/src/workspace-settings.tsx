@@ -718,9 +718,10 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   <Show when={props.services?.devRuntime}>
                     <WorktreeFolderPanel
                       runtime={props.services?.devRuntime}
+                      location={preferences().worktreeLocation}
                       worktreeFolder={preferences().worktreeFolder}
-                      onWorktreeFolderChange={(worktreeFolder) =>
-                        save({ ...preferences(), worktreeFolder })
+                      onWorktreeLocationChange={(worktreeLocation, worktreeFolder) =>
+                        save({ ...preferences(), worktreeLocation, worktreeFolder })
                       }
                       {...(props.services?.pickFolder
                         ? { pickFolder: props.services.pickFolder }

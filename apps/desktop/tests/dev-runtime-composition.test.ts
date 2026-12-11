@@ -1458,7 +1458,7 @@ describe('production worktrees (ADR 0011)', () => {
       )
       expect(prepared).toMatchObject({ ok: true, value: { repoId, scheduled: true } })
       await host.worktreeService!.preparedIdle()
-      const preparedDir = join(workspace, 'adea-worktrees', 'app', '.adea-prepared')
+      const preparedDir = join(repoPath, '.adea', 'worktrees', '.adea-prepared')
       expect(readdirSync(preparedDir)).toHaveLength(1)
       expect(git(['worktree', 'list', '--porcelain'])).toContain('locked adea-prepared')
 
