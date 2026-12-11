@@ -12,6 +12,7 @@ import type { SessionExecutionContext } from '../../../packages/types/src/execut
 import { deviceFolderHostId, sshFolderHostId } from '../../../packages/types/src/machine-host'
 import { createHostExecutionProviders } from '../shell/src/dev-runtime/execution'
 import {
+  CODEX_NO_UPDATE_CHECK_LINE,
   classifySbxFailure,
   createSandboxExecutionProvider,
   forgeCloneUrl,
@@ -1116,4 +1117,35 @@ describe('device answers (sbx 0.55.0) and the Dev view seams', () => {
     expect(after[runAt]).toEqual(['run', '-d', '--name', sandboxName('session-1')])
     expect(runAt).toBeLessThan(rmAt)
   })
+})
+
+// Dec 11: Codex in a sandbox opened on a blocking "Update available" box whenever Docker's kit
+// was behind, which looked frozen. Updates are the person's call, so its check is off.
+test("Codex's update check is turned off in the guest, above the kit's tables, once", async () => {
+  const { made, sbx, base } = provider()
+  await made.prepare(request(base))
+  expect(
+    sbx.guestScripts.find((entry) => entry.script.includes('git fetch -q "$3"'))!.script
+  ).toContain(CODEX_NO_UPDATE_CHECK_LINE)
+  const home = join(base, '..', 'codex-home')
+  const bin = join(home, 'bin')
+  const { mkdirSync } = await import('node:fs')
+  mkdirSync(join(home, '.codex'), { recursive: true })
+  mkdirSync(bin)
+  const config = join(home, '.codex', 'config.toml')
+  writeFileSync(config, 'model = "x"\n[model_providers.sandboxd]\nname = "s"\n')
+  const run = (path: string) =>
+    Bun.spawnSync(['bash', '--norc', '--noprofile', '-c', CODEX_NO_UPDATE_CHECK_LINE], {
+      env: { HOME: home, PATH: path },
+    })
+  // No Codex in the sandbox: nothing is written.
+  expect(run('/usr/bin:/bin').exitCode).toBe(0)
+  expect(readFileSync(config, 'utf8')).toStartWith('model = "x"')
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\n')
+  chmodSync(join(bin, 'codex'), 0o755)
+  expect(run(`${bin}:/usr/bin:/bin`).exitCode).toBe(0)
+  expect(run(`${bin}:/usr/bin:/bin`).exitCode).toBe(0)
+  expect(readFileSync(config, 'utf8')).toBe(
+    'check_for_update_on_startup = false\nmodel = "x"\n[model_providers.sandboxd]\nname = "s"\n'
+  )
 })
