@@ -29,6 +29,7 @@ import { randomUUID } from 'node:crypto'
 import { ACP_PROMPT_IMAGE, awaitHarnessExit, watchHarnessEnd, type AcpLaneDriver } from './acp-lane'
 import { claudeWorkspaceTrusted } from './claude-workspace-trust'
 import { harnessConversationArgs, harnessLaunchArgs } from './launch-options'
+import { claudeMcpConfig, type HarnessMcpServer } from './mcp-servers'
 
 type Json = Record<string, unknown>
 
@@ -60,8 +61,8 @@ type ClaudeLaunch = Readonly<{
   nativeSettings?: boolean
   /** Claude has a trust record for the session's folder. Read only when native settings are on. */
   workspaceTrusted?: boolean
-  /** The Design app's MCP servers (Streamable HTTP), passed with `--mcp-config`. */
-  mcpServers?: readonly Readonly<{ name: string; url: string }>[]
+  /** The Design app's MCP servers (Streamable HTTP or stdio), passed with `--mcp-config`. */
+  mcpServers?: readonly HarnessMcpServer[]
   /** The conversation: a new one under this id (`--session-id`), or an earlier one (`--resume`). */
   conversation?: Readonly<{ kind: 'assign' | 'resume'; id: string }>
 }>
@@ -82,10 +83,7 @@ function claudeSettingsArgs(launch: ClaudeLaunch): string[] {
  */
 function claudeMcpArgs(launch: ClaudeLaunch): string[] {
   if (!launch.mcpServers?.length) return []
-  const mcpServers = Object.fromEntries(
-    launch.mcpServers.map((server) => [server.name, { type: 'http', url: server.url }])
-  )
-  return ['--mcp-config', JSON.stringify({ mcpServers })]
+  return ['--mcp-config', claudeMcpConfig(launch.mcpServers)]
 }
 
 /** The argv for one Claude spawn: the stream flags, the settings isolation, then the launch's own. */
