@@ -151,6 +151,14 @@ export type ApiReadStateResponse = Readonly<{ readState: readonly ChannelReadSta
 export type ApiAccountSummaryResponse = AccountSummary
 
 export type ApiChannelResponse = Readonly<{ channel: ChannelSummary }>
+/**
+ * One page of the channel list (`GET /channels?limit=n&after=id`), in id order. `nextAfter` is the
+ * `after` of the next page, or null on the last one.
+ */
+export type ApiChannelPageResponse = Readonly<{
+  channels: readonly ChannelSummary[]
+  nextAfter: string | null
+}>
 export type {
   ApiAddressedTurn,
   ApiAddressedTurnCancelResponse,
@@ -179,6 +187,8 @@ export type {
   ApiLeadTurnResponse,
   ApiChannelLeadTurnResponse,
   ApiChannelLeadTurnsResponse,
+  ApiAwaitingLeadTurn,
+  ApiAwaitingLeadTurnsResponse,
   ApiLeadTurnProgress,
   ApiLeadTurnProgressResponse,
   LeadTurnRuntimeState,

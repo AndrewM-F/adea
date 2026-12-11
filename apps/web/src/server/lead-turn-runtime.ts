@@ -161,6 +161,11 @@ function checkedHeld(scope: LeadRuntimeScope, held: LeadRuntimeHeldAuthority) {
     throw new Error('Lead turn unavailable')
   return held.authority
 }
+/** The authority and stored row a caller read for `read` in the same request, for `statusFromSeed`. */
+export type LeadRuntimeStatusSeed = Readonly<{
+  authority: LeadRuntimeAuthority
+  stored: LeadRuntimeStored | undefined
+}>
 export type LeadRuntimeStore = {
   authorize(
     scope: LeadRuntimeScope,
@@ -321,6 +326,16 @@ function prepared(value: LeadPreparedSelection, authority: LeadRuntimeAuthority,
   return value
 }
 
+/** A seed is the caller's own read of this scope's turn; any other turn is refused. */
+function seeded(scope: LeadRuntimeScope, seed: LeadRuntimeStatusSeed) {
+  if (
+    seed.authority.intentId !== scope.intentId ||
+    seed.authority.workspaceId !== scope.workspaceId
+  )
+    throw new Error('Lead turn unavailable')
+  return seed.authority
+}
+
 export function createLeadTurnRuntime(
   options: Readonly<{
     store: LeadRuntimeStore
@@ -397,12 +412,18 @@ export function createLeadTurnRuntime(
           : {}),
     }
   }
+  /**
+   * Records what the machine answered. `known` is the stored row this same call already read (or
+   * wrote) under its own proof; without it the row is read again. The store re-checks the binding
+   * against the locked row either way.
+   */
   async function observation(
     scope: LeadRuntimeScope,
     value: unknown,
-    held?: LeadRuntimeHeldAuthority
+    held?: LeadRuntimeHeldAuthority,
+    known?: Readonly<{ stored: LeadRuntimeStored | undefined }>
   ) {
-    const prior = await storedRecord(scope, held?.purpose ?? 'read', held)
+    const prior = known ? known.stored : await storedRecord(scope, held?.purpose ?? 'read', held)
     const bound = binding(value, scope.intentId, prior)
     if (!record(value) || !isState(value.state)) throw new Error('RUNTIME_RESPONSE_INVALID')
     const at =
@@ -410,8 +431,24 @@ export function createLeadTurnRuntime(
         ? value.status.observedAt
         : now().toISOString()
     if (!Number.isFinite(Date.parse(at))) throw new Error('RUNTIME_RESPONSE_INVALID')
-    await store.observe(scope, { ...bound, state: value.state, observedAt: at })
-    return bound
+    const stored = await store.observe(scope, { ...bound, state: value.state, observedAt: at })
+    return { bound, stored }
+  }
+  /** The projection a failed runtime call answers: the reason it failed, over the stored row. */
+  function failed(scope: LeadRuntimeScope, error: unknown, held?: LeadRuntimeHeldAuthority) {
+    if (error instanceof LeadRuntimeRefusal)
+      return projection(scope, 'MODEL_NOT_READY', held, error.readinessReason)
+    return projection(
+      scope,
+      error instanceof Error && error.message === 'RUNTIME_RESPONSE_INVALID'
+        ? 'RUNTIME_RESPONSE_INVALID'
+        : error instanceof Error && error.message === REQUESTED_MODEL_MISMATCH
+          ? 'REQUESTED_MODEL_MISMATCH'
+          : error instanceof Error && error.message === REQUESTED_PAYER_MISMATCH
+            ? 'REQUESTED_PAYER_MISMATCH'
+            : 'RUNTIME_UNAVAILABLE',
+      held
+    )
   }
   async function guarded(
     scope: LeadRuntimeScope,
@@ -422,20 +459,114 @@ export function createLeadTurnRuntime(
       await work()
       return await projection(scope, undefined, held)
     } catch (error) {
-      if (error instanceof LeadRuntimeRefusal)
-        return projection(scope, 'MODEL_NOT_READY', held, error.readinessReason)
-      return projection(
-        scope,
-        error instanceof Error && error.message === 'RUNTIME_RESPONSE_INVALID'
-          ? 'RUNTIME_RESPONSE_INVALID'
-          : error instanceof Error && error.message === REQUESTED_MODEL_MISMATCH
-            ? 'REQUESTED_MODEL_MISMATCH'
-            : error instanceof Error && error.message === REQUESTED_PAYER_MISMATCH
-              ? 'REQUESTED_PAYER_MISMATCH'
-              : 'RUNTIME_UNAVAILABLE',
-        held
-      )
+      return failed(scope, error, held)
     }
+  }
+  /**
+   * A reader's status poll: recovers a dispatch-pending turn's binding from its receipt, records
+   * the machine's answer, and publishes a completed turn's answer. With a seed (the authority and
+   * stored row the caller read for `read` in this request) the turn is not read again: a poll with
+   * nothing to record projects the seed, and one that records an answer projects the row the store
+   * returned. A publication attempt or a failure reads the turn again (`fresh: false`).
+   */
+  async function statusRead(
+    scope: LeadRuntimeScope,
+    seed?: LeadRuntimeStatusSeed
+  ): Promise<Readonly<{ status: ApiLeadTurnStatus; fresh: boolean }>> {
+    const authority = seed ? seeded(scope, seed) : await store.authorize(scope, 'read')
+    let prior = seed ? seed.stored : await store.read(scope)
+    if (!adapter)
+      return seed
+        ? { status: project(authority, prior, 'ADMISSION_SERVICE_UNAVAILABLE'), fresh: true }
+        : { status: await projection(scope, 'ADMISSION_SERVICE_UNAVAILABLE'), fresh: false }
+    let attempted = false
+    let withheld = false
+    try {
+      if (!prior?.dispatchId && prior?.state === 'dispatch_pending' && adapter.lookup) {
+        const value = await adapter.lookup(authority)
+        if (
+          !record(value) ||
+          value.schemaVersion !== 'pi-lead-lookup/v1' ||
+          value.workspaceId !== authority.controlPlaneWorkspaceId ||
+          value.intentId !== scope.intentId ||
+          (value.receipt !== null && !record(value.receipt))
+        )
+          throw new Error('RUNTIME_RESPONSE_INVALID')
+        if (value.receipt !== null) {
+          const receipt = value.receipt as Record<string, unknown>
+          if (
+            !['dispatching', 'dispatched', 'reconciliation_required'].includes(
+              receipt.state as string
+            ) ||
+            typeof receipt.dispatchId !== 'string' ||
+            !/^dispatch_[a-f0-9]{32}$/.test(receipt.dispatchId) ||
+            !cpId('exe', receipt.executionId) ||
+            !cpId('att', receipt.attemptId) ||
+            receipt.executionId !== prior.executionId ||
+            receipt.attemptId !== prior.attemptId
+          )
+            throw new Error('RUNTIME_RESPONSE_INVALID')
+          if (receipt.runtimeSessionId !== undefined) {
+            const recovered = binding(
+              { ...receipt, schemaVersion: 'pi-lead-dispatch/v1', intentId: scope.intentId },
+              scope.intentId,
+              prior
+            )
+            // Recheck current audience after the transport await; the repository holds the same pins at commit.
+            await store.authorize(scope, 'read')
+            prior = await store.recover(scope, recovered)
+          }
+        }
+      }
+      if (prior?.dispatchId) {
+        const pinned = prior
+        const value = await adapter.status(authority, pinned.dispatchId!)
+        const observed = await observation(scope, value, undefined, { stored: pinned })
+        prior = observed.stored
+        const answer =
+          record(value) &&
+          value.state === 'completed' &&
+          record(value.status) &&
+          record(value.status.result) &&
+          record(value.status.result.output)
+            ? leadAnswer(value.status.result.output, authority)
+            : undefined
+        if (record(value) && value.state === 'completed') {
+          attempted = true
+          if (
+            !answer ||
+            !adapter.assertPublicationCurrent ||
+            !pinned.selectionRef ||
+            !pinned.selectionRevision ||
+            !pinned.preparationRef ||
+            !pinned.preparationExpiresAt
+          )
+            withheld = true
+          else
+            try {
+              await store.publish(scope, observed.bound, answer.body, () =>
+                adapter.assertPublicationCurrent!({
+                  ...authority,
+                  ...observed.bound,
+                  workspaceId: authority.controlPlaneWorkspaceId,
+                  selectionRef: pinned.selectionRef!,
+                  selectionRevision: pinned.selectionRevision!,
+                  preparationRef: pinned.preparationRef!,
+                  expiresAt: pinned.preparationExpiresAt!,
+                  resultContentDigest: answer.digest,
+                })
+              )
+            } catch {
+              withheld = true
+            }
+        }
+      }
+    } catch (error) {
+      return { status: await failed(scope, error), fresh: false }
+    }
+    if (withheld) return { status: await projection(scope, 'PUBLICATION_WITHHELD'), fresh: false }
+    if (attempted || !seed) return { status: await projection(scope), fresh: false }
+    return { status: project(authority, prior), fresh: true }
   }
   return {
     snapshot: (scope: LeadRuntimeScope) => projection(scope),
@@ -521,85 +652,16 @@ export function createLeadTurnRuntime(
         held
       )
     },
-    async status(scope: LeadRuntimeScope) {
-      const authority = await store.authorize(scope, 'read')
-      let prior = await store.read(scope)
-      if (!adapter) return projection(scope, 'ADMISSION_SERVICE_UNAVAILABLE')
-      let withheld = false
-      const result = await guarded(scope, async () => {
-        if (!prior?.dispatchId && prior?.state === 'dispatch_pending' && adapter.lookup) {
-          const value = await adapter.lookup(authority)
-          if (
-            !record(value) ||
-            value.schemaVersion !== 'pi-lead-lookup/v1' ||
-            value.workspaceId !== authority.controlPlaneWorkspaceId ||
-            value.intentId !== scope.intentId ||
-            (value.receipt !== null && !record(value.receipt))
-          )
-            throw new Error('RUNTIME_RESPONSE_INVALID')
-          if (value.receipt === null) return
-          const receipt = value.receipt as Record<string, unknown>
-          if (
-            !['dispatching', 'dispatched', 'reconciliation_required'].includes(
-              receipt.state as string
-            ) ||
-            typeof receipt.dispatchId !== 'string' ||
-            !/^dispatch_[a-f0-9]{32}$/.test(receipt.dispatchId) ||
-            !cpId('exe', receipt.executionId) ||
-            !cpId('att', receipt.attemptId) ||
-            receipt.executionId !== prior.executionId ||
-            receipt.attemptId !== prior.attemptId
-          )
-            throw new Error('RUNTIME_RESPONSE_INVALID')
-          if (receipt.runtimeSessionId === undefined) return
-          const recovered = binding(
-            { ...receipt, schemaVersion: 'pi-lead-dispatch/v1', intentId: scope.intentId },
-            scope.intentId,
-            prior
-          )
-          // Recheck current audience after the transport await; the repository holds the same pins at commit.
-          await store.authorize(scope, 'read')
-          prior = await store.recover(scope, recovered)
-        }
-        if (!prior?.dispatchId) return
-        const pinned = prior
-        const value = await adapter.status(authority, prior.dispatchId!)
-        const bound = await observation(scope, value)
-        if (!record(value) || value.state !== 'completed') return
-        const answer =
-          record(value.status) && record(value.status.result) && record(value.status.result.output)
-            ? leadAnswer(value.status.result.output, authority)
-            : undefined
-        if (
-          !answer ||
-          !adapter.assertPublicationCurrent ||
-          !prior.selectionRef ||
-          !prior.selectionRevision ||
-          !prior.preparationRef ||
-          !prior.preparationExpiresAt
-        ) {
-          withheld = true
-          return
-        }
-        try {
-          await store.publish(scope, bound, answer.body, () =>
-            adapter.assertPublicationCurrent!({
-              ...authority,
-              ...bound,
-              workspaceId: authority.controlPlaneWorkspaceId,
-              selectionRef: pinned.selectionRef!,
-              selectionRevision: pinned.selectionRevision!,
-              preparationRef: pinned.preparationRef!,
-              expiresAt: pinned.preparationExpiresAt!,
-              resultContentDigest: answer.digest,
-            })
-          )
-        } catch {
-          withheld = true
-        }
-      })
-      return withheld ? projection(scope, 'PUBLICATION_WITHHELD') : result
-    },
+    status: async (scope: LeadRuntimeScope) => (await statusRead(scope)).status,
+    /**
+     * `status` for a turn whose authority and stored row the caller already read for `read` in this
+     * request (the seed). The runtime does not read them again: a poll with nothing to record costs
+     * only the caller's read, and one that records the machine's answer projects the row the store
+     * returned. `fresh` is false when the answer was read again (after a publication attempt or a
+     * failure), so the caller's other reads of the turn may be stale.
+     */
+    statusFromSeed: (scope: LeadRuntimeScope, seed: LeadRuntimeStatusSeed) =>
+      statusRead(scope, seed),
     async cancel(scope: LeadRuntimeScope) {
       const authority = await store.authorize(scope, 'cancel')
       const held = holdAuthority(scope, 'cancel', authority)

@@ -1,6 +1,10 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiReadStateResponse } from '@adea-ai/api-client'
-import { listReadStateForUser, markAllChannelsRead } from '@adea-ai/db'
+import {
+  listReadStateForUser,
+  markAllChannelsRead,
+  READ_STATE_CHANNEL_IDS_LIMIT,
+} from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../../../../../../server/database'
@@ -17,10 +21,30 @@ import {
   readStateRouteMapping,
 } from '../../../../../../server/read-state-request'
 import { workspaceJsonResponse } from '../../../../../../server/workspace-response'
+import { isConversationUuid } from '../../../../../../server/conversation-request'
 import { readJsonRequest } from '../../../../../../server/bounded-request-body'
 import { WorkspaceRouteInvalidRequest } from '../../../../../../server/effect/error-catalogue'
 
 type Context = { params: { workspaceId: string } }
+
+/**
+ * `?channelIds=a,b` names the conversations whose read state the caller wants (256 at most, no
+ * repeats); no query answers every conversation. Anything else is refused.
+ */
+function changedChannelIds(search: URLSearchParams): readonly string[] | 'invalid' | undefined {
+  const keys = [...search.keys()]
+  if (keys.length === 0) return undefined
+  if (keys.some((key) => key !== 'channelIds') || keys.length !== 1) return 'invalid'
+  const raw = search.get('channelIds')!
+  const ids = raw === '' ? [] : raw.split(',')
+  if (
+    ids.length > READ_STATE_CHANNEL_IDS_LIMIT ||
+    new Set(ids).size !== ids.length ||
+    ids.some((id) => !isConversationUuid(id))
+  )
+    return 'invalid'
+  return ids
+}
 
 function get(request: Request, { params }: Context) {
   return runRequest(
@@ -29,10 +53,14 @@ function get(request: Request, { params }: Context) {
         const database = yield* RequestDatabase
         const { workspaceId } = yield* Effect.promise(async () => params)
         const resolution = yield* admitReadStateRoute(request, 'workspace.read', workspaceId)
+        const channelIds = changedChannelIds(new URL(request.url).searchParams)
+        if (channelIds === 'invalid') return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         const db = yield* database.client
         return yield* readStateCommandStep(resolution, async () => {
           const payload: ApiReadStateResponse = {
-            readState: await listReadStateForUser(db, workspaceId, resolution.principal),
+            readState: channelIds
+              ? await listReadStateForUser(db, workspaceId, resolution.principal, { channelIds })
+              : await listReadStateForUser(db, workspaceId, resolution.principal),
           }
           return workspaceJsonResponse(payload, resolution, request, {
             headers: { 'cache-control': 'private, no-store' },

@@ -264,26 +264,35 @@ export function createLeadTurnProduct(
    * One turn as status and snapshot reads see it: its authority, its stored runtime row and its
    * retained refusals, read in one transaction (`readLeadTurnStatusRecord`) and projected once.
    */
+  const readRecord = (scope: { workspaceId: string; intentId: string; userId: string }) =>
+    readLeadTurnStatusRecord(database, scope.workspaceId, scope.intentId, principal(scope))
   const readTurn = async (scope: { workspaceId: string; intentId: string; userId: string }) => {
-    const record = await readLeadTurnStatusRecord(
-      database,
-      scope.workspaceId,
-      scope.intentId,
-      principal(scope)
-    )
+    const record = await readRecord(scope)
     return withRefusalRows(service.project(record.authority, record.runtime), record.refusals)
   }
   return {
     ...service,
     /**
-     * The turn as a poll reads it now. Without an adapter there is nothing for the runtime to ask,
-     * so the turn read here is the status: one transaction, inside the 20-statement budget. With an
-     * adapter the runtime asks its machine and records the answer, as before.
+     * The turn as a poll reads it now: one transaction reads the turn, and the runtime starts from
+     * that read (its seed) instead of reading it again. Without an adapter, or with nothing to
+     * record, that read is the status, inside the 20-statement budget. With an adapter the runtime
+     * asks its machine and records the answer, which costs that write; only a publication attempt
+     * or a failure reads the turn (and its refusals) again.
      */
     status: async (scope: { workspaceId: string; intentId: string; userId: string }) => {
-      const turn = await readTurn(scope)
+      const record = await readRecord(scope)
+      const turn = withRefusalRows(
+        service.project(record.authority, record.runtime),
+        record.refusals
+      )
       if (turn.publicationRefusal || !dependencies.adapter) return turn
-      return withRefusals(await service.status(scope), scope)
+      const read = await service.statusFromSeed(scope, {
+        authority: record.authority,
+        stored: record.runtime,
+      })
+      return read.fresh
+        ? withRefusalRows(read.status, record.refusals)
+        : withRefusals(read.status, scope)
     },
     snapshot: async (scope: { workspaceId: string; intentId: string; userId: string }) =>
       readTurn(scope),

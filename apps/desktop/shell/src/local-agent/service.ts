@@ -1233,8 +1233,18 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
       // read state
       if (head === 'read-state') {
-        if (segments.length === 1 && method === 'GET')
-          return ok(200, readStates(workspaceId, visible))
+        if (segments.length === 1 && method === 'GET') {
+          // `?channelIds=a,b`: only the conversations the caller learned changed.
+          const named = url.searchParams.get('channelIds')
+          const only = named === null ? undefined : new Set(named ? named.split(',') : [])
+          return ok(
+            200,
+            readStates(
+              workspaceId,
+              (channel) => visible(channel) && (!only || only.has(channel.id))
+            )
+          )
+        }
         if (segments.length === 1 && method === 'POST') {
           const stamp = iso()
           const visibleChannels = channels()
@@ -1287,6 +1297,30 @@ export function createLocalAgent(options: LocalAgentOptions) {
       }
 
       // lead turns
+      // The turns across the workspace that wait on the reader: each active conversation's latest.
+      if (head === 'lead-turns' && segments.length === 1 && method === 'GET') {
+        if (url.searchParams.get('state') !== 'awaiting_input')
+          return ok(400, { code: 'invalid_request' })
+        const leadTurns = channels()
+          .filter((channel) => channel.lifecycleState === 'active')
+          .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .flatMap((channel) => {
+            const [latest] = store.channelLeadTurns(channel.id, 1)
+            const dispatchId = latest?.status.dispatchId
+            return latest?.status.state === 'awaiting_input' && typeof dispatchId === 'string'
+              ? [
+                  {
+                    channelId: channel.id,
+                    intentId: latest.intentId,
+                    messageId: latest.messageId,
+                    dispatchId,
+                  },
+                ]
+              : []
+          })
+          .slice(0, 20)
+        return ok(200, { leadTurns })
+      }
       if (head === 'lead-turns' && second) {
         const turn = store.leadTurn(second)
         const owner = turn ? store.channel(turn.channelId) : undefined

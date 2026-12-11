@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, notExists, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
   parseRequestedPayer,
@@ -1381,6 +1382,101 @@ export async function listRecentLeadTurnsForChannel(
 }
 
 type RecentLeadTurnReceipt = ReturnType<typeof receipt>
+
+/** At most this many conversations' waiting lead turns are reported by one awaiting read. */
+export const MAX_AWAITING_LEAD_TURNS = 20
+
+/**
+ * The lead turns across a workspace that wait on the reader: in each active conversation, its
+ * latest lead turn when that turn is dispatched and `awaiting_input`. One workspace-scoped query
+ * finds the candidates, so a workspace where nothing waits costs one transaction of a few
+ * statements whatever the number of conversations (Home's lead sweep used to read twenty
+ * conversations one by one). Each candidate then passes the same proof the conversation's own
+ * list read makes (`listRecentLeadTurnsForChannel` with limit 1), under a savepoint in the same
+ * transaction: a conversation the reader may not read, or whose latest turn for this reader is
+ * another one, is left out rather than refusing the rest. Most recently active conversations first.
+ */
+export async function listAwaitingLeadTurnsForUser(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  limit = MAX_AWAITING_LEAD_TURNS
+) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_AWAITING_LEAD_TURNS)
+    throw new Error('LEAD_TURN_LIMIT_INVALID')
+  return database.transaction(async (tx) => {
+    if (!(await resolveProjectAccessScope(tx, workspaceId, principal.userId)))
+      throw new Error('Lead turn unavailable')
+    const newer = alias(leadTurnIntents, 'newer_lead_turn')
+    const newerMessage = alias(messages, 'newer_lead_turn_message')
+    const candidates = await tx
+      .select({
+        channelId: leadTurnIntents.channelId,
+        intentId: leadTurnIntents.id,
+        messageId: leadTurnIntents.messageId,
+        dispatchId: leadTurnRuntime.dispatchId,
+      })
+      .from(leadTurnRuntime)
+      .innerJoin(leadTurnIntents, eq(leadTurnIntents.id, leadTurnRuntime.intentId))
+      .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
+      .innerJoin(
+        channels,
+        and(
+          eq(channels.id, leadTurnIntents.channelId),
+          eq(channels.workspaceId, workspaceId),
+          eq(channels.lifecycleState, 'active')
+        )
+      )
+      .where(
+        and(
+          eq(leadTurnIntents.workspaceId, workspaceId),
+          eq(leadTurnRuntime.state, 'awaiting_input'),
+          isNotNull(leadTurnRuntime.dispatchId),
+          isNull(messages.deletedAt),
+          // The conversation's latest turn: no later live turn in the same channel.
+          notExists(
+            tx
+              .select({ id: newer.id })
+              .from(newer)
+              .innerJoin(newerMessage, eq(newerMessage.id, newer.messageId))
+              .where(
+                and(
+                  eq(newer.workspaceId, workspaceId),
+                  eq(newer.channelId, leadTurnIntents.channelId),
+                  isNull(newerMessage.deletedAt),
+                  gt(newerMessage.sequence, messages.sequence)
+                )
+              )
+          )
+        )
+      )
+      .orderBy(desc(channels.updatedAt), asc(channels.id))
+      .limit(limit)
+    const awaiting: {
+      channelId: string
+      intentId: string
+      messageId: string
+      dispatchId: string
+    }[] = []
+    for (const candidate of candidates) {
+      try {
+        const [latest] = await recentLeadTurnsForChannel(
+          tx,
+          workspaceId,
+          candidate.channelId,
+          principal,
+          1,
+          true
+        )
+        if (latest?.intentId === candidate.intentId)
+          awaiting.push({ ...candidate, dispatchId: candidate.dispatchId! })
+      } catch {
+        // Refused for this reader: the conversation is not theirs to answer.
+      }
+    }
+    return awaiting
+  })
+}
 
 /**
  * The most recent lead turns in a channel the member can read, newest first, with `operation` run

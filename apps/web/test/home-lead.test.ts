@@ -20,45 +20,54 @@ const resolved = (requestId: string) => ({
   payload: { requestId },
 })
 
-const channel = (id: string, updatedAt: string, lifecycleState = 'active') =>
-  ({ id, title: `Chat ${id}`, lifecycleState, updatedAt }) as unknown as ChannelSummary
+const channel = (id: string, lifecycleState = 'active') =>
+  ({ id, title: `Chat ${id}`, lifecycleState }) as unknown as ChannelSummary
 
-function fakeClient(turns: Record<string, { state: string; events: unknown[] }>) {
+function fakeClient(
+  awaiting: readonly string[],
+  events: Record<string, unknown[] | 'offline'>,
+  calls: string[] = []
+) {
   return {
-    getChannelLeadTurns: async (_workspace: string, channelId: string) => {
-      const turn = turns[channelId]
-      if (!turn) throw new Error('offline')
+    getAwaitingLeadTurns: async (workspaceId: string) => {
+      calls.push(`awaiting:${workspaceId}`)
       return {
-        leadTurns: [
-          { state: turn.state, dispatchId: `d-${channelId}`, messageId: `m-${channelId}` },
-        ],
+        leadTurns: awaiting.map((channelId) => ({
+          channelId,
+          intentId: `i-${channelId}`,
+          dispatchId: `d-${channelId}`,
+          messageId: `m-${channelId}`,
+        })),
       }
     },
     leadTurnEvents: (_workspace: string, turn: { dispatchId: string }) => ({
-      events: async () => ({
-        events: turns[turn.dispatchId.slice(2)]!.events,
-        nextSeq: 2,
-        complete: true,
-      }),
+      events: async () => {
+        const channelId = turn.dispatchId.slice(2)
+        calls.push(`events:${channelId}`)
+        const found = events[channelId]
+        if (found === 'offline') throw new Error('offline')
+        return { events: found ?? [], nextSeq: 2, complete: true }
+      },
     }),
   } as never
 }
 
 describe('lead approvals across the workspace', () => {
-  test('collects waiting approvals from every active conversation', async () => {
+  test('one workspace read names the waiting turns; only those turns are read', async () => {
+    const calls: string[] = []
     const found = await readHomeLeadApprovals(
-      fakeClient({
-        c1: { state: 'awaiting_input', events: [requested('a1'), requested('a2'), resolved('a2')] },
-        c2: { state: 'running', events: [requested('b1')] },
-        c3: { state: 'awaiting_input', events: [requested('x1')] },
-      }),
+      fakeClient(
+        ['c1', 'c3', 'c5'],
+        {
+          c1: [requested('a1'), requested('a2'), resolved('a2')],
+          c2: [requested('b1')],
+          c3: [requested('x1')],
+          c5: 'offline',
+        },
+        calls
+      ),
       'w1',
-      [
-        channel('c1', '2026-11-13T10:00:00Z'),
-        channel('c2', '2026-11-13T11:00:00Z'),
-        channel('c3', '2026-11-13T12:00:00Z', 'archived'),
-        channel('c4', '2026-11-13T09:00:00Z'),
-      ]
+      [channel('c1'), channel('c2'), channel('c3', 'archived'), channel('c4'), channel('c5')]
     )
     expect(found).toEqual([
       {
@@ -71,6 +80,17 @@ describe('lead approvals across the workspace', () => {
         effectDigest: digest,
       },
     ])
+    // No per-conversation turn reads: the archived conversation is not asked, and a failed
+    // machine read drops only its own turn.
+    expect(calls.toSorted()).toEqual(['awaiting:w1', 'events:c1', 'events:c5'])
+  })
+
+  test('nothing waiting costs the one workspace read', async () => {
+    const calls: string[] = []
+    expect(
+      await readHomeLeadApprovals(fakeClient([], {}, calls), 'w1', [channel('c1'), channel('c2')])
+    ).toEqual([])
+    expect(calls).toEqual(['awaiting:w1'])
   })
 
   test('answers inline with the turn, the approval and its digest; clicking opens the chat', () => {

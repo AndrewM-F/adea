@@ -14,6 +14,11 @@ import {
 import { readsWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
 import { audienceEpochNow } from './audience-epoch'
 import {
+  registerReadStateReader,
+  sharedReadState,
+  type ReadStateResponse,
+} from './read-state-delta'
+import {
   accountQueryKeys,
   agentQueryKeys,
   artifactQueryKeys,
@@ -95,39 +100,20 @@ export const accountQueryOptions = {
   }),
 }
 
-type ReadStateResponse = Awaited<ReturnType<AgentHqApiClient['getReadState']>>
-
-/**
- * The read state as one snapshot (see query-snapshot), with every unchanged channel entry kept
- * from `previous`; `previous` itself when nothing changed. It is refetched on every message event,
- * and Solid's store used to walk and proxy all of its entries each time.
- */
-function sharedReadState(
-  previous: ReadStateResponse | undefined,
-  next: ReadStateResponse
-): ReadStateResponse {
-  const readState = shareRecords(
-    previous?.readState,
-    next.readState.map(querySnapshot),
-    (state) => state.channelId
-  )
-  if (
-    previous &&
-    sameRecords(previous.readState, readState) &&
-    sameData({ ...previous, readState: [] }, { ...next, readState: [] })
-  )
-    return previous
-  return querySnapshot({ ...next, readState })
-}
-
 export const readStateQueryOptions = {
   detail: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: readStateQueryKeys.detail(workspaceId ?? ''),
-    queryFn: async (context?: QueryFunctionContext) =>
-      sharedReadState(
+    queryFn: async (context?: QueryFunctionContext) => {
+      // The event stream reads only the conversations a message changed, and merges them in.
+      if (context)
+        registerReadStateReader(context.client, workspaceId!, (channelIds) =>
+          client.getReadState(workspaceId!, { channelIds })
+        )
+      return sharedReadState(
         context?.client.getQueryData<ReadStateResponse>(context.queryKey),
         await client.getReadState(workspaceId!)
-      ),
+      )
+    },
     enabled: Boolean(workspaceId),
   }),
 }
@@ -234,7 +220,52 @@ export const artifactQueryOptions = {
   }),
 }
 
+/** Channels per list request; the server's own bound. */
+export const CHANNEL_LIST_PAGE_LIMIT = 256
+
+/**
+ * The whole channel list, read a bounded page at a time (`listChannelsPage`) and put in the order
+ * the unpaged list used: by `sortOrder`, then id. A client without paging reads the bare list.
+ */
+async function listAllChannels(
+  client: AgentHqApiClient,
+  workspaceId: string
+): Promise<readonly ChannelSummary[]> {
+  if (typeof client.listChannelsPage !== 'function') return client.listChannels(workspaceId)
+  const channels: ChannelSummary[] = []
+  const seen = new Set<string>()
+  let after: string | undefined
+  for (;;) {
+    const page = await client.listChannelsPage(workspaceId, {
+      limit: CHANNEL_LIST_PAGE_LIMIT,
+      ...(after ? { after } : {}),
+    })
+    for (const channel of page.channels)
+      if (!seen.has(channel.id)) {
+        seen.add(channel.id)
+        channels.push(channel)
+      }
+    // A cursor that does not move on would never end; the pages read so far stand.
+    if (!page.nextAfter || page.nextAfter === after) break
+    after = page.nextAfter
+  }
+  return channels.toSorted(
+    (left, right) =>
+      left.sortOrder - right.sortOrder || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+  )
+}
+
 export const channelQueryOptions = {
+  /**
+   * A cue, not a read: it answers the time it was last refreshed and never asks the server. Message
+   * events refresh it (the channel list carries nothing a message changes), so a view that
+   * re-reads per-conversation state on message activity (Virtual view's lead turns) watches it.
+   */
+  activity: (workspaceId?: string) => ({
+    queryKey: channelQueryKeys.activity(workspaceId ?? ''),
+    queryFn: () => Date.now(),
+    enabled: Boolean(workspaceId),
+  }),
   detail: (client: AgentHqApiClient, workspaceId?: string, channelId?: string) => ({
     queryKey: channelQueryKeys.detail(workspaceId ?? '', channelId ?? ''),
     queryFn: () => client.getChannel(workspaceId!, channelId!),
@@ -244,7 +275,7 @@ export const channelQueryOptions = {
     queryKey: channelQueryKeys.list(workspaceId ?? ''),
     queryFn: async (context?: QueryFunctionContext): Promise<ChannelList> => {
       const conversationAudienceEpoch = audienceEpochNow(workspaceId)
-      const listed = await client.listChannels(workspaceId!)
+      const listed = await listAllChannels(client, workspaceId!)
       const previous = context?.client.getQueryData<ChannelList>(context.queryKey)
       const channels = shareRecords(previous, listed.map(querySnapshot))
       // Nothing changed: the previous list is the result, so readers see no update at all.
@@ -1684,6 +1715,10 @@ export function useArtifactBackfill(
       }
     }
   )
+}
+/** Message activity in the workspace: see `channelQueryOptions.activity`. */
+export function useChannelActivityQuery(workspaceId?: MaybeAccessor<string | undefined>) {
+  return useQuery(() => channelQueryOptions.activity(resolveAccessor(workspaceId)))
 }
 export function useChannelListQuery(
   client: AgentHqApiClient,

@@ -122,6 +122,18 @@ export type ApiLeadTurnResponse = Readonly<{
 export type ApiChannelLeadTurnResponse = Readonly<{ leadTurn: ApiLeadTurnStatus | null }>
 /** A channel's most recent lead turns, newest first. */
 export type ApiChannelLeadTurnsResponse = Readonly<{ leadTurns: readonly ApiLeadTurnStatus[] }>
+/** A conversation's latest lead turn that is dispatched and waits on the reader. */
+export type ApiAwaitingLeadTurn = Readonly<{
+  channelId: string
+  intentId: string
+  messageId: string
+  dispatchId: string
+}>
+/**
+ * The lead turns across a workspace that wait on the reader, at most one per conversation and 20
+ * in all, most recently active conversations first.
+ */
+export type ApiAwaitingLeadTurnsResponse = Readonly<{ leadTurns: readonly ApiAwaitingLeadTurn[] }>
 /**
  * Why the machine left a run `unknown` (undecided), as one word from the Control Plane's fixed
  * list. Never error text. `provider_error` means the model provider could not be reached or its

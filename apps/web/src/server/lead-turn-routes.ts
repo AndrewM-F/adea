@@ -1,5 +1,5 @@
 import 'server-only'
-import { MAX_RECENT_LEAD_TURNS } from '@adea-ai/db'
+import { listAwaitingLeadTurnsForUser, MAX_RECENT_LEAD_TURNS } from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from './database'
@@ -17,9 +17,10 @@ import {
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { createLeadTurnProduct } from './lead-turn-product'
 
-export type LeadTurnOperation = 'status' | 'latest' | 'recent'
+export type LeadTurnOperation = 'status' | 'latest' | 'recent' | 'awaiting'
 /**
- * Adea's record of a lead turn, a channel's latest, or a channel's most recent turns. The member's
+ * Adea's record of a lead turn, a channel's latest, a channel's most recent turns, or the turns
+ * across the workspace that wait on the reader (`awaiting`, `?state=awaiting_input`). The member's
  * machine runs the turn; its sessions drive it over the relay, so Adea itself never calls the machine.
  */
 export const handleLeadTurnRequestProgram = (
@@ -31,7 +32,7 @@ export const handleLeadTurnRequestProgram = (
     isConversationUuid(params.workspaceId) &&
     (operation === 'status'
       ? isConversationUuid(params.intentId)
-      : isConversationUuid(params.channelId))
+      : operation === 'awaiting' || isConversationUuid(params.channelId))
   return Effect.gen(function* () {
     const resolution = yield* admitWorkspaceRoute(
       request,
@@ -44,9 +45,16 @@ export const handleLeadTurnRequestProgram = (
     const limitParam = url.searchParams.get('limit')
     const limit = limitParam === null ? MAX_RECENT_LEAD_TURNS : Number(limitParam)
     const allowed =
-      operation === 'latest' ? 'targetSessionId' : operation === 'recent' ? 'limit' : ''
+      operation === 'latest'
+        ? 'targetSessionId'
+        : operation === 'recent'
+          ? 'limit'
+          : operation === 'awaiting'
+            ? 'state'
+            : ''
     if (
       [...url.searchParams.keys()].some((key) => key !== allowed) ||
+      (operation === 'awaiting' && url.searchParams.get('state') !== 'awaiting_input') ||
       (targetSessionId !== undefined &&
         (!targetSessionId.trim() || targetSessionId.trim().length > 256)) ||
       (limitParam !== null && !/^[1-9][0-9]?$/.test(limitParam)) ||
@@ -57,8 +65,21 @@ export const handleLeadTurnRequestProgram = (
     // reads answers the same unavailable response, as the Promise handler always did.
     const database = yield* (yield* RequestDatabase).client
     return yield* workspaceRouteCommandStep(resolution, async () => {
-      const service = createLeadTurnProduct(database)
       const userId = resolution.principal.userId
+      if (operation === 'awaiting')
+        return workspaceJsonResponse(
+          {
+            leadTurns: await listAwaitingLeadTurnsForUser(
+              database,
+              params.workspaceId,
+              resolution.principal
+            ),
+          },
+          resolution,
+          request,
+          { headers: { 'cache-control': 'private, no-store' } }
+        )
+      const service = createLeadTurnProduct(database)
       if (operation === 'recent')
         return workspaceJsonResponse(
           {

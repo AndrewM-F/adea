@@ -6,9 +6,15 @@ import {
   createTemporaryUserSession,
   createWorkspaceWithOwner,
   ensureWorkspaceLead,
+  markLeadTurnDispatchPending,
+  observeLeadTurnRuntime,
+  prepareLeadTurnRuntime,
+  workspaces,
   type DatabaseConnection,
 } from '@adea-ai/db'
+import { eq } from 'drizzle-orm'
 import { createLeadTurnProduct } from '../../src/server/lead-turn-product.ts'
+import type { LeadRuntimeAdapter } from '../../src/server/lead-turn-runtime.ts'
 import { sealedMessage } from '../fixtures/sealed-body'
 
 /**
@@ -39,7 +45,8 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
   async function counted<T>(run: () => Promise<T>) {
     statements.length = 0
     const result = await run()
-    return { result, statements: statements.length }
+    const transactions = statements.filter((statement) => /^\s*begin\b/i.test(statement)).length
+    return { result, statements: statements.length, transactions }
   }
 
   test('a list of any length costs a fixed handful of statements and reads as each turn alone', async () => {
@@ -92,5 +99,121 @@ describe.skipIf(!connectionUrl)('lead-turn list statement budget', () => {
       expect(listed).toEqual(
         (await product.snapshot({ workspaceId: workspace.id, intentId: listed!.intentId, userId }))!
       )
+  })
+  /**
+   * Through the relay adapter a status poll starts from its own one-transaction read of the turn:
+   * a turn with nothing to ask (prepared) and a dispatch-pending turn whose receipt is not there yet
+   * cost that read alone, and a running turn adds only the transaction that records the machine's
+   * answer. It used to cost 83 statements in six transactions.
+   */
+  test('a status poll through the relay adapter reads the turn once', async () => {
+    const db = connection.db
+    const owner = await createTemporaryUserSession(db, {
+      credentialDigest: `relay-statements-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(db, {
+      owner: owner.principal,
+      name: 'Relay statements',
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const lead = await ensureWorkspaceLead(db, workspace.id, owner.principal)
+    const topic = await createDirectAgentTopic(db, workspace.id, lead.id, owner.principal, {
+      title: 'Lead DM',
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const admitted = await createLeadTurn(db, workspace.id, topic.id, owner.principal, {
+      ...sealedMessage('Coordinate this.', 'prompt'),
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const [canonical] = await db.select().from(workspaces).where(eq(workspaces.id, workspace.id))
+    const token = crypto
+      .randomUUID()
+      .replaceAll('-', '')
+      .slice(0, 26)
+      .toUpperCase()
+      .replace(/[ILOU]/g, '0')
+    const intentId = admitted.leadTurn.intentId
+    const pin = {
+      workspaceId: canonical!.controlPlaneWorkspaceId,
+      intentId,
+      executionId: `exe_${token}`,
+      attemptId: `att_${token}`,
+      selectionRef: `msel_${'a'.repeat(32)}`,
+      selectionRevision: 1,
+      preparationRef: `prep_${'b'.repeat(32)}`,
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    }
+    const binding = {
+      schemaVersion: 'pi-lead-dispatch/v1' as const,
+      intentId,
+      dispatchId: `dispatch_${crypto.randomUUID().replaceAll('-', '')}`,
+      executionId: pin.executionId,
+      attemptId: pin.attemptId,
+      runtimeSessionId: `ses_${token}`,
+    }
+    const calls: string[] = []
+    const adapter = {
+      async lookup() {
+        calls.push('lookup')
+        return {
+          schemaVersion: 'pi-lead-lookup/v1',
+          workspaceId: pin.workspaceId,
+          intentId,
+          receipt: null,
+        }
+      },
+      async status() {
+        calls.push('status')
+        return { ...binding, state: 'running', status: { observedAt: new Date().toISOString() } }
+      },
+      async dispatch() {
+        throw new Error('not dispatched here')
+      },
+      async progress() {
+        throw new Error('not read here')
+      },
+      async cancel() {
+        throw new Error('not cancelled here')
+      },
+    } satisfies LeadRuntimeAdapter
+    const relay = createLeadTurnProduct(db, { adapter })
+    const scope = { workspaceId: workspace.id, intentId, userId: owner.principal.userId }
+
+    // Prepared: nothing to ask the machine, so the poll is the snapshot read.
+    await prepareLeadTurnRuntime(db, workspace.id, intentId, owner.principal, pin)
+    const preparedSnapshot = await counted(() => relay.snapshot(scope))
+    const prepared = await counted(() => relay.status(scope))
+    expect(prepared.result).toEqual(preparedSnapshot.result)
+    expect(prepared.statements).toBe(preparedSnapshot.statements)
+    expect(prepared.transactions).toBe(1)
+    expect(calls).toEqual([])
+
+    // Dispatch pending with no receipt yet: the machine is asked, nothing is recorded, and the
+    // poll still costs the one read.
+    await markLeadTurnDispatchPending(db, workspace.id, intentId, owner.principal, pin)
+    const pendingSnapshot = await counted(() => relay.snapshot(scope))
+    const pending = await counted(() => relay.status(scope))
+    expect(calls).toEqual(['lookup'])
+    expect(pending.result).toEqual(pendingSnapshot.result)
+    expect(pending.result?.state).toBe('dispatch_pending')
+    expect(pending.statements).toBe(pendingSnapshot.statements)
+    expect(pending.transactions).toBe(1)
+    expect(pending.statements).toBeLessThanOrEqual(STATEMENT_BUDGET)
+
+    // Running: the poll records the machine's answer, which costs that write's transaction only.
+    await observeLeadTurnRuntime(db, workspace.id, intentId, owner.principal, {
+      ...binding,
+      state: 'starting',
+      observedAt: new Date(Date.now() - 1_000).toISOString(),
+    })
+    calls.length = 0
+    const running = await counted(() => relay.status(scope))
+    expect(calls).toEqual(['status'])
+    expect(running.result?.state).toBe('running')
+    const after = await relay.snapshot(scope)
+    expect(running.result).toEqual(after)
+    expect(running.transactions).toBe(2)
+    expect(running.statements).toBeLessThanOrEqual(2 * STATEMENT_BUDGET)
   })
 })

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { type Query, QueryClient, QueryObserver } from '@tanstack/solid-query'
 
+import { registerReadStateReader } from '../../src/read-state-delta'
 import { addressedTurnQueryKeys } from '../../src/addressed-turns'
 import {
   createWorkspaceEventSubscription,
@@ -149,7 +150,7 @@ function openConversationCache() {
   }
 }
 
-test('one incoming message refetches only the open conversation, the list and read state', async () => {
+test('one incoming message refetches only the open conversation and read state, never the list', async () => {
   const cache = openConversationCache()
   const storage = memoryStorage()
   // Resuming: the stream has a cursor, so no connect-time list refresh runs.
@@ -190,7 +191,7 @@ test('one incoming message refetches only the open conversation, the list and re
       messageQueryKeys.page(workspaceId, openChannel, { limit: 100, tail: true }),
       messageQueryKeys.page(workspaceId, openChannel, { limit: 100, threadRootMessageId: 'root' }),
       addressedTurnQueryKeys.list(workspaceId, openChannel),
-      channelQueryKeys.list(workspaceId),
+      // No changed-conversations reader is registered here, so the whole read state is read.
       readStateQueryKeys.detail(workspaceId),
     ]
       .map((key) => JSON.stringify(key))
@@ -204,6 +205,74 @@ test('one incoming message refetches only the open conversation, the list and re
   expect(cache.invalidated()).not.toContain(
     JSON.stringify(addressedTurnQueryKeys.list(workspaceId, otherChannel))
   )
+  cache.stop()
+})
+
+test("a new message reads only its conversation's read state and merges it in", async () => {
+  const cache = openConversationCache()
+  const storage = memoryStorage()
+  storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'cmVzdW1l.c2ln')
+  storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '41')
+  const asked: (readonly string[])[] = []
+  registerReadStateReader(cache.queryClient, workspaceId, async (channelIds) => {
+    asked.push(channelIds)
+    return {
+      readState: [
+        {
+          channelId: openChannel,
+          lastReadSequence: 41,
+          latestTopLevelSequence: 43,
+          manuallyUnread: false,
+          threads: [],
+        },
+      ],
+    } as never
+  })
+  const { fetchImpl } = scriptedFetch([
+    [
+      frame(
+        envelope(42, 'message.created', {
+          actorUserId: 'someone-else',
+          channelId: openChannel,
+          messageId: 'm-42',
+          sequence: 42,
+        }),
+        'NDI.c2ln'
+      ),
+      frame(
+        envelope(43, 'message.created', {
+          actorUserId: 'someone-else',
+          channelId: openChannel,
+          messageId: 'm-43',
+          sequence: 43,
+        }),
+        'NDM.c2ln'
+      ),
+    ],
+  ])
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    queryClient: cache.queryClient,
+    schedule: () => () => undefined,
+    selfUserId: () => self,
+    storage,
+    url,
+    workspaceId,
+  })
+  await settle()
+  subscription.stop()
+
+  // Changed-conversations reads of the open conversation alone, and no whole-workspace read.
+  expect(asked.length).toBeGreaterThan(0)
+  for (const ids of asked) expect(ids).toEqual([openChannel])
+  expect(cache.fetched).not.toContain(JSON.stringify(readStateQueryKeys.detail(workspaceId)))
+  expect(cache.fetched).not.toContain(JSON.stringify(channelQueryKeys.list(workspaceId)))
+  const readState = cache.queryClient.getQueryData<{
+    readState: { channelId: string; latestTopLevelSequence: number }[]
+  }>(readStateQueryKeys.detail(workspaceId))
+  expect(readState?.readState).toEqual([
+    expect.objectContaining({ channelId: openChannel, latestTopLevelSequence: 43 }),
+  ])
   cache.stop()
 })
 

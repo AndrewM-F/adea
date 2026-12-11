@@ -296,20 +296,35 @@ async function requireChannel(
  * This used to load every live message of every accessible channel into the
  * application and count there, on every GET and after every mark.
  */
+/** The most conversations a changed-conversations read state (`channelIds`) may name. */
+export const READ_STATE_CHANNEL_IDS_LIMIT = 256
+
+/**
+ * `channelIds` narrows the answer to those conversations (each with its threads): the ones a
+ * client learned changed. A conversation the caller cannot read, or that is archived, is left
+ * out, so a client drops it. Without it every accessible conversation is answered.
+ */
 export function listReadStateForUser(
   database: Database,
   workspaceId: string,
-  principal: UserPrincipalRef
+  principal: UserPrincipalRef,
+  options: Readonly<{ channelIds?: readonly string[] }> = {}
 ): Promise<readonly ChannelReadStateSummary[]> {
+  if (options.channelIds && options.channelIds.length > READ_STATE_CHANNEL_IDS_LIMIT)
+    throw new RangeError(
+      `read state may name at most ${READ_STATE_CHANNEL_IDS_LIMIT} conversations`
+    )
+  if (options.channelIds?.length === 0) return Promise.resolve(Object.freeze([]))
   return inReadSnapshot(database, (snapshot) =>
-    listReadStateForUserInSnapshot(snapshot, workspaceId, principal)
+    listReadStateForUserInSnapshot(snapshot, workspaceId, principal, options.channelIds)
   )
 }
 
 async function listReadStateForUserInSnapshot(
   database: Database,
   workspaceId: string,
-  principal: UserPrincipalRef
+  principal: UserPrincipalRef,
+  channelIds?: readonly string[]
 ): Promise<readonly ChannelReadStateSummary[]> {
   // Independent reads, sent together.
   const [scope, historyAccess] = await Promise.all([
@@ -407,6 +422,7 @@ async function listReadStateForUserInSnapshot(
           messages.channelId,
           accessibleChannelIds(database, workspaceId, principal, scope, inForce)
         ),
+        ...(channelIds ? [inArray(messages.channelId, [...channelIds])] : []),
         isNotNull(messages.threadRootMessageId),
         isNull(messages.deletedAt),
         visibleGroupThreadReply({
@@ -480,7 +496,12 @@ async function listReadStateForUserInSnapshot(
           isNull(topMessage.deletedAt)
         )
       )
-      .where(accessibleChannelCondition(workspaceId, principal, scope, inForce))
+      .where(
+        and(
+          accessibleChannelCondition(workspaceId, principal, scope, inForce),
+          ...(channelIds ? [inArray(channels.id, [...channelIds])] : [])
+        )
+      )
       .orderBy(asc(channels.id)),
     // Replies are grouped per thread first, from the thread index, so the root and read state are
     // joined once per thread rather than once per reply. A thread's unread replies are counted
