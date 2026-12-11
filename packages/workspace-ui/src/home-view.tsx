@@ -169,7 +169,11 @@ const MOVE_HINT = 'Drag to move, or press Alt with an arrow key.'
  * still opens its view.
  */
 function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; drag: WidgetDrag }) {
-  const [header, setHeader] = createSignal<Accessor<AppWidgetHeader>>()
+  // `ownedWrite`: the body sets its header while it renders (`useWidgetFrame().header(...)` in
+  // the component body), which is inside the card's owned scope.
+  const [header, setHeader] = createSignal<Accessor<AppWidgetHeader> | undefined>(undefined, {
+    ownedWrite: true,
+  })
   // One read per change, so an `action` the body builds is made once, not once per header part.
   const current = createMemo((): AppWidgetHeader => header()?.() ?? {})
   const frame: AppWidgetFrame = {
