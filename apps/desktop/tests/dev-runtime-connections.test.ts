@@ -337,7 +337,7 @@ describe('every discovered harness is listed', () => {
           resolve: () => ({
             plan: {
               manager: 'mise',
-              command: 'mise upgrade --global --bump --prune npm:@earendil-works/pi-coding-agent',
+              command: 'mise use --global --pin npm:@earendil-works/pi-coding-agent@latest',
             },
             argv: ['mise'],
             pathDirs: [],
@@ -363,7 +363,7 @@ describe('every discovered harness is listed', () => {
       ).rejects.toMatchObject({
         code: 'no_new_version',
         message:
-          'mise upgrade --global --bump --prune npm:@earendil-works/pi-coding-agent finished, but Pi is still 1.6.1: mise kept the configured version; a project or global pin may hold it back.',
+          'mise use --global --pin npm:@earendil-works/pi-coding-agent@latest finished, but Pi is still 1.6.1: mise kept the version a project mise.toml pins; update that pin to move it.',
       })
       // The offer that just did nothing is withdrawn until something changes: no button stays up
       // promising 1.7.0.
