@@ -281,7 +281,7 @@
 [data-slot='entity-icon-stack-tile']:has([data-harness-tile]) {
   border-radius: 0;
   background: transparent;
-  filter: drop-shadow(0 0.5px 0.75px color-mix(in oklab, var(--foreground) 30%, transparent));
+  filter: drop-shadow(0 0.5px 0.75px var(--border));
 }
 /* Stacked squircles overlap by half, so each one behind still reads as its app. */
 .dev-session-tabs [data-slot='entity-icon-stack-tile']:not(:last-child) {

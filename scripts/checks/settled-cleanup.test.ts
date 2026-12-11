@@ -6,7 +6,8 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const packagesRoot = join(import.meta.dir, '../../..')
+// This is a repository-wide source contract, run in the uncached root check lane.
+const packagesRoot = join(import.meta.dir, '../../packages')
 
 const sourceFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

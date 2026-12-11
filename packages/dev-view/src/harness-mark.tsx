@@ -44,7 +44,7 @@ const marks: Readonly<Record<string, { viewBox: string; d: string; evenodd?: boo
 
 type IconLookups = Readonly<{
   /** A brand's full-colour logo. */
-  color: (appId: string, appearance: TileAppearance) => ColorSvgIcon | undefined
+  colorIcon: (appId: string, appearance: TileAppearance) => ColorSvgIcon | undefined
   /** Our own glyph tile for an app with no logo of its own. */
   glyph: (appId: string) => GlyphTile | undefined
 }>
@@ -59,7 +59,7 @@ function loadColorLookup(): IconLookups | undefined {
     colorLookupRequested = true
     void import('./harness-mark-more').then(
       (module) =>
-        setColorLookup(() => ({ color: module.thesvgColorIcon, glyph: module.appGlyphTile })),
+        setColorLookup(() => ({ colorIcon: module.thesvgColorIcon, glyph: module.appGlyphTile })),
       () => {
         colorLookupRequested = false
       }
@@ -106,7 +106,7 @@ export function HarnessMark(props: {
     const lookup = loadColorLookup()
     if (!lookup) return undefined
     const mode = appearance()
-    const icon = lookup.color(props.harnessId, mode)
+    const icon = lookup.colorIcon(props.harnessId, mode)
     if (icon) return colorIconUrl(props.harnessId, icon, mode)
     // An app with no logo shows its tile, small: the glyph alone would read as a plain icon.
     const glyph = lookup.glyph(props.harnessId)
@@ -195,7 +195,7 @@ export function HarnessTile(props: { harnessId?: string; name?: string }): JSX.E
     const lookup = loadColorLookup()
     if (lookup) {
       const mode = appearance()
-      const icon = lookup.color(id, mode)
+      const icon = lookup.colorIcon(id, mode)
       if (icon) return colorTileUrl(id, icon, mode)
       const glyph = lookup.glyph(id)
       if (glyph) return glyphTileUrl(id, glyph)
