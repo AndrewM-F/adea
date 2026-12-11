@@ -13,9 +13,10 @@
 // sends the bare body or `{ catalog }`: it is still schema-checked and size-capped, and per-file
 // hashes still hold at install, but its apps are unverified.
 //
-// Freshness: a catalog carries `expiresAt` (a frozen, stale catalog stops working) and a
-// `sequence` that never goes down for a source (an old, validly signed catalog cannot be replayed
-// to bring back a revoked version).
+// Freshness: a catalog carries a `sequence` that never goes down for a source (an old, validly
+// signed catalog cannot be replayed to bring back a revoked version once a newer one was seen).
+// `expiresAt` is optional: a source that sets it stops working after that date; the community
+// catalog sets none, so it never needs re-signing just to stay valid.
 import { createHash, createPublicKey, verify } from 'node:crypto'
 
 import {
@@ -31,8 +32,6 @@ const APP_CATALOG_SCHEMA = 'adea.app-catalog/v1'
 const SIGNING_PREFIX = `${APP_CATALOG_SCHEMA}:`
 /** Clock skew tolerated on `issuedAt`. */
 const ISSUED_SKEW_MS = 10 * 60 * 1000
-/** The most a catalog may claim to stay valid; longer windows defeat revocation. */
-const MAX_VALIDITY_MS = 45 * 24 * 60 * 60 * 1000
 export const MAX_CATALOG_BYTES = 1024 * 1024
 /** Per-archive ceilings; a source can set lower ones per entry. */
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
@@ -76,7 +75,8 @@ export type CatalogBody = Readonly<{
   source: string
   sequence: number
   issuedAt: string
-  expiresAt: string
+  /** Optional: when set, the catalog is refused after this time. */
+  expiresAt?: string
   apps: readonly CatalogEntry[]
   revoked: readonly CatalogRevocation[]
 }>
@@ -251,8 +251,10 @@ function parseSignedCatalog(raw: unknown): SignedCatalog | null {
     return null
   const body = raw.catalog
   if (!isRecord(body)) return null
-  const keys = ['schema', 'source', 'sequence', 'issuedAt', 'expiresAt', 'apps', 'revoked']
-  if (Object.keys(body).length !== keys.length || !keys.every((key) => key in body)) return null
+  const keys = ['schema', 'source', 'sequence', 'issuedAt', 'apps', 'revoked']
+  const allowed = [...keys, 'expiresAt']
+  if (!keys.every((key) => key in body) || !Object.keys(body).every((key) => allowed.includes(key)))
+    return null
   if (body.schema !== APP_CATALOG_SCHEMA) return null
   if (typeof body.source !== 'string' || !SOURCE_ID.test(body.source)) return null
   if (
@@ -261,7 +263,8 @@ function parseSignedCatalog(raw: unknown): SignedCatalog | null {
     body.sequence < 0
   )
     return null
-  if (!isTimestamp(body.issuedAt) || !isTimestamp(body.expiresAt)) return null
+  if (!isTimestamp(body.issuedAt)) return null
+  if (body.expiresAt !== undefined && !isTimestamp(body.expiresAt)) return null
   if (!Array.isArray(body.apps) || body.apps.length > 2000) return null
   if (!Array.isArray(body.revoked) || body.revoked.length > 2000) return null
   const apps = body.apps.map(parseEntry)
@@ -281,7 +284,7 @@ function parseSignedCatalog(raw: unknown): SignedCatalog | null {
       source: body.source,
       sequence: body.sequence,
       issuedAt: body.issuedAt,
-      expiresAt: body.expiresAt,
+      ...(body.expiresAt === undefined ? {} : { expiresAt: body.expiresAt }),
       apps: Object.freeze(apps as CatalogEntry[]),
       revoked: Object.freeze(revoked as CatalogRevocation[]),
     }),
@@ -350,9 +353,9 @@ export function verifyCatalog(
   if (!signatureValid(signed, key)) return { ok: false, code: 'signature_invalid' }
   const now = options.now ?? Date.now()
   const issued = Date.parse(signed.catalog.issuedAt)
-  const expires = Date.parse(signed.catalog.expiresAt)
   if (issued - ISSUED_SKEW_MS > now) return { ok: false, code: 'not_yet_valid' }
-  if (expires <= now || expires - issued > MAX_VALIDITY_MS) return { ok: false, code: 'expired' }
+  const { expiresAt } = signed.catalog
+  if (expiresAt !== undefined && Date.parse(expiresAt) <= now) return { ok: false, code: 'expired' }
   if (options.lastSequence !== undefined && signed.catalog.sequence < options.lastSequence)
     return { ok: false, code: 'rolled_back' }
   return {

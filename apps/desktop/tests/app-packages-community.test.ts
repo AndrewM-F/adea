@@ -1,9 +1,15 @@
 // The Community source: Adea's built-in catalog of apps ported from open-source plugins. Its
 // catalog is signed (so the archives are the ones Adea published) and may carry icons pinned by
 // hash, so the App Library can show them before an install.
+import { generateKeyPairSync, sign } from 'node:crypto'
+
 import { describe, expect, test } from 'bun:test'
 
-import { verifyCatalog, type CatalogBody } from '../shell/src/app-packages/catalog'
+import {
+  catalogSigningPayload,
+  verifyCatalog,
+  type CatalogBody,
+} from '../shell/src/app-packages/catalog'
 import {
   builtInAppSources,
   COMMUNITY_SOURCE_ID,
@@ -83,5 +89,36 @@ describe('catalog icons', () => {
       { icon: 'icons/x.png', iconSha256: 'nope' },
     ])
       expect(read([{ ...ENTRY, ...extra }])).toEqual({ ok: false, code: 'catalog_invalid' })
+  })
+})
+
+describe('catalog expiry is optional', () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const jwk = publicKey.export({ format: 'jwk' }) as { x: string }
+  const key = { keyId: 'test', publicKey: Buffer.from(jwk.x, 'base64url').toString('base64') }
+  const signed = (catalog: CatalogBody) => ({
+    catalog,
+    keyId: 'test',
+    signature: sign(null, catalogSigningPayload(catalog), privateKey).toString('base64'),
+  })
+  const { expiresAt: _, ...lasting } = body([ENTRY])
+  const years = Date.parse('2031-01-01T00:00:00Z')
+
+  test('a signed catalog without expiresAt stays valid, and rollback is still refused', () => {
+    const catalog = signed(lasting as CatalogBody)
+    const result = verifyCatalog(catalog, { source: 'community', keys: [key], now: years })
+    expect(result.ok).toBe(true)
+    if (result.ok) expect('expiresAt' in result.value.catalog).toBe(false)
+    expect(
+      verifyCatalog(catalog, { source: 'community', keys: [key], now: years, lastSequence: 2 })
+    ).toEqual({ ok: false, code: 'rolled_back' })
+  })
+
+  test('a catalog that sets expiresAt is refused after it', () => {
+    const catalog = signed(body([ENTRY]))
+    expect(verifyCatalog(catalog, { source: 'community', keys: [key], now: years })).toEqual({
+      ok: false,
+      code: 'expired',
+    })
   })
 })
