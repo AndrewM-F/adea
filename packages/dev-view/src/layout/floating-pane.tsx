@@ -59,14 +59,18 @@ export function FloatingPane(props: {
       left: frame.offsetLeft,
       top: frame.offsetTop,
     }
-    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    const handle = event.currentTarget as HTMLElement
+    handle.setPointerCapture(event.pointerId)
+    handle.toggleAttribute('data-dragging', true)
   }
   const move = (event: PointerEvent) => {
     if (!gesture || gesture.id !== event.pointerId) return
     place(gesture.left + event.clientX - gesture.x, gesture.top + event.clientY - gesture.y)
   }
   const end = (event: PointerEvent) => {
-    if (gesture?.id === event.pointerId) gesture = undefined
+    if (gesture?.id !== event.pointerId) return
+    gesture = undefined
+    ;(event.currentTarget as HTMLElement).removeAttribute('data-dragging')
   }
 
   const nudge = (event: KeyboardEvent) => {
@@ -103,7 +107,8 @@ export function FloatingPane(props: {
             type="button"
             variant="ghost"
             size="xs"
-            class="w-full min-w-0 justify-start"
+            // The same grab / grabbing cursor a tiled pane's header shows while it moves.
+            class="w-full min-w-0 cursor-grab justify-start data-[dragging]:cursor-grabbing"
             aria-label={`Move ${props.label}`}
             tooltip="Drag to move. Arrow keys move it too."
             onPointerDown={start}
