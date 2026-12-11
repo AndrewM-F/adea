@@ -59,6 +59,8 @@ function setup(platform: NodeJS.Platform = 'linux') {
   const gated = gatedSbx()
   const store = memorySandboxStore()
   const provider = createSandboxExecutionProvider({
+    // A warm sandbox is made in the background after each start; its own tests turn it on.
+    warm: false,
     scope,
     worktrees: worktrees(gated.base),
     sbx: gated.run,

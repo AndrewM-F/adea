@@ -73,6 +73,8 @@ function setup(options: FakeOptions & { status?: DockerSandboxesStatus; session?
   const { base } = repo()
   const sbx = fakeSbx({ guestTop: base, guest: guestReads, ...options })
   const provider = createSandboxExecutionProvider({
+    // A warm sandbox is made in the background after each start; its own tests turn it on.
+    warm: false,
     scope,
     worktrees: worktrees(base),
     sbx: sbx.run,
@@ -174,6 +176,8 @@ describe('a slow sandbox start names Docker Sandboxes only when it does not answ
       return sbx.run(args, options)
     }
     const provider = createSandboxExecutionProvider({
+      // A warm sandbox is made in the background after each start; its own tests turn it on.
+      warm: false,
       scope,
       worktrees: worktrees(base),
       sbx: run,

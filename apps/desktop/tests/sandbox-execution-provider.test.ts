@@ -53,6 +53,7 @@ function provider(
     layout?: 'bare_managed'
     root?: string
     claudeHome?: string
+    warm?: boolean
   } = {}
 ) {
   const { base, linked } = repo()
@@ -62,6 +63,8 @@ function provider(
   const handoffDir = join(base, '..', 'handoff')
   let nextPort = 41_000
   const made = createSandboxExecutionProvider({
+    // A warm sandbox is made in the background after each start; its own tests turn it on.
+    warm: options.warm ?? false,
     scope,
     worktrees: worktrees(options.root === 'linked' ? linked : base, options.layout),
     sbx: sbx.run,
@@ -260,6 +263,80 @@ describe('create and select the ref', () => {
   })
 })
 
+describe('a warm sandbox for the next session', () => {
+  const kits = ['docker.io/sbx/claude-mixin:latest', 'docker.io/sbx/codex-mixin:latest']
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+  const creates = (calls: readonly (readonly string[])[]) =>
+    calls.filter((call) => call[0] === 'create')
+
+  test('the next session in the project claims it: no create, its branch from HEAD now', async () => {
+    const { made, sbx, store, base } = provider({ warm: true })
+    await made.prepare(request(base, { kits }))
+    await settle()
+    // Made ahead, in the background, like the first: same project, kits and source.
+    const warm = creates(sbx.calls)[1]!
+    expect(warm.slice(0, 3)).toEqual(['create', '--clone', '--name'])
+    expect(warm[3]).toMatch(/^adea-warm-[0-9a-f]{12}$/)
+    expect(warm.slice(4)).toEqual(['--kit', kits[0], '--kit', kits[1], 'shell', base])
+    const before = sbx.calls.length
+    const second = await made.prepare(request(base, { sessionId: 'session-2', kits }))
+    // Claimed: one guest call, no create, and the session's sandbox is the warm one.
+    expect(sbx.calls.slice(before)[0]?.[0]).toBe('exec')
+    expect(second.resource).toMatchObject({ name: warm[3], guestPath: base })
+    expect(store.get('session-2')?.name).toBe(warm[3])
+    const select = sbx.guestScripts.at(-1)!
+    expect(select.args).toEqual(['HEAD', `adea/${sandboxName('session-2')}`, '/run/sandbox/source'])
+    await settle()
+    // And the one after gets a new warm sandbox.
+    expect(creates(sbx.calls)).toHaveLength(3)
+  })
+
+  test('other choices, or another project, never claim it; it is replaced, not kept beside', async () => {
+    const { made, sbx, base } = provider({ warm: true })
+    await made.prepare(request(base, { kits }))
+    await settle()
+    const warm = creates(sbx.calls)[1]![3]!
+    await made.prepare(request(base, { sessionId: 'session-2', kits: [kits[1]] }))
+    await settle()
+    // A real create for the different kits; the old warm sandbox removed, a new one made.
+    expect(creates(sbx.calls)).toHaveLength(4)
+    expect(sbx.calls).toContainEqual(['rm', '--force', warm])
+    expect(sbx.sandboxes.has(warm)).toBe(false)
+  })
+
+  test('folder sessions get one; worktree and forge sessions do not', async () => {
+    const folder = provider({ warm: true })
+    await folder.made.prepare(request(folder.base, { source: 'folder' }))
+    await settle()
+    expect(creates(folder.sbx.calls)).toHaveLength(2)
+    const forge = provider({ warm: true })
+    await forge.made.prepare(request(forge.base, { source: 'forge' }))
+    await settle()
+    expect(creates(forge.sbx.calls)).toHaveLength(1)
+  })
+
+  test('a leftover warm sandbox from an earlier run is removed by reconcile', async () => {
+    const { made, sbx, store, base } = provider({ warm: true })
+    await made.prepare(request(base, { kits }))
+    await settle()
+    const warm = store.get('adea:warm')!
+    // The app restarts: a new provider over the same store and sandboxes.
+    const again = createSandboxExecutionProvider({
+      warm: true,
+      scope,
+      worktrees: worktrees(base),
+      sbx: sbx.run,
+      docker: async () => ready,
+      store,
+      handoffDir: join(base, '..', 'handoff'),
+      git: hostGit().run,
+    })
+    expect(await again.reconcile()).toEqual([warm.name])
+    expect(sbx.sandboxes.has(warm.name)).toBe(false)
+    expect(store.get('adea:warm')).toBeUndefined()
+  })
+})
+
 describe('every way the code gets in', () => {
   test("the chosen harnesses are Docker's agent kits on the shell sandbox; a flag is no kit", async () => {
     const { made, sbx, base } = provider()
@@ -348,6 +425,8 @@ describe('every way the code gets in', () => {
     const gitHost = hostGit()
     const store = memorySandboxStore()
     const made = createSandboxExecutionProvider({
+      // A warm sandbox is made in the background after each start; its own tests turn it on.
+      warm: false,
       scope,
       worktrees: worktrees(base),
       sbx: sbx.run,
@@ -383,6 +462,8 @@ describe('every way the code gets in', () => {
     const sbx = fakeSbx({ guestTop: base, shellProbe: 'fails' })
     const gitHost = hostGit()
     const made = createSandboxExecutionProvider({
+      // A warm sandbox is made in the background after each start; its own tests turn it on.
+      warm: false,
       scope,
       worktrees: worktrees(base),
       sbx: sbx.run,
@@ -461,6 +542,8 @@ describe('panes, survival and a Docker Sandboxes restart', () => {
     const lsRemote: string[] = []
     const slept: number[] = []
     const made = createSandboxExecutionProvider({
+      // A warm sandbox is made in the background after each start; its own tests turn it on.
+      warm: false,
       scope,
       worktrees: worktrees(base),
       sbx: sbx.run,
@@ -781,6 +864,8 @@ describe('sbx output and names', () => {
     const sbx = fakeSbx({ guestTop: base })
     const make = () =>
       createSandboxExecutionProvider({
+        // A warm sandbox is made in the background after each start; its own tests turn it on.
+        warm: false,
         scope,
         worktrees: worktrees(base),
         sbx: sbx.run,
