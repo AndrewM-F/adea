@@ -156,10 +156,11 @@ describe.skipIf(!connectionUrl)('navigation route statements', () => {
     // The message reader authorizes the channel itself; loading the channel first was a second
     // snapshot (and, for a group, a third) that answered the same question.
     expect(read.statements.filter((statement) => statement.startsWith('begin'))).toHaveLength(1)
-    // The authorization's membership read, then begin, isolation, the JIT setting, membership,
-    // the message, the project scope, the channel, its mentions and artifact references, commit.
-    expect(read.statements).toHaveLength(11)
-    expect(read.statements).toContain('set local jit = off')
+    // The authorization's membership read, then begin, isolation, membership, the message, the
+    // project scope, the channel, its mentions and artifact references, commit. JIT is off on the
+    // runtime role, not per read.
+    expect(read.statements).toHaveLength(10)
+    expect(read.statements).not.toContain('set local jit = off')
   })
 
   test('a message page reads in one snapshot', async () => {

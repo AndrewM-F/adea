@@ -421,15 +421,15 @@ describe.skipIf(!connectionUrl)('current conversation event audiences', () => {
         f.events
       )
       expect(small!.every(({ kind }) => kind === 'withheld')).toBe(true)
-      // Five indexed data reads (the project access scope is one) plus begin, isolation setup,
-      // the JIT setting (sent with the first read) and commit.
-      expect(queries).toBe(9)
+      // Five indexed data reads (the project access scope is one) plus begin, isolation setup
+      // and commit.
+      expect(queries).toBe(8)
       queries = 0
       const page = Array.from({ length: 24 }, () => f.events).flat()
       const large = await classifyWorkspaceEventsForUser(db, f.workspace.id, f.owner.userId, page)
       expect(large).toHaveLength(120)
       expect(large!.every(({ kind }) => kind === 'withheld')).toBe(true)
-      expect(queries).toBe(9)
+      expect(queries).toBe(8)
     } finally {
       await counting.end({ timeout: 5 })
     }

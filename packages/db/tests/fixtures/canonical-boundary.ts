@@ -54,6 +54,8 @@ export async function createCanonicalDatabase(
         `alter role ${role} in database "${database}" set search_path = app, public`
       )
     }
+    // Mirrors 001-roles.sql and production: JIT is off on the runtime role, not per read.
+    await owned.unsafe(`alter role ${RUNTIME_ROLE} in database "${database}" set jit = off`)
   } finally {
     await owned.end()
   }

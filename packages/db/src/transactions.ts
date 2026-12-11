@@ -55,15 +55,11 @@ export function inReadSnapshot<T>(
   return database.transaction(
     async (transaction) => {
       snapshotTransactions.add(transaction)
-      // Product reads are short OLTP statements, and PostgreSQL's JIT compiler (on by default)
-      // compiles any plan estimated above jit_above_cost. The channel aggregate of the read state
-      // in a workspace with 1,500 channels crossed it and spent 110-125 ms compiling a 170 ms
-      // query. The setting is sent ahead of the reader's first statement, unawaited, so it shares
-      // that round trip; it ends with the transaction.
-      // drizzle runs a statement when it is first awaited, so `.then` sends it now.
-      const jitOff = transaction.execute(sql`set local jit = off`).then(() => undefined)
-      const [, result] = await Promise.all([jitOff, operation(transaction)])
-      return result
+      // JIT stays off for these short OLTP reads through the runtime role's own setting
+      // (`alter role ... set jit = off`, applied on production and in infra/postgres/init), not a
+      // statement per read: a 1,500-channel read-state aggregate once spent 110-125 ms compiling a
+      // 170 ms query, and a per-read `set local` cost one statement against the Hyperdrive quota.
+      return operation(transaction)
     },
     {
       accessMode: 'read only',
