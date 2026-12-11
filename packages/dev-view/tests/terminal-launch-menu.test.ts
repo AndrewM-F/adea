@@ -7,13 +7,7 @@ import {
   detectCliAgent,
   runningCliAgent,
 } from '../src/terminal/agents'
-import { sandboxPaneRuntime } from '../src/execution/sandbox-session'
-import type { DevRuntimeService } from '../src/platform'
-import {
-  createHarnessList,
-  listLaunchableHarnesses,
-  type LaunchableHarness,
-} from '../src/terminal/harness-launch'
+import { createHarnessList, type LaunchableHarness } from '../src/terminal/harness-launch'
 import {
   reportTerminalAgent,
   reportTerminalCommand,
@@ -68,55 +62,6 @@ describe('launch menu agents', () => {
     expect(list.loading()).toBe(false)
     dispose()
   })
-})
-
-// #344 Q08: a harness picked in a Sandbox session's pane typed `pi` into the guest's shell. The
-// pane's runtime refuses harness reads with the documented label, and the menu shows it instead
-// of a list: nothing can be picked, so nothing is typed.
-test('a Sandbox pane lists no harnesses and says Unavailable in Sandbox', async () => {
-  const sent: string[] = []
-  const host = {
-    execute: async (command: { operation: string; requestId: string }) => {
-      sent.push(command.operation)
-      return {
-        schemaVersion: 1,
-        operation: command.operation,
-        requestId: command.requestId,
-        ok: true,
-        value: { items: [{ family: 'pi', displayName: 'Pi' }] },
-      }
-    },
-  } as unknown as DevRuntimeService
-  const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' } as never
-  const guestPane = sandboxPaneRuntime(host)
-  expect(sandboxPaneRuntime(host)).toBe(guestPane)
-  // The host pane lists Pi; the guest pane refuses before the host is asked.
-  expect(
-    (await listLaunchableHarnesses({ execute: (c) => host.execute(c), scope })).map(
-      (harness) => harness.id
-    )
-  ).toEqual(['pi'])
-  const refused = listLaunchableHarnesses({ execute: (c) => guestPane.execute(c), scope })
-  await expect(refused).rejects.toThrow('Unavailable in Sandbox')
-  expect(sent).toEqual(['dev.harness.inventory'])
-
-  const [open, setOpen] = createSignal(false)
-  const { list, dispose } = createRoot((disposeRoot) => ({
-    list: createHarnessList(
-      open,
-      () => () => listLaunchableHarnesses({ execute: (c) => guestPane.execute(c), scope }),
-      [5, 5]
-    ),
-    dispose: disposeRoot,
-  }))
-  setOpen(true)
-  await tick(5)
-  expect(list.harnesses()).toEqual([])
-  expect(list.loading()).toBe(false)
-  expect(list.unavailable()).toBe('Unavailable in Sandbox')
-  // Refused once, not asked again: a refusal is the answer.
-  expect(sent).toEqual(['dev.harness.inventory'])
-  dispose()
 })
 
 // Mac check of !885: End Codex typed /quit into Codex's command palette, whose completion ran the

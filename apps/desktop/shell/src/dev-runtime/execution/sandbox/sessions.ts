@@ -4,9 +4,9 @@
 // - Create checks the provider's capability first and refuses with its state (never a Local
 //   session instead). The sandbox is made in the background; until it is ready the session reads
 //   as starting, and a failure reads as failed with the provider's code and line.
-// - A terminal in a Sandbox session is a host PTY running the provider's `paneLaunch`
-//   (`sbx exec -it <name> tmux new-session -A ...`). A pane whose guest tmux session outlived its
-//   terminal (an app or terminal host restart) is reattached by the next terminal opened.
+// - A terminal in a Sandbox session is a host PTY running the provider's pane launch
+//   (`sbx exec -it <name> bash ...`), the guest's bash running ADEA's shell wrapper when the
+//   terminal host has one, so the pane is the normal terminal view.
 // - A sandbox stopped under the session (a Docker Sandboxes restart) reads as stopped with a
 //   `restart` action; restart starts the same sandbox again.
 // - Files, search and Source control reads go to the guest through the guest bridge.
@@ -16,11 +16,19 @@ import {
   type SessionExecutionContext,
 } from '../../../../../../../packages/types/src/execution-mode'
 import type { FolderHostId } from '../../../../../../../packages/types/src/machine-host'
-import type { SandboxSessionReport } from '../../../../../../../packages/types/src/sandbox-session'
+import type {
+  SandboxSessionReport,
+  SandboxSource,
+} from '../../../../../../../packages/types/src/sandbox-session'
 import { withTelemetryOptOut } from '../../../telemetry-opt-out'
 import { ProviderExecutionError } from '../common'
 import { answerGuestRead, SandboxGuestError, type SandboxGuestRequest } from './guest-bridge'
-import { sandboxName, type SandboxCapabilityState, type SandboxExecutionProvider } from './provider'
+import {
+  sandboxName,
+  type GuestShellWrapper,
+  type SandboxCapabilityState,
+  type SandboxExecutionProvider,
+} from './provider'
 
 /** What the session register knows about a session this service is asked about. */
 type SandboxSessionRecord = Readonly<{
@@ -40,6 +48,10 @@ export type SandboxSessionsInput = Readonly<{
   basePath: (worktreeId: string) => string | undefined
   /** The `sbx` executable on this machine, found on each call. */
   sbxExecutable: () => string | undefined
+  /** How a new sandbox gets the code (Settings › Machines › Execution), read at each start. */
+  source?: () => SandboxSource
+  /** The agent kits a new sandbox gets (Settings › Machines › Execution), read at each start. */
+  kits?: () => readonly string[]
   platform?: NodeJS.Platform
   /** Milliseconds now (tests). */
   now?: () => number
@@ -48,7 +60,11 @@ export type SandboxSessionsInput = Readonly<{
 type SandboxTerminalLaunch = Readonly<{
   argv: readonly string[]
   env: Readonly<Record<string, string>>
-  tmuxSession: string
+  pane: string
+  /** Whether the guest shell runs ADEA's wrapper. */
+  wrapped: boolean
+  /** The pane's folder in the guest. */
+  cwd?: string
 }>
 
 export type SandboxSessions = Readonly<{
@@ -66,7 +82,8 @@ export type SandboxSessions = Readonly<{
   terminalLaunch(
     sessionId: string,
     terminalId: string,
-    liveTerminalIds: readonly string[]
+    liveTerminalIds: readonly string[],
+    wrapper?: GuestShellWrapper
   ): Promise<SandboxTerminalLaunch>
   /** One guest read, answered as the read it stands for. */
   guest(sessionId: string, request: SandboxGuestRequest): Promise<unknown>
@@ -228,6 +245,8 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
             projectId: session.projectId,
             hostId: input.hostId,
             basePath,
+            source: input.source?.() ?? 'clone',
+            kits: input.kits?.() ?? [],
           })
         } catch (error) {
           const refused = sandboxDevError(error)
@@ -261,7 +280,7 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       return status(sessionId)
     },
 
-    async terminalLaunch(sessionId, terminalId, liveTerminalIds) {
+    async terminalLaunch(sessionId, terminalId, liveTerminalIds, wrapper) {
       sandboxSession(sessionId)
       await pending.get(sessionId)
       const failure = failures.get(sessionId)
@@ -276,7 +295,7 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       if (!executable) throw devError('capability_unavailable', 'Install Docker Sandboxes.')
       let launch
       try {
-        launch = await input.provider.claimPane(context, terminalId, liveTerminalIds)
+        launch = await input.provider.claimPane(context, terminalId, liveTerminalIds, wrapper)
       } catch (error) {
         throw sandboxDevError(error)
       }
@@ -289,7 +308,11 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       return {
         argv: [...dropAgent, executable, ...launch.args],
         env: withTelemetryOptOut({}),
-        tmuxSession: launch.tmuxSession,
+        pane: launch.pane,
+        wrapped: launch.wrapped,
+        ...(context.resource.kind === 'sandbox' && context.resource.guestPath
+          ? { cwd: context.resource.guestPath }
+          : {}),
       }
     },
 

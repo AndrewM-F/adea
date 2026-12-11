@@ -451,6 +451,14 @@ export function createSessionRoutedRuntime(
     if (isSandboxGuestOperation(command.operation) && guest?.reply)
       return guest.reply(command, sessionId)
     if (tool === 'terminal' || tool === 'dev_server') return runtime.execute(command)
+    // A CLI agent in its terminal runs in the sandbox (the host starts it in a guest shell). A
+    // structured (chat) run would be a host process: it stays unavailable.
+    if (
+      tool === 'harness_tui' &&
+      (command.operation === 'dev.session.resumeHarness' ||
+        (command.body as { attachTerminal?: unknown } | undefined)?.attachTerminal === true)
+    )
+      return runtime.execute(command)
     return refusal(command, {
       state: 'unavailable',
       tool,

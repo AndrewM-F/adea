@@ -5,6 +5,11 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import {
+  isSandboxSource,
+  type SandboxSource,
+} from '../../../../../../../packages/types/src/sandbox-session'
+
 /**
  * - `creating`: `sbx create` may have run; nothing is known about the guest yet. A failed create
  *   whose removal could not be proven stays `creating` until the provider's `reconcile` removes it.
@@ -19,8 +24,10 @@ export type SandboxRecord = Readonly<{
   projectId: string
   /** The sandbox's `sbx` name (`adea-…`). */
   name: string
-  /** `clone`: a private clone of the main checkout; `forge`: the guest cloned from the forge. */
-  source: 'clone' | 'forge'
+  /** How the code got in (`SandboxSource`). */
+  source: SandboxSource
+  /** `worktree`: the host worktree made for the session, which the sandbox mounts. */
+  worktreePath?: string
   /** The project's main checkout on this host (the clone source, and where handoff refs go). */
   basePath: string
   /** The ref the session started from, and the branch it works on in the guest. */
@@ -36,9 +43,9 @@ export type SandboxRecord = Readonly<{
   archived: boolean
   /** The guest commit the session started from; handoff exports everything after it. */
   baseSha?: string
-  /** The in-guest tmux sessions panes were started in. */
+  /** The panes started in the sandbox, each one host terminal's guest shell. */
   panes: readonly string[]
-  /** Which host terminal shows which pane, so a pane whose terminal is gone can be reattached. */
+  /** Which host terminal shows which pane. */
   paneTerminals?: Readonly<Record<string, string>>
   /** Host ports published for the session (`sbx port publish`), host → guest. */
   ports: readonly Readonly<{ hostPort: number; guestPort: number }>[]
@@ -71,7 +78,8 @@ function decode(value: unknown): SandboxRecord | undefined {
     typeof record.projectId !== 'string' ||
     typeof record.name !== 'string' ||
     !/^adea-[a-z0-9-]+$/.test(record.name) ||
-    (record.source !== 'clone' && record.source !== 'forge') ||
+    !isSandboxSource(record.source) ||
+    (record.worktreePath !== undefined && typeof record.worktreePath !== 'string') ||
     typeof record.basePath !== 'string' ||
     typeof record.branch !== 'string' ||
     !['creating', 'running', 'stopped', 'removed'].includes(record.state as string) ||

@@ -644,6 +644,12 @@ export type ShellIntegration = Readonly<{
     promptMode: PromptMode
     env?: Readonly<Record<string, string | undefined>>
   }): { argv: string[]; env: Record<string, string> } | null
+  /**
+   * The bash wrapper for a terminal whose shell runs in a sandbox's guest (adea#329): the files
+   * the guest installs, their version and the terminal's key. Records the terminal as launched
+   * with the wrapper, as `launch` does, so its pane keeps its command input across an app restart.
+   */
+  guestBash?(input: { terminalId: string; promptMode: PromptMode }): GuestBashWrapper
   /** The terminal's key (HMAC of the host secret and the terminal id). */
   keyFor(terminalId: string): string
   /** Removes the terminal's key file once its terminal is gone. */
@@ -659,6 +665,15 @@ export type ShellIntegration = Readonly<{
    * that never saw its first report (an app restart) knows the shell is wrapped.
    */
   launched?(terminalId: string): boolean
+}>
+
+/** ADEA's bash wrapper as a sandbox guest installs it (`ShellIntegration.guestBash`). */
+export type GuestBashWrapper = Readonly<{
+  version: string
+  init: string
+  prLookup: string
+  key: string
+  promptMode: PromptMode
 }>
 
 function writeOwnerOnly(path: string, contents: string): void {
@@ -714,6 +729,16 @@ export function createShellIntegration(
 
   return {
     keyFor,
+    guestBash({ terminalId, promptMode }) {
+      writeOwnerOnly(keyPath(terminalId), `${keyFor(terminalId)}\n`)
+      return {
+        version,
+        init: BASH_INIT,
+        prLookup: PR_LOOKUP,
+        key: keyFor(terminalId),
+        promptMode,
+      }
+    },
     forget(terminalId) {
       rmSync(keyPath(terminalId), { force: true })
     },

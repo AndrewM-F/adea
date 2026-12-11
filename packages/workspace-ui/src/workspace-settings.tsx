@@ -73,6 +73,9 @@ const WorktreeFolderPanel = lazy(() =>
 const HostShellSetting = lazy(() =>
   import('./host-shell-setting').then((module) => ({ default: module.HostShellSetting }))
 )
+const SandboxSettings = lazy(() =>
+  import('./sandbox-settings').then((module) => ({ default: module.SandboxSettings }))
+)
 
 /** Opens Settings › Machines › Execution on This computer. */
 function openLocalExecution(select: (section: SettingsSection) => void): void {
@@ -704,6 +707,14 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               localExecutionRows={() => (
                 <>
                   <HostShellSetting runtime={props.services?.devRuntime} />
+                  <SandboxSettings
+                    source={preferences().sandboxSource}
+                    harnesses={preferences().sandboxHarnesses}
+                    onSourceChange={(sandboxSource) => save({ ...preferences(), sandboxSource })}
+                    onHarnessesChange={(sandboxHarnesses) =>
+                      save({ ...preferences(), sandboxHarnesses })
+                    }
+                  />
                   <Show when={props.services?.devRuntime}>
                     <WorktreeFolderPanel
                       runtime={props.services?.devRuntime}

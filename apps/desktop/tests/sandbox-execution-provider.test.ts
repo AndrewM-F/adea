@@ -1,5 +1,6 @@
 // The Sandbox execution provider (adea#329) against a fake `sbx`: capability states, create from
-// the main checkout with the ref chosen in the guest, panes under guest tmux, a Docker Sandboxes
+// the main checkout with the ref chosen in the guest, panes as the guest's own shell (wrapped by
+// ADEA's shell integration when it is bash), a Docker Sandboxes
 // restart reported as stopped (never as surviving), lifecycle through applySessionLifecycle,
 // ports, mountless mode, and the environment every `sbx` child gets. Docker never runs here;
 // real-device runs belong to #336.
@@ -210,10 +211,10 @@ describe('create and select the ref', () => {
     expect(sbx.calls).toEqual([])
   })
 
-  test('tmux blocked by the network policy is packages_blocked, and the sandbox is removed', async () => {
-    const { made, sbx, store, base } = provider({ tmux: 'blocked' })
+  test('a guest that cannot answer its login shell fails the create, and the sandbox is removed', async () => {
+    const { made, sbx, store, base } = provider({ shellProbe: 'fails' })
     await expect(made.prepare(request(base))).rejects.toMatchObject({
-      providerCode: 'packages_blocked',
+      providerCode: 'sbx_failed',
     })
     expect(sbx.calls.at(-1)).toEqual(['rm', '--force', sandboxName('session-1')])
     expect(sbx.sandboxes.size).toBe(0)
@@ -223,11 +224,11 @@ describe('create and select the ref', () => {
   // #336 Q15: a failed create (sbx error "check MCP gateway") left refs/sandboxes/<name>/main and
   // the sandbox remote in the project. A failed create removes them with the half-made sandbox.
   test('a failed create removes the refs/sandboxes refs and the remote it left in the project', async () => {
-    const { made, gitHost, base } = provider({ tmux: 'blocked' })
+    const { made, gitHost, base } = provider({ shellProbe: 'fails' })
     const name = sandboxName('session-1')
     gitHost.refs.push(`refs/sandboxes/${name}/main`)
     await expect(made.prepare(request(base))).rejects.toMatchObject({
-      providerCode: 'packages_blocked',
+      providerCode: 'sbx_failed',
     })
     const deleted = gitHost.calls.filter((call) => call[1] === 'update-ref').map((call) => call[3])
     expect(deleted).toEqual([`refs/sandboxes/${name}/main`])
@@ -253,8 +254,109 @@ describe('create and select the ref', () => {
   })
 })
 
+describe('every way the code gets in', () => {
+  test("the chosen harnesses are Docker's agent kits on the shell sandbox; a flag is no kit", async () => {
+    const { made, sbx, base } = provider()
+    const kits = ['docker.io/sbx/claude-mixin:latest', 'docker.io/sbx/codex-mixin:latest']
+    await made.prepare(request(base, { kits }))
+    expect(sbx.calls[0]).toEqual([
+      'create',
+      '--clone',
+      '--name',
+      sandboxName('session-1'),
+      '--kit',
+      kits[0],
+      '--kit',
+      kits[1],
+      'shell',
+      base,
+    ])
+    const refused = provider()
+    await expect(
+      refused.made.prepare(
+        request(refused.base, { sessionId: 'session-2', kits: ['--network=host'] })
+      )
+    ).rejects.toMatchObject({ code: 'context_unavailable' })
+  })
+
+  test('folder mounts the project folder read-write and switches nothing in it', async () => {
+    const { made, sbx, gitHost, base } = provider()
+    const context = await made.prepare(request(base, { source: 'folder' }))
+    expect(sbx.calls[0]).toEqual(['create', '--name', sandboxName('session-1'), 'shell', base])
+    expect(context.resource).toMatchObject({ guestPath: base })
+    // No branch is made or checked out: the folder keeps what it has.
+    expect(sbx.guestScripts.some((entry) => entry.script.includes('checkout'))).toBe(false)
+    expect(gitHost.calls.some((call) => call[1] === 'worktree')).toBe(false)
+  })
+
+  test("worktree makes a host worktree and mounts it with the repository's git folder", async () => {
+    const { base } = repo()
+    const sbx = fakeSbx({ guestTop: base })
+    const gitHost = hostGit()
+    const store = memorySandboxStore()
+    const made = createSandboxExecutionProvider({
+      scope,
+      worktrees: worktrees(base),
+      sbx: sbx.run,
+      docker: async () => ready,
+      store,
+      handoffDir: join(base, '..', 'handoff'),
+      git: gitHost.run,
+      worktreeBaseDir: () => '/work/adea-worktrees/base',
+    })
+    const name = sandboxName('session-1')
+    const context = await made.prepare(request(base, { source: 'worktree', ref: 'main' }))
+    const path = `/work/adea-worktrees/base/${name}`
+    expect(gitHost.calls).toContainEqual([
+      base,
+      'worktree',
+      'add',
+      '-b',
+      `adea/${name}`,
+      '--',
+      path,
+      'main',
+    ])
+    expect(sbx.calls[0]).toEqual(['create', '--name', name, 'shell', path, `${base}/.git`])
+    expect(context.resource).toMatchObject({ guestPath: path })
+    expect(store.get('session-1')?.worktreePath).toBe(path)
+    // Its work is on this computer: delete exports nothing from the guest.
+    await made.remove(context)
+    expect(sbx.guestScripts.some((entry) => entry.script.includes('format-patch'))).toBe(false)
+  })
+
+  test('a worktree sandbox that fails to start takes its new worktree with it', async () => {
+    const { base } = repo()
+    const sbx = fakeSbx({ guestTop: base, shellProbe: 'fails' })
+    const gitHost = hostGit()
+    const made = createSandboxExecutionProvider({
+      scope,
+      worktrees: worktrees(base),
+      sbx: sbx.run,
+      docker: async () => ready,
+      store: memorySandboxStore(),
+      handoffDir: join(base, '..', 'handoff'),
+      git: gitHost.run,
+      worktreeBaseDir: () => '/work/adea-worktrees/base',
+    })
+    const name = sandboxName('session-1')
+    await expect(made.prepare(request(base, { source: 'worktree' }))).rejects.toMatchObject({
+      providerCode: 'sbx_failed',
+    })
+    expect(gitHost.calls).toContainEqual([
+      base,
+      'worktree',
+      'remove',
+      '--force',
+      '--',
+      `/work/adea-worktrees/base/${name}`,
+    ])
+    expect(gitHost.calls).toContainEqual([base, 'branch', '-D', `adea/${name}`])
+  })
+})
+
 describe('panes, survival and a Docker Sandboxes restart', () => {
-  test('panes run under guest tmux and reattach; a daemon restart is reported, not hidden', async () => {
+  test("panes run the guest's login shell in colour; a daemon restart is reported, not hidden", async () => {
     const { made, sbx, base } = provider()
     const context = await made.prepare(request(base))
     const name = sandboxName('session-1')
@@ -262,18 +364,20 @@ describe('panes, survival and a Docker Sandboxes restart', () => {
     expect(first.args).toEqual([
       'exec',
       '-it',
-      name,
-      'tmux',
-      'new-session',
-      '-A',
-      '-s',
-      'pane-1',
-      '-c',
+      '-e',
+      'TERM=xterm-256color',
+      '-e',
+      'COLORTERM=truecolor',
+      '-w',
       base,
+      name,
+      'sh',
+      '-c',
+      'exec "${SHELL:-/bin/bash}" -l',
     ])
+    expect(first).toMatchObject({ pane: 'pane-1', wrapped: false })
     await sbx.run(first.args)
     await sbx.run(made.paneLaunch(context, 'pane-2').args)
-    expect(made.paneLaunch(context, 'pane-1').tmuxSession).toBe('pane-1')
     expect(() => made.paneLaunch(context, 'pane;rm')).toThrow()
     expect(await made.status(context)).toEqual({ state: 'running', lostPanes: [] })
 
@@ -708,34 +812,73 @@ describe('device answers (sbx 0.55.0) and the Dev view seams', () => {
     ])
   })
 
-  test('a pane whose terminal is gone is reattached by the next terminal; a new one otherwise', async () => {
+  test('each terminal gets its own pane running bash under the wrapper; gone terminals are forgotten', async () => {
     const { made, sbx, store, base } = provider()
     const context = await made.prepare(request(base))
-    const first = await made.claimPane(context, 'terminal-1', [])
-    expect(first.args.slice(0, 5)).toEqual([
+    const name = sandboxName('session-1')
+    const wrapper = {
+      version: 'abcdef0123456789',
+      init: '# init\n',
+      prLookup: '# pr\n',
+      key: '0123456789abcdef0123456789abcdef',
+      promptMode: 'adea' as const,
+    }
+    const first = await made.claimPane(context, 'terminal-1', [], wrapper)
+    const keyFile = `/home/agent/.adea/shell/keys/${first.pane}`
+    const dir = '/home/agent/.adea/shell/abcdef0123456789'
+    expect(first.wrapped).toBe(true)
+    expect(first.args).toEqual([
       'exec',
       '-it',
-      sandboxName('session-1'),
-      'tmux',
-      'new-session',
+      '-e',
+      'TERM=xterm-256color',
+      '-e',
+      'COLORTERM=truecolor',
+      '-w',
+      base,
+      '-e',
+      `ADEA_SHELL_KEY_FILE=${keyFile}`,
+      '-e',
+      `ADEA_SHELL_HELPERS=${dir}`,
+      '-e',
+      'ADEA_SHELL_CACHE=/home/agent/.adea/shell/cache',
+      '-e',
+      'ADEA_PROMPT_MODE=adea',
+      '-e',
+      'ADEA_SHELL_LOGIN=1',
+      name,
+      'bash',
+      '--init-file',
+      `${dir}/bash/init.bash`,
+      '-i',
     ])
-    // The PTY ran: the guest tmux session exists.
-    sbx.sandboxes.get(sandboxName('session-1'))!.tmux.add(first.tmuxSession)
-    // terminal-1 still runs: a second terminal gets its own pane.
-    const second = await made.claimPane(context, 'terminal-2', ['terminal-1'])
-    expect(second.tmuxSession).not.toBe(first.tmuxSession)
-    sbx.sandboxes.get(sandboxName('session-1'))!.tmux.add(second.tmuxSession)
-    // The app restarted and both terminals are gone: the next terminal reattaches a kept pane.
-    const after = await made.claimPane(context, 'terminal-3', [])
-    expect([first.tmuxSession, second.tmuxSession]).toContain(after.tmuxSession)
-    expect(after.args).toContain('-A')
-    const next = await made.claimPane(context, 'terminal-4', ['terminal-3'])
-    expect([first.tmuxSession, second.tmuxSession]).toContain(next.tmuxSession)
-    expect(next.tmuxSession).not.toBe(after.tmuxSession)
-    expect(store.get('session-1')?.paneTerminals).toEqual({
-      'terminal-3': after.tmuxSession,
-      'terminal-4': next.tmuxSession,
+    expect(sbx.sandboxes.get(name)!.wrapper).toEqual({
+      version: wrapper.version,
+      key: wrapper.key,
+      pane: first.pane,
     })
+    // terminal-1 still runs: a second terminal gets its own pane.
+    const second = await made.claimPane(context, 'terminal-2', ['terminal-1'], wrapper)
+    expect(second.pane).not.toBe(first.pane)
+    // Both terminals are gone: their panes are forgotten, and the next terminal starts fresh.
+    const third = await made.claimPane(context, 'terminal-3', [])
+    expect(third.wrapped).toBe(false)
+    expect(store.get('session-1')?.paneTerminals).toEqual({ 'terminal-3': third.pane })
+    expect(store.get('session-1')?.panes).toEqual([third.pane])
+  })
+
+  test('a guest that refuses the wrapper still gets a pane, running its shell plain', async () => {
+    const { made, base } = provider({ wrapperInstall: 'fails' })
+    const context = await made.prepare(request(base))
+    const pane = await made.claimPane(context, 'terminal-1', [], {
+      version: 'abcdef0123456789',
+      init: '',
+      prLookup: '',
+      key: '0123456789abcdef0123456789abcdef',
+      promptMode: 'adea',
+    })
+    expect(pane.wrapped).toBe(false)
+    expect(pane.args.slice(-3)).toEqual(['sh', '-c', 'exec "${SHELL:-/bin/bash}" -l'])
   })
 
   test('a stopped sandbox is never started by a guest read or a pane', async () => {

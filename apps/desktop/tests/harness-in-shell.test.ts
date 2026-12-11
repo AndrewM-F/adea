@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   createHarnessShellWatcher,
+  guestHarnessCommand,
   harnessCommandLine,
   shellWord,
 } from '../shell/src/dev-runtime/terminal/harness-in-shell'
@@ -132,4 +133,14 @@ describe('harness shell watcher', () => {
     expect(written).toEqual([])
     expect(ended).toEqual([])
   })
+})
+
+// A Sandbox session's harness runs the sandbox's own install, named by command, never the host's
+// executable path.
+test('a harness runs in a sandbox by its command name, or not at all', () => {
+  expect(guestHarnessCommand('/home/me/.local/bin/claude')).toBe('claude')
+  expect(guestHarnessCommand('C:\\Users\\me\\AppData\\Roaming\\npm\\codex.cmd')).toBe('codex')
+  expect(guestHarnessCommand('/usr/local/bin/pi')).toBe('pi')
+  expect(guestHarnessCommand('/opt/bin/rm -rf')).toBeUndefined()
+  expect(guestHarnessCommand('/opt/bin/')).toBeUndefined()
 })

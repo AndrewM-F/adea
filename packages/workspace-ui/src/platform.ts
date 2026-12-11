@@ -6,6 +6,7 @@ import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
 import type { UpdateChannelService } from '@adea-ai/app-framework/update-adapter'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
+import { DEFAULT_SANDBOX_HARNESSES, type SandboxSource } from '@adea-ai/types/sandbox-session'
 import {
   defaultNotificationPreferences,
   type CompletionSound,
@@ -246,6 +247,10 @@ export type WorkspacePreferences = Readonly<{
    * data folder for a project added on its own).
    */
   worktreeFolder: string
+  /** Settings › Machines › Execution › Sandbox code: how a new sandbox gets the project's code. */
+  sandboxSource: SandboxSource
+  /** Settings › Machines › Execution › Sandbox agents: the harnesses every sandbox has. */
+  sandboxHarnesses: readonly string[]
   version: 1
 }>
 
@@ -289,6 +294,8 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   worktrees: 'auto',
   worktreeCopyEnv: true,
   worktreeFolder: '',
+  sandboxSource: 'clone',
+  sandboxHarnesses: DEFAULT_SANDBOX_HARNESSES,
   version: 1,
 })
 

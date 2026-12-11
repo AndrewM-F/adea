@@ -1,4 +1,4 @@
-// The scripted `sbx` the Sandbox suites share (adea#329): sandboxes, their states, guest tmux
+// The scripted `sbx` the Sandbox suites share (adea#329): sandboxes, their states, guest panes
 // sessions, published ports and guest scripts, shaped after what device runs of sbx 0.55.0 showed.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -60,22 +60,25 @@ export function worktrees(
 }
 
 export type FakeOptions = {
-  /** What the guest's tmux check answers. */
-  tmux?: 'present' | 'blocked'
+  /** Whether the guest answers the login shell probe. */
+  shellProbe?: 'answers' | 'fails'
   /** The guest's clone path (G9: the host workspace path on Linux). */
   guestTop?: string
   forgeClone?: 'ok' | 'refused' | 'blocked'
+  /** Whether installing ADEA's shell wrapper in the guest works. */
+  wrapperInstall?: 'ok' | 'fails'
   /** Answers a guest `sh -c` script the fake does not script itself (the guest bridge's reads). */
   guest?: (script: string, args: readonly string[]) => SbxResult | undefined
 }
 
-/** A scripted `sbx`: sandboxes, their states, guest tmux sessions and published ports. */
+/** A scripted `sbx`: sandboxes, their states, guest panes and published ports. */
 export function fakeSbx(options: FakeOptions = {}) {
   const sandboxes = new Map<
     string,
     {
       state: 'running' | 'stopped'
-      tmux: Set<string>
+      /** ADEA's shell wrapper as the guest installed it last. */
+      wrapper?: { version: string; key: string; pane: string }
       ports: Set<string>
       /** A changed tracked file in the guest. */
       dirty: boolean
@@ -91,6 +94,8 @@ export function fakeSbx(options: FakeOptions = {}) {
   >()
   const calls: string[][] = []
   const guestScripts: { script: string; args: string[] }[] = []
+  /** Interactive `sbx exec -it` runs: a pane's shell, with the environment it was given. */
+  const panes: { name: string; env: string[]; command: string[] }[] = []
   const run: SbxRun = async (args) => {
     calls.push([...args])
     const ok = (stdout = '') => ({ exitCode: 0, stdout, stderr: '' })
@@ -118,7 +123,6 @@ export function fakeSbx(options: FakeOptions = {}) {
       const name = rest[rest.indexOf('--name') + 1]!
       sandboxes.set(name, {
         state: 'stopped',
-        tmux: new Set(),
         ports: new Set(),
         dirty: false,
         untracked: [],
@@ -137,7 +141,6 @@ export function fakeSbx(options: FakeOptions = {}) {
       const box = sandboxes.get(rest[0]!)
       if (!box) return fail('no such sandbox')
       box.state = 'stopped'
-      box.tmux.clear()
       return ok()
     }
     if (verb === 'rm') {
@@ -152,22 +155,34 @@ export function fakeSbx(options: FakeOptions = {}) {
       return ok()
     }
     if (verb === 'exec') {
-      const name = rest[0] === '-it' ? rest[1]! : rest[0]!
+      // Flags first (`-it`, `-e KEY=VALUE`, `-w DIR`), then the sandbox and its command.
+      let at = 0
+      const env: string[] = []
+      while (rest[at]?.startsWith('-')) {
+        const flag = rest[at]!
+        if (flag === '-e' || flag === '-w') {
+          if (flag === '-e') env.push(rest[at + 1]!)
+          at += 2
+        } else at += 1
+      }
+      const name = rest[at]!
       const box = sandboxes.get(name)
       if (!box) return fail('no such sandbox')
       // Exec starts a stopped sandbox first.
       box.state = 'running'
-      const command = rest.slice(rest[0] === '-it' ? 2 : 1)
-      const top = options.guestTop ?? '/home/agent/workspace/base'
-      if (command.join(' ') === 'git rev-parse --show-toplevel') return ok(`${top}\n`)
-      if (command[0] === 'tmux') {
-        box.tmux.add(command[command.indexOf('-s') + 1]!)
+      const command = rest.slice(at + 1)
+      if (rest[0] === '-it') {
+        panes.push({ name, env, command })
         return ok()
       }
+      const top = options.guestTop ?? '/home/agent/workspace/base'
+      if (command.join(' ') === 'git rev-parse --show-toplevel') return ok(`${top}\n`)
       const [, , script = '', , ...scriptArgs] = command
       guestScripts.push({ script, args: scriptArgs })
       if (script.includes('/run/sandbox/source') || script.includes('git fetch -q "$4"'))
         return ok(`${'a'.repeat(40)}\n${top}\n`)
+      // Folder and worktree sandboxes: the mount is the working folder, at its host path.
+      if (script.includes('safe.directory')) return ok(`${'c'.repeat(40)}\n${scriptArgs[0]}\n`)
       if (script.includes('git clone')) {
         if (options.forgeClone === 'refused')
           return fail('fatal: could not read Username for https://gitlab.example', 128)
@@ -175,11 +190,15 @@ export function fakeSbx(options: FakeOptions = {}) {
           return fail('fatal: unable to access: The requested URL returned error: 403', 128)
         return ok(`${'b'.repeat(40)}\n/home/agent/workspace/workspace\n`)
       }
-      if (script.includes('command -v tmux'))
-        return options.tmux === 'blocked'
-          ? fail('E: Failed to fetch http://deb.debian.org/debian 403 Forbidden', 1)
+      if (script.includes('getent passwd'))
+        return options.shellProbe === 'fails'
+          ? fail('sbx: the sandbox did not answer', 125)
           : ok('/bin/bash\n')
-      if (script.includes('tmux ls')) return ok([...box.tmux].join('\n'))
+      if (script.includes('base64 -d > "$dir/bash/init.bash"')) {
+        if (options.wrapperInstall === 'fails') return fail('base64: not found', 127)
+        box.wrapper = { version: scriptArgs[0]!, key: scriptArgs[3]!, pane: scriptArgs[4]! }
+        return ok('/home/agent\n')
+      }
       if (script.startsWith('cd "$1" && git rev-parse --show-toplevel')) return ok(`${top}\n`)
       if (script.includes('format-patch')) return ok('Subject: [PATCH] s1\n')
       if (script.includes('git diff')) {
@@ -214,13 +233,11 @@ export function fakeSbx(options: FakeOptions = {}) {
     run,
     calls,
     guestScripts,
+    panes,
     sandboxes,
-    /** `sbx daemon restart`: every sandbox stops, guest tmux state is lost. */
+    /** `sbx daemon restart`: every sandbox stops, and every guest shell with it. */
     daemonRestart() {
-      for (const box of sandboxes.values()) {
-        box.state = 'stopped'
-        box.tmux.clear()
-      }
+      for (const box of sandboxes.values()) box.state = 'stopped'
     },
   }
 }
@@ -232,6 +249,8 @@ export function hostGit() {
     calls.push([cwd, ...args])
     if (args[0] === 'for-each-ref') return { exitCode: 0, stdout: refs.join('\n'), stderr: '' }
     if (args[0] === 'fetch') return { exitCode: 0, stdout: '', stderr: '' }
+    if (args[0] === 'rev-parse' && args.includes('--git-common-dir'))
+      return { exitCode: 0, stdout: `${cwd}/.git\n`, stderr: '' }
     return { exitCode: 0, stdout: '', stderr: '' }
   }
   return { run, calls, refs }

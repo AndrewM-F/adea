@@ -33,6 +33,8 @@ describe('workspace preferences boundary', () => {
       executionMode: null,
       worktreeCopyEnv: true,
       worktreeFolder: '',
+      sandboxSource: 'clone',
+      sandboxHarnesses: ['claude-code', 'codex'],
       version: 1,
     })
   })
@@ -60,10 +62,23 @@ describe('workspace preferences boundary', () => {
       executionMode: 'local',
       worktreeCopyEnv: false,
       worktreeFolder: '/Users/x/Worktrees',
+      sandboxSource: 'worktree',
+      sandboxHarnesses: ['codex'],
       version: 1,
     })
     expect(await provider.load()).toEqual(saved)
     expect([...values.values()].join('')).not.toContain('credential')
+  })
+
+  test('sandbox code and agents keep known values and drop anything else', () => {
+    expect(normalizeWorkspacePreferences({ sandboxSource: 'folder' }).sandboxSource).toBe('folder')
+    expect(normalizeWorkspacePreferences({ sandboxSource: 'tmux' }).sandboxSource).toBe('clone')
+    expect(
+      normalizeWorkspacePreferences({ sandboxHarnesses: ['pi', 'nope', 'pi', 'codex'] })
+        .sandboxHarnesses
+    ).toEqual(['pi', 'codex'])
+    expect(normalizeWorkspacePreferences({}).sandboxHarnesses).toEqual(['claude-code', 'codex'])
+    expect(normalizeWorkspacePreferences({ sandboxHarnesses: [] }).sandboxHarnesses).toEqual([])
   })
 
   test('the execution mode keeps a known mode and drops anything else (adea#325)', () => {

@@ -138,10 +138,10 @@ describe('create and start', () => {
   })
 
   test("a failed sandbox reads as failed with the provider's code, never as another mode", async () => {
-    const { sessions } = await started({ tmux: 'blocked' })
+    const { sessions } = await started({ shellProbe: 'fails' })
     expect(await sessions.status('session-1')).toMatchObject({
       state: 'failed',
-      failure: { code: 'packages_blocked' },
+      failure: { code: 'sbx_failed' },
     })
     await expect(sessions.terminalLaunch('session-1', 't-1', [])).rejects.toMatchObject({
       code: 'invalid_state',
@@ -230,7 +230,7 @@ describe('a slow sandbox start names Docker Sandboxes only when it does not answ
 })
 
 describe('terminals', () => {
-  test('a terminal is a host PTY running sbx exec -it ... tmux new-session -A, without the SSH agent', async () => {
+  test("a terminal is a host PTY running sbx exec -it of the guest's shell, without the SSH agent", async () => {
     const { sessions, base } = await started()
     const launch = await sessions.terminalLaunch('session-1', 'terminal-1', [])
     expect(launch.argv).toEqual([
@@ -242,38 +242,31 @@ describe('terminals', () => {
       '/opt/sbx/bin/sbx',
       'exec',
       '-it',
-      sandboxName('session-1'),
-      'tmux',
-      'new-session',
-      '-A',
-      '-s',
-      launch.tmuxSession,
-      '-c',
+      '-e',
+      'TERM=xterm-256color',
+      '-e',
+      'COLORTERM=truecolor',
+      '-w',
       base,
+      sandboxName('session-1'),
+      'sh',
+      '-c',
+      'exec "${SHELL:-/bin/bash}" -l',
     ])
+    expect(launch).toMatchObject({ wrapped: false, cwd: base })
     expect(launch.env.SBX_NO_TELEMETRY).toBe('1')
-  })
-
-  test('after an app restart the next terminal reattaches the pane that kept running', async () => {
-    const { sessions, sbx } = await started()
-    const first = await sessions.terminalLaunch('session-1', 'terminal-1', [])
-    sbx.sandboxes.get(sandboxName('session-1'))!.tmux.add(first.tmuxSession)
-    // terminal-1's PTY is gone (the app and its terminal host restarted); the guest pane is not.
-    const again = await sessions.terminalLaunch('session-1', 'terminal-2', [])
-    expect(again.tmuxSession).toBe(first.tmuxSession)
   })
 
   test('a Docker Sandboxes restart reads as stopped with Restart; restart brings it back', async () => {
     const { sessions, sbx } = await started()
     const pane = await sessions.terminalLaunch('session-1', 'terminal-1', [])
-    sbx.sandboxes.get(sandboxName('session-1'))!.tmux.add(pane.tmuxSession)
     sbx.daemonRestart()
     const stopped = decodeSandboxSessionReport(await sessions.status('session-1'))
     expect(stopped).toMatchObject({
       state: 'stopped',
       stoppedBy: 'outside',
       action: 'restart',
-      lostPanes: [pane.tmuxSession],
+      lostPanes: [pane.pane],
     })
     await expect(sessions.terminalLaunch('session-1', 'terminal-2', [])).rejects.toMatchObject({
       code: 'invalid_state',
@@ -289,7 +282,7 @@ describe('terminals', () => {
     expect(restarted.state).toBe('ready')
     expect(sbx.calls.slice(before)[0]).toEqual(['run', '-d', '--name', sandboxName('session-1')])
     const fresh = await sessions.terminalLaunch('session-1', 'terminal-3', [])
-    expect(fresh.argv).toContain('new-session')
+    expect(fresh.argv.at(-1)).toBe('exec "${SHELL:-/bin/bash}" -l')
   })
 })
 

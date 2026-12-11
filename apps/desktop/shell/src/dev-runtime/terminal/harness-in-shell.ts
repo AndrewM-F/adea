@@ -38,6 +38,16 @@ export function harnessCommandLine(input: {
   return [...(assignments.length > 0 ? ['env', ...assignments] : []), ...words].join(' ')
 }
 
+/**
+ * The command name a harness runs by inside a sandbox, from its host executable (`claude` for
+ * `/home/me/.local/bin/claude`, `codex` for `codex.exe`): the sandbox has its own install.
+ * Undefined for a name that is not one plain word.
+ */
+export function guestHarnessCommand(executable: string): string | undefined {
+  const name = (executable.split(/[\\/]/).at(-1) ?? '').replace(/\.(?:exe|cmd|bat|ps1)$/i, '')
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) ? name : undefined
+}
+
 export type HarnessShellWatcher = Readonly<{
   /** Raw output of the terminal, as a viewer receives it. */
   onData(bytes: Uint8Array): void
