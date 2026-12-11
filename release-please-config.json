@@ -82,17 +82,7 @@
     },
     {
       "type": "json",
-      "path": "packages/app-sdk/package.json",
-      "jsonpath": "$.version"
-    },
-    {
-      "type": "json",
       "path": "packages/apps/package.json",
-      "jsonpath": "$.version"
-    },
-    {
-      "type": "json",
-      "path": "packages/audio/package.json",
       "jsonpath": "$.version"
     },
     {
@@ -143,11 +133,6 @@
     {
       "type": "json",
       "path": "packages/workspace-nav/package.json",
-      "jsonpath": "$.version"
-    },
-    {
-      "type": "json",
-      "path": "packages/spatial/package.json",
       "jsonpath": "$.version"
     },
     {

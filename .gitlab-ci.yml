@@ -893,58 +893,25 @@ pack:
 
 publish:
   extends: .release-publish
-  needs: [release]
+  # The protected main commit carries the public packages' independent versions.
+  needs: []
   variables:
     ADEA_RUNNER_SIZE: size-medium-plus
   script:
-    - test -f release-out/released.json || { echo "no release"; exit 0; }
+    - test "$CI_COMMIT_REF_PROTECTED" = "true"
+    - export NPM_PUBLICATION_PLAN="$CI_PROJECT_DIR/.npm-plan.json"
+    - node scripts/release/publish-build-plan.ts plan "$NPM_PUBLICATION_PLAN"
     - |
-      TMP="$TMPDIR/adea-publish"
-      mkdir -p "$TMP" && cp scripts/release/publish-pending.ts scripts/release/publish-version.ts "$TMP/"
-      sha=$(node -e 'const n=(v)=>v.split(".").map(Number),r=JSON.parse(require("fs").readFileSync("release-out/released.json","utf8")).released.sort((a,b)=>{const x=n(a.version),y=n(b.version);return y[0]-x[0]||y[1]-x[1]||y[2]-x[2]});if(r.length)console.log(r[0].sha)')
-      if [ -z "$sha" ]; then
-        v=$(node -p 'require("./package.json").version')
-        if git rev-parse -q --verify "refs/tags/v$v" >/dev/null && node "$TMP/publish-pending.ts" "$v"; then
-          sha=$(git rev-list -n1 "v$v"); echo "retrying the unpublished release v$v"
-        elif node "$TMP/publish-pending.ts" "$v"; then
-          sha=$(git rev-parse HEAD); echo "publishing pending shared packages at v$v"
-        fi
+      pending=$(node -p 'require(process.env.NPM_PUBLICATION_PLAN).packages.length')
+      if [ "$pending" = "0" ]; then
+        echo "No public package versions need publishing"
+        exit 0
       fi
-      [ -n "$sha" ] || { echo "nothing to publish"; exit 0; }
-      git checkout -q "$sha"
-      v=$(node -p 'require("./package.json").version')
-      if ! node "$TMP/publish-pending.ts" "$v"; then
-        echo "skipping $v: every package already has it, or npm latest is newer"; exit 0
-      fi
-      echo "publishing release $sha ($v)"
+      test -n "${NPM_ID_TOKEN:-}" || { echo "Missing npm OIDC identity"; exit 1; }
     - npm install --prefix "$CI_PROJECT_DIR/.npm" --no-audit --no-fund npm@12.2.0
     - export PATH="$CI_PROJECT_DIR/.npm/node_modules/.bin:$PATH"
-    - |
-      if [ ! -f scripts/release/publish-build-plan.ts ]; then
-        echo "historical release: preserving full publication build"
-      else
-        export NPM_PUBLICATION_PLAN="$CI_PROJECT_DIR/.npm-plan.json"
-        node scripts/release/publish-build-plan.ts plan "$NPM_PUBLICATION_PLAN"
-        node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.env.NPM_PUBLICATION_PLAN)).packages.length ? 0 : 1)' || { echo "no public packages need publishing"; exit 0; }
-      fi
     - bun install --frozen-lockfile
-    - |
-      if [ -n "${NPM_PUBLICATION_PLAN:-}" ]; then
-        node scripts/release/publish-build-plan.ts build "$NPM_PUBLICATION_PLAN"
-      else
-        bun run --cwd packages/audio build
-        bun run --cwd packages/spatial build
-      fi
-    - |
-      for f in $(git ls-files '*package.json' | grep -v node_modules); do
-        node -e '
-          const fs = require("fs"), f = process.argv[1], m = JSON.parse(fs.readFileSync(f, "utf8"))
-          if (m.publishConfig && "provenance" in m.publishConfig) {
-            delete m.publishConfig.provenance
-            fs.writeFileSync(f, JSON.stringify(m, null, 2) + "\n")
-            console.log("provenance off: " + f)
-          }' "$f"
-      done
+    - node scripts/release/publish-build-plan.ts build "$NPM_PUBLICATION_PLAN"
     - bun scripts/release/publish-packages.ts
 
 # --- Desktop release lane (tag-triggered) ----------------------------------------------------------

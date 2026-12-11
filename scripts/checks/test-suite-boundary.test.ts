@@ -1014,7 +1014,8 @@ describe('test suite boundaries', () => {
       for (const workspace of readdirSync(resolve(root, workspaceGroup))) {
         const packagePath = `${workspaceGroup}/${workspace}/package.json`
         if (!existsSync(resolve(root, packagePath))) continue
-        expect(extraFiles.has(packagePath)).toBeTrue()
+        const manifest = JSON.parse(readFileSync(resolve(root, packagePath), 'utf8'))
+        expect(extraFiles.has(packagePath)).toBe(manifest.private === true)
         expect(existsSync(resolve(root, workspaceGroup, workspace, 'CHANGELOG.md'))).toBeFalse()
       }
     }

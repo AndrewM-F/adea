@@ -6,38 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { isFirstPublishRefusal, PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.ts'
 import { readBuildPlan } from './publish-build-plan.ts'
 
-// Publishes the moat-free shared packages (@adea-ai/audio, @adea-ai/spatial)
-// to the public npm registry so the
-// private agent-sim repo — and, later, the public adea repo — consume them
-// without install credentials. These packages have zero @adea-ai/* transitive
-// deps beyond each other and contain no engine, simulation, or binary-asset
-// code; that is what makes public publishing safe. Never add an engine
-// package to PUBLISH_PACKAGES (scripts/release/publish-version.ts).
-//
-// ## `@adea-ai/ui` is no longer published from here
-//
-// The name now belongs to `adea-ai/ui`, the shared design system, which publishes
-// it from its own repository. Two publishers on one package name is not a slower
-// release, it is a lost one: this script skips a version only when the registry's
-// `latest` tag already equals the local version, so once the design system
-// published 0.61.0 the next release here (0.60.4) would see `latest (0.61.0) !==
-// 0.60.4`, publish, and move `latest` back onto this app's older component kit.
-// Nothing would fail — the install would just quietly be the wrong package, for
-// anyone not pinning a range.
-//
-// Versions already published from here (through 0.60.3) stay published. npm does
-// not allow unpublishing past 72 hours, so they remain as the historical record
-// and as a fallback for anything pinned to them.
-//
-// The npm trusted publisher for `@adea-ai/ui` has also been moved off this
-// repository, so this workflow could no longer publish the package by OIDC even
-// if the list above still named it.
-//
-// Publishing uses the GitHub Actions OIDC trusted publishers configured for
-// both packages; this script does not use npm tokens. Versions come from each
-// package.json (release-please lockstep); already-published versions are
-// skipped, so the script is safe to re-run and runs on every main push touching
-// these paths.
+// GitLab OIDC publishes the allowlisted packages at their manifest versions.
+// The shared design system publishes @adea-ai/ui from its own repository.
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
@@ -153,7 +123,19 @@ for (const relative of selectedPackages) {
   // license scanners see it without visiting the repository.
   await cp(join(repoRoot, 'LICENSE'), join(stage, 'package', 'LICENSE'))
   console.log(`[publish] publishing ${name}@${version}...`)
-  const result = sh(['npm', 'publish', '--access', 'public'], join(stage, 'package'))
+  // Keep the CI runner's npm credentials out of the trusted publishing command.
+  const result = sh(
+    [
+      'npm',
+      'publish',
+      '--access',
+      'public',
+      '--registry=https://registry.npmjs.org',
+      '--userconfig=/dev/null',
+      `--globalconfig=${join(stage, 'global-npmrc')}`,
+    ],
+    join(stage, 'package')
+  )
   await rm(stage, { recursive: true, force: true })
   if (result.status !== 0) {
     // Tolerate publish races: concurrent lanes may both pass the version
@@ -183,7 +165,7 @@ ${result.stderr ?? ''}`
       )
       continue
     }
-    console.error(result.stdout, result.stderr)
+    console.error('%s', output.trim())
     throw new Error(`[publish] failed for ${name}@${version}`)
   }
   console.log(`[publish] published ${name}@${version}.`)
