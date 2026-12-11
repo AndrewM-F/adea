@@ -45,6 +45,7 @@ import {
   parseAppManifest,
 } from './manifest'
 import { unpackTarGz } from './tar'
+import { THIRD_PARTY_SOURCE_ID, thirdPartyReleaseRepository } from './third-party-origin'
 
 export type InstalledFile = Readonly<{ sha256: string; bytes: number }>
 
@@ -59,7 +60,7 @@ export type InstalledApp = Readonly<{
   grants: readonly AppPermissionGrant[]
   manifest: AppManifest
   files: Readonly<Record<string, InstalledFile>>
-  /** Where a link or folder install came from (its URL or folder path). */
+  /** The URL or folder of a link, local folder or third-party release install. */
   origin?: string
 }>
 
@@ -98,6 +99,7 @@ type StateFile = {
 export type InstallRefusal =
   | 'download_failed'
   | 'archive_mismatch'
+  | 'author_changed'
   | 'archive_invalid'
   | 'manifest_mismatch'
   | 'manifest_invalid'
@@ -466,6 +468,16 @@ export function createAppInstaller(
       mkdirSync(work, { recursive: true, mode: 0o700 })
       const archive = join(work, 'archive.tar.gz')
       const url = archiveUrl(entry, input.catalogUrl)
+      const thirdParty = input.source === THIRD_PARTY_SOURCE_ID
+      if (thirdParty) {
+        const repository = thirdPartyReleaseRepository(url)
+        const previous = readState().apps[entry.id]
+        if (
+          !repository ||
+          (previous && thirdPartyReleaseRepository(previous.origin) !== repository)
+        )
+          throw new InstallError('author_changed')
+      }
       const fetchOptions: SourceFetchOptions = {
         fetch: options.fetch,
         auth: input.auth,
@@ -516,6 +528,7 @@ export function createAppInstaller(
         source: input.source,
         sha256: entry.sha256,
         manifestSha256: entry.manifestSha256,
+        ...(thirdParty ? { origin: url } : {}),
         installedAt: (options.now?.() ?? new Date()).toISOString(),
         grants: Object.freeze([...input.grants]),
         manifest,

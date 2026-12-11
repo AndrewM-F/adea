@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish the Adea third-party App Library index
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin
+Environment=TMPDIR=/var/tmp
+EnvironmentFile=-%h/.config/adea/app-index.env
+ExecStart=/usr/bin/bash %f/scripts/apps/publish-third-party-catalog.sh
+TimeoutStartSec=45min

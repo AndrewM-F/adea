@@ -1,7 +1,7 @@
 // Where installable apps come from. A source is a catalog at an HTTPS URL, plus the keys it signs
-// with when it signs. Adea's own sources are compiled in and always signed; anyone can add another
-// source (its URL, optionally its public keys and a read token). A source without keys is read
-// unsigned and its apps are unverified. Tokens live in the OS credential store, never in the
+// with when it signs. Adea and Community require signing keys, and the Third-party index is
+// unsigned. Added sources can provide public keys and a read token. Apps from a source without
+// keys are unverified. Tokens live in the OS credential store, never in the
 // sources file, and are sent only to the source's own origin (fetch.ts).
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -11,8 +11,9 @@ import type { VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
 import type { CatalogKey } from './catalog'
 import type { SourceAuth } from './fetch'
+import { THIRD_PARTY_SOURCE_ID } from './third-party-origin'
 
-type AppSourceKind = 'adea' | 'community' | 'private'
+type AppSourceKind = 'adea' | 'community' | 'third-party' | 'private'
 
 /** How a source's token is presented. GitLab registries take `PRIVATE-TOKEN` or `DEPLOY-TOKEN`. */
 type AppSourceAuthScheme = 'private-token' | 'deploy-token' | 'bearer'
@@ -22,7 +23,7 @@ export type AppSource = Readonly<{
   name: string
   kind: AppSourceKind
   catalogUrl: string
-  /** Empty for an unsigned source. Adea's own sources are never read without keys. */
+  /** Empty for an unsigned source. Adea and Community require keys. */
   keys: readonly CatalogKey[]
   /** Present when the source needs a token to read its catalog and archives. */
   auth?: AppSourceAuthScheme
@@ -65,6 +66,13 @@ export function builtInAppSources(releaseBase: string): readonly AppSource[] {
       catalogUrl: new URL('apps/community/catalog.v1.json', releaseBase).toString(),
       keys: COMMUNITY_APP_CATALOG_KEYS,
     }),
+    Object.freeze({
+      id: THIRD_PARTY_SOURCE_ID,
+      name: 'Third-party',
+      kind: 'third-party' as const,
+      catalogUrl: new URL('apps/third-party/catalog.v1.json', releaseBase).toString(),
+      keys: Object.freeze([]),
+    }),
   ])
 }
 
@@ -77,7 +85,8 @@ export const LINK_SOURCE_ID = 'link'
 export const LOCAL_SOURCE_ID = 'local'
 const RESERVED_SOURCE_IDS: readonly string[] = [
   'adea',
-  'community',
+  COMMUNITY_SOURCE_ID,
+  THIRD_PARTY_SOURCE_ID,
   LINK_SOURCE_ID,
   LOCAL_SOURCE_ID,
 ]

@@ -213,6 +213,8 @@ export function appPackageFailureCopy(code: string): string {
     case 'expired':
     case 'rolled_back':
       return "The app list didn't match its signature. Nothing was installed."
+    case 'author_changed':
+      return 'This release comes from a different app repository.'
     case 'archive_mismatch':
     case 'manifest_mismatch':
       return "The download didn't match the app list. Nothing was installed."
