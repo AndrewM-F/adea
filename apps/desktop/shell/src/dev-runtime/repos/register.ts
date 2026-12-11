@@ -96,6 +96,25 @@ function proveCanonicalRoot(path: string): {
   }
 }
 
+/**
+ * The first remote `git config --get-regexp '^remote\..*\.url$'` lists (config order), as its
+ * name and configured URL, or undefined when none parses. A remote name with a dot keeps it.
+ */
+export function firstConfiguredRemote(
+  listing: string
+): Readonly<{ name: string; url: string }> | undefined {
+  for (const line of listing.split('\n')) {
+    const space = line.indexOf(' ')
+    if (space <= 0) continue
+    const key = line.slice(0, space)
+    const url = line.slice(space + 1).trim()
+    if (!key.startsWith('remote.') || !key.endsWith('.url') || url.length === 0) continue
+    const name = key.slice('remote.'.length, -'.url'.length)
+    if (name.length > 0) return { name, url }
+  }
+  return undefined
+}
+
 /** The remote's bare hostname for credential host-matching, or undefined when
  *  the URL cannot be proven to name one (authorization then fails closed). */
 function remoteHost(remote: string): string | undefined {
@@ -174,23 +193,35 @@ export function registerRepoRuntime(input: {
   }
 
   /** Canonical git identity from local config only — no network. The remote
-   *  URL comes from `remote.origin.url` (the configured URL, not
-   *  `remote get-url`, so insteadOf rewrites never mask the true origin),
-   *  and the default ref from the origin HEAD symbolic ref with the local
-   *  `init.defaultBranch` as fallback. */
+   *  URL is the configured URL (not `remote get-url`, so insteadOf rewrites
+   *  never mask the true remote) of `origin`, else of the first configured
+   *  remote (a checkout whose remotes are named `gitlab` or `upstream`), and
+   *  `remoteName` names it; the default ref comes from that remote's HEAD
+   *  symbolic ref with the local `init.defaultBranch` as fallback. */
   async function readCanonicalGitFacts(
     canonicalRoot: string
-  ): Promise<{ remote?: string; defaultRef?: string }> {
+  ): Promise<{ remote?: string; remoteName?: string; defaultRef?: string }> {
     const config = await readGit(canonicalRoot, ['config', '--get', 'remote.origin.url'])
-    const remote = config?.exitCode === 0 ? config.stdout.trim() || undefined : undefined
+    let remote = config?.exitCode === 0 ? config.stdout.trim() || undefined : undefined
+    let remoteName = remote !== undefined ? 'origin' : undefined
+    if (remote === undefined) {
+      const listed = await readGit(canonicalRoot, ['config', '--get-regexp', '^remote\\..*\\.url$'])
+      const first = listed?.exitCode === 0 ? firstConfiguredRemote(listed.stdout) : undefined
+      if (first) {
+        remote = first.url
+        remoteName = first.name
+      }
+    }
     let defaultRef: string | undefined
     const symbolic = await readGit(canonicalRoot, [
       'symbolic-ref',
       '--short',
-      'refs/remotes/origin/HEAD',
+      `refs/remotes/${remoteName ?? 'origin'}/HEAD`,
     ])
     if (symbolic?.exitCode === 0) {
-      const short = symbolic.stdout.trim().replace(/^origin\//, '')
+      const prefix = `${remoteName ?? 'origin'}/`
+      const trimmed = symbolic.stdout.trim()
+      const short = trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed
       if (short.length > 0) defaultRef = `refs/heads/${short}`
     }
     if (defaultRef === undefined) {
@@ -205,6 +236,7 @@ export function registerRepoRuntime(input: {
     }
     return {
       ...(remote !== undefined ? { remote } : {}),
+      ...(remoteName !== undefined ? { remoteName } : {}),
       ...(defaultRef !== undefined ? { defaultRef } : {}),
     }
   }
@@ -225,6 +257,7 @@ export function registerRepoRuntime(input: {
     gitCommonDirIdentity?: FileIdentityValue
     kind: 'git' | 'folder'
     remote?: string
+    remoteName?: string
     defaultRef?: string
   }> {
     // Containment is re-proven through the roots authority (validate fails
@@ -366,12 +399,12 @@ export function registerRepoRuntime(input: {
         : {}),
       ...(bookmarkId !== undefined ? { rootBookmarkId: bookmarkId } : {}),
       ...(proven.remote !== undefined ? { remote: proven.remote } : {}),
-      // The base for new worktrees is fetched by remote name; the proven
-      // remote is `remote.origin.url`, so the name is `origin`.
+      // The base for new worktrees is fetched by remote name: the remote the
+      // proof read (`origin`, else the first configured remote).
       ...(stored?.fetchRemote !== undefined
         ? { fetchRemote: stored.fetchRemote }
         : proven.remote !== undefined
-          ? { fetchRemote: 'origin' }
+          ? { fetchRemote: proven.remoteName ?? 'origin' }
           : {}),
       ...(proven.defaultRef !== undefined ? { defaultRef: proven.defaultRef } : {}),
       ...(request.credentialRefId !== undefined
@@ -456,6 +489,9 @@ export function registerRepoRuntime(input: {
         ? { gitCommonDirIdentity: proven.gitCommonDirIdentity }
         : { gitCommonDirIdentity: undefined }),
       remote: proven.remote,
+      ...(previous.fetchRemote === undefined && proven.remote !== undefined
+        ? { fetchRemote: proven.remoteName ?? 'origin' }
+        : {}),
       defaultRef: proven.defaultRef,
       version: previous.version + 1,
       updatedAt: new Date().toISOString(),
@@ -479,13 +515,16 @@ export function registerRepoRuntime(input: {
       const proven = await proveRecord(stored)
       let lifecycle: RepoRecord['lifecycle'] = 'ready'
       if (proven.kind === 'git') {
-        const probe = await git(['ls-remote', 'origin', 'HEAD'], {
-          cwd: proven.canonicalRoot,
-          timeoutMs: LS_REMOTE_TIMEOUT_MS,
-          maxOutputBytes: GIT_READ_MAX_OUTPUT_BYTES,
-          // A managed clone's network children never prompt (batch SSH).
-          ...(stored.layout === 'bare_managed' ? { env: nonInteractiveTransportEnv() } : {}),
-        }).catch(() => undefined)
+        const probe = await git(
+          ['ls-remote', stored.fetchRemote ?? proven.remoteName ?? 'origin', 'HEAD'],
+          {
+            cwd: proven.canonicalRoot,
+            timeoutMs: LS_REMOTE_TIMEOUT_MS,
+            maxOutputBytes: GIT_READ_MAX_OUTPUT_BYTES,
+            // A managed clone's network children never prompt (batch SSH).
+            ...(stored.layout === 'bare_managed' ? { env: nonInteractiveTransportEnv() } : {}),
+          }
+        ).catch(() => undefined)
         if (probe?.exitCode !== 0) lifecycle = 'stale'
       }
       next = {
@@ -497,6 +536,9 @@ export function registerRepoRuntime(input: {
           ? { gitCommonDirIdentity: proven.gitCommonDirIdentity }
           : { gitCommonDirIdentity: undefined }),
         remote: proven.remote,
+        ...(stored.fetchRemote === undefined && proven.remote !== undefined
+          ? { fetchRemote: proven.remoteName ?? 'origin' }
+          : {}),
         defaultRef: proven.defaultRef,
         lifecycle,
       }

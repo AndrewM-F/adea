@@ -30,12 +30,12 @@ import {
 
 /**
  * The families a machine can launch. Auto prefers them in the order the person arranged in
- * Settings › Providers, which starts with Pi first.
+ * Settings › Machines › Harnesses (Pi first until they choose their own).
  */
 const FAMILY_ORDER = harnessFamilyOrder
 /** The launchable families in the person's order; any family the order lacks follows in the default. */
 function preferredFamilies(): string[] {
-  return harnessOrder.order().filter((family) => FAMILY_ORDER.some((known) => known === family))
+  return harnessOrder.current().filter((family) => FAMILY_ORDER.some((known) => known === family))
 }
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const PROFILE_ID = /^prf_[0-9A-HJKMNP-TV-Z]{26}$/
@@ -88,9 +88,27 @@ type FactsInput = Readonly<{
   >
 }>
 
+type InventoryItem = RuntimeConnectionInventorySnapshot['items'][number]
+
+/**
+ * Whether a launch can start this install. An eligible one can; so can one whose only blockers are
+ * that it has not been run yet (found on disk, never probed, or observed too long ago): the runtime
+ * probes the install it is asked to launch, so the harness Settings shows as the default is the one
+ * a new session starts, not the next one down that happened to be probed earlier. An unhealthy,
+ * incompatible or signed-out install stays out.
+ */
+function launchableEntry(entry: InventoryItem): boolean {
+  if (entry.eligibility.eligible) return true
+  return (
+    entry.health !== 'unhealthy' &&
+    entry.eligibility.blockers.length > 0 &&
+    entry.eligibility.blockers.every((blocker) => blocker.code === 'unavailable')
+  )
+}
+
 function installationsOf(snapshot: RuntimeConnectionInventorySnapshot): LaunchInstallation[] {
   return snapshot.items
-    .filter((entry) => entry.eligibility.eligible && FAMILY_ORDER.some((f) => f === entry.family))
+    .filter((entry) => launchableEntry(entry) && FAMILY_ORDER.some((f) => f === entry.family))
     .map((entry) => ({
       id: entry.id,
       family: entry.family,

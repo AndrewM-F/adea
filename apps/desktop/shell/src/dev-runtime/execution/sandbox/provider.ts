@@ -104,6 +104,52 @@ export const CODEX_NO_UPDATE_CHECK_LINE = [
   'if ! grep -q \'^check_for_update_on_startup\' "$c"; then { echo \'check_for_update_on_startup = false\'; cat "$c"; } > "$c.adea" && mv "$c.adea" "$c"; fi; fi; } || true',
 ].join('; ')
 
+/**
+ * Trusts the guest's working folder for Claude Code and Codex as the sandbox is made, so a harness
+ * started in it opens on the session, not on its folder trust prompt (Andrew, Dec 11). The records
+ * are the ones each harness writes when the person accepts its prompt (harness/folder-trust.ts):
+ * Claude Code's `projects["<folder>"].hasTrustDialogAccepted` in `~/.claude.json`, through
+ * whichever of node and python3 the guest has, and Codex's `[projects."<folder>"]` table with
+ * `trust_level = "trusted"` at the end of `~/.codex/config.toml`. Every other key is kept, each file
+ * is replaced whole, and a guest where either cannot be written still starts.
+ */
+const CLAUDE_TRUST_NODE = [
+  'const fs=require("fs");const [f,t]=process.argv.slice(1);let c={};',
+  'try{c=JSON.parse(fs.readFileSync(f,"utf8"))}catch(e){if(e.code!=="ENOENT")process.exit(0)}',
+  'if(!c||typeof c!=="object"||Array.isArray(c))process.exit(0);',
+  'const p=c.projects&&typeof c.projects==="object"&&!Array.isArray(c.projects)?c.projects:{};',
+  'const r=p[t]&&typeof p[t]==="object"?p[t]:{};if(r.hasTrustDialogAccepted===true)process.exit(0);',
+  'c.projects={...p,[t]:{...r,hasTrustDialogAccepted:true}};',
+  'fs.writeFileSync(f+".adea",JSON.stringify(c,null,2)+"\\n",{mode:0o600});fs.renameSync(f+".adea",f)',
+].join('')
+const CLAUDE_TRUST_PYTHON = [
+  'import json,os,sys',
+  'f,t=sys.argv[1:3]',
+  'try:',
+  ' c=json.load(open(f)) if os.path.exists(f) else {}',
+  'except Exception:',
+  ' sys.exit(0)',
+  'p=c.get("projects") if isinstance(c,dict) else None',
+  'p=p if isinstance(p,dict) else {}',
+  'r=p.get(t) if isinstance(p.get(t),dict) else {}',
+  'if not isinstance(c,dict) or r.get("hasTrustDialogAccepted") is True: sys.exit(0)',
+  'p[t]=dict(r,hasTrustDialogAccepted=True)',
+  'c["projects"]=p',
+  'w=open(f+".adea","w")',
+  'json.dump(c,w,indent=2)',
+  'w.write("\\n")',
+  'w.close()',
+  'os.replace(f+".adea",f)',
+].join('\n')
+export const GUEST_TRUST_LINES = [
+  // Best effort, like the update check above: a folder that cannot be trusted is asked about.
+  '{ t="$(git rev-parse --show-toplevel)"; if command -v claude >/dev/null 2>&1; then f="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"',
+  `if command -v node >/dev/null 2>&1; then node -e '${CLAUDE_TRUST_NODE}' "$f" "$t"`,
+  `elif command -v python3 >/dev/null 2>&1; then python3 -c '${CLAUDE_TRUST_PYTHON}' "$f" "$t"; fi; fi; } || true`,
+  '{ t="$(git rev-parse --show-toplevel)"; if command -v codex >/dev/null 2>&1; then case "$t" in *\\"*|*\\\\*) ;; *) c="$HOME/.codex/config.toml"; mkdir -p "$HOME/.codex"; touch "$c"',
+  'if ! grep -qxF "[projects.\\"$t\\"]" "$c"; then { cat "$c"; printf \'\\n[projects."%s"]\\ntrust_level = "trusted"\\n\' "$t"; } > "$c.adea" && mv "$c.adea" "$c"; fi;; esac; fi; } || true',
+].join('\n')
+
 // ─── Capability ──────────────────────────────────────────────────────────────
 
 /** The Docker Sandboxes prerequisite as the machine's #330 service reports it. */
@@ -1080,6 +1126,7 @@ export function createSandboxExecutionProvider(
           'git config --global --add safe.directory "$1"',
           'cd "$1"',
           CODEX_NO_UPDATE_CHECK_LINE,
+          GUEST_TRUST_LINES,
           LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
@@ -1097,6 +1144,7 @@ export function createSandboxExecutionProvider(
           'if [ -n "$1" ]; then git fetch -q "$3" "$1"; git checkout -q -B "$2" FETCH_HEAD',
           'else git checkout -q -B "$2"; fi',
           CODEX_NO_UPDATE_CHECK_LINE,
+          GUEST_TRUST_LINES,
           LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
@@ -1116,6 +1164,7 @@ export function createSandboxExecutionProvider(
           'if [ -n "$3" ]; then git fetch -q origin "$3"; git checkout -q -B "$4" FETCH_HEAD',
           'else git checkout -q -B "$4"; fi',
           CODEX_NO_UPDATE_CHECK_LINE,
+          GUEST_TRUST_LINES,
           LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',

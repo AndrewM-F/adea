@@ -152,6 +152,22 @@ test('gitignored churn under any top-level directory is dropped once git has sai
   }
 })
 
+test("ADEA's own .adea folder: its worktrees' entries invalidate, their checkouts' churn does not", async () => {
+  // `/.adea/` is in info/exclude, so git calls the whole folder ignored. A worktree made in (or
+  // removed from) `.adea/worktrees` must still reach the Files tree, which re-lists on these events.
+  const watched = filteredWatcher({ '.adea': true })
+  try {
+    expect(await watched.fire('.adea/worktrees/calm-otter/README.md')).toBe(true)
+    expect(await watched.fire('.adea/worktrees/calm-otter/src/app.ts')).toBe(false)
+    expect(await watched.fire('.adea/worktrees/brisk-heron')).toBe(true)
+    expect(await watched.fire('.adea/worktrees/brisk-heron')).toBe(true)
+    expect(await watched.fire('.adea/worktrees')).toBe(true)
+    expect(watched.asked).toEqual(['.adea'])
+  } finally {
+    watched.stop()
+  }
+})
+
 test('at most four ignore lookups run at once; a directory past the bound is asked on its next event', async () => {
   const root = mkdtempSync(join(tmpdir(), 'adea-status-bound-'))
   mkdirSync(join(root, '.git'))

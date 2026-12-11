@@ -1,0 +1,134 @@
+// Andrew, Dec 11: a closed Worktree session's tab stays, muted, with a trash can in place of its X
+// and Delete worktree in its menu; right-clicking any tab opens its menu without its hover card.
+import { afterAll, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
+const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
+
+afterAll(() => GlobalRegistrator.unregister())
+
+const mount = (view: () => unknown) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(view as never, host)
+  flush()
+  return {
+    host,
+    done: () => {
+      dispose()
+      host.remove()
+    },
+  }
+}
+
+const card = () => document.querySelector('[data-dev-session-tab-panes]')
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('a closed worktree tab is muted, picks on click, and deletes its worktree from the trash can', async () => {
+  const selected: string[] = []
+  const deleted: string[] = []
+  const closed: string[] = []
+  const { host, done } = mount(() => (
+    <DevSessionTabs
+      projectName="adea"
+      tabs={[
+        { id: 'leaf-a', label: 'Pi', status: 'idle' },
+        {
+          id: 'wt-b',
+          label: 'adea/feature',
+          status: 'idle',
+          closed: true,
+          execution: { mode: 'worktree', machine: 'This computer', environment: 'adea/feature' },
+        },
+      ]}
+      activeId="leaf-a"
+      onSelect={(id) => selected.push(id)}
+      onClose={(id) => closed.push(id)}
+      onDeleteWorktree={(id) => deleted.push(id)}
+    />
+  ))
+  const wrap = host.querySelector('[data-dev-session-tab-closed]')!
+  expect(wrap.querySelector('[data-dev-session-tab="wt-b"]')).not.toBeNull()
+  expect(wrap.textContent).toContain('Session ended')
+  // The live tab keeps its X; the closed one has a trash can that deletes, never closes.
+  expect(host.querySelector('[data-dev-session-tab-delete-worktree="leaf-a"]')).toBeNull()
+  const trash = wrap.querySelector<HTMLElement>('[data-dev-session-tab-delete-worktree="wt-b"]')!
+  expect(trash.getAttribute('aria-label')).toBe('Delete adea/feature')
+  trash.click()
+  expect(deleted).toEqual(['wt-b'])
+  expect(closed).toEqual([])
+  // A click on the tab picks it (the host then starts a session in the worktree).
+  const trigger = wrap.querySelector<HTMLElement>('[data-dev-session-tab="wt-b"]')!
+  trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+  trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+  trigger.click()
+  await wait(40)
+  expect(selected).toEqual(['wt-b'])
+  done()
+})
+
+test("a closed tab's menu offers Delete worktree instead of Close", async () => {
+  const deleted: string[] = []
+  const { host, done } = mount(() => (
+    <DevSessionTabs
+      projectName="adea"
+      tabs={[{ id: 'wt-b', label: 'adea/feature', status: 'idle', closed: true }]}
+      activeId={undefined}
+      onSelect={() => undefined}
+      onClose={() => undefined}
+      onRename={() => undefined}
+      onDeleteWorktree={(id) => deleted.push(id)}
+    />
+  ))
+  const trigger = host.querySelector<HTMLElement>('[data-dev-session-tab="wt-b"]')!
+  trigger.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 4, clientY: 4 })
+  )
+  flush()
+  await wait(20)
+  const item = document.querySelector<HTMLElement>('[data-dev-session-tab-delete-worktree-item]')
+  expect(item).not.toBeNull()
+  expect(item!.textContent).toContain('Delete worktree')
+  expect(document.body.textContent).not.toContain('Close')
+  done()
+})
+
+test('right-clicking a tab shuts its hover card and opens its menu', async () => {
+  const { host, done } = mount(() => (
+    <DevSessionTabs
+      projectName="adea"
+      tabs={[{ id: 'leaf-a', label: 'Pi', status: 'idle' }]}
+      activeId="leaf-a"
+      onSelect={() => undefined}
+      onClose={() => undefined}
+      onRename={() => undefined}
+    />
+  ))
+  const wrap = host.querySelector<HTMLElement>('[data-dev-session-tab-wrap]')!
+  const trigger = host.querySelector<HTMLElement>('[data-dev-session-tab="leaf-a"]')!
+  // The pointer rests on the tab: its hover card opens.
+  for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter'])
+    wrap.dispatchEvent(new MouseEvent(type, { bubbles: type.endsWith('over') }))
+  await wait(650)
+  flush()
+  expect(card()).not.toBeNull()
+  trigger.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 4, clientY: 4 })
+  )
+  flush()
+  await wait(400)
+  flush()
+  expect(document.body.textContent).toContain('Rename')
+  expect(card()).toBeNull()
+  // Still resting on the tab with the menu open: the card does not come back.
+  for (const type of ['pointermove', 'mousemove'])
+    wrap.dispatchEvent(new MouseEvent(type, { bubbles: true }))
+  await wait(650)
+  flush()
+  expect(card()).toBeNull()
+  done()
+})

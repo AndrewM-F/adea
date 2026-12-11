@@ -106,6 +106,24 @@ describe('harness order', () => {
     expect(store.order()[0]).toBe('pi')
   })
 
+  test('a launch reads the default another copy of the store saved after this one loaded', () => {
+    const storage = memoryStorage()
+    const launcher = createHarnessOrder(storage)
+    const settings = createHarnessOrder(storage)
+    settings.makeDefault('claude-code')
+    flush()
+    // The launcher's own signal was read before the save; what it launches is what was saved.
+    expect(launcher.current()[0]).toBe('claude-code')
+    expect(settings.current()).toEqual(settings.order())
+  })
+
+  test('without storage the current order is the one this store holds', () => {
+    const store = createHarnessOrder(undefined)
+    store.makeDefault('codex')
+    flush()
+    expect(store.current()[0]).toBe('codex')
+  })
+
   test('sorting puts unknown ids after the known ones, keeping their own order', () => {
     const items = [{ id: 'x' }, { id: 'codex' }, { id: 'pi' }, { id: 'y' }]
     expect(sortByHarnessOrder(items, (item) => item.id, ['codex', 'pi']).map((i) => i.id)).toEqual([

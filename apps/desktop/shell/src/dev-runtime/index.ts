@@ -184,6 +184,7 @@ import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
 import { createHostExecutionProviders, type HostExecutionProviders } from './execution'
 import { readSandboxKits, readSandboxSource } from './execution/sandbox/preferences'
 import { createSbxRunner, findSbx } from './execution/sandbox/sbx'
+import { trustHarnessFolder } from './harness/folder-trust'
 import { sbxCredentialsFile } from './execution/sandbox/credential-binding'
 import { registerSandboxRuntime } from './execution/sandbox/register'
 import { createSandboxSessions, type SandboxSessions } from './execution/sandbox/sessions'
@@ -270,6 +271,12 @@ export type CreateDevRuntimeHostInput = {
   scope: { accountId: string; workspaceId: string; runtimeNodeId: string } | undefined
   identity: DesktopIdentityAuthority
   readRemoteChild?: Parameters<typeof registerProjectSessionRuntime>[0]['readRemoteChild']
+  /**
+   * Trusts each session's folder in a terminal harness's own config before it starts, so Claude
+   * Code, Codex and Gemini open without their trust prompt (harness/folder-trust.ts). The app turns
+   * it on; a host composed without it (tests) never writes the person's harness config.
+   */
+  trustHarnessFolders?: boolean
   /** This machine's running Pi host, whose sessions Dev reads (read-only) for its own workspace. */
   piHost?: () => PiDeviceLocalHost | undefined
   /** The shipped `resources/ccusage` lockfile folder the Usage app installs ccusage from
@@ -1296,6 +1303,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ? registerHarnessRuntime({
         authority: input.authority,
         designMcpServers: designStore.mcpServers,
+        ...(input.trustHarnessFolders ? { trustFolder: trustHarnessFolder } : {}),
         ...(input.appMcpServers ? { appMcpServers: input.appMcpServers } : {}),
         readAttachments: () => attachmentReader?.readForDelivery,
         dataDir: input.dataDir,

@@ -43,7 +43,11 @@ import {
   type DesktopDevScopeSelector,
 } from '../lib/desktop-dev-scope'
 import { localContentAuthority } from '../lib/desktop-local-content'
-import { createDesktopLocalAgentPort, localAgentServesWorkspace } from '../lib/desktop-local-agent'
+import {
+  createDesktopLocalAgentPort,
+  createDesktopThisMachineModels,
+  localAgentServesWorkspace,
+} from '../lib/desktop-local-agent'
 import { createDesktopAppPackages } from '../lib/desktop-app-packages'
 import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
@@ -1079,6 +1083,8 @@ function DesktopWorkspace(props: {
     relayApprovals: desktopRelayApprovals,
     // Signed in, the window drives the workspace's other machines (a VPS) over the relay.
     selfRelaySession: desktopSelfRelaySession,
+    // Settings › Machines › Octy reads this computer's models when no machine is connected.
+    thisMachineModels: createDesktopThisMachineModels(),
     spendAlert: desktopSpendAlert,
     cortanaMemoryProposals: cortanaMemoryProposals(),
     cortanaAddOn: desktopCortanaAddOn,

@@ -84,6 +84,16 @@ export function createHarnessOrder(storage: Storage | undefined = safeStorage())
   // until the flush, so two moves in one turn would otherwise drop the first.
   let saved = read(storage)
   const [order, setOrder] = createSignal(saved)
+  // Settings can be open in another window (its own copy of this store): its save reaches this
+  // one through the storage event, so the order shown here never lags the one launches use.
+  if (typeof window !== 'undefined' && storage !== undefined && storage === safeStorage()) {
+    window.addEventListener('storage', (event) => {
+      if (event.key !== null && event.key !== harnessOrderStorageKey) return
+      saved = read(storage)
+      setOrder(saved)
+      flush()
+    })
+  }
   const persist = (next: string[]) => {
     // The screen only changes once the device has the new order, so a refused write is visible.
     if (storage) storage.setItem(harnessOrderStorageKey, JSON.stringify(next))
@@ -97,6 +107,14 @@ export function createHarnessOrder(storage: Storage | undefined = safeStorage())
   return {
     /** The full order. Reactive. */
     order,
+    /**
+     * The order as the device holds it now, read from storage. A launch uses this, not the
+     * signal: another copy of this store (another window, another bundle) may have saved the
+     * person's choice after this one last read it.
+     */
+    current(): string[] {
+      return storage ? read(storage) : saved
+    },
     /** Moves `id` to sit before `beforeId`, or last when `beforeId` is undefined. */
     move(id: string, beforeId?: string): void {
       const current = saved

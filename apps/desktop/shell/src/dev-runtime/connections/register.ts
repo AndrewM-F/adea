@@ -49,6 +49,7 @@ import {
   workspaceAuditFile,
 } from './store'
 import type { GitHostingResolution } from './transport-env'
+import { machineInstallerLanes, updateLane, type InstallerLanes } from '../harness/installer-lanes'
 import { unchangedUpdateNotice, type ResolvedHarnessUpdate } from '../harness/update'
 
 /** Provider API hosts an account profile may name, and the one environment
@@ -161,6 +162,11 @@ export function registerConnectionsRuntime(input: {
   signIn?: (harnessId: 'claude-code' | 'codex') => Promise<void>
   /** Version checks and updates for the discovered harnesses; absent where none can run. */
   updater?: HarnessUpdater
+  /**
+   * Orders updates of the same package manager, so several harnesses update at once without two
+   * runs of one manager racing (installer-lanes.ts); tests pass their own.
+   */
+  lanes?: InstallerLanes
   audit?: AuthorityAudit
   publish?: (event: string, payload: unknown) => void
   now?: () => number
@@ -485,7 +491,10 @@ export function registerConnectionsRuntime(input: {
         ? input.updater.latest(update.latestSource)
         : undefined
       try {
-        await input.updater.run(update)
+        const updater = input.updater
+        await (input.lanes ?? machineInstallerLanes).run(updateLane(update.plan, harnessId), () =>
+          updater.run(update)
+        )
         // A manager that exits 0 without installing anything (an exact pin, a lagging Homebrew
         // build, a vendor updater that no-ops) must not read as a successful update.
         const installed = (input.discoveredHarnesses?.() ?? []).find(

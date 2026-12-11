@@ -1857,3 +1857,74 @@ describe('device default launch against a moving world', () => {
     }
   }, 60_000)
 })
+
+describe('a launch probes the install it names (probe on use)', () => {
+  test('an install found on disk but never run is probed and launched, not refused', async () => {
+    const probes: string[] = []
+    const source: HarnessDiscoverySource = {
+      driverId: 'test-local',
+      driverVersion: '1',
+      transport: 'direct_local',
+      discover: async ({ probe }) => {
+        const run = probe === undefined || probe('codex')
+        if (run) probes.push('codex')
+        const connection = codexFound(run)
+        return { connections: [connection], diagnostics: [] }
+      },
+    }
+    const shell = await boot({ discoverySources: [source] })
+    try {
+      const channel = await shell.openChannel()
+      const session = await createSession(shell.host(), channel)
+      // An automatic scan finds Codex without running it: listed, but not checked yet.
+      const found = okValue(
+        await channel.execute(
+          commandFor('dev.harness.inventoryRefresh', SCOPE_A, { probe: 'none' })
+        )
+      ) as { items: { id: string; family: string; eligibility: { eligible: boolean } }[] }
+      const codex = found.items.find((item) => item.family === 'codex')!
+      expect(codex.eligibility.eligible).toBe(false)
+      expect(probes).toEqual([])
+
+      const launched = await channel.execute(
+        commandFor(
+          'dev.session.launchHarness',
+          SCOPE_A,
+          {
+            runtimeSessionId: session.id,
+            expectedGeneration: session.generation,
+            harnessInstallationId: codex.id,
+            agentProfileId: 'profile-1',
+            agentProfileVersion: 1,
+          },
+          { resource: sessionResource(session) }
+        )
+      )
+      expect(okValue(launched)).toMatchObject({ installationId: codex.id })
+      expect(probes).toEqual(['codex'])
+    } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+})
+
+/** Codex as discovery reports it: probed (version, healthy) or only found on disk. */
+function codexFound(probed: boolean) {
+  return {
+    family: 'codex',
+    displayName: 'Codex',
+    provenance: 'user_managed' as const,
+    executableIdentity: '/opt/test/bin/codex',
+    executableLabel: 'codex (path)',
+    protocol: 'native' as const,
+    acpAvailability: 'unavailable' as const,
+    ...(probed ? { version: '1.2.3' } : { unprobed: true }),
+    auth: 'ready' as const,
+    health: probed ? ('healthy' as const) : ('degraded' as const),
+    capabilities: ['native', 'models', 'resume'],
+    sessionOperations: ['session.new', 'session.resume'],
+    entitlementHints: ['user_managed', 'native_auth'],
+    limitations: ['history_is_native_not_adea'],
+    models: [],
+  }
+}

@@ -25,6 +25,7 @@ import { filterOpenMembership } from './model/open-membership'
 import { buildTree, type RemoteRepoFact, type RepoStats, type TreeProject } from './model/tree'
 import { discoverLocalClones, discoveryRoots, type LocalClone } from './model/local-clones'
 import { managedCloneBodyFor } from '../sidebar/github-import-model'
+import { isRootAlreadyBound } from '../sidebar/project-picker-model'
 import {
   providerOf,
   termsFor,
@@ -223,6 +224,24 @@ export function createSourceControlState(options: {
   /** The viewer for a pull request, on its own provider. */
   const viewerFor = (pullRequestId: string) => viewer(providerOf(pullRequestId))
 
+  /** Checkout roots the registry already holds without a remote (registered before their
+   *  remote could be read, e.g. a checkout whose remotes are not named `origin`). */
+  const remotelessRoots = createMemo(
+    () =>
+      new Set(
+        repos().flatMap((repo) =>
+          !repo.remote && repo.layout !== 'bare_managed' && typeof repo.canonicalRoot === 'string'
+            ? [repo.canonicalRoot.toLowerCase()]
+            : []
+        )
+      )
+  )
+  /** Checkouts on this device no registered repository already holds: a registered one is
+   *  never offered as a new project (adding it again is refused as already bound). */
+  const unclaimedClones = createMemo(() =>
+    (localClones()?.items ?? []).filter((clone) => !remotelessRoots().has(clone.path.toLowerCase()))
+  )
+
   /** The tree's inputs with open-membership (EpicGames) repositories left out
    *  unless the viewer chose to show them. */
   const openMembership = createMemo(() =>
@@ -250,7 +269,7 @@ export function createSourceControlState(options: {
       ),
       [...remotes().values()].flatMap((listing) => listing.items),
       preferences().showOpenMembership,
-      localClones()?.items ?? []
+      unclaimedClones()
     )
   )
   const hiddenOrganizations = createMemo(() => openMembership().hiddenOrganizations, {
@@ -544,6 +563,42 @@ export function createSourceControlState(options: {
     }
   }
 
+  /** Registered checkouts already re-proven this session, so a refused refresh is not retried. */
+  const reproven = new Set<string>()
+
+  /**
+   * Re-prove registered checkouts the registry holds without a remote while their folder has
+   * remotes (the runtime now reads a remote not named `origin`), so they list under their
+   * provider. Resolves whether any record changed.
+   */
+  async function reproveRemoteless(): Promise<boolean> {
+    const withRemotes = new Set(
+      (localClones()?.items ?? [])
+        .filter((clone) => clone.remotes.length > 0)
+        .map((clone) => clone.path.toLowerCase())
+    )
+    const stale = repos().filter(
+      (repo) =>
+        !repo.remote &&
+        repo.kind === 'git' &&
+        repo.layout !== 'bare_managed' &&
+        repo.lifecycle !== 'unavailable' &&
+        !reproven.has(repo.id) &&
+        withRemotes.has(repo.canonicalRoot.toLowerCase())
+    )
+    let changed = false
+    for (const repo of stale) {
+      reproven.add(repo.id)
+      try {
+        const next = await client.refreshRepo(repo.id, repo.version)
+        if (next.remote) changed = true
+      } catch (error) {
+        console.warn('[source-control] re-reading a checkout’s remote failed', error)
+      }
+    }
+    return changed
+  }
+
   /**
    * Add a repository already cloned on this device (a `local` row) as a new ADEA project from
    * its checkout, re-sync, and select its row. Resolves the new row, or undefined when the
@@ -552,7 +607,24 @@ export function createSourceControlState(options: {
   async function adoptLocal(row: TreeProject): Promise<TreeProject | undefined> {
     const local = row.local
     if (!local || !row.remote) return row
-    await client.importCheckout(local.path, crypto.randomUUID())
+    try {
+      await client.importCheckout(local.path, crypto.randomUUID())
+    } catch (error) {
+      // A project already holds this folder: re-read that checkout's remote so it lists under
+      // its provider, and open it, rather than adding it twice.
+      if (
+        !(error instanceof Error) ||
+        !isRootAlreadyBound({ code: (error as { code?: string }).code, message: error.message })
+      )
+        throw error
+      const holder = repos().find(
+        (repo) => repo.canonicalRoot.toLowerCase() === local.path.toLowerCase()
+      )
+      if (holder && !holder.remote) {
+        reproven.add(holder.id)
+        await client.refreshRepo(holder.id, holder.version).catch(() => undefined)
+      }
+    }
     if (inFlight) await inFlight
     // The import adopts the repository in the background: read the catalog until it lists it.
     const path = row.remote.nameWithOwner.toLowerCase()
@@ -627,6 +699,8 @@ export function createSourceControlState(options: {
             await loadRepo(next)
         })
         await Promise.all([...workers, listings])
+        // A checkout registered without a remote lists under its provider once re-read.
+        if (await reproveRemoteless()) await loadCatalog().catch(() => undefined)
         setSyncedAt(options.now())
         remember()
       } finally {

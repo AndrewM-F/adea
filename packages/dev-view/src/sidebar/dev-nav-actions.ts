@@ -7,6 +7,7 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_files_openExternal,
+  devOperationMetadataFor_dev_git_status,
   devOperationMetadataFor_dev_machine_fileList,
   devOperationMetadataFor_dev_machine_rootAdd,
   devOperationMetadataFor_dev_project_folderAdd,
@@ -26,8 +27,10 @@ import {
   devOperationMetadataFor_dev_worktree_cleanupCommit,
   devOperationMetadataFor_dev_worktree_cleanupPlan,
   devOperationMetadataFor_dev_worktree_create,
+  devOperationMetadataFor_dev_worktree_list,
   devOperationMetadataFor_dev_worktree_prepare,
   devOperationMetadataFor_dev_worktree_rename,
+  devOperationMetadataFor_dev_worktree_unarchive,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 
 import {
@@ -154,6 +157,105 @@ export function archiveWorktree(
     body: { worktreeId: record.id, expectedGeneration: record.generation ?? 1 },
     resource: worktreeResource(record),
   })
+}
+
+/**
+ * Lists a worktree again after its session was closed (`dev.worktree.unarchive`): the host archives
+ * a Worktree session's own worktree with the session, and a closed session tab keeps it. The
+ * archived record is read first for its generation; a worktree that is not archived is left as it
+ * is.
+ */
+export async function keepWorktreeListed(
+  runtime: Execute,
+  scope: Scope,
+  record: Pick<DevNavWorktreeRecord, 'id' | 'projectId'>
+): Promise<DevNavActionResult<undefined>> {
+  const listed = await run<{ items?: unknown }>(
+    runtime,
+    devOperationMetadataFor_dev_worktree_list,
+    {
+      scope,
+      body: { projectId: record.projectId, archived: true, limit: 500 },
+    }
+  )
+  if (!listed.ok) return listed
+  const items = Array.isArray(listed.value?.items) ? (listed.value.items as unknown[]) : []
+  const archived = items.find(
+    (item): item is { id: string; generation?: unknown } =>
+      typeof item === 'object' && item !== null && (item as { id?: unknown }).id === record.id
+  )
+  if (!archived) return { ok: true, value: undefined }
+  const generation = typeof archived.generation === 'number' ? archived.generation : 1
+  const restored = await run(runtime, devOperationMetadataFor_dev_worktree_unarchive, {
+    scope,
+    body: { worktreeId: record.id, expectedGeneration: generation },
+    resource: { kind: 'worktree', id: record.id, generation },
+  })
+  return restored.ok ? { ok: true, value: undefined } : restored
+}
+
+/**
+ * Whether a worktree has uncommitted or untracked files (`dev.git.status`); undefined when its
+ * status cannot be read.
+ */
+export async function worktreeHasChanges(
+  runtime: Execute,
+  scope: Scope,
+  record: DevNavWorktreeRecord
+): Promise<boolean | undefined> {
+  const status = await run<{ entries?: unknown }>(runtime, devOperationMetadataFor_dev_git_status, {
+    scope,
+    body: { worktreeId: record.id, limit: 1 },
+    resource: worktreeResource(record),
+  })
+  if (!status.ok || !Array.isArray(status.value?.entries)) return undefined
+  return status.value.entries.length > 0
+}
+
+/** The archived sessions that worked in a worktree, each at its current generation. */
+export async function archivedSessionsOn(
+  runtime: Execute,
+  scope: Scope,
+  worktreeId: string
+): Promise<DevNavActionResult<readonly Readonly<{ id: string; generation: number }>[]>> {
+  const listed = await run<{ items?: unknown }>(runtime, devOperationMetadataFor_dev_session_list, {
+    scope,
+    body: { worktreeId, archived: true, limit: 500 },
+  })
+  if (!listed.ok) return listed
+  const items = Array.isArray(listed.value?.items) ? (listed.value.items as unknown[]) : []
+  return {
+    ok: true,
+    value: items.flatMap((item) => {
+      const entry = item as { id?: unknown; generation?: unknown; worktreeId?: unknown }
+      if (typeof entry?.id !== 'string') return []
+      if (entry.worktreeId !== undefined && entry.worktreeId !== worktreeId) return []
+      return [
+        { id: entry.id, generation: typeof entry.generation === 'number' ? entry.generation : 1 },
+      ]
+    }),
+  }
+}
+
+/**
+ * Deletes a closed tab's worktree by deleting the archived sessions that worked in it
+ * (`dev.session.delete`): the host saves the worktree's uncommitted and untracked files to its
+ * handoff folder, then removes the worktree folder with the last of them; the branch stays.
+ */
+export async function deleteWorktreeSessions(
+  runtime: Execute,
+  scope: Scope,
+  sessions: readonly Readonly<{ id: string; generation: number }>[]
+): Promise<DevNavActionResult<undefined>> {
+  for (const session of sessions) {
+    const deleted = await run(runtime, devOperationMetadataFor_dev_session_delete, {
+      scope,
+      body: { runtimeSessionId: session.id, expectedGeneration: session.generation },
+      resource: sessionResource(session),
+    })
+    if (!deleted.ok && deleted.code !== 'not_found') return deleted
+  }
+  return { ok: true, value: undefined }
 }
 
 export type DevCleanupPlan = Readonly<{

@@ -17,9 +17,10 @@ import { harnessOrder, sortByHarnessOrder, type HarnessOrderStore } from './harn
 
 export function HarnessAccountsList(props: {
   rows: readonly HarnessAccountRow[]
+  /** A change that holds every row (a git hosting save). */
   busy: boolean
-  /** The harness whose update is running, if any. */
-  updating?: string
+  /** The harnesses whose update is running: only their rows wait; the others stay usable. */
+  updating?: ReadonlySet<string>
   /** Runs the row's update command. Absent on a host that cannot update. */
   onUpdate?: (row: HarnessAccountRow) => void
   /** Overrides the device's shared order (tests). */
@@ -149,11 +150,12 @@ export function HarnessAccountsList(props: {
                       tooltip={`${row.version} → ${row.latestVersion} · ${row.update!.command}`}
                       aria-label={`Update ${row.displayName} to ${row.latestVersion}`}
                       data-harness-update={row.harnessId}
-                      disabled={props.busy}
+                      disabled={props.busy || props.updating?.has(row.harnessId) === true}
+                      aria-busy={props.updating?.has(row.harnessId) ? 'true' : undefined}
                       onClick={() => props.onUpdate?.(row)}
                     >
                       <Show
-                        when={props.updating === row.harnessId}
+                        when={props.updating?.has(row.harnessId)}
                         fallback={<CircleArrowUp aria-hidden="true" />}
                       >
                         <Spinner size="inline" label={false} />

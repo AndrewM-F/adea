@@ -7,7 +7,8 @@
 // a project's `.mcp.json` servers and `.claude/settings.json` hooks load in any folder without
 // asking (adea-ai/adea#293). So a workspace that opts in to native settings gets the project
 // sources only where Claude already has a trust record, and the person's own user settings
-// everywhere else. This only reads; it never writes a trust record.
+// everywhere else. This only reads; folder-trust.ts writes the record for a session's own folder
+// before a terminal harness starts there.
 //
 // Lookup, like Claude's own: the folder or any folder above it, except the home directory (Claude
 // keeps home trust for one session only). An ADEA worktree is a linked git worktree outside the
@@ -20,7 +21,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 type Environment = Readonly<Record<string, string | undefined>>
 
 /** Claude's global config file for this environment. */
-function claudeGlobalConfigPath(env: Environment): string {
+export function claudeGlobalConfigPath(env: Environment): string {
   const configured = env['CLAUDE_CONFIG_DIR']?.trim()
   if (configured && isAbsolute(configured)) return join(configured, '.claude.json')
   return join(env['HOME'] || homedir(), '.claude.json')

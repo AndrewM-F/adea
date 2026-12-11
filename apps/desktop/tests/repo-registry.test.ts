@@ -16,7 +16,11 @@ import {
 } from '../shell/src/dev-runtime/authority'
 import { registerProjectSessionRuntime } from '../shell/src/dev-runtime/project-session/register'
 import { runGit, GIT_CHILD_TIMEOUT_MS } from '../shell/src/dev-runtime/worktrees/git-run'
-import { redactRemoteUrl, registerRepoRuntime } from '../shell/src/dev-runtime/repos/register'
+import {
+  firstConfiguredRemote,
+  redactRemoteUrl,
+  registerRepoRuntime,
+} from '../shell/src/dev-runtime/repos/register'
 import { createRootBookmarkAuthority } from '../shell/src/dev-runtime/roots'
 import { createCredentialVault, createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createWorktreeService } from '../shell/src/dev-runtime/worktrees/service'
@@ -526,6 +530,46 @@ describe('repository registry (dev.repo.*)', () => {
     }
   }, 60_000)
 
+  test('a checkout without origin proves its first configured remote', async () => {
+    const fix = fixture()
+    try {
+      // A checkout whose only remote is named `gitlab` (no `origin`).
+      git(fix.checkout, ['remote', 'rename', 'origin', 'gitlab'])
+      const repo = await adopt(fix)
+      expect(repo.remote).toBeDefined()
+      expect(repo.defaultRef).toBe('refs/heads/main')
+    } finally {
+      fix.cleanup()
+    }
+  }, 60_000)
+
+  test('refresh reads a remote added after a remote-less adopt', async () => {
+    const fix = fixture()
+    try {
+      const url = git(fix.checkout, ['config', '--get', 'remote.origin.url']).stdout.trim()
+      git(fix.checkout, ['remote', 'remove', 'origin'])
+      const adopted = await adopt(fix)
+      expect(adopted.remote).toBeUndefined()
+      git(fix.checkout, ['remote', 'add', 'upstream', url])
+      const refreshed = (await provider(
+        fix,
+        'dev.repo.refresh'
+      )(
+        repoCommand(
+          'dev.repo.refresh',
+          { repoId, expectedVersion: adopted.version },
+          adopted.version
+        )
+      )) as Repo
+      expect(refreshed.remote).toBeDefined()
+      // The probe ran against `upstream`, the remote it proved.
+      expect(refreshed.lifecycle).toBe('ready')
+      expect(refreshed.version).toBe(adopted.version + 1)
+    } finally {
+      fix.cleanup()
+    }
+  }, 60_000)
+
   test('refresh marks the record unavailable when the checkout vanishes', async () => {
     const fix = fixture()
     try {
@@ -629,6 +673,19 @@ describe('repository registry (dev.repo.*)', () => {
       fix.cleanup()
     }
   }, 60_000)
+
+  test('the first configured remote reads from a config listing', () => {
+    expect(
+      firstConfiguredRemote(
+        'remote.gitlab.url git@gitlab.com:adea-ai/themes.git\nremote.github.url https://github.com/adea-ai/themes\n'
+      )
+    ).toEqual({ name: 'gitlab', url: 'git@gitlab.com:adea-ai/themes.git' })
+    expect(firstConfiguredRemote('remote.my.fork.url https://example.com/a/b')).toEqual({
+      name: 'my.fork',
+      url: 'https://example.com/a/b',
+    })
+    expect(firstConfiguredRemote('')).toBeUndefined()
+  })
 
   test('redacted remotes preserve namespace paths and parse scp-like urls', () => {
     expect(redactRemoteUrl('https://user:token@github.com/adea/adea.git')).toEqual({

@@ -7212,6 +7212,19 @@ availability, and keep the last observed version, models and health for the same
 executable. An install found on disk and never probed has no version and is not
 launch-eligible until a launch or rescan probes it, so an unused harness is never
 run by Adea, and its OS approval is never requested, unless the person asks.
+`dev.session.launchHarness` naming such an install probes its family first, so
+the client's default (the person's first installed harness in Settings ›
+Machines › Harnesses) starts even when it was never run, instead of the next
+harness down that happened to be probed earlier.
+
+Before a terminal harness starts, the app trusts the session's own folder (the
+project's checkout or an ADEA worktree) in that harness's config, with the record
+the harness writes when the person accepts its trust prompt: Claude Code's
+`projects[<folder>].hasTrustDialogAccepted` in `.claude.json`, Codex's
+`[projects."<folder>"] trust_level = "trusted"`, Gemini CLI's
+`trustedFolders.json`. Other keys are kept, an existing answer stands, and a file
+that cannot be read or written is skipped. A Sandbox's guest trusts its working
+folder for Claude Code and Codex as the sandbox is made.
 
 Launch transaction:
 

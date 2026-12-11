@@ -239,7 +239,8 @@ export function MachineProvidersBody(props: {
 /**
  * Settings › Machines › Octy on This computer: Octy's Pi host (on or off), the models each kind of
  * chat uses, and who pays by default. The workspace's machine is connected here, so a signed-in
- * workspace reads its models without the Agent view open.
+ * workspace reads its models without the Agent view open, and on the desktop this computer's own
+ * models answer while no machine is connected.
  */
 export function MachineOctyBody(props: {
   client?: AgentHqApiClient
@@ -256,6 +257,9 @@ export function MachineOctyBody(props: {
             workspaceId={props.workspace.id}
             {...(props.services?.selfRelaySession
               ? { selfRelaySession: props.services.selfRelaySession }
+              : {})}
+            {...(props.services?.thisMachineModels
+              ? { thisMachineModels: props.services.thisMachineModels }
               : {})}
           />
           <OctySettings client={current} workspaceId={props.workspace.id} />

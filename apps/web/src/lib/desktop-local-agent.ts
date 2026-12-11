@@ -3,6 +3,7 @@
 // host, so the Agent view works with no Adea account; this is the port the API client asks first.
 // Nothing here holds a key or a conversation: every call crosses the authenticated bridge.
 import type { LocalAgentPort } from '@adea-ai/api-client/local-agent'
+import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 
 import { invoke } from './desktop-bridge'
 
@@ -14,6 +15,23 @@ export function createDesktopLocalAgentPort(): LocalAgentPort {
     content: (op, args) => invoke('local_agent_content', { op, args }),
     call: (area, method, args) => invoke('local_agent_invoke', { area, method, args }),
   }
+}
+
+/**
+ * This computer's own model connections, read from its Pi host over the same bridge, for any
+ * workspace (signed in or not). Every call names its workspace first, as the client's own do.
+ */
+export function createDesktopThisMachineModels(): AgentHqModelConnectionsClient {
+  return new Proxy(
+    {},
+    {
+      get: (_target, method) =>
+        // Never thenable, so awaiting the client itself does not call the bridge.
+        typeof method === 'string' && method !== 'then'
+          ? (...args: unknown[]) => invoke('local_agent_invoke', { area: 'models', method, args })
+          : undefined,
+    }
+  ) as AgentHqModelConnectionsClient
 }
 
 /**

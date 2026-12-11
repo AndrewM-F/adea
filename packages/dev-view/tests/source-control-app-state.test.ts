@@ -337,4 +337,121 @@ describe('source control app checkouts on this device', () => {
       state.activeProjects().filter((candidate) => candidate.name === 'control-plane')
     ).toHaveLength(1)
   })
+
+  test('a checkout registered without a remote is re-read, not offered as a new project', async () => {
+    clearSourceControlSnapshots()
+    const refreshed: string[] = []
+    const imported: string[] = []
+    let proven = false
+    const themesRoot = '/Users/amf/Developer/Adea/themes'
+    const remote = {
+      provider: 'gitlab',
+      host: 'gitlab.com',
+      ownerPath: 'adea-ai/themes',
+      displayUrl: 'https://gitlab.com/adea-ai/themes',
+    }
+    const themes = () => ({
+      id: 'repo-themes',
+      kind: 'git',
+      canonicalRoot: themesRoot,
+      lifecycle: 'ready',
+      version: proven ? 2 : 1,
+      ...(proven ? { remote } : {}),
+    })
+    const client = {
+      ...catalogClient([]),
+      projects: async () => [
+        { id: 'project-themes', repoIds: ['repo-themes'], lifecycle: 'active' },
+      ],
+      repos: async () => [themes()],
+      account: async (provider: ScmProvider = 'github') => ({ ...ACCOUNT, provider }),
+      accountRepositories: async (provider: ScmProvider) =>
+        provider === 'gitlab'
+          ? [{ nameWithOwner: 'adea-ai/themes', url: 'https://gitlab.com/adea-ai/themes' }]
+          : [],
+      browse: async (directory: string) =>
+        directory === '/Users/amf/Developer/Adea/'
+          ? [
+              {
+                name: 'themes',
+                fullPath: themesRoot,
+                remotes: [{ provider: 'gitlab', host: 'gitlab.com', ownerPath: 'adea-ai/themes' }],
+              },
+            ]
+          : undefined,
+      refreshRepo: async (repoId: string) => {
+        refreshed.push(repoId)
+        proven = true
+        return themes()
+      },
+      importCheckout: async (path: string) => {
+        imported.push(path)
+        throw Object.assign(new Error('a project is already bound to this authorized root'), {
+          code: 'identity_mismatch',
+        })
+      },
+    } as unknown as ScmClient
+    const state = createSourceControlState({ client, storage: storage(), now: () => 1 })
+    await state.sync()
+    expect(refreshed).toEqual(['repo-themes'])
+    const rows = state.activeProjects().filter((candidate) => candidate.name === 'themes')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.local).toBeUndefined()
+    expect(rows[0]!.projectId).toBe('project-themes')
+    expect(imported).toEqual([])
+  })
+
+  test('opening a checkout another project already holds opens that project', async () => {
+    clearSourceControlSnapshots()
+    let proven = false
+    const root = '/Users/amf/Developer/Adea/themes'
+    const remote = {
+      provider: 'github',
+      host: 'github.com',
+      ownerPath: 'adea-ai/themes',
+      displayUrl: 'https://github.com/adea-ai/themes',
+    }
+    const client = {
+      ...catalogClient([]),
+      projects: async () => [
+        { id: 'project-themes', repoIds: ['repo-themes'], lifecycle: 'active' },
+      ],
+      repos: async () => [
+        {
+          id: 'repo-themes',
+          kind: 'git',
+          canonicalRoot: root,
+          lifecycle: 'ready',
+          version: 1,
+          ...(proven ? { remote } : {}),
+        },
+      ],
+      refreshRepo: async () => {
+        proven = true
+        return {}
+      },
+      importCheckout: async () => {
+        throw Object.assign(new Error('a project is already bound to this authorized root'), {
+          code: 'identity_mismatch',
+        })
+      },
+    } as unknown as ScmClient
+    const state = createSourceControlState({ client, storage: storage(), now: () => 1 })
+    await state.sync()
+    const added = await state.adoptLocal({
+      key: 'remote',
+      remote: { nameWithOwner: 'adea-ai/themes' },
+      local: { path: root },
+      projectId: '',
+      repoId: 'remote:github.com/adea-ai/themes',
+      owner: 'adea-ai',
+      name: 'themes',
+      projectName: 'adea-ai/themes',
+      host: 'github.com',
+      provider: 'github',
+      archived: false,
+      openCountMore: false,
+    })
+    expect(added?.projectId).toBe('project-themes')
+  })
 })

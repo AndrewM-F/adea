@@ -113,6 +113,7 @@ import {
 } from './native-session'
 import { createHarnessInstaller, type HarnessInstaller, type HarnessInstallRunner } from './install'
 import { createHarnessDeviceDefaultAuthority } from './device-default'
+import type { trustHarnessFolder } from './folder-trust'
 import { createHarnessPreferenceAuthority, type HarnessPreferenceAuthority } from './preferences'
 import { createRunHistoryStore, type RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES, RUN_TERMINAL_STATES, canTransitionRun, runEventKind } from './status'
@@ -192,6 +193,11 @@ export type HarnessRuntimeInput = {
    * refuses typed before any run record exists.
    */
   spawnHarnessTerminal?: HarnessPtySpawnSeam
+  /**
+   * Trusts a session's folder in the harness's own config before its terminal starts
+   * (folder-trust.ts), so it opens without a trust prompt. Absent, nothing is written.
+   */
+  trustFolder?: typeof trustHarnessFolder
   /**
    * What keeps the person's own hooks, plugins and MCP servers out of a terminal launch (A37).
    * Production reads them with the harness's own config listing (`nativeConfigIsolation`).
@@ -2250,6 +2256,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       })
       if (!isolation.ok)
         throw devError('spawn_failed', `the harness did not start: ${isolation.message}`)
+      // The session's own folder (the project's, or a worktree ADEA made for it) is trusted for
+      // this harness first, so its TUI opens on the session, not on a trust prompt. A Sandbox
+      // session's harness runs in its guest, which trusts its folder as it is made.
+      if (isolationCwd && input.sandboxHarnessView?.(params.session.id) === undefined)
+        input.trustFolder?.({
+          family: installation.family,
+          folder: isolationCwd,
+          env: { ...process.env, ...isolation.env },
+        })
       const fullscreen = harnessTerminalFullscreenDefaults(installation.family)
       if (installation.family === 'opencode' && openCodeServesOnPort(installation.version)) {
         try {
@@ -2654,6 +2669,23 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return find()
   }
 
+  /** Launching an install is what makes it worth running (probe on use): one found on disk but
+   * never run has no version and reads as unchecked, so it is probed before the launch reads it,
+   * and the harness the person chose starts instead of being refused. A probe that fails leaves
+   * the observation as it was, and the launch reports that install's own state. */
+  async function probeBeforeLaunch(installationId: string): Promise<void> {
+    if ((input.discoverySources?.length ?? 0) === 0) return
+    let entry: RuntimeConnectionEntry | undefined
+    try {
+      entry = inventory.read(input.scope).connections.find((each) => each.id === installationId)
+    } catch {
+      return
+    }
+    if (!entry || entry.health === 'unhealthy') return
+    if (entry.version !== undefined && entry.health !== 'unknown') return
+    await runRescan(probeOnly(entry.family)).catch(() => undefined)
+  }
+
   const providers: Partial<Record<DevOperation, ProviderHandler>> = {
     'dev.session.restoreCheckpoint': (command) => checkpoints.restore(command),
     // ── Device-wide default harness (a family, shared by every workspace) ──
@@ -2964,6 +2996,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     'dev.session.launchHarness': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.session.launchHarness'].request(command.body)
+      // Before the session is read: everything below sees the session as it is after the probe.
+      await probeBeforeLaunch(body.harnessInstallationId as string)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
       requireGeneration(command, session)

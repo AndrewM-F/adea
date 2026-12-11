@@ -6,6 +6,7 @@ import {
   prepareDefaultHarnessTerminal,
 } from '../src/lib/dev-harness-terminal'
 import { forgetLaunchFacts } from '../src/lib/dev-launch-decision'
+import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 
 // The facts a launch reads are remembered while the app runs; every test starts without them.
 beforeEach(() => forgetLaunchFacts())
@@ -147,6 +148,65 @@ test('the default harness opens even when a chat last picked another harness', a
   // Pi is first in the default order; OpenCode's model does not ride along to it.
   expect(launched[0]?.['harnessInstallationId']).toBe('inst-pi')
   expect(launched[0]?.['modelId']).toBeUndefined()
+})
+
+/** Claude Code found on disk and not run yet: Settings lists it, the runtime probes it on launch. */
+const uncheckedClaude = {
+  id: 'inst-claude',
+  scope,
+  family: 'claude-code',
+  displayName: 'Claude Code',
+  health: 'degraded',
+  eligibility: {
+    eligible: false,
+    blockers: [
+      {
+        code: 'unavailable',
+        message: 'installation has not been checked yet; rescan harnesses to check it',
+      },
+    ],
+  },
+  models: [],
+}
+
+/** Runs `body` with `family` first in the device's harness order, then puts the order back. */
+async function withDefault(family: string, body: () => Promise<void>) {
+  const original = harnessOrder.current()
+  harnessOrder.makeDefault(family)
+  try {
+    await body()
+  } finally {
+    harnessOrder.makeDefault(original[0]!)
+  }
+}
+
+test('the default Settings shows starts even before it was ever run, not Pi below it', async () => {
+  await withDefault('claude-code', async () => {
+    const { runtime, launched } = runtimeWith({}, [installation, uncheckedClaude])
+    expect(await launch(runtime)).toEqual({ ok: true, terminalId: 'term_1' })
+    expect(launched[0]?.['harnessInstallationId']).toBe('inst-claude')
+  })
+})
+
+test('a signed-out or unhealthy default is passed over for the next installed harness', async () => {
+  await withDefault('claude-code', async () => {
+    for (const blocked of [
+      {
+        ...uncheckedClaude,
+        eligibility: { eligible: false, blockers: [{ code: 'auth_required', message: 'x' }] },
+      },
+      {
+        ...uncheckedClaude,
+        health: 'unhealthy',
+        eligibility: { eligible: false, blockers: [{ code: 'unavailable', message: 'x' }] },
+      },
+    ]) {
+      forgetLaunchFacts()
+      const { runtime, launched } = runtimeWith({}, [installation, blocked])
+      expect(await launch(runtime)).toEqual({ ok: true, terminalId: 'term_1' })
+      expect(launched[0]?.['harnessInstallationId']).toBe('inst-pi')
+    }
+  })
 })
 
 test('a model last picked for the default harness rides along', async () => {

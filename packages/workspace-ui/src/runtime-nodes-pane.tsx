@@ -513,7 +513,10 @@ function RuntimeNodesContent(props: {
       </Show>
     </>
   )
-  /** One machine on one line, like every row of Your machines, with its controls at the end. */
+  /**
+   * One machine on two lines, like every row of Your machines: name, badges and controls first,
+   * then its platform, version and when it was last seen, muted.
+   */
   const nodeRow = (node: ApiRuntimeNode) => {
     const self = isSelf(node)
     const machine = () => relayMachinesByNode().get(node.id)

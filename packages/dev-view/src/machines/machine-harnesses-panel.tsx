@@ -104,12 +104,12 @@ function InstalledActions(props: {
           variant="outline"
           size="sm"
           title={props.entry.update?.command}
-          disabled={view().updating !== undefined}
+          disabled={view().updating?.includes(props.entry.harnessId) === true}
           aria-label={`Update ${props.entry.displayName} to ${props.entry.latestVersion}`}
           onClick={() => void props.controller.update(props.entry.harnessId)}
         >
           <Show
-            when={view().updating === props.entry.harnessId}
+            when={view().updating?.includes(props.entry.harnessId)}
             fallback={`Update to ${props.entry.latestVersion}`}
           >
             <Spinner size="inline" label={`Updating ${props.entry.displayName}`} />
