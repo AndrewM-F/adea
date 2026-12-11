@@ -29,6 +29,10 @@ export type AppPackage = Readonly<{
   verified: boolean
   /** Where a link or folder install came from. */
   origin?: string
+  /** The catalog's icon for the app (a URL the shell serves), when the catalog has one. */
+  icon?: string
+  /** `glyph`: a one-colour SVG drawn in the text colour; `image`: a PNG shown as it is. */
+  iconKind?: 'glyph' | 'image'
   permissions: readonly AppPackagePermission[]
   /** The newest version this ADEA can install, with its download and unpacked sizes. */
   available?: Readonly<{ version: string; bytes: number; unpackedBytes: number }>

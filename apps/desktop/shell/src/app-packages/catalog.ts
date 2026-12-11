@@ -59,6 +59,14 @@ export type CatalogEntry = Readonly<{
   manifestSha256: string
   /** Installed with Adea on first start (an Adea-source app the user has not removed). */
   defaultInstall?: boolean
+  /**
+   * The app's icon published next to its archive (a PNG or SVG path relative to the catalog, or an
+   * https URL), pinned by `iconSha256`, so the App Library can show it before an install. An SVG
+   * is a one-colour glyph the App Library draws in the theme's text colour (like Adea's own
+   * icons); a coloured logo is a PNG.
+   */
+  icon?: string
+  iconSha256?: string
 }>
 
 export type CatalogRevocation = Readonly<{ id: string; version?: string; reason: string }>
@@ -167,6 +175,8 @@ function parseEntry(raw: unknown): CatalogEntry | null {
     'unpackedBytes',
     'manifestSha256',
     'defaultInstall',
+    'icon',
+    'iconSha256',
   ]
   if (!Object.keys(raw).every((key) => allowed.includes(key))) return null
   if (!isAppId(raw.id) || !isSemver(raw.version) || !isSemver(raw.minAdea)) return null
@@ -179,6 +189,14 @@ function parseEntry(raw: unknown): CatalogEntry | null {
   if (!size(raw.bytes, MAX_ARCHIVE_BYTES) || !size(raw.unpackedBytes, MAX_UNPACKED_BYTES))
     return null
   if (raw.defaultInstall !== undefined && typeof raw.defaultInstall !== 'boolean') return null
+  if ((raw.icon === undefined) !== (raw.iconSha256 === undefined)) return null
+  if (
+    raw.icon !== undefined &&
+    (!isUrlOrPath(raw.icon) ||
+      !/\.(?:png|svg)$/i.test(raw.icon) ||
+      !HEX64.test(String(raw.iconSha256)))
+  )
+    return null
   return Object.freeze({
     id: raw.id,
     version: raw.version,
@@ -194,6 +212,9 @@ function parseEntry(raw: unknown): CatalogEntry | null {
     unpackedBytes: raw.unpackedBytes as number,
     manifestSha256: raw.manifestSha256,
     ...(raw.defaultInstall ? { defaultInstall: true } : {}),
+    ...(typeof raw.icon === 'string'
+      ? { icon: raw.icon, iconSha256: raw.iconSha256 as string }
+      : {}),
   })
 }
 
@@ -375,6 +396,9 @@ export function latestEntry(
   }
   return best
 }
+
+/** The most an icon a catalog points at may weigh. */
+export const MAX_CATALOG_ICON_BYTES = 128 * 1024
 
 /** Resolves an entry's archive URL against the catalog's own URL. */
 export function archiveUrl(entry: CatalogEntry, catalogUrl: string): string {

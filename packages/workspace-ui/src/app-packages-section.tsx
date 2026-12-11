@@ -64,6 +64,8 @@ export function AppPackagesSection(props: {
   const [linkOpen, setLinkOpen] = createSignal(false)
   const [link, setLink] = createSignal('')
   const [removing, setRemoving] = createSignal<AppPackage>()
+  /** The app the last Install, Update or Uninstall was for: its messages show below its grid. */
+  const [lastActed, setLastActed] = createSignal<AppPackage>()
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
   let poll: ReturnType<typeof setInterval> | undefined
@@ -189,88 +191,134 @@ export function AppPackagesSection(props: {
     (state()?.apps ?? []).filter((app) =>
       `${app.name} ${app.publisher} ${app.description}`.toLowerCase().includes(query())
     )
+  const communitySources = () =>
+    new Set(
+      (state()?.sources ?? [])
+        .filter((source) => source.kind === 'community')
+        .map((source) => source.id)
+    )
+  const isCommunity = (app: AppPackage) => communitySources().has(app.source)
+  const official = () => apps().filter((app) => !isCommunity(app))
+  const community = () => apps().filter(isCommunity)
+  const communityReady = () =>
+    (state()?.sources ?? []).some(
+      (source) => source.kind === 'community' && source.status === 'ready'
+    )
   const unavailableSources = () =>
     (state()?.sources ?? []).filter((source) => source.status !== 'ready')
+  /** Whether the open step (consent or uninstall) is for a community app: it opens below that grid. */
+  const stepInCommunity = () => {
+    const target = consent()
+    if (target) return target.token === undefined && isCommunity(target.app)
+    const app = removing() ?? lastActed()
+    return app !== undefined && isCommunity(app)
+  }
 
-  return (
-    <section
-      class="flex flex-col gap-3"
-      aria-labelledby="workspace-app-library-get-more"
-      data-app-packages=""
+  const tile = (app: AppPackage, inCommunity: boolean) => (
+    <div
+      class="workspace-app-library__tile"
+      data-app-package={app.id}
+      data-enabled={app.installed ? 'true' : 'false'}
     >
-      <Heading as="h2" size="section" id="workspace-app-library-get-more">
-        Get more apps
-      </Heading>
-      <Show when={unreadable()}>
-        <Text variant="caption" role="alert">
-          Couldn't read your app sources.
-        </Text>
-      </Show>
-      <Show when={state() && apps().length === 0 && !unreadable()}>
-        <Text variant="caption">No apps to install{query() ? ' match this search' : ' yet'}.</Text>
-      </Show>
-      <Show when={apps().length > 0}>
-        <div class="workspace-app-library__grid">
-          <For each={apps()}>
-            {(app) => (
-              <div
-                class="workspace-app-library__tile"
-                data-app-package={app.id}
-                data-enabled={app.installed ? 'true' : 'false'}
+      <div class="workspace-app-library__tile-media">
+        <Show
+          when={app.icon}
+          fallback={
+            <span class="workspace-app-library__tile-icon" aria-hidden="true">
+              <Package />
+            </span>
+          }
+        >
+          {(icon) => (
+            // A catalog icon keeps its colours whether or not the app is installed. A glyph (SVG)
+            // is drawn in the text colour through a mask, since an <img> can't inherit it.
+            <span
+              class="flex size-18 items-center justify-center overflow-hidden rounded-xl border bg-card p-3 shadow-2xs"
+              aria-hidden="true"
+              data-app-icon={app.iconKind ?? 'image'}
+            >
+              <Show
+                when={app.iconKind === 'glyph'}
+                fallback={
+                  <img
+                    src={icon()}
+                    alt=""
+                    class="size-full object-contain"
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
+                  />
+                }
               >
-                <div class="workspace-app-library__tile-media">
-                  <span class="workspace-app-library__tile-icon" aria-hidden="true">
-                    <Package />
-                  </span>
-                  <Show when={!app.installed && app.available}>
-                    <ActionButton
-                      variant="outline"
-                      size="icon-xs"
-                      class="absolute -top-1.5 -end-1.5"
-                      aria-label={`Install ${app.name}`}
-                      tooltip={app.description}
-                      disabled={busy() !== undefined}
-                      onClick={() => setConsent({ app })}
-                    >
-                      <Download aria-hidden="true" />
-                    </ActionButton>
-                  </Show>
-                </div>
-                <span class="workspace-app-library__tile-name">{app.name}</span>
-                <span class="workspace-app-library__tile-caption">{caption(app)}</span>
-                <Show when={!app.verified}>
-                  <span class="workspace-app-library__tile-caption" data-unverified="">
-                    Unverified
-                  </span>
-                </Show>
-                <Show when={app.installed}>
-                  <div class="flex items-center justify-center gap-1">
-                    <Show when={app.updateAvailable}>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy() !== undefined}
-                        onClick={() => void update(app)}
-                      >
-                        Update
-                      </Button>
-                    </Show>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy() !== undefined}
-                      onClick={() => setRemoving(app)}
-                    >
-                      Uninstall
-                    </Button>
-                  </div>
-                </Show>
-              </div>
-            )}
-          </For>
+                <span
+                  class="size-8 bg-foreground mask-(--app-icon) mask-contain mask-center mask-no-repeat"
+                  ref={(element) =>
+                    element.style.setProperty('--app-icon', `url("${encodeURI(icon())}")`)
+                  }
+                />
+              </Show>
+            </span>
+          )}
+        </Show>
+        <Show when={!app.installed && app.available}>
+          <ActionButton
+            variant="outline"
+            size="icon-xs"
+            class="absolute -top-1.5 -end-1.5"
+            aria-label={`Install ${app.name}`}
+            tooltip={app.description}
+            disabled={busy() !== undefined}
+            onClick={() => {
+              setLastActed(app)
+              setConsent({ app })
+            }}
+          >
+            <Download aria-hidden="true" />
+          </ActionButton>
+        </Show>
+      </div>
+      <span class="workspace-app-library__tile-name">{app.name}</span>
+      <span class="workspace-app-library__tile-caption">{caption(app)}</span>
+      {/* The Community heading says once that its apps are unreviewed, not on every tile. */}
+      <Show when={!app.verified && !inCommunity}>
+        <span class="workspace-app-library__tile-caption" data-unverified="">
+          Unverified
+        </span>
+      </Show>
+      <Show when={app.installed}>
+        <div class="flex items-center justify-center gap-1">
+          <Show when={app.updateAvailable}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy() !== undefined}
+              onClick={() => {
+                setLastActed(app)
+                void update(app)
+              }}
+            >
+              Update
+            </Button>
+          </Show>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy() !== undefined}
+            onClick={() => {
+              setLastActed(app)
+              setRemoving(app)
+            }}
+          >
+            Uninstall
+          </Button>
         </div>
       </Show>
+    </div>
+  )
 
+  /** Messages, and the consent or uninstall step, shown below the grid they belong to. */
+  const steps = () => (
+    <>
       <Show when={failure()}>
         {(message) => (
           <Text variant="caption" role="alert">
@@ -284,53 +332,6 @@ export function AppPackagesSection(props: {
             {message()}
           </Text>
         )}
-      </Show>
-
-      <Show when={!linkOpen()}>
-        <div>
-          <Button size="sm" variant="ghost" onClick={() => setLinkOpen(true)}>
-            Install from link or folder
-          </Button>
-        </div>
-      </Show>
-      <Show when={linkOpen()}>
-        <form
-          class="flex max-w-4xl flex-wrap items-center gap-2"
-          data-step="link"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void addLink()
-          }}
-        >
-          <Input
-            aria-label="App or catalog link"
-            class="min-w-0 flex-1"
-            type="url"
-            autocomplete="off"
-            spellcheck={false}
-            placeholder="https://"
-            value={link()}
-            disabled={busy() !== undefined}
-            onInput={(event) => setLink(event.currentTarget.value)}
-          />
-          <Button type="submit" size="sm" disabled={busy() !== undefined || !link().trim()}>
-            Add
-          </Button>
-          <Show when={props.service.stageFolder}>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy() !== undefined}
-              onClick={() => void pickFolder()}
-            >
-              Choose folder
-            </Button>
-          </Show>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setLinkOpen(false)}>
-            Cancel
-          </Button>
-        </form>
       </Show>
 
       <Show when={consent()} keyed>
@@ -411,21 +412,125 @@ export function AppPackagesSection(props: {
           </div>
         )}
       </Show>
+    </>
+  )
 
-      <For each={state()?.revoked ?? []}>
-        {(entry) => (
-          <Text variant="caption" role="status">
-            {entry.id} was removed by its publisher: {entry.reason}. Its data was kept.
+  return (
+    <div class="flex flex-col gap-8" data-app-packages="">
+      <section class="flex flex-col gap-3" aria-labelledby="workspace-app-library-get-more">
+        <Heading as="h2" size="section" id="workspace-app-library-get-more">
+          Get more apps
+        </Heading>
+        <Show when={unreadable()}>
+          <Text variant="caption" role="alert">
+            Couldn't read your app sources.
           </Text>
-        )}
-      </For>
-      <For each={unavailableSources()}>
-        {(source) => (
+        </Show>
+        <Show
+          when={state() && official().length === 0 && community().length === 0 && !unreadable()}
+        >
           <Text variant="caption">
-            {source.name} {SOURCE_COPY[source.status] ?? source.status}.
+            No apps to install{query() ? ' match this search' : ' yet'}.
           </Text>
-        )}
-      </For>
-    </section>
+        </Show>
+        <Show when={official().length > 0}>
+          <div class="workspace-app-library__grid">
+            <For each={official()}>{(app) => tile(app, false)}</For>
+          </div>
+        </Show>
+        <Show when={!stepInCommunity()}>{steps()}</Show>
+        <Show when={!linkOpen()}>
+          <div>
+            <Button size="sm" variant="ghost" onClick={() => setLinkOpen(true)}>
+              Install from link or folder
+            </Button>
+          </div>
+        </Show>
+        <Show when={linkOpen()}>
+          <form
+            class="flex max-w-4xl flex-wrap items-center gap-2"
+            data-step="link"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void addLink()
+            }}
+          >
+            <Input
+              aria-label="App or catalog link"
+              class="min-w-0 flex-1"
+              type="url"
+              autocomplete="off"
+              spellcheck={false}
+              placeholder="https://"
+              value={link()}
+              disabled={busy() !== undefined}
+              onInput={(event) => setLink(event.currentTarget.value)}
+            />
+            <Button type="submit" size="sm" disabled={busy() !== undefined || !link().trim()}>
+              Add
+            </Button>
+            <Show when={props.service.stageFolder}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy() !== undefined}
+                onClick={() => void pickFolder()}
+              >
+                Choose folder
+              </Button>
+            </Show>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setLinkOpen(false)}>
+              Cancel
+            </Button>
+          </form>
+        </Show>
+
+        <For each={state()?.revoked ?? []}>
+          {(entry) => (
+            <Text variant="caption" role="status">
+              {entry.id} was removed by its publisher: {entry.reason}. Its data was kept.
+            </Text>
+          )}
+        </For>
+        <For each={unavailableSources()}>
+          {(source) => (
+            <Text variant="caption">
+              {source.name} {SOURCE_COPY[source.status] ?? source.status}.
+            </Text>
+          )}
+        </For>
+      </section>
+      <Show when={communityReady()}>
+        <section
+          class="flex flex-col gap-3"
+          aria-labelledby="workspace-app-library-community"
+          data-app-packages-community=""
+        >
+          <div class="flex flex-col gap-1">
+            <Heading as="h2" size="section" id="workspace-app-library-community">
+              Community
+            </Heading>
+            <Text variant="caption">
+              Apps ported from open-source plugins, under their authors' licenses. Nobody reviews
+              them, and each one runs with full access.
+            </Text>
+          </div>
+          <Show
+            when={community().length > 0}
+            fallback={
+              <Text variant="caption">
+                No community apps{query() ? ' match this search' : ' yet'}.
+              </Text>
+            }
+          >
+            <div class="workspace-app-library__grid">
+              <For each={community()}>{(app) => tile(app, true)}</For>
+            </div>
+          </Show>
+          <Show when={stepInCommunity()}>{steps()}</Show>
+        </section>
+      </Show>
+    </div>
   )
 }

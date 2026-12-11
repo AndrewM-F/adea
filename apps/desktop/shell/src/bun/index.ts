@@ -1,6 +1,11 @@
 // First: drops the launcher's CEF preload from what every child process inherits (Linux).
 import '../child-environment'
-import { APP_ROUTE_PREFIX, APP_SECRET_SERVICE, createAppPackagesHost } from '../app-packages/host'
+import {
+  APP_ICON_ROUTE_PREFIX,
+  APP_ROUTE_PREFIX,
+  APP_SECRET_SERVICE,
+  createAppPackagesHost,
+} from '../app-packages/host'
 import { insertHeadScripts, serveDesktopClient } from '../client-assets'
 import {
   proxyClientDevRequest,
@@ -434,6 +439,9 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
               (await handlePiDeviceDecisionRequest(request, localContext))
             return local ?? cloud(request)
           }
+          // Catalog icons the App Library shows, checked against the hash their catalog pins.
+          if (url.pathname.startsWith(APP_ICON_ROUTE_PREFIX))
+            return await appPackages.serveIcon(url.pathname)
           // Installed App Library modules, verified file by file before they are served.
           if (url.pathname.startsWith(APP_ROUTE_PREFIX)) return appPackages.serve(url.pathname)
           if (CLIENT_DEV_ORIGIN) {
