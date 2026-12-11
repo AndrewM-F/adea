@@ -184,6 +184,7 @@ import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
 import { createHostExecutionProviders, type HostExecutionProviders } from './execution'
 import { readSandboxKits, readSandboxSource } from './execution/sandbox/preferences'
 import { createSbxRunner, findSbx } from './execution/sandbox/sbx'
+import { sbxCredentialsFile } from './execution/sandbox/credential-binding'
 import { registerSandboxRuntime } from './execution/sandbox/register'
 import { createSandboxSessions, type SandboxSessions } from './execution/sandbox/sessions'
 import { fileSandboxStore } from './execution/sandbox/store'
@@ -1472,6 +1473,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             handoffDir: join(input.dataDir, 'dev-runtime', 'sandboxes', 'handoff'),
             // One Claude Code sign-in for every sandbox on this computer.
             claudeHome: join(input.dataDir, 'dev-runtime', 'sandboxes', 'claude'),
+            // Claude's sign-in in a sandbox needs sbx's anthropic approval (Andrew, Dec 11).
+            ...(sbxCredentialsFile() ? { credentialsFile: sbxCredentialsFile() } : {}),
             git: (args, cwd) => runGit(args, { cwd, timeoutMs: 120_000 }),
             // A Worktree-sourced sandbox's host worktree goes where Worktree sessions' go.
             worktreeBaseDir: (root) => worktrees.baseDirFor({ id: '', canonicalRoot: root }),

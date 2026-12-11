@@ -63,6 +63,7 @@ import type { DevScope } from '../../authority'
 import type { WorktreeService } from '../../worktrees/service'
 import { assertOwnHost, ownHostId, ProviderExecutionError, repoForBase } from '../common'
 import { porcelainPaths } from '../worktree-session-environment'
+import { ensureAnthropicBinding } from './credential-binding'
 import { KEYRING_LOCKED_MESSAGE, SBX_KEYRING_LOCKED, type SbxResult, type SbxRun } from './sbx'
 import type { SandboxRecord, SandboxStore } from './store'
 
@@ -79,13 +80,12 @@ const GUEST_CLAUDE_HOME = '/home/agent/.claude'
 /**
  * The store key of the one warm sandbox on this computer: made ahead for the project of the last
  * Sandbox session, so the next session there claims a running sandbox instead of creating one
- * (`sbx create` is nearly all of a start: about 21 s with the Claude Code and Codex kits on
- * omarchy, every later step about 0.2 s). Kept as a `creating` record, so a crash or an app quit
- * leaves a sandbox `reconcile` removes on the next start.
+ * (`sbx create` is nearly all of a start: about 17-21 s with the Claude Code and Codex kits on
+ * omarchy, every later step about 0.2 s). `creating` while it is made, so a crash leaves a
+ * sandbox `reconcile` removes; `running` once made. A made one outlives the app: the next run
+ * claims it, and starts it again first when the computer restarted (`warmUp`).
  */
 const WARM_ID = 'adea:warm'
-/** A warm sandbox nobody claimed is removed after this long. */
-const WARM_IDLE_MS = 30 * 60_000
 
 /** Separates the login shell from the rest of a guest answer. */
 const SHELL_MARK = 'ADEA_LOGIN_SHELL='
@@ -443,8 +443,6 @@ export type SandboxExecutionProviderInput = Readonly<{
   sleep?: (ms: number) => Promise<void>
   /** Keeps one warm sandbox ready for the next Sandbox session (`WARM_ID`); on unless false. */
   warm?: boolean
-  /** Timers for the warm sandbox's idle removal; real timers when absent. */
-  setTimer?: (callback: () => void, ms: number) => () => void
   /**
    * This computer's one Claude Code folder for every sandbox (owner-only, never the person's own
    * `~/.claude`): mounted as the guest's `~/.claude` in each sandbox that has the Claude Code kit,
@@ -452,6 +450,12 @@ export type SandboxExecutionProviderInput = Readonly<{
    * are on this host. Without it each sandbox keeps its own sign-in.
    */
   claudeHome?: string
+  /**
+   * sbx's credentials.yaml: a sandbox with Claude Code gets the anthropic approval added there
+   * first (credential-binding.ts), or its `/login` is refused by the sandbox's proxy. Unset, the
+   * file is not touched.
+   */
+  credentialsFile?: string
 }>
 
 export type SandboxExecutionProvider = ExecutionProvider &
@@ -515,6 +519,11 @@ export type SandboxExecutionProvider = ExecutionProvider &
      * Resolves with the names it proved gone.
      */
     reconcile(): Promise<readonly string[]>
+    /**
+     * Starts the warm sandbox kept for the next Sandbox session again when it is stopped, so a
+     * session after a restart still starts at once. Best effort.
+     */
+    warmUp(): Promise<void>
   }>
 
 /** How long `answers` waits for `sbx ls` before it reads Docker Sandboxes as not answering. */
@@ -620,8 +629,18 @@ export function createSandboxExecutionProvider(
   /** Sessions whose create is running in this process: reconcile leaves their records alone. */
   const inFlight = new Set<string>()
 
+  /** Whether this process already made sure sbx approves the anthropic credential. */
+  let signInAllowed = false
+  /** Adds the anthropic approval to sbx's credentials once per process, before a Claude create. */
+  function allowClaudeSignIn(): void {
+    if (signInAllowed || !input.credentialsFile) return
+    signInAllowed = true
+    ensureAnthropicBinding(input.credentialsFile)
+  }
+
   /** The shared Claude Code folder, made owner-only on first use; undefined when it cannot be. */
   function sharedClaudeHome(): string | undefined {
+    allowClaudeSignIn()
     const dir = input.claudeHome
     if (!dir || !dir.startsWith('/') || dir.includes(':') || dir.includes(',')) return undefined
     try {
@@ -644,25 +663,15 @@ export function createSandboxExecutionProvider(
     record.basePath === spec.basePath &&
     record.source === spec.source &&
     (record.kits ?? []).join('\n') === kits.join('\n')
-  /** Cancels the idle removal of the warm sandbox being kept now. */
-  let warmIdle: (() => void) | undefined
   /** The warm sandbox being made now, so a second request does not make another. */
   let warming: Promise<void> | undefined
+  /** What the warm sandbox being made now is for: a session with the same choices waits for it. */
+  let warmingSpec: WarmSpec | undefined
   /** The warm sandbox this process made; any other warm record is a leftover to remove. */
   let liveWarm: string | undefined
 
-  const setTimer =
-    input.setTimer ??
-    ((callback: () => void, ms: number) => {
-      const timer = setTimeout(callback, ms)
-      ;(timer as { unref?: () => void }).unref?.()
-      return () => clearTimeout(timer)
-    })
-
   /** Removes the warm sandbox (and what `--clone` added to the project); best effort. */
   async function dropWarm(): Promise<void> {
-    warmIdle?.()
-    warmIdle = undefined
     const record = input.store.get(WARM_ID)
     if (!record) return
     if (await removeHalfMade(record.name)) {
@@ -687,7 +696,8 @@ export function createSandboxExecutionProvider(
       return
     }
     const current = input.store.get(WARM_ID)
-    if (current && sameSpec(current, spec, kits)) return
+    if (current && current.state !== 'creating' && sameSpec(current, spec, kits)) return
+    warmingSpec = spec
     warming = (async () => {
       await dropWarm()
       const name = `adea-warm-${randomBytes(6).toString('hex')}`
@@ -725,30 +735,82 @@ export function createSandboxExecutionProvider(
         else if (await removeHalfMade(name)) await cleanBaseRefs(record).catch(() => undefined)
         return
       }
-      warmIdle = setTimer(() => void dropWarm().catch(() => undefined), WARM_IDLE_MS)
+      save(record, { state: 'running' })
     })()
       .catch(() => undefined)
       .finally(() => {
         warming = undefined
+        warmingSpec = undefined
       })
     return warming
   }
 
-  /** The warm sandbox, taken for a session when it was made for the same project and choices. */
-  function takeWarm(spec: WarmSpec): SandboxRecord | undefined {
-    if (warming) return undefined
+  /**
+   * Starts the warm sandbox again when it is stopped (the computer restarted, or Docker Sandboxes
+   * did), so the next session finds it running; forgets one that is gone. Best effort, in the
+   * background: the app calls it once Dev starts.
+   */
+  async function warmUp(): Promise<void> {
     const record = input.store.get(WARM_ID)
-    if (!record) return undefined
+    if (!record || record.state === 'creating' || input.warm === false) return
+    const entry = await listed(record.name)
+    if (entry === 'unknown') return
+    if (entry === 'missing') {
+      if (input.store.get(WARM_ID)?.name === record.name) {
+        await cleanBaseRefs(record).catch(() => undefined)
+        input.store.delete(WARM_ID)
+      }
+      return
+    }
+    if (entry.state === 'running') return
+    const started = await input
+      .sbx(['run', '-d', '--name', record.name], { timeoutMs: 300_000 })
+      .catch(() => undefined)
+    if (started?.exitCode === 0) await awaitSandboxRemote(record)
+  }
+
+  /**
+   * The warm sandbox, taken for a session when it was made for the same project and choices: one
+   * being made for them is waited for (the rest of its create, never a second create beside it),
+   * and a stopped one is started first.
+   */
+  async function takeWarm(spec: WarmSpec): Promise<SandboxRecord | undefined> {
     let kits: readonly string[]
     try {
       kits = spec.kits.map(safeKit)
     } catch {
       return undefined
     }
-    if (!sameSpec(record, spec, kits)) return undefined
-    warmIdle?.()
-    warmIdle = undefined
+    if (warming && warmingSpec) {
+      const pending = warmingSpec
+      const same =
+        pending.projectId === spec.projectId &&
+        pending.basePath === spec.basePath &&
+        pending.source === spec.source &&
+        pending.kits.join('\n') === spec.kits.join('\n')
+      if (!same) return undefined
+      await warming
+    }
+    const record = input.store.get(WARM_ID)
+    if (!record || record.state === 'creating' || !sameSpec(record, spec, kits)) return undefined
+    // Claimed before anything is awaited, so two sessions never take the same one.
     input.store.delete(WARM_ID)
+    const entry = await listed(record.name)
+    if (entry === 'missing' || entry === 'unknown') {
+      if (entry === 'missing') await cleanBaseRefs(record).catch(() => undefined)
+      else if (await removeHalfMade(record.name)) await cleanBaseRefs(record).catch(() => undefined)
+      return undefined
+    }
+    if (entry.state !== 'running') {
+      const started = await input
+        .sbx(['run', '-d', '--name', record.name], { timeoutMs: 300_000 })
+        .catch(() => undefined)
+      if (started?.exitCode !== 0) {
+        if (await removeHalfMade(record.name)) await cleanBaseRefs(record).catch(() => undefined)
+        return undefined
+      }
+      await awaitSandboxRemote(record)
+    }
     return record
   }
 
@@ -969,6 +1031,7 @@ export function createSandboxExecutionProvider(
     // One Claude Code sign-in for every sandbox on this computer: an extra `host:guest` mount
     // after the workspace (sbx 0.55 takes `--mount` only for a path a kit declares). A `forge`
     // sandbox has no workspace mount to put it after, so it keeps its own sign-in.
+    if (kits.some((kit) => CLAUDE_KIT.test(kit))) allowClaudeSignIn()
     const claudeHome =
       record.source !== 'forge' && kits.some((kit) => CLAUDE_KIT.test(kit))
         ? sharedClaudeHome()
@@ -1281,6 +1344,11 @@ export function createSandboxExecutionProvider(
         `ADEA_PROMPT_MODE=${wrapped.promptMode}`,
         '-e',
         'ADEA_SHELL_LOGIN=1',
+        // The guest's login banner (Docker's whale) is drawn with autowrap off: a line wider than
+        // the pane, or one drawn before the pane's real width reaches the guest, is cut, never
+        // wrapped into a split whale.
+        '-e',
+        'ADEA_SHELL_BANNER_NOWRAP=1',
         record.name,
         'bash',
         '--init-file',
@@ -1417,7 +1485,7 @@ export function createSandboxExecutionProvider(
       }
       try {
         request.signal?.throwIfAborted()
-        const warm = takeWarm(warmSpec)
+        const warm = await takeWarm(warmSpec)
         const ready = await provision(record, repo.remote, request.kits, warm)
         void prewarm(warmSpec)
         return contextOf(ready, 'ready')
@@ -1449,6 +1517,8 @@ export function createSandboxExecutionProvider(
     },
 
     reconcile,
+
+    warmUp,
 
     resume,
 

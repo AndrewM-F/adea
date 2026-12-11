@@ -48,6 +48,33 @@ export function guestHarnessCommand(executable: string): string | undefined {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) ? name : undefined
 }
 
+/**
+ * Harnesses no Docker kit ships, fetched into the guest the first time one runs there (Pi's
+ * standalone release: one archive, no Node). Each extracts to a folder holding the command.
+ */
+const GUEST_HARNESS_INSTALLS: Readonly<Record<string, { url: string; bin: string }>> = {
+  pi: {
+    url: 'https://github.com/earendil-works/pi/releases/latest/download/pi-linux-$arch.tar.gz',
+    bin: 'pi',
+  },
+}
+
+/**
+ * The line typed in a sandbox for a harness: `command` alone, or, for a harness with a guest
+ * install, `command` after putting that install on PATH and fetching it if the guest lacks it.
+ */
+export function guestHarnessLine(name: string, command: string): string {
+  const install = GUEST_HARNESS_INSTALLS[name]
+  if (!install) return command
+  const dir = `$HOME/.local/share/adea/${name}`
+  const fetch = [
+    `arch=$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')`,
+    `mkdir -p "${dir}"`,
+    `curl -fsSL "${install.url}" | tar -xz -C "${dir}"`,
+  ].join(' && ')
+  return `export PATH="${dir}/${install.bin}:$PATH"; command -v ${name} >/dev/null || { ${fetch}; }; ${command}`
+}
+
 export type HarnessShellWatcher = Readonly<{
   /** Raw output of the terminal, as a viewer receives it. */
   onData(bytes: Uint8Array): void

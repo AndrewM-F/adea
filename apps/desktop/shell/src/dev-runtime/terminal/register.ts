@@ -31,11 +31,13 @@ import {
   type TerminalStatusNotice,
   type TerminalViewer,
 } from './core-terminals'
+import { GUEST_HARNESS_ENV_KEYS } from '../harness/launch-options'
 import { createInputAuthority, fencedWrite, type InputFence } from './input-authority'
 import { prepareCredentialLaunch } from './launch-credential'
 import {
   createHarnessShellWatcher,
   guestHarnessCommand,
+  guestHarnessLine,
   harnessCommandLine,
   type HarnessShellWatcher,
 } from './harness-in-shell'
@@ -1844,7 +1846,7 @@ export function registerTerminalRuntime(
    * A Sandbox session's harness: a new sandbox terminal (the guest's bash under ADEA's wrapper)
    * with the harness typed at its first prompt, by its command name: the sandbox has its own
    * install (Settings › Machines › Execution › Sandbox agents), never the host's executable path.
-   * The host's harness environment stays on the host.
+   * The host's harness environment stays on the host, but for its fullscreen switches.
    */
   async function spawnSandboxHarness(
     request: Parameters<TerminalRuntimeRegistration['spawnHarnessTerminal']>[0]
@@ -1882,10 +1884,20 @@ export function registerTerminalRuntime(
       if (isDevError(error)) return { ok: false, code: error.code, message: error.message }
       return { ok: false, code: 'spawn_failed', message: (error as Error).message }
     }
-    const command = harnessCommandLine({
-      executable: name,
-      ...(request.args ? { args: request.args } : {}),
-    })
+    // Fullscreen switches (Claude Code's alternate screen) reach the guest; nothing else does.
+    const guestEnv = Object.fromEntries(
+      Object.entries(request.env ?? {}).filter(([key]) => GUEST_HARNESS_ENV_KEYS.has(key))
+    )
+    // Pi has no Docker kit that can share a sandbox with Claude Code: its standalone release is
+    // fetched into the guest the first time it runs there.
+    const command = guestHarnessLine(
+      name,
+      harnessCommandLine({
+        executable: name,
+        ...(request.args ? { args: request.args } : {}),
+        ...(Object.keys(guestEnv).length > 0 ? { env: guestEnv } : {}),
+      })
+    )
     const integrated = integration()
     if (integrated?.launched?.(terminalId))
       watchHarnessShell(terminalId, record.generation, integrated.keyFor(terminalId), command)
