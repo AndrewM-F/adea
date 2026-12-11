@@ -12,6 +12,7 @@ import type {
   HostPrerequisiteReport,
   PrerequisiteStatus,
 } from '@adea-ai/types/dev-runtime'
+import { GITBUTLER_WORKTREE_NOTE } from '@adea-ai/types/execution-mode'
 
 GlobalRegistrator.register()
 
@@ -240,20 +241,20 @@ describe("a machine's default", () => {
     expect(prefs.writes.length).toBe(2)
   })
 
-  // #336 Q10 (omarchy): with Local the default and GitButler on the checkout, Settings let a
-  // project override pick Worktree, and New session then failed. The override keeps the default,
-  // so GitButler's hold applies to it: Worktree is unavailable there, with its one-line reason.
-  test("a project override can't pick Worktree while GitButler manages the checkout", async () => {
+  // Andrew Dec 10: GitButler must not block worktrees. A project override (and New session) can
+  // pick Worktree with Local the default and GitButler on the checkout; it says the branch is
+  // outside GitButler.
+  test('a project override can pick Worktree while GitButler manages the checkout', async () => {
     const held = await readMachineExecution(local!, {
       local: localPreferences({ executionMode: 'local', worktrees: 'off' }).local,
       gitbutlerStatus: async () => gitbutler({ worktrees: false }),
       browserPlatform: 'Linux x86_64',
     })
     expect(held.capabilities.worktree.state).toBe('ready')
-    expect(held.projectCapabilities.worktree).toMatchObject({
-      state: 'unsupported',
-      reason: 'machine_mode',
-      hint: 'GitButler manages this checkout. Make Worktree the default to use worktrees.',
+    expect(held.projectCapabilities.worktree).toEqual({
+      mode: 'worktree',
+      state: 'ready',
+      note: GITBUTLER_WORKTREE_NOTE,
     })
     expect(held.projectCapabilities.local.state).toBe('ready')
     // With Worktree the default, or without GitButler, an override may pick it.
@@ -457,13 +458,14 @@ describe("a new session's mode in the sidebar", () => {
     ])
   })
 
-  test('GitButler managing the checkout makes Worktree unavailable here, never Sandbox ready', () => {
+  test('GitButler managing the checkout leaves Worktree ready, never Sandbox ready', () => {
     const execution = newSessionExecution({
       gitbutler: gitbutler({ worktrees: false }),
       worktreesOff: true,
     })
     expect(execution.capabilities.local.state).toBe('ready')
-    expect(execution.capabilities.worktree.state).toBe('unsupported')
+    expect(execution.capabilities.worktree.state).toBe('ready')
+    expect(modeChoiceNote(execution.capabilities.worktree)).toBe(GITBUTLER_WORKTREE_NOTE)
     expect(execution.capabilities.sandbox.state).toBe('unsupported')
   })
 

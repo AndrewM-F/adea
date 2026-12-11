@@ -18,7 +18,7 @@ let homeSources: Promise<typeof import('@adea-ai/dev-view/home-sources')> | unde
  */
 export async function readHomeDev(
   runtime: DevRuntimeService,
-  options: { attentionOnly?: boolean } = {}
+  options: { attentionOnly?: boolean; onSessions?: (snapshot: HomeDevSnapshot) => void } = {}
 ): Promise<HomeDevSnapshot> {
   homeSources ??= import('@adea-ai/dev-view/home-sources')
   return (await homeSources).readHomeDevSources(runtime, options)

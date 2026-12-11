@@ -50,7 +50,8 @@ export function FloatingPane(props: {
   })
 
   const start = (event: PointerEvent) => {
-    if (!frame) return
+    if (!frame || event.button !== 0) return
+    event.preventDefault()
     gesture = {
       id: event.pointerId,
       x: event.clientX,
@@ -96,11 +97,13 @@ export function FloatingPane(props: {
       onPointerMove={(event) => focusPaneOnHover(event, event.currentTarget)}
     >
       <header class="dev-floating-pane__header">
+        {/* The handle spans the header up to its buttons, so a drag anywhere there moves it. */}
         <span class="dev-floating-pane__title">
           <ActionButton
             type="button"
             variant="ghost"
             size="xs"
+            class="w-full min-w-0 justify-start"
             aria-label={`Move ${props.label}`}
             tooltip="Drag to move. Arrow keys move it too."
             onPointerDown={start}

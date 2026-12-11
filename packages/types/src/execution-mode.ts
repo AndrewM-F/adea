@@ -200,11 +200,14 @@ export type ExecutionHostFacts = Readonly<{
   platform?: string
   /** Whether the machine answers now; an unreachable one is never written to. */
   reachable: boolean
-  /** GitButler manages the checkout (Local with GitButler is the default): no new worktrees. */
+  /** GitButler manages the checkout (Local with GitButler is the default); worktrees still run. */
   gitButlerMode?: boolean
   /** Sandbox's provider readiness, when a provider is registered for the machine. */
   sandbox?: ExecutionModeCapability
 }>
+
+/** Said beside Worktree while GitButler manages the checkout: its branch is git's, not GitButler's. */
+export const GITBUTLER_WORKTREE_NOTE = 'Its own folder and branch, outside GitButler.'
 
 /** Why Worktree cannot start on a machine other than this computer. */
 export const WORKTREE_REMOTE_HINT = 'Worktrees run on this computer only for now.'
@@ -255,13 +258,9 @@ export function executionCapabilities(
   if (parsed?.kind === 'local') {
     return {
       local: { mode: 'local', state: 'ready', note: LOCAL_SHARED_FOLDER_NOTE },
+      // GitButler manages the main checkout only: a worktree is a folder of its own beside it.
       worktree: facts.gitButlerMode
-        ? {
-            mode: 'worktree',
-            state: 'unsupported',
-            reason: 'machine_mode',
-            hint: 'GitButler manages this checkout. Make Worktree the default to use worktrees.',
-          }
+        ? { mode: 'worktree', state: 'ready', note: GITBUTLER_WORKTREE_NOTE }
         : { mode: 'worktree', state: 'ready' },
       sandbox,
     }

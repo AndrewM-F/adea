@@ -8,8 +8,8 @@
  * subscribe to light/dark changes (mode 2031, answered with CSI ? 997 ; 1|2 n). Programs that read
  * only the environment get COLORFGBG from the shell, set from the same classification.
  *
- * A layered window (Window Opacity) draws the terminal with a transparent background, which xterm
- * would report as black: the real background is reported instead.
+ * OSC 11 is answered from the theme Appearance resolved, so a background xterm cannot parse is
+ * never reported as black.
  */
 import type { IDisposable, ITheme, Terminal } from '@xterm/xterm'
 
@@ -127,7 +127,7 @@ type ParserHost = Pick<Terminal, 'parser'>
 
 export type ColorSchemeReports = Readonly<{
   /**
-   * The theme as Appearance resolved it, before a layered window cleared its background. A change
+   * The theme as Appearance resolved it. A change
    * of dark/light notifies the programs in mode 2031.
    */
   update: (theme: ITheme) => void
@@ -139,7 +139,7 @@ export type ColorSchemeReports = Readonly<{
 
 /**
  * Answers 996 queries, tracks mode 2031 and notifies on a light/dark switch, and reports the real
- * background while xterm draws a transparent one. `reply` sends bytes to the program as the
+ * background Appearance resolved. `reply` sends bytes to the program as the
  * terminal's own answer (xterm's `input(data, false)`).
  */
 export function installColorSchemeReports(
@@ -166,7 +166,7 @@ export function installColorSchemeReports(
       if (scheme) reply(colorSchemeReport(scheme))
       return true
     }),
-    // OSC 11 ; ? while the background is drawn transparent: xterm would answer black.
+    // OSC 11 ; ?: the resolved background, never xterm's black for one it cannot parse.
     terminal.parser.registerOscHandler(11, (data) => {
       if (data.trim() !== '?') return false
       const background = oscColor(theme.background)

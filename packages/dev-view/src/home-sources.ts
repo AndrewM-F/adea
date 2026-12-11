@@ -607,6 +607,11 @@ export async function readHomeDevSources(
      * requests, which ask every forge, are left out.
      */
     attentionOnly?: boolean
+    /**
+     * Called with the sessions (running, recent, Needs you) as soon as they are read, before the
+     * pull requests, which ask every forge and can take seconds: Home draws those widgets first.
+     */
+    onSessions?: (snapshot: HomeDevSnapshot) => void
   } = {}
 ): Promise<HomeDevSnapshot> {
   const scope = runtime.preferenceScope?.()
@@ -636,14 +641,15 @@ export async function readHomeDevSources(
       projectId: session.projectId,
     })
 
-  return {
+  const sessionsSnapshot: HomeDevSnapshot = {
     targets,
     running: runs ? homeRunningRows(runs, catalog, now, terminals ?? []) : undefined,
     recent: runs ? homeRecentRows(runs, catalog, now) : undefined,
     attention: runs ? homeAttentionItems(runs, catalog, terminals ?? []) : undefined,
-    pullRequests:
-      repos && !options.attentionOnly ? await readPullRequests(scm, repos, targets) : undefined,
   }
+  if (!repos || options.attentionOnly) return sessionsSnapshot
+  options.onSessions?.({ ...sessionsSnapshot, targets: new Map(targets) })
+  return { ...sessionsSnapshot, pullRequests: await readPullRequests(scm, repos, targets) }
 }
 
 async function readPullRequests(

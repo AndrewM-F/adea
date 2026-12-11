@@ -10,6 +10,8 @@ import {
   classifyClipboardFailure,
   clipboardPresentation,
   createClipboardState,
+  OSC52_MAX_BYTES,
+  osc52ClipboardText,
 } from '../src/terminal/clipboard'
 import {
   chooseShellProfile,
@@ -293,5 +295,23 @@ describe('surface key routing (TUI pass-through, IME-safe)', () => {
       expect(routePaneKey(key({ key: 'f', metaKey: true }), mode)).toBe('search')
     }
     setShortcutPlatform(undefined)
+  })
+})
+
+const encode = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)))
+
+describe('OSC 52: agent TUIs copy through the terminal', () => {
+  test('a write carries its UTF-8 text, whatever selection it names', () => {
+    expect(osc52ClipboardText(`c;${encode('npm run build')}`)).toBe('npm run build')
+    expect(osc52ClipboardText(`;${encode('héllo → 世界')}`)).toBe('héllo → 世界')
+    expect(osc52ClipboardText(`p;${encode('x')}`)).toBe('x')
+  })
+  test('a read, an empty payload, junk or an oversized copy writes nothing', () => {
+    expect(osc52ClipboardText('c;?')).toBeUndefined()
+    expect(osc52ClipboardText('c;')).toBeUndefined()
+    expect(osc52ClipboardText('no-separator')).toBeUndefined()
+    expect(osc52ClipboardText('c;not base64!')).toBeUndefined()
+    expect(osc52ClipboardText(`c;${btoa('\xff\xfe')}`)).toBeUndefined()
+    expect(osc52ClipboardText(`c;${'A'.repeat((OSC52_MAX_BYTES / 3) * 4 + 8)}`)).toBeUndefined()
   })
 })

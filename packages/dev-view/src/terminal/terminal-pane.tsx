@@ -35,6 +35,7 @@ import {
   classifyClipboardFailure,
   clipboardPresentation,
   createClipboardState,
+  osc52ClipboardText,
   type ClipboardOutcome,
 } from './clipboard'
 import { createEditorState, pasteNeedsConfirmation } from './editor'
@@ -76,6 +77,7 @@ import {
 } from './transport'
 import { terminalConnectionErrorMessage } from './connection-errors'
 import type { LaunchableHarness } from './harness-launch'
+import { TerminalSessionTips, sessionTipsHidden } from './session-tips'
 import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
 import { agentExitPlan, detectCliAgent, runningCliAgent, type CliAgent } from './agents'
 import { rememberCommand } from './completions'
@@ -97,7 +99,6 @@ import {
 import {
   observeTerminalTheme,
   createTerminalFontBinding,
-  terminalAllowsTransparency,
   terminalThemeFromStyles,
 } from './theme-binding'
 import { installColorSchemeReports } from './color-scheme'
@@ -350,9 +351,10 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   const terminal = new Terminal({
     allowProposedApi: true,
-    allowTransparency: terminalAllowsTransparency(
-      typeof navigator === 'undefined' ? undefined : navigator.platform
-    ),
+    // An agent TUI that reports the mouse (Antigravity, Codex) takes every drag, so text in it
+    // could not be selected to copy. Option-drag selects anyway on a Mac, as in iTerm and
+    // Ghostty; Shift-drag already does elsewhere.
+    macOptionClickForcesSelection: true,
     // OSC 8 hyperlinks open only through the consented seam below.
     linkHandler: {
       activate: (_event, text) => {
@@ -1325,9 +1327,18 @@ export function TerminalPane(props: TerminalPaneProps) {
     observer.observe(element)
     fitAndReportResize()
     // The display stream is the raw Core stream, so the renderer is the only
-    // place a program's OSC reaches. A program may never write the clipboard:
-    // OSC 52 is swallowed and not forwarded to any handler.
-    terminal.parser.registerOscHandler(52, () => true)
+    // place a program's OSC reaches. OSC 52 is how agent TUIs copy (Antigravity, Claude Code and
+    // Codex copy their own selection or a reply with it): a write reaches the clipboard, as in
+    // Ghostty and iTerm, and a read (`?`) is never answered. A controlled machine's terminal never
+    // gets here: its OSC 52 is blanked before the renderer (peer-terminal-filter).
+    terminal.parser.registerOscHandler(52, (data) => {
+      const text = osc52ClipboardText(data)
+      if (text !== undefined)
+        void copyThroughSeam(text).then((outcome) =>
+          setClipboard(applyCopyOutcome(clipboard(), outcome))
+        )
+      return true
+    })
     // OSC 7 and standard OSC 133 arrive in the display stream only when the
     // user's own shell emits them. They feed the cwd hint and the integration
     // detector — never command blocks.
@@ -1662,6 +1673,19 @@ export function TerminalPane(props: TerminalPaneProps) {
     />
   )
 
+  // "New terminal session" (Warp's card): shown above the input of a terminal that has run nothing
+  // yet, in ADEA view, unless turned off on this device.
+  const [sessionTipsDismissed, setSessionTipsDismissed] = createSignal(sessionTipsHidden())
+  const sessionTipsShown = () =>
+    !sessionTipsDismissed() &&
+    view() === 'adea' &&
+    showCommandInput() &&
+    !inputBusy() &&
+    !launching() &&
+    !props.agentProgram &&
+    currentBlock() === undefined &&
+    inputDraft() === ''
+
   // A ref cannot register a cleanup in Solid 2; the listener goes with the component.
   let stopInsertText: (() => void) | undefined
   onCleanup(() => stopInsertText?.())
@@ -1847,6 +1871,14 @@ export function TerminalPane(props: TerminalPaneProps) {
       {/* ADEA view: the chips row above the command input (folder and branch by default). */}
       <Show when={view() === 'adea' && agentToolbarSide(toolbarPreferences(), 'top').length > 0}>
         {agentToolbar('top')}
+      </Show>
+      {/* A new session's helpers: the agents to start and the shortcuts, until a command runs. */}
+      <Show when={sessionTipsShown()}>
+        <TerminalSessionTips
+          {...(props.listHarnesses ? { listHarnesses: props.listHarnesses } : {})}
+          onLaunchHarness={launchHarness}
+          onDismiss={() => setSessionTipsDismissed(true)}
+        />
       </Show>
       <Show when={showCommandInput()}>
         <div class="dev-terminal-command-bottom">

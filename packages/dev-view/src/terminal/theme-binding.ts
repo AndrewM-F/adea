@@ -2,18 +2,6 @@ import type { ITheme } from '@xterm/xterm'
 
 const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
 
-/** The terminal's background while the window is layered; needs `allowTransparency`. */
-export const TRANSPARENT_TERMINAL_BACKGROUND = 'transparent'
-
-/**
- * Whether a terminal is made able to draw a see-through background: only where the window can be
- * layered (macOS and Windows). xterm takes `allowTransparency` before `open()` only, and it costs
- * subpixel text smoothing, so Linux keeps it off.
- */
-export function terminalAllowsTransparency(platform: string | undefined): boolean {
-  return typeof platform === 'string' && /^(Mac|Win)/i.test(platform)
-}
-
 /** Read already-resolved canonical roles; the renderer owns no palette engine. */
 export function terminalThemeFromStyles(
   styles: Pick<CSSStyleDeclaration, 'getPropertyValue'>
@@ -116,11 +104,9 @@ export function observeTerminalTheme(
   const update = () => {
     frame = undefined
     const styles = view.getComputedStyle(surface)
+    // Window Opacity's Transparent and Glass keep the theme's own terminal background: a cleared
+    // one drew the grid pitch black on macOS (the WebGL canvas), framed by the pane's fill.
     const theme = terminalThemeFromStyles(styles)
-    // A layered window (Window Opacity on macOS): the pane's fill shows through the terminal.
-    // The cursor keeps the solid colour under its glyph.
-    if (surface.ownerDocument.documentElement?.hasAttribute?.('data-window-layers') === true)
-      theme.background = TRANSPARENT_TERMINAL_BACKGROUND
     const key = `${JSON.stringify(theme)}\u0000${styles.fontFamily}\u0000${styles.fontSize}`
     if (key === applied) return
     applied = key
@@ -142,7 +128,6 @@ export function observeTerminalTheme(
         'data-content-font',
         'data-code-font',
         'data-terminal-font',
-        'data-window-layers',
       ],
     })
   update()

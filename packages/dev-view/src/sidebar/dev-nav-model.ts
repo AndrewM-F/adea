@@ -669,7 +669,10 @@ function checkoutSessionLeaves(
     const worktree =
       listed.find((record) => record.id === session.worktreeId) ??
       (session.worktreeId === undefined ? primary : undefined)
-    const branch = branches.get(session.id)
+    // A session that chose a worktree (GitButler never blocks one) names the worktree's branch.
+    const branch =
+      branches.get(session.id) ??
+      (worktree && worktree.kind !== 'primary' ? worktree.branchRef : undefined)
     targets.set(id, {
       leafId: id,
       projectId,

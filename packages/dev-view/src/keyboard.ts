@@ -22,16 +22,16 @@ export type DevShortcutActions = {
   /** Moves the focused center leaf relative to its reading-order neighbor. */
   moveFocusedPane(input: { step: 1 | -1; direction: 'row' | 'column' }): void
   /**
-   * Opens the sidebar's New worktree popover for the selected (or first) project. Does nothing
-   * while the Worktrees switch is off (GitButler mode).
+   * Opens the sidebar's New worktree popover for the selected (or first) project, GitButler mode
+   * included: a worktree is a folder of its own beside the checkout GitButler manages.
    */
   newWorktree(): void
   /**
-   * Opens a new session tab whose first terminal runs the default shell (⌘T, as in a terminal
-   * app). A new terminal beside the focused pane is a split (⌘D).
+   * Opens a new session tab with the default harness, as the tab bar's + does (⌘T, as in a
+   * terminal app). A new terminal beside the focused pane is a split (⌘D).
    */
   newTerminal(): void
-  /** A new session tab whose first terminal runs the person's default agent harness. */
+  /** A new session tab whose first terminal runs the default shell (⌘⌥T). */
   newAgentTerminal(): void
   /** Splits the focused pane: `row` puts the new pane to the right, `column` below. */
   splitFocusedPane(direction: 'row' | 'column'): void

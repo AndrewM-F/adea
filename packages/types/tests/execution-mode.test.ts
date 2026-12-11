@@ -10,6 +10,7 @@ import {
   executionModeOfWorktreeKind,
   isExecutionMode,
   legacyWorktreesExecutionMode,
+  GITBUTLER_WORKTREE_NOTE,
   LOCAL_SHARED_FOLDER_NOTE,
   legacyWorktreesFor,
   machineDefaultExecutionMode,
@@ -118,7 +119,7 @@ describe('capabilities', () => {
     expect(caps.sandbox).toMatchObject({ state: 'unsupported', reason: 'provider_unavailable' })
   })
 
-  test('GitButler managing the checkout rules out one-off worktrees, and says so', () => {
+  test('GitButler managing the checkout never blocks a worktree; it says the branch is outside it', () => {
     const caps = executionCapabilities({
       hostId: 'local',
       platform: 'darwin',
@@ -126,7 +127,11 @@ describe('capabilities', () => {
       gitButlerMode: true,
     })
     expect(caps.local.state).toBe('ready')
-    expect(caps.worktree).toMatchObject({ state: 'unsupported', reason: 'machine_mode' })
+    expect(caps.worktree).toEqual({
+      mode: 'worktree',
+      state: 'ready',
+      note: GITBUTLER_WORKTREE_NOTE,
+    })
   })
 
   test('Local and Worktree run on Windows like on every OS', () => {

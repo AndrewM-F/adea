@@ -795,19 +795,19 @@ describe('Worktree provider (#328)', () => {
     }
   })
 
-  test('GitButler managing the checkout refuses new worktrees instead of falling back', async () => {
+  test('GitButler managing the checkout still offers worktrees; a refusing guard is still honoured', async () => {
     const f = fixture()
     try {
       await f.registerRepo()
+      const open = worktreeProvider(f, { gitButlerMode: () => true })
+      expect(await open.capability(facts)).toMatchObject({ state: 'ready' })
+      // A guard that refuses (a host that still holds the checkout) fails the session, never
+      // falls back to the main checkout.
       const provider = worktreeProvider(f, {
         gitButlerGuard: () => {
           throw new Error('GitButler manages this checkout')
         },
         gitButlerMode: () => true,
-      })
-      expect(await provider.capability(facts)).toMatchObject({
-        state: 'unsupported',
-        reason: 'machine_mode',
       })
       expect(
         await codeOf(() =>

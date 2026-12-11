@@ -139,8 +139,14 @@ describe('GitButler host', () => {
       testedVersion: '0.23.2',
     })
     expect(h.gitButlerMode()).toBe(true)
-    for (const action of ['commit', 'checkout', 'merge'] as const)
+    for (const action of ['commit', 'merge'] as const)
       expect(() => h.gitWriteGuard(action, '/repo')).toThrow(GitButlerHostError)
+    // Andrew Dec 10: GitButler never blocks a worktree, nor a commit inside one.
+    expect(() => h.gitWriteGuard('checkout', '/repo')).not.toThrow()
+    const worktree = mkdtempSync(join(tmpdir(), 'adea-gb-worktree-'))
+    writeFileSync(join(worktree, '.git'), 'gitdir: /repo/.git/worktrees/w\n')
+    expect(() => h.gitWriteGuard('commit', worktree)).not.toThrow()
+    rmSync(worktree, { recursive: true, force: true })
     setPreference('on')
     expect(h.gitButlerMode()).toBe(false)
     expect(() => h.gitWriteGuard('commit', '/repo')).not.toThrow()
