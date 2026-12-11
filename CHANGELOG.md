@@ -1,5 +1,124 @@
 # Changelog
 
+## [0.156.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.155.0...v0.156.0) (2026-12-11)
+
+
+### Features
+
+* **app-library:** open installs from any source + SDK gaps for installed and MCP apps ([e695428](https://gitlab.com/adea-ai/ade/adea/commit/e695428022558c12fababbeead08d959838347f7))
+* **appearance:** show the UI and Content fonts right under Agent view ([9a49025](https://gitlab.com/adea-ai/ade/adea/commit/9a49025f7f06022594c5bb0b4f1f5f4529c58e57))
+* **apps:** App SDK, installable App Library apps and signed app packages ([150bc0b](https://gitlab.com/adea-ai/ade/adea/commit/150bc0b09a4694b02db85b21750184bd4279210c))
+* **apps:** Dev draws through the App SDK ([f817c2e](https://gitlab.com/adea-ai/ade/adea/commit/f817c2ec513e1e66bc19014410aefd75374b2d78))
+* **apps:** every view is an App SDK app ([1d20021](https://gitlab.com/adea-ai/ade/adea/commit/1d20021ab048f8d03bf33212a7dfdb45ba03fa5b))
+* **contributing:** stage reviewed outside contributions safely ([a6bf795](https://gitlab.com/adea-ai/ade/adea/commit/a6bf795d46a0025e2668f7e31d6c67dac589ef6f))
+* **desktop:** add Adea (Dev) agent control plane, CLI, and MCP server ([5f878e0](https://gitlab.com/adea-ai/ade/adea/commit/5f878e05bbb7a1778fb89c315eb10e412daabf84))
+* **desktop:** add adea-dev-control skill, live log follow, auto-focus, and no-restart dep rebuild ([3feeef1](https://gitlab.com/adea-ai/ade/adea/commit/3feeef174a5da1807d9f331b89b353c797799ca1))
+* **desktop:** expand Adea (Dev) agent control for all harnesses with full shell, runtime, terminal, and UI access ([261e3f8](https://gitlab.com/adea-ai/ade/adea/commit/261e3f850ef69777920f19b66b072a2a1a31eda1))
+* **dev-view:** recognize every TUI as its own app tile (command line + foreground process), squircle tiles ([f5d20ee](https://gitlab.com/adea-ai/ade/adea/commit/f5d20ee9d1c0c96f909a93cb4ab0d173df882ef7))
+* **dev-view:** show what a TUI shows (its window title) in its tab, pane header and hover card ([a5eb5b2](https://gitlab.com/adea-ai/ade/adea/commit/a5eb5b23e8022e5ea6db07bdf1fa522a2b473844))
+* **dev-view:** use thesvg-color icons and broad TUI detection for app marks and session tabs ([ac08bcb](https://gitlab.com/adea-ai/ade/adea/commit/ac08bcbf55b3d1d031bf6a422286cde301083e93))
+* **dev:** agents in Docker sandboxes, ADEA terminal view in sandbox panes, code sources ([bc8fd29](https://gitlab.com/adea-ai/ade/adea/commit/bc8fd29809dae34535656d9582a53d10699fc789))
+* **dev:** Chat UI follows Codex, OpenCode and Gemini CLI sessions ([834571d](https://gitlab.com/adea-ai/ade/adea/commit/834571d4026e1edcbb69de20dcd02bc2a8024c0b))
+* **dev:** Chat UI wraps the live harness session ([08a6c6e](https://gitlab.com/adea-ai/ade/adea/commit/08a6c6e18d0edddbfacbecd5acea28941bd2c6de))
+* **dev:** needs-you dot on agent pane headers and sidebar projects ([a601b50](https://gitlab.com/adea-ai/ade/adea/commit/a601b505bdea29500041ae3e188ced8418b39361))
+* **harness:** stdio MCP servers for every harness launch ([f50a97b](https://gitlab.com/adea-ai/ade/adea/commit/f50a97b3a3d104cc4078aac5162bbd0c81cf3102))
+* **home:** say what each Needs you session asks for, and name late-bound harness panes ([fa2d5d7](https://gitlab.com/adea-ai/ade/adea/commit/fa2d5d7012a2609cf72378aad2610d99cee27e8a))
+* **pi-device:** share the workspace's project folders with researcher children ([d149c72](https://gitlab.com/adea-ai/ade/adea/commit/d149c72a3b60e32ec6adc1420fe2a85fb239e67e))
+* **sandbox:** one Claude sign-in per computer, Chat UI follows Claude Code in sandboxes, faster start ([e162097](https://gitlab.com/adea-ai/ade/adea/commit/e162097ed9c09b47a9a02520ae53a833e59cc94e))
+* **settings:** machine-wide provider keys every workspace inherits ([b4c1b07](https://gitlab.com/adea-ai/ade/adea/commit/b4c1b077fe35112881457c989c545bb95c6ee7cd))
+* **settings:** make Machines the central settings hub ([6cd529e](https://gitlab.com/adea-ai/ade/adea/commit/6cd529eae4a333130d8e1741101e4b2d4cd7d94f))
+* **usage-limits:** add Antigravity plan usage via agy CLI ([28b474e](https://gitlab.com/adea-ai/ade/adea/commit/28b474ed1d331a00618e4ae0b94fd957e288f94e))
+* **usage-limits:** support API credit balances and aligned Home sections ([8ff9242](https://gitlab.com/adea-ai/ade/adea/commit/8ff92426aaddb8d945c6ff85c9c53efb14807b15))
+
+
+### Bug Fixes
+
+* **app-sdk:** share readShallow and heldRead, which compiled app JSX imports ([6adb788](https://gitlab.com/adea-ai/ade/adea/commit/6adb788c9e69c586b4d2ead893745afb9998052a))
+* **build:** keep the runtime decoder contract out of workspace startup ([d9a5c6a](https://gitlab.com/adea-ai/ade/adea/commit/d9a5c6a6735b99dd0063889d1d58780398c98fbe))
+* **chat:** Chat UI sends again and shows the live model and effort ([897a9c4](https://gitlab.com/adea-ai/ade/adea/commit/897a9c4b04dc6ea0c3eb6ecec79b11a1303cfe08))
+* **ci:** keep terminal spacing and durable helper checks green ([a6452bd](https://gitlab.com/adea-ai/ade/adea/commit/a6452bd65871cb655e4f613516920c1be23d2dc5))
+* **ci:** repair Adea entrypoint, provider boundary, and Appearance checks ([0ca05b8](https://gitlab.com/adea-ai/ade/adea/commit/0ca05b8d27b7e254e417b2b59a3e64e7a4c06bec))
+* **ci:** use the intended runtime in qualification fixtures ([8c7591d](https://gitlab.com/adea-ai/ade/adea/commit/8c7591d200064244042a1ce2720b70bdb1d87603))
+* **db:** trigram index step finds gin_trgm_ops for a table owner on app, auth ([c4357be](https://gitlab.com/adea-ai/ade/adea/commit/c4357be5b51972d2832384fa5bdc8568261f227f))
+* Dec 10 app feedback round (Home widgets, Cmd Q, terminal copy/background, tips card, GitButler worktrees) ([7728e26](https://gitlab.com/adea-ai/ade/adea/commit/7728e2683cad7978ea59b8bb83d3bbe141d8f4ce))
+* **deps:** align App SDK with the verified UI pin ([381a2c9](https://gitlab.com/adea-ai/ade/adea/commit/381a2c9e07901ad83d01fd51e265fd6e3732937a))
+* **deps:** pin UI 0.179.7 for workspace startup ([59f510c](https://gitlab.com/adea-ai/ade/adea/commit/59f510c7176f587c9b104b24cf3b9e9752da65bf))
+* **deps:** update adea-ai design system ([4c51a5c](https://gitlab.com/adea-ai/ade/adea/commit/4c51a5c5ac523e2aac7e17269f2424848fdc43fd))
+* **deps:** update adea-ai design system ([8c2f722](https://gitlab.com/adea-ai/ade/adea/commit/8c2f722712eaffc12c6d0923cfb588392b2d5e4e))
+* **deps:** update dependency @adea-ai/ui to v0.177.51 ([9e8160c](https://gitlab.com/adea-ai/ade/adea/commit/9e8160ce4a7986682ad8d5b4f7309290b001a81a))
+* **deps:** update dependency @adea-ai/ui to v0.179.1 ([6580b4f](https://gitlab.com/adea-ai/ade/adea/commit/6580b4ffd690242819767f022f0de29ec9bcc78d))
+* **deps:** update dependency @adea-ai/ui to v0.179.9 ([52931ae](https://gitlab.com/adea-ai/ade/adea/commit/52931ae799a699e76e26e1cadd0fe194dcc3d4bf))
+* **desktop:** GitButler branch from a TUI prompt; installer names the newest build and installs a side-by-side profile ([4189577](https://gitlab.com/adea-ai/ade/adea/commit/4189577ad63b44ab26bf70031a62f28f031b14a7)), refs [#344](https://gitlab.com/adea-ai/ade/adea/issues/344)
+* **desktop:** pause live shell watcher while dev.pull installs dependencies ([ee2a4d6](https://gitlab.com/adea-ai/ade/adea/commit/ee2a4d62a45aacdcd6705880bb3f04a1e852c8a3))
+* **desktop:** preserve durable herdr-core serve/hold processes across Adea (Dev) restarts ([c41762c](https://gitlab.com/adea-ai/ade/adea/commit/c41762c46008e4765d754635820649d7ed16874d))
+* **dev-view:** attach the icon theme observer outside the render owner ([bc84deb](https://gitlab.com/adea-ai/ade/adea/commit/bc84deb9ba184fd0064e5c224fd4f600d97aac8e))
+* **dev-view:** match gap above terminal toolbar to its bottom padding ([5fc6fab](https://gitlab.com/adea-ai/ade/adea/commit/5fc6fab8c99ab15cd6dd9c6f94e4b372e86bd29a))
+* **dev-view:** onboarding cleanup, zoned archive time, entry chunk budget, console ring epoch ([597426d](https://gitlab.com/adea-ai/ade/adea/commit/597426da867f0eafb3e10076829333a04555a848))
+* **dev-view:** persist running TUI agent labels across restarts and fullscreen toolbar launches ([7cda45f](https://gitlab.com/adea-ai/ade/adea/commit/7cda45f37e6f07632f594eea271509666c7d75e1))
+* **dev-view:** scale icons with UI font zoom and open selected project folders ([b3f0795](https://gitlab.com/adea-ai/ade/adea/commit/b3f0795fec1ae1000fb833d9d3b15d6a7dc336aa))
+* **dev-view:** size Catppuccin icons at 1rem consistently ([77196a9](https://gitlab.com/adea-ai/ade/adea/commit/77196a988ff785b29c5c3dc3a670e0b9221a783a))
+* **dev-view:** update Catppuccin icon colors immediately on Appearance theme preview ([be24f6d](https://gitlab.com/adea-ai/ade/adea/commit/be24f6d10ffd2a7343bf4457cb80ea91c7edb4b9))
+* **dev-view:** use plain Lucide Terminal icon for terminal tabs and launch menu ([ce1ae38](https://gitlab.com/adea-ai/ade/adea/commit/ce1ae38acdf6abc0d5183f44929b357799acfaaf))
+* **dev:** floating panes move with the grab cursor; New terminal session keys sit by their names ([e9f74ea](https://gitlab.com/adea-ai/ade/adea/commit/e9f74ea0ea3537371122be16075ba1b757174ceb))
+* **dev:** keep an agent's mark when the shell hides its command start ([da342ac](https://gitlab.com/adea-ai/ade/adea/commit/da342ac172fd6e69652ab65af467579313c1c188))
+* **dev:** one even gap down terminal/agent panes; empty states fill and centre ([4492320](https://gitlab.com/adea-ai/ade/adea/commit/4492320cbccdd16dd2ac14c3b56b79447eaa8771))
+* **dev:** sandbox mark uses theme colour and text tokens ([f6f4beb](https://gitlab.com/adea-ai/ade/adea/commit/f6f4beb321b8083c5a4178ac327d1bb7065abebf))
+* **execution:** settle execution mode settings and add a worktree location ([cb1e716](https://gitlab.com/adea-ai/ade/adea/commit/cb1e716b6862978a0c1b659f797beab6c55b7061))
+* **home:** count working terminal agents as running ([ab2ea9e](https://gitlab.com/adea-ai/ade/adea/commit/ab2ea9ece1bd6a1a4a01e8d9bd8d25032476f2a4))
+* **home:** Home loads again in development builds ([37cd3c5](https://gitlab.com/adea-ai/ade/adea/commit/37cd3c5ad51ab594a55133e6cc50a1dca65a07ab))
+* **home:** turn terminal tool requests into Needs you sentences ([590fb2e](https://gitlab.com/adea-ai/ade/adea/commit/590fb2e6805acd770594ce1e1b313e786d6ffe6c))
+* **release:** remove the dated desktop preview window ([c1332b8](https://gitlab.com/adea-ai/ade/adea/commit/c1332b8d074a8a1b626a6cbd50c58def8a866b01))
+* **release:** skip a refused first npm publish instead of failing main ([44b8e3e](https://gitlab.com/adea-ai/ade/adea/commit/44b8e3edc8819d29f26927c68de851a532aebd39))
+* **sandbox:** Codex sign-in approval (openai) beside Claude's ([74ee557](https://gitlab.com/adea-ai/ade/adea/commit/74ee557eebd354b2eb9d19d0bec75ba6687f6b63))
+* **sandbox:** ready warm sandbox, Claude sign-in, fullscreen Claude, Pi, unsplit whale ([bae76ec](https://gitlab.com/adea-ai/ade/adea/commit/bae76ec8b0b07cd990bbb53481f7b31eae36bb3d))
+* **source-control:** find a repository's GitLab project without an origin remote ([71fd16e](https://gitlab.com/adea-ai/ade/adea/commit/71fd16ec18085599c9debce24bfe3d420350baa6))
+* **test:** keep browser UI out of Playwright discovery ([80eae0e](https://gitlab.com/adea-ai/ade/adea/commit/80eae0e3049de4ef8acf0833ef60c4e7598beaa7))
+* **test:** restore Adea unit source contracts ([4022e39](https://gitlab.com/adea-ai/ade/adea/commit/4022e390c5b4e6fc96ba780e6d197f90b26e4874))
+* UI holds up at larger font sizes (usage chart, Home, Resources, Files sidebar, rail, sidebar rows) ([56dd9ea](https://gitlab.com/adea-ai/ade/adea/commit/56dd9eabf999a9a3b806aba89c9de041f5d2fd4d))
+* **ui:** keep compact tree rows, gaps and chevron slots proportioned under UI font zoom ([5a55ad0](https://gitlab.com/adea-ai/ade/adea/commit/5a55ad04a9b5dd9f844de93d5d7c0774eea39f97))
+
+
+### Performance
+
+* **build:** re-baseline the desktop bundle caps and run the gate after every desktop client build ([057944b](https://gitlab.com/adea-ai/ade/adea/commit/057944bb0c9068539a3c8ab6e2898ddb50c0686a)), refs [#354](https://gitlab.com/adea-ai/ade/adea/issues/354)
+* **db:** JIT off on the runtime role instead of a statement per snapshot read ([7a49a66](https://gitlab.com/adea-ai/ade/adea/commit/7a49a66a0fb948fd420857f4028936b60782ca47)), refs [#370](https://gitlab.com/adea-ai/ade/adea/issues/370)
+* **desktop:** open straight into the workspace behind a loading bar; one spinner size ladder ([b55c6bb](https://gitlab.com/adea-ai/ade/adea/commit/b55c6bb04b6a6767ade62965b822c00cca22d694))
+* **desktop:** per-session journal index, renderer storage deltas, steady relay certificate-cap test ([0e6e445](https://gitlab.com/adea-ai/ade/adea/commit/0e6e44564afae32a3faf357b75fecee3c6d67532))
+* **dev-view:** incremental chat fold with a frame budget; watcher sends changed directories ([b34fc9a](https://gitlab.com/adea-ai/ade/adea/commit/b34fc9a940dfd27735c3f73ad20c31aad9c39257))
+* **sandbox:** keep one warm sandbox so the next Sandbox session starts in about a second ([86c1fa5](https://gitlab.com/adea-ai/ade/adea/commit/86c1fa57e7d60e556c8265d319329337409f66c7))
+* **web:** load catalogue theme stylesheets on demand ([457792a](https://gitlab.com/adea-ai/ade/adea/commit/457792a2c9ce32f36a747302f68bc27acd024636)), refs [#363](https://gitlab.com/adea-ai/ade/adea/issues/363)
+* **web:** one-read lead-turn status on the relay path, paged channels with per-conversation read state, one Home lead sweep ([622bd82](https://gitlab.com/adea-ai/ade/adea/commit/622bd827b1566d24d68987c482c10a69a2b6dd42))
+
+
+### Documentation
+
+* point every placeholder docs-site link at its real page ([8b2d1f6](https://gitlab.com/adea-ai/ade/adea/commit/8b2d1f65376b4fd14666013b242066b445a9281a)), refs [#340](https://gitlab.com/adea-ai/ade/adea/issues/340)
+* **readme:** add the App Library and describe the new clips ([6d6c95f](https://gitlab.com/adea-ai/ade/adea/commit/6d6c95f335565a4f8c982b76ac9f30271571f659))
+
+
+### Tests
+
+* **e2e:** refresh reviewed Linux workspace and chat baselines ([d36e8d4](https://gitlab.com/adea-ai/ade/adea/commit/d36e8d4765ce97aa3903615970bb8a55bff33378))
+
+
+### CI
+
+* **factory:** prepare shared templates and registry routes ([7c0299a](https://gitlab.com/adea-ai/ade/adea/commit/7c0299a78d035cb2791c1598fdbf3f695d342e97))
+* restore the Factory Release Please source route ([12b976a](https://gitlab.com/adea-ai/ade/adea/commit/12b976ac4633b83595ebe43a1b395d4fd300e834))
+
+
+### Maintenance
+
+* **deps:** @adea-ai/ui 0.179.4 (Meter gauge and Board lanes scale with the UI font) ([492e43f](https://gitlab.com/adea-ai/ade/adea/commit/492e43ff3165a97a0bd4d824ca8c4462bf209be9))
+* **deps:** pin the shared Renovate project by ID ([a86ed72](https://gitlab.com/adea-ai/ade/adea/commit/a86ed7219384e1cdf0124cc10a90ec63b67b8709))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.16.7 ([93acf6f](https://gitlab.com/adea-ai/ade/adea/commit/93acf6fc818aa91d5e976e4474fbfd89b4cae0a5))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.4.3 ([1f6869b](https://gitlab.com/adea-ai/ade/adea/commit/1f6869b13c0db88fe524c0af57d94238734033c2))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.4.9 ([0a4f8f6](https://gitlab.com/adea-ai/ade/adea/commit/0a4f8f61aa9bdd4c6c6c05a209037ba7c2ba4353))
+* **design:** retire the built-in Design view, Design tools move to Settings ([ca9d58d](https://gitlab.com/adea-ai/ade/adea/commit/ca9d58d6160d4db2603c2ec1980e8ad629210be9))
+* **release:** remove retired CI input fallbacks ([718f254](https://gitlab.com/adea-ai/ade/adea/commit/718f2549f3c482951b726323e15da107240c4e1c))
+* **scripts:** finish the TypeScript conversion follow-ups and fix the live watcher restart filter ([cb9ceb5](https://gitlab.com/adea-ai/ade/adea/commit/cb9ceb5e211f50239e9569b56a250af1f9a6c416)), refs [#376](https://gitlab.com/adea-ai/ade/adea/issues/376)
+* **ui:** bump @adea-ai/ui to 0.179.13 and turn on adea/overlay-bounds ([8705d28](https://gitlab.com/adea-ai/ade/adea/commit/8705d2808f0d77a2fffb94e36fadcb533a5bc0d3))
+
 ## [0.155.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.154.0...v0.155.0) (2026-12-10)
 
 
