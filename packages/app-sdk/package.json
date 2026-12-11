@@ -1,6 +1,6 @@
 {
   "name": "@adea-ai/app-sdk",
-  "version": "0.156.0",
+  "version": "0.157.0",
   "description": "Build Adea apps: defineApp, the host API, and the shell pieces every view shares.",
   "keywords": [
     "adea",

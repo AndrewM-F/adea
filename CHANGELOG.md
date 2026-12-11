@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.157.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.156.0...v0.157.0) (2026-12-11)
+
+
+### Features
+
+* **app-library:** apply revocations before loading installed apps ([9f30cca](https://gitlab.com/adea-ai/ade/adea/commit/9f30ccab125b089f465d0a63b189d1d6545b430a))
+* **app-library:** Community section with the signed community catalog ([8bdf2ac](https://gitlab.com/adea-ai/ade/adea/commit/8bdf2ac2ca64eb794a6a0ab42baba67171ded3b4))
+* **app-library:** index third-party apps from author releases ([5a36ae7](https://gitlab.com/adea-ai/ade/adea/commit/5a36ae7d732c6ae48705561712267585f7482534))
+* **app-library:** signed catalogs no longer have to expire ([e0b93e8](https://gitlab.com/adea-ai/ade/adea/commit/e0b93e8cb964aa0faef9378e841412393708ca37))
+* **app-sdk:** show installed app contributions in Agent and Dev panes ([fb5acc1](https://gitlab.com/adea-ai/ade/adea/commit/fb5acc1336f34bbbab9688795fe701573b142ea5))
+* **chat:** Chat UI round 2 (reasoning, AI Elements tools, real model pills, per-pane chat, history rail, terminal apps) ([0b04cfb](https://gitlab.com/adea-ai/ade/adea/commit/0b04cfb9bcd6bf6e07d22d4adfd58aa581077a48))
+* **dev-view:** name ~800 more terminal apps (sbx as Docker Sandboxes) with logos and glyph tiles ([e380c45](https://gitlab.com/adea-ai/ade/adea/commit/e380c453f8332af252239121d81ceb348eb8153b))
+* **settings:** one Your machines table, named control grants, new Machines › Octy page ([b7704d5](https://gitlab.com/adea-ai/ade/adea/commit/b7704d5d4d954825501a863be2371635278501d0))
+
+
+### Bug Fixes
+
+* **app-library:** harden package installation and host permissions ([0111d94](https://gitlab.com/adea-ai/ade/adea/commit/0111d9454f7e192d1445bb06c102c0a0c60b82f2))
+* **apps:** bring the App SDK packages under the repository checks ([f0ea47c](https://gitlab.com/adea-ai/ade/adea/commit/f0ea47c8a247ae274aec123107158db991ced54c))
+* Dec 11 afternoon app feedback (source control, default harness, folder trust, worktree tabs, Settings machines) ([e6d2f03](https://gitlab.com/adea-ai/ade/adea/commit/e6d2f03692f11200be7fc45d9bff1312d13e9c4d))
+* **deps:** adopt provider-clean App Framework ([605f985](https://gitlab.com/adea-ai/ade/adea/commit/605f985ecf4e868082da87e884e0431e6598ccd6))
+* **desktop:** mise harness updates pin the newest version ([b8d74ee](https://gitlab.com/adea-ai/ade/adea/commit/b8d74ee2605a1e2c2aaeaeb5a71286750b37309f))
+* **desktop:** preserve sandbox warm pools and Pi installs ([c25e53c](https://gitlab.com/adea-ai/ade/adea/commit/c25e53c1b908010f4dc3c58f52ea7e4cf4babb08))
+* **dev-view:** Dec 11 evening Dev view feedback (14 items) ([a7acdb0](https://gitlab.com/adea-ai/ade/adea/commit/a7acdb065cbcf4eed591eae8e83929cec8a38aee))
+* **dev-view:** white-only logos (Goose, Mastra) keep a dark tile in light mode ([9b0cd64](https://gitlab.com/adea-ai/ade/adea/commit/9b0cd64cbc49f8231828bde6265b2b6237490105))
+* **dev:** the needs-you dot goes on the session's own agent pane ([7b6998b](https://gitlab.com/adea-ai/ade/adea/commit/7b6998b0422488d15edb068364ed2330796c624a))
+* **release:** emit the verified website installer receipt ([aaa8241](https://gitlab.com/adea-ai/ade/adea/commit/aaa8241a72fa4cf223897884947e572e8b8aa565))
+* **sandbox:** no Codex update box in sandboxes ([94bd239](https://gitlab.com/adea-ai/ade/adea/commit/94bd239d24b1deed37deff0f6ad1091ec0f341ae))
+* **settings:** Your machines keeps reacting; e2e follows the Machines hub and paged channels ([c9ab960](https://gitlab.com/adea-ai/ade/adea/commit/c9ab9603c62823291b143ae24e29aea97a61400e))
+* **sidebar:** keep project names beside their actions; worktree icon on New session ([efc3439](https://gitlab.com/adea-ai/ade/adea/commit/efc3439a45883f98da024aa33cd195f82cf64126))
+* **web:** block first render on the saved catalogue theme ([8b5b2db](https://gitlab.com/adea-ai/ade/adea/commit/8b5b2db22044464741f765cf3175d1b956be158c))
+* **web:** keep the chosen theme's sheet render-blocking at start ([aa9391f](https://gitlab.com/adea-ai/ade/adea/commit/aa9391f33aa4601a40b7e0e0893e209a91640aca))
+
+
+### Tests
+
+* **e2e:** follow agent models into Machines › Octy ([90e125b](https://gitlab.com/adea-ai/ade/adea/commit/90e125b4949d330c8877d84de8e576f2f9863c8e))
+* **e2e:** follow Dev rows, paged channels, chunked code, project worktrees and Machines › Octy ([b49dd86](https://gitlab.com/adea-ai/ade/adea/commit/b49dd86abe94780b789999a3ec7d0c72ca08f99b))
+
+
+### CI
+
+* **release:** keep the protected release run from being cancelled ([30ec88f](https://gitlab.com/adea-ai/ade/adea/commit/30ec88f43e0194ea22af20f921eae42ed654726c))
+* **release:** take the undated release template from ci-templates 14d49bd4 ([2ba9420](https://gitlab.com/adea-ai/ade/adea/commit/2ba9420b72d8f368f16d5847c54744320338a447))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.4.10 ([117dcb0](https://gitlab.com/adea-ai/ade/adea/commit/117dcb04027479c7612eee487a5f6cf6653015fb))
+
 ## [0.156.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.155.0...v0.156.0) (2026-12-11)
 
 
