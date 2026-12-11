@@ -92,6 +92,18 @@ const SHELL_MARK = 'ADEA_LOGIN_SHELL='
 /** Prints the guest user's login shell after `SHELL_MARK`, in the same call as the checkout. */
 const LOGIN_SHELL_LINE = `printf '${SHELL_MARK}%s\\n' "$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"`
 
+/**
+ * Turns off Codex's update check in the guest (Andrew, Dec 11: agents in a sandbox update only
+ * when the person asks). With it on, Codex opens on a blocking "Update available" box whenever
+ * Docker's kit is behind the latest release, which looked like a frozen screen. The key goes
+ * first in the kit's config.toml: after its tables, TOML would put it inside the last one.
+ */
+export const CODEX_NO_UPDATE_CHECK_LINE = [
+  // Best effort: a sandbox whose config cannot be written still starts.
+  '{ if command -v codex >/dev/null 2>&1; then c="$HOME/.codex/config.toml"; mkdir -p "$HOME/.codex"; touch "$c"',
+  'if ! grep -q \'^check_for_update_on_startup\' "$c"; then { echo \'check_for_update_on_startup = false\'; cat "$c"; } > "$c.adea" && mv "$c.adea" "$c"; fi; fi; } || true',
+].join('; ')
+
 // ─── Capability ──────────────────────────────────────────────────────────────
 
 /** The Docker Sandboxes prerequisite as the machine's #330 service reports it. */
@@ -1067,6 +1079,7 @@ export function createSandboxExecutionProvider(
           'set -e',
           'git config --global --add safe.directory "$1"',
           'cd "$1"',
+          CODEX_NO_UPDATE_CHECK_LINE,
           LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
@@ -1083,6 +1096,7 @@ export function createSandboxExecutionProvider(
           'cd "$(git rev-parse --show-toplevel)"',
           'if [ -n "$1" ]; then git fetch -q "$3" "$1"; git checkout -q -B "$2" FETCH_HEAD',
           'else git checkout -q -B "$2"; fi',
+          CODEX_NO_UPDATE_CHECK_LINE,
           LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
@@ -1101,6 +1115,7 @@ export function createSandboxExecutionProvider(
           'cd "$2"',
           'if [ -n "$3" ]; then git fetch -q origin "$3"; git checkout -q -B "$4" FETCH_HEAD',
           'else git checkout -q -B "$4"; fi',
+          CODEX_NO_UPDATE_CHECK_LINE,
           LOGIN_SHELL_LINE,
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
