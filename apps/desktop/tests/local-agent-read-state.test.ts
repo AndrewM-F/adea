@@ -119,6 +119,30 @@ describe('the local read state', () => {
     expect(state).toMatchObject({ lastReadSequence: 10, topLevelUnreadCount: 100 })
   })
 
+  test('names the changed conversations and answers only those', async () => {
+    const store = seededStore()
+    for (const id of ['ch1', 'ch2', 'ch3']) channel(store, id)
+    const local = localAgent(store)
+    const answer = await local.request({
+      method: 'GET',
+      path: `/v1/workspaces/${WORKSPACE}/read-state?channelIds=ch1,ch3,missing`,
+    })
+    if (!answer.handled) throw new Error('unhandled')
+    const states = (answer.body as { readState: { channelId: string }[] }).readState
+    expect(states.map((state) => state.channelId)).toEqual(['ch1', 'ch3'])
+  })
+
+  test('the waiting lead turns read is answered locally, empty when none waits', async () => {
+    const store = seededStore()
+    channel(store, 'ch1')
+    const local = localAgent(store)
+    const answer = await local.request({
+      method: 'GET',
+      path: `/v1/workspaces/${WORKSPACE}/lead-turns?state=awaiting_input`,
+    })
+    expect(answer).toMatchObject({ handled: true, status: 200, body: { leadTurns: [] } })
+  })
+
   test('marking everything read moves every channel to its latest message', async () => {
     const store = seededStore()
     for (const id of ['ch1', 'ch2']) {

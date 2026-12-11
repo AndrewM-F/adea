@@ -345,8 +345,18 @@ desktop sessions share one path, and the cursor travels explicitly.
   dropped. A `message.*` event refreshes the message pages and addressed turns of
   its channel only (`payload.channelId`, or for updates and deletions the
   channel of a cached page holding `payload.messageId`; a message no cached page
-  holds refreshes no page), plus the channel list, which Virtual view uses as its
-  cue to re-read lead turns. New and deleted messages also refresh read state.
+  holds refreshes no page), plus the message-activity cue
+  (`['workspaces', id, 'channels', 'activity']`), a local query that asks no
+  server and that Virtual view watches to re-read lead turns. The channel list
+  carries nothing a message changes (`latest_message_sequence` is not part of a
+  channel summary), so message events no longer read it. New and deleted
+  messages also refresh read state: for a known channel, only that
+  conversation's (`GET /read-state?channelIds=`), merged into the cached read
+  state at the end of the stream chunk, one request per chunk for every changed
+  conversation in it. The merge falls back to re-reading the whole read state
+  when there is no settled cache to merge into, the read fails, or a whole read
+  started or landed meanwhile; a chunk that already refreshes the whole read
+  state (a gap, a resync, a `channel.*` event) reads nothing extra.
   Message events never refresh Tasks: a message that reopens a Task appends its
   own `task.*` event. `channel.*` events refresh the channel list and read state,
   never transcripts or Projects. Read marks (`channel.read`, `channel.unread`,
@@ -363,6 +373,28 @@ desktop sessions share one path, and the cursor travels explicitly.
   establishes the session and is never refetched by an event. Refreshes are coalesced:
   the keys a stream chunk produces are deduplicated and invalidated once per
   chunk, so a burst of events costs one refetch per group, not one per event.
+- **Bounded list reads.** The channel list is read a page at a time:
+  `GET /channels?limit=n&after=id` answers `{ channels, nextAfter }`, at most
+  256 channels in id order after `after`, with `nextAfter` null on the last
+  page (`listChannelsForUserPage`). The client reads every page and keeps the
+  order the unpaged list used (`sortOrder`, then id). `GET /channels` with no
+  query still answers the whole list as a bare array, for older clients and the
+  desktop's local workspaces, which answer that way to the paged request too;
+  the client takes a bare array as the only page. Any other query is refused
+  (400). `GET /read-state?channelIds=a,b` (at most 256 ids, no repeats) answers
+  the same shape as `GET /read-state`, narrowed to those conversations and their
+  threads; a named conversation missing from the answer is one the reader can
+  no longer see, and the client drops it.
+- **Owner lead approvals.** Home's lead-approval sweep (the notifications'
+  Needs you) reads `GET /lead-turns?state=awaiting_input` once: each active
+  conversation's latest lead turn that is dispatched and `awaiting_input`, at
+  most 20, most recently active conversations first, each passing the same
+  proof as that conversation's own lead-turn list read
+  (`listAwaitingLeadTurnsForUser`, one transaction). Only the waiting turns'
+  events are then read from the machine. It replaces up to 20 per-conversation
+  lead-turn reads per sweep, so the sweep reads on every list change and once a
+  minute while the window is attended, without per-conversation change
+  tracking.
 - A `stream_unavailable` frame naming `session-revoked` or
   `membership-revoked`, or a 401, 403 or 404 answer, stops the subscription
   (diagnostic `stopped`) instead of retrying a credential that cannot succeed. A

@@ -226,13 +226,7 @@ import {
   stampNeedsYou,
 } from '../lib/home-data'
 import { readHomeLeadApprovals, type HomeLeadApproval } from '../lib/home-lead'
-import {
-  leadApprovalChannelSignature,
-  leadApprovalChannelsToRead,
-  leadApprovalOrder,
-  leadApprovalSignatures,
-  mergeLeadApprovals,
-} from '../lib/home-lead-channels'
+import { leadApprovalChannelSignature } from '../lib/home-lead-channels'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
 import type { WorkspaceShellProps } from './workspace-shell'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
@@ -240,9 +234,9 @@ import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 
 /**
- * How often an attended window re-reads lead approvals across its active conversations. Each read
- * is one hosted request per conversation, so it runs once a minute and never while the window is
- * hidden or unused: an open window must not spend the hosted database's daily query quota.
+ * How often an attended window re-reads lead approvals across its active conversations: one
+ * workspace-scoped request (plus the events of any turn that waits), once a minute and never while
+ * the window is hidden or unused.
  */
 const HOME_LEAD_APPROVALS_POLL_MS = 60_000
 
@@ -1986,14 +1980,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // requests: each widget draws its rows as its own source lands, not when the slowest does.
   const [homeDevFull, setHomeDevFull] = createSignal(false)
   const [homePullsRead, setHomePullsRead] = createSignal(false)
-  // Which conversations the last approvals read covered, so a refetched list the person did not
-  // change re-reads nothing, and a message re-reads only the conversation it was posted in.
-  let leadCovered: { workspaceId: string; signatures: Map<string, string> } | undefined
   const homeLeadWatch = () => {
     if (!props.activeWorkspace?.id) return undefined
     const channels = settledData(homeChannels)
     // A signature, not the list's identity: every message event refetches the list, and an
-    // unchanged list must not read twenty conversations again.
+    // unchanged list must not read the waiting turns again.
     return [
       props.activeWorkspace.id,
       viewerOwnsWorkspace(),
@@ -2003,36 +1994,25 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   createEffect(homeLeadWatch, (watched) => {
     if (!watched) return
     let cancelled = false
-    const read = async (full: boolean) => {
+    // One workspace-scoped read of the turns that wait on the owner, then each waiting turn's
+    // events: a sweep where nothing waits is one request, whatever the number of conversations.
+    const read = async () => {
       const workspaceId = props.activeWorkspace?.id
       const channels = settledData(homeChannels)
       // Only the owner decides lead approvals; others see them in the conversation.
       if (!workspaceId || !channels || !viewerOwnsWorkspace()) return
-      const covered = leadApprovalSignatures(channels)
-      const order = leadApprovalOrder(channels)
-      const previousSignatures =
-        leadCovered?.workspaceId === workspaceId ? leadCovered.signatures : undefined
-      const only = full
-        ? new Set(covered.keys())
-        : leadApprovalChannelsToRead(channels, previousSignatures)
-      let found: HomeLeadApproval[] = []
+      let found: HomeLeadApproval[]
       try {
-        if (only.size > 0)
-          found = await readHomeLeadApprovals(props.client, workspaceId, channels, { only })
+        found = await readHomeLeadApprovals(props.client, workspaceId, channels)
       } catch {
         return
       }
-      if (cancelled) return
-      setHomeLead((previous) =>
-        // A message in one conversation must not blank the other nineteen.
-        mergeLeadApprovals(previous, only, order, found)
-      )
-      leadCovered = { workspaceId, signatures: covered }
+      if (!cancelled) setHomeLead(found)
     }
-    // A changed list reads only the conversations that changed; the minute-long poll reads
-    // them all, so a turn that started waiting with no message is still caught.
-    void read(leadCovered?.workspaceId !== props.activeWorkspace?.id)
-    const stop = visibleInterval(() => void read(true), HOME_LEAD_APPROVALS_POLL_MS)
+    // A changed list reads again at once; the minute-long poll catches a turn that started
+    // waiting with no message.
+    void read()
+    const stop = visibleInterval(() => void read(), HOME_LEAD_APPROVALS_POLL_MS)
     return () => {
       cancelled = true
       stop()

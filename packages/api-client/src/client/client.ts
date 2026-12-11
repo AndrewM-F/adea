@@ -60,6 +60,7 @@ import type {
   ApiArtifactCreateInput,
   ApiArtifactPage,
   ApiArtifactResponse,
+  ApiChannelPageResponse,
   ApiChannelResponse,
   ApiClientOptions,
   ApiContentRefCreateInput,
@@ -135,6 +136,7 @@ import type {
   ApiLeadTurnStatus,
   ApiChannelLeadTurnResponse,
   ApiChannelLeadTurnsResponse,
+  ApiAwaitingLeadTurnsResponse,
 } from '../lead-turns'
 
 function taskCommandHeaders(command: ApiTaskCommand): Record<string, string> {
@@ -1143,8 +1145,19 @@ export class AgentHqApiClient {
     return this.request<ApiAccountSummaryResponse>('/v1/account/summary')
   }
 
-  async getReadState(workspaceId: string): Promise<ApiReadStateResponse> {
-    return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/read-state`)
+  /**
+   * The caller's read state. `channelIds` (256 at most) narrows it to those conversations, each
+   * with its threads: the ones the caller learned changed. A named conversation missing from the
+   * answer is one the caller can no longer read.
+   */
+  async getReadState(
+    workspaceId: string,
+    options: Readonly<{ channelIds?: readonly string[] }> = {}
+  ): Promise<ApiReadStateResponse> {
+    const query = options.channelIds
+      ? `?${new URLSearchParams({ channelIds: options.channelIds.join(',') })}`
+      : ''
+    return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/read-state${query}`)
   }
 
   async markAllRead(workspaceId: string): Promise<ApiReadStateResponse> {
@@ -1352,8 +1365,28 @@ export class AgentHqApiClient {
     )
   }
 
+  /** The whole channel list in one answer, as older servers serve it. Prefer `listChannelsPage`. */
   async listChannels(workspaceId: string): Promise<readonly ChannelSummary[]> {
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/channels`)
+  }
+
+  /**
+   * One page of the channel list, at most `limit` (256 at most) channels in id order after
+   * `after`. A server or local workspace without paging answers the whole list as a bare array,
+   * which is returned as the only page.
+   */
+  async listChannelsPage(
+    workspaceId: string,
+    options: Readonly<{ after?: string; limit: number }>
+  ): Promise<ApiChannelPageResponse> {
+    const query = new URLSearchParams({ limit: String(options.limit) })
+    if (options.after) query.set('after', options.after)
+    const answer = await this.request<ApiChannelPageResponse | readonly ChannelSummary[]>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels?${query}`
+    )
+    return Array.isArray(answer)
+      ? { channels: answer as readonly ChannelSummary[], nextAfter: null }
+      : (answer as ApiChannelPageResponse)
   }
 
   async getChannel(workspaceId: string, channelId: string): Promise<ApiChannelResponse> {
@@ -1733,6 +1766,16 @@ export class AgentHqApiClient {
     const query = options.limit === undefined ? '' : `?limit=${options.limit}`
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/lead-turns${query}`
+    )
+  }
+
+  /**
+   * The lead turns across the workspace that wait on the reader (one workspace-scoped read): each
+   * conversation's latest turn when it is dispatched and `awaiting_input`.
+   */
+  async getAwaitingLeadTurns(workspaceId: string): Promise<ApiAwaitingLeadTurnsResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=awaiting_input`
     )
   }
 

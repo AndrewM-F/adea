@@ -3,6 +3,7 @@ import type { InvalidateQueryFilters, Query, QueryClient } from '@tanstack/solid
 import { onAttentionChange, pageAttended } from '@adea-ai/state/visible-interval'
 import { addressedTurnQueryKeys } from './addressed-turns'
 import { readsRetiredWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
+import { patchChangedReadState } from './read-state-delta'
 import { runtimeNodeQueryKeys } from './runtime-nodes'
 import { sharingQueryKeys } from './sharing'
 
@@ -133,6 +134,11 @@ export type WorkspaceEventRefreshContext = Readonly<{
    * mutation wrote the server's answer into the cache before the event arrived).
    */
   readStateCovers?: (eventType: string, payload: Readonly<Record<string, unknown>>) => boolean
+  /**
+   * Takes a new or deleted message's conversation for a changed-conversations read-state read.
+   * When it does (answers true), the event does not refresh the whole workspace's read state.
+   */
+  readStateChanged?: (channelId: string) => boolean
 }>
 
 type QueryKey = readonly unknown[]
@@ -145,7 +151,10 @@ const READ_EVENT_TYPES: ReadonlySet<string> = new Set([
   'workspace.read_all',
 ])
 
-/** Keys an unread count change touches: in-workspace read state and its account projections. */
+/**
+ * Keys an unread count change touches: in-workspace read state (first) and its account
+ * projections.
+ */
 function unreadKeys(workspaceId: string): readonly QueryKey[] {
   return [
     readStateQueryKeys.detail(workspaceId),
@@ -171,9 +180,11 @@ function stringField(
  * each family keeps its broad, always-correct mapping.
  *
  * - `message.*` with a known channel refreshes that channel's message pages and
- *   addressed turns, the channel list, and (for created and deleted messages)
- *   unread state. Other channels' transcripts are untouched. A message the cache
- *   does not hold is shown by no page, so only the list and unread state refresh.
+ *   addressed turns, the message-activity cue, and (for created and deleted
+ *   messages) unread state: that conversation's alone when `readStateChanged`
+ *   takes it. The channel list carries nothing a message changes, so it is not
+ *   read again. Other channels' transcripts are untouched. A message the cache
+ *   does not hold is shown by no page, so only the cue and unread state refresh.
  *   Tasks are not refreshed: a message that reopens a Task appends its own
  *   `task.*` event.
  * - Read marks (`channel.read`, `channel.unread`, `thread.*`,
@@ -244,8 +255,6 @@ function messageEventKeys(
   payload: Readonly<Record<string, unknown>> | undefined,
   context: WorkspaceEventRefreshContext
 ): readonly QueryKey[] {
-  // Only a new or removed message moves unread counts; an edit does not.
-  const unread = eventType === 'message.updated' ? [] : unreadKeys(workspaceId)
   const messageId = stringField(payload, 'messageId')
   let channelId = stringField(payload, 'channelId')
   let cached = true
@@ -253,16 +262,23 @@ function messageEventKeys(
     channelId = context.channelIdForMessage(messageId)
     cached = channelId !== undefined
   }
+  // Only a new or removed message moves unread counts; an edit does not. A known conversation's
+  // read state is read alone when the subscription takes it.
+  const unread =
+    eventType === 'message.updated'
+      ? []
+      : channelId && context.readStateChanged?.(channelId)
+        ? unreadKeys(workspaceId).slice(1)
+        : unreadKeys(workspaceId)
   if (channelId)
     return [
       messageQueryKeys.all(workspaceId, channelId),
       addressedTurnQueryKeys.list(workspaceId, channelId),
-      // The list carries no message-derived field, but Virtual view re-reads lead
-      // turns whenever it refetches, so message events keep refreshing it.
-      channelQueryKeys.list(workspaceId),
+      // The list carries no message-derived field; Virtual view re-reads lead turns on this cue.
+      channelQueryKeys.activity(workspaceId),
       ...unread,
     ]
-  if (!cached) return [channelQueryKeys.list(workspaceId), ...unread]
+  if (!cached) return [channelQueryKeys.activity(workspaceId), ...unread]
   // No channel to narrow to: every channel's pages, as before.
   return [
     ['workspaces', workspaceId, 'messages'],
@@ -597,6 +613,9 @@ export function createWorkspaceEventSubscription(
   // same prefix with and without a predicate stays two refreshes, and a
   // predicate-free prefix makes the narrower predicate entry redundant.
   let pendingRefresh: Map<string, InvalidateQueryFilters> | undefined
+  // Conversations whose read state a new or deleted message changed, read on their own at the
+  // flush unless the same flush refreshes the whole read state anyway.
+  let pendingReadState: Set<string> | undefined
 
   function refresh(keys: readonly (readonly unknown[])[]): void {
     for (const key of keys) {
@@ -614,10 +633,32 @@ export function createWorkspaceEventSubscription(
     ;(pendingRefresh ??= new Map()).set(`${plainKey}#${tag}`, { predicate, queryKey })
   }
 
+  function flushReadStateChanges(filters: readonly InvalidateQueryFilters[]): void {
+    const changed = pendingReadState
+    pendingReadState = undefined
+    if (!changed?.size) return
+    const readStateKey = readStateQueryKeys.detail(workspaceId)
+    const covered = filters.some(
+      (filter) =>
+        Array.isArray(filter.queryKey) &&
+        filter.queryKey.length <= readStateKey.length &&
+        filter.queryKey.every((part, index) => part === readStateKey[index])
+    )
+    if (covered) return
+    void patchChangedReadState(queryClient, workspaceId, [...changed]).then((patched) => {
+      if (patched || readsRetiredWorkspace(queryClient, readStateKey)) return
+      void queryClient.invalidateQueries({ queryKey: readStateKey })
+    })
+  }
+
   function flushRefresh(): void {
-    if (!pendingRefresh?.size) return
+    if (!pendingRefresh?.size) {
+      flushReadStateChanges([])
+      return
+    }
     const filters = [...pendingRefresh.entries()]
     pendingRefresh = undefined
+    flushReadStateChanges(filters.map(([, filter]) => filter))
     for (const [id, filter] of filters) {
       // A plain prefix queued after a predicate entry for the same key covers it.
       const hash = id.indexOf('#')
@@ -672,6 +713,10 @@ export function createWorkspaceEventSubscription(
     channelIdForMessage: (messageId) => cachedMessageChannel(queryClient, workspaceId, messageId),
     readStateCovers: (eventType, payload) =>
       cachedReadStateCovers(queryClient, workspaceId, eventType, payload),
+    readStateChanged: (channelId) => {
+      ;(pendingReadState ??= new Set()).add(channelId)
+      return true
+    },
   }
 
   function diagnostics(event: WorkspaceEventDiagnostic['event'], reason?: string): void {

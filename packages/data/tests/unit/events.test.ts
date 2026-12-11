@@ -409,7 +409,7 @@ describe('workspace event client', () => {
     expect(workspaceScopeKeys(workspaceId)).toEqual([['workspaces', workspaceId]])
   })
 
-  test('a message event refreshes only its own channel, the list and unread state', () => {
+  test('a message event refreshes only its own channel, the activity cue and unread state', () => {
     const channelId = 'channel-open'
     const keys = queryKeysForEvent(workspaceId, 'message.created', {
       actorUserId: 'someone-else',
@@ -420,11 +420,13 @@ describe('workspace event client', () => {
     expect(keys).toEqual([
       messageQueryKeys.all(workspaceId, channelId),
       addressedTurnQueryKeys.list(workspaceId, channelId),
-      channelQueryKeys.list(workspaceId),
+      channelQueryKeys.activity(workspaceId),
       readStateQueryKeys.detail(workspaceId),
       accountQueryKeys.summary,
       accountQueryKeys.inboxAll,
     ])
+    // The channel list carries nothing a message changes: it is not read again.
+    expect(keys).not.toContainEqual(channelQueryKeys.list(workspaceId))
     // Nothing that is a prefix of another channel's transcript, and no Task or
     // Project refresh: a reopened Task appends its own task event.
     for (const key of keys) {
@@ -449,13 +451,13 @@ describe('workspace event client', () => {
     ).toEqual([
       messageQueryKeys.all(workspaceId, 'channel-a'),
       addressedTurnQueryKeys.list(workspaceId, 'channel-a'),
-      channelQueryKeys.list(workspaceId),
+      channelQueryKeys.activity(workspaceId),
     ])
     // A message no cached page holds is shown by no page.
     expect(
       queryKeysForEvent(workspaceId, 'message.deleted', { messageId: 'elsewhere' }, context)
     ).toEqual([
-      channelQueryKeys.list(workspaceId),
+      channelQueryKeys.activity(workspaceId),
       readStateQueryKeys.detail(workspaceId),
       accountQueryKeys.summary,
       accountQueryKeys.inboxAll,
@@ -464,6 +466,33 @@ describe('workspace event client', () => {
     expect(
       queryKeysForEvent(workspaceId, 'message.updated', { messageId: 'cached' })
     ).toContainEqual(channelQueryKeys.all(workspaceId))
+  })
+
+  test("a subscription that takes a message's conversation reads that conversation's read state alone", () => {
+    const taken: string[] = []
+    const context = {
+      readStateChanged: (channelId: string) => {
+        taken.push(channelId)
+        return true
+      },
+    }
+    expect(
+      queryKeysForEvent(
+        workspaceId,
+        'message.created',
+        { channelId: 'c1', messageId: 'm' },
+        context
+      )
+    ).toEqual([
+      messageQueryKeys.all(workspaceId, 'c1'),
+      addressedTurnQueryKeys.list(workspaceId, 'c1'),
+      channelQueryKeys.activity(workspaceId),
+      accountQueryKeys.summary,
+      accountQueryKeys.inboxAll,
+    ])
+    // An edit moves no unread count, so nothing is taken.
+    queryKeysForEvent(workspaceId, 'message.updated', { channelId: 'c2', messageId: 'm' }, context)
+    expect(taken).toEqual(['c1'])
   })
 
   test("read marks touch only the reader's unread state", () => {

@@ -280,6 +280,7 @@ export {
 } from './event-log'
 export {
   listReadStateForUser,
+  READ_STATE_CHANNEL_IDS_LIMIT,
   markAllChannelsRead,
   markChannelReadState,
   markThreadReadState,
@@ -517,7 +518,9 @@ export {
   getLatestLeadTurnForTarget,
   getLeadTurnForUser,
   getLatestLeadTurnForChannel,
+  listAwaitingLeadTurnsForUser,
   listRecentLeadTurnsForChannel,
+  MAX_AWAITING_LEAD_TURNS,
   MAX_RECENT_LEAD_TURNS,
   parseHandoffTarget,
   type HandoffTarget,
@@ -584,6 +587,7 @@ export {
 } from './tasks'
 export {
   archiveChannel,
+  CHANNEL_SUMMARY_PAGE_SIZE,
   createDirectAgentChannel,
   createDirectAgentTopic,
   createGroupChannel,
@@ -594,6 +598,7 @@ export {
   getChannelForUser,
   getMessageForUser,
   listChannelsForUser,
+  listChannelsForUserPage,
   listMessagesForUser,
   provisionPrimaryProjectChannel,
   setChannelParticipants,

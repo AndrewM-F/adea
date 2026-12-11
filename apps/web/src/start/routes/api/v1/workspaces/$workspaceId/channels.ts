@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto'
 
 import { createFileRoute } from '@tanstack/solid-router'
-import type { ApiChannelResponse } from '@adea-ai/api-client'
+import type { ApiChannelPageResponse, ApiChannelResponse } from '@adea-ai/api-client'
 import {
+  CHANNEL_SUMMARY_PAGE_SIZE,
   createDirectAgentChannel,
   createDirectAgentTopic,
   createGroupChannelFromSelection,
   createProjectChannel,
   listChannelsForUser,
+  listChannelsForUserPage,
 } from '@adea-ai/db'
 import { Clock, Effect } from 'effect'
 
@@ -35,6 +37,30 @@ type Context = { params: { workspaceId: string } }
 
 const invalid = () => Effect.fail(new WorkspaceRouteInvalidRequest())
 
+/**
+ * A page of the list: `limit` (1 to 256) channels in id order after the channel `after`. No query
+ * at all asks for the whole list; anything else is refused.
+ */
+function channelPageQuery(
+  search: URLSearchParams
+): Readonly<{ limit: number; after?: { id: string } }> | 'invalid' | undefined {
+  const keys = [...search.keys()]
+  if (keys.length === 0) return undefined
+  if (keys.some((key) => key !== 'limit' && key !== 'after') || search.getAll('limit').length !== 1)
+    return 'invalid'
+  const limitParam = search.get('limit')!
+  const limit = Number(limitParam)
+  const after = search.getAll('after')
+  if (
+    !/^[1-9][0-9]{0,2}$/.test(limitParam) ||
+    limit > CHANNEL_SUMMARY_PAGE_SIZE ||
+    after.length > 1 ||
+    (after.length === 1 && !isConversationUuid(after[0]))
+  )
+    return 'invalid'
+  return after.length === 1 ? { limit, after: { id: after[0]! } } : { limit }
+}
+
 function get(request: Request, { params }: Context) {
   return runRequest(
     provideRequestDatabase(
@@ -42,13 +68,30 @@ function get(request: Request, { params }: Context) {
         const { workspaceId } = yield* Effect.promise(async () => params)
         const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
         const database = yield* RequestDatabase
-        // The lookup was never inside the route's try: a throw here stays a defect.
-        const channels = yield* database.use((db) =>
-          listChannelsForUser(db, workspaceId, resolution.principal)
+        const page = channelPageQuery(new URL(request.url).searchParams)
+        if (page === 'invalid') return yield* invalid()
+        // Without `limit` the whole list answers as a bare array, as older clients read it.
+        if (!page) {
+          // The lookup was never inside the route's try: a throw here stays a defect.
+          const channels = yield* database.use((db) =>
+            listChannelsForUser(db, workspaceId, resolution.principal)
+          )
+          return workspaceJsonResponse(channels, resolution, request, {
+            headers: { 'cache-control': 'private, no-store' },
+          })
+        }
+        const listed = yield* database.use((db) =>
+          listChannelsForUserPage(db, workspaceId, resolution.principal, page)
         )
-        return workspaceJsonResponse(channels, resolution, request, {
-          headers: { 'cache-control': 'private, no-store' },
-        })
+        return workspaceJsonResponse(
+          {
+            channels: listed.channels,
+            nextAfter: listed.nextAfter?.id ?? null,
+          } satisfies ApiChannelPageResponse,
+          resolution,
+          request,
+          { headers: { 'cache-control': 'private, no-store' } }
+        )
       })
     ),
     { request, mapping: channelRouteMapping(request) }

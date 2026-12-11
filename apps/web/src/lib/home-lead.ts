@@ -1,8 +1,8 @@
 /*
- * Lead approvals across the workspace for Home. Each conversation's latest lead
- * turn is read the way the Threads panel reads it (`getChannelLeadTurns`, then
- * the turn's events from the machine), and the same `pendingLeadApprovals`
- * selector picks what still waits on the owner.
+ * Lead approvals across the workspace for Home. One workspace-scoped read names the conversations
+ * whose latest lead turn waits on the owner (`getAwaitingLeadTurns`); each such turn's events are
+ * then read from the machine, the way the Threads panel reads them, and the same
+ * `pendingLeadApprovals` selector picks what still waits.
  */
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
@@ -21,37 +21,31 @@ export type HomeLeadApproval = Readonly<{
 }>
 
 const LEAD = 'lead:'
-/** Conversations checked per read; the most recently active first. */
-const MAX_CHANNELS = 20
 const MAX_EVENT_PAGES = 10
 
-type LeadClient = Pick<AgentHqApiClient, 'getChannelLeadTurns' | 'leadTurnEvents'>
+type LeadClient = Pick<AgentHqApiClient, 'getAwaitingLeadTurns' | 'leadTurnEvents'>
 
 /**
- * Reads every active conversation's waiting lead approvals (or only those in `only`, which a
- * change-triggered refresh uses); a conversation that fails is skipped.
+ * The waiting lead approvals across the workspace's active conversations: one read of the turns
+ * that await the owner, then each waiting turn's events. A turn whose events fail is skipped; a
+ * failed workspace read throws, so the caller keeps what it showed.
  */
 export async function readHomeLeadApprovals(
   client: LeadClient,
   workspaceId: string,
-  channels: readonly Pick<ChannelSummary, 'id' | 'title' | 'lifecycleState' | 'updatedAt'>[],
-  options: Readonly<{ only?: ReadonlySet<string> }> = {}
+  channels: readonly Pick<ChannelSummary, 'id' | 'title' | 'lifecycleState'>[]
 ): Promise<HomeLeadApproval[]> {
-  const active = channels
-    .filter(
-      (channel) =>
-        channel.lifecycleState === 'active' && (!options.only || options.only.has(channel.id))
-    )
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, MAX_CHANNELS)
+  const titles = new Map(
+    channels
+      .filter((channel) => channel.lifecycleState === 'active')
+      .map((channel) => [channel.id, channel.title] as const)
+  )
+  const { leadTurns } = await client.getAwaitingLeadTurns(workspaceId)
   const found = await Promise.all(
-    active.map(async (channel) => {
+    leadTurns.map(async (turn) => {
+      const channelTitle = titles.get(turn.channelId)
+      if (channelTitle === undefined) return []
       try {
-        const { leadTurns } = await client.getChannelLeadTurns(workspaceId, channel.id, {
-          limit: 1,
-        })
-        const turn = leadTurns?.[0]
-        if (!turn || turn.state !== 'awaiting_input' || !turn.dispatchId) return []
         const source = client.leadTurnEvents(workspaceId, {
           dispatchId: turn.dispatchId,
           messageId: turn.messageId,
@@ -66,9 +60,9 @@ export async function readHomeLeadApprovals(
           after = read.nextSeq
         }
         return pendingLeadApprovals(events).map((approval) => ({
-          channelId: channel.id,
-          channelTitle: channel.title,
-          dispatchId: turn.dispatchId!,
+          channelId: turn.channelId,
+          channelTitle,
+          dispatchId: turn.dispatchId,
           messageId: turn.messageId,
           ...approval,
         }))

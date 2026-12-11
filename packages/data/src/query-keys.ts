@@ -65,6 +65,8 @@ export const channelQueryKeys = {
   detail: (workspaceId: string, channelId: string) =>
     ['workspaces', workspaceId, 'channels', 'detail', channelId] as const,
   list: (workspaceId: string) => ['workspaces', workspaceId, 'channels', 'list'] as const,
+  /** Message activity: a local cue that message events refresh, never a server read. */
+  activity: (workspaceId: string) => ['workspaces', workspaceId, 'channels', 'activity'] as const,
 }
 
 export const projectQueryKeys = {

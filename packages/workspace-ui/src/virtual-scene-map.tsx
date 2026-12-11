@@ -15,6 +15,7 @@ import {
   settledConversationPage,
   settledData,
   useAgentListQuery,
+  useChannelActivityQuery,
   useChannelListQuery,
   useReadStateQuery,
   useWorkspaceBootstrapQuery,
@@ -134,6 +135,7 @@ export function VirtualSceneMap(props: {
     userId: () => settledData(bootstrap)?.principal.userId,
   })
   const channels = useChannelListQuery(props.client, workspaceId)
+  const activity = useChannelActivityQuery(workspaceId)
   const agentsQuery = useAgentListQuery(props.client, workspaceId)
   const audienceEpoch = useWorkspaceState(
     (state) => state.conversationAudienceEpochs[workspaceId() ?? ''] ?? 0
@@ -178,11 +180,13 @@ export function VirtualSceneMap(props: {
     () => {
       if (!active()) return
       void tick()
-      // Every message and channel event, and every resync, refetches the conversation list, so the
-      // map re-reads lead turns then too: a turn started from Agent view shows up without waiting
-      // for the next tick, and a replay or resync converges the map with the durable state (#27).
-      // The fetch time, not the list: a refetch that changes no channel keeps the same list.
+      // Every channel event and every resync refetches the conversation list, and every message
+      // event refreshes the activity cue, so the map re-reads lead turns then too: a turn started
+      // from Agent view shows up without waiting for the next tick, and a replay or resync
+      // converges the map with the durable state (#27). The fetch time, not the list: a refetch
+      // that changes no channel keeps the same list.
       void channels.dataUpdatedAt
+      void activity.dataUpdatedAt
       return { id: workspaceId(), focused: focus() }
     },
     (input) => {

@@ -63,6 +63,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdContentRefsRouteImport } from './rou
 import { Route as ApiV1WorkspacesWorkspaceIdEventsRouteImport } from './routes/api/v1/workspaces/$workspaceId/events'
 import { Route as ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRouteImport } from './routes/api/v1/workspaces/$workspaceId/group-agent-candidates'
 import { Route as ApiV1WorkspacesWorkspaceIdInvitationsRouteImport } from './routes/api/v1/workspaces/$workspaceId/invitations'
+import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns'
 import { Route as ApiV1WorkspacesWorkspaceIdMembersRouteImport } from './routes/api/v1/workspaces/$workspaceId/members'
 import { Route as ApiV1WorkspacesWorkspaceIdPortableExportRouteImport } from './routes/api/v1/workspaces/$workspaceId/portable-export'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects'
@@ -424,6 +425,12 @@ const ApiV1WorkspacesWorkspaceIdInvitationsRoute =
     path: '/api/v1/workspaces/$workspaceId/invitations',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1WorkspacesWorkspaceIdLeadTurnsRoute =
+  ApiV1WorkspacesWorkspaceIdLeadTurnsRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/lead-turns',
+    path: '/api/v1/workspaces/$workspaceId/lead-turns',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdMembersRoute =
   ApiV1WorkspacesWorkspaceIdMembersRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/members',
@@ -486,9 +493,9 @@ const ApiV1WorkspacesWorkspaceIdContentRefsContentIdRoute =
   } as any)
 const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute =
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteImport.update({
-    id: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId',
-    path: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId',
-    getParentRoute: () => rootRouteImport,
+    id: '/$intentId',
+    path: '/$intentId',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdLeadTurnsRoute,
   } as any)
 const ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute =
   ApiV1WorkspacesWorkspaceIdMessagesMessageIdRouteImport.update({
@@ -905,6 +912,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/group-agent-candidates': typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
   '/api/v1/workspaces/$workspaceId/portable-export': typeof ApiV1WorkspacesWorkspaceIdPortableExportRoute
   '/api/v1/workspaces/$workspaceId/projects': typeof ApiV1WorkspacesWorkspaceIdProjectsRouteWithChildren
@@ -1029,6 +1037,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/group-agent-candidates': typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
   '/api/v1/workspaces/$workspaceId/portable-export': typeof ApiV1WorkspacesWorkspaceIdPortableExportRoute
   '/api/v1/workspaces/$workspaceId/projects': typeof ApiV1WorkspacesWorkspaceIdProjectsRouteWithChildren
@@ -1155,6 +1164,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/group-agent-candidates': typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
   '/api/v1/workspaces/$workspaceId/portable-export': typeof ApiV1WorkspacesWorkspaceIdPortableExportRoute
   '/api/v1/workspaces/$workspaceId/projects': typeof ApiV1WorkspacesWorkspaceIdProjectsRouteWithChildren
@@ -1281,6 +1291,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/group-agent-candidates'
     | '/api/v1/workspaces/$workspaceId/invitations'
+    | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
     | '/api/v1/workspaces/$workspaceId/portable-export'
     | '/api/v1/workspaces/$workspaceId/projects'
@@ -1405,6 +1416,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/group-agent-candidates'
     | '/api/v1/workspaces/$workspaceId/invitations'
+    | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
     | '/api/v1/workspaces/$workspaceId/portable-export'
     | '/api/v1/workspaces/$workspaceId/projects'
@@ -1530,6 +1542,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/group-agent-candidates'
     | '/api/v1/workspaces/$workspaceId/invitations'
+    | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
     | '/api/v1/workspaces/$workspaceId/portable-export'
     | '/api/v1/workspaces/$workspaceId/projects'
@@ -1639,13 +1652,13 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdEventsRoute: typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute: typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute
   ApiV1WorkspacesWorkspaceIdInvitationsRoute: typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
+  ApiV1WorkspacesWorkspaceIdLeadTurnsRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdMembersRoute: typeof ApiV1WorkspacesWorkspaceIdMembersRoute
   ApiV1WorkspacesWorkspaceIdPortableExportRoute: typeof ApiV1WorkspacesWorkspaceIdPortableExportRoute
   ApiV1WorkspacesWorkspaceIdProjectsRoute: typeof ApiV1WorkspacesWorkspaceIdProjectsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdReadStateRoute: typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
   ApiV1WorkspacesWorkspaceIdSearchRoute: typeof ApiV1WorkspacesWorkspaceIdSearchRoute
   ApiV1WorkspacesWorkspaceIdTasksRoute: typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
-  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren
   ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute: typeof ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute
   ApiV1WorkspacesWorkspaceIdRelayKeyringRoute: typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRoute
   ApiV1WorkspacesWorkspaceIdRelayPresenceRoute: typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
@@ -2048,6 +2061,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/workspaces/$workspaceId/lead-turns': {
+      id: '/api/v1/workspaces/$workspaceId/lead-turns'
+      path: '/api/v1/workspaces/$workspaceId/lead-turns'
+      fullPath: '/api/v1/workspaces/$workspaceId/lead-turns'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/workspaces/$workspaceId/members': {
       id: '/api/v1/workspaces/$workspaceId/members'
       path: '/api/v1/workspaces/$workspaceId/members'
@@ -2120,10 +2140,10 @@ declare module '@tanstack/solid-router' {
     }
     '/api/v1/workspaces/$workspaceId/lead-turns/$intentId': {
       id: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId'
-      path: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId'
+      path: '/$intentId'
       fullPath: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRoute
     }
     '/api/v1/workspaces/$workspaceId/messages/$messageId': {
       id: '/api/v1/workspaces/$workspaceId/messages/$messageId'
@@ -2774,6 +2794,39 @@ const ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren =
     ApiV1WorkspacesWorkspaceIdInvitationsRouteChildren,
   )
 
+interface ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren {
+  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute
+  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute
+}
+
+const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren: ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren =
+  {
+    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute:
+      ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute,
+    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute:
+      ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute,
+  }
+
+const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren =
+  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute._addFileChildren(
+    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren,
+  )
+
+interface ApiV1WorkspacesWorkspaceIdLeadTurnsRouteChildren {
+  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren
+}
+
+const ApiV1WorkspacesWorkspaceIdLeadTurnsRouteChildren: ApiV1WorkspacesWorkspaceIdLeadTurnsRouteChildren =
+  {
+    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute:
+      ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren,
+  }
+
+const ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren =
+  ApiV1WorkspacesWorkspaceIdLeadTurnsRoute._addFileChildren(
+    ApiV1WorkspacesWorkspaceIdLeadTurnsRouteChildren,
+  )
+
 interface ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersRouteChildren {
   ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersUserIdRoute: typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersUserIdRoute
 }
@@ -2909,24 +2962,6 @@ const ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren =
     ApiV1WorkspacesWorkspaceIdTasksRouteChildren,
   )
 
-interface ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren {
-  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute
-  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute
-}
-
-const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren: ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren =
-  {
-    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute:
-      ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute,
-    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute:
-      ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute,
-  }
-
-const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren =
-  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute._addFileChildren(
-    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren,
-  )
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   RemoteRoute: RemoteRouteWithChildren,
@@ -2974,6 +3009,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute,
   ApiV1WorkspacesWorkspaceIdInvitationsRoute:
     ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren,
+  ApiV1WorkspacesWorkspaceIdLeadTurnsRoute:
+    ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren,
   ApiV1WorkspacesWorkspaceIdMembersRoute:
     ApiV1WorkspacesWorkspaceIdMembersRoute,
   ApiV1WorkspacesWorkspaceIdPortableExportRoute:
@@ -2985,8 +3022,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiV1WorkspacesWorkspaceIdSearchRoute: ApiV1WorkspacesWorkspaceIdSearchRoute,
   ApiV1WorkspacesWorkspaceIdTasksRoute:
     ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren,
-  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute:
-    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren,
   ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute:
     ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute,
   ApiV1WorkspacesWorkspaceIdRelayKeyringRoute:
