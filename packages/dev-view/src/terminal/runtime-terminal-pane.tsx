@@ -270,6 +270,11 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
   const [harnessAgent, setHarnessAgent] = createSignal<
     Readonly<{ terminal: TerminalRecord; agent: CliAgent }> | undefined
   >()
+  /**
+   * The terminal whose host run has been read at least once: until then it may be an agent the
+   * host is starting (a new session's harness and its first prompt), not a new terminal session.
+   */
+  const [harnessChecked, setHarnessChecked] = createSignal<TerminalRecord>()
   /** The pane has shown the host's harness, so a later report of no agent means it quit. */
   let programShown = false
   /** What the pane last reported running, so a harness read that lands mid-run counts as shown. */
@@ -288,6 +293,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       terminalId: terminal.id,
     }).then((agent) => {
       if (!mounted || readyState()?.terminal !== terminal) return
+      setHarnessChecked(terminal)
       // A read that finds nothing never takes away what an earlier read found.
       if (!agent && untrack(harnessAgent)?.terminal === terminal) return
       setHarnessAgent(agent ? { terminal, agent } : undefined)
@@ -633,6 +639,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                   }}
                   {...(programAgent() ? { agentProgram: programAgent()! } : {})}
                   {...(remembered ? { rememberedAgent: remembered } : {})}
+                  sessionTipsReady={!remembered && harnessChecked() === shown().terminal}
                   onRunningCommand={(running) => {
                     reportTerminalCommand(untrack(shown).terminal.id, running)
                     probeRunningCommand(running)

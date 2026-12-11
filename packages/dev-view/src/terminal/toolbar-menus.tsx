@@ -36,7 +36,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
-import type { CliAgent } from './agents'
+import { commandProgramName, type CliAgent } from './agents'
 
 export type TerminalLaunchOptions = Readonly<{
   /** This machine's CLI agents; read each time the menu opens. */
@@ -78,6 +78,11 @@ function agentTone(status: LaunchMenuAgent['status']): StatusTone {
     default:
       return 'info'
   }
+}
+
+/** A harness's launch command as one word, the program typed: `claude`, not its flags. */
+export function launchWord(command: string): string {
+  return commandProgramName(command) ?? command.trim().split(/\s+/)[0] ?? command
 }
 
 /**
@@ -213,8 +218,9 @@ export function LaunchMenu(
                   >
                     <HarnessMark harnessId={harness().id} name={harness().name} class="size-4" />
                     <span class="min-w-0 flex-1 truncate">{harness().name}</span>
+                    {/* The one word typed to start it; the full command line is the tooltip. */}
                     <Text variant="code" tone="muted">
-                      {harness().command}
+                      {launchWord(harness().command)}
                     </Text>
                   </DropdownMenuItem>
                 )}

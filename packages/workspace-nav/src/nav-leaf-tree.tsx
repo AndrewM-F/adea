@@ -26,6 +26,7 @@ import {
   reuseGrouping,
   navTimeAgo,
   leafStatusLabel,
+  leafNeedsYou,
   projectCollapsedSummary,
   sameProjectRow,
   type LeafStatus,
@@ -359,7 +360,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             </>
           }
         >
-          <Show when={leaf().status === 'running' || leaf().status === 'needs_you'}>
+          <Show when={leaf().status === 'running' || leafNeedsYou(leaf())}>
             <span class="flex items-center">
               <LeafStatusIcon
                 status={leaf().status}
@@ -546,7 +547,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 const labelled = createMemo(() => leafGroups(rest()))
                 const createLabel = () => props.adapter.createLeafLabel(group().project)
                 const summary = () => projectCollapsedSummary(group().project)
-                const needing = () => group().leaves.filter((leaf) => leaf.status === 'needs_you')
+                const needing = () => group().leaves.filter(leafNeedsYou)
                 const projectLabel = () => props.adapter.projectLabel(group().project)
                 const tooltips = () => props.tooltips !== false
                 // The project's own buttons mount on first use of the row (see row-actions).

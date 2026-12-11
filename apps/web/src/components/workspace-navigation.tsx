@@ -1881,10 +1881,24 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // One navigation carries the app switch and the Dev deep-link params, so
   // the request wins over whatever selection the URL held; Dev View resolves
   // it and reports back through `applyDevSelection` like any deep link.
-  const openDevSession = (target: { runtimeSessionId: string; projectId?: string }) => {
+  const openDevSession = (target: {
+    runtimeSessionId: string
+    projectId?: string
+    terminalId?: string
+  }) => {
     const destination = resolveWorkspaceApp(railPreferences(), 'dev')
     if (destination?.id !== 'dev') return
     workspaceStore.getState().setGlobalPanel(null)
+    // The Dev view shows the session as a tab click does and focuses the pane that waits.
+    void import('@adea-ai/dev-view/home-sources').then(({ requestDevSessionOpen }) =>
+      requestDevSessionOpen({
+        runtimeSessionId: target.runtimeSessionId,
+        ...(target.projectId !== undefined ? { projectId: target.projectId } : {}),
+        ...(target.terminalId !== undefined ? { terminalId: target.terminalId } : {}),
+      })
+    )
+    // Already in the Dev view: no navigation, so nothing but the session on show changes.
+    if (activeAppId() === 'dev' && !designerActive()) return
     setRoomDesignerEnabled(false)
     setCharacterDesignerEnabled(false)
     void navigate({

@@ -53,6 +53,32 @@ export function defaultRun(
   }
 }
 
+/** `DevPullRun` that does not block the shell while git talks to the remote. */
+export type DevPullRunAsync = (
+  command: string,
+  args: readonly string[],
+  cwd: string
+) => Promise<{ status: number; output: string }>
+
+/** `defaultRun` off the main thread: the status poll fetches, which can take seconds. */
+export async function defaultRunAsync(
+  command: string,
+  args: readonly string[],
+  cwd: string
+): Promise<{ status: number; output: string }> {
+  try {
+    const child = Bun.spawn([command, ...args], { cwd, stdout: 'pipe', stderr: 'pipe' })
+    const [stdout, stderr, status] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    return { status, output: `${stdout}${stderr}` }
+  } catch (error) {
+    return { status: 1, output: error instanceof Error ? error.message : 'spawn failed' }
+  }
+}
+
 /** The seven characters git prints for a commit; the dialog shows the same. */
 function short(sha: string): string {
   return sha.slice(0, 7)
@@ -182,8 +208,35 @@ export function devPullStatus(input: {
   if (env.ADEA_DEV_WORKTREE !== '1')
     return { message: 'This build is not the managed developer app.' }
   const fetched = run('git', ['fetch', 'origin', 'main'], checkout)
+  return countBehind(fetched, () =>
+    run('git', ['rev-list', '--count', 'HEAD..origin/main'], checkout)
+  )
+}
+
+/**
+ * `devPullStatus` without blocking the shell: the app polls it for the updates badge, and the
+ * fetch can take seconds on a slow network.
+ */
+export async function devPullStatusAsync(input: {
+  run: DevPullRunAsync
+  checkout: string
+  env: DevPullEnv
+}): Promise<DevPullStatus> {
+  const { run, checkout, env } = input
+  if (env.ADEA_DEV_WORKTREE !== '1')
+    return { message: 'This build is not the managed developer app.' }
+  const fetched = await run('git', ['fetch', 'origin', 'main'], checkout)
+  if (fetched.status !== 0) return countBehind(fetched, () => fetched)
+  const counted = await run('git', ['rev-list', '--count', 'HEAD..origin/main'], checkout)
+  return countBehind(fetched, () => counted)
+}
+
+function countBehind(
+  fetched: { status: number; output: string },
+  count: () => { status: number; output: string }
+): DevPullStatus {
   if (fetched.status !== 0) return { message: `Fetch failed: ${lastLine(fetched.output)}` }
-  const counted = run('git', ['rev-list', '--count', 'HEAD..origin/main'], checkout)
+  const counted = count()
   if (counted.status !== 0) return { message: `Could not compare: ${lastLine(counted.output)}` }
   const behind = Number.parseInt(counted.output.trim(), 10)
   return Number.isFinite(behind) ? { behind } : { message: 'Could not compare with origin/main.' }

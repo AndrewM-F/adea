@@ -54,7 +54,7 @@ import type { NativeNotificationApi } from './notifications/harness-run-notifica
 import { readNotificationPreferences } from './notifications/notification-preferences'
 import type { CompletionSoundPlayer } from './notifications/completion-sound'
 import { isCompletionSound } from '@adea-ai/types/notification-preferences'
-import { defaultRun, devPullStatus, pullLatestMain } from './dev-pull'
+import { defaultRun, defaultRunAsync, devPullStatusAsync, pullLatestMain } from './dev-pull'
 import type { UiBridgeReply } from './dev-control/ui-bridge'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
@@ -1278,8 +1278,8 @@ export function createCommandSurface(
       }),
     // Read-only: how many commits origin/main is ahead, so Pull is offered only when it would move.
     desktop_dev_pull_status: () =>
-      devPullStatus({
-        run: defaultRun,
+      devPullStatusAsync({
+        run: defaultRunAsync,
         checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
         env: process.env,
       }),

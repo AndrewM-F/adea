@@ -66,6 +66,11 @@ export type NavLeaf = Readonly<{
    * asked for (a reply, an approval, a sign-in). Absent shows the status label alone.
    */
   statusDetail?: string
+  /**
+   * The person has seen this leaf's wait (Dev: focused the pane that needs them): it keeps its
+   * `needs_you` status but shows no dot and is not counted in "N needs you", as its tab shows none.
+   */
+  needsYouSeen?: boolean
   diff?: Readonly<{ added: number; removed: number }>
   pullRequest?: Readonly<{ number: number }>
   /**
@@ -197,13 +202,18 @@ export type ProjectSummary = Readonly<{
   idle: number
 }>
 
+/** A leaf that waits for the person and still shows it: its wait has not been seen. */
+export function leafNeedsYou(leaf: Pick<NavLeaf, 'status' | 'needsYouSeen'>): boolean {
+  return leaf.status === 'needs_you' && !leaf.needsYouSeen
+}
+
 export function projectSummary(project: Pick<NavProject, 'leaves'>): ProjectSummary {
   let needsYou = 0
   let running = 0
   let inReview = 0
   let idle = 0
   for (const leaf of project.leaves) {
-    if (leaf.status === 'needs_you') needsYou += 1
+    if (leaf.status === 'needs_you' && !leaf.needsYouSeen) needsYou += 1
     else if (leaf.status === 'running') running += 1
     else if (leaf.status === 'in_review') inReview += 1
     else idle += 1

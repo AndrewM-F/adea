@@ -206,7 +206,7 @@ export const VIEWER_REPOSITORIES_QUERY = `query($first: Int!, $after: String) {
       ownerAffiliations: [OWNER, COLLABORATOR]
       orderBy: { field: UPDATED_AT, direction: DESC }
     ) {
-      nodes { nameWithOwner url visibility updatedAt isFork }
+      nodes { nameWithOwner url visibility updatedAt isFork isArchived }
       pageInfo { hasNextPage endCursor }
     }
   }

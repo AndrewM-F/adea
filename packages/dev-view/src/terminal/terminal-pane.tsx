@@ -258,6 +258,11 @@ export type TerminalPaneProps = {
    */
   launchingHarness?: boolean
   /**
+   * False while the owner cannot yet tell this is a plain new terminal (it is still asking the
+   * host whether a harness runs here): the "New terminal session" card waits. Absent = ready.
+   */
+  sessionTipsReady?: boolean
+  /**
    * Attaches the pane to its terminal again with a fresh stream, typing `command` once it opens.
    * Absent where the pane cannot attach again (the fixture terminal).
    */
@@ -549,6 +554,11 @@ export function TerminalPane(props: TerminalPaneProps) {
     return block?.state === 'prompt' && block.id === launchPrompt()
   }
   const inTui = () => altScreen() || tuiRuns()
+  /**
+   * An agent or a TUI has the pane, full screen or drawn inline (Kiro Crew's REPL, Devin): it is
+   * shown as the program, edge to edge, never as a command block with a header and block actions.
+   */
+  const programOwnsPane = () => inTui() || runningAgent() !== undefined
   const toolbarAgent = createMemo(
     () =>
       runningAgent() ??
@@ -821,7 +831,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   }
 
   function onSurfaceMouseMove(event: MouseEvent): void {
-    if (!gridBlocks() || altScreen()) {
+    if (!gridBlocks() || programOwnsPane()) {
       if (hover()) setHover(undefined)
       return
     }
@@ -864,7 +874,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const stickyBlock = createMemo(() => {
     scrollVersion()
     blockVersion()
-    if (!gridBlocks() || altScreen()) return undefined
+    if (!gridBlocks() || programOwnsPane()) return undefined
     const top = terminal.buffer.active.viewportY
     const block = blockTracker.blockAt(top)
     return block && block.top < top && block.command ? block : undefined
@@ -1704,7 +1714,15 @@ export function TerminalPane(props: TerminalPaneProps) {
   // "New terminal session" (Warp's card): shown above the input of a terminal that has run nothing
   // yet, in ADEA view, unless turned off on this device.
   const [sessionTipsDismissed, setSessionTipsDismissed] = createSignal(sessionTipsHidden())
+  // A tab opened to start an agent (a command or a harness launch handed over as it opens) is not
+  // a new terminal session: the card would flash in before the command line reaches the shell.
+  const openedWithStartup = untrack(
+    () => Boolean(props.initialCommand) || props.launchingHarness === true
+  )
   const sessionTipsShown = () =>
+    !openedWithStartup &&
+    props.sessionTipsReady !== false &&
+    !props.rememberedAgent &&
     !sessionTipsDismissed() &&
     view() === 'adea' &&
     showCommandInput() &&
@@ -1737,6 +1755,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       aria-busy={launching() ? 'true' : undefined}
       data-block-density={appearance().blockDensity}
       data-alt-screen={altScreen() ? 'true' : undefined}
+      data-program-owns={programOwnsPane() ? 'true' : undefined}
       // Copy is the platform shortcut (no button): these expose its state to tests and tools.
       data-has-selection={hasSelection() ? 'true' : 'false'}
       data-copy-state={clipboardPresent().label}

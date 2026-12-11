@@ -161,6 +161,26 @@ describe('Needs you', () => {
       projectId: 'p1',
     })
   })
+
+  // Dec 11: a notification's Open focused a random pane of the session; it names the terminal
+  // whose program waits, so that pane takes focus.
+  test('Open names the terminal whose program waits', () => {
+    const asking = {
+      id: 'session:s3',
+      who: 'Pi',
+      title: 'Waiting for you',
+      since: '2026-12-11T19:00:00Z',
+      runtimeSessionId: 's3',
+      projectId: 'p1',
+      terminalId: 'term-pi',
+    }
+    const piDev: HomeDevSnapshot = { targets: new Map(), attention: [asking] }
+    expect(homeApprovalOpen('session:s3', piDev)).toEqual({
+      kind: 'session',
+      runtimeSessionId: 's3',
+      terminalId: 'term-pi',
+    })
+  })
 })
 
 describe('rows', () => {

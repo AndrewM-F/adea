@@ -45,6 +45,8 @@ export type HomeDevRow = Readonly<{
   review?: boolean
 }>
 
+export { requestDevSessionOpen, type DevOpenRequest } from './layout/open-request'
+
 /** Where a Home row opens. */
 export type HomeDevTarget =
   | Readonly<{ kind: 'session'; runtimeSessionId: string; projectId?: string }>

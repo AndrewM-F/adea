@@ -17,6 +17,11 @@ const colors = tileColors as Readonly<{
   default: TileColors
   shell: TileColors
   gloss: string
+  /**
+   * The colour a one-colour logo is drawn in when its own colour would vanish on the appearance's
+   * surface (OpenCode's black mark in dark mode, a white mark in light mode).
+   */
+  monoMark: Readonly<Record<TileAppearance, string>>
   /** Apps whose only logo is a dark one: their tile keeps the light surface in dark mode too. */
   lightSurface: readonly string[]
   /** Apps whose only logo is a white one: their tile keeps the dark surface in light mode too. */
@@ -100,6 +105,58 @@ export function glyphTileUrl(appId: string, glyph: GlyphTile): string {
   return url
 }
 
+const PAINT = /\b(fill|stroke|stop-color)="([^"]+)"/g
+const SHAPE = /<(path|circle|rect|polygon|polyline|ellipse|line)\b([^>]*)>/g
+
+/** A colour's relative luminance (0 black, 1 white), for #rgb/#rrggbb and black/white. */
+function luminance(color: string): number | undefined {
+  const name = color.toLowerCase()
+  if (name === 'black') return 0
+  if (name === 'white') return 1
+  let hex = color.replace(/^#/, '')
+  if (hex.length === 3) hex = [...hex].map((char) => char + char).join('')
+  if (!/^[0-9a-f]{6}$/i.test(hex)) return undefined
+  const channel = (offset: number) => {
+    const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+}
+
+/**
+ * Whether every colour an icon paints is too dark for a dark surface (or too light for a light
+ * one): a one-colour logo such as OpenCode's black mark, which would vanish. A shape with no fill
+ * paints black. Logos with any colour of their own are left as they are.
+ */
+export function iconVanishesOn(body: string, appearance: TileAppearance): boolean {
+  const painted: (number | undefined)[] = [...body.matchAll(PAINT)]
+    .map((match) => match[2]!)
+    .filter((color) => !['none', 'transparent', 'currentColor'].includes(color))
+    .filter((color) => !color.startsWith('url('))
+    .map(luminance)
+  // A shape that names no fill paints black.
+  if ([...body.matchAll(SHAPE)].some((match) => !/\bfill=/.test(match[2] ?? ''))) painted.push(0)
+  if (painted.length === 0) return false
+  return painted.every(
+    (value) => value !== undefined && (appearance === 'dark' ? value < 0.06 : value > 0.85)
+  )
+}
+
+/**
+ * The icon's body as drawn on `appearance`: a one-colour logo that would vanish there is painted
+ * in the appearance's mark colour instead; any other is unchanged.
+ */
+export function iconBodyFor(body: string, appearance: TileAppearance): string {
+  if (!iconVanishesOn(body, appearance)) return body
+  const mark = escape(colors.monoMark[appearance])
+  const painted = body.replace(PAINT, (whole, attribute: string, color: string) =>
+    color === 'none' || color === 'transparent' || color.startsWith('url(')
+      ? whole
+      : `${attribute}="${mark}"`
+  )
+  return `<g fill="${mark}">${painted}</g>`
+}
+
 const escape = (value: string) =>
   value.replace(/[&<>"]/g, (char) => `&${{ '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot' }[char]};`)
 
@@ -129,7 +186,7 @@ export function colorIconUrl(
   const key = `icon|${appearance}|${appId}`
   const cached = urls.get(key)
   if (cached) return cached
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${escape(icon.viewBox)}">${icon.body}</svg>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${escape(icon.viewBox)}">${iconBodyFor(icon.body, appearance)}</svg>`
   const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
   urls.set(key, url)
   return url
@@ -144,7 +201,8 @@ export function colorTileUrl(
   const key = `tile|${appearance}|${appId}`
   const cached = urls.get(key)
   if (cached) return cached
-  const surface = colors.surface[tileSurface(appId, appearance)]
+  const surfaceAppearance = tileSurface(appId, appearance)
+  const surface = colors.surface[surfaceAppearance]
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">` +
     `<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1">` +
@@ -153,7 +211,7 @@ export function colorTileUrl(
     `</linearGradient></defs>` +
     `<path d="${SQUIRCLE_PATH}" fill="url(#t)"/>` +
     `<path d="${SQUIRCLE_PATH}" fill="none" stroke="${escape(surface.border)}" stroke-width="0.8" transform="translate(0.3 0.3) scale(0.975)"/>` +
-    `<svg x="5" y="5" width="14" height="14" viewBox="${escape(icon.viewBox)}">${icon.body}</svg>` +
+    `<svg x="5" y="5" width="14" height="14" viewBox="${escape(icon.viewBox)}">${iconBodyFor(icon.body, surfaceAppearance)}</svg>` +
     `</svg>`
   const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
   urls.set(key, url)

@@ -16,10 +16,12 @@ const HIDDEN_KEY = 'adea:terminal-session-tips:v1'
 
 /** The shortcuts a new terminal session lists, in this order. */
 const TIP_SHORTCUTS = [
-  'dev.new-terminal',
   'dev.split-right',
   'dev.split-down',
   'dev.float-pane',
+  'dev.zoom-pane',
+  'dev.close-pane',
+  'dev.new-terminal',
   'dev.terminal-search',
   'app.search',
 ]

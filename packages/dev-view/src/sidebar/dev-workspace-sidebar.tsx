@@ -124,6 +124,7 @@ import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popo
 import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
 import { DevSessionTabs, type DevSessionTab, type DevSessionTabPane } from './session-tabs'
+import { createTabOrder } from './tab-order'
 import { ExecutionModeMark, type ExecutionModeDescription } from '../execution-mode'
 import { NewSessionMenu, type NewSessionModeMenu } from './new-session-menu'
 import { ProjectLocationIcon } from './project-location-icon'
@@ -2888,6 +2889,45 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       reportNeedsYou(waiting)
     }
   )
+  /**
+   * The sidebar's tree with each wait the person has seen marked so (`needsYouSeen`): its row
+   * drops the dot and "N needs you" stops counting it, as its tab already does. A wait counts as
+   * seen only when every session behind the row has been seen.
+   */
+  const navTree = createMemo(() => {
+    const tree = source().tree
+    const seenWait = (leaf: NavLeaf) =>
+      leaf.status === 'needs_you' &&
+      !needsYouUnseen(
+        source()
+          .targets.get(leaf.id)
+          ?.sessions.map((session) => session.id) ?? []
+      )
+    const changed = tree.workspaces.some((workspace) =>
+      (workspace.projects ?? []).some((project) => project.leaves.some(seenWait))
+    )
+    if (!changed) return tree
+    return {
+      ...tree,
+      workspaces: tree.workspaces.map((workspace) =>
+        workspace.projects
+          ? {
+              ...workspace,
+              projects: workspace.projects.map((project) =>
+                project.leaves.some(seenWait)
+                  ? {
+                      ...project,
+                      leaves: project.leaves.map((leaf) =>
+                        seenWait(leaf) ? { ...leaf, needsYouSeen: true } : leaf
+                      ),
+                    }
+                  : project
+              ),
+            }
+          : workspace
+      ),
+    }
+  })
   /** The row of another folder of a project that the person picked last, when they did. */
   const [pickedRowId, setPickedRowId] = createSignal<string>()
   /**
@@ -3041,11 +3081,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const live = new Set(sessionLeavesOf(project).map((leaf) => leaf.id))
     return project.leaves.filter((leaf) => live.has(leaf.id) || closedWorktreeTab(leaf))
   }
+  const tabOrder = createTabOrder()
   const sessionTabs = createMemo<readonly DevSessionTab[]>(() => {
     const project = selectedNavProject()
     if (!project) return []
     const renamed = new Set(marks().renamedLeaves)
-    return tabLeavesOf(project).map((leaf): DevSessionTab => {
+    // Tabs keep their places and a new one opens at the right end, whatever the sidebar's
+    // activity order does.
+    const leaves = tabLeavesOf(project)
+    const byId = new Map(leaves.map((leaf) => [leaf.id, leaf]))
+    const ordered = tabOrder
+      .arrange(
+        project.id,
+        leaves.map((leaf) => leaf.id)
+      )
+      .map((id) => byId.get(id)!)
+    return ordered.map((leaf): DevSessionTab => {
       if (closedWorktreeTab(leaf)) {
         const record = source().targets.get(leaf.id)?.worktree
         const branch = record?.branchRef ?? record?.headRef
@@ -3390,7 +3441,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 top={
                   <WorkspaceNav
                     label={props.navigationLabel ?? 'Workspaces'}
-                    tree={source().tree}
+                    tree={navTree()}
                     adapter={adapter}
                     groupBy={groupBy()}
                     onGroupByChange={(mode) =>

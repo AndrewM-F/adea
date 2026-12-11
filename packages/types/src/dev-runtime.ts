@@ -588,6 +588,8 @@ export type GitHubRepositorySummary = Readonly<{
   visibility: 'public' | 'private' | 'internal'
   updatedAt: string
   isFork: boolean
+  /** The provider archived it (read-only): Source control lists it below its group's line. */
+  archived?: boolean
   observedAt: string
 }>
 
@@ -4493,7 +4495,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['nameWithOwner', 'url', 'visibility', 'updatedAt', 'isFork', 'observedAt'],
-      [],
+      ['archived'],
       path
     )
     stringValue(item.nameWithOwner, `${path}.nameWithOwner`, 1, 201)
@@ -4501,6 +4503,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
     literal(item.visibility, ['public', 'private', 'internal'], `${path}.visibility`)
     timestamp(item.updatedAt, `${path}.updatedAt`)
     if (typeof item.isFork !== 'boolean') fail(`${path}.isFork`, 'expected boolean')
+    if (item.archived !== undefined && typeof item.archived !== 'boolean')
+      fail(`${path}.archived`, 'expected boolean')
     timestamp(item.observedAt, `${path}.observedAt`)
     return value
   }
