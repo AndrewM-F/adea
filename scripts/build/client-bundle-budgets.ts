@@ -610,18 +610,29 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // app view is its own lazy chunk. These caps grow by exactly those deltas, so the headroom stays
 // what it was. Dev utility panes is unrelated: main 52931ae already measures 512,718 / 180,831 in
 // a local build, over its cap, and that cap now covers it.
+//
+// Re-measured Dec 11 2026 for the terminal app catalog (dev-view terminal/programs.ts and the
+// thesvg-color subset), against main b7704d5, which measures 7,884,807 raw / 2,657,476 gzip:
+//   total      8,209,377 raw / 2,774,730 gzip / 684 files (+324,570 / +117,254, no new files)
+//   Dev View shell 497,629 / 182,255, Dev terminal 1,103,066 / 347,900, Dev editor 877,869 /
+//   306,843 (each +26,355 raw / about +9,220 gzip)
+// The Dev routes carry the command table that names about 1,150 terminal programs (sbx, kubectl
+// helpers, frameworks, test runners, package managers, monitors, network and secret tools). The
+// total also counts 221 more brand logos in the on-demand app icon chunk, which loads only when a
+// tile draws one; logos over about 1.8 KB gzip, and dark-on-dark or empty ones, became Lucide glyph
+// tiles instead. Each cap grows by exactly those deltas, so the headroom stays what it was.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 7_987_000, gzipBytes: 2_688_000, fileCount: 692 },
+  total: { rawBytes: 8_312_000, gzipBytes: 2_806_000, fileCount: 692 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 15_040, gzipBytes: 5_600 },
-    devShell: { rawBytes: 482_800, gzipBytes: 176_900 },
+    devShell: { rawBytes: 509_200, gzipBytes: 186_200 },
     devUtilityPanes: { rawBytes: 512_800, gzipBytes: 180_900 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_100_000, gzipBytes: 345_700 },
-    devEditor: { rawBytes: 870_600, gzipBytes: 304_000 },
+    devTerminal: { rawBytes: 1_127_000, gzipBytes: 355_000 },
+    devEditor: { rawBytes: 897_000, gzipBytes: 313_300 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }
