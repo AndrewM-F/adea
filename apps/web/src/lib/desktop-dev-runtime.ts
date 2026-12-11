@@ -105,6 +105,28 @@ const STATUS_INVALIDATED_REASONS: ReadonlySet<string> = new Set([
   'stopped',
 ])
 
+/** The most changed directories one decoded event keeps; past it, or malformed, it says `all`. */
+const STATUS_INVALIDATED_DIRECTORIES_MAX = 256
+const STATUS_INVALIDATED_DIRECTORY_LENGTH_MAX = 4_096
+
+/**
+ * The changed directories an event names. They only narrow what a pane re-lists, so a malformed
+ * or oversized value widens to `all` (re-list everything) instead of dropping the invalidation.
+ * An absent one stays absent, which consumers read as `all` too.
+ */
+function decodeChangedDirectories(value: unknown): readonly string[] | 'all' {
+  if (
+    !Array.isArray(value) ||
+    value.length > STATUS_INVALIDATED_DIRECTORIES_MAX ||
+    !value.every(
+      (directory) =>
+        typeof directory === 'string' && directory.length <= STATUS_INVALIDATED_DIRECTORY_LENGTH_MAX
+    )
+  )
+    return 'all'
+  return [...(value as string[])]
+}
+
 /**
  * Structural guard for the SSE event payload. Transport bytes are untrusted:
  * a payload that does not carry the four typed fields is dropped, never
@@ -127,6 +149,9 @@ export function decodeStatusInvalidated(value: unknown): DevGitStatusInvalidated
     generation: candidate.generation,
     revision: candidate.revision,
     reason: candidate.reason as DevGitStatusInvalidated['reason'],
+    ...(candidate.directories === undefined
+      ? {}
+      : { directories: decodeChangedDirectories(candidate.directories) }),
   }
 }
 

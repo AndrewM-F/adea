@@ -269,7 +269,7 @@ try {
   const chat = measureChatBudgets()
   if (chat.status !== 'passed') throw new Error(`chat budgets failed: ${chat.problems.join('; ')}`)
   console.log(
-    `Chat transcript budgets passed: initial graph ${chat.initialGraphMs}ms for ${chat.windowEvents} events / ${chat.initialRows} rows (budget ${chat.initialGraphBudgetMs}ms); streamed delta p95 ${chat.streamDeltaP95Ms}ms, max ${chat.streamDeltaMaxMs}ms over ${chat.streamedDeltas} deltas (budget ${chat.streamDeltaP95BudgetMs}ms p95; one-frame target ${chat.streamDeltaFrameTargetMs}ms ${chat.streamDeltaFrameTargetMet ? 'met' : 'not met'})`
+    `Chat transcript budgets passed: initial graph ${chat.initialGraphMs}ms for ${chat.windowEvents} events / ${chat.initialRows} rows (budget ${chat.initialGraphBudgetMs}ms); streamed delta p95 ${chat.streamDeltaP95Ms}ms, max ${chat.streamDeltaMaxMs}ms over ${chat.streamedDeltas} deltas (budget ${chat.streamDeltaP95BudgetMs}ms p95; one-frame target ${chat.streamDeltaFrameTargetMs}ms ${chat.streamDeltaFrameTargetMet ? 'met' : 'not met'}); painted frame p50 ${chat.frameP50Ms}ms, p95 ${chat.frameP95Ms}ms over ${chat.frames} frames (budget ${chat.frameP95BudgetMs}ms p95), at most ${chat.maxRefoldedTurns} turns refolded per frame (budget ${chat.refoldedTurnsBudget})`
   )
 
   const sortedDurations = rowDurationsMs.toSorted((left, right) => left - right)

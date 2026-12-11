@@ -132,14 +132,116 @@ describe('burst coalescing', () => {
     // The window elapses: exactly one invalidation, and nothing left scheduled.
     clock.advance(1)
     expect(clock.pendingTimers).toBe(0)
+    // The scripted events name no path, so the burst is not known path by path.
     expect(events).toEqual([
-      { worktreeId: 'wt-1', generation: 3, revision: 1, reason: 'tree_changed' },
+      {
+        worktreeId: 'wt-1',
+        generation: 3,
+        revision: 1,
+        reason: 'tree_changed',
+        directories: 'all',
+      },
     ])
     // Events landing after the tick start a NEW window.
     handle.fire()
     expect(clock.pendingTimers).toBe(1)
     clock.advance(STATUS_WATCHER_LIMITS.coalesceMs)
     expect(events.map((event) => event.reason)).toEqual(['tree_changed', 'tree_changed'])
+    watcher.stop()
+  })
+})
+
+describe('changed directories (#359)', () => {
+  function watching(limits = STATUS_WATCHER_LIMITS) {
+    const clock = manualClock()
+    const events: StatusWatchEvent[] = []
+    let onEvent: ((filename?: string | Buffer | null) => void) | undefined
+    let onFailed: (() => void) | undefined
+    const watcher = createWorktreeStatusWatcher({
+      worktreeId: 'wt-1',
+      generation: 3,
+      canonicalRoot: watcherRoot(),
+      onChange: (event) => events.push(event),
+      openWatcher: (handlers) => {
+        onEvent = handlers.onEvent
+        onFailed = handlers.onFailed
+        return { close: () => undefined }
+      },
+      now: clock.now,
+      schedule: clock.schedule,
+      limits,
+    })
+    watcher.start()
+    const burst = (...paths: Array<string | Buffer | null>) => {
+      for (const path of paths) onEvent?.(path)
+      clock.advance(limits.coalesceMs)
+      return events.at(-1)?.directories
+    }
+    const fire = (path: string) => onEvent?.(path)
+    return { watcher, events, burst, fire, fail: () => onFailed?.() }
+  }
+
+  test('an invalidation names the parent of every changed path, sorted, once each', () => {
+    const { watcher, events, burst } = watching()
+    expect(
+      burst(
+        'src/lib/a.ts',
+        'src/lib/b.ts',
+        'README.md',
+        'src\\win\\c.ts',
+        Buffer.from('docs/x.md'),
+        'src/lib',
+        '.git/index'
+      )
+    ).toEqual(['', '.git', 'docs', 'src', 'src/lib', 'src/win'])
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ reason: 'tree_changed', revision: 1 })
+    // The next window starts empty.
+    expect(burst('docs/y.md')).toEqual(['docs'])
+    // Dropped events add nothing: git's own object writes never name `.git/objects`.
+    expect(burst('.git/objects/ab/cdef', 'pkg/z.ts')).toEqual(['pkg'])
+    watcher.stop()
+  })
+
+  test('a burst not known path by path says all', () => {
+    const { watcher, burst } = watching()
+    // A platform event without a filename, or one naming the root itself.
+    expect(burst('src/a.ts', null)).toBe('all')
+    expect(burst('src/a.ts', '')).toBe('all')
+    expect(burst('src/a.ts', '/')).toBe('all')
+    watcher.stop()
+  })
+
+  test('past the directory limit an invalidation says all, and the next window narrows again', () => {
+    const limits = { ...STATUS_WATCHER_LIMITS, changedDirectoriesMax: 3 }
+    const { watcher, burst } = watching(limits)
+    expect(burst('a/1', 'b/1', 'c/1')).toEqual(['a', 'b', 'c'])
+    expect(burst('a/1', 'b/1', 'c/1', 'd/1')).toBe('all')
+    expect(burst('a/2')).toEqual(['a'])
+    expect(STATUS_WATCHER_LIMITS.changedDirectoriesMax).toBe(64)
+    watcher.stop()
+  })
+
+  test('manual, re-fence and degraded invalidations say all', () => {
+    const { watcher, events, fail } = watching()
+    watcher.invalidate()
+    watcher.refence(4)
+    fail()
+    expect(events.map((event) => [event.reason, event.directories])).toEqual([
+      ['tree_changed', 'all'],
+      ['refenced', 'all'],
+      ['degraded', 'all'],
+    ])
+    watcher.stop()
+  })
+
+  test('a window cut short by stop does not leak into the next one', () => {
+    const { watcher, events, fire, burst } = watching()
+    fire('old/a.ts')
+    watcher.stop()
+    watcher.start()
+    expect(burst('new/b.ts')).toEqual(['new'])
+    expect(events).toHaveLength(1)
     watcher.stop()
   })
 })

@@ -67,7 +67,7 @@ import {
   type PresentedTurn,
 } from './model/identity'
 import {
-  buildChatTurns,
+  createChatTurnFold,
   CHAT_ASSISTANT_TEXT_LIMIT,
   type ChatTurnApproval,
   type ChatTurnCall,
@@ -374,7 +374,12 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
     void props.resetKey
     return createChatPresentationIdentity()
   })
-  const projection = createMemo(() => identity().present(buildChatTurns(items())))
+  // The fold keeps the last pass's turns, so a streamed delta refolds only the turn it reaches.
+  const fold = createMemo(() => {
+    void props.resetKey
+    return createChatTurnFold()
+  })
+  const projection = createMemo(() => identity().present(fold().build(items())))
   // Drawn by key, not by object: each event re-projects the window into new
   // objects, but a turn, a segment and a line keep their DOM (and any selection,
   // focus or scroll anchor inside it) while only their content updates. The key
