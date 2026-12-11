@@ -9368,19 +9368,19 @@ unavailable runtime keeps the action inert while its tooltip explains how to
 enable it. Stop and cancel actions use shared destructive and outline button
 variants rather than private control colors, padding, or shape overrides.
 
-### Design app: canvases and design MCP servers
+### Design tools: design MCP servers for agents
 
-`dev.design.state` and `dev.design.save` serve the Design app (an optional App Library view). Its
-state is two lists, saved whole at `<data>/design/state.json`:
+`dev.design.state` and `dev.design.save` serve the Design tools section of Settings › Machines ›
+Connections. Its state is saved whole at `<data>/design/state.json`:
 
-- **Canvases.** A name, a provider (`claude-design`, `figma`, `canva`, `other`, read from the
-  link's host) and an https link. The view opens one in the built-in browser in lanes of its own
-  (`design:<workspaceId>` under project `adea:design`), so the Dev browser keeps its pages. Nothing
-  is fetched by the runtime: signing in happens in the page.
 - **Connections.** A design tool's MCP server: a harness-safe name, a Streamable HTTP endpoint
   (https, or http on loopback only, such as Figma's desktop server) and `agents`. Figma
   (`https://mcp.figma.com/mcp`) and Canva (`https://mcp.canva.com/mcp`) are offered by default;
   any other server can be added by URL.
+- **Canvases.** Legacy. The built-in Design app that listed Claude Design, Figma and Canva canvas
+  links is gone; the installed Design app (`adea.design`, an App Library module with its own
+  project sidecar and editor) replaces it. Saved canvases still decode and save unchanged so an
+  older state file keeps its connections, but nothing shows or opens them.
 
 Every connection with `agents: true` is handed to each harness launch next to Adea's own MCP
 servers (none): ACP harnesses get them in `session/new` as `{ type: 'http', name, url, headers: [] }`

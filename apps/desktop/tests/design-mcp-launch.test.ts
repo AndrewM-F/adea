@@ -1,4 +1,4 @@
-// The Design app's MCP servers reach the harnesses Adea launches: every ACP harness gets the stdio
+// Design tools' MCP servers reach the harnesses Adea launches: every ACP harness gets the stdio
 // ones in `session/new` and only those that take Streamable HTTP get the HTTP ones, Claude Code
 // gets them as its only `--mcp-config` servers, and terminal Claude Code and Codex get them as
 // per-launch flags. The saved state decodes strictly, so a damaged file hands no launch a server.

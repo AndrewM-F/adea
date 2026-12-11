@@ -1,4 +1,4 @@
 /*
- * Design app view public surface. Exported lazily from `@adea-ai/dev-view/design-app`.
+ * Design tools settings public surface. Exported lazily from `@adea-ai/dev-view/design-app`.
  */
-export { DesignApp, type DesignAppProps } from './app'
+export { DesignToolsSettings, type DesignToolsSettingsProps } from './design-tools-settings'

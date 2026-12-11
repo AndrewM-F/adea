@@ -6,7 +6,6 @@ import type { AppDefinition } from '@adea-ai/app-sdk/define'
 import { registerApps, registeredAppsSnapshot } from '@adea-ai/app-sdk/registry'
 
 import { agentApp } from './agent/app'
-import { designApp } from './design/app'
 import { devApp } from './dev/app'
 import { kanbanApp } from './kanban/app'
 import { sourceControlApp } from './source-control/app'
@@ -20,7 +19,6 @@ export const builtInApps: readonly AppDefinition[] = Object.freeze([
   kanbanApp,
   sourceControlApp,
   usageApp,
-  designApp,
 ])
 
 /** Registers the built-in apps once; later calls do nothing. */
