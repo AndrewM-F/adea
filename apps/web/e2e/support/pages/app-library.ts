@@ -1,13 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
 
-import {
-  workspaceApps,
-  type WorkspaceAppId,
-} from '../../../../../packages/workspace-ui/src/workspace-apps'
-
-/** Every app the App Library lists, from the app's own table. */
-export const allWorkspaceApps = workspaceApps
-
 /** The App Library page: enable, open and order the workspace's apps. */
 export class AppLibrary {
   readonly root: Locator
@@ -78,9 +70,10 @@ export class AppLibrary {
     await this.disable(name).waitFor()
   }
 
-  appName(id: WorkspaceAppId): string {
-    const app = workspaceApps.find((a) => a.id === id)
-    if (!app) throw new Error(`no workspace app ${id}`)
-    return app.name
+  /** Reads the running app's catalog without loading its renderer into Playwright's Node process. */
+  async appIds(): Promise<string[]> {
+    return this.root
+      .locator('.workspace-app-library__grid > [data-app-id]')
+      .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('data-app-id') ?? ''))
   }
 }
