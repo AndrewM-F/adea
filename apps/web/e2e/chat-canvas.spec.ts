@@ -15,6 +15,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { allowClipboard, clipboardText } from './helpers/clipboard'
 import { isResizeObserverLoopReport } from './support/console-guard'
 
+/**
+ * The code a block's body shows, in order. The plain renderer draws finished lines in chunks
+ * and the open line after them, each its own `code` element, so the source is their text joined.
+ */
+const shownCode = (body: Locator) =>
+  body.locator('code').evaluateAll((codes) => codes.map((code) => code.textContent ?? '').join(''))
+
 const workspace = {
   id: 'workspace-chat-canvas-e2e',
   name: 'Chat Canvas Evidence',
@@ -792,9 +799,7 @@ test.describe('code: exact copy, bounds and untrusted text', () => {
     const block = page.locator('[data-slot="code-block"]').filter({ hasText: 'fourth()' })
     await expect(block).toHaveCount(1)
     // The reader sees the same lines the copy returns: none is collapsed on screen.
-    const shown = await block
-      .locator('[data-slot="code-block-body"] code')
-      .evaluate((element) => element.textContent ?? '')
+    const shown = await shownCode(block.locator('[data-slot="code-block-body"]'))
     expect(shown.replace(/\n$/, '')).toBe(expected)
     await block.getByRole('button', { name: 'Copy code' }).click()
     await expect(block.getByRole('button', { name: 'Copied' })).toBeVisible()
@@ -860,7 +865,9 @@ test.describe('code: exact copy, bounds and untrusted text', () => {
     const body = block.locator('[data-slot="code-block-body"]')
     await expect(body).toBeVisible()
     // The source is all there (copy returns it), in one scrollable region of bounded height.
-    await expect(body.locator('code')).toContainText('line 2500')
+    const shown = await shownCode(body)
+    expect(shown.startsWith('line 0001\n')).toBe(true)
+    expect(shown.replace(/\n$/, '').endsWith('\nline 2500')).toBe(true)
     const box = await body.boundingBox()
     expect(box?.height ?? Infinity).toBeLessThanOrEqual(24 * 16 + 2)
     expect(await body.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
@@ -1550,10 +1557,25 @@ test.describe('touch, motion and layout', () => {
     await openCanvas(page, 'streaming')
     const running = page.locator('[data-slot="trace-line"][data-status="running"]').first()
     await expect(running).toBeVisible()
-    const animations = await running.evaluate((line) =>
-      [...line.querySelectorAll('*')].map((node) => getComputedStyle(node).animationName)
+    // Nothing in the line keeps moving. The shimmer drops its animation; the shared Spinner keeps
+    // its name, but reduced motion cuts every loop to one near-instant pass, so it stands still.
+    await expect
+      .poll(() =>
+        running.evaluate(
+          (line) =>
+            line
+              .getAnimations({ subtree: true })
+              .filter((animation) => animation.playState === 'running').length
+        )
+      )
+      .toBe(0)
+    const loops = await running.evaluate((line) =>
+      [...line.querySelectorAll('*')]
+        .map((node) => getComputedStyle(node))
+        .filter((style) => style.animationName !== 'none')
+        .map((style) => style.animationIterationCount)
     )
-    expect(animations.every((name) => name === 'none')).toBe(true)
+    expect(loops.every((count) => count === '1')).toBe(true)
   })
 
   test('a 320px viewport has no horizontal overflow, with long content', async ({ page }) => {

@@ -200,12 +200,13 @@ test('cert 4.1.2: worktree rows announce status and branch as separated tokens',
   await openDevView(page)
 
   // The shared tree's leaf rows (ADR 0011): the status is words, not only a
-  // glyph, and it stays a distinct token from the branch in the name. A row that needs the
-  // person also says what it waits for.
+  // glyph, and it stays a distinct token from the branch in the name. A Dev worktree row leads
+  // with its worktree mark, so its status follows the branch. A row that needs the person also
+  // says what it waits for.
   const row = page.getByRole('treeitem', { name: /feature\/example/ })
   await expect(row).toBeVisible()
   await expect(row).toHaveAccessibleName(
-    'Running Worktree on This computer · feature/example feature/example'
+    'Worktree on This computer · feature/example feature/example Running'
   )
   await expect(page.getByRole('treeitem', { name: /feature\/runtime/ })).toHaveAccessibleName(
     'Local on This computer · feature/runtime feature/runtime Needs you: The agent is waiting for your reply'
@@ -492,7 +493,7 @@ test('cert semantics: surfaces expose structured aria snapshots', async ({ page 
     - tree /projects$/:
       - treeitem "Example project" [expanded] [level=1]
       - treeitem "Local on This computer · main main" [level=2]
-      - treeitem "Running Worktree on This computer · feature/example feature/example" [level=2] [selected]
+      - treeitem "Worktree on This computer · feature/example feature/example Running" [level=2] [selected]
       - treeitem "Runtime tools" [expanded] [level=1]
       - 'treeitem "Local on This computer · feature/runtime feature/runtime Needs you: The agent is waiting for your reply" [level=2]'
       - treeitem "Idle docs/runtime-notes" [level=2]

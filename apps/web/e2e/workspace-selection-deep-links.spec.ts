@@ -197,10 +197,17 @@ test('view navigation is history-traversable with the scene intact', async ({ pa
 const homeChannelId = 'selection-home-channel'
 const homeTaskId = 'selection-home-task'
 
+/**
+ * The target's list by its path alone: the channel list is read a page at a time
+ * (`channels?limit=…`), which a glob ending at `/channels` would not match.
+ */
+const targetList = (path: 'channels' | 'tasks') => (url: URL) =>
+  url.pathname === `/api/v1/workspaces/${homeWorkspace.id}/${path}`
+
 async function holdTargetLists(page: Page, path: 'channels' | 'tasks', body: unknown) {
   let release!: () => void
   const released = new Promise<void>((resolve) => (release = resolve))
-  await page.route(`**/api/v1/workspaces/${homeWorkspace.id}/${path}`, async (route) => {
+  await page.route(targetList(path), async (route) => {
     await released
     await route.fulfill({ contentType: 'application/json', json: body })
   })
@@ -248,7 +255,7 @@ test('a scoped task link keeps its workspace guard until the target tasks land',
 }) => {
   await mockTwoWorkspaceBootstrap(page)
   // The shell applies a destination only once the target's channel list is non-empty.
-  await page.route(`**/api/v1/workspaces/${homeWorkspace.id}/channels`, (route) =>
+  await page.route(targetList('channels'), (route) =>
     route.fulfill({
       contentType: 'application/json',
       json: [

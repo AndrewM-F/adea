@@ -155,9 +155,12 @@ async function openSessionTerminal(page: Page, branch: string) {
   await expect(page.locator('.xterm-screen')).toBeVisible()
 }
 
-/** Finds the exact synthetic checkout registered by Git for this branch. */
-function managedWorktreeFor(branch: string): string | undefined {
-  const storage = join(realpathSync(shell.dataDir), 'dev-runtime', 'managed-worktrees')
+/**
+ * Finds the exact checkout Git registered for this branch in the project's own `.adea/worktrees`,
+ * where new worktrees go by default (Settings › Machines › Execution › Worktree location).
+ */
+function projectWorktreeFor(branch: string): string | undefined {
+  const storage = join(realpathSync(shell.repository), '.adea', 'worktrees')
   const list = execFileSync(
     'git',
     ['-C', shell.repository, 'worktree', 'list', '--porcelain', '-z'],
@@ -169,13 +172,13 @@ function managedWorktreeFor(branch: string): string | undefined {
     const [root, ...fields] = entry.split('\0')
     if (!root?.startsWith('worktree ') || !fields.includes(`branch refs/heads/${branch}`)) continue
     const checkout = root.slice('worktree '.length)
-    if (checkout.startsWith(storage + sep) && existsSync(checkout)) return checkout
+    if (existsSync(checkout) && realpathSync(checkout).startsWith(storage + sep)) return checkout
   }
   return undefined
 }
 
 function worktreeHas(branch: string, file: string): boolean {
-  const checkout = managedWorktreeFor(branch)
+  const checkout = projectWorktreeFor(branch)
   return checkout !== undefined && existsSync(join(checkout, file))
 }
 
@@ -206,7 +209,7 @@ for (const window of MAC_WINDOWS) {
       await expect(page.locator('body')).not.toContainText('runtime is not running yet')
     })
 
-    test('a repository with no authorized parent uses a managed worktree without asking for a folder', async ({
+    test('a repository with no authorized parent makes its worktree in the project without asking for a folder', async ({
       page,
     }) => {
       await openDev(page)
@@ -675,9 +678,10 @@ for (const window of SETTINGS_WINDOWS) {
         await dialog.getByRole('tab', { name, exact: true }).first().click()
         const panel = dialog.getByRole('tabpanel')
         await expect(panel).toBeVisible()
-        if (name === 'Providers') {
-          // A settled model query can add an actionable Retry row below its loading layout.
-          // Measure and wheel after those queries have settled, not while the panel is growing.
+        if (name === 'Octy') {
+          // Octy's page holds the agent models. A settled model query can add an actionable Retry
+          // row below its loading layout. Measure and wheel after those queries have settled, not
+          // while the panel is growing.
           await expect(panel.getByRole('button', { name: 'Refresh models' })).toBeEnabled()
         }
         await expectInsideWindow(page, dialog, 0)

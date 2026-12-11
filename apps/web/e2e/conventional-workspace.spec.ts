@@ -6120,10 +6120,13 @@ async function mockAddPeople(
         })
       : route.fallback()
   )
-  await page.route('**/api/v1/workspaces/*/channels', (route) =>
-    route.request().method() === 'GET'
-      ? route.fulfill({ contentType: 'application/json', json: listed })
-      : route.fallback()
+  // By path: the channel list is read a page at a time (`channels?limit=…`).
+  await page.route(
+    (url) => /^\/api\/v1\/workspaces\/[^/]+\/channels$/.test(url.pathname),
+    (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ contentType: 'application/json', json: listed })
+        : route.fallback()
   )
   await page.route('**/api/v1/workspaces/*/channels/channel-agent/participants', async (route) => {
     const body = route.request().postDataJSON() as { selection: { humans: string[] } }

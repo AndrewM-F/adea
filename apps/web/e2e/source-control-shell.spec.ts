@@ -133,12 +133,13 @@ test('the Dev git pane lays its rows out and sizes its glyphs', async ({ page })
   // The section bar names the branch, so the pane keeps no repository line of its own (the
   // Changes header carries Refresh and More actions).
   await expect(pane.locator('.dev-sc__header')).toHaveCount(0)
-  // The bar's branch glyph is sized for the compact bar (14px), not lucide's unsized 24px default.
+  // The bar's branch glyph is sized like every Catppuccin file icon (1rem), not an icon's unsized
+  // 24px default.
   const glyph = left.locator('.dev-sidebar-files__bar-icon').first()
   await expect(glyph).toBeVisible()
   await expect
     .poll(() => glyph.evaluate((node) => Math.round(node.getBoundingClientRect().width)))
-    .toBe(14)
+    .toBe(16)
 
   // Pane rows are aligned flex rows whose names truncate on their line.
   const row = pane.locator('.dev-sc__row').first()

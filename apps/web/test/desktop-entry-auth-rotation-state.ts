@@ -235,6 +235,12 @@ export const rotationBridge: DesktopShell = {
         return { ok: false, code: 'unavailable', message: 'Fixture voice is unavailable.' }
       case 'desktop_dev_runtime_status':
         return { status: 'ready' }
+      case 'app_packages_loadable':
+        // The window asks which installed apps it can load; this host has none installed.
+        return []
+      case 'desktop_startup_marks':
+        // Startup timing sent to the shell once the workspace mounts, not a workspace operation.
+        return null
       case 'desktop_preferences_snapshot':
       case 'desktop_preferences_compare_save':
       case 'desktop_preferences_fence':
