@@ -12,7 +12,7 @@ async function openInventory(page: Page, mode = 'inventory', section = 'machines
       body: '<html><body><div id="harness-root"></div></body></html>',
     })
   )
-  await page.goto(`/__runtime-inventory#settings/workspace-${section}`)
+  await page.goto(`/__runtime-inventory#settings/${section}`)
   await page.locator('#harness-root').evaluate((root, value) => {
     root.setAttribute('data-control-plane', 'scoped')
     root.setAttribute('data-runtime-inventory', value)
@@ -62,9 +62,9 @@ const perHostRequests = (requests: RecordedRequest[]) =>
 test('inventory is lazy, separates health/grants and keeps pagination within the inspected host', async ({
   page,
 }) => {
-  await openInventory(page, 'inventory', 'general')
+  await openInventory(page, 'inventory', 'workspace-general')
   await expect.poll(() => recordedRequests(page)).toEqual(GENERAL_REQUESTS)
-  await page.getByRole('tab', { name: 'Machines', exact: true }).click()
+  await page.getByRole('tab', { name: 'Your machines', exact: true }).click()
   await expect(page.getByRole('button', { name: 'View runtimes on Laptop' })).toBeVisible()
   // Opening the tab reads the host list and no host's inventory, health or grants: those wait for a host to open.
   expect(perHostRequests(await recordedRequests(page))).toEqual([])
@@ -119,7 +119,7 @@ for (const theme of ['light', 'dark'] as const)
       expect(
         await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)
       ).toBe(true)
-      const panel = dialog.getByRole('tabpanel', { name: 'Machines', exact: true })
+      const panel = dialog.getByRole('tabpanel', { name: 'Your machines', exact: true })
       expect(
         await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)
       ).toBe(true)
@@ -152,8 +152,16 @@ for (const theme of ['light', 'dark'] as const)
     })
   }
 
+test('an account with no other machines adds no rows to Your machines', async ({ page }) => {
+  await openInventory(page, 'empty')
+  const panel = page.getByRole('tabpanel', { name: 'Your machines', exact: true })
+  await expect(panel.getByRole('heading', { name: 'Your machines', exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
+  await expect(panel.getByRole('list', { name: 'Machines on your account' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: /^View runtimes on / })).toHaveCount(0)
+})
+
 for (const [mode, text] of [
-  ['empty', 'No machines yet.'],
   ['forbidden', 'Owners and admins only.'],
   [
     'unavailable',
@@ -165,7 +173,7 @@ for (const [mode, text] of [
 ] as const)
   test(`${mode} is an explicit state`, async ({ page }) => {
     await openInventory(page, mode)
-    if (!['empty', 'forbidden'].includes(mode))
+    if (mode !== 'forbidden')
       await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
     await expect(page.getByText(text, { exact: true })).toBeVisible()
     expect(await page.content()).not.toContain('sensitive-error-canary')
@@ -196,7 +204,7 @@ test('closing cancels discovery and late results cannot populate a reopened insp
   await expect(page.locator('#harness-root')).toHaveAttribute('data-runtime-aborted', 'true')
   await page.evaluate(() => window.dispatchEvent(new Event('runtime-fixture-release')))
   await page.getByRole('button', { name: 'Open settings fixture' }).click()
-  await page.getByRole('tab', { name: 'Machines', exact: true }).click()
+  await page.getByRole('tab', { name: 'Your machines', exact: true }).click()
   await expect(page.getByRole('button', { name: 'View runtimes on Laptop' })).toBeVisible()
   await expect(page.getByText('Reported eligible', { exact: true })).toHaveCount(0)
 })
@@ -206,10 +214,14 @@ test('observations age on screen without background discovery calls', async ({ p
   await openInventory(page)
   await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
   await expect(page.getByText('Reported eligible', { exact: true })).toBeVisible()
-  const requests = await page.locator('#harness-root').getAttribute('data-requests')
+  const discovery = async () =>
+    (await recordedRequests(page)).filter(({ path }) => path.includes('runtime-nodes'))
+  const requests = await discovery()
   await page.clock.fastForward(300_001)
   await expect(page.getByText('Refresh required', { exact: true })).toBeVisible()
-  expect(await page.locator('#harness-root').getAttribute('data-requests')).toBe(requests)
+  // Only discovery is held to this: the machine link Your machines mounts may refresh the
+  // workspace's bootstrap once it is stale, which reads no host.
+  expect(await discovery()).toEqual(requests)
 })
 
 for (const detail of [{ workspaceId: 'other-workspace' }, { replaceClient: true }])

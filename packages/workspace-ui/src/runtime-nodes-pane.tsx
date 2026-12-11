@@ -496,7 +496,11 @@ function RuntimeNodesContent(props: {
   const otherNodes = () => (inventory()?.nodes ?? []).filter((node) => !isSelf(node))
   createEffect(
     () => selfNode() !== undefined,
-    (found) => props.onSelfNode?.(found)
+    // Braced: an effect's return value is its cleanup, and the setter behind onSelfNode returns
+    // the value it stored.
+    (found) => {
+      props.onSelfNode?.(found)
+    }
   )
   const inventoryNotices = () => (
     <>
