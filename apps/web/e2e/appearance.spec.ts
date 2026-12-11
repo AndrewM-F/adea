@@ -396,14 +396,29 @@ test.describe('appearance', () => {
 
     // The app's rows follow the theme library: Tabs and Agent view, then the shared font group
     // right under Agent view (Andrew, Dec 10), then Tooltips.
-    const stack = editor(panel).locator(':scope > div.divide-y')
-    const beforeFonts = stack.locator(':scope > :has(~ .global-appearance-font-settings)')
-    const afterFonts = stack.locator(':scope > .global-appearance-font-settings ~ *')
-    await expect(afterFonts).toHaveCount(1)
-    await expect(beforeFonts.nth(-2)).toContainText('Tabs')
-    await expect(beforeFonts.nth(-2).getByRole('group', { name: 'Tabs' })).toBeVisible()
-    await expect(beforeFonts.nth(-1)).toContainText('Agent view')
-    const agentView = beforeFonts.nth(-1).getByRole('group', { name: 'Agent view' })
+    const global = editor(panel)
+    const fonts = global.locator('.global-appearance-font-settings')
+    await expect(global.getByRole('group', { name: 'Tabs', exact: true })).toBeVisible()
+    const agentView = global.getByRole('group', { name: 'Agent view', exact: true })
+    await expect(fonts.getByRole('spinbutton', { name: 'UI font size in pixels' })).toBeVisible()
+    await expect(
+      fonts.getByRole('spinbutton', { name: 'Content font size in pixels' })
+    ).toBeVisible()
+    await expect
+      .poll(() =>
+        fonts.evaluate((row) => {
+          const neighbors = [
+            row.previousElementSibling?.previousElementSibling,
+            row.previousElementSibling,
+            row.nextElementSibling,
+          ].map((sibling) => sibling?.querySelector('[role="group"]')?.getAttribute('aria-label'))
+          return {
+            neighbors,
+            last: row.nextElementSibling?.nextElementSibling === null,
+          }
+        })
+      )
+      .toEqual({ neighbors: ['Tabs', 'Agent view', 'Tooltips'], last: true })
     await expect(agentView.getByRole('button', { name: 'Agent TUI' })).toHaveAttribute(
       'aria-pressed',
       'true'
@@ -412,7 +427,7 @@ test.describe('appearance', () => {
       'aria-pressed',
       'false'
     )
-    const tooltips = afterFonts.nth(0).getByRole('group', { name: 'Tooltips' })
+    const tooltips = global.getByRole('group', { name: 'Tooltips', exact: true })
     await expect(tooltips.getByRole('button', { name: 'Theme' })).toHaveAttribute(
       'aria-pressed',
       'true'

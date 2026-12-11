@@ -1017,7 +1017,7 @@ describe('API credit and token-plan providers', () => {
     write(opencode, { openrouter: { key: 'other-fixture-key' } })
     let environmentReads = 0
     const authReads = spyOn(fs, 'readFileSync')
-    const requests: { url: string; authorization?: string }[] = []
+    const requests: { url: string; authorization?: string; redirect?: string }[] = []
     try {
       const host = createUsageLimitsHost({
         stateDir: join(home, 'data', 'usage'),
@@ -1032,7 +1032,11 @@ describe('API credit and token-plan providers', () => {
         now: () => NOW,
         findCli: () => undefined,
         fetch: async (url, options) => {
-          requests.push({ url, authorization: options.headers.Authorization })
+          requests.push({
+            url,
+            authorization: options.headers.Authorization,
+            redirect: options.redirect,
+          })
           return {
             status: 200,
             json: async () => ({ balance_infos: [{ currency: 'USD', total_balance: '12.50' }] }),
@@ -1050,7 +1054,11 @@ describe('API credit and token-plan providers', () => {
       expect(environmentReads).toBeGreaterThan(0)
       expect(seenAuthFiles().some(([path]) => path === pi)).toBe(true)
       expect(requests).toEqual([
-        { url: 'https://api.deepseek.com/user/balance', authorization: 'Bearer fixture-key' },
+        {
+          url: 'https://api.deepseek.com/user/balance',
+          authorization: 'Bearer fixture-key',
+          redirect: 'error',
+        },
       ])
       const previous = seenAuthFiles().length
       const beforeOff = environmentReads

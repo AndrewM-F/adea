@@ -151,7 +151,7 @@ type Reading = Readonly<{
 
 export type UsageLimitsFetch = (
   url: string,
-  init: Readonly<{ headers: Record<string, string>; signal: AbortSignal }>
+  init: Readonly<{ headers: Record<string, string>; signal: AbortSignal; redirect?: 'error' }>
 ) => Promise<Readonly<{ status: number; json(): Promise<unknown> }>>
 
 /** A small secret store for pasted keys (the OS credential store in production). */
@@ -1162,7 +1162,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   async function getJson(
     url: string,
-    headers: Record<string, string>
+    headers: Record<string, string>,
+    redirect?: 'error'
   ): Promise<{ status: number; body?: unknown }> {
     const abort = new AbortController()
     const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS)
@@ -1174,6 +1175,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           ...headers,
         },
         signal: abort.signal,
+        ...(redirect ? { redirect } : {}),
       })
       if (response.status < 200 || response.status >= 300) return { status: response.status }
       return { status: response.status, body: await response.json() }
@@ -1464,18 +1466,27 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return parseAntigravityUsage(parsed)
   }
 
+  const creditEndpoints = {
+    minimax: 'https://api.minimax.io/backend/account/token_plan/remains_percent',
+    deepseek: 'https://api.deepseek.com/user/balance',
+    openrouterKey: 'https://openrouter.ai/api/v1/key',
+    openrouterCredits: 'https://openrouter.ai/api/v1/credits',
+    moonshot: 'https://api.moonshot.ai/v1/users/me/balance',
+    kilo: 'https://api.kilo.ai/api/profile/balance',
+  } as const
+
+  function readCredit(endpoint: keyof typeof creditEndpoints, key: string) {
+    // Provider keys may go only to the declared read-only API, never a redirected target.
+    return getJson(creditEndpoints[endpoint], { Authorization: 'Bearer ' + key }, 'error')
+  }
+
   async function readMiniMax(): Promise<Reading> {
     const keys = providerApiKeys('minimax')
     if (keys.length === 0)
       return { state: 'missing', message: 'Add a MiniMax API key', windows: [] }
     let lastStatus = 500
     for (const key of keys) {
-      const reply = await getJson(
-        'https://api.minimax.io/backend/account/token_plan/remains_percent',
-        {
-          Authorization: `Bearer ${key}`,
-        }
-      )
+      const reply = await readCredit('minimax', key)
       if (reply.body !== undefined) return parseMiniMaxUsage(reply.body, now())
       lastStatus = reply.status
     }
@@ -1488,9 +1499,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       return { state: 'missing', message: 'Add a DeepSeek API key', windows: [] }
     let lastStatus = 500
     for (const key of keys) {
-      const reply = await getJson('https://api.deepseek.com/user/balance', {
-        Authorization: `Bearer ${key}`,
-      })
+      const reply = await readCredit('deepseek', key)
       if (reply.body !== undefined) return parseDeepSeekBalance(reply.body)
       lastStatus = reply.status
     }
@@ -1503,12 +1512,11 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       return { state: 'missing', message: 'Add an OpenRouter API key', windows: [] }
     let lastStatus = 500
     for (const key of keys) {
-      const headers = { Authorization: `Bearer ${key}` }
-      const keyReply = await getJson('https://openrouter.ai/api/v1/key', headers)
+      const keyReply = await readCredit('openrouterKey', key)
       if (keyReply.body !== undefined) {
         const limited = parseOpenRouterKey(keyReply.body)
         if (limited) return limited
-        const creditsReply = await getJson('https://openrouter.ai/api/v1/credits', headers)
+        const creditsReply = await readCredit('openrouterCredits', key)
         if (creditsReply.body !== undefined) return parseOpenRouterCredits(creditsReply.body)
         lastStatus = creditsReply.status
         continue
@@ -1524,9 +1532,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       return { state: 'missing', message: 'Add a Moonshot API key', windows: [] }
     let lastStatus = 500
     for (const key of keys) {
-      const reply = await getJson('https://api.moonshot.ai/v1/users/me/balance', {
-        Authorization: `Bearer ${key}`,
-      })
+      const reply = await readCredit('moonshot', key)
       if (reply.body !== undefined) return parseMoonshotBalance(reply.body)
       lastStatus = reply.status
     }
@@ -1538,9 +1544,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     if (keys.length === 0) return { state: 'missing', message: 'Add a Kilo API key', windows: [] }
     let lastStatus = 500
     for (const key of keys) {
-      const reply = await getJson('https://api.kilo.ai/api/profile/balance', {
-        Authorization: `Bearer ${key}`,
-      })
+      const reply = await readCredit('kilo', key)
       if (reply.body !== undefined) return parseKiloBalance(reply.body)
       lastStatus = reply.status
     }
