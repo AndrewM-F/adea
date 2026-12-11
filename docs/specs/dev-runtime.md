@@ -220,6 +220,10 @@ Remote is a location, not a mode. The shared contract is
   state (`capability_unavailable`, or `unsupported_capability`) and nothing is
   recorded, in Sandbox or any other mode. The session starts from the
   project's main checkout; its sandbox is made in the background.
+- The host can keep one warm sandbox for a future session with matching project,
+  source and kits. A temporary Docker Sandboxes failure leaves the warm sandbox's
+  record in place. To replace it, the host first verifies that the old one was
+  removed.
 - A failed create removes its half-made sandbox (`sbx rm --force`) and the
   `refs/sandboxes/<name>/*` refs and `sandbox-<name>` remote `sbx create
   --clone` left in the project; Dev view then removes the session, so no row
@@ -245,6 +249,10 @@ Remote is a location, not a mode. The shared contract is
   `dev.sandbox.restart` starts a stopped sandbox
   again; its files are kept, its panes start fresh: Dev view launches each
   open terminal pane again once the sandbox reads ready.
+- A terminal launch of Pi in a guest that lacks it downloads Pi's standalone
+  Linux release. The download must finish successfully before extraction, and
+  extraction must finish successfully before Pi starts. A failed installation
+  reports its exit status in the terminal.
 - Archiving a Sandbox session stops its sandbox and keeps it, whatever the
   session's `hasActivity`: closing one never deletes it, and the archive list
   never clears it. Only Delete on the archive shelf removes the sandbox.

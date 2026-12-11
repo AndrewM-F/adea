@@ -5,7 +5,7 @@
 // ports, mountless mode, and the environment every `sbx` child gets. Docker never runs here;
 // real-device runs belong to #336.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { SessionExecutionContext } from '../../../packages/types/src/execution-mode'
@@ -1133,19 +1133,24 @@ test("Codex's update check is turned off in the guest, above the kit's tables, o
   const { mkdirSync } = await import('node:fs')
   mkdirSync(join(home, '.codex'), { recursive: true })
   mkdirSync(bin)
+  for (const tool of ['bash', 'cat', 'grep', 'mkdir', 'mv', 'touch']) {
+    const executable = Bun.which(tool)
+    if (!executable) throw new Error(`${tool} is required by the Codex fixture`)
+    symlinkSync(executable, join(bin, tool))
+  }
   const config = join(home, '.codex', 'config.toml')
   writeFileSync(config, 'model = "x"\n[model_providers.sandboxd]\nname = "s"\n')
-  const run = (path: string) =>
+  const run = () =>
     Bun.spawnSync(['bash', '--norc', '--noprofile', '-c', CODEX_NO_UPDATE_CHECK_LINE], {
-      env: { HOME: home, PATH: path },
+      env: { HOME: home, PATH: bin },
     })
   // No Codex in the sandbox: nothing is written.
-  expect(run('/usr/bin:/bin').exitCode).toBe(0)
+  expect(run().exitCode).toBe(0)
   expect(readFileSync(config, 'utf8')).toStartWith('model = "x"')
   writeFileSync(join(bin, 'codex'), '#!/bin/sh\n')
   chmodSync(join(bin, 'codex'), 0o755)
-  expect(run(`${bin}:/usr/bin:/bin`).exitCode).toBe(0)
-  expect(run(`${bin}:/usr/bin:/bin`).exitCode).toBe(0)
+  expect(run().exitCode).toBe(0)
+  expect(run().exitCode).toBe(0)
   expect(readFileSync(config, 'utf8')).toBe(
     'check_for_update_on_startup = false\nmodel = "x"\n[model_providers.sandboxd]\nname = "s"\n'
   )
@@ -1159,7 +1164,7 @@ test('the guest trusts its working folder for Claude Code and Codex, keeping oth
   expect(
     sbx.guestScripts.find((entry) => entry.script.includes('git fetch -q "$3"'))!.script
   ).toContain(GUEST_TRUST_LINES)
-  const { mkdirSync, mkdtempSync, realpathSync, symlinkSync } = await import('node:fs')
+  const { mkdirSync, mkdtempSync, realpathSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   for (const interpreter of ['node', 'python3']) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'adea-guest-trust-')))

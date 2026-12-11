@@ -3,7 +3,15 @@
 // Dec 2 feedback: Ctrl+D quits the harness back into the terminal, never ends the terminal.
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -167,6 +175,12 @@ test('pi is fetched into a sandbox that lacks it, once; other harnesses are type
   try {
     const bin = join(home, 'bin')
     mkdirSync(bin)
+    // The test is about a guest lacking Pi, even when the test host already has it.
+    for (const tool of ['bash', 'gzip', 'mkdir', 'mktemp', 'mv', 'rm', 'sed', 'tar']) {
+      const executable = Bun.which(tool)
+      if (!executable) throw new Error(`${tool} is required by the Pi fixture`)
+      symlinkSync(executable, join(bin, tool))
+    }
     const log = join(home, 'curl.log')
     // curl hands over an archive holding pi/pi, as the release does.
     const archive = join(home, 'release')
@@ -186,10 +200,11 @@ test('pi is fetched into a sandbox that lacks it, once; other harnesses are type
     )
     const run = () =>
       spawnSync('bash', ['--norc', '--noprofile', '-c', line], {
-        env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+        env: { HOME: home, PATH: bin },
         encoding: 'utf8',
       })
     const first = run()
+    expect(first).toMatchObject({ status: 0, stderr: '' })
     expect(first.stdout.trim()).toBe('pi ran --session a b')
     expect(readFileSync(log, 'utf8')).toContain('pi-linux-x64.tar.gz')
     expect(run().stdout.trim()).toBe('pi ran --session a b')
