@@ -44,7 +44,7 @@
     "@adea-ai/dev-view": "workspace:*",
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
-    "@adea-ai/ui": "0.179.10",
+    "@adea-ai/ui": "0.179.12",
     "@adea-ai/workspace-ui": "workspace:*",
     "@lucide/solid": "1.85.0",
     "@solidjs/web": "2.0.4",
