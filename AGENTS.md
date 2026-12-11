@@ -1,5 +1,9 @@
 # Agent instructions
 
+## Shared instructions
+
+Before contributing, read the [Adea contribution guide](https://adea.dev/docs/handbook/contributing/).
+
 Adea is a local-first agentic development environment: a Solid web app (TanStack Start and Vite)
 and an Electrobun desktop shell, with Octy as the lead agent. Bun workspaces, `bun.lock`. GitLab
 ([gitlab.com/adea-ai/ade/adea](https://gitlab.com/adea-ai/ade/adea)) is the forge; GitHub is a
