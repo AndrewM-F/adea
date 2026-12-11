@@ -193,7 +193,7 @@ function FilterMenu(props: {
         {props.value ? `${props.label}: ${props.value}` : props.label}
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent hideArrow class="max-h-(--kb-popper-available-height) overflow-y-auto">
+      <DropdownMenuContent hideArrow>
         <DropdownMenuRadioGroup
           value={props.value ?? ''}
           onChange={(value: unknown) =>
