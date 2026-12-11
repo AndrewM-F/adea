@@ -35,6 +35,11 @@
 --   the same file, an index-only run failed on a privilege the build does not need - and without
 --   `ON_ERROR_STOP` it printed ten errors and still exited 0.
 --
+--   It also needs USAGE on the schema `pg_trgm` lives in, to use `gin_trgm_ops`. The file puts that
+--   schema on the session's search path itself and fails before any build when the role lacks
+--   USAGE. On production the migration role has none on `public`, so run this step as a superuser
+--   there: an index is always owned by its table's owner, so the result is identical.
+--
 -- IDEMPOTENT AND FAIL-CLOSED
 --   Every index uses `CREATE INDEX CONCURRENTLY IF NOT EXISTS`, so a re-run of a complete build is a
 --   no-op. That clause matches on name only, which is a trap: if something else already holds one
@@ -59,7 +64,42 @@
 --    write waits on the build. These are the names, columns and partial predicates migration 0086
 --    declared; the verification below is what makes them the required shape, not the hope that
 --    `if not exists` created them.
+--
+--    `gin_trgm_ops` is resolved through the search path, from the schema `pg_trgm` was installed
+--    in (usually `public`). A table-owner role whose search path is `app, auth`, or that has no
+--    USAGE on that schema, fails the first build with `operator class "gin_trgm_ops" does not exist
+--    for access method "gin"`. So before any build: fail closed unless this role may use the
+--    extension's schema, then put that schema on the search path for this session only.
 -- ---------------------------------------------------------------------------------------------
+
+do $$
+declare
+  ext_schema text;
+begin
+  select n.nspname into ext_schema
+  from pg_extension as e
+  join pg_namespace as n on n.oid = e.extnamespace
+  where e.extname = 'pg_trgm';
+
+  if ext_schema is null then
+    raise exception 'pg_trgm is not installed. Run trigram-search-extension.sql first.';
+  end if;
+
+  if not has_schema_privilege(current_user, ext_schema, 'USAGE') then
+    raise exception
+      'Role % has no USAGE on schema %, where pg_trgm lives, so gin_trgm_ops cannot be used. '
+      'Run this step as a superuser (indexes are still owned by the table owner), or grant it: '
+      'grant usage on schema % to %;',
+      current_user, ext_schema, quote_ident(ext_schema), quote_ident(current_user);
+  end if;
+end
+$$;
+
+select format('set search_path = app, %I', n.nspname)
+from pg_extension as e
+join pg_namespace as n on n.oid = e.extnamespace
+where e.extname = 'pg_trgm'
+\gexec
 
 create index concurrently if not exists agents_name_trgm_idx
   on app.agents using gin (name gin_trgm_ops)
