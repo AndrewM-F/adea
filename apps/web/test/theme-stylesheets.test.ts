@@ -18,7 +18,16 @@ describe('per-theme stylesheets', () => {
     const sources = themeStylesheetSources()
     for (const id of BUNDLED_THEME_IDS) expect(sources.has(id)).toBe(true)
     expect(sources.size).toBeGreaterThan(BUNDLED_THEME_IDS.length)
-    for (const source of sources.values()) expect(source).toContain('[data-theme=')
+    for (const [id, source] of sources) expect(source).toContain(`html[data-theme='${id}']`)
+    expect(sources.get('catppuccin-latte')).toContain(
+      "html:where([data-theme='catppuccin-latte'])[data-accent='violet']"
+    )
+  })
+
+  test('the theme bootstrap is emitted inside the document head', () => {
+    const bootstrap = rootRoute.indexOf('<ThemeScript ')
+    expect(bootstrap).toBeGreaterThan(rootRoute.indexOf('<HeadContent />'))
+    expect(bootstrap).toBeLessThan(rootRoute.indexOf('</head>'))
   })
 
   test('the served directory is named for the sheets it holds', () => {
@@ -28,13 +37,5 @@ describe('per-theme stylesheets', () => {
     expect(themeStylesheetBase(new Map(sources))).toBe(base)
     const [[id, source]] = sources
     expect(themeStylesheetBase(new Map([...sources, [id, `${source}\n`]]))).not.toBe(base)
-  })
-
-  test('the theme script runs from the route head, after the boot stylesheet', () => {
-    // A route head script is emitted after the stylesheet links, so the sheet it appends still
-    // blocks the first frame and comes after theme.css. From <body> the first frames painted
-    // the default palette; as a child of Document's <head> theme.css won over the theme.
-    expect(rootRoute).toContain('scripts: [{ children: appearanceThemeScript(THEME_STYLESHEETS) }]')
-    expect(rootRoute).not.toContain('<ThemeScript')
   })
 })
