@@ -10,7 +10,7 @@ import {
 } from './rail-preferences'
 import type { WorkspaceView } from './workspace-view-toggle'
 
-export type WorkspaceAppId = WorkspaceView | 'kanban' | 'source-control' | 'usage' | 'design'
+export type WorkspaceAppId = WorkspaceView | 'kanban' | 'source-control' | 'usage'
 
 /**
  * How a view composes the workspace frame. A view opts into each region; the top

@@ -13,7 +13,6 @@ describe('built-in apps', () => {
       'kanban',
       'source-control',
       'usage',
-      'design',
     ])
   })
 

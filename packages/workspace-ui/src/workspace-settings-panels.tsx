@@ -35,6 +35,11 @@ const RuntimeNodesPane = lazy(() =>
 const LeadModelPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.LeadModelPane }))
 )
+const DesignToolsSettings = lazy(() =>
+  import('@adea-ai/dev-view/design-app').then((module) => ({
+    default: module.DesignToolsSettings,
+  }))
+)
 const WorkspaceMachinesPane = lazy(() =>
   import('./workspace-machines-pane').then((module) => ({
     default: module.WorkspaceMachinesPane,
@@ -240,27 +245,35 @@ export function MachineHarnessesBody(props: { services?: WorkspacePlatformServic
   )
 }
 
-/** Settings › Machines › Connections on This computer: the command-line tools found here. */
+/**
+ * Settings › Machines › Connections on This computer: the command-line tools found here and the
+ * design tools' MCP servers agents get.
+ */
 export function MachineConnectionsBody(props: { services?: WorkspacePlatformServices }) {
   return (
-    <Show
-      when={props.services?.serviceClis}
-      fallback={
-        <SettingsSection title="Command-line tools">
-          <SettingsRow label="Status">
-            <span role="status" class="text-sm text-muted-foreground">
-              Command-line tools need the ADEA desktop app on this computer.
-            </span>
-          </SettingsRow>
-        </SettingsSection>
-      }
-    >
-      {(serviceClis) => (
-        <Loading fallback={<LoadingIndicator label="Loading connections" />}>
-          <ServiceClisSection service={serviceClis()} />
-        </Loading>
-      )}
-    </Show>
+    <>
+      <Show
+        when={props.services?.serviceClis}
+        fallback={
+          <SettingsSection title="Command-line tools">
+            <SettingsRow label="Status">
+              <span role="status" class="text-sm text-muted-foreground">
+                Command-line tools need the ADEA desktop app on this computer.
+              </span>
+            </SettingsRow>
+          </SettingsSection>
+        }
+      >
+        {(serviceClis) => (
+          <Loading fallback={<LoadingIndicator label="Loading connections" />}>
+            <ServiceClisSection service={serviceClis()} />
+          </Loading>
+        )}
+      </Show>
+      <Loading fallback={<LoadingIndicator label="Loading design tools" />}>
+        <DesignToolsSettings runtime={props.services?.devRuntime} />
+      </Loading>
+    </>
   )
 }
 

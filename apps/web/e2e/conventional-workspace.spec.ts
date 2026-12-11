@@ -5247,7 +5247,7 @@ test('App Library drag and keyboard ordering shares rail placements and persists
 
   await expect
     .poll(appOrder)
-    .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage', 'design'])
+    .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage'])
   // An enabled-only filter must not replace the canonical order with its
   // partial list. Move Dev with a keyboard-activated shared ActionButton.
   await library.getByRole('button', { name: 'Show enabled only', exact: true }).click()
@@ -5257,11 +5257,11 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   await page.keyboard.press('Enter')
   await expect.poll(appOrder).toEqual(['virtual', 'dev', 'agent', 'kanban'])
   await expect(library.getByRole('button', { name: 'Move Dev left', exact: true })).toBeFocused()
-  await expect(library.getByRole('status')).toHaveText('Dev moved to position 2 of 7')
+  await expect(library.getByRole('status')).toHaveText('Dev moved to position 2 of 6')
   await library.getByRole('button', { name: 'Show enabled only', exact: true }).click()
   await expect
     .poll(appOrder)
-    .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage', 'design'])
+    .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage'])
   await expect.poll(railOrder).toEqual(['virtual', 'dev', 'agent', 'kanban'])
 
   // Drag the optional, currently hidden app before Virtual. Reordering keeps
@@ -5279,7 +5279,7 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   })
   await expect
     .poll(appOrder)
-    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage', 'design'])
+    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage'])
   await expect(
     library.getByRole('button', { name: 'Enable Source control', exact: true })
   ).toBeVisible()
@@ -5296,7 +5296,7 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   await expect(library).toBeVisible()
   await expect
     .poll(appOrder)
-    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage', 'design'])
+    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage'])
   await expect(
     library.getByRole('button', { name: 'Disable Source control', exact: true })
   ).toBeVisible()
@@ -5338,12 +5338,12 @@ test('App Library reorder actions are visible and operable on touch devices', as
     await expect(moveDevLeft).toHaveCSS('pointer-events', 'auto')
     await expect
       .poll(appOrder)
-      .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage', 'design'])
+      .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage'])
 
     await moveDevLeft.tap()
     await expect
       .poll(appOrder)
-      .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage', 'design'])
+      .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage'])
   } finally {
     await context.close()
   }
