@@ -185,6 +185,22 @@ export const BASELINED_ORIGINS: readonly (AllowedOrigin & { files?: readonly str
   },
 ]
 
+// These opt-in balance reads use only the user's own provider key. No renderer,
+// arbitrary URL, or redirect is allowed. Match full paths, not provider origins.
+const CREDIT_USAGE_SOURCE = 'apps/desktop/shell/src/usage-limits.ts'
+const CREDIT_USAGE_ENDPOINTS = new Set([
+  'https://api.minimax.io/backend/account/token_plan/remains_percent',
+  'https://api.deepseek.com/user/balance',
+  'https://openrouter.ai/api/v1/key',
+  'https://openrouter.ai/api/v1/credits',
+  'https://api.moonshot.ai/v1/users/me/balance',
+  'https://api.kilo.ai/api/profile/balance',
+])
+
+export function isDesktopCreditUsageEndpoint(file: string, literal: string): boolean {
+  return file === CREDIT_USAGE_SOURCE && CREDIT_USAGE_ENDPOINTS.has(literal)
+}
+
 /** Read the canonical origin from the module that owns it. */
 export async function canonicalCloudOrigin(root: string): Promise<string | undefined> {
   const source = await readFile(join(root, CLOUD_ORIGIN_SOURCE), 'utf8')
@@ -250,7 +266,11 @@ export function scanSource(
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue
     if (trimmed.startsWith('"$schema"')) continue
 
-    for (const literal of line.match(ORIGIN_LITERAL) ?? []) {
+    for (const match of line.matchAll(ORIGIN_LITERAL)) {
+      const literal = match[0]
+      const endpointStart = match.index + literal.length
+      const suffix = /^[^\s'"`)]+/.exec(line.slice(endpointStart))?.[0] ?? ''
+      if (isDesktopCreditUsageEndpoint(file, literal + suffix)) continue
       let origin: string
       try {
         origin = originOf(literal)

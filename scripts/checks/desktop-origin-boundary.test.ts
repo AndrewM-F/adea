@@ -170,6 +170,23 @@ describe('desktop cloud-origin pin', () => {
     ).toEqual([])
   })
 
+  test('permits a fixed balance read only in its desktop host module', () => {
+    const host = 'apps/desktop/shell/src/usage-limits.ts'
+    const renderer = 'apps/web/src/lib/desktop-runtime.ts'
+    const url = 'https://api.deepseek.com/user/balance'
+    const cases = [
+      [host, url, 0],
+      [host, url + '/other', 1],
+      [host, url + '?extra=1', 1],
+      [renderer, url, 1],
+    ] as const
+    for (const [file, literal, count] of cases) {
+      expect(
+        scanSource("const endpoint = '" + literal + "'", file, allowedOriginsFor(file, undefined))
+      ).toHaveLength(count)
+    }
+  })
+
   test('flags a stray origin so the gate cannot pass by not looking', () => {
     const allowed = [
       { origin: 'https://octy.ink', reason: 'canonical' },

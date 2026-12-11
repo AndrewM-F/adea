@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { BASELINED_ORIGINS } from './check-desktop-origins.ts'
+import { BASELINED_ORIGINS, isDesktopCreditUsageEndpoint } from './check-desktop-origins.ts'
 
 const AVATAR_RESOLVER = 'apps/desktop/shell/src/dev-runtime/github/untrusted.ts'
 // Direct pairing dials the machine the person paired with (`adea serve --listen`), at the
@@ -90,11 +90,12 @@ describe('desktop shell boot', () => {
       )
       for (const [index, line] of source.split('\n').entries()) {
         const trimmed = line.trim()
-        if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue
+        if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/**'))
+          continue
         for (const literal of line.match(/https?:\/\/[^\s'"`)]+/g) ?? []) {
           const host = /^https?:\/\/([^/:]+)/.exec(literal)?.[1] ?? ''
           if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') continue
-          if (baselined.has(host)) continue
+          if (baselined.has(host) || isDesktopCreditUsageEndpoint(path, literal)) continue
           // A forge's host-relative avatar path resolves against the forge host the user connected;
           // it names no fixed origin (dev-runtime/github/untrusted.ts avatarUrl).
           if (path === AVATAR_RESOLVER && host === '${host}${value}') continue

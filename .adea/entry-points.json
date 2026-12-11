@@ -98,6 +98,7 @@
       "entries": {
         ".": "client",
         "./platform": "client",
+        "./fixtures/sidebar": "client",
         "./browser": "client",
         "./computeruse": "client",
         "./permissions": "client",
@@ -138,6 +139,7 @@
         "./machines": "client",
         "./execution-mode": "client",
         "./machine-settings-target": "client",
+        "./workspace-machines": "client",
         "./machine-execution": "client",
         "./utility-owner": "client",
         "./utility-host": "client"
@@ -173,6 +175,7 @@
         "./machine-host": "client",
         "./execution-mode": "client",
         "./session-execution-routing": "client",
+        "./sandbox-guest-operations": "client",
         "./sandbox-session": "client",
         "./machine-prerequisites": "client",
         "./project-binding": "client",
