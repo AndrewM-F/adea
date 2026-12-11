@@ -5,13 +5,18 @@
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type {
+  AppPackageLinkResult,
+  AppPackagePreview,
   AppPackageProject,
+  AppPackageSecrets,
   AppPackagesLibraryService,
   AppPackagesState,
   AppPackageSidecarState,
+  AppPackageStorage,
   LoadableAppPackage,
 } from '@adea-ai/workspace-ui/app-packages'
-import { invoke } from './desktop-bridge'
+import type { AppSettingField } from '@adea-ai/app-sdk/settings'
+import { invoke, pickDesktopFolder } from './desktop-bridge'
 
 const loaded = new Map<string, LoadableAppPackage>()
 let sharedExposed: Promise<void> | undefined
@@ -31,10 +36,11 @@ async function load(): Promise<readonly string[]> {
   const apps = await invoke<readonly LoadableAppPackage[]>('app_packages_loadable')
   if (apps.length === 0) return [...loaded.keys()]
   await exposeShared()
-  const [{ loadAppModule }, { registerApps }] = await Promise.all([
-    import('@adea-ai/app-sdk/shared-modules'),
-    import('@adea-ai/app-sdk/registry'),
-  ])
+  const [{ attachAppStylesheet, detachAppStylesheet, loadAppModule }, { registerApps }] =
+    await Promise.all([
+      import('@adea-ai/app-sdk/shared-modules'),
+      import('@adea-ai/app-sdk/registry'),
+    ])
   for (const app of apps) {
     const current = loaded.get(app.id)
     if (current?.version === app.version) {
@@ -42,12 +48,27 @@ async function load(): Promise<readonly string[]> {
       continue
     }
     try {
+      // The app's own stylesheet goes in first so its first paint is styled; like the module, its
+      // URL carries the version, so an update links the new file.
+      if (app.css) attachAppStylesheet(app.id, app.css)
+      else detachAppStylesheet(app.id)
       // A module URL carries its version, so an update imports the new files rather than the
       // cached ones.
-      const definition = await loadAppModule(app.url, { id: app.id, sdk: app.sdk })
+      const loadedDefinition = await loadAppModule(app.url, { id: app.id, sdk: app.sdk })
+      // Settings declared in adea-app.json (checked by the shell) when the module lists none.
+      const definition =
+        !loadedDefinition.settings && app.settings
+          ? Object.freeze({
+              ...loadedDefinition,
+              settings: app.settings as unknown as readonly AppSettingField[],
+            })
+          : loadedDefinition
       registerApps([definition], 'installed')
       loaded.set(app.id, app)
     } catch (error) {
+      // The version still registered keeps its own stylesheet.
+      if (current?.css) attachAppStylesheet(app.id, current.css)
+      else detachAppStylesheet(app.id)
       // One app that fails to load never keeps the others (or the window) from starting.
       console.warn(`[app-packages] ${app.id} did not load`, error)
     }
@@ -82,6 +103,38 @@ async function projectFor(
   return undefined
 }
 
+// An app's own keys and the shell's settings record share the desktop's per-app store, under
+// prefixes the app can't reach: `host.storage` only ever names `app:` keys. The App SDK's sidecar
+// helper reads the same layout (`APP_SETTINGS_STORAGE_KEY`, `APP_STORAGE_KEY_PREFIX`).
+const APP_KEY = 'app:'
+const SETTINGS_KEY = 'adea:settings'
+
+function secretsFor(id: string): AppPackageSecrets {
+  return Object.freeze({
+    keys: () => invoke<readonly string[]>('app_packages_secret_keys', { id }),
+    set: async (key: string, value: string) => {
+      await invoke('app_packages_secret_set', { id, key, value })
+    },
+    delete: async (key: string) => {
+      await invoke('app_packages_secret_delete', { id, key })
+    },
+  })
+}
+
+function storageFor(id: string): AppPackageStorage {
+  return Object.freeze({
+    get: async (key: string) =>
+      (await invoke<unknown>('app_packages_storage_get', { id, key: `${APP_KEY}${key}` })) ??
+      undefined,
+    set: async (key: string, value: unknown) => {
+      await invoke('app_packages_storage_set', { id, key: `${APP_KEY}${key}`, value })
+    },
+    delete: async (key: string) => {
+      await invoke('app_packages_storage_delete', { id, key: `${APP_KEY}${key}` })
+    },
+  })
+}
+
 export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPackagesLibraryService {
   return Object.freeze({
     state: () => invoke<AppPackagesState>('app_packages_state'),
@@ -89,19 +142,66 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
     install: (source: string, id: string, grants: readonly string[]) =>
       invoke<AppPackagesState>('app_packages_install', { source, id, grants }),
     update: (id: string) => invoke<AppPackagesState>('app_packages_update', { id }),
+    addLink: (url: string) => invoke<AppPackageLinkResult>('app_packages_add_link', { url }),
+    // The desktop's own folder picker; the shell reads the folder, the window only names it.
+    async stageFolder() {
+      const path = await pickDesktopFolder()
+      if (!path) return undefined
+      return invoke<AppPackagePreview>('app_packages_stage_folder', { path })
+    },
+    installStaged: (token: string, grants: readonly string[]) =>
+      invoke<AppPackagesState>('app_packages_install_staged', { token, grants }),
+    discardStaged: (token: string) =>
+      invoke<AppPackagesState>('app_packages_discard_staged', { token }),
     uninstall: (id: string, keepData: boolean) =>
       invoke<AppPackagesState>('app_packages_uninstall', { id, keepData }),
     load,
     unload(id: string) {
       loaded.delete(id)
       void import('@adea-ai/app-sdk/registry').then(({ unregisterApp }) => unregisterApp(id))
+      void import('@adea-ai/app-sdk/shared-modules').then(({ detachAppStylesheet }) =>
+        detachAppStylesheet(id)
+      )
     },
+    storage: storageFor,
+    settings: (id: string) => ({
+      async read() {
+        const stored = await invoke<unknown>('app_packages_storage_get', { id, key: SETTINGS_KEY })
+        return typeof stored === 'object' && stored !== null && !Array.isArray(stored)
+          ? (stored as Record<string, unknown>)
+          : undefined
+      },
+      async write(values: Readonly<Record<string, unknown>>) {
+        await invoke('app_packages_storage_set', { id, key: SETTINGS_KEY, value: values })
+      },
+    }),
     grants: (id: string) => loaded.get(id)?.grants,
+    assetUrl(id: string, path: string) {
+      const app = loaded.get(id)
+      // Package paths only: the shell serves just the files the install recorded.
+      if (
+        !app ||
+        path === '' ||
+        path.startsWith('/') ||
+        path.split('/').some((part) => part === '..' || part === '.' || part === '')
+      )
+        return undefined
+      return `${app.base}${path.split('/').map(encodeURIComponent).join('/')}`
+    },
     startSidecar: (id: string, project?: string) =>
       invoke<AppPackageSidecarState>(
         'app_packages_sidecar_start',
         project === undefined ? { id } : { id, project }
       ),
+    restartSidecar: (id: string, project?: string) =>
+      invoke<AppPackageSidecarState>(
+        'app_packages_sidecar_restart',
+        project === undefined ? { id } : { id, project }
+      ),
+    setEnabled: async (id: string, enabled: boolean) => {
+      await invoke('app_packages_set_enabled', { id, enabled })
+    },
+    secrets: secretsFor,
     project: (projectId: string) => projectFor(devRuntime, projectId).catch(() => undefined),
   })
 }

@@ -4,8 +4,8 @@
  * app ships only its own code. The host publishes those modules once on a global; an app built
  * with `@adea-ai/app-sdk/vite` reads them from there instead of bundling them.
  *
- * Only what is listed here is shared. Anything else an app imports (icons, its own helpers, more
- * `@adea-ai/ui` components) is bundled into the app, still running on the shared Solid.
+ * Only what is listed here is shared. Anything else an app imports (icons, its own helpers, the
+ * `@adea-ai/ui` components not listed) is bundled into the app, still running on the shared Solid.
  */
 import { defineApp, type AppDefinition } from './define'
 
@@ -17,10 +17,48 @@ export const SHARED_MODULE_SPECIFIERS = Object.freeze([
   '@adea-ai/app-sdk/define',
   '@adea-ai/app-sdk/host',
   '@adea-ai/app-sdk/settings',
+  '@adea-ai/app-sdk/settings-page',
   '@adea-ai/app-sdk/shell',
+  // Icons the window already ships on their own; an app bundles any other (PARTIALLY_SHARED).
+  '@lucide/solid',
+  // The @adea-ai/ui components installed apps use most, so an app doesn't bundle its own copy.
+  '@adea-ai/ui/components/ui/button',
+  '@adea-ai/ui/components/ui/empty',
+  '@adea-ai/ui/components/ui/spinner',
+  '@adea-ai/ui/components/ui/progress',
+  '@adea-ai/ui/components/ui/input',
+  '@adea-ai/ui/components/ui/native-select',
+  '@adea-ai/ui/components/ui/switch',
+  '@adea-ai/ui/components/ui/badge',
+  '@adea-ai/ui/components/ui/status-chip',
+  '@adea-ai/ui/components/ui/typography',
+  '@adea-ai/ui/components/ui/toggle-group',
+  '@adea-ai/ui/components/ui/alert',
+  '@adea-ai/ui/components/ui/tooltip',
+  '@adea-ai/ui/components/ui/select',
+  '@adea-ai/ui/components/ui/checkbox',
+  '@adea-ai/ui/components/ui/textarea',
+  '@adea-ai/ui/components/ui/label',
+  '@adea-ai/ui/components/ui/skeleton',
+  '@adea-ai/ui/components/ui/item',
+  '@adea-ai/ui/components/ui/card',
+  '@adea-ai/ui/components/ui/separator',
+  '@adea-ai/ui/components/ui/text-link',
+  '@adea-ai/ui/components/composites/settings',
+  '@adea-ai/ui/components/composites/action-button',
+  '@adea-ai/ui/components/composites/list-row',
+  '@adea-ai/ui/components/layout/page',
+  '@adea-ai/ui/components/layout/sidebar-nav',
 ] as const)
 
 export type SharedModuleSpecifier = (typeof SHARED_MODULE_SPECIFIERS)[number]
+
+/**
+ * Shared modules whose table lists some of their exports: an app reads those from the host and
+ * bundles the rest from its own copy (`@lucide/solid` has thousands of icons; the host shares the
+ * ones it already draws).
+ */
+export const PARTIALLY_SHARED: ReadonlySet<SharedModuleSpecifier> = new Set(['@lucide/solid'])
 
 /** The SDK major this host serves. An app built for another major is refused at load. */
 export const APP_SDK_MAJOR = 1
@@ -114,5 +152,36 @@ export async function loadAppModule(
   if (definition.id !== expected.id)
     throw new AppModuleError(`the module defines ${definition.id}, not ${expected.id}`)
   if (definition.shellDrawn) throw new AppModuleError('only built-in apps can be shell-drawn')
+  // The shell mounts an installed app's main and utilities regions beside Dev's frame. It has no
+  // place for an installed app's own left sidebar yet, so that layout is refused here, with the
+  // reason, rather than drawn as a toggle that opens nothing.
+  if (definition.layout.sidebar || definition.sidebar)
+    throw new AppModuleError(
+      'installed apps cannot use a sidebar region yet; put it in main or in utilities'
+    )
+  if (definition.surface !== 'dev')
+    throw new AppModuleError(`installed apps use the dev surface, not ${definition.surface}`)
   return definition
+}
+
+/** Marks the `<link>` the host adds for an installed app's stylesheet (`app/main.css`). */
+const APP_STYLESHEET_ATTRIBUTE = 'data-adea-app-stylesheet'
+
+/**
+ * Links an installed app's stylesheet (served by the desktop host beside its module), replacing
+ * the one an earlier version linked. Call before the module loads so its first paint is styled.
+ */
+export function attachAppStylesheet(id: string, url: string, doc: Document = document): void {
+  detachAppStylesheet(id, doc)
+  const link = doc.createElement('link')
+  link.rel = 'stylesheet'
+  link.href = url
+  link.setAttribute(APP_STYLESHEET_ATTRIBUTE, id)
+  doc.head.append(link)
+}
+
+/** Removes an installed app's stylesheet (on uninstall, or before linking a new version's). */
+export function detachAppStylesheet(id: string, doc: Document = document): void {
+  for (const link of doc.head.querySelectorAll(`link[${APP_STYLESHEET_ATTRIBUTE}]`))
+    if (link.getAttribute(APP_STYLESHEET_ATTRIBUTE) === id) link.remove()
 }

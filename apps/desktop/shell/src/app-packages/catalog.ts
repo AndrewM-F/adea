@@ -1,5 +1,5 @@
-// The signed app catalog (`adea.app-catalog/v1`). Every source (Adea's own, a private registry an
-// admin adds) publishes one; it is the only thing that says which archive is which app. Each entry
+// The app catalog (`adea.app-catalog/v1`). Every source (Adea's own, a registry anyone adds)
+// publishes one; it is the only thing that says which archive is which app. Each entry
 // pins the archive's URL, size and SHA-256 and the SHA-256 of the `adea-app.json` inside it, so the
 // archive itself never has to be believed. A digest file published next to an archive is not used:
 // whoever can upload the archive can rewrite that file too.
@@ -7,6 +7,11 @@
 // Signing: Ed25519 over the ASCII string `adea.app-catalog/v1:<hex sha256 of the canonical body>`.
 // The canonical body is JSON with object keys sorted at every level and no whitespace, so the
 // signer (scripts/apps/sign-app-catalog.ts) and this check agree byte for byte.
+//
+// Signing is optional. A source with keys must send a catalog signed by one of them (a bad or missing
+// signature is refused, never read as unsigned) and its apps are verified. A source without keys
+// sends the bare body or `{ catalog }`: it is still schema-checked and size-capped, and per-file
+// hashes still hold at install, but its apps are unverified.
 //
 // Freshness: a catalog carries `expiresAt` (a frozen, stale catalog stops working) and a
 // `sequence` that never goes down for a source (an old, validly signed catalog cannot be replayed
@@ -68,7 +73,7 @@ export type CatalogBody = Readonly<{
   revoked: readonly CatalogRevocation[]
 }>
 
-type SignedCatalog = Readonly<{ catalog: CatalogBody; keyId: string; signature: string }>
+type SignedCatalog = Readonly<{ catalog: CatalogBody; keyId?: string; signature?: string }>
 
 type CatalogRefusal =
   | 'catalog_invalid'
@@ -204,15 +209,25 @@ function parseRevocation(raw: unknown): CatalogRevocation | null {
   })
 }
 
-/** Structure only; no signature or freshness checks. */
+/**
+ * Structure only; no signature or freshness checks. Takes `{ catalog, keyId, signature }`, an
+ * unsigned `{ catalog }`, or the bare body.
+ */
 function parseSignedCatalog(raw: unknown): SignedCatalog | null {
+  if (isRecord(raw) && raw.schema === APP_CATALOG_SCHEMA) raw = { catalog: raw }
   if (
     !isRecord(raw) ||
     !Object.keys(raw).every((key) => ['catalog', 'keyId', 'signature'].includes(key))
   )
     return null
-  if (typeof raw.keyId !== 'string' || !KEY_ID.test(raw.keyId)) return null
-  if (typeof raw.signature !== 'string' || raw.signature.length > 128) return null
+  if ((raw.keyId === undefined) !== (raw.signature === undefined)) return null
+  if (raw.keyId !== undefined && (typeof raw.keyId !== 'string' || !KEY_ID.test(raw.keyId)))
+    return null
+  if (
+    raw.signature !== undefined &&
+    (typeof raw.signature !== 'string' || raw.signature.length > 128)
+  )
+    return null
   const body = raw.catalog
   if (!isRecord(body)) return null
   const keys = ['schema', 'source', 'sequence', 'issuedAt', 'expiresAt', 'apps', 'revoked']
@@ -238,8 +253,8 @@ function parseSignedCatalog(raw: unknown): SignedCatalog | null {
     seen.add(key)
   }
   return Object.freeze({
-    keyId: raw.keyId,
-    signature: raw.signature,
+    ...(typeof raw.keyId === 'string' ? { keyId: raw.keyId } : {}),
+    ...(typeof raw.signature === 'string' ? { signature: raw.signature } : {}),
     catalog: Object.freeze({
       schema: APP_CATALOG_SCHEMA,
       source: body.source,
@@ -253,6 +268,7 @@ function parseSignedCatalog(raw: unknown): SignedCatalog | null {
 }
 
 function signatureValid(signed: SignedCatalog, key: CatalogKey): boolean {
+  if (signed.signature === undefined) return false
   try {
     const raw = Buffer.from(key.publicKey, 'base64')
     if (raw.length !== 32) return false
@@ -270,7 +286,14 @@ function signatureValid(signed: SignedCatalog, key: CatalogKey): boolean {
   }
 }
 
-type VerifiedCatalog = Readonly<{ catalog: CatalogBody; keyId: string; digest: string }>
+type VerifiedCatalog = Readonly<{
+  catalog: CatalogBody
+  /** The key that signed it; undefined for a source without keys (its apps are unverified). */
+  keyId?: string
+  /** True when a key the source trusts signed it. */
+  verified: boolean
+  digest: string
+}>
 
 export type CatalogVerification =
   | Readonly<{ ok: true; value: VerifiedCatalog }>
@@ -279,6 +302,9 @@ export type CatalogVerification =
 /**
  * Verifies a fetched catalog for one source. `lastSequence` is the highest sequence this machine
  * has accepted from that source (persisted by the caller); a lower one is a replay.
+ *
+ * With no `keys` the catalog is read unsigned: structure and source only, since an unsigned
+ * catalog's dates and sequence prove nothing. With keys, a missing or wrong signature is refused.
  */
 export function verifyCatalog(
   raw: unknown,
@@ -292,6 +318,12 @@ export function verifyCatalog(
   const signed = parseSignedCatalog(raw)
   if (!signed) return { ok: false, code: 'catalog_invalid' }
   if (signed.catalog.source !== options.source) return { ok: false, code: 'wrong_source' }
+  if (options.keys.length === 0)
+    return {
+      ok: true,
+      value: { catalog: signed.catalog, verified: false, digest: catalogDigest(signed.catalog) },
+    }
+  if (signed.keyId === undefined) return { ok: false, code: 'signature_invalid' }
   const key = options.keys.find((candidate) => candidate.keyId === signed.keyId)
   if (!key) return { ok: false, code: 'untrusted_key' }
   if (!signatureValid(signed, key)) return { ok: false, code: 'signature_invalid' }
@@ -304,7 +336,12 @@ export function verifyCatalog(
     return { ok: false, code: 'rolled_back' }
   return {
     ok: true,
-    value: { catalog: signed.catalog, keyId: signed.keyId, digest: catalogDigest(signed.catalog) },
+    value: {
+      catalog: signed.catalog,
+      keyId: signed.keyId,
+      verified: true,
+      digest: catalogDigest(signed.catalog),
+    },
   }
 }
 
@@ -341,10 +378,14 @@ export function latestEntry(
 
 /** Resolves an entry's archive URL against the catalog's own URL. */
 export function archiveUrl(entry: CatalogEntry, catalogUrl: string): string {
-  const resolved = new URL(entry.url, catalogUrl)
-  if (resolved.protocol !== 'https:' && !isLoopbackHttp(resolved))
-    throw new Error('archive URL must be https')
-  return resolved.toString()
+  return downloadableUrl(new URL(entry.url, catalogUrl))
+}
+
+/** An https URL (or loopback http, for an author serving a build locally), or a throw. */
+export function downloadableUrl(url: URL): string {
+  if (url.protocol !== 'https:' && !isLoopbackHttp(url)) throw new Error('URL must be https')
+  if (url.username || url.password) throw new Error('URL must not carry credentials')
+  return url.toString()
 }
 
 function isLoopbackHttp(url: URL): boolean {

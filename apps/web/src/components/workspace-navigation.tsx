@@ -47,7 +47,7 @@ import {
   SettingsSection as SettingsGroup,
 } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
@@ -168,10 +168,12 @@ import {
 import {
   createAppHost,
   type AppHost,
+  type AppNotice,
   type AppProject,
   type AppServices,
   type AppSidecarState,
 } from '@adea-ai/app-sdk/host'
+import { resolveSettings, type AppSettingValue } from '@adea-ai/app-sdk/settings'
 import { AppRegion, preloadAppRegion } from '@adea-ai/app-sdk/shell'
 import '@adea-ai/apps/services'
 import {
@@ -465,6 +467,11 @@ const unreachableWorkspace: WorkspaceSummary = {
   sortOrder: 0,
   updatedAt: new Date(0).toISOString(),
   version: 0,
+}
+
+/** An installed app's sidecar key as the shell takes it: `''` is the app's own sidecar. */
+function sidecarProject(key: string): string | undefined {
+  return key === '' ? undefined : key
 }
 
 function preloadPanel(panel: 'plugins' | 'settings') {
@@ -992,6 +999,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const setAppEnabled = (id: WorkspaceAppId, enabled: boolean) => {
     persistRailPreferences(setWorkspaceAppEnabled(railPreferences(), id, enabled))
     markRailApp(id, enabled)
+    // An installed app turned off stops offering its MCP server to agents (the shell stops its
+    // sidecars); turned on, the next harness launch starts it again.
+    if (findWorkspaceApp(id)?.origin === 'installed')
+      void props.services.appPackages?.setEnabled(id, enabled).catch(() => undefined)
     // With the services its host gives it: an installed app gets none of the built-in ones here
     // either.
     const app = enabled ? undefined : findWorkspaceApp(id)
@@ -1021,25 +1032,75 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const installedAppHostInput = (app: WorkspaceApp) => {
     const granted = (permission: string) =>
       appPackages?.grants(app.id)?.includes(permission) ?? false
-    const sidecars = new Map<string, Accessor<AppSidecarState>>()
+    const sidecars = new Map<
+      string,
+      Readonly<{ state: Accessor<AppSidecarState>; set: (state: AppSidecarState) => void }>
+    >()
+    const sidecarFor = (scope?: string) => {
+      const key = scope ?? installedAppProject()?.id ?? ''
+      let entry = sidecars.get(key)
+      if (!entry) {
+        const [state, setState] = createSignal<AppSidecarState>({ status: 'starting' })
+        entry = { state, set: (next) => void setState(next) }
+        sidecars.set(key, entry)
+      }
+      return { key, entry }
+    }
+    // Settings as data, like a built-in app's: the stored values are re-read through the app's
+    // fields, so an update that drops or changes a field never sees a stale value.
+    const fields = app.definition.settings ?? []
+    const [settings, setSettings] = createSignal(resolveSettings(fields, undefined))
+    if (appPackages && fields.length > 0)
+      void appPackages
+        .settings(app.id)
+        .read()
+        .then(
+          (stored) => setSettings(resolveSettings(fields, stored)),
+          () => undefined
+        )
     return {
       // Installed apps reach ADEA only through what they were granted: no Dev Runtime.
       services: {},
+      settings,
+      setSetting: (key: string, value: AppSettingValue) => {
+        const next = resolveSettings(fields, { ...settings(), [key]: value })
+        setSettings(next)
+        void appPackages
+          ?.settings(app.id)
+          .write(next)
+          .catch(() => undefined)
+      },
+      ...(appPackages ? { storage: appPackages.storage(app.id) } : {}),
       granted,
       project: () => (granted('project-files') ? installedAppProject() : undefined),
       sidecar: (scope?: string): Accessor<AppSidecarState> => {
         const key = scope ?? installedAppProject()?.id ?? ''
         const existing = sidecars.get(key)
-        if (existing) return existing
-        const [state, setState] = createSignal<AppSidecarState>({ status: 'starting' })
-        if (!appPackages) setState({ status: 'unavailable' })
+        if (existing) return existing.state
+        const { entry } = sidecarFor(scope)
+        if (!appPackages) entry.set({ status: 'unavailable' })
         else
           void appPackages
-            .startSidecar(app.id, key === '' ? undefined : key)
-            .then(setState, () => setState({ status: 'failed', message: 'start_failed' }))
-        sidecars.set(key, state)
-        return state
+            .startSidecar(app.id, sidecarProject(key))
+            .then(entry.set, () => entry.set({ status: 'failed', message: 'start_failed' }))
+        return entry.state
       },
+      // A fresh sidecar (new settings and secrets); views reading `sidecar()` follow it.
+      restartSidecar: async (scope?: string): Promise<AppSidecarState> => {
+        const { key, entry } = sidecarFor(scope)
+        if (!appPackages) {
+          entry.set({ status: 'unavailable' })
+          return entry.state()
+        }
+        entry.set({ status: 'starting' })
+        const next = await appPackages
+          .restartSidecar(app.id, sidecarProject(key))
+          .catch((): AppSidecarState => ({ status: 'failed', message: 'start_failed' }))
+        entry.set(next)
+        return next
+      },
+      ...(appPackages ? { secrets: appPackages.secrets(app.id) } : {}),
+      assetUrl: (path: string) => appPackages?.assetUrl(app.id, path),
     }
   }
   const appHosts = new Map<string, AppHost>()
@@ -1057,6 +1118,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         setAppEnabled(app.id, false)
         openAppLibrary(true)
       },
+      notify: (notice: AppNotice) =>
+        void notify(
+          notice.tone === 'default' || notice.tone === undefined ? 'info' : notice.tone,
+          notice.title,
+          notice.description ? { description: notice.description } : {}
+        ),
       toolbarMount,
     })
     appHosts.set(app.id, host)

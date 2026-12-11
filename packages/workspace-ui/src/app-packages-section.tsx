@@ -1,5 +1,7 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Input } from '@adea-ai/ui/components/ui/input'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { Download, Package } from '@lucide/solid'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
@@ -9,6 +11,7 @@ import {
   appPermissionCopy,
   formatAppSize,
   type AppPackage,
+  type AppPackagePreview,
   type AppPackagesLibraryService,
   type AppPackagesState,
 } from './app-packages'
@@ -37,9 +40,14 @@ function caption(app: AppPackage): string {
   return app.available ? formatAppSize(app.available.bytes) : 'Not available'
 }
 
+/** What the consent step is about: a catalog app, or a staged link or folder package. */
+type Consent = Readonly<{ app: AppPackage; token?: string }>
+
 /**
  * The App Library's installable apps: what the owner's app sources offer, with Install (after
- * reading what the app asks for), Update and Uninstall. The catalogs are read when this section
+ * reading what the app asks for), Update and Uninstall, and an entry to install from a link or a
+ * local folder. There is no review: an app from a source that doesn't sign is labelled Unverified
+ * and its consent step says it runs with full access. The catalogs are read when this section
  * first renders, never at startup.
  */
 export function AppPackagesSection(props: {
@@ -52,7 +60,9 @@ export function AppPackagesSection(props: {
   const [state, setState] = createSignal<AppPackagesState>()
   const [unreadable, setUnreadable] = createSignal(false)
   const [busy, setBusy] = createSignal<string>()
-  const [consent, setConsent] = createSignal<AppPackage>()
+  const [consent, setConsent] = createSignal<Consent>()
+  const [linkOpen, setLinkOpen] = createSignal(false)
+  const [link, setLink] = createSignal('')
   const [removing, setRemoving] = createSignal<AppPackage>()
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
@@ -97,18 +107,58 @@ export function AppPackagesSection(props: {
     const loaded = await props.service.load()
     if (loaded.includes(id)) props.onInstalled?.(id)
   }
-  const install = (app: AppPackage) =>
+  const install = (target: Consent) =>
     run(
-      app.id,
+      target.app.id,
       () => {
         setConsent(undefined)
-        return props.service.install(app.source, app.id, app.permissions)
+        const { app, token } = target
+        return token === undefined
+          ? props.service.install(app.source, app.id, app.permissions)
+          : props.service.installStaged(token, app.permissions)
       },
       async () => {
-        await loadInto(app.id)
-        setNotice(`${app.name} was installed.`)
+        await loadInto(target.app.id)
+        setNotice(`${target.app.name} was installed.`)
       }
     )
+  const cancelConsent = () => {
+    const token = consent()?.token
+    setConsent(undefined)
+    if (token !== undefined) void props.service.discardStaged(token).catch(() => undefined)
+  }
+  /** Reads a link or a picked folder; a package opens the consent step, a catalog is listed. */
+  async function stage(action: () => Promise<AppPackagePreview | 'source' | undefined>) {
+    if (busy()) return
+    cancelConsent()
+    setBusy('link')
+    setFailure(undefined)
+    setNotice(undefined)
+    try {
+      const result = await action()
+      if (result === 'source') {
+        setLink('')
+        setLinkOpen(false)
+        setNotice('The catalog was added.')
+      } else if (result) {
+        setLink('')
+        setLinkOpen(false)
+        setConsent({ app: result.app, token: result.token })
+      }
+    } catch (error) {
+      setFailure(appPackageFailureCopy(failureCode(error)))
+    } finally {
+      setBusy(undefined)
+    }
+  }
+  const addLink = () =>
+    stage(async () => {
+      const result = await props.service.addLink(link().trim())
+      if (result.kind === 'package') return result.preview
+      setState(result.state)
+      return 'source'
+    })
+  const pickFolder = () => stage(() => props.service.stageFolder?.() ?? Promise.resolve(undefined))
   const update = (app: AppPackage) =>
     run(
       app.id,
@@ -180,7 +230,7 @@ export function AppPackagesSection(props: {
                       aria-label={`Install ${app.name}`}
                       tooltip={app.description}
                       disabled={busy() !== undefined}
-                      onClick={() => setConsent(app)}
+                      onClick={() => setConsent({ app })}
                     >
                       <Download aria-hidden="true" />
                     </ActionButton>
@@ -188,6 +238,11 @@ export function AppPackagesSection(props: {
                 </div>
                 <span class="workspace-app-library__tile-name">{app.name}</span>
                 <span class="workspace-app-library__tile-caption">{caption(app)}</span>
+                <Show when={!app.verified}>
+                  <span class="workspace-app-library__tile-caption" data-unverified="">
+                    Unverified
+                  </span>
+                </Show>
                 <Show when={app.installed}>
                   <div class="flex items-center justify-center gap-1">
                     <Show when={app.updateAvailable}>
@@ -231,14 +286,73 @@ export function AppPackagesSection(props: {
         )}
       </Show>
 
+      <Show when={!linkOpen()}>
+        <div>
+          <Button size="sm" variant="ghost" onClick={() => setLinkOpen(true)}>
+            Install from link or folder
+          </Button>
+        </div>
+      </Show>
+      <Show when={linkOpen()}>
+        <form
+          class="flex max-w-4xl flex-wrap items-center gap-2"
+          data-step="link"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void addLink()
+          }}
+        >
+          <Input
+            aria-label="App or catalog link"
+            class="min-w-0 flex-1"
+            type="url"
+            autocomplete="off"
+            spellcheck={false}
+            placeholder="https://"
+            value={link()}
+            disabled={busy() !== undefined}
+            onInput={(event) => setLink(event.currentTarget.value)}
+          />
+          <Button type="submit" size="sm" disabled={busy() !== undefined || !link().trim()}>
+            Add
+          </Button>
+          <Show when={props.service.stageFolder}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy() !== undefined}
+              onClick={() => void pickFolder()}
+            >
+              Choose folder
+            </Button>
+          </Show>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setLinkOpen(false)}>
+            Cancel
+          </Button>
+        </form>
+      </Show>
+
       <Show when={consent()} keyed>
-        {(app) => (
+        {({ app, token }) => (
           <div class="flex max-w-4xl flex-col gap-2" data-step="consent">
             <Text variant="label">
               {app.name} {app.available?.version} by {app.publisher}
               {app.available ? `, ${formatAppSize(app.available.bytes)}` : ''}
             </Text>
             <Text variant="caption">{app.description}</Text>
+            <Show when={app.origin}>
+              {(origin) => <Text variant="caption">From {origin()}</Text>}
+            </Show>
+            <Show when={!app.verified}>
+              <Alert variant="warning" role="alert" data-unverified-warning="">
+                <AlertTitle>Unverified app</AlertTitle>
+                <AlertDescription>
+                  It runs with full access to Adea and this computer. Adea has not checked it.
+                  Install it only if you trust where it came from.
+                </AlertDescription>
+              </Alert>
+            </Show>
             <Show
               when={app.permissions.length > 0}
               fallback={<Text variant="caption">It asks for no permissions.</Text>}
@@ -255,10 +369,14 @@ export function AppPackagesSection(props: {
               </ul>
             </Show>
             <div class="flex gap-2">
-              <Button size="sm" disabled={busy() !== undefined} onClick={() => void install(app)}>
+              <Button
+                size="sm"
+                disabled={busy() !== undefined}
+                onClick={() => void install({ app, token })}
+              >
                 Install
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConsent(undefined)}>
+              <Button size="sm" variant="ghost" onClick={cancelConsent}>
                 Cancel
               </Button>
             </div>

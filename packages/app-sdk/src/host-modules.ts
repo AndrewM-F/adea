@@ -1,7 +1,7 @@
 /**
  * The host's side of shared modules. Solid and @solidjs/web are imported by name, exactly the names
  * in shared-module-exports.ts, so the shell's bundle keeps only those (a namespace import would
- * keep all of Solid); the SDK modules are small and shared whole. Load this on demand, when the
+ * keep all of Solid); the SDK modules and the shared @adea-ai/ui components are shared whole. Load this on demand, when the
  * first installed app loads. tests/unit/shared-module-exports.test.ts keeps it in step with the
  * table.
  */
@@ -43,7 +43,9 @@ import {
   getOwner,
   isDisposed,
   isEqual,
+  isHydrating,
   isPending,
+  isStatic,
   isWrappable,
   latest,
   lazy,
@@ -70,8 +72,10 @@ import {
   For as web_For,
   Loading as web_Loading,
   Match as web_Match,
+  MathMLElements as web_MathMLElements,
   Namespaces as web_Namespaces,
   Portal as web_Portal,
+  RawTextElements as web_RawTextElements,
   Repeat as web_Repeat,
   Reveal as web_Reveal,
   SVGElements as web_SVGElements,
@@ -81,6 +85,8 @@ import {
   addEvent as web_addEvent,
   applyRef as web_applyRef,
   assign as web_assign,
+  claimElement as web_claimElement,
+  claimElementTree as web_claimElementTree,
   className as web_className,
   clientOnly as web_clientOnly,
   createComponent as web_createComponent,
@@ -103,17 +109,91 @@ import {
   mergeProps as web_mergeProps,
   readShallow as web_readShallow,
   ref as web_ref,
+  registerElementClaim as web_registerElementClaim,
   render as web_render,
+  scope as web_scope,
   setAttribute as web_setAttribute,
   setAttributeNS as web_setAttributeNS,
   setProperty as web_setProperty,
   setStatefulProperty as web_setStatefulProperty,
   setStyleProperty as web_setStyleProperty,
   spread as web_spread,
+  strictHandler as web_strictHandler,
   style as web_style,
   template as web_template,
   untrack as web_untrack,
 } from '@solidjs/web'
+
+// Icons Adea already ships as chunks of their own, by name (a namespace import would keep every
+// lucide icon; an icon the window only has inside a larger chunk would be split out of it).
+import {
+  AtSign as icon_AtSign,
+  Bell as icon_Bell,
+  Blocks as icon_Blocks,
+  Box as icon_Box,
+  Boxes as icon_Boxes,
+  Brain as icon_Brain,
+  Calendar as icon_Calendar,
+  ChartColumn as icon_ChartColumn,
+  CircleCheck as icon_CircleCheck,
+  CircleStop as icon_CircleStop,
+  Columns2 as icon_Columns2,
+  CornerLeftUp as icon_CornerLeftUp,
+  Cpu as icon_Cpu,
+  ExternalLink as icon_ExternalLink,
+  Eye as icon_Eye,
+  FileDiff as icon_FileDiff,
+  Folder as icon_Folder,
+  FolderOpen as icon_FolderOpen,
+  FolderPlus as icon_FolderPlus,
+  FolderTree as icon_FolderTree,
+  GitBranch as icon_GitBranch,
+  GitFork as icon_GitFork,
+  GitMerge as icon_GitMerge,
+  Globe as icon_Globe,
+  House as icon_House,
+  Inbox as icon_Inbox,
+  Info as icon_Info,
+  KeyRound as icon_KeyRound,
+  Keyboard as icon_Keyboard,
+  Laptop as icon_Laptop,
+  Layers as icon_Layers,
+  Link as icon_Link,
+  ListTodo as icon_ListTodo,
+  Lock as icon_Lock,
+  LogIn as icon_LogIn,
+  MailOpen as icon_MailOpen,
+  MessageCircle as icon_MessageCircle,
+  MessageSquarePlus as icon_MessageSquarePlus,
+  MessageSquareText as icon_MessageSquareText,
+  MessagesSquare as icon_MessagesSquare,
+  Minimize2 as icon_Minimize2,
+  Minus as icon_Minus,
+  MonitorSmartphone as icon_MonitorSmartphone,
+  Network as icon_Network,
+  Package as icon_Package,
+  Palette as icon_Palette,
+  PanelRightOpen as icon_PanelRightOpen,
+  Paperclip as icon_Paperclip,
+  PictureInPicture2 as icon_PictureInPicture2,
+  Plug as icon_Plug,
+  RefreshCw as icon_RefreshCw,
+  RotateCw as icon_RotateCw,
+  Search as icon_Search,
+  Server as icon_Server,
+  ServerOff as icon_ServerOff,
+  Settings as icon_Settings,
+  Settings2 as icon_Settings2,
+  Share2 as icon_Share2,
+  Sparkles as icon_Sparkles,
+  SquarePen as icon_SquarePen,
+  Terminal as icon_Terminal,
+  User as icon_User,
+  UserPlus as icon_UserPlus,
+  UserRound as icon_UserRound,
+  Users as icon_Users,
+  Wrench as icon_Wrench,
+} from '@lucide/solid'
 
 // The SDK by its own package name: the window shares the very modules its views import, and the
 // library build keeps these external instead of folding namespace objects into its files.
@@ -121,7 +201,36 @@ import * as sdk from '@adea-ai/app-sdk'
 import * as define from '@adea-ai/app-sdk/define'
 import * as host from '@adea-ai/app-sdk/host'
 import * as settings from '@adea-ai/app-sdk/settings'
+import * as settingsPage from '@adea-ai/app-sdk/settings-page'
 import * as shell from '@adea-ai/app-sdk/shell'
+// The @adea-ai/ui components installed apps share, whole: the window already ships each of them.
+import * as ui_ui_button from '@adea-ai/ui/components/ui/button'
+import * as ui_ui_empty from '@adea-ai/ui/components/ui/empty'
+import * as ui_ui_spinner from '@adea-ai/ui/components/ui/spinner'
+import * as ui_ui_progress from '@adea-ai/ui/components/ui/progress'
+import * as ui_ui_input from '@adea-ai/ui/components/ui/input'
+import * as ui_ui_native_select from '@adea-ai/ui/components/ui/native-select'
+import * as ui_ui_switch from '@adea-ai/ui/components/ui/switch'
+import * as ui_ui_badge from '@adea-ai/ui/components/ui/badge'
+import * as ui_ui_status_chip from '@adea-ai/ui/components/ui/status-chip'
+import * as ui_ui_typography from '@adea-ai/ui/components/ui/typography'
+import * as ui_ui_toggle_group from '@adea-ai/ui/components/ui/toggle-group'
+import * as ui_ui_alert from '@adea-ai/ui/components/ui/alert'
+import * as ui_ui_tooltip from '@adea-ai/ui/components/ui/tooltip'
+import * as ui_ui_select from '@adea-ai/ui/components/ui/select'
+import * as ui_ui_checkbox from '@adea-ai/ui/components/ui/checkbox'
+import * as ui_ui_textarea from '@adea-ai/ui/components/ui/textarea'
+import * as ui_ui_label from '@adea-ai/ui/components/ui/label'
+import * as ui_ui_skeleton from '@adea-ai/ui/components/ui/skeleton'
+import * as ui_ui_item from '@adea-ai/ui/components/ui/item'
+import * as ui_ui_card from '@adea-ai/ui/components/ui/card'
+import * as ui_ui_separator from '@adea-ai/ui/components/ui/separator'
+import * as ui_ui_text_link from '@adea-ai/ui/components/ui/text-link'
+import * as ui_composites_settings from '@adea-ai/ui/components/composites/settings'
+import * as ui_composites_action_button from '@adea-ai/ui/components/composites/action-button'
+import * as ui_composites_list_row from '@adea-ai/ui/components/composites/list-row'
+import * as ui_layout_page from '@adea-ai/ui/components/layout/page'
+import * as ui_layout_sidebar_nav from '@adea-ai/ui/components/layout/sidebar-nav'
 import { exposeSharedModules, type SharedModules } from './shared-modules'
 
 /**
@@ -167,7 +276,9 @@ export const HOST_MODULES: SharedModules = Object.freeze({
     getOwner,
     isDisposed,
     isEqual,
+    isHydrating,
     isPending,
+    isStatic,
     isWrappable,
     latest,
     lazy,
@@ -194,8 +305,10 @@ export const HOST_MODULES: SharedModules = Object.freeze({
     For: web_For,
     Loading: web_Loading,
     Match: web_Match,
+    MathMLElements: web_MathMLElements,
     Namespaces: web_Namespaces,
     Portal: web_Portal,
+    RawTextElements: web_RawTextElements,
     Repeat: web_Repeat,
     Reveal: web_Reveal,
     SVGElements: web_SVGElements,
@@ -205,6 +318,8 @@ export const HOST_MODULES: SharedModules = Object.freeze({
     addEvent: web_addEvent,
     applyRef: web_applyRef,
     assign: web_assign,
+    claimElement: web_claimElement,
+    claimElementTree: web_claimElementTree,
     className: web_className,
     clientOnly: web_clientOnly,
     createComponent: web_createComponent,
@@ -227,22 +342,121 @@ export const HOST_MODULES: SharedModules = Object.freeze({
     mergeProps: web_mergeProps,
     readShallow: web_readShallow,
     ref: web_ref,
+    registerElementClaim: web_registerElementClaim,
     render: web_render,
+    scope: web_scope,
     setAttribute: web_setAttribute,
     setAttributeNS: web_setAttributeNS,
     setProperty: web_setProperty,
     setStatefulProperty: web_setStatefulProperty,
     setStyleProperty: web_setStyleProperty,
     spread: web_spread,
+    strictHandler: web_strictHandler,
     style: web_style,
     template: web_template,
     untrack: web_untrack,
+  }),
+  '@lucide/solid': Object.freeze({
+    AtSign: icon_AtSign,
+    Bell: icon_Bell,
+    Blocks: icon_Blocks,
+    Box: icon_Box,
+    Boxes: icon_Boxes,
+    Brain: icon_Brain,
+    Calendar: icon_Calendar,
+    ChartColumn: icon_ChartColumn,
+    CircleCheck: icon_CircleCheck,
+    CircleStop: icon_CircleStop,
+    Columns2: icon_Columns2,
+    CornerLeftUp: icon_CornerLeftUp,
+    Cpu: icon_Cpu,
+    ExternalLink: icon_ExternalLink,
+    Eye: icon_Eye,
+    FileDiff: icon_FileDiff,
+    Folder: icon_Folder,
+    FolderOpen: icon_FolderOpen,
+    FolderPlus: icon_FolderPlus,
+    FolderTree: icon_FolderTree,
+    GitBranch: icon_GitBranch,
+    GitFork: icon_GitFork,
+    GitMerge: icon_GitMerge,
+    Globe: icon_Globe,
+    House: icon_House,
+    Inbox: icon_Inbox,
+    Info: icon_Info,
+    KeyRound: icon_KeyRound,
+    Keyboard: icon_Keyboard,
+    Laptop: icon_Laptop,
+    Layers: icon_Layers,
+    Link: icon_Link,
+    ListTodo: icon_ListTodo,
+    Lock: icon_Lock,
+    LogIn: icon_LogIn,
+    MailOpen: icon_MailOpen,
+    MessageCircle: icon_MessageCircle,
+    MessageSquarePlus: icon_MessageSquarePlus,
+    MessageSquareText: icon_MessageSquareText,
+    MessagesSquare: icon_MessagesSquare,
+    Minimize2: icon_Minimize2,
+    Minus: icon_Minus,
+    MonitorSmartphone: icon_MonitorSmartphone,
+    Network: icon_Network,
+    Package: icon_Package,
+    Palette: icon_Palette,
+    PanelRightOpen: icon_PanelRightOpen,
+    Paperclip: icon_Paperclip,
+    PictureInPicture2: icon_PictureInPicture2,
+    Plug: icon_Plug,
+    RefreshCw: icon_RefreshCw,
+    RotateCw: icon_RotateCw,
+    Search: icon_Search,
+    Server: icon_Server,
+    ServerOff: icon_ServerOff,
+    Settings: icon_Settings,
+    Settings2: icon_Settings2,
+    Share2: icon_Share2,
+    Sparkles: icon_Sparkles,
+    SquarePen: icon_SquarePen,
+    Terminal: icon_Terminal,
+    User: icon_User,
+    UserPlus: icon_UserPlus,
+    UserRound: icon_UserRound,
+    Users: icon_Users,
+    Wrench: icon_Wrench,
   }),
   '@adea-ai/app-sdk': sdk,
   '@adea-ai/app-sdk/define': define,
   '@adea-ai/app-sdk/host': host,
   '@adea-ai/app-sdk/settings': settings,
+  '@adea-ai/app-sdk/settings-page': settingsPage,
   '@adea-ai/app-sdk/shell': shell,
+  '@adea-ai/ui/components/ui/button': ui_ui_button,
+  '@adea-ai/ui/components/ui/empty': ui_ui_empty,
+  '@adea-ai/ui/components/ui/spinner': ui_ui_spinner,
+  '@adea-ai/ui/components/ui/progress': ui_ui_progress,
+  '@adea-ai/ui/components/ui/input': ui_ui_input,
+  '@adea-ai/ui/components/ui/native-select': ui_ui_native_select,
+  '@adea-ai/ui/components/ui/switch': ui_ui_switch,
+  '@adea-ai/ui/components/ui/badge': ui_ui_badge,
+  '@adea-ai/ui/components/ui/status-chip': ui_ui_status_chip,
+  '@adea-ai/ui/components/ui/typography': ui_ui_typography,
+  '@adea-ai/ui/components/ui/toggle-group': ui_ui_toggle_group,
+  '@adea-ai/ui/components/ui/alert': ui_ui_alert,
+  '@adea-ai/ui/components/ui/tooltip': ui_ui_tooltip,
+  '@adea-ai/ui/components/ui/select': ui_ui_select,
+  '@adea-ai/ui/components/ui/checkbox': ui_ui_checkbox,
+  '@adea-ai/ui/components/ui/textarea': ui_ui_textarea,
+  '@adea-ai/ui/components/ui/label': ui_ui_label,
+  '@adea-ai/ui/components/ui/skeleton': ui_ui_skeleton,
+  '@adea-ai/ui/components/ui/item': ui_ui_item,
+  '@adea-ai/ui/components/ui/card': ui_ui_card,
+  '@adea-ai/ui/components/ui/separator': ui_ui_separator,
+  '@adea-ai/ui/components/ui/text-link': ui_ui_text_link,
+  '@adea-ai/ui/components/composites/settings': ui_composites_settings,
+  '@adea-ai/ui/components/composites/action-button': ui_composites_action_button,
+  '@adea-ai/ui/components/composites/list-row': ui_composites_list_row,
+  '@adea-ai/ui/components/layout/page': ui_layout_page,
+  '@adea-ai/ui/components/layout/sidebar-nav': ui_layout_sidebar_nav,
 })
 
 /** Publishes the host's modules for installed apps (once). */

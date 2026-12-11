@@ -5,8 +5,8 @@ import { HOST_MODULES } from '../../src/host-modules'
 import { SHARED_MODULE_EXPORTS } from '../../src/shared-module-exports'
 import { SHARED_MODULE_SPECIFIERS } from '../../src/shared-modules'
 
-/** Solid and @solidjs/web offer their client API; the SDK modules offer everything. */
-const CURATED = new Set(['solid-js', '@solidjs/web'])
+/** Solid and @solidjs/web offer their client API, lucide some icons; the rest offer everything. */
+const CURATED = new Set(['solid-js', '@solidjs/web', '@lucide/solid'])
 
 test('the static export table covers every shared module', () => {
   expect(Object.keys(SHARED_MODULE_EXPORTS).toSorted()).toEqual(

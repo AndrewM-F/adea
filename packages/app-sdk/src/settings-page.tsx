@@ -1,20 +1,36 @@
 /**
  * The page the shell shows for an app in Settings, drawn from the app's `settings` fields. Apps
  * never build settings forms; this keeps every app's settings the same shape as Adea's own.
+ *
+ * A `secret` field is a masked input that saves to `host.secrets` (the OS credential store): it
+ * shows whether a value is saved, never the value. `onSecretChange` runs after a save or clear;
+ * an app whose sidecar reads the secret restarts it there.
  */
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { For, type Accessor } from 'solid-js'
+import { createSignal, For, Show, type Accessor } from 'solid-js'
 
-import type { AppSettingField, AppSettingValue, AppSettingValues } from './settings'
+import { useAppHost, type AppSecrets } from './host'
+import type {
+  AppSecretSettingField,
+  AppSettingField,
+  AppSettingValue,
+  AppSettingValues,
+  AppValueSettingField,
+} from './settings'
 
 export type AppSettingsSectionProps = Readonly<{
   title: string
   fields: readonly AppSettingField[]
   values: Accessor<AppSettingValues>
   onChange(key: string, value: AppSettingValue): void
+  /** Where `secret` fields are kept; the app host's `secrets` by default. */
+  secrets?: AppSecrets
+  /** After a secret was saved or cleared, e.g. to restart the sidecar that reads it. */
+  onSecretChange?(key: string): void
 }>
 
 export function AppSettingsSection(props: AppSettingsSectionProps) {
@@ -23,7 +39,15 @@ export function AppSettingsSection(props: AppSettingsSectionProps) {
       <For each={props.fields}>
         {(field) => (
           <SettingsRow label={field.label} description={field.description} help={field.help}>
-            <SettingControl field={field} values={props.values} onChange={props.onChange} />
+            {field.type === 'secret' ? (
+              <SecretControl
+                field={field}
+                secrets={props.secrets}
+                onSecretChange={props.onSecretChange}
+              />
+            ) : (
+              <SettingControl field={field} values={props.values} onChange={props.onChange} />
+            )}
           </SettingsRow>
         )}
       </For>
@@ -31,9 +55,85 @@ export function AppSettingsSection(props: AppSettingsSectionProps) {
   )
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function SecretControl(
+  props: Readonly<{
+    field: AppSecretSettingField
+    secrets?: AppSecrets
+    onSecretChange?(key: string): void
+  }>
+) {
+  const field = props.field
+  const secrets = props.secrets ?? useAppHost().secrets
+  const [saved, setSaved] = createSignal(false)
+  const [draft, setDraft] = createSignal('')
+  const [busy, setBusy] = createSignal(false)
+  const [failure, setFailure] = createSignal<string>()
+  void secrets.keys().then(
+    (keys) => setSaved(keys.includes(field.key)),
+    () => undefined
+  )
+  const run = async (change: () => Promise<void>, nowSaved: boolean) => {
+    setBusy(true)
+    setFailure(undefined)
+    try {
+      await change()
+      setSaved(nowSaved)
+      setDraft('')
+      props.onSecretChange?.(field.key)
+    } catch (error) {
+      setFailure(errorText(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div class="flex flex-col items-end gap-1">
+      <div class="flex items-center gap-2">
+        <Input
+          aria-label={field.label}
+          type="password"
+          autocomplete="off"
+          placeholder={saved() ? 'Saved' : (field.placeholder ?? 'Not set')}
+          value={draft()}
+          onInput={(event) => setDraft(event.currentTarget.value)}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy() || draft() === ''}
+          onClick={() => void run(() => secrets.set(field.key, draft()), true)}
+        >
+          Save
+        </Button>
+        <Show when={saved()}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy()}
+            onClick={() => void run(() => secrets.delete(field.key), false)}
+          >
+            Clear
+          </Button>
+        </Show>
+      </div>
+      <Show when={failure()}>
+        {(message) => (
+          <span role="alert" class="text-destructive text-xs">
+            {`Not saved: ${message()}`}
+          </span>
+        )}
+      </Show>
+    </div>
+  )
+}
+
 function SettingControl(
   props: Readonly<{
-    field: AppSettingField
+    field: AppValueSettingField
     values: Accessor<AppSettingValues>
     onChange(key: string, value: AppSettingValue): void
   }>
