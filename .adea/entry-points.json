@@ -46,6 +46,32 @@
         "./scene-graph": "client"
       }
     },
+    "packages/app-sdk": {
+      "name": "@adea-ai/app-sdk",
+      "disposition": "protected:app-sdk",
+      "entries": {
+        ".": "client",
+        "./define": "client",
+        "./registry": "client",
+        "./host": "client",
+        "./settings": "client",
+        "./settings-page": "client",
+        "./shell": "client",
+        "./host-modules": "client",
+        "./shared-modules": "client",
+        "./sidecar": "client",
+        "./vite": "client"
+      }
+    },
+    "packages/apps": {
+      "name": "@adea-ai/apps",
+      "disposition": "protected:apps",
+      "entries": {
+        ".": "client",
+        "./registry": "client",
+        "./services": "client"
+      }
+    },
     "packages/audio": {
       "name": "@adea-ai/audio",
       "disposition": "protected:audio",
@@ -257,6 +283,7 @@
         "./relay-session-panel": "client",
         "./conversation-surface": "client",
         "./approval-requests": "client",
+        "./app-packages": "client",
         "./cortana-add-on": "client",
         "./lead-approval-decision": "client",
         "./workspace-breadcrumbs": "client",
@@ -297,8 +324,10 @@
         "./workspace-apps": "client",
         "./project-share": "client",
         "./app-library-page": "client",
+        "./home-widget-kit": "client",
         "./home-view": "client",
         "./notifications-sheet": "client",
+        "./home-customize": "client",
         "./home-settings": "client"
       }
     }

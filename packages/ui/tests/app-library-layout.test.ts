@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const css = readFileSync(join(import.meta.dir, '../src/styles/conventional-workspace.css'), 'utf8')
+// The rule whose selector is exactly `selector`, at the start of a line: a compound selector that
+// ends in it (`.workspace-app-library__body > .workspace-app-library__grid`) is another rule.
 const rule = (selector: string) => {
-  const start = css.indexOf(`${selector} {`)
+  const start = css.indexOf(`\n${selector} {`)
   expect(start).toBeGreaterThan(-1)
   return css.slice(start, css.indexOf('}', start))
 }
