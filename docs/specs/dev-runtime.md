@@ -9389,6 +9389,16 @@ them as one inline `--mcp-config` under `--strict-mcp-config`. The harness conne
 and runs its sign-in itself; Adea stores no MCP credential. A state file that does not decode reads
 as empty, so a damaged file hands no launch a server.
 
+A launch's MCP servers may also be local stdio servers (`{ name, command, args, env }`, such as an
+Adea Design session for the project). Every ACP harness gets those in `session/new` as
+`{ name, command, args, env: [{ name, value }] }`, since stdio is the protocol's baseline, and
+Claude Code gets them in the same `--mcp-config` as `{ type: 'stdio', command, args, env }`.
+Terminal launches get them too, as per-launch flags only: Claude Code `--mcp-config <json>`, and
+Codex one `-c mcp_servers={...}` inline table, merged with the isolation's disabled entries into
+a single override. Pi has no MCP, and OpenCode, Gemini CLI, Antigravity and the rest take MCP
+servers only from settings files Adea does not change, so their terminal launches get none
+(`harness/mcp-servers.ts`).
+
 ### Usage app: estimates across every agent (ccusage)
 
 `dev.usage.status`, `dev.usage.setEnabled` and `dev.usage.report` serve the Usage app, which shows

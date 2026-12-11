@@ -1,7 +1,7 @@
-// The Design app's MCP servers reach the harnesses Adea launches: ACP harnesses that take
-// Streamable HTTP servers get them in `session/new`, any other gets none (as before), and Claude
-// Code gets them as its only `--mcp-config` servers. The saved state decodes strictly, so a
-// damaged file hands no launch a server.
+// The Design app's MCP servers reach the harnesses Adea launches: every ACP harness gets the stdio
+// ones in `session/new` and only those that take Streamable HTTP get the HTTP ones, Claude Code
+// gets them as its only `--mcp-config` servers, and terminal Claude Code and Codex get them as
+// per-launch flags. The saved state decodes strictly, so a damaged file hands no launch a server.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,12 @@ import { join } from 'node:path'
 
 import { createStdioAcpDriver } from '../shell/src/dev-runtime/harness/acp-stdio-driver'
 import { claudeStreamArgv } from '../shell/src/dev-runtime/harness/claude-stream-driver'
+import {
+  codexMcpArgs,
+  mergeCodexMcpOverrides,
+  terminalMcpArgs,
+  tomlString,
+} from '../shell/src/dev-runtime/harness/mcp-servers'
 import { createDesignStore } from '../shell/src/dev-runtime/design/store'
 
 const homes: string[] = []
@@ -23,6 +29,12 @@ function tempHome(): string {
 }
 
 const figma = { name: 'figma', url: 'https://mcp.figma.com/mcp' }
+const board = {
+  name: 'adea-design',
+  command: '/opt/adea/bun',
+  args: ['/data/tools/adea-design/0.1.0/server/stdio.mjs'],
+  env: { OPENPENCIL_MCP_PORT: '41234', OPENPENCIL_MCP_ROOT: '/code/app/design' },
+}
 
 /** A stand-in ACP harness that logs `session/new` and advertises HTTP MCP when told to. */
 function harnessScript(log: string, http: boolean): string {
@@ -48,7 +60,10 @@ process.stdin.on('data', (chunk) => {
 `
 }
 
-async function sessionNewParams(http: boolean): Promise<Record<string, unknown>> {
+async function sessionNewParams(
+  http: boolean,
+  servers: readonly (typeof figma | typeof board)[] = [figma]
+): Promise<Record<string, unknown>> {
   const home = tempHome()
   const log = join(home, 'session-new.jsonl')
   const script = join(home, 'harness.js')
@@ -71,7 +86,7 @@ async function sessionNewParams(http: boolean): Promise<Record<string, unknown>>
       capabilities: [],
     },
     cwd: home,
-    mcpServers: [figma],
+    mcpServers: servers,
   })
   try {
     expect(spawned.ok).toBe(true)
@@ -90,6 +105,82 @@ describe('Design MCP servers in harness launches', () => {
 
   test('an ACP harness without HTTP MCP support still gets none', async () => {
     expect((await sessionNewParams(false)).mcpServers).toEqual([])
+  })
+
+  test('every ACP harness gets the stdio servers', async () => {
+    const stdio = {
+      name: 'adea-design',
+      command: board.command,
+      args: board.args,
+      env: [
+        { name: 'OPENPENCIL_MCP_PORT', value: '41234' },
+        { name: 'OPENPENCIL_MCP_ROOT', value: '/code/app/design' },
+      ],
+    }
+    expect((await sessionNewParams(false, [figma, board])).mcpServers).toEqual([stdio])
+    expect((await sessionNewParams(true, [figma, board])).mcpServers).toEqual([
+      { type: 'http', name: 'figma', url: 'https://mcp.figma.com/mcp', headers: [] },
+      stdio,
+    ])
+  })
+
+  test('Claude Code gets stdio servers with their command and environment', () => {
+    const argv = claudeStreamArgv('claude', { mcpServers: [board] })
+    const at = argv.indexOf('--mcp-config')
+    expect(JSON.parse(argv[at + 1]!)).toEqual({
+      mcpServers: {
+        'adea-design': { type: 'stdio', command: board.command, args: board.args, env: board.env },
+      },
+    })
+  })
+
+  test('terminal Claude Code and Codex get them as per-launch flags; others get none', () => {
+    const claude = terminalMcpArgs('claude-code', [figma, board])
+    expect(claude[0]).toBe('--mcp-config')
+    expect(Object.keys(JSON.parse(claude[1]!).mcpServers)).toEqual(['figma', 'adea-design'])
+    expect(terminalMcpArgs('codex', [figma, board])).toEqual([
+      '-c',
+      'mcp_servers={figma={url="https://mcp.figma.com/mcp"},adea-design={command="/opt/adea/bun",' +
+        'args=["/data/tools/adea-design/0.1.0/server/stdio.mjs"],' +
+        'env={OPENPENCIL_MCP_PORT="41234",OPENPENCIL_MCP_ROOT="/code/app/design"}}}',
+    ])
+    for (const family of ['pi', 'opencode', 'gemini', undefined])
+      expect(terminalMcpArgs(family, [figma, board])).toEqual([])
+    expect(terminalMcpArgs('codex', [])).toEqual([])
+  })
+
+  test('Codex gets one mcp_servers override; the isolation keeps a name both use', () => {
+    const isolation = [
+      '--disable',
+      'hooks',
+      '-c',
+      'notify=[]',
+      '-c',
+      'mcp_servers={mine={enabled=false},figma={enabled=false}}',
+    ]
+    const merged = mergeCodexMcpOverrides([
+      ...isolation,
+      '-c',
+      'tui.alternate_screen="always"',
+      ...terminalMcpArgs('codex', [figma, { ...board, args: ['a,b', '{x}'] }]),
+    ])
+    expect(merged.filter((arg) => arg.startsWith('mcp_servers='))).toEqual([
+      'mcp_servers={mine={enabled=false},figma={enabled=false},adea-design={command="/opt/adea/bun",' +
+        'args=["a,b","{x}"],env={OPENPENCIL_MCP_PORT="41234",OPENPENCIL_MCP_ROOT="/code/app/design"}}}',
+    ])
+    expect(merged.slice(0, 6)).toEqual(['--disable', 'hooks', '-c', 'notify=[]', '-c', merged[5]!])
+    expect(merged.slice(6)).toEqual(['-c', 'tui.alternate_screen="always"'])
+    expect(mergeCodexMcpOverrides(['--model', 'x'])).toEqual(['--model', 'x'])
+  })
+
+  test('Codex overrides escape values and leave out names no TOML key carries', () => {
+    expect(tomlString('C:\\bun "x"\n')).toBe('"C:\\\\bun \\"x\\"\\u000A"')
+    expect(
+      codexMcpArgs([
+        { name: 'bad\nname', url: 'https://example.com/mcp' },
+        { ...board, env: { 'BAD\u0001': 'x' } },
+      ])
+    ).toEqual([])
   })
 
   test('Claude Code gets them as its only MCP servers', () => {

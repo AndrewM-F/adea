@@ -32,6 +32,7 @@ import {
   type AcpPermissionDecision,
   type ResolvedHarnessInstallation,
 } from './acp-lane'
+import { acpMcpServers } from './mcp-servers'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 
 type JsonRpcId = number | string
@@ -413,18 +414,14 @@ export function createStdioAcpDriver(
       const agentCapabilities = ((initialized['result'] as Json)['agentCapabilities'] ?? {}) as Json
       const promptCapabilities = (agentCapabilities['promptCapabilities'] ?? {}) as Json
       const takesImages = promptCapabilities['image'] === true
-      // The Design app's MCP servers, to a harness that takes Streamable HTTP servers; any other
-      // gets none, as before. The harness connects to and signs in to each one itself.
+      // The Design app's MCP servers: stdio ones to every ACP harness (the protocol's baseline),
+      // Streamable HTTP ones only to a harness that takes them. The harness connects to and
+      // signs in to each HTTP server itself.
       const mcpCapabilities = (agentCapabilities['mcpCapabilities'] ?? {}) as Json
-      const httpMcpServers: Json[] =
+      const designMcpServers = acpMcpServers(
+        input.mcpServers ?? [],
         mcpCapabilities['http'] === true
-          ? (input.mcpServers ?? []).map((server) => ({
-              type: 'http',
-              name: server.name,
-              url: server.url,
-              headers: [],
-            }))
-          : []
+      ) as unknown as Json[]
       // In Adea (Dev), attach the local stdio MCP server so every ACP harness can inspect and
       // drive the running app without extra configuration.
       const devControlMcpServers: Json[] =
@@ -443,7 +440,7 @@ export function createStdioAcpDriver(
               },
             ]
           : []
-      const mcpServers = [...httpMcpServers, ...devControlMcpServers]
+      const mcpServers = [...designMcpServers, ...devControlMcpServers]
       // An earlier conversation reopens through ACP `session/resume` where the harness offers it
       // (OpenCode), else `session/load` (pi-acp). Load replays the history as updates; nobody
       // subscribes before the start returns, so the transcript does not repeat it.

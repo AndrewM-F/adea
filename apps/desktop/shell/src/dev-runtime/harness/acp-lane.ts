@@ -27,9 +27,9 @@ import type {
   AcpConnection,
   AcpConnectionState,
   AcpHistoryCapability,
-  DesignMcpServer,
   DevErrorCode,
 } from '../../../../../../packages/types/src/dev-runtime'
+import type { HarnessMcpServer } from './mcp-servers'
 
 /** The ACP protocol version this adapter negotiates. */
 const ACP_PROTOCOL_VERSION = '1'
@@ -230,7 +230,7 @@ export type AcpLaneDriver = Readonly<{
      * The Design app's MCP servers (Streamable HTTP), sent in `session/new` when the harness takes
      * HTTP servers, and as `--mcp-config` to Claude Code. Absent: Adea passes none.
      */
-    mcpServers?: readonly DesignMcpServer[]
+    mcpServers?: readonly HarnessMcpServer[]
     /** Reopen this earlier conversation (the harness's own id) instead of starting a new one. */
     resumeConversationId?: string
     /**
@@ -339,7 +339,7 @@ type AcpLaneConnectInput = {
    */
   nativeSettings?: boolean
   /** The Design app's MCP servers for this launch (see the driver's `spawn`). */
-  mcpServers?: readonly DesignMcpServer[]
+  mcpServers?: readonly HarnessMcpServer[]
   /** Reopen this earlier conversation (the harness's own id) instead of starting a new one. */
   resumeConversationId?: string
 }

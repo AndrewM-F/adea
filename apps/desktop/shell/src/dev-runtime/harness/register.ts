@@ -53,7 +53,6 @@ import type {
   RuntimeEvent,
   RuntimeEventHistoryPage,
   RuntimeSession,
-  DesignMcpServer,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import {
@@ -95,6 +94,7 @@ import {
   isHarnessConversationId,
   resumesHarnessConversation,
 } from './launch-options'
+import { mergeCodexMcpOverrides, terminalMcpArgs, type HarnessMcpServer } from './mcp-servers'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import {
   createNativeTranscriptMapper,
@@ -203,7 +203,7 @@ export type HarnessRuntimeInput = {
    * The Design app's MCP servers (design tools the person turned on for agents). Each ACP and
    * Claude Code launch receives them next to Adea's own, which is none by default.
    */
-  designMcpServers?: () => readonly DesignMcpServer[]
+  designMcpServers?: () => readonly HarnessMcpServer[]
   /** Test seam for the harness CLI sign-in; production spawns the discovered executable. */
   runHarnessSignIn?: (executable: string, args: readonly string[]) => Promise<void>
   /**
@@ -976,7 +976,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   /** The Design app's MCP servers for a launch starting now, when there are any. */
-  function designMcpFor(): { mcpServers?: readonly DesignMcpServer[] } {
+  function designMcpFor(): { mcpServers?: readonly HarnessMcpServer[] } {
     const servers = input.designMcpServers?.() ?? []
     return servers.length > 0 ? { mcpServers: servers } : {}
   }
@@ -2237,15 +2237,16 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         runtimeSessionId: params.session.id,
         worktreeId: params.session.worktreeId,
         shell: installation.executableIdentity,
-        args: [
+        args: mergeCodexMcpOverrides([
           ...isolation.args,
           ...fullscreen.args,
           ...harnessLaunchArgs(installation.family, options),
+          ...terminalMcpArgs(installation.family, designMcpFor().mcpServers ?? []),
           ...(openCodeServer ? ['--port', String(openCodeServer.port)] : []),
           ...(terminalConversation
             ? harnessConversationArgs(installation.family, terminalConversation)
             : []),
-        ],
+        ]),
         ...(Object.keys(terminalEnv).length > 0 ? { env: terminalEnv } : {}),
         ...(account?.connection === 'workspace'
           ? { launchCredential: { envKey: account.envKey, secret: account.readSecret() } }
