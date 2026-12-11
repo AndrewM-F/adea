@@ -2,7 +2,7 @@
   "schema": "adea.final-certification-gates.v1",
   "updated": "2026-10-31",
   "doc": "docs/evidence/final-certification-gates.md",
-  "runner": "scripts/evidence/final-certification-gates.mjs",
+  "runner": "scripts/evidence/final-certification-gates.ts",
   "architecture": [
     "Local first: each machine (the desktop app, or a VPS running `adea serve`) runs its own durable Pi agent with its own keys, vault and provider keys.",
     "The hosted side (Cloudflare Worker, relay Durable Object, Railway PostgreSQL and the managed Control Plane) holds accounts, configuration and relay brokering only. It never runs a turn and never holds a provider key.",
@@ -178,7 +178,7 @@
           "requirement": "Desktop journey on the packaged build: blocked before a key, key on the machine, lead turn with a child, child cancel, lead question, spend, revoke with no fallback.",
           "lane": "live",
           "needs": [
-            "A packaged dev build whose tag passes `bun scripts/desktop/live-run-build-check.mjs <tag>`: cut from origin/main and pinning pi-host workspace-v7.1.0 or later",
+            "A packaged dev build whose tag passes `bun scripts/desktop/live-run-build-check.ts <tag>`: cut from origin/main and pinning pi-host workspace-v7.1.0 or later",
             "An OpenAI key",
             "Andrew at the Mac"
           ],
@@ -366,7 +366,7 @@
           "requirement": "WCAG 2.2 AA audit of the Chat surface, including live-region announcements while streaming.",
           "lane": "live",
           "needs": ["A browser-capable runner", "The installed build"],
-          "command": "bun run test:a11y:agent-view (axe WCAG 2.2 AA, keyboard, focus and streaming live regions; artifacts/a11y/agent-view.json) and node scripts/e2e/audit-a11y-dev-view.mjs, then the manual keyboard and VoiceOver pass on the installed build, recorded as in docs/evidence/m12-541-manual-a11y-certification-2026-10-06.md."
+          "command": "bun run test:a11y:agent-view (axe WCAG 2.2 AA, keyboard, focus and streaming live regions; artifacts/a11y/agent-view.json) and node scripts/e2e/audit-a11y-dev-view.ts, then the manual keyboard and VoiceOver pass on the installed build, recorded as in docs/evidence/m12-541-manual-a11y-certification-2026-10-06.md."
         },
         {
           "id": "A536-L4",

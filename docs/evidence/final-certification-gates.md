@@ -14,10 +14,10 @@ exact candidate, and the live rows have none until the live run happens.
 
 ```sh
 bun install --frozen-lockfile
-bun scripts/evidence/final-certification-gates.mjs check
-CONTROL_PLANE_DIR=../control-plane bun scripts/evidence/final-certification-gates.mjs run --out final-certification-receipt.json --logs final-certification-logs
-bun scripts/evidence/final-certification-gates.mjs live             # the live-only steps, with commands
-bun scripts/evidence/final-certification-gates.mjs run --gate 475   # one gate
+bun scripts/evidence/final-certification-gates.ts check
+CONTROL_PLANE_DIR=../control-plane bun scripts/evidence/final-certification-gates.ts run --out final-certification-receipt.json --logs final-certification-logs
+bun scripts/evidence/final-certification-gates.ts live             # the live-only steps, with commands
+bun scripts/evidence/final-certification-gates.ts run --gate 475   # one gate
 ```
 
 `run` executes each offline row once, in its package directory, and records
@@ -89,7 +89,7 @@ brokering, and never runs a turn.
 | A536-05 | Audit, budget, soak and optional-view verdicts; event log bound       | offline  | `bun test scripts/e2e/agent-view-a11y-assessment.test.ts scripts/chat-*-verdict.test.ts scripts/installed-app/installed-app-optional-view-verdicts.test.ts apps/desktop/tests/dev-runtime-harness-events.test.ts` |
 | A536-L1 | Owner journey and Dev/Chat switching on the installed stable artifact | **live** | `bun run test:packaged:owner-journey`, then the admitted native run                                                                                                                                               |
 | A536-L2 | First-install defaults, opt-in views, no Agent Sim before opt-in      | **live** | The A536-L1 installed run, with its UI rows and the 12 optional-view rows (`scripts/installed-app/installed-app-optional-view-rows.ts`)                                                                           |
-| A536-L3 | WCAG 2.2 AA of Chat                                                   | **live** | `bun run test:a11y:agent-view`, `node scripts/e2e/audit-a11y-dev-view.mjs` and the manual keyboard and VoiceOver pass                                                                                             |
+| A536-L3 | WCAG 2.2 AA of Chat                                                   | **live** | `bun run test:a11y:agent-view`, `node scripts/e2e/audit-a11y-dev-view.ts` and the manual keyboard and VoiceOver pass                                                                                              |
 | A536-L4 | Performance budgets and 24-hour soak                                  | **live** | `bun run test:performance:dev-runtime && bun run test:performance:agent-view`, then the soak lane with `ADEA_DEV_RUNTIME_SOAK_DURATION_MS` and `ADEA_CHAT_SOAK_DURATION_MS` at `86400000`                         |
 | A536-L5 | Packaged and visual lanes                                             | **live** | `bun run test:packaged && bun run test:e2e:visual:chat`                                                                                                                                                           |
 

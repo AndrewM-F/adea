@@ -8,7 +8,7 @@
       "entry": [
         "scripts/**/*.{ts,mts,mjs,js}",
         "!scripts/fixtures/unit-gate/**",
-        ".railway/*.js",
+        ".railway/*.cjs",
         "fixtures/**/*.js",
         "*.config.ts",
       ],
