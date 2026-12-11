@@ -32,8 +32,8 @@
 
 - **Your agents, your subscriptions.** Adea launches the agents you already use and signs in with
   your own accounts. Nothing is resold.
-- **All of them at once.** Claude Code, Codex, Antigravity, Pi, OpenCode, Cursor, Gemini CLI and
-  more run side by side in one window, each in its own worktree.
+- **All of them at once.** Claude Code, Codex, Antigravity, Pi, OpenCode, Gemini CLI and more
+  run side by side in one window, each in its own worktree.
 - **A lead agent that stays on the job.** Octy remembers each workspace, splits big tasks, hands
   them to the right agent and keeps going when you close the app.
 - **Local first.** No account needed. Prompts, code and transcripts stay on your machine, and
@@ -52,7 +52,7 @@ Today's focus, running sessions and reminders in one place.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/home-dark.webp" width="100%" alt="Home with today's focus, running agent sessions and reminders." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/home-dark.webp" width="100%" alt="Home with today's focus, running agent sessions, a Claude Code approval waiting in Needs you, and usage left for each provider." />
 </td>
 </tr>
 <tr>
@@ -79,7 +79,7 @@ you hand it over.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/dev-dark.webp" width="100%" alt="Switching a session to main, then splitting a pane to run the tests." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/dev-dark.webp" width="100%" alt="The Dev view in a 2x2 layout: Claude Code, Codex, Antigravity and Pi working side by side, each pane marked with its harness." />
 </td>
 </tr>
 <tr>
@@ -105,7 +105,7 @@ request without leaving the project.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/source-dark.webp" width="100%" alt="Reviewing an agent's README change, then staging and committing it from the Git panel." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/source-dark.webp" width="100%" alt="Source control: a pull request open in the review view, with its conversation, commits, checks and changed files." />
 </td>
 </tr>
 <tr>
@@ -118,7 +118,20 @@ more.
 
 </td>
 <td width="50%">
-  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/plugins-dark.webp" width="100%" alt="Browsing skills by tag and searching the catalog." />
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/plugins-dark.webp" width="100%" alt="Plugins: browsing the catalog of apps and tools by category, then searching skills for frontend design." />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Make it yours with the App Library
+
+A community library of apps that customize your developer experience. Add one and it lands in
+the sidebar, ready to open.
+
+</td>
+<td width="50%">
+  <img src="https://gitlab.com/adea-ai/misc/site/-/raw/main/public/assets/views/apps-dark.webp" width="100%" alt="The App Library: a community library of apps that customize your developer experience. Adding an app puts it in the sidebar, ready to open." />
 </td>
 </tr>
 <tr>
