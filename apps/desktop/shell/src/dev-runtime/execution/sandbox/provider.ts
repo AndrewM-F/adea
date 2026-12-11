@@ -731,17 +731,19 @@ export function createSandboxExecutionProvider(
   let warming: Promise<void> | undefined
   /** What the warm sandbox being made now is for: a session with the same choices waits for it. */
   let warmingSpec: WarmSpec | undefined
-  /** The warm sandbox this process made; any other warm record is a leftover to remove. */
+  /** The warm sandbox this process is making; reconcile leaves it alone until that finishes. */
   let liveWarm: string | undefined
+  /** Keeps a second session from claiming or replacing the warm sandbox while it is checked. */
+  let takingWarm = false
 
-  /** Removes the warm sandbox (and what `--clone` added to the project); best effort. */
-  async function dropWarm(): Promise<void> {
+  /** Removes the warm sandbox and its clone refs. Keep its record when removal is unproven. */
+  async function dropWarm(): Promise<boolean> {
     const record = input.store.get(WARM_ID)
-    if (!record) return
-    if (await removeHalfMade(record.name)) {
-      await cleanBaseRefs(record).catch(() => undefined)
-      if (input.store.get(WARM_ID)?.name === record.name) input.store.delete(WARM_ID)
-    }
+    if (!record) return true
+    if (!(await removeHalfMade(record.name))) return false
+    await cleanBaseRefs(record).catch(() => undefined)
+    if (input.store.get(WARM_ID)?.name === record.name) input.store.delete(WARM_ID)
+    return true
   }
 
   /**
@@ -752,7 +754,7 @@ export function createSandboxExecutionProvider(
   async function prewarm(spec: WarmSpec): Promise<void> {
     if (input.warm === false) return
     if (spec.source !== 'clone' && spec.source !== 'folder') return
-    if (warming) return
+    if (warming || takingWarm) return
     let kits: readonly string[]
     try {
       kits = spec.kits.map(safeKit)
@@ -763,7 +765,7 @@ export function createSandboxExecutionProvider(
     if (current && current.state !== 'creating' && sameSpec(current, spec, kits)) return
     warmingSpec = spec
     warming = (async () => {
-      await dropWarm()
+      if (!(await dropWarm())) return
       const name = `adea-warm-${randomBytes(6).toString('hex')}`
       liveWarm = name
       allowSignIn(kits)
@@ -804,6 +806,7 @@ export function createSandboxExecutionProvider(
     })()
       .catch(() => undefined)
       .finally(() => {
+        liveWarm = undefined
         warming = undefined
         warmingSpec = undefined
       })
@@ -821,10 +824,8 @@ export function createSandboxExecutionProvider(
     const entry = await listed(record.name)
     if (entry === 'unknown') return
     if (entry === 'missing') {
-      if (input.store.get(WARM_ID)?.name === record.name) {
-        await cleanBaseRefs(record).catch(() => undefined)
-        input.store.delete(WARM_ID)
-      }
+      await cleanBaseRefs(record).catch(() => undefined)
+      if (input.store.get(WARM_ID)?.name === record.name) input.store.delete(WARM_ID)
       return
     }
     if (entry.state === 'running') return
@@ -857,26 +858,29 @@ export function createSandboxExecutionProvider(
       await warming
     }
     const record = input.store.get(WARM_ID)
-    if (!record || record.state === 'creating' || !sameSpec(record, spec, kits)) return undefined
-    // Claimed before anything is awaited, so two sessions never take the same one.
-    input.store.delete(WARM_ID)
-    const entry = await listed(record.name)
-    if (entry === 'missing' || entry === 'unknown') {
-      if (entry === 'missing') await cleanBaseRefs(record).catch(() => undefined)
-      else if (await removeHalfMade(record.name)) await cleanBaseRefs(record).catch(() => undefined)
+    if (takingWarm || !record || record.state === 'creating' || !sameSpec(record, spec, kits))
       return undefined
-    }
-    if (entry.state !== 'running') {
-      const started = await input
-        .sbx(['run', '-d', '--name', record.name], { timeoutMs: 300_000 })
-        .catch(() => undefined)
-      if (started?.exitCode !== 0) {
-        if (await removeHalfMade(record.name)) await cleanBaseRefs(record).catch(() => undefined)
+    takingWarm = true
+    try {
+      const entry = await listed(record.name)
+      if (entry === 'unknown') return undefined
+      if (entry === 'missing') {
+        await cleanBaseRefs(record).catch(() => undefined)
+        input.store.delete(WARM_ID)
         return undefined
       }
-      await awaitSandboxRemote(record)
+      if (entry.state !== 'running') {
+        const started = await input
+          .sbx(['run', '-d', '--name', record.name], { timeoutMs: 300_000 })
+          .catch(() => undefined)
+        if (started?.exitCode !== 0) return undefined
+        await awaitSandboxRemote(record)
+      }
+      input.store.delete(WARM_ID)
+      return record
+    } finally {
+      takingWarm = false
     }
-    return record
   }
 
   function save(record: SandboxRecord, changes: Partial<SandboxRecord>): SandboxRecord {

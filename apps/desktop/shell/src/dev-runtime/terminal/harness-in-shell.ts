@@ -67,12 +67,22 @@ export function guestHarnessLine(name: string, command: string): string {
   const install = GUEST_HARNESS_INSTALLS[name]
   if (!install) return command
   const dir = `$HOME/.local/share/adea/${name}`
+  const installed = `${dir}/installed`
+  const bin = `${installed}/${install.bin}`
   const fetch = [
     `arch=$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')`,
     `mkdir -p "${dir}"`,
-    `curl -fsSL "${install.url}" | tar -xz -C "${dir}"`,
+    `stage=$(mktemp -d "${dir}/.install.XXXXXXXX")`,
+    `trap 'rm -rf "$stage"' EXIT`,
+    `curl -fsSL "${install.url}" > "$stage/release.tar.gz"`,
+    `tar -xzf "$stage/release.tar.gz" -C "$stage"`,
+    `test -f "$stage/${install.bin}/${name}" && test -x "$stage/${install.bin}/${name}"`,
+    `mkdir -p "${installed}"`,
+    // A second launch may have already moved a verified installation into place.
+    `{ mv "$stage/${install.bin}" "${installed}/" 2>/dev/null || test -x "${bin}/${name}"; }`,
   ].join(' && ')
-  return `export PATH="${dir}/${install.bin}:$PATH"; command -v ${name} >/dev/null || { ${fetch}; }; ${command}`
+  // Keep existing installs on PATH. The subshell clears staging without changing shell traps.
+  return `export PATH="${bin}:${dir}/${install.bin}:$PATH"; { command -v ${name} >/dev/null || (${fetch}); } && ${command}`
 }
 
 export type HarnessShellWatcher = Readonly<{
