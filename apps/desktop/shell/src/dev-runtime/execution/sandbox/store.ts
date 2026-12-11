@@ -39,6 +39,8 @@ export type SandboxRecord = Readonly<{
   guestShell?: string
   /** The shared Claude Code folder on this host the sandbox mounts as the guest's `~/.claude`. */
   claudeHome?: string
+  /** The agent kits it was made with (a warm sandbox is claimed only for the same ones). */
+  kits?: readonly string[]
   state: SandboxRecordState
   /** Who stopped it: ADEA (stop, archive), or something else (a Docker Sandboxes restart). */
   stoppedBy?: 'adea' | 'outside'
@@ -83,6 +85,8 @@ function decode(value: unknown): SandboxRecord | undefined {
     !isSandboxSource(record.source) ||
     (record.worktreePath !== undefined && typeof record.worktreePath !== 'string') ||
     (record.claudeHome !== undefined && typeof record.claudeHome !== 'string') ||
+    (record.kits !== undefined &&
+      (!Array.isArray(record.kits) || record.kits.some((kit) => typeof kit !== 'string'))) ||
     typeof record.basePath !== 'string' ||
     typeof record.branch !== 'string' ||
     !['creating', 'running', 'stopped', 'removed'].includes(record.state as string) ||

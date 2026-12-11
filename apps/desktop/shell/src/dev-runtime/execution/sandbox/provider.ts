@@ -40,7 +40,7 @@
 // - Published ports bind 127.0.0.1 on this host. A guest server that listens on loopback only
 //   cannot be reached through them; that is reported (`loopback_only`) so the person can bind it
 //   to 0.0.0.0.
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -76,6 +76,17 @@ const GUEST_SOURCE = '/run/sandbox/source'
 const CLAUDE_KIT = /^docker\.io\/sbx\/claude-mixin(?::|@|$)/
 /** Claude Code's folder for the guest user of Docker's shell kit (`agent`). */
 const GUEST_CLAUDE_HOME = '/home/agent/.claude'
+/**
+ * The store key of the one warm sandbox on this computer: made ahead for the project of the last
+ * Sandbox session, so the next session there claims a running sandbox instead of creating one
+ * (`sbx create` is nearly all of a start: about 21 s with the Claude Code and Codex kits on
+ * omarchy, every later step about 0.2 s). Kept as a `creating` record, so a crash or an app quit
+ * leaves a sandbox `reconcile` removes on the next start.
+ */
+const WARM_ID = 'adea:warm'
+/** A warm sandbox nobody claimed is removed after this long. */
+const WARM_IDLE_MS = 30 * 60_000
+
 /** Separates the login shell from the rest of a guest answer. */
 const SHELL_MARK = 'ADEA_LOGIN_SHELL='
 /** Prints the guest user's login shell after `SHELL_MARK`, in the same call as the checkout. */
@@ -430,6 +441,10 @@ export type SandboxExecutionProviderInput = Readonly<{
   now?: () => Date
   /** Waits between reads of a restarted sandbox's remote; a timer when absent. */
   sleep?: (ms: number) => Promise<void>
+  /** Keeps one warm sandbox ready for the next Sandbox session (`WARM_ID`); on unless false. */
+  warm?: boolean
+  /** Timers for the warm sandbox's idle removal; real timers when absent. */
+  setTimer?: (callback: () => void, ms: number) => () => void
   /**
    * This computer's one Claude Code folder for every sandbox (owner-only, never the person's own
    * `~/.claude`): mounted as the guest's `~/.claude` in each sandbox that has the Claude Code kit,
@@ -617,6 +632,126 @@ export function createSandboxExecutionProvider(
     }
   }
 
+  /** What a warm sandbox was made for; a session claims it only when all of it matches. */
+  type WarmSpec = Readonly<{
+    projectId: string
+    basePath: string
+    source: SandboxSource
+    kits: readonly string[]
+  }>
+  const sameSpec = (record: SandboxRecord, spec: WarmSpec, kits: readonly string[]) =>
+    record.projectId === spec.projectId &&
+    record.basePath === spec.basePath &&
+    record.source === spec.source &&
+    (record.kits ?? []).join('\n') === kits.join('\n')
+  /** Cancels the idle removal of the warm sandbox being kept now. */
+  let warmIdle: (() => void) | undefined
+  /** The warm sandbox being made now, so a second request does not make another. */
+  let warming: Promise<void> | undefined
+  /** The warm sandbox this process made; any other warm record is a leftover to remove. */
+  let liveWarm: string | undefined
+
+  const setTimer =
+    input.setTimer ??
+    ((callback: () => void, ms: number) => {
+      const timer = setTimeout(callback, ms)
+      ;(timer as { unref?: () => void }).unref?.()
+      return () => clearTimeout(timer)
+    })
+
+  /** Removes the warm sandbox (and what `--clone` added to the project); best effort. */
+  async function dropWarm(): Promise<void> {
+    warmIdle?.()
+    warmIdle = undefined
+    const record = input.store.get(WARM_ID)
+    if (!record) return
+    if (await removeHalfMade(record.name)) {
+      await cleanBaseRefs(record).catch(() => undefined)
+      if (input.store.get(WARM_ID)?.name === record.name) input.store.delete(WARM_ID)
+    }
+  }
+
+  /**
+   * Makes the warm sandbox for `spec` in the background, replacing one made for anything else.
+   * Only `clone` and `folder` sessions: a `worktree` session needs its own host worktree at create,
+   * and a `forge` one clones in the guest. Never throws.
+   */
+  async function prewarm(spec: WarmSpec): Promise<void> {
+    if (input.warm === false) return
+    if (spec.source !== 'clone' && spec.source !== 'folder') return
+    if (warming) return
+    let kits: readonly string[]
+    try {
+      kits = spec.kits.map(safeKit)
+    } catch {
+      return
+    }
+    const current = input.store.get(WARM_ID)
+    if (current && sameSpec(current, spec, kits)) return
+    warming = (async () => {
+      await dropWarm()
+      const name = `adea-warm-${randomBytes(6).toString('hex')}`
+      liveWarm = name
+      const claudeHome = kits.some((kit) => CLAUDE_KIT.test(kit)) ? sharedClaudeHome() : undefined
+      const record: SandboxRecord = {
+        sessionId: WARM_ID,
+        projectId: spec.projectId,
+        name,
+        source: spec.source,
+        basePath: spec.basePath,
+        branch: `adea/${name}`,
+        state: 'creating',
+        archived: false,
+        panes: [],
+        ports: [],
+        generation: 1,
+        updatedAt: now().toISOString(),
+        kits,
+        ...(claudeHome ? { claudeHome } : {}),
+      }
+      input.store.put(record)
+      const shared = claudeHome ? [`${claudeHome}:${GUEST_CLAUDE_HOME}`] : []
+      const kitArgs = kits.flatMap((kit) => ['--kit', kit])
+      const made = await input
+        .sbx(
+          spec.source === 'clone'
+            ? ['create', '--clone', '--name', name, ...kitArgs, 'shell', spec.basePath, ...shared]
+            : ['create', '--name', name, ...kitArgs, 'shell', spec.basePath, ...shared],
+          { timeoutMs: 600_000 }
+        )
+        .catch(() => undefined)
+      if (made?.exitCode !== 0 || input.store.get(WARM_ID)?.name !== name) {
+        if (input.store.get(WARM_ID)?.name === name) await dropWarm()
+        else if (await removeHalfMade(name)) await cleanBaseRefs(record).catch(() => undefined)
+        return
+      }
+      warmIdle = setTimer(() => void dropWarm().catch(() => undefined), WARM_IDLE_MS)
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        warming = undefined
+      })
+    return warming
+  }
+
+  /** The warm sandbox, taken for a session when it was made for the same project and choices. */
+  function takeWarm(spec: WarmSpec): SandboxRecord | undefined {
+    if (warming) return undefined
+    const record = input.store.get(WARM_ID)
+    if (!record) return undefined
+    let kits: readonly string[]
+    try {
+      kits = spec.kits.map(safeKit)
+    } catch {
+      return undefined
+    }
+    if (!sameSpec(record, spec, kits)) return undefined
+    warmIdle?.()
+    warmIdle = undefined
+    input.store.delete(WARM_ID)
+    return record
+  }
+
   function save(record: SandboxRecord, changes: Partial<SandboxRecord>): SandboxRecord {
     const next: SandboxRecord = { ...record, ...changes, updatedAt: now().toISOString() }
     input.store.put(next)
@@ -714,7 +849,12 @@ export function createSandboxExecutionProvider(
   async function reconcile(): Promise<readonly string[]> {
     const pending = input.store
       .list()
-      .filter((record) => record.state === 'creating' && !inFlight.has(record.sessionId))
+      .filter(
+        (record) =>
+          record.state === 'creating' &&
+          !inFlight.has(record.sessionId) &&
+          !(record.sessionId === WARM_ID && record.name === liveWarm)
+      )
     if (pending.length === 0) return []
     let result: SbxResult
     try {
@@ -798,9 +938,16 @@ export function createSandboxExecutionProvider(
   async function provision(
     initial: SandboxRecord,
     repoRemote: string | undefined,
-    kits: readonly string[] = []
+    kits: readonly string[] = [],
+    /** A warm sandbox made for this project and these choices: claimed instead of a create. */
+    warm?: SandboxRecord
   ): Promise<SandboxRecord> {
     let record = initial
+    if (warm)
+      record = save(record, {
+        name: warm.name,
+        ...(warm.claudeHome ? { claudeHome: warm.claudeHome } : {}),
+      })
     const { name } = record
     let mounts: readonly string[] = []
     if (record.source === 'folder') mounts = [record.basePath]
@@ -827,16 +974,18 @@ export function createSandboxExecutionProvider(
         ? sharedClaudeHome()
         : undefined
     const shared = claudeHome ? [`${claudeHome}:${GUEST_CLAUDE_HOME}`] : []
-    if (claudeHome) record = save(record, { claudeHome })
-    // `sbx create` starts the sandbox, detached: it keeps running when every client is gone.
-    const created = await sbx(
-      record.source === 'clone'
-        ? ['create', '--clone', '--name', name, ...kitArgs, 'shell', record.basePath, ...shared]
-        : ['create', '--name', name, ...kitArgs, 'shell', ...mounts, ...shared],
-      600_000
-    )
-    if (created.exitCode !== 0)
-      throw failure(classifySbxFailure(outputOf(created)), outputOf(created))
+    if (!warm) {
+      if (claudeHome) record = save(record, { claudeHome })
+      // `sbx create` starts the sandbox, detached: it keeps running when every client is gone.
+      const created = await sbx(
+        record.source === 'clone'
+          ? ['create', '--clone', '--name', name, ...kitArgs, 'shell', record.basePath, ...shared]
+          : ['create', '--name', name, ...kitArgs, 'shell', ...mounts, ...shared],
+        600_000
+      )
+      if (created.exitCode !== 0)
+        throw failure(classifySbxFailure(outputOf(created)), outputOf(created))
+    }
 
     let selected: SbxResult
     if (record.source === 'folder' || record.source === 'worktree') {
@@ -868,7 +1017,8 @@ export function createSandboxExecutionProvider(
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
         ].join('\n'),
-        [record.ref ?? '', record.branch, GUEST_SOURCE],
+        // A warm clone was taken earlier: without a ref it starts from the project's HEAD now.
+        [record.ref ?? (warm ? 'HEAD' : ''), record.branch, GUEST_SOURCE],
         300_000
       )
     } else {
@@ -1257,9 +1407,19 @@ export function createSandboxExecutionProvider(
       // Recorded before anything runs, so a crash leaves a sandbox ADEA can name.
       input.store.put(record)
       inFlight.add(request.sessionId)
+      // The next Sandbox session in this project, with these choices, starts in a sandbox made
+      // ahead of it.
+      const warmSpec = {
+        projectId: request.projectId,
+        basePath: primary.canonicalRoot,
+        source: record.source,
+        kits: request.kits ?? [],
+      }
       try {
         request.signal?.throwIfAborted()
-        const ready = await provision(record, repo.remote, request.kits)
+        const warm = takeWarm(warmSpec)
+        const ready = await provision(record, repo.remote, request.kits, warm)
+        void prewarm(warmSpec)
         return contextOf(ready, 'ready')
       } catch (error) {
         // Nothing was done in it yet: remove it rather than leave a half-made sandbox. When the
@@ -1268,13 +1428,15 @@ export function createSandboxExecutionProvider(
         // a sandbox it created.
         // `sbx create --clone` adds `refs/sandboxes/<name>/*` and a `sandbox-<name>` remote to
         // the project before it can fail (#336 Q15): they go with the half-made sandbox.
-        if (await removeHalfMade(name)) {
-          await cleanBaseRefs(record).catch(() => undefined)
+        // A claimed warm sandbox goes by its own name.
+        const made = input.store.get(request.sessionId) ?? record
+        if (await removeHalfMade(made.name)) {
+          await cleanBaseRefs(made).catch(() => undefined)
           // A worktree made for this create holds nothing yet: it goes with the sandbox.
-          const made = input.store.get(request.sessionId)?.worktreePath
-          if (made) {
+          const worktree = made.worktreePath
+          if (worktree) {
             await input
-              .git(['worktree', 'remove', '--force', '--', made], record.basePath)
+              .git(['worktree', 'remove', '--force', '--', worktree], record.basePath)
               .catch(() => undefined)
             await input.git(['branch', '-D', record.branch], record.basePath).catch(() => undefined)
           }
