@@ -29,6 +29,14 @@ export type AppSurface = 'agent' | 'dev' | 'virtual'
 /** How an app's region loads. Always lazy, so an app costs nothing until it is opened. */
 export type AppViewLoader = () => Promise<Component>
 
+/** The local project and runtime session whose primary agent pane owns this contribution. */
+export type AppAgentPaneProps = Readonly<{
+  projectId: string
+  runtimeSessionId: string
+}>
+
+export type AppAgentPaneLoader = () => Promise<Component<AppAgentPaneProps>>
+
 /** A panel the shell opens over the view on screen, drawn by the app that offers it. */
 export type AppPanel = 'search'
 
@@ -107,6 +115,8 @@ export type AppDefinition = Readonly<{
    * only contributes Home widgets or Settings pages.
    */
   main?: AppViewLoader
+  /** Supplemental content shown in the primary local agent pane. */
+  agentPane?: AppAgentPaneLoader
   /**
    * Keep `main` mounted, hidden, once it has shown: switching back reuses it (scroll, focus,
    * drafts, terminals) instead of building it again. `useAppActive()` is false while it is hidden;

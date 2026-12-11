@@ -33,6 +33,22 @@ function isStdioMcpServer(server: HarnessMcpServer): server is StdioMcpServer {
   return 'command' in server
 }
 
+/**
+ * The pane slot reads the same runtime session ID that an installed app's stdio server
+ * receives. External HTTP connections retain their original config.
+ */
+export function appMcpServersForAgentPane(
+  servers: readonly HarnessMcpServer[],
+  runtimeSessionId: string | undefined
+): readonly HarnessMcpServer[] {
+  if (!runtimeSessionId) return servers
+  return servers.map((server) =>
+    isStdioMcpServer(server)
+      ? { ...server, env: { ...server.env, ADEA_APP_AGENT_PANE_SESSION_ID: runtimeSessionId } }
+      : server
+  )
+}
+
 /** Claude Code's `--mcp-config` document for these servers. */
 export function claudeMcpConfig(servers: readonly HarnessMcpServer[]): string {
   const mcpServers = Object.fromEntries(

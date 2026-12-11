@@ -25,6 +25,8 @@ export {
   defineApp,
   fullWidth,
   view,
+  type AppAgentPaneLoader,
+  type AppAgentPaneProps,
   type AppCommand,
   type AppDefinition,
   type AppIcon,

@@ -1,3 +1,4 @@
+import type { JSX } from '@solidjs/web'
 import {
   MachineNotConnectedError,
   type AgentHqApiClient,
@@ -138,6 +139,7 @@ export function AgentThreads(props: {
   workspaceId: string | undefined
   channelId: string | null
   onOpenSession?: (runtimeSessionId: string) => void
+  renderAgentPane?: (runtimeSessionId: string) => JSX.Element
   /** Device and member requests the main machine decides on; they sit above every thread. */
   approvals?: Readonly<{
     requests: readonly ApprovalRequest[]
@@ -492,6 +494,9 @@ export function AgentThreads(props: {
                           {(sessionId) => openInDev(sessionId)}
                         </Show>
                       </div>
+                      <Show when={props.renderAgentPane && leadDevSessionId(current())} keyed>
+                        {(sessionId) => props.renderAgentPane?.(sessionId)}
+                      </Show>
                       <Show when={current().dispatchId}>
                         <LeadApprovalDecision
                           approvals={pendingLeadApprovals(progress.events())}
@@ -582,6 +587,7 @@ export function AgentThreads(props: {
                               child={entry().child}
                               handoff={childHandoff(progress.events(), delegationId)}
                               onOpenSession={props.onOpenSession}
+                              renderAgentPane={props.renderAgentPane}
                               cancel={entry().row.cancel}
                               onCancel={() => void children.cancel(delegationId, entry().row.role)}
                             />

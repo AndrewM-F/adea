@@ -1,3 +1,4 @@
+import type { JSX } from '@solidjs/web'
 import {
   MachineNotConnectedError,
   type AgentHqApiClient,
@@ -93,6 +94,7 @@ export function AgentChildThread(props: {
   /** What the lead asked this job to do, once the lead's events carry it. */
   handoff: string | undefined
   onOpenSession?: (runtimeSessionId: string) => void
+  renderAgentPane?: (runtimeSessionId: string) => JSX.Element
   /** This job's own cancel; absent while it cannot be cancelled from here. */
   cancel: Readonly<{ available: true }> | Readonly<{ available: false; reason: string }>
   onCancel: () => void
@@ -177,7 +179,12 @@ export function AgentChildThread(props: {
             </p>
           }
         >
-          <LeadTurnTranscript events={thread.events()} state={thread.state()} clampProse />
+          {(sessionId) => (
+            <>
+              {props.renderAgentPane?.(sessionId())}
+              <LeadTurnTranscript events={thread.events()} state={thread.state()} clampProse />
+            </>
+          )}
         </Show>
       </div>
       <Show when={replyable()}>

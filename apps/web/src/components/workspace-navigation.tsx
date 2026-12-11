@@ -2,6 +2,7 @@
 // entry feeds it the cookie bootstrap, the desktop entry feeds it the shell
 // session bootstrap. Anything desktop-only is a flag-guarded surface
 // (`updates`, account handlers, `platform`), never a forked render tree.
+import { AppAgentPane, AppAgentPaneForSession } from './app-agent-pane'
 import { sidebarToggleChord } from './app-chord'
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import {
@@ -175,7 +176,7 @@ import {
   type AppSidecarState,
 } from '@adea-ai/app-sdk/host'
 import { resolveSettings, type AppSettingValue } from '@adea-ai/app-sdk/settings'
-import type { AppDefinition } from '@adea-ai/app-sdk/define'
+import type { AppAgentPaneProps, AppDefinition } from '@adea-ai/app-sdk/define'
 import {
   findApp,
   settingsPageContributions,
@@ -1182,6 +1183,20 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const listed = findWorkspaceApp(app.id)
     return listed ? appHostFor(listed) : undefined
   }
+  const agentPaneApps = createMemo(() =>
+    enabledWorkspaceApps(railPreferences()).filter(
+      (app) => app.origin === 'installed' && app.definition.agentPane
+    )
+  )
+  const renderInstalledAgentPanes = (target: AppAgentPaneProps) => (
+    <For each={agentPaneApps()}>
+      {(app) => (
+        <Show when={app.definition.agentPane} keyed>
+          {(load) => <AppAgentPane load={load} host={appHostFor(app)} target={target} />}
+        </Show>
+      )}
+    </For>
+  )
   // Home is a fixed rail destination, not a rail app: it lays over the Agent view's route.
   const homeOpen = () => currentSearch().app === 'home' && !libraryOpen()
   const surface = () => workspaceSurface({ home: homeOpen(), library: libraryOpen() })
@@ -1944,6 +1959,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         get renderSessionChat() {
           return props.devSessionChat?.renderSessionChat
         },
+        renderAgentPane: (target) => (
+          <div class="dev-agent-pane__contributions">{renderInstalledAgentPanes(target)}</div>
+        ),
         get launchHarnessTerminal() {
           return props.devSessionChat?.launchHarnessTerminal
         },
@@ -2154,6 +2172,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get access() {
       return { state: relayAccess(), onReview: () => openSettings('machines') }
     },
+    renderAgentPane: (runtimeSessionId) => (
+      <Show when={agentPaneApps().length > 0 && props.services.devRuntime} keyed>
+        {(runtime) => (
+          <AppAgentPaneForSession
+            runtime={runtime}
+            runtimeSessionId={runtimeSessionId}
+            render={renderInstalledAgentPanes}
+          />
+        )}
+      </Show>
+    ),
     get onOpenSession() {
       return resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
         ? (runtimeSessionId: string) => openThreadSession(runtimeSessionId)

@@ -160,6 +160,7 @@
    terminal keeps its dimensions and stream. The pane's own header and border frame it. */
 .dev-agent-pane {
   position: relative;
+  isolation: isolate;
   display: flex;
   width: 100%;
   height: 100%;
@@ -195,6 +196,20 @@
 .dev-kept-pane > * {
   flex: 1;
   min-width: 0;
+}
+
+/* An installed app's live preview floats within the pane without resizing its terminal. */
+.dev-agent-pane__contributions {
+  position: absolute;
+  inset-inline-end: calc(var(--spacing) * 3);
+  bottom: calc(var(--spacing) * 3);
+  z-index: var(--z-menu);
+  max-inline-size: min(100%, var(--container-xs));
+  pointer-events: none;
+}
+
+.dev-agent-pane__contributions > * {
+  pointer-events: auto;
 }
 
 .dev-agent-pane__terminal[data-covered] {

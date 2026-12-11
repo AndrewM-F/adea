@@ -48,6 +48,7 @@ export type DevWorkspaceService = Readonly<{
     | 'externalOpen'
     | 'openExternalUrl'
     | 'renderSessionChat'
+    | 'renderAgentPane'
     | 'launchHarnessTerminal'
     | 'prepareHarnessTerminal'
     | 'renderFirstRun'
