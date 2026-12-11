@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test'
+
+import '../fixtures/built-in-apps'
 import {
   defaultRailPreferences,
   readRailPreferences,
@@ -6,7 +8,7 @@ import {
   normalizeRailPreferences,
 } from '../../src/rail-preferences'
 import {
-  workspaceApps,
+  allWorkspaceApps,
   enabledWorkspaceApps,
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
@@ -24,7 +26,7 @@ test('a fresh or unreadable store enables only Agent and Dev; every extra regist
   expect(ids(readRailPreferences(undefined))).toEqual(['agent', 'dev'])
   expect(ids(readRailPreferences({ getItem: () => null, setItem() {} }))).toEqual(['agent', 'dev'])
   expect(ids(normalizeRailPreferences({ version: 99 }).value)).toEqual(['agent', 'dev'])
-  for (const app of workspaceApps)
+  for (const app of allWorkspaceApps())
     if (app.id !== 'agent' && app.id !== 'dev') expect(ids()).not.toContain(app.id)
 })
 

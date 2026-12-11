@@ -1,7 +1,7 @@
 import { defineApp, fullWidth } from '@adea-ai/app-sdk/define'
 import { SquareKanban } from '@lucide/solid'
 
-/** The task board. Drawn by the shell (the Agent view's board mode) while it moves onto the SDK. */
+/** The task board, full width: the Agent app in its `board` mode, sharing its kept workspace. */
 export const kanbanApp = defineApp({
   id: 'kanban',
   name: 'Kanban',
@@ -9,6 +9,6 @@ export const kanbanApp = defineApp({
   icon: SquareKanban,
   surface: 'agent',
   layout: fullWidth,
-  shellDrawn: true,
+  modeOf: { app: 'agent', mode: 'board' },
   keywords: ['tasks', 'board'],
 })

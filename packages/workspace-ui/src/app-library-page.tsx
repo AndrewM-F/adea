@@ -147,7 +147,7 @@ const positionFor = (event: DragEvent, tile: HTMLElement): RailDropPosition => {
 }
 
 /** Build-owned apps, separate from the external extensions marketplace. */
-export function AppLibraryPage(props: {
+export type AppLibraryPageProps = {
   focusSearchRequest: number
   focusSearchRequestHandled: number
   onFocusSearchRequestHandled(request: number): void
@@ -167,7 +167,9 @@ export function AppLibraryPage(props: {
   appPackages?: AppPackagesLibraryService
   onAppInstalled?(id: string): void
   onAppUninstalled?(id: string): void
-}) {
+}
+
+export function AppLibraryPage(props: AppLibraryPageProps) {
   let searchInput: HTMLInputElement | undefined
   createEffect(
     () =>

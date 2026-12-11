@@ -10,6 +10,10 @@ import {
 } from '../../../../packages/workspace-ui/src/global-workspace-rail'
 import type { WorkspaceAppId } from '../../../../packages/workspace-ui/src/workspace-apps'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { registerBuiltInApps } from '@adea-ai/apps/registry'
+
+// The shell registers the built-in apps; the harness lists them the same way.
+registerBuiltInApps()
 
 const timestamp = '2026-09-27T00:00:00.000Z'
 const work: WorkspaceSummary = {

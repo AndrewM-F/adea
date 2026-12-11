@@ -133,6 +133,9 @@ function importByScript(url: string): Promise<unknown> {
   })
 }
 
+/** `dev.example` for `dev.example.notes`: the reverse-DNS part an installed id's publisher owns. */
+const publisherOf = (id: string) => id.slice(0, Math.max(0, id.lastIndexOf('.')))
+
 /**
  * Loads an installed app's module (served by the desktop host after its files were verified) and
  * checks what it exports. The id must match the manifest the installer verified. `importModule`
@@ -151,7 +154,13 @@ export async function loadAppModule(
   const definition = defineApp(module.default)
   if (definition.id !== expected.id)
     throw new AppModuleError(`the module defines ${definition.id}, not ${expected.id}`)
-  if (definition.shellDrawn) throw new AppModuleError('only built-in apps can be shell-drawn')
+  // Shell panels (the search palette) are Adea's own; an installed app keeps to its regions.
+  if (definition.panels?.length) throw new AppModuleError('only built-in apps open shell panels')
+  // A mode opens another app's view, so it may only name an app from the same publisher.
+  if (definition.modeOf && publisherOf(definition.modeOf.app) !== publisherOf(definition.id))
+    throw new AppModuleError(
+      `a mode can only open an app of the same publisher, not ${definition.modeOf.app}`
+    )
   // The shell mounts an installed app's main and utilities regions beside Dev's frame. It has no
   // place for an installed app's own left sidebar yet, so that layout is refused here, with the
   // reason, rather than drawn as a toggle that opens nothing.

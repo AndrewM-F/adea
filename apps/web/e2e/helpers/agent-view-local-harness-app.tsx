@@ -13,7 +13,7 @@ import {
 import { render } from '@solidjs/web'
 
 import { WorkspaceNavigation } from '../../src/components/workspace-navigation'
-import type { WorkspaceShellProps } from '../../src/components/workspace-shell'
+import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import { createDesktopLocalAgentPort } from '../../src/lib/desktop-local-agent'
 
 // The Agent view of an unsigned desktop, as the app mounts it: the production host

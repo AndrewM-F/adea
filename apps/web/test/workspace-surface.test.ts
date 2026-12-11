@@ -17,32 +17,32 @@ describe('workspace surface', () => {
       resolve(import.meta.dirname, '../src/components/workspace-navigation.tsx'),
       'utf8'
     )
-    const home = source.indexOf('<HomeView')
-    const library = source.indexOf('<AppLibraryPage')
-    expect(source.lastIndexOf("<Show when={surface() === 'home'}>", home)).toBeGreaterThan(-1)
+    const home = source.indexOf('app={homeApp}')
+    const library = source.indexOf('app={libraryApp}')
+    expect(home - source.lastIndexOf("<Show when={surface() === 'home'}>", home)).toBeLessThan(120)
     // The App Library sits in the workspace view's fallback, behind its own guard,
     // so Home being open (the workspace view hidden) never mounts it.
     const guard = source.lastIndexOf("<Show when={surface() === 'library'}>", library)
     expect(guard).toBeGreaterThan(source.lastIndexOf("when={surface() === 'workspace'}", library))
-    expect(library - guard).toBeLessThan(80)
+    expect(library - guard).toBeLessThan(120)
   })
 
-  test('Home gets the live sources, answers and clicks from the navigation', () => {
+  test('Home gets the live sources, answers and clicks from the navigation’s home service', () => {
     const source = readFileSync(
       resolve(import.meta.dirname, '../src/components/workspace-navigation.tsx'),
       'utf8'
     )
-    const home = source.slice(
-      source.indexOf('<HomeView'),
-      source.indexOf('/>', source.indexOf('<HomeView'))
-    )
-    for (const prop of [
-      'data={homeLiveData()}',
-      'onAnswer={answerHome}',
-      'onOpenApproval=',
-      'onOpenRow=',
-      'storageScope=',
+    const start = source.indexOf('    home: {')
+    const home = source.slice(start, source.indexOf('\n    },\n', start))
+    for (const field of [
+      'return homeLiveData()',
+      'return homePending()',
+      'answerHome(',
+      'openApproval:',
+      'openRow:',
+      'get storageScope()',
+      'hostFor:',
     ])
-      expect(home).toContain(prop)
+      expect(home).toContain(field)
   })
 })

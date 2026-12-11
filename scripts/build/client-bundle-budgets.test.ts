@@ -51,7 +51,7 @@ function fixture(): ClientChunk[] {
     ),
     chunk('chat-view.js', 'export const chat = true;', 10, 5),
     chunk(
-      'app-library-page-main.js',
+      'app-library-view-main.js',
       'import "./shared-shell.js"; import "./input-library.js";',
       6,
       3
@@ -224,7 +224,7 @@ test('keeps the terminal reply decoder contract inside the lazy runtime pane', (
 
 test('fails closed when a required route chunk cannot be attributed', () => {
   expect(() =>
-    inspectClientBundle(fixture().filter(({ file }) => !file.startsWith('app-library-page-')))
+    inspectClientBundle(fixture().filter(({ file }) => !file.startsWith('app-library-view-')))
   ).toThrow('Expected one App Library route chunk, found 0')
 })
 

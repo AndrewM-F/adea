@@ -17,7 +17,7 @@ import { createRoot } from 'solid-js'
 import { render } from '@solidjs/web'
 
 import { WorkspaceNavigation } from '../../src/components/workspace-navigation'
-import type { WorkspaceShellProps } from '../../src/components/workspace-shell'
+import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 
 const calls: Array<{ command: string; sessionId: string | null }> = []
 const runtimeCalls: string[] = []

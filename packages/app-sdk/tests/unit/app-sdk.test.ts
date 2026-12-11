@@ -62,8 +62,25 @@ describe('defineApp', () => {
     ).toThrow('duplicate setting a')
   })
 
-  test('shell-drawn apps need no main region', () => {
-    expect(app({ main: undefined, shellDrawn: true }).shellDrawn).toBe(true)
+  test('a mode of another app draws no region of its own', () => {
+    const board = app({ id: 'board', main: undefined, modeOf: { app: 'notes', mode: 'board' } })
+    expect(board.modeOf).toEqual({ app: 'notes', mode: 'board' })
+    expect(Object.isFrozen(board.modeOf)).toBe(true)
+    expect(() => app({ modeOf: { app: 'other', mode: 'board' } })).toThrow('no region of its own')
+    expect(() => app({ main: undefined, modeOf: { app: 'notes', mode: 'board' } })).toThrow(
+      'cannot be a mode of itself'
+    )
+    expect(() =>
+      app({ id: 'board', main: undefined, modeOf: { app: 'notes', mode: ' ' } })
+    ).toThrow('modeOf needs a mode')
+  })
+
+  test('kept-mounted apps need a main region, and only they open shell panels', () => {
+    expect(app({ keepMounted: true, panels: ['search'] }).panels).toEqual(['search'])
+    expect(() => app({ panels: ['search'] })).toThrow('panels need keepMounted')
+    expect(() =>
+      app({ id: 'board', main: undefined, keepMounted: true, modeOf: { app: 'n', mode: 'b' } })
+    ).toThrow('keepMounted needs main')
   })
 
   test('freezes the definition and its layout', () => {
@@ -174,6 +191,8 @@ describe('host', () => {
     await expect(host.secrets.keys()).resolves.toEqual([])
     host.setSetting('wrap', false)
     expect(host.settings()).toEqual({ wrap: false })
+    expect(host.mode()).toBeUndefined()
+    expect(host.canOpenApp('dev')).toBe(false)
   })
 })
 
@@ -263,7 +282,39 @@ describe('shared modules', () => {
       loadAppModule('/__apps/x', expected, importing({ default: agent }))
     ).rejects.toThrow('installed apps use the dev surface')
   })
+
+  test('an installed app may keep its view mounted, but opens no shell panel', async () => {
+    const expected = { id: 'dev.example.notes', sdk: APP_SDK_MAJOR }
+    const kept = app({ id: 'dev.example.notes', keepMounted: true })
+    expect(
+      (await loadAppModule('/__apps/x', expected, importing({ default: kept }))).keepMounted
+    ).toBe(true)
+    const search = app({ id: 'dev.example.notes', keepMounted: true, panels: ['search'] })
+    await expect(
+      loadAppModule('/__apps/x', expected, importing({ default: search }))
+    ).rejects.toThrow('only built-in apps open shell panels')
+  })
+
+  test("an installed mode opens only its own publisher's app", async () => {
+    const expected = { id: 'dev.example.board', sdk: APP_SDK_MAJOR }
+    expect(
+      (await loadAppModule('/__apps/x', expected, mode('dev.example.notes'))).modeOf?.app
+    ).toBe('dev.example.notes')
+    await expect(loadAppModule('/__apps/x', expected, mode('agent'))).rejects.toThrow(
+      'same publisher'
+    )
+    await expect(loadAppModule('/__apps/x', expected, mode('dev.other.notes'))).rejects.toThrow(
+      'same publisher'
+    )
+  })
 })
+
+/** An installed board app that is a mode of `target`. */
+function mode(target: string) {
+  return importing({
+    default: app({ id: 'dev.example.board', main: undefined, modeOf: { app: target, mode: 'b' } }),
+  })
+}
 
 /** Just enough of a document for a `<head>` of links. */
 function fakeDocument() {

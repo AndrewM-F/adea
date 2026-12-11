@@ -1,10 +1,14 @@
 /**
- * How the shell mounts an app's regions, and the shell pieces apps compose their content from.
+ * How the shell mounts an app's views, and the shell pieces apps compose their content from.
  *
  * `AppRegion` loads one region of an app (main, sidebar or utilities) on first mount, shows the
  * whole-view LoadingBar meanwhile (the loading rule: a bar for whole views, spinners inline), and
  * gives it the app's host. A region that fails to load shows an empty state with the reason
  * instead of taking the frame down with it, so one broken app never breaks the shell.
+ * `AppView` does the same for one contribution (a Home widget, a Settings
+ * page). `KeptAppRegions` mounts the `keepMounted` apps' main regions and keeps each one, hidden, once it
+ * has shown; `createAppModes` gives each app the mode another app opened it in (`modeOf`).
+ * `useWidgetFrame` is a Home widget body's card.
  *
  * The re-exports below are the building blocks every Adea view uses. Apps import them from here so
  * they match the rest of Adea without knowing where each lives in `@adea-ai/ui`.
@@ -13,38 +17,44 @@ import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { createComponent } from '@solidjs/web'
 import type { JSX } from '@solidjs/web'
-import { createSignal, onSettled, Show, type Component } from 'solid-js'
+import {
+  createContext,
+  createMemo,
+  createSignal,
+  For,
+  Loading,
+  onSettled,
+  Show,
+  useContext,
+  type Accessor,
+  type Component,
+} from 'solid-js'
 
-import type { AppDefinition } from './define'
+import type { AppDefinition, AppViewLoader } from './define'
 import { AppHostProvider, type AppHost } from './host'
 
 export type AppRegionName = 'main' | 'sidebar' | 'utilities'
 
 type Loaded = { component?: Component; failure?: string }
 
-// One import per app region for the life of the page: remounts reuse the finished import.
-const loaded = new Map<string, ReturnType<typeof createSignal<Loaded>>>()
-const started = new Map<string, Promise<void>>()
+// One import per view loader for the life of the page: remounts reuse the finished import, and
+// a loader two apps share (Threads beside Agent and Virtual) loads, and draws, as one view.
+const loaded = new Map<AppViewLoader, ReturnType<typeof createSignal<Loaded>>>()
+const started = new Map<AppViewLoader, Promise<void>>()
 
-function regionState(app: AppDefinition, region: AppRegionName) {
-  const key = `${app.id}:${region}`
-  let state = loaded.get(key)
+function viewState(loader: AppViewLoader) {
+  let state = loaded.get(loader)
   if (!state) {
     state = createSignal<Loaded>({})
-    loaded.set(key, state)
+    loaded.set(loader, state)
   }
-  return { key, state }
+  return state
 }
 
-/** Starts loading a region ahead of its first mount (hover preloads, idle prefetch). */
-export function preloadAppRegion(
-  app: AppDefinition,
-  region: AppRegionName = 'main'
-): Promise<void> {
-  const loader = app[region]
+function preloadView(loader: AppViewLoader | undefined): Promise<void> {
   if (!loader) return Promise.resolve()
-  const { key, state } = regionState(app, region)
-  let promise = started.get(key)
+  const state = viewState(loader)
+  let promise = started.get(loader)
   if (!promise) {
     promise = Promise.resolve()
       .then(loader)
@@ -56,24 +66,39 @@ export function preloadAppRegion(
           state[1]({ failure: error instanceof Error ? error.message : String(error) })
         }
       )
-    started.set(key, promise)
+    started.set(loader, promise)
   }
   return promise
 }
 
-export type AppRegionProps = Readonly<{
+/** Starts loading a region ahead of its first mount (hover preloads, idle prefetch). */
+export function preloadAppRegion(
+  app: AppDefinition,
+  region: AppRegionName = 'main'
+): Promise<void> {
+  return preloadView(app[region])
+}
+
+export type AppViewProps = Readonly<{
   app: AppDefinition
-  region?: AppRegionName
   host: AppHost
-  /** Shown while the region loads; the whole-view LoadingBar by default. */
+  /** What this view is within the app (`main`, `widget:usage`); one import per app and view. */
+  view: string
+  load: AppViewLoader | undefined
+  /** Shown while the view loads; the whole-view LoadingBar by default. */
   loading?: () => JSX.Element
 }>
 
-export function AppRegion(props: AppRegionProps) {
-  const region = () => props.region ?? 'main'
-  const state = () => regionState(props.app, region()).state[0]()
+/**
+ * One lazy view of an app (a region, a Home widget, a Settings page, a utility pane) under the
+ * app's host. A view that fails to load shows an empty state with the reason instead of taking the
+ * frame down with it, so one broken app never breaks the shell.
+ */
+export function AppView(props: AppViewProps) {
+  const state = (): Loaded =>
+    props.load ? viewState(props.load)[0]() : { failure: `it has no ${props.view} view` }
   onSettled(() => {
-    void preloadAppRegion(props.app, region())
+    void preloadView(props.load)
   })
   return (
     <AppHostProvider host={props.host}>
@@ -100,6 +125,135 @@ export function AppRegion(props: AppRegionProps) {
       </Show>
     </AppHostProvider>
   )
+}
+
+export type AppRegionProps = Readonly<{
+  app: AppDefinition
+  region?: AppRegionName
+  host: AppHost
+  /** Shown while the region loads; the whole-view LoadingBar by default. */
+  loading?: () => JSX.Element
+}>
+
+/** Mounts one region of an app (main, sidebar or utilities). */
+export function AppRegion(props: AppRegionProps) {
+  const region = () => props.region ?? 'main'
+  return (
+    <AppView
+      app={props.app}
+      host={props.host}
+      view={region()}
+      load={props.app[region()]}
+      {...(props.loading ? { loading: props.loading } : {})}
+    />
+  )
+}
+
+/** What a Home widget tells the card's header. Everything is optional. */
+export type AppWidgetHeader = Readonly<{
+  /** A figure at the header's end (open items). */
+  count?: number
+  /** The count is a call to act: drawn as the accent badge. */
+  urgent?: boolean
+  /** Items the card had no room for, drawn as `+N`. */
+  hidden?: number
+  /** What the title opens, for its tooltip; the title is plain text without `onOpen`. */
+  opens?: string
+  onOpen?: () => void
+  /** A control beside the count (a view toggle). */
+  action?: JSX.Element
+  /** The body's data is on its way: the card draws placeholder rows and keeps only the title. */
+  pending?: boolean
+}>
+
+/** The card a Home widget's body sits in. */
+export type AppWidgetFrame = Readonly<{
+  /** How many list rows the card has room for now. */
+  rows: Accessor<number>
+  /** The header for the body's current state; read again whenever what it reads changes. */
+  header(header: Accessor<AppWidgetHeader>): void
+}>
+
+const WidgetFrameContext = createContext<AppWidgetFrame | undefined>(undefined)
+
+export function AppWidgetFrameProvider(props: { frame: AppWidgetFrame; children: JSX.Element }) {
+  return <WidgetFrameContext value={props.frame}>{props.children}</WidgetFrameContext>
+}
+
+/** The card a widget body is drawn in (Home provides it). */
+export function useWidgetFrame(): AppWidgetFrame {
+  const frame = useContext(WidgetFrameContext)
+  if (!frame) throw new Error('useWidgetFrame: no Home widget card above this view')
+  return frame
+}
+
+export type KeptAppRegionsProps = Readonly<{
+  /** The `keepMounted` apps that may show now; one that leaves (turned off) is unmounted. */
+  apps: readonly AppDefinition[]
+  /** The app on screen, or undefined while none of these is. */
+  showing: string | undefined
+  /** Apps to mount, hidden, before they first show: a panel asked for over another view. */
+  wake?: readonly string[]
+  host: (app: AppDefinition) => AppHost
+  /** Shown while a region loads or suspends; the whole-view LoadingBar by default. */
+  loading?: (app: AppDefinition) => JSX.Element
+}>
+
+/**
+ * The `keepMounted` apps' main regions. Each mounts the first time it shows (or is woken) and then
+ * stays, hidden with `data-kept-hidden` while another view shows, in the order they first mounted.
+ * The hidden attribute is the frame's styling hook: it skips the view (no paint, hits or focus)
+ * but keeps its layout, so showing it again restyles nothing. Each region has its own loading
+ * boundary, so one that suspends never takes a kept one out of the document.
+ */
+export function KeptAppRegions(props: KeptAppRegionsProps) {
+  const mounted = createMemo<readonly AppDefinition[]>((previous = []) => {
+    const wanted = new Set([props.showing, ...(props.wake ?? [])])
+    const kept = previous.filter((app) => props.apps.includes(app))
+    const added = props.apps.filter((app) => wanted.has(app.id) && !kept.includes(app))
+    return added.length > 0 || kept.length !== previous.length ? [...kept, ...added] : previous
+  })
+  return (
+    <For each={mounted()}>
+      {(app) => (
+        <div
+          class="workspace-view-keepalive"
+          data-kept-hidden={props.showing === app.id ? undefined : ''}
+        >
+          <Loading fallback={props.loading?.(app) ?? <LoadingBar label={`Loading ${app.name}`} />}>
+            <AppRegion
+              app={app}
+              host={props.host(app)}
+              loading={props.loading ? () => props.loading?.(app) : undefined}
+            />
+          </Loading>
+        </div>
+      )}
+    </For>
+  )
+}
+
+/**
+ * The mode each app is in: the one the open app asks of it (`modeOf`), taken only while the app
+ * shows. A hidden kept app keeps the mode it last showed in, so leaving Kanban for another view
+ * never rebuilds Agent in its other mode behind it.
+ */
+export function createAppModes(
+  input: Readonly<{
+    /** The app whose region is on screen, or undefined while none is. */
+    showing: Accessor<string | undefined>
+    /** The mode the open app asks of another app, when it is a mode of one. */
+    requested: Accessor<AppDefinition['modeOf']>
+  }>
+): (id: string) => string | undefined {
+  const modes = createMemo<Readonly<Record<string, string | undefined>>>((previous = {}) => {
+    const shown = input.showing()
+    if (shown === undefined) return previous
+    const requested = input.requested()
+    const mode = requested?.app === shown ? requested.mode : undefined
+    return shown in previous && previous[shown] === mode ? previous : { ...previous, [shown]: mode }
+  })
+  return (id) => modes()[id]
 }
 
 export {

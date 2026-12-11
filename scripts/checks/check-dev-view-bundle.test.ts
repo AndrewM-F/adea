@@ -140,7 +140,7 @@ test("loads Dev View only through the Dev app's lazy region and the shell's app 
   const navigation = readSource('apps/web/src/components/workspace-navigation.tsx')
   const app = readSource('packages/apps/src/dev/app.ts')
   const view = readSource('packages/apps/src/dev/dev-app-view.tsx')
-  const preloadStart = navigation.indexOf('function preloadView(')
+  const preloadStart = navigation.indexOf('function preloadApp(')
   const preloadEnd = navigation.indexOf('\n}', preloadStart) + 2
   const preload = navigation.slice(preloadStart, preloadEnd)
 
@@ -155,9 +155,8 @@ test("loads Dev View only through the Dev app's lazy region and the shell's app 
     "import.meta.env.DEV\n    ? await import('@adea-ai/dev-view/fixtures/sidebar')"
   )
   // The shell preloads Dev through the SDK's region loader, never by importing the Dev entry.
-  expect(preload).toContain('preloadApp(nextView)')
-  expect(navigation).toContain('void preloadAppRegion(definition)')
-  expect(navigation).toContain("when={view() !== 'dev'}")
+  expect(preload).toContain('void preloadAppRegion(definition)')
+  expect(navigation).toContain('<AppRegion')
   expect(navigation).not.toMatch(/(?:from\s*|import\()\s*['"]@adea-ai\/dev-view['"]/)
 })
 

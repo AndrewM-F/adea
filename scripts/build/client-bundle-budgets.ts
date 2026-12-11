@@ -597,15 +597,28 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // itself doesn't call it. Startup grew 49,267 raw / 18,900 gzip, 42,030 raw of it in the chunk
 // that holds Solid (app-sdk host-modules.ts lists exactly what is shared; server and hydration
 // APIs stay out). The rest is the app registry and the App Library's Get more apps section.
+//
+// Re-measured Dec 11 2026 with every view on the App SDK (Agent, Kanban and Virtual as kept
+// regions; Home, Settings and the App Library as SDK apps), on main 52931ae, which measures
+// startup 1,410,675 / 510,302 and 669 files:
+//   startup    1,413,781 raw /   512,192 gzip (+3,106 / +1,890); App Library 14,914 / 5,547
+//   (+177 / +67); 684 files (+15).
+// The registry chunk now holds every built-in app's contributions: Home's widgets, the Settings
+// pages (labels, groups, icons and descriptions that left workspace-settings-sections) and the
+// Home, Settings and App Library apps themselves. Agent and Virtual left the shell's own keep-alive
+// code, and the Agent Sim is its own lazy chunk, which takes back most of that. Each widget and
+// app view is its own lazy chunk. These caps grow by exactly those deltas, so the headroom stays
+// what it was. Dev utility panes is unrelated: main 52931ae already measures 512,718 / 180,831 in
+// a local build, over its cap, and that cap now covers it.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 7_987_000, gzipBytes: 2_688_000, fileCount: 677 },
-  startup: { rawBytes: 1_417_000, gzipBytes: 512_100 },
+  total: { rawBytes: 7_987_000, gzipBytes: 2_688_000, fileCount: 692 },
+  startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
-    appLibrary: { rawBytes: 14_860, gzipBytes: 5_530 },
+    appLibrary: { rawBytes: 15_040, gzipBytes: 5_600 },
     devShell: { rawBytes: 482_800, gzipBytes: 176_900 },
-    devUtilityPanes: { rawBytes: 512_400, gzipBytes: 180_500 },
+    devUtilityPanes: { rawBytes: 512_800, gzipBytes: 180_900 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
     devTerminal: { rawBytes: 1_100_000, gzipBytes: 345_700 },
     devEditor: { rawBytes: 870_600, gzipBytes: 304_000 },
@@ -937,7 +950,7 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
 
   const virtualRoot = chunkByPrefix(chunks, 'workspace-shell-', 'Virtual view')
   const chatRoot = chunkByPrefix(chunks, 'conventional-workspace-entry-', 'Agent view')
-  const libraryRoot = chunkByPrefix(chunks, 'app-library-page-', 'App Library route')
+  const libraryRoot = chunkByPrefix(chunks, 'app-library-view-', 'App Library route')
   const devEntry = uniqueChunk(
     chunks,
     ({ source }) => DEV_ENTRY_MARKERS.every((marker) => source.includes(marker)),

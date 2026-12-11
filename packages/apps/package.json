@@ -37,13 +37,21 @@
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {
+    "@adea-ai/api-client": "workspace:*",
+    "@adea-ai/app-core": "workspace:*",
     "@adea-ai/app-sdk": "workspace:*",
+    "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
+    "@adea-ai/spatial": "workspace:*",
+    "@adea-ai/state": "workspace:*",
+    "@adea-ai/ui": "0.179.9",
+    "@adea-ai/workspace-ui": "workspace:*",
     "@lucide/solid": "1.85.0",
     "@solidjs/web": "2.0.4",
     "solid-js": "2.0.4"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
     "vite": "^8.3.7"
   }
 }

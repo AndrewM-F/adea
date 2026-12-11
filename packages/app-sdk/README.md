@@ -3,6 +3,7 @@
 Build apps for [Adea](https://adea.dev): the views that open in Adea's App Library.
 
 - `defineApp()` describes an app: its id, name, icon, view, settings and the permissions it asks for.
+  `keepMounted: true` keeps its view mounted, hidden, once it has shown (`useAppActive()` says when it is on screen); `modeOf` makes an app open another app's view in a mode (`useAppMode()`).
 - `@adea-ai/app-sdk/host` is what a running app may use: its project, granted services, sidecar state and settings.
 - `@adea-ai/app-sdk/shell` and `@adea-ai/app-sdk/settings-page` are the shell pieces Adea's own views use, so an installed app looks native.
 - `@adea-ai/app-sdk/vite` builds an app into the single ES module an install loads. Solid, the SDK, the common `@adea-ai/ui` components (button, input, switch, select, badge, card, list rows, tooltip, empty state, settings, page, sidebar nav, ...) and the icons Adea draws come from the running Adea, not from your bundle; any other `@lucide/solid` icon is bundled.
@@ -36,6 +37,8 @@ export default defineApp({
 The build writes one ES module, `dist/app/main.js`.
 
 Settings may also be declared in `adea-app.json` (`"settings": [...]`, the same fields as `defineApp`). A `secret` field is kept in the OS credential store: the view can set or clear it (`host.secrets`), and only the sidecar reads it, from `ADEA_APP_SECRET_<KEY>`; call `host.restartSidecar()` after a change. A sidecar of an app granted `mcp-server` runs without its view, so agents get its server. The view reaches its own sidecar with `host.sidecarFetch('/path')` (the ready line's `port` and `token`), its own package files with `host.assetUrl('assets/x.svg')`, and the clipboard with `host.clipboard` (`clipboard-read` / `clipboard-write`).
+
+An app can also add to other views. `widgets` are cards on Home (`id`, `title`, `icon`, `body`; `defaultShown`, `defaultColumn`); a widget body reads its card with `useWidgetFrame()` from `@adea-ai/app-sdk/shell` and sets the card's header (`count`, `urgent`, `onOpen`, `action`) through `frame.header(...)`. `settingsPages` are pages in Settings (`id`, `label`, `group`, `icon`, `description`, `body`); an app's `settings` fields get a page of their own without one. Each lazy `body` loads when its card or page first shows, under the app's host. An app with only contributions needs no `main`. Home, Settings and the App Library are built-in apps too (`system: true`): they are part of the frame and never listed in the App Library.
 
 An installed app ships as a signed package with an `adea-app.json` manifest. Apps run in Adea's window with the permissions the person granted at install.
 

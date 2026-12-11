@@ -1,0 +1,416 @@
+/**
+ * What Home widgets draw with: the data Home shows, and the rows, dots, bars, gauges and empty
+ * states every built-in widget uses, so a widget from any app reads like Home's own. A widget body
+ * (`AppWidget.body`) sits in Home's card; `useWidgetFrame()` from `@adea-ai/app-sdk/shell` gives
+ * it the rows it has room for and takes its header.
+ */
+import { cn } from '@adea-ai/app-ui/lib/utils'
+import { ListRow } from '@adea-ai/ui/components/composites/list-row'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Meter } from '@adea-ai/ui/components/ui/meter'
+import { Progress } from '@adea-ai/ui/components/ui/progress'
+import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { Eye } from '@lucide/solid'
+import {
+  createContext,
+  createSignal,
+  For,
+  onSettled,
+  Show,
+  useContext,
+  type Component,
+} from 'solid-js'
+import type { JSX } from '@solidjs/web'
+
+import { homeGaugeLabel, type HomeSettingsV1, type HomeWidgetPlacement } from './home-settings'
+import { keyedRows } from './keyed-rows'
+
+/** One pending ask from an agent: a decision, a permission or a question. */
+export type HomeApproval = Readonly<{
+  id: string
+  who: string
+  title: string
+  detail?: string
+  /** What it waits for, in a word or two ("Approval", "Reply"); the notifications panel tags it. */
+  need?: string
+  /** When it started waiting (ISO), when known; the notifications panel shows how long ago. */
+  since?: string
+  choices: readonly Readonly<{ id: string; label: string; primary?: boolean }>[]
+}>
+
+/** What a status dot, ring or bar segment says, as a color. */
+export type HomeTone = 'accent' | 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+
+export type HomeRow = Readonly<{
+  id: string
+  title: string
+  /** Muted context beside the title. */
+  detail?: string
+  /** The state in words: the row's tooltip. */
+  status?: string
+  tone?: HomeTone
+  /** The dot pulses: work is happening now. */
+  live?: boolean
+  /** A short reference before the title, such as `!412`. */
+  reference?: string
+  /** A short figure at the row's end, such as elapsed time. */
+  meta?: string
+  /** The viewer was asked to review this one. */
+  review?: boolean
+}>
+
+export type HomeUsage = Readonly<{
+  id: string
+  label: string
+  /** Subscription quota vs API credit balance (defaults to `'subscription'`). */
+  kind?: 'subscription' | 'api_credits'
+  /** Provider family key used to align subscription and API columns on Home. */
+  family?: string
+  /** 0–100 remaining when the provider has a percentage window or credit limit. */
+  percentLeft?: number
+  /** Formatted credit/cash balance when the provider reports a balance (e.g. `"$14.20"`). */
+  balanceLabel?: string
+  resets?: string
+}>
+
+/**
+ * What Home shows. A host fills what it knows; a missing list draws that
+ * widget's empty state, and `usage: undefined` draws its "Connect" state.
+ */
+export type HomeData = Readonly<{
+  approvals?: readonly HomeApproval[]
+  running?: readonly HomeRow[]
+  pullRequests?: readonly HomeRow[]
+  usage?: readonly HomeUsage[]
+  recent?: readonly HomeRow[]
+  tasks?: readonly HomeRow[]
+  /** No forge account is connected: Pull requests offers Connect instead of rows. */
+  pullRequestsDisconnected?: boolean
+}>
+
+/** Where a widget's header link goes; the host maps each to its surface. */
+export type HomeDestination =
+  | 'inbox'
+  | 'sessions'
+  | 'source-control'
+  | 'usage'
+  | 'kanban'
+  /** Settings › Providers, where the subscriptions behind Usage left are connected. */
+  | 'providers'
+
+export function useNow() {
+  const [now, setNow] = createSignal(new Date())
+  onSettled(() => {
+    const timer = setInterval(() => setNow(new Date()), 15_000)
+    return () => clearInterval(timer)
+  })
+  return now
+}
+
+export const GAUGE_GRID = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' } as const
+
+const TONE_FILL: Record<HomeTone, string> = {
+  accent: 'bg-primary',
+  success: 'bg-success',
+  warning: 'bg-warning',
+  danger: 'bg-destructive',
+  info: 'bg-info',
+  neutral: 'bg-muted-foreground',
+}
+/** Bar segments run good to bad, so the bar reads left to right like a grade. */
+const TONE_ORDER: readonly HomeTone[] = [
+  'success',
+  'accent',
+  'info',
+  'warning',
+  'danger',
+  'neutral',
+]
+
+/** A row's state as a dot; a live one pulses. */
+export function Dot(props: { tone?: HomeTone; live?: boolean }) {
+  return (
+    <span aria-hidden="true" class="relative flex size-2 shrink-0">
+      <Show when={props.live}>
+        <span
+          class={cn(
+            'absolute inline-flex size-full animate-ping rounded-full opacity-50 motion-reduce:animate-none',
+            TONE_FILL[props.tone ?? 'neutral']
+          )}
+        />
+      </Show>
+      <span
+        class={cn('relative inline-flex size-2 rounded-full', TONE_FILL[props.tone ?? 'neutral'])}
+      />
+    </span>
+  )
+}
+
+/** A widget's rows at a glance: one segment per row, colored by its state, good to bad. */
+export function ToneBar(props: { rows: readonly HomeRow[]; label: string }) {
+  const tones = () =>
+    props.rows
+      .map((row) => row.tone ?? 'neutral')
+      .toSorted((a, b) => TONE_ORDER.indexOf(a) - TONE_ORDER.indexOf(b))
+  return (
+    <div role="img" aria-label={props.label} class="flex h-1 gap-0.5 px-2">
+      <For each={tones()}>
+        {(tone) => <span class={cn('min-w-1 flex-1 rounded-full', TONE_FILL[tone])} />}
+      </For>
+    </div>
+  )
+}
+
+/** One state per tone, counted, for a bar's accessible name: "2 Checks passed, 1 Checks failing". */
+export const toneSummary = (rows: readonly HomeRow[]) => {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    const name = row.status?.split(' · ').at(-1) ?? 'Open'
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return [...counts].map(([name, count]) => `${count} ${name}`).join(', ')
+}
+
+export function UsageBarRow(row: HomeUsage) {
+  return (
+    <div class="flex min-w-0 flex-col gap-1 px-2 pb-1" title={row.resets}>
+      <span class="flex min-w-0 items-baseline gap-2 text-sm">
+        <span class="truncate">{row.label}</span>
+        <span class="ms-auto font-semibold tabular-nums">
+          {row.balanceLabel ??
+            (row.percentLeft !== undefined ? `${Math.round(row.percentLeft)}%` : '—')}
+        </span>
+      </span>
+      <Show when={row.percentLeft !== undefined}>
+        <Progress
+          aria-label={`${row.label} left`}
+          hideValue
+          value={Math.max(0, Math.min(100, row.percentLeft ?? 0))}
+        />
+      </Show>
+    </div>
+  )
+}
+
+/**
+ * One subscription or API credit account as a compact semicircle (or balance tile when there is
+ * no percentage denominator) with its short name.
+ */
+export function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
+  const hasPercent = () => props.usage.percentLeft !== undefined
+  const value = () => Math.round(Math.max(0, Math.min(100, props.usage.percentLeft ?? 0)))
+  const shortLabel = () => homeGaugeLabel(props.usage.label)
+  const tooltip = () => [props.usage.label, props.usage.resets].filter(Boolean).join(' · ')
+  // Accent while a quarter is left, warning under it, danger under a tenth.
+  return (
+    <Button
+      variant="ghost"
+      size="2xs"
+      class="h-auto w-full min-w-0 flex-col"
+      onClick={props.onOpen}
+    >
+      <Show
+        when={hasPercent()}
+        fallback={
+          <div
+            class="my-1.5 flex w-full min-w-0 flex-col items-center justify-center gap-0.5 py-1 *:max-w-full"
+            title={tooltip()}
+          >
+            <span class="truncate text-sm font-semibold tabular-nums text-foreground">
+              {props.usage.balanceLabel ?? '—'}
+            </span>
+            <span class="truncate text-2xs text-muted-foreground">{shortLabel()}</span>
+          </div>
+        }
+      >
+        <Meter
+          shape="semicircle"
+          value={value()}
+          low={10}
+          high={24}
+          optimum={100}
+          label={shortLabel()}
+          aria-valuetext={
+            props.usage.balanceLabel
+              ? `${props.usage.balanceLabel} left (${value()}%)`
+              : `${value()}% left`
+          }
+          title={tooltip()}
+          class="my-1.5 w-full"
+        />
+      </Show>
+    </Button>
+  )
+}
+
+/** How much of a list is done, as a small ring beside its count. */
+export function DoneRing(props: { done: number; total: number }) {
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      class="size-4 shrink-0"
+      role="img"
+      aria-label={`${props.done} of ${props.total} done`}
+    >
+      <circle cx="9" cy="9" r="7" fill="none" stroke-width="3" class="stroke-foreground/15" />
+      <circle
+        cx="9"
+        cy="9"
+        r="7"
+        fill="none"
+        stroke-width="3"
+        stroke-linecap="round"
+        pathLength="100"
+        stroke-dasharray={`${props.total ? (props.done / props.total) * 100 : 0} 100`}
+        transform="rotate(-90 9 9)"
+        class={cn('stroke-primary', { invisible: props.done === 0 })}
+      />
+    </svg>
+  )
+}
+
+/** One card on Home: a widget, placed and titled, with its body drawn in Home's card. */
+export type HomeWidgetEntry = HomeWidgetPlacement &
+  Readonly<{
+    title: string
+    icon: Component<{ class?: string }>
+    /** The card's body; it reads its rows and sets the header through `useWidgetFrame()`. */
+    body: () => JSX.Element
+  }>
+
+/** Items rendered per widget; more than any screen shows. */
+export const MAX_ROWS = 24
+
+/** Items a widget had no room for: past the rows it shows, and past what it renders at all. */
+export function hiddenItems(total: number, shown: number): number {
+  return Math.max(0, Math.min(total, MAX_ROWS) - shown) + Math.max(0, total - MAX_ROWS)
+}
+
+/** Home's own settings, for the built-in widgets that keep a choice there (Usage left's view). */
+export type HomeSettingsStore = Readonly<{
+  settings: () => HomeSettingsV1
+  update(next: HomeSettingsV1): void
+}>
+
+const HomeSettingsContext = createContext<HomeSettingsStore | undefined>(undefined)
+
+export const HomeSettingsProvider = HomeSettingsContext
+
+/** Home's settings; undefined outside Home. */
+export function useHomeSettings(): HomeSettingsStore | undefined {
+  return useContext(HomeSettingsContext)
+}
+
+/** A loading widget's body: two dim rows the height of real ones, so nothing jumps when data lands. */
+export function WidgetPlaceholder() {
+  return (
+    <div class="flex flex-col gap-1.5 px-2 py-1.5" aria-hidden="true">
+      <Skeleton class="h-4 w-3/4" />
+      <Skeleton class="h-4 w-1/2" />
+    </div>
+  )
+}
+
+export function Empty(props: { icon?: JSX.Element; children: JSX.Element }) {
+  return (
+    <p class="flex min-w-0 items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0">
+      {props.icon}
+      <span class="truncate">{props.children}</span>
+    </p>
+  )
+}
+
+/**
+ * A widget's list. Every item renders so its height can be measured; items
+ * past `visible` sit out of the flow, invisible, until Home has room for them.
+ */
+export function RowList<T>(props: {
+  items: readonly T[]
+  visible: number
+  gap?: 'tight' | 'loose'
+  children: (item: T) => JSX.Element
+}) {
+  // A row keeps its slot, and a slot is drawn again only when its item's content changes: a refresh
+  // that changes one row leaves the others, and any focus in them, where they are. Items are plain
+  // data, so equal JSON means nothing to redraw.
+  const slots = keyedRows(
+    () => props.items.slice(0, MAX_ROWS).map((item, slot) => ({ slot, item })),
+    (entry) => entry.slot,
+    (previous, next) => JSON.stringify(previous.item) === JSON.stringify(next.item)
+  )
+  return (
+    <div
+      data-home-list
+      class={cn('relative flex min-w-0 flex-col', {
+        'gap-1': props.gap === 'tight',
+        'gap-2': props.gap === 'loose',
+      })}
+    >
+      <For each={slots()}>
+        {(row) => (
+          <div
+            data-home-row
+            class={cn('flex min-w-0 flex-col', {
+              'invisible absolute inset-x-0 top-0': row.item().slot >= props.visible,
+            })}
+            aria-hidden={row.item().slot >= props.visible ? 'true' : undefined}
+          >
+            {props.children(row.item().item)}
+          </div>
+        )}
+      </For>
+    </div>
+  )
+}
+
+/** One line per row: state dot, reference, title, muted context, then a figure at the end. */
+export function Rows(props: {
+  rows?: readonly HomeRow[]
+  visible: number
+  empty: string
+  onOpen?: (id: string) => void
+}) {
+  return (
+    <Show when={props.rows?.length} fallback={<Empty>{props.empty}</Empty>}>
+      <RowList items={props.rows!} visible={props.visible}>
+        {(row) => (
+          <ListRow
+            as="button"
+            type="button"
+            class="text-start"
+            dense
+            tooltip={row.status}
+            leading={<Dot tone={row.tone} live={row.live} />}
+            trailing={
+              row.review || row.meta ? (
+                <>
+                  <Show when={row.review}>
+                    <Eye class="size-3.5 text-primary" aria-label="Review requested" />
+                  </Show>
+                  <Show when={row.meta}>
+                    <span class="font-mono text-xs tabular-nums">{row.meta}</span>
+                  </Show>
+                </>
+              ) : undefined
+            }
+            onClick={() => props.onOpen?.(row.id)}
+          >
+            <span class="flex min-w-0 items-baseline gap-2">
+              <Show when={row.reference}>
+                <span class="shrink-0 font-mono text-xs text-muted-foreground">
+                  {row.reference}
+                </span>
+              </Show>
+              <span class="min-w-0 truncate font-medium">{row.title}</span>
+              <Show when={row.detail}>
+                <span class="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">
+                  {row.detail}
+                </span>
+              </Show>
+            </span>
+          </ListRow>
+        )}
+      </RowList>
+    </Show>
+  )
+}

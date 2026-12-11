@@ -6,15 +6,20 @@
  */
 import { createSignal } from 'solid-js'
 
-import type { AppDefinition, AppOrigin } from './define'
+import type { AppDefinition, AppOrigin, AppSettingsPage, AppWidget } from './define'
 
 export type RegisteredApp = AppDefinition & Readonly<{ origin: AppOrigin }>
 
 const [apps, setApps] = createSignal<readonly RegisteredApp[]>([], { equals: false })
 
-/** Every registered app, built-in first in registration order, then installed ones. Reactive. */
+/**
+ * Every registered app, built-in first in registration order, then installed ones. Reactive, and
+ * current at once: Solid applies signal writes on its next flush, so the signal is read for
+ * tracking and the published list returned, for code that reads it right after a registration.
+ */
 export function registeredApps(): readonly RegisteredApp[] {
-  return apps()
+  apps()
+  return current
 }
 
 /** Untracked snapshot for non-reactive callers (preference migrations, tests). */
@@ -59,6 +64,81 @@ export function unregisterApp(id: string): void {
   const app = findApp(id)
   if (!app || app.origin === 'built-in') return
   publish(current.filter((candidate) => candidate.id !== id))
+}
+
+/**
+ * What one app adds to a shared surface (a Home widget, a Settings page), with the app it came
+ * from (the shell renders it under that app's host) and its key there.
+ */
+export type AppContribution<Item> = Item & Readonly<{ app: RegisteredApp; key: string }>
+
+/**
+ * Where a contribution is stored and linked (`#settings/<key>`): a built-in app's own id (`usage`),
+ * an installed app's id and its own joined by dashes (`dev-example-notes-today`), so no installed
+ * app takes or shadows a built-in widget or page, and every key is a plain kebab-case word.
+ */
+export function contributionKey(app: Pick<RegisteredApp, 'id' | 'origin'>, id: string): string {
+  return app.origin === 'built-in' ? id : `${app.id.replaceAll('.', '-')}-${id}`
+}
+
+function collect<Item extends Readonly<{ id: string }>>(
+  from: readonly RegisteredApp[],
+  items: (app: RegisteredApp) => readonly Item[] | undefined
+): readonly AppContribution<Item>[] {
+  const seen = new Set<string>()
+  const out: AppContribution<Item>[] = []
+  for (const app of from)
+    for (const item of items(app) ?? []) {
+      const key = contributionKey(app, item.id)
+      // The first claim wins: built-in apps register first, so they keep their keys.
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(Object.freeze({ ...item, app, key }))
+    }
+  return Object.freeze(out)
+}
+
+/** Every app's Home widgets, in registration order. */
+export function widgetContributions(
+  from: readonly RegisteredApp[] = registeredApps()
+): readonly AppContribution<AppWidget>[] {
+  return collect(from, (app) => app.widgets)
+}
+
+/**
+ * A Settings page: one an app gave (`body`), or the page the shell draws from an app's `settings`
+ * fields (`fields`, keyed by the app's id).
+ */
+export type SettingsPageContribution = AppContribution<
+  Omit<AppSettingsPage, 'body'> &
+    (
+      | Readonly<{ body: AppSettingsPage['body']; fields?: undefined }>
+      | Readonly<{ body?: undefined; fields: NonNullable<AppDefinition['settings']> }>
+    )
+>
+
+/** The Settings group an app's own `settings` page is listed under. */
+export const APP_SETTINGS_GROUP = 'Apps'
+
+/** Every app's Settings pages: the ones it gives, then the page for its `settings` fields. */
+export function settingsPageContributions(
+  from: readonly RegisteredApp[] = registeredApps()
+): readonly SettingsPageContribution[] {
+  return collect(from, (app) => [
+    ...(app.settingsPages ?? []),
+    ...(app.settings?.length
+      ? [
+          {
+            id: app.origin === 'built-in' ? app.id : 'settings',
+            label: app.name,
+            group: APP_SETTINGS_GROUP,
+            icon: app.icon,
+            description: app.description,
+            fields: app.settings,
+          },
+        ]
+      : []),
+  ]) as readonly SettingsPageContribution[]
 }
 
 /** Tests only: start from an empty registry. */

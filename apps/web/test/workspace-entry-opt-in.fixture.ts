@@ -16,8 +16,15 @@ const warmTargets = [
   'character-designer-entry',
 ] as const
 const requested: string[] = []
+// The Agent and Virtual views are their apps' main regions in packages/apps (as built, which is
+// what the entry's `@adea-ai/apps` import resolves to here); the rest are web components.
+const appViews: Record<string, string> = {
+  'conventional-workspace-entry':
+    '../../../packages/apps/dist/agent/conventional-workspace-entry.js',
+  'workspace-shell': '../../../packages/apps/dist/virtual/workspace-shell.js',
+}
 const specifier = (name: string) =>
-  new URL(`../src/components/${name}.tsx`, import.meta.url).pathname
+  new URL(appViews[name] ?? `../src/components/${name}.tsx`, import.meta.url).pathname
 for (const name of warmTargets) {
   mock.module(specifier(name), () => {
     requested.push(name)

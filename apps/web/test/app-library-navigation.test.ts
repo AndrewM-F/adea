@@ -28,6 +28,10 @@ import {
   writeRailPreferences,
 } from '@adea-ai/workspace-ui/rail-preferences'
 import { setWorkspaceAppEnabled } from '@adea-ai/workspace-ui/workspace-apps'
+import { registerBuiltInApps } from '@adea-ai/apps/registry'
+
+// The shell registers the built-in apps at start; these rules read them from the same registry.
+registerBuiltInApps()
 
 /** The profile-local storage the App Library record is written into. */
 function profileStorage(bytes: Map<string, string> = new Map()) {

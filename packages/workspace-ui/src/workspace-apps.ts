@@ -1,6 +1,5 @@
 import type { AppDefinition, AppOrigin } from '@adea-ai/app-sdk/define'
-import { registeredApps } from '@adea-ai/app-sdk/registry'
-import { builtInApps } from '@adea-ai/apps/registry'
+import { registeredApps, type RegisteredApp } from '@adea-ai/app-sdk/registry'
 
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
@@ -65,25 +64,27 @@ function workspaceAppFrom(definition: AppDefinition, origin: AppOrigin = 'built-
   return app
 }
 
-/** Build-owned destinations, read from the central app registry (`packages/apps`). Only
- * Agent/Dev are defaults; every extra requires its explicit stored ID. Installed apps join
- * through the SDK registry and never take a built-in id. */
-export const workspaceApps: readonly WorkspaceApp[] = Object.freeze(
-  builtInApps.map((definition) => workspaceAppFrom(definition))
-)
+let listed: readonly RegisteredApp[] | undefined
+let listedApps: readonly WorkspaceApp[] = Object.freeze([])
 
 /**
- * Built-in apps, then the installed apps the SDK registry holds now. Reactive: an install or
- * uninstall updates every list that reads it (rail, Library, frame).
+ * Every app the rail and the App Library can list: built-in apps (registered at start from
+ * `@adea-ai/apps`), then installed ones, as the SDK registry holds them now. Apps that are part
+ * of the frame (Home, Settings, the App Library) are not listed. Reactive: an install or
+ * uninstall updates every list that reads it (rail, Library, frame). The list keeps its identity
+ * until the registry changes.
  */
 export function allWorkspaceApps(): readonly WorkspaceApp[] {
-  const installed = registeredApps().filter((app) => app.origin === 'installed')
-  return installed.length === 0
-    ? workspaceApps
-    : [
-        ...workspaceApps,
-        ...installed.map((definition) => workspaceAppFrom(definition, 'installed')),
-      ]
+  const registered = registeredApps()
+  if (registered !== listed) {
+    listed = registered
+    listedApps = Object.freeze(
+      registered
+        .filter((app) => !app.system)
+        .map((definition) => workspaceAppFrom(definition, definition.origin))
+    )
+  }
+  return listedApps
 }
 
 export function findWorkspaceApp(id: string): WorkspaceApp | undefined {

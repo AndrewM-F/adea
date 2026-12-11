@@ -2,7 +2,6 @@
 // entry feeds it the cookie bootstrap, the desktop entry feeds it the shell
 // session bootstrap. Anything desktop-only is a flag-guarded surface
 // (`updates`, account handlers, `platform`), never a forked render tree.
-import { createKeptViewMode } from '../lib/kept-view-mode'
 import { sidebarToggleChord } from './app-chord'
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import {
@@ -14,6 +13,7 @@ import {
   onCleanup,
   onSettled,
   Show,
+  untrack,
   type Accessor,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -166,6 +166,7 @@ import {
   type WorkspaceAppId,
 } from '@adea-ai/workspace-ui/workspace-apps'
 import {
+  AppHostProvider,
   createAppHost,
   type AppHost,
   type AppNotice,
@@ -174,8 +175,21 @@ import {
   type AppSidecarState,
 } from '@adea-ai/app-sdk/host'
 import { resolveSettings, type AppSettingValue } from '@adea-ai/app-sdk/settings'
-import { AppRegion, preloadAppRegion } from '@adea-ai/app-sdk/shell'
+import type { AppDefinition } from '@adea-ai/app-sdk/define'
+import {
+  findApp,
+  settingsPageContributions,
+  type SettingsPageContribution,
+} from '@adea-ai/app-sdk/registry'
+import {
+  AppRegion,
+  AppView,
+  createAppModes,
+  KeptAppRegions,
+  preloadAppRegion,
+} from '@adea-ai/app-sdk/shell'
 import '@adea-ai/apps/services'
+import { homeApp, libraryApp, registerBuiltInApps } from '@adea-ai/apps'
 import {
   resolveWorkspacePersistenceOwner,
   useWorkspacePersistence,
@@ -225,7 +239,7 @@ import {
 } from '../lib/desktop-default-terminal'
 import { ADEA_SOURCE_URL, adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
-import { homeOpensOnLaunch, type HomeWidgetId } from '@adea-ai/workspace-ui/home-settings'
+import { homeOpensOnLaunch } from '@adea-ai/workspace-ui/home-settings'
 import { workspaceSurface } from '../lib/workspace-surface'
 import {
   homeAnswer,
@@ -241,7 +255,7 @@ import {
 import { readHomeLeadApprovals, type HomeLeadApproval } from '../lib/home-lead'
 import { leadApprovalChannelSignature } from '../lib/home-lead-channels'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
-import type { WorkspaceShellProps } from './workspace-shell'
+import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
@@ -265,19 +279,14 @@ function homeFirstName(label: string | undefined): string | undefined {
 // The native updater is available in local development and packaged desktop,
 // and excluded by the existing lane flag in the production web build.
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
+// An app's `settings` fields as its Settings page; loads when such a page first opens.
+const AppSettingsSection = lazyComponent(() =>
+  import('@adea-ai/app-sdk/settings-page').then((module) => module.AppSettingsSection)
+)
+
 const VersionDialog = __ADEA_DESKTOP_COMPONENTS__
   ? lazyComponent(() => import('./version-dialog').then((module) => module.VersionDialog))
   : () => null
-
-const HomeView = lazyComponent(
-  () => import('@adea-ai/workspace-ui/home-view').then((module) => module.HomeView),
-  { loading: () => <WorkspaceEntryLoading /> }
-)
-
-const AppLibraryPage = lazyComponent(
-  () => import('@adea-ai/workspace-ui/app-library-page').then((module) => module.AppLibraryPage),
-  { loading: () => <WorkspaceEntryLoading /> }
-)
 
 // The shell's sidebar toggle, where a closing contextual sidebar returns focus.
 const sidebarOpener = () =>
@@ -299,19 +308,9 @@ const breadcrumbHost = (
   },
 })
 
-// Agent and Virtual view's right sidebar: the open conversation's threads.
-const AgentThreads = lazyComponent(
-  () => import('@adea-ai/workspace-ui/agent-threads').then(({ AgentThreads: Panel }) => Panel),
-  { loading: () => null }
-)
-
-const ConventionalWorkspace = lazyComponent(
-  () =>
-    import('./conventional-workspace-entry').then(
-      ({ ConventionalWorkspaceEntry }) => ConventionalWorkspaceEntry
-    ),
-  { loading: () => <WorkspaceEntryLoading /> }
-)
+// Every list of apps (rail, App Library, frame) reads the SDK registry: the built-in apps join it
+// here, before the shell first reads it.
+registerBuiltInApps()
 
 // Development-only ChatView visual fixture (#536 evidence lane). The import is
 // lazy and the mount is `import.meta.env.DEV`-gated, so production bundles
@@ -328,9 +327,11 @@ const ChatVisualFixture = lazyComponent(
   { loading: () => <WorkspaceEntryLoading /> }
 )
 
-const SpatialWorkspace = lazyComponent(
-  () => import('./workspace-shell').then(({ WorkspaceShell }) => WorkspaceShell),
-  { loading: () => <WorkspaceEntryLoading /> }
+// The hosted Agent Sim the Virtual app's scene viewport shows (its `virtualWorkspace` service),
+// shared with the designers below.
+const HostedSim = lazyComponent(
+  () => import('./hosted-sim-entry').then(({ HostedSimEntry }) => HostedSimEntry),
+  { loading: () => null }
 )
 
 const CharacterDesignerWorkspace = lazyComponent(() =>
@@ -437,19 +438,20 @@ function WorkspacePersistenceLoading() {
   )
 }
 
-// Fetch a view's chunk on hover/focus so the switch feels instant. The
-// specifiers match the lazy boundaries above (an SDK app's own loader), so the
-// module map deduplicates a preload that races the mount itself.
-function preloadView(nextView: WorkspaceView) {
-  if (nextView === 'virtual') void import('./workspace-shell')
-  else if (nextView === 'agent') void import('./conventional-workspace-entry')
-  else preloadApp(nextView)
+/** The app whose main region draws an app: its own, or the one it is a mode of (`modeOf`). */
+function regionOwner(app: WorkspaceApp | undefined): WorkspaceApp | undefined {
+  const owner = app?.definition.modeOf?.app
+  return owner ? findWorkspaceApp(owner) : app
 }
 
-/** Starts loading an app the SDK draws (its main region); shell-drawn apps preload above. */
+/**
+ * Starts loading an app's main region (the owner's, for a mode of another app), on hover or focus
+ * so the switch feels instant. The mount shares the region's loader, so the module map
+ * deduplicates a preload that races the mount itself.
+ */
 function preloadApp(id: string) {
-  const definition = findWorkspaceApp(id)?.definition
-  if (definition && !definition.shellDrawn) void preloadAppRegion(definition)
+  const definition = regionOwner(findWorkspaceApp(id))?.definition
+  if (definition) void preloadAppRegion(definition)
 }
 
 // Same trick for the overlay panels: hovering the rail button or the account
@@ -989,13 +991,34 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const activeApp = createMemo(() => resolveWorkspaceApp(railPreferences(), requestedAppId()))
   const activeAppId = (): WorkspaceAppId => activeApp()?.id ?? 'agent'
   const libraryOpen = () => currentSearch().app === 'library' || !activeApp()
-  // Apps drawn through the App SDK (`packages/apps`, Dev among them): the shell gives each one a
-  // host and mounts its regions; the shell-drawn surfaces (Agent, Virtual, Kanban) keep their
-  // branches.
+  // Every app draws through the App SDK (`packages/apps`): the shell gives each one a host and
+  // mounts its regions. Kanban opens the Agent app's region in its board mode (`modeOf`), so the
+  // region on screen is the open app's owner's. A `keepMounted` app (Agent, Virtual) stays mounted,
+  // hidden, once it has shown; any other app's region mounts while it is open.
+  const regionApp = createMemo(() => regionOwner(activeApp()))
   const sdkApp = createMemo(() => {
-    const app = activeApp()
-    return app && !app.definition.shellDrawn && app.definition.main ? app : undefined
+    const app = regionApp()
+    return app && !app.definition.keepMounted && app.definition.main ? app : undefined
   })
+  // The kept apps that may show: the owners of the apps in the rail (Agent while Kanban is on).
+  const keptApps = createMemo<readonly AppDefinition[]>((previous) => {
+    const next = [
+      ...new Set(
+        enabledWorkspaceApps(railPreferences()).flatMap((app) => {
+          const owner = regionOwner(app)
+          return owner?.definition.keepMounted ? [owner.definition] : []
+        })
+      ),
+    ]
+    return previous?.length === next.length && next.every((app, i) => app === previous[i])
+      ? previous
+      : next
+  })
+  // The app that offers the search palette over every view (Agent), while it is in the rail.
+  const searchApp = () =>
+    enabledWorkspaceApps(railPreferences()).find((app) => app.definition.panels?.includes('search'))
+  // Search asked for from another view: the search app's region mounts, hidden, to open its palette.
+  const [searchOverView, setSearchOverView] = createSignal(false)
   const setAppEnabled = (id: WorkspaceAppId, enabled: boolean) => {
     persistRailPreferences(setWorkspaceAppEnabled(railPreferences(), id, enabled))
     markRailApp(id, enabled)
@@ -1104,30 +1127,60 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     }
   }
   const appHosts = new Map<string, AppHost>()
-  const appHostFor = (app: WorkspaceApp): AppHost => {
-    const existing = appHosts.get(app.id)
+  // One host per app for the frame's life. Built-in apps get the shell's services; installed apps
+  // only what they were granted. Home and the App Library are part of the frame: on screen while
+  // their surface shows, and never turned off.
+  const hostOf = (id: string, built: () => AppHost) => {
+    const existing = appHosts.get(id)
     if (existing) return existing
-    const host = createAppHost({
-      app: { id: app.id, name: app.name },
-      ...(app.origin === 'installed' ? installedAppHostInput(app) : { services: builtInServices }),
-      active: () => activeAppId() === app.id && !libraryOpen(),
-      openExternal,
-      openApp: (id) => changeApp(id as WorkspaceAppId),
-      openSettings: (section) => openSettings((section ?? 'workspace-general') as SettingsSection),
-      turnOff: () => {
-        setAppEnabled(app.id, false)
-        openAppLibrary(true)
-      },
-      notify: (notice: AppNotice) =>
-        void notify(
-          notice.tone === 'default' || notice.tone === undefined ? 'info' : notice.tone,
-          notice.title,
-          notice.description ? { description: notice.description } : {}
-        ),
-      toolbarMount,
-    })
-    appHosts.set(app.id, host)
+    const host = built()
+    appHosts.set(id, host)
     return host
+  }
+  const shellHostInput = {
+    openExternal,
+    openApp: (id: string) => changeApp(id as WorkspaceAppId),
+    canOpenApp: (id: string) => resolveWorkspaceApp(railPreferences(), id)?.id === id,
+    openSettings: (section?: string) =>
+      openSettings((section ?? 'workspace-general') as SettingsSection),
+    notify: (notice: AppNotice) =>
+      void notify(
+        notice.tone === 'default' || notice.tone === undefined ? 'info' : notice.tone,
+        notice.title,
+        notice.description ? { description: notice.description } : {}
+      ),
+    toolbarMount,
+  }
+  const appHostFor = (app: WorkspaceApp): AppHost =>
+    hostOf(app.id, () =>
+      createAppHost({
+        app: { id: app.id, name: app.name },
+        ...(app.origin === 'installed'
+          ? installedAppHostInput(app)
+          : { services: builtInServices }),
+        ...shellHostInput,
+        active: () => shownAppId() === app.id,
+        mode: () => appMode(app.id),
+        turnOff: () => {
+          setAppEnabled(app.id, false)
+          openAppLibrary(true)
+        },
+      })
+    )
+  const systemAppHost = (app: AppDefinition): AppHost =>
+    hostOf(app.id, () =>
+      createAppHost({
+        app: { id: app.id, name: app.name },
+        services: builtInServices,
+        ...shellHostInput,
+        active: () => surface() === app.id,
+      })
+    )
+  /** The host an app's contribution (a widget, a Settings page) runs under. */
+  const hostForApp = (app: AppDefinition): AppHost | undefined => {
+    if (app.system) return systemAppHost(app)
+    const listed = findWorkspaceApp(app.id)
+    return listed ? appHostFor(listed) : undefined
   }
   // Home is a fixed rail destination, not a rail app: it lays over the Agent view's route.
   const homeOpen = () => currentSearch().app === 'home' && !libraryOpen()
@@ -1135,6 +1188,20 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const view = (): WorkspaceView => activeApp()?.view ?? 'agent'
   const designerActive = () =>
     view() === 'virtual' && (roomDesignerEnabled() || characterDesignerEnabled())
+  // The DEV-only ChatView visual fixture (#536 evidence lane), drawn over Agent view.
+  const chatFixtureActive = () =>
+    import.meta.env.DEV && view() === 'agent' && currentSearch().chatE2e === 'visual'
+  // What the shell draws over the open app's region instead of it: the Virtual designers, or the
+  // chat fixture.
+  const regionCovered = () => designerActive() || chatFixtureActive()
+  /** The app whose region is on screen; undefined while Home, the Library or a cover shows. */
+  const shownAppId = () =>
+    surface() === 'workspace' && !regionCovered() ? regionApp()?.id : undefined
+  // The mode each app's region is in (Agent's `board`, for Kanban), kept while it is hidden.
+  const appMode = createAppModes({
+    showing: shownAppId,
+    requested: () => activeApp()?.definition.modeOf,
+  })
   // The open view's composed frame: which sidebars it has. The top bar draws a
   // toggle only for a region the layout includes, so a full-width page (the App
   // Library, Home, Kanban, Usage, the designers) shows neither toggle. A plain accessor,
@@ -1166,6 +1233,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     !utilityOwner
       .utilityPreferences()
       .some((item) => item.side === 'left' && item.visible && item.fullWidth)
+  // The open app's right utilities while they are open: Dev's shared utility host (unless a left
+  // pane fills the frame), or Threads beside Agent and Virtual.
+  const utilitiesApp = () =>
+    (
+      view() === 'dev'
+        ? devUtilitiesVisible() && utilityOwner.rightUtilityOpen()
+        : contextualUtilitiesAvailable() && threadsOpen()
+    )
+      ? regionApp()
+      : undefined
   createEffect(
     () => (contextualUtilitiesAvailable() && view() === 'dev' ? 'dev' : 'workspace'),
     (next) => {
@@ -1264,10 +1341,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // Once the first view has drawn and the window is idle, fetch the code of the other enabled
   // views, so the first switch to each one draws without waiting on its chunk.
   const preloadEnabledViews = () => {
-    const views = new Set(enabledWorkspaceApps(railPreferences()).map((app) => app.view))
-    if (views.has('agent')) void ConventionalWorkspace.preload()
-    if (views.has('virtual')) void SpatialWorkspace.preload()
-    if (views.has('dev')) preloadApp('dev')
+    for (const id of new Set(enabledWorkspaceApps(railPreferences()).map((app) => app.view)))
+      preloadApp(id)
   }
   onSettled(() => {
     const idle = globalThis.requestIdleCallback
@@ -1564,29 +1639,26 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // Dev, from its selected project and branch, and Workspace › Conversation in
   // Agent and Virtual, from the mounted sidebar. Every other surface keeps the
   // plain title.
-  const [navBreadcrumbs, setNavBreadcrumbs] =
-    createSignal<Accessor<readonly WorkspaceBreadcrumb[]>>()
-  // Agent view stays mounted behind Virtual, so each keeps its own crumbs: a
-  // shared slot would be cleared by Virtual's unmount while Agent shows.
-  const [agentBreadcrumbs, setAgentBreadcrumbs] =
-    createSignal<Accessor<readonly WorkspaceBreadcrumb[]>>()
+  // Agent view stays mounted behind Virtual, so each app keeps its own crumbs: a shared slot
+  // would be cleared by one view while the other shows. Dev names nothing here: its session tabs
+  // take the slot (the switcher names the workspace).
+  const [appBreadcrumbs, setAppBreadcrumbs] = createSignal<
+    Readonly<Record<string, Accessor<readonly WorkspaceBreadcrumb[]> | undefined>>
+  >({})
   const topBarBreadcrumbs = (): readonly WorkspaceBreadcrumb[] | undefined => {
     const workspace = props.activeWorkspace
     if (libraryOpen() || designerActive() || !workspace) return undefined
-    // Dev names nothing here: its session tabs take the slot (the switcher names the workspace).
-    if (activeAppId() === 'dev') return undefined
-    if (activeAppId() === 'agent') return agentBreadcrumbs()?.()
-    if (activeAppId() === 'virtual') return navBreadcrumbs()?.()
-    return undefined
+    return appBreadcrumbs()[activeAppId()]?.()
   }
 
   // The workspace switcher in the top bar switches through the same helper the
   // `?workspace=` links use, so a click and a link authorize and reset context
   // identically. The sidebar only reports its breadcrumb path.
-  const workspaceHost = breadcrumbHost(navBreadcrumbs, (crumbs) => setNavBreadcrumbs(() => crumbs))
-  const agentWorkspaceHost = breadcrumbHost(agentBreadcrumbs, (crumbs) =>
-    setAgentBreadcrumbs(() => crumbs)
-  )
+  const breadcrumbHostFor = (id: WorkspaceAppId) =>
+    breadcrumbHost(
+      () => appBreadcrumbs()[id],
+      (crumbs) => setAppBreadcrumbs((previous) => ({ ...previous, [id]: crumbs }))
+    )
 
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
   const newConversationOpen = useWorkspaceState((state) => state.newConversationOpen)
@@ -1880,6 +1952,94 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         onOpenSession: openDevSession,
       },
     },
+    // Declared below, beside the handlers they use.
+    get agentWorkspace() {
+      return agentWorkspace
+    },
+    get agentThreads() {
+      return agentThreads
+    },
+    get virtualWorkspace() {
+      return virtualWorkspace
+    },
+    home: {
+      get data() {
+        return homeLiveData()
+      },
+      get pending() {
+        return homePending()
+      },
+      get userName() {
+        return props.account.authenticated ? homeFirstName(props.account.label) : undefined
+      },
+      get storageScope() {
+        return props.activeWorkspace?.id
+      },
+      answer: (approvalId, choiceId) => answerHome(approvalId, choiceId),
+      openApproval: (id) => openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead())),
+      openRow: (widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev())),
+      open: (destination) => {
+        if (destination === 'providers') {
+          openSettings('machine-providers')
+          return
+        }
+        const id =
+          destination === 'inbox' ? 'agent' : destination === 'sessions' ? 'dev' : destination
+        // An app that is not in the rail cannot open: offer it in the App Library.
+        if (resolveWorkspaceApp(railPreferences(), id)?.id === id) changeApp(id)
+        else openAppLibrary()
+      },
+      hostFor: (appId) => {
+        const app = findApp(appId)
+        return app ? hostForApp(app) : undefined
+      },
+    },
+    settings: {
+      renderPage: (page) => settingsSectionPanel(page as SettingsSection),
+    },
+    appLibrary: {
+      get focusSearchRequest() {
+        return librarySearchRequest()
+      },
+      get focusSearchRequestHandled() {
+        return librarySearchRequestHandled()
+      },
+      onFocusSearchRequestHandled: (request) =>
+        setLibrarySearchRequestHandled((handled) => Math.max(handled, request)),
+      get preferences() {
+        return railPreferences()
+      },
+      get search() {
+        return librarySearch()
+      },
+      onSearchChange: (value) => setLibrarySearch(value),
+      get enabledOnly() {
+        return libraryEnabledOnly()
+      },
+      onEnabledOnlyChange: (value) => setLibraryEnabledOnly(value),
+      onReorder: (id, targetId, position) => {
+        const previous = railPreferences()
+        const next = reorderWorkspaceAppsRelativeTo(previous, id, targetId, position)
+        if (next !== previous) persistRailPreferences(next)
+        return appLibraryMoveAnnouncementFor(id, previous, next)
+      },
+      onSetEnabled: (id, enabled) => setAppEnabled(id, enabled),
+      onReset: () => persistRailPreferences(defaultRailPreferences),
+      get cortanaAddOn() {
+        return props.services.cortanaAddOn
+      },
+      get appPackages() {
+        return props.services.appPackages
+      },
+      onAppInstalled: (id) => {
+        appHosts.delete(id)
+        setAppEnabled(id as WorkspaceAppId, true)
+      },
+      onAppUninstalled: (id) => {
+        appHosts.delete(id)
+        persistRailPreferences(setWorkspaceAppEnabled(railPreferences(), id, false))
+      },
+    },
   }
   // A Project picked in search opens in Dev: the Project's own deep link, with no session named so
   // Dev View picks the Project's session. False when Dev is not in the rail.
@@ -1914,59 +2074,82 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       openDevSession,
     })
   }
-  // Tasks are listed on the Kanban app only. A search result or link to a Task
-  // opens it there; with Kanban turned off the board opens inside Agent view instead.
-  const openTaskBoard = () =>
-    resolveWorkspaceApp(railPreferences(), 'kanban')?.id === 'kanban'
-      ? () => changeApp('kanban')
-      : undefined
-  // Agent view's conversations; the Kanban app renders the board alone. Once
-  // shown it stays mounted, hidden, while another view, Home or the library shows,
-  // so switching back does not rebuild the sidebar, transcript and composer.
-  const agentShowing = createMemo(
-    () =>
-      surface() === 'workspace' &&
-      view() === 'agent' &&
-      !(import.meta.env.DEV && currentSearch().chatE2e === 'visual')
-  )
-  /** Search asked for from another view: the Agent shell mounts (hidden) to open its palette. */
-  const [searchOverView, setSearchOverView] = createSignal(false)
-  const agentMounted = createMemo<boolean>(
-    (mounted) => mounted === true || agentShowing() || searchOverView()
-  )
-  // The shell's mode follows the app only while it shows, so leaving Kanban for
-  // another view keeps the hidden board instead of rebuilding the Agent surface.
-  const taskBoardOnly = createKeptViewMode(agentShowing, () => activeAppId() === 'kanban')
-  // A memo, not a conditional prop: the shell reads it from click handlers, where a ternary
-  // prop would create an unowned computation on every read.
-  const taskBoardOpener = createMemo(() => (taskBoardOnly() ? undefined : openTaskBoard()))
-  const agentWorkspace = () => (
-    <ConventionalWorkspace
-      active={agentShowing}
-      restoreFocusRef={sidebarOpener}
-      taskBoardOnly={taskBoardOnly()}
-      reviewMachineApprovals={(workspaceId) => {
+  // The Agent app's frame wiring (`@adea-ai/apps/services`), for Agent and Kanban, its board mode.
+  const agentWorkspace: AppServices['agentWorkspace'] = {
+    entry: {
+      restoreFocusRef: sidebarOpener,
+      reviewMachineApprovals: (workspaceId) => {
         if (workspaceId !== props.activeWorkspace?.id) return undefined
         const count = machineApprovalCount(workspaceId)
         return count > 0 ? { count, open: () => openSettings('machines') } : undefined
-      }}
-      client={props.client}
-      deepLink={deepLink}
-      onConsumeDeepLink={consumeDeepLink}
-      onOpenTaskBoard={taskBoardOpener()}
-      onOpenProject={openDevProject}
-      onOpenSettingsSection={(section) => {
+      },
+      deepLink,
+      onConsumeDeepLink: consumeDeepLink,
+      onOpenProject: (projectId) => openDevProject(projectId),
+      onOpenSettingsSection: (section) => {
         // Terminal, Code and Appearance live in the Appearance panel: search opens it on that tab.
         const tab = appearancePanelTabForSection(section)
         if (tab) openAppearancePanel(tab)
         return tab !== undefined
-      }}
-      onBootstrapFallbackChange={setAgentShellBootstrapFallback}
-      onViewChange={changeView}
-      services={props.services}
-      workspaceHost={agentWorkspaceHost}
-    />
-  )
+      },
+      onBootstrapFallbackChange: setAgentShellBootstrapFallback,
+      onViewChange: (nextView) => changeView(nextView),
+      get services() {
+        return { ...props.services, client: props.client }
+      },
+      workspaceHost: breadcrumbHostFor('agent'),
+    },
+  }
+  // Threads, the right utilities of Agent and Virtual: the open conversation's lead and child jobs.
+  const agentThreads: AppServices['agentThreads'] = {
+    get client() {
+      return props.client
+    },
+    get workspaceId() {
+      return props.activeWorkspace?.id
+    },
+    get channelId() {
+      return threadsChannelId()
+    },
+    get spendAlert() {
+      return props.services.spendAlert
+        ? { notice: spendAlert.notice(), onDismiss: spendAlert.dismiss }
+        : undefined
+    },
+    get approvals() {
+      return props.services.relayApprovals
+        ? {
+            requests: threadRequests(),
+            onApprove: relayApprovals.approve,
+            onDeny: relayApprovals.deny,
+          }
+        : undefined
+    },
+    get memoryProposals() {
+      return props.services.cortanaMemoryProposals
+        ? {
+            proposals: memoryProposals.proposals(),
+            onDecide: memoryProposals.decide,
+            onReconcile: memoryProposals.reconcile,
+          }
+        : undefined
+    },
+    get isOwner() {
+      return viewerOwnsWorkspace()
+    },
+    get access() {
+      return { state: relayAccess(), onReview: () => openSettings('machines') }
+    },
+    get onOpenSession() {
+      return resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
+        ? (runtimeSessionId: string) => openThreadSession(runtimeSessionId)
+        : undefined
+    },
+    onClose: () => {
+      toggleThreads()
+      utilityOpener()?.focus()
+    },
+  }
   const changeView = (nextView: WorkspaceView) => {
     const navigation = appLibraryNavigationForRequestedView({
       preferences: railPreferences(),
@@ -2150,8 +2333,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     return { ...data, approvals: stampNeedsYou(data.approvals ?? [], needsYouFirstSeen) }
   })
   /** Which Home widgets still wait on their own first read; the rest draw at once. */
-  const homePending = createMemo((): HomeWidgetId[] => {
-    const waiting: HomeWidgetId[] = []
+  const homePending = createMemo((): string[] => {
+    const waiting: string[] = []
     if (!homeDev()) waiting.push('needs-you')
     if (!homeDevFull()) waiting.push('running', 'recent')
     if (!homePullsRead()) waiting.push('pull-requests')
@@ -2361,29 +2544,40 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     window.dispatchEvent(new PopStateEvent('popstate'))
     if (enabled && view() !== 'virtual') void setViewParam('virtual')
   }
-  // Virtual view is kept too, once shown, like Agent view: while another view shows it waits
-  // hidden with its scene and map unmounted, so returning draws the scene without rebuilding or
-  // restyling the sidebar's hundreds of conversation rows.
-  const virtualShowing = createMemo(
-    () => surface() === 'workspace' && view() === 'virtual' && !designerActive()
-  )
-  const virtualMounted = createMemo<boolean>((mounted) => mounted === true || virtualShowing())
-  const spatialWorkspace = () => (
-    <SpatialWorkspace
-      {...props.virtualProps}
-      initialCharacter={currentCharacter()}
-      restoreFocusRef={sidebarOpener}
-      apiClient={props.client}
-      initialScene={scene()}
-      onOpenRoomDesigner={() => setRoomDesignerRoute(true)}
-      onWorkspaceViewChange={changeView}
-      services={props.services}
-      showing={virtualShowing()}
-      workspaceHost={workspaceHost}
-      workspaceView={view()}
-      onSignIn={props.account.onSignIn}
-    />
-  )
+  // The Virtual app's frame wiring: the route's scene and character, and the hosted Agent Sim.
+  const virtualWorkspace: AppServices['virtualWorkspace'] = {
+    shell: {
+      get initialScene() {
+        return scene()
+      },
+      get initialCharacter() {
+        return currentCharacter()
+      },
+      get startPosition() {
+        return props.virtualProps.startPosition
+      },
+      get cameraViewMode() {
+        return props.virtualProps.cameraViewMode
+      },
+      restoreFocusRef: sidebarOpener,
+      get apiClient() {
+        return props.client
+      },
+      onOpenRoomDesigner: () => setRoomDesignerRoute(true),
+      onWorkspaceViewChange: (nextView) => changeView(nextView),
+      get services() {
+        return props.services
+      },
+      workspaceHost: breadcrumbHostFor('virtual'),
+      get workspaceView() {
+        return view()
+      },
+      get onSignIn() {
+        return props.account.onSignIn
+      },
+    },
+    Sim: HostedSim,
+  }
   const openSettings = (section: SettingsSection) => {
     // Terminal and Code live in the Appearance panel; asking for them opens it on that tab.
     const panelTab = appearancePanelTabForSection(section)
@@ -2425,15 +2619,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       scmSearch.select()
       return
     }
-    if (resolveWorkspaceApp(railPreferences(), 'agent')?.id !== 'agent') {
+    const owner = searchApp()
+    if (!owner) {
       setLibrarySearchRequest((request) => request + 1)
       openAppLibrary()
       return
     }
-    // The palette belongs to the Agent shell but opens over the view on show (Dev, Home, Usage):
-    // a shell not mounted yet mounts hidden to take the request, and only a result that lives in
-    // Agent view switches to it.
-    if (!agentShowing()) setSearchOverView(true)
+    // The palette belongs to the search app (Agent) but opens over the view on show (Dev, Home,
+    // Usage): a region not mounted yet mounts hidden to take the request, and only a result that
+    // lives in Agent view switches to it.
+    if (shownAppId() !== owner.id) setSearchOverView(true)
     workspaceStore.getState().setGlobalPanel('search')
   }
   createEffect(
@@ -2613,13 +2808,53 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // the open panel, so the config is a stable object: the section list is built
   // once and reads the active workspace through accessors, and the controlled
   // state is read through getters.
-  const settingsConfig: ApplicationSettingsConfig = {
-    sections: workspaceSettingsSections({
+  // A page's panel under its app's host: an app's own page body, or the page Settings draws from
+  // an app's `settings` fields.
+  const settingsPagePanel = (page: SettingsPageContribution) => (
+    <Show when={hostForApp(page.app)} keyed>
+      {(host) => (
+        <Show
+          when={page.fields}
+          keyed
+          fallback={
+            <AppView
+              app={page.app}
+              host={host}
+              view={`settings:${page.id}`}
+              load={page.body}
+              loading={() => <LoadingIndicator label="Loading settings" />}
+            />
+          }
+        >
+          {(fields) => (
+            <AppHostProvider host={host}>
+              <AppSettingsSection
+                title={page.label}
+                fields={fields}
+                values={host.settings}
+                onChange={host.setSetting}
+                onSecretChange={() => void host.restartSidecar()}
+              />
+            </AppHostProvider>
+          )}
+        </Show>
+      )}
+    </Show>
+  )
+  // Rebuilt when an app with Settings pages is installed or removed; the open panel stays mounted.
+  const settingsSections = createMemo(() =>
+    workspaceSettingsSections({
       workspaceName: () => props.activeWorkspace?.name ?? '',
       machineApprovalCount: () => workspaceMachineRequests(settingsWorkspace()?.id).length,
-      render: settingsSectionPanel,
+      render: settingsPagePanel,
       voice: () => props.services.voice,
-    }),
+      pages: settingsPageContributions(),
+    })
+  )
+  const settingsConfig: ApplicationSettingsConfig = {
+    get sections() {
+      return settingsSections()
+    },
     appearance: appearanceSettingsPlacement,
     defaultSection: 'account',
     get open() {
@@ -2854,7 +3089,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     },
     onViewChange: (id) => changeApp(id),
     onViewIntent: (nextView) => {
-      if (resolveWorkspaceApp(railPreferences(), nextView)?.id === nextView) preloadView(nextView)
+      if (resolveWorkspaceApp(railPreferences(), nextView)?.id === nextView) preloadApp(nextView)
     },
     onPanelIntent: preloadPanel,
     reorder: {
@@ -3035,228 +3270,97 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                 {/* Each view loads behind its own boundary: a view that suspends (its code
                     loading the first time it opens) shows its own fallback, and never takes a
                     kept-alive view out of the document, which would reset its scroll. */}
-                <Show when={agentMounted()}>
-                  <div
-                    class="workspace-view-keepalive"
-                    data-kept-hidden={agentShowing() ? undefined : ''}
-                  >
-                    <Loading fallback={<WorkspaceEntryLoading />}>{agentWorkspace()}</Loading>
-                  </div>
-                </Show>
-                <Show when={virtualMounted()}>
-                  <div
-                    class="workspace-view-keepalive"
-                    data-kept-hidden={virtualShowing() ? undefined : ''}
-                  >
-                    <Loading fallback={<WorkspaceEntryLoading />}>{spatialWorkspace()}</Loading>
-                  </div>
-                </Show>
+                <KeptAppRegions
+                  apps={keptApps()}
+                  showing={shownAppId()}
+                  wake={searchOverView() ? [searchApp()?.id ?? ''] : undefined}
+                  host={(definition) => appHostFor(findWorkspaceApp(definition.id)!)}
+                  loading={() => <WorkspaceEntryLoading />}
+                />
                 <Loading fallback={<WorkspaceEntryLoading />}>
                   <Show when={surface() === 'home'}>
-                    <HomeView
-                      data={homeLiveData()}
-                      pending={homePending()}
-                      storageScope={props.activeWorkspace?.id}
-                      userName={
-                        props.account.authenticated ? homeFirstName(props.account.label) : undefined
-                      }
-                      onAnswer={answerHome}
-                      onOpenApproval={(id) =>
-                        openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead()))
-                      }
-                      onOpenRow={(widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev()))}
-                      onOpenApp={(destination) => {
-                        if (destination === 'providers') {
-                          openSettings('machine-providers')
-                          return
-                        }
-                        const id =
-                          destination === 'inbox'
-                            ? 'agent'
-                            : destination === 'sessions'
-                              ? 'dev'
-                              : destination
-                        // An app that is not in the rail cannot open: offer it in the App Library.
-                        if (resolveWorkspaceApp(railPreferences(), id)?.id === id) changeApp(id)
-                        else openAppLibrary()
-                      }}
+                    <AppRegion
+                      app={homeApp}
+                      host={systemAppHost(homeApp)}
+                      loading={() => <WorkspaceEntryLoading />}
                     />
                   </Show>
                   <Show
                     when={surface() === 'workspace'}
                     fallback={
                       <Show when={surface() === 'library'}>
-                        <AppLibraryPage
-                          focusSearchRequest={librarySearchRequest()}
-                          focusSearchRequestHandled={librarySearchRequestHandled()}
-                          onFocusSearchRequestHandled={(request) =>
-                            setLibrarySearchRequestHandled((handled) => Math.max(handled, request))
-                          }
-                          preferences={railPreferences()}
-                          search={librarySearch()}
-                          onSearchChange={setLibrarySearch}
-                          enabledOnly={libraryEnabledOnly()}
-                          onEnabledOnlyChange={setLibraryEnabledOnly}
-                          onReorder={(id, targetId, position) => {
-                            const previous = railPreferences()
-                            const next = reorderWorkspaceAppsRelativeTo(
-                              previous,
-                              id,
-                              targetId,
-                              position
-                            )
-                            if (next !== previous) persistRailPreferences(next)
-                            return appLibraryMoveAnnouncementFor(id, previous, next)
-                          }}
-                          onSetEnabled={(id, enabled) => {
-                            setAppEnabled(id, enabled)
-                          }}
-                          onOpen={(id) => changeApp(id)}
-                          onReset={() => persistRailPreferences(defaultRailPreferences)}
-                          cortanaAddOn={props.services.cortanaAddOn}
-                          appPackages={props.services.appPackages}
-                          onAppInstalled={(id) => {
-                            appHosts.delete(id)
-                            setAppEnabled(id as WorkspaceAppId, true)
-                          }}
-                          onAppUninstalled={(id) => {
-                            appHosts.delete(id)
-                            persistRailPreferences(
-                              setWorkspaceAppEnabled(railPreferences(), id, false)
-                            )
-                          }}
+                        <AppRegion
+                          app={libraryApp}
+                          host={systemAppHost(libraryApp)}
+                          loading={() => <WorkspaceEntryLoading />}
                         />
                       </Show>
                     }
                   >
-                    <Show
-                      when={view() !== 'dev'}
-                      fallback={
+                    <Show when={sdkApp()} keyed>
+                      {(app) => (
                         <Show when={toolbarMount()} fallback={<WorkspaceEntryLoading />}>
                           <Show
-                            when={activeAppId() === 'dev' && props.remoteDevActive?.()}
+                            when={app.id === 'dev' && props.remoteDevActive?.()}
                             fallback={
-                              <Show when={sdkApp()} keyed>
-                                {(app) => (
-                                  <AppRegion
-                                    app={app.definition}
-                                    host={appHostFor(app)}
-                                    loading={
-                                      // Dev opens into the empty workspace frame, as it did
-                                      // before it moved onto the SDK.
-                                      app.id === 'dev' ? () => <WorkspaceEntryLoading /> : undefined
-                                    }
-                                  />
-                                )}
-                              </Show>
+                              <AppRegion
+                                app={app.definition}
+                                host={appHostFor(app)}
+                                loading={
+                                  // Dev opens into the empty workspace frame, as it did
+                                  // before it moved onto the SDK.
+                                  app.id === 'dev' ? () => <WorkspaceEntryLoading /> : undefined
+                                }
+                              />
                             }
                           >
                             {props.remoteDevEntry?.()}
                           </Show>
                         </Show>
-                      }
-                    >
+                      )}
+                    </Show>
+                    <Show when={chatFixtureActive()}>
+                      <ChatVisualFixture state={chatVisualState()} />
+                    </Show>
+                    <Show when={designerActive()}>
                       <Show
-                        when={view() === 'virtual'}
+                        when={characterDesignerEnabled()}
                         fallback={
-                          <Show when={import.meta.env.DEV && currentSearch().chatE2e === 'visual'}>
-                            <ChatVisualFixture state={chatVisualState()} />
-                          </Show>
+                          <RoomDesignerWorkspace
+                            client={props.client}
+                            restoreFocusRef={sidebarOpener}
+                            onOpenAgent={() => changeView('agent')}
+                            initialCharacter={currentCharacter()}
+                            initialScene={scene()}
+                            onClose={() => setRoomDesignerRoute(false)}
+                          />
                         }
                       >
-                        <Show when={designerActive()}>
-                          <Show
-                            when={characterDesignerEnabled()}
-                            fallback={
-                              <RoomDesignerWorkspace
-                                client={props.client}
-                                restoreFocusRef={sidebarOpener}
-                                onOpenAgent={() => changeView('agent')}
-                                initialCharacter={currentCharacter()}
-                                initialScene={scene()}
-                                onClose={() => setRoomDesignerRoute(false)}
-                              />
-                            }
-                          >
-                            <CharacterDesignerWorkspace
-                              client={props.client}
-                              initialCharacter={currentCharacter()}
-                              onClose={() => changeApp('virtual')}
-                            />
-                          </Show>
-                        </Show>
+                        <CharacterDesignerWorkspace
+                          client={props.client}
+                          initialCharacter={currentCharacter()}
+                          onClose={() => changeApp('virtual')}
+                        />
                       </Show>
                     </Show>
                   </Show>
                 </Loading>
               </div>
-              <Show
-                when={
-                  devUtilitiesVisible() && utilityOwner.rightUtilityOpen() ? sdkApp() : undefined
-                }
-                keyed
-              >
-                {(app) => (
-                  <Show when={app.definition.utilities}>
+              {/* The open app's right utilities. Keyed on the region's loader, not the app: Threads,
+                  which Agent and Virtual share, stays as it is when the open app changes between
+                  them. */}
+              <Show when={utilitiesApp()?.definition.utilities} keyed>
+                {(_loader) => {
+                  const app = untrack(utilitiesApp)!
+                  return (
                     <AppRegion
                       app={app.definition}
                       region="utilities"
                       host={appHostFor(app)}
                       loading={() => null}
                     />
-                  </Show>
-                )}
-              </Show>
-              <Show
-                when={
-                  contextualUtilitiesAvailable() &&
-                  view() !== 'dev' &&
-                  activeAppId() !== 'kanban' &&
-                  threadsOpen()
-                }
-              >
-                <AgentThreads
-                  client={props.client}
-                  workspaceId={props.activeWorkspace?.id}
-                  channelId={threadsChannelId()}
-                  spendAlert={
-                    props.services.spendAlert
-                      ? { notice: spendAlert.notice(), onDismiss: spendAlert.dismiss }
-                      : undefined
-                  }
-                  approvals={
-                    props.services.relayApprovals
-                      ? {
-                          requests: threadRequests(),
-                          onApprove: relayApprovals.approve,
-                          onDeny: relayApprovals.deny,
-                        }
-                      : undefined
-                  }
-                  memoryProposals={
-                    props.services.cortanaMemoryProposals
-                      ? {
-                          proposals: memoryProposals.proposals(),
-                          onDecide: memoryProposals.decide,
-                          onReconcile: memoryProposals.reconcile,
-                        }
-                      : undefined
-                  }
-                  isOwner={viewerOwnsWorkspace()}
-                  access={{
-                    state: relayAccess(),
-                    onReview: () => openSettings('machines'),
-                  }}
-                  onOpenSession={
-                    resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
-                      ? (runtimeSessionId) => openThreadSession(runtimeSessionId)
-                      : undefined
-                  }
-                  onClose={() => {
-                    toggleThreads()
-                    utilityOpener()?.focus()
-                  }}
-                />
+                  )
+                }}
               </Show>
             </div>
           </div>

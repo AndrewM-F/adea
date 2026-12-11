@@ -23,14 +23,15 @@ import { homeCatalogFor, type HomeTheme } from './home-catalog'
 import {
   defaultHomeSettings,
   HOME_COLORS,
-  HOME_WIDGETS,
+  homeLayoutFor,
+  homeWidgetShown,
   type HomeClock,
   type HomeColorId,
   type HomeRotation,
   type HomeSettingsV1,
 } from './home-settings'
 import { clearHomeUpload, writeHomeUpload } from './home-upload-store'
-import { HOME_WIDGET_ICONS } from './home-widget-icons'
+import type { HomeWidgetEntry } from './home-widget-kit'
 import {
   convertHomeUpload,
   createHomeUploadRunner,
@@ -152,6 +153,8 @@ export function HomeCustomizeSheet(props: {
   open: boolean
   onOpenChange: (open: boolean) => void
   settings: HomeSettingsV1
+  /** The widgets Home offers, each with its card's title and icon. */
+  widgets: readonly HomeWidgetEntry[]
   /** The app theme, which decides the scenes the catalog offers. */
   theme: HomeTheme
   onChange: (settings: HomeSettingsV1) => void
@@ -348,9 +351,9 @@ export function HomeCustomizeSheet(props: {
 
             <SettingsSection title="Widgets">
               <For
-                each={props.settings.layout
+                each={homeLayoutFor(props.settings.layout, props.widgets)
                   .flat()
-                  .map((id) => HOME_WIDGETS.find((widget) => widget.id === id)!)}
+                  .flatMap((id) => props.widgets.filter((widget) => widget.id === id))}
               >
                 {(widget) => (
                   // SettingsRow's label is text only, so this row draws the widget's icon beside
@@ -362,13 +365,13 @@ export function HomeCustomizeSheet(props: {
                   >
                     <span class="flex min-w-0 items-center gap-2">
                       <span class="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary [&_svg]:size-3.5">
-                        <Dynamic component={HOME_WIDGET_ICONS[widget.id]} aria-hidden="true" />
+                        <Dynamic component={widget.icon} aria-hidden="true" />
                       </span>
-                      <span class="truncate text-sm font-medium">{widget.label}</span>
+                      <span class="truncate text-sm font-medium">{widget.title}</span>
                     </span>
                     <Switch
-                      aria-label={widget.label}
-                      checked={props.settings.widgets[widget.id]}
+                      aria-label={widget.title}
+                      checked={homeWidgetShown(props.settings, widget)}
                       onChange={(checked: boolean) =>
                         set({ widgets: { ...props.settings.widgets, [widget.id]: checked } })
                       }

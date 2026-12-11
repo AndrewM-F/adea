@@ -9,7 +9,6 @@ import { Home, LayoutGrid, Map, Plug } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import type { WorkspaceView } from './workspace-view-toggle'
 import { findWorkspaceApp, type WorkspaceAppId } from './workspace-apps'
 
 /** Icons and labels come from each app's definition (built-in in `packages/apps`, or installed). */
@@ -102,7 +101,7 @@ export function globalWorkspaceRailSlots(props: {
   homeActive?: boolean
   onViewChange: (view: WorkspaceAppId) => void
   /** Fires when the user hovers or focuses a view button — prefetch the target. */
-  onViewIntent?: (view: WorkspaceView) => void
+  onViewIntent?: (view: WorkspaceAppId) => void
   /** Fires on hover/focus of a panel's entry point — prefetch its dialog chunk. */
   onPanelIntent?: (panel: 'plugins') => void
   /** Present when the host persists rail order changes: drag and Alt+Arrow reorder. */
@@ -184,10 +183,7 @@ export function globalWorkspaceRailSlots(props: {
                 const Icon = viewIcon(view) ?? Map
                 const active = () =>
                   !props.libraryActive && !props.homeActive && props.view === view
-                const onIntent = () => {
-                  if (view === 'virtual' || view === 'agent' || view === 'dev')
-                    props.onViewIntent?.(view)
-                }
+                const onIntent = () => props.onViewIntent?.(view)
                 const rowId = `rail-view:${view}`
                 const isNew = () => props.newViews?.includes(view) === true
                 return (

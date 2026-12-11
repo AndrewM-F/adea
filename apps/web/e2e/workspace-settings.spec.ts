@@ -2,8 +2,8 @@ import type { Page } from '@playwright/test'
 
 import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
+import { settingsLabel } from './support/pages/settings'
 import {
-  settingsSectionLabels,
   settingsSections,
   workspaceSettingsSectionLabels,
   workspaceSettingsSections,
@@ -87,14 +87,14 @@ test('every settings section survives missing desktop services and repeated navi
   await expect(dialog).toBeVisible()
   for (const section of [...settingsSections, ...settingsSections.toReversed()]) {
     const tab = dialog.getByRole('tab', {
-      name: settingsSectionLabels[section],
+      name: settingsLabel(section),
       exact: true,
     })
     await tab.click()
     // Every section keeps the dialog inside the window.
     await expectInsideWindow(page, dialog)
     await expect(tab).toHaveAttribute('aria-selected', 'true')
-    await expectTabControlsPanel(page, tab, settingsSectionLabels[section])
+    await expectTabControlsPanel(page, tab, settingsLabel(section))
     await expect(dialog).toBeVisible()
   }
   await page.keyboard.press('Escape')
@@ -416,7 +416,7 @@ test('Settings holds a Workspaces group between Account and Workflows', async ({
   await openSettingsHarness(page, false, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   const tablist = dialog.getByRole('tablist', { name: 'Settings sections' })
-  const adeaLabels = settingsSections.map((section) => settingsSectionLabels[section])
+  const adeaLabels = settingsSections.map((section) => settingsLabel(section))
   await expect(tablist.getByRole('tab')).toHaveText([
     adeaLabels[0]!,
     'Appearance',

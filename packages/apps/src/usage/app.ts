@@ -1,5 +1,5 @@
 import { defineApp, fullWidth, view } from '@adea-ai/app-sdk/define'
-import { ChartColumn } from '@lucide/solid'
+import { ChartColumn, Gauge } from '@lucide/solid'
 
 import '../services'
 
@@ -11,6 +11,16 @@ export const usageApp = defineApp({
   surface: 'dev',
   layout: fullWidth,
   main: view(() => import('./view'), 'UsageView'),
+  widgets: [
+    {
+      id: 'usage',
+      title: 'Usage left',
+      icon: Gauge,
+      defaultShown: true,
+      defaultColumn: 0,
+      body: view(() => import('./widget'), 'UsageWidget'),
+    },
+  ],
   // Turning Usage off also clears its saved results.
   onDisabled: async ({ devRuntime }) => {
     if (!devRuntime) return

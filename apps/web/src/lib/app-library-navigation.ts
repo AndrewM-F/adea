@@ -1,5 +1,9 @@
 import type { RailPreferencesV1 } from '@adea-ai/workspace-ui/rail-preferences'
 import { resolveWorkspaceApp, type WorkspaceAppId } from '@adea-ai/workspace-ui/workspace-apps'
+import { registerBuiltInApps } from '@adea-ai/apps/registry'
+
+// Apps are listed from the SDK registry; the built-in ones register once, here or in the shell.
+registerBuiltInApps()
 
 /**
  * What the App Library does with the current destination.

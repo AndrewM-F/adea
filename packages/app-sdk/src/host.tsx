@@ -77,8 +77,13 @@ export type AppHost = Readonly<{
    * `sidecar()` gets no scope). Undefined when no project is open or the app lacks project-files.
    */
   project: Accessor<AppProject | undefined>
-  /** True while this app is the one on screen (kept-alive views stay mounted when hidden). */
+  /** True while this app's view is on screen (`keepMounted` views stay mounted when hidden). */
   active: Accessor<boolean>
+  /**
+   * The mode another app opened this one in (`modeOf`: Kanban opens Agent in `board`), or
+   * undefined when it was opened as itself.
+   */
+  mode: Accessor<string | undefined>
   /**
    * Hands a link to the system browser. Undefined where the shell has no browser hand-off (the web
    * app); apps then open links in a new tab or hide browser-only actions.
@@ -86,6 +91,8 @@ export type AppHost = Readonly<{
   openExternal?: (url: string) => void
   /** Opens another app, optionally with app-specific parameters. */
   openApp(id: string, params?: Readonly<Record<string, string>>): void
+  /** Whether `openApp(id)` opens that app: it exists and the user has it turned on. */
+  canOpenApp(id: string): boolean
   /** Opens Settings, optionally at a section id. */
   openSettings(section?: string): void
   /** Takes this app out of the rail (it stays in the App Library) and opens the Library. */
@@ -163,6 +170,10 @@ export function useToolbarMount(): Accessor<HTMLElement | undefined> {
 
 export function useAppActive(): Accessor<boolean> {
   return useAppHost().active
+}
+
+export function useAppMode(): Accessor<string | undefined> {
+  return useAppHost().mode
 }
 
 export function useProject(): Accessor<AppProject | undefined> {
@@ -280,8 +291,10 @@ export function createAppHost(
     services: input.services ?? {},
     project: input.project ?? (() => undefined),
     active: input.active ?? (() => true),
+    mode: input.mode ?? (() => undefined),
     openExternal: input.openExternal,
     openApp: input.openApp ?? (() => {}),
+    canOpenApp: input.canOpenApp ?? (() => false),
     openSettings: input.openSettings ?? (() => {}),
     turnOff: input.turnOff ?? (() => {}),
     notify: input.notify ?? (() => {}),

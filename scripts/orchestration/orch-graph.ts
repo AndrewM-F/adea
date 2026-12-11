@@ -153,7 +153,12 @@ export const PACKAGE_RULES: Record<string, PackageRule> = {
     ],
   },
   'packages/workspace-nav': { build: ['scripts/build/solid-library-vite-config.mts'] },
-  'packages/workspace-ui': { build: ['scripts/build/solid-library-vite-config.mts'] },
+  'packages/workspace-ui': {
+    build: ['scripts/build/solid-library-vite-config.mts'],
+    // The rail and App Library tests register the real built-in apps from their source
+    // (`tests/unit/built-in-apps.ts`); the package cannot depend on @adea-ai/apps, which depends on it.
+    test: ['packages/apps/src/**'],
+  },
   'apps/desktop': {
     // Its tests spawn children with a scrubbed environment and assert that no loader variable reaches them
     // (supervision-env-contract, worktree-bootstrap-leases-templates). Vite Task tracks a cached task's file reads

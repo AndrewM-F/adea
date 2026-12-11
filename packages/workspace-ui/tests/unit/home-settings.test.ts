@@ -18,6 +18,8 @@ import {
   stepHomeWidget,
   formatHomeClock,
   homeGreeting,
+  homeLayoutFor,
+  homeWidgetShown,
   normalizeHomeSettings,
   readHomeSettings,
   resolveHomeBackground,
@@ -63,7 +65,10 @@ describe('home settings', () => {
     expect(settings.dim).toBe(80)
     expect(settings.clock).toBe('12h')
     expect(settings.widgets.tasks).toBe(true)
-    expect(settings.widgets.running).toBe(true)
+    // A bad choice is dropped, so the widget's own default applies.
+    expect(settings.widgets.running).toBeUndefined()
+    expect(homeWidgetShown(settings, { id: 'running', defaultShown: true })).toBe(true)
+    expect(homeWidgetShown(settings, { id: 'recent' })).toBe(false)
     expect(settings.catalog).toEqual({ dark: 'rainy-studio', light: 'seaside-balcony' })
   })
 
@@ -183,13 +188,32 @@ describe('home layout', () => {
   })
 
   test('a stored layout survives, repaired, and Reset restores the default', () => {
-    const layout = normalizeHomeLayout([['usage', 'usage', 'bogus'], ['running']])
+    const layout = normalizeHomeLayout([['usage', 'usage', 'Bad id', 7], ['running']])
     expect(layout[0]).toEqual(['usage', 'pull-requests', 'tasks'])
     expect(layout[1]).toEqual(['running', 'needs-you', 'reminders', 'recent'])
     expect(normalizeHomeLayout('nope')).toBe(defaultHomeLayout)
     expect(
       normalizeHomeSettings({ ...defaultHomeSettings, layout: [['tasks'], []] }).layout[0][0]
     ).toBe('tasks')
+  })
+
+  test('a widget Home does not offer keeps its place; a new one joins its default column', () => {
+    const stored = normalizeHomeLayout([
+      ['running', 'dev-example-notes-today', 'usage'],
+      ['needs-you'],
+    ])
+    expect(stored[0]).toContain('dev-example-notes-today')
+    const offered = [
+      { id: 'running' },
+      { id: 'usage' },
+      { id: 'needs-you' },
+      { id: 'dev-example-calendar-week', defaultColumn: 0 as const },
+      { id: 'dev-example-mail-inbox' },
+    ]
+    expect(homeLayoutFor(stored, offered)).toEqual([
+      ['running', 'usage', 'dev-example-calendar-week'],
+      ['needs-you', 'dev-example-mail-inbox'],
+    ])
   })
 })
 

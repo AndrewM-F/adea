@@ -278,7 +278,7 @@ describe('desktop packaging and single-UI client boundary', () => {
       'utf8'
     )
     const workspace = await readFile(
-      join(root, 'apps/web/src/components/workspace-shell.tsx'),
+      join(root, 'packages/apps/src/virtual/workspace-shell.tsx'),
       'utf8'
     )
 
@@ -288,8 +288,9 @@ describe('desktop packaging and single-UI client boundary', () => {
     expect(client).toContain('Try again')
     expect(navigation).toContain('<ApplicationShell')
     expect(navigation).toContain('globalWorkspaceRailSlots(')
-    expect(navigation).toContain('<SpatialWorkspace')
-    expect(workspace).toContain('<HostedSimEntry')
+    expect(navigation).toContain('<KeptAppRegions')
+    expect(navigation).toContain('Sim: HostedSim')
+    expect(workspace).toContain('component={props.Sim}')
     expect(workspace).toContain('<VirtualRoomControls')
   })
 
@@ -456,8 +457,8 @@ describe('desktop packaging and single-UI client boundary', () => {
     expect(navigation).toContain('<ApplicationUtilities')
     // The framework shell draws the rail, labelled after the application.
     expect(navigation).toContain('name="ADEA"')
-    expect(globalRail).toContain("'Virtual view'")
-    expect(globalRail).toContain("'Agent view'")
+    // Each view's rail label comes from its app definition (packages/apps), not from the rail.
+    expect(globalRail).toContain('findWorkspaceApp(view)?.railLabel')
     // Appearance is not a rail entry (#425): the rail keeps the App Library. It has one
     // home, the framework's appearance editor in the top bar's right-pane panel; the Settings
     // Appearance tab only forwards there.
