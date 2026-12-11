@@ -2,10 +2,16 @@
 // prompt, and observed to end when the wrapper's verified events say its command finished.
 // Dec 2 feedback: Ctrl+D quits the harness back into the terminal, never ends the terminal.
 import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
+import { GUEST_HARNESS_ENV_KEYS } from '../shell/src/dev-runtime/harness/launch-options'
 import {
   createHarnessShellWatcher,
   guestHarnessCommand,
+  guestHarnessLine,
   harnessCommandLine,
   shellWord,
 } from '../shell/src/dev-runtime/terminal/harness-in-shell'
@@ -143,4 +149,52 @@ test('a harness runs in a sandbox by its command name, or not at all', () => {
   expect(guestHarnessCommand('/usr/local/bin/pi')).toBe('pi')
   expect(guestHarnessCommand('/opt/bin/rm -rf')).toBeUndefined()
   expect(guestHarnessCommand('/opt/bin/')).toBeUndefined()
+})
+
+test("a sandbox harness keeps only the fullscreen switches of the host's environment", () => {
+  expect(GUEST_HARNESS_ENV_KEYS.has('CLAUDE_CODE_NO_FLICKER')).toBe(true)
+  expect(GUEST_HARNESS_ENV_KEYS.has('CLAUDE_CONFIG_DIR')).toBe(false)
+  expect(harnessCommandLine({ executable: 'claude', env: { CLAUDE_CODE_NO_FLICKER: '1' } })).toBe(
+    'env CLAUDE_CODE_NO_FLICKER=1 claude'
+  )
+})
+
+// Dec 11 feedback: a Pi session in a sandbox said "pi: command not found". No Pi kit can share a
+// sandbox with Claude Code, so the guest fetches Pi's standalone release the first time.
+test('pi is fetched into a sandbox that lacks it, once; other harnesses are typed as they are', () => {
+  expect(guestHarnessLine('claude', 'claude --resume x')).toBe('claude --resume x')
+  const home = mkdtempSync(join(tmpdir(), 'adea-guest-pi-'))
+  try {
+    const bin = join(home, 'bin')
+    mkdirSync(bin)
+    const log = join(home, 'curl.log')
+    // curl hands over an archive holding pi/pi, as the release does.
+    const archive = join(home, 'release')
+    mkdirSync(join(archive, 'pi'), { recursive: true })
+    writeFileSync(join(archive, 'pi', 'pi'), '#!/bin/sh\necho "pi ran $*"\n')
+    chmodSync(join(archive, 'pi', 'pi'), 0o755)
+    writeFileSync(
+      join(bin, 'curl'),
+      `#!/bin/sh\necho "$@" >> '${log}'\ntar -cz -C '${archive}' pi\n`
+    )
+    writeFileSync(join(bin, 'uname'), '#!/bin/sh\necho x86_64\n')
+    chmodSync(join(bin, 'curl'), 0o755)
+    chmodSync(join(bin, 'uname'), 0o755)
+    const line = guestHarnessLine(
+      'pi',
+      harnessCommandLine({ executable: 'pi', args: ['--session', 'a b'] })
+    )
+    const run = () =>
+      spawnSync('bash', ['--norc', '--noprofile', '-c', line], {
+        env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+        encoding: 'utf8',
+      })
+    const first = run()
+    expect(first.stdout.trim()).toBe('pi ran --session a b')
+    expect(readFileSync(log, 'utf8')).toContain('pi-linux-x64.tar.gz')
+    expect(run().stdout.trim()).toBe('pi ran --session a b')
+    expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(1)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 })

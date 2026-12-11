@@ -112,6 +112,8 @@ export function createHostExecutionProviders(
   registry.register(local)
   registry.register(worktree)
   if (sandbox) registry.register(sandbox)
+  // The sandbox kept ready for the next Sandbox session, started again if the computer restarted.
+  void sandbox?.warmUp().catch(() => undefined)
 
   /** A stored session's context: a sandbox session's comes from the Sandbox provider's record. */
   function contextOf(

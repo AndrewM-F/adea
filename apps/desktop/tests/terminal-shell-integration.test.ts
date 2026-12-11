@@ -557,6 +557,19 @@ describe.each(shells)('%s wrapper', (kind, path) => {
   })
 })
 
+// A sandbox pane's login banner (Docker's whale) is drawn with autowrap off, then on again.
+test('bash draws the login files with autowrap off when asked, and only then', async () => {
+  const bash = shells.find(([kind]) => kind === 'bash')
+  if (!bash) return
+  const home = tempRoot()
+  writeFileSync(join(home, '.bash_profile'), "printf 'BANNER\\n'\n")
+  const cut = await runShell('bash', bash[1], home, ['exit'], { ADEA_SHELL_BANNER_NOWRAP: '1' })
+  expect(cut.output).toContain('\x1b[?7lBANNER')
+  expect(cut.output.replace('\r\n', '\n')).toContain('BANNER\n\x1b[?7h')
+  const plain = await runShell('bash', bash[1], home, ['exit'])
+  expect(plain.output).not.toContain('\x1b[?7l')
+})
+
 describe.each(shells)('%s wrapper prompt context', (kind, path) => {
   test('reports environments, cluster, git status and other version control as X events', async () => {
     const home = tempRoot()

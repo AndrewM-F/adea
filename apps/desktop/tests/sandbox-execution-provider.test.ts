@@ -53,6 +53,7 @@ function provider(
     layout?: 'bare_managed'
     root?: string
     claudeHome?: string
+    credentialsFile?: string
     warm?: boolean
   } = {}
 ) {
@@ -74,6 +75,7 @@ function provider(
     git: gitHost.run,
     freePort: async () => nextPort++,
     ...(options.claudeHome ? { claudeHome: options.claudeHome } : {}),
+    ...(options.credentialsFile ? { credentialsFile: options.credentialsFile } : {}),
   })
   return { made, sbx, gitHost, store, base, linked, handoffDir }
 }
@@ -280,8 +282,9 @@ describe('a warm sandbox for the next session', () => {
     expect(warm.slice(4)).toEqual(['--kit', kits[0], '--kit', kits[1], 'shell', base])
     const before = sbx.calls.length
     const second = await made.prepare(request(base, { sessionId: 'session-2', kits }))
-    // Claimed: one guest call, no create, and the session's sandbox is the warm one.
-    expect(sbx.calls.slice(before)[0]?.[0]).toBe('exec')
+    // Claimed: checked as listed and running, then one guest call; no create before it.
+    const verbs = sbx.calls.slice(before).map((call) => call[0])
+    expect(verbs.slice(0, verbs.indexOf('exec') + 1)).toEqual(['ls', 'exec'])
     expect(second.resource).toMatchObject({ name: warm[3], guestPath: base })
     expect(store.get('session-2')?.name).toBe(warm[3])
     const select = sbx.guestScripts.at(-1)!
@@ -315,25 +318,72 @@ describe('a warm sandbox for the next session', () => {
     expect(creates(forge.sbx.calls)).toHaveLength(1)
   })
 
-  test('a leftover warm sandbox from an earlier run is removed by reconcile', async () => {
+  test('a made warm sandbox outlives the app; a half-made one is removed by reconcile', async () => {
     const { made, sbx, store, base } = provider({ warm: true })
     await made.prepare(request(base, { kits }))
     await settle()
     const warm = store.get('adea:warm')!
-    // The app restarts: a new provider over the same store and sandboxes.
-    const again = createSandboxExecutionProvider({
-      warm: true,
-      scope,
-      worktrees: worktrees(base),
-      sbx: sbx.run,
-      docker: async () => ready,
-      store,
-      handoffDir: join(base, '..', 'handoff'),
-      git: hostGit().run,
-    })
-    expect(await again.reconcile()).toEqual([warm.name])
-    expect(sbx.sandboxes.has(warm.name)).toBe(false)
+    expect(warm.state).toBe('running')
+    // The app restarts: a new provider over the same store and sandboxes claims it.
+    const again = () =>
+      createSandboxExecutionProvider({
+        warm: true,
+        scope,
+        worktrees: worktrees(base),
+        sbx: sbx.run,
+        docker: async () => ready,
+        store,
+        handoffDir: join(base, '..', 'handoff'),
+        git: hostGit().run,
+      })
+    const next = again()
+    expect(await next.reconcile()).toEqual([])
+    const second = await next.prepare(request(base, { sessionId: 'session-2', kits }))
+    expect(second.resource).toMatchObject({ name: warm.name })
+    expect(creates(sbx.calls).some((call) => call.includes(sandboxName('session-2')))).toBe(false)
+    await settle()
+    // A warm sandbox the app quit while making is half-made: removed on the next start.
+    const half = store.get('adea:warm')!
+    store.put({ ...half, state: 'creating' })
+    expect(await again().reconcile()).toEqual([half.name])
+    expect(sbx.sandboxes.has(half.name)).toBe(false)
     expect(store.get('adea:warm')).toBeUndefined()
+  })
+
+  test('a stopped warm sandbox is started again: by warmUp, or when claimed', async () => {
+    const { made, sbx, store, base } = provider({ warm: true })
+    await made.prepare(request(base, { kits }))
+    await settle()
+    const warm = store.get('adea:warm')!
+    sbx.daemonRestart()
+    await made.warmUp()
+    expect(sbx.calls).toContainEqual(['run', '-d', '--name', warm.name])
+    expect(sbx.sandboxes.get(warm.name)?.state).toBe('running')
+    sbx.daemonRestart()
+    const second = await made.prepare(request(base, { sessionId: 'session-2', kits }))
+    expect(second.resource).toMatchObject({ name: warm.name })
+    expect(sbx.sandboxes.get(warm.name)?.state).toBe('running')
+  })
+
+  test('one removed outside ADEA is forgotten, and the session creates its own', async () => {
+    const { made, sbx, store, base } = provider({ warm: true })
+    await made.prepare(request(base, { kits }))
+    await settle()
+    const warm = store.get('adea:warm')!
+    sbx.sandboxes.delete(warm.name)
+    const second = await made.prepare(request(base, { sessionId: 'session-2', kits }))
+    expect(second.resource).toMatchObject({ name: sandboxName('session-2') })
+  })
+
+  test('a session started while the warm sandbox is still being made waits for it', async () => {
+    const { made, sbx, base } = provider({ warm: true })
+    await made.prepare(request(base, { kits }))
+    // No settle: the warm create is still running.
+    const second = await made.prepare(request(base, { sessionId: 'session-2', kits }))
+    expect(second.resource?.name).toMatch(/^adea-warm-/)
+    expect(
+      creates(sbx.calls).filter((call) => !String(call[3]).startsWith('adea-warm-'))
+    ).toHaveLength(1)
   })
 })
 
@@ -360,6 +410,20 @@ describe('every way the code gets in', () => {
         request(refused.base, { sessionId: 'session-2', kits: ['--network=host'] })
       )
     ).rejects.toMatchObject({ code: 'context_unavailable' })
+  })
+
+  // Dec 11 feedback: `/login` in a sandbox failed with HTTP 401, the sandbox proxy's refusal
+  // without sbx's anthropic approval. ADEA adds that approval before a Claude Code create.
+  test('a Claude Code sandbox is created after sbx approves the anthropic credential', async () => {
+    const probe = repo()
+    const credentialsFile = join(probe.base, '..', 'sbx', 'credentials.yaml')
+    const { made, base } = provider({ credentialsFile })
+    await made.prepare(request(base, { kits: ['docker.io/sbx/codex-mixin:latest'] }))
+    expect(existsSync(credentialsFile)).toBe(false)
+    await made.prepare(
+      request(base, { sessionId: 'session-2', kits: ['docker.io/sbx/claude-mixin:latest'] })
+    )
+    expect(readFileSync(credentialsFile, 'utf8')).toContain('  anthropic:\n')
   })
 
   test('every Claude Code sandbox with a workspace mounts one shared ~/.claude, owner-only', async () => {
@@ -984,6 +1048,8 @@ describe('device answers (sbx 0.55.0) and the Dev view seams', () => {
       'ADEA_PROMPT_MODE=adea',
       '-e',
       'ADEA_SHELL_LOGIN=1',
+      '-e',
+      'ADEA_SHELL_BANNER_NOWRAP=1',
       name,
       'bash',
       '--init-file',

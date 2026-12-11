@@ -171,15 +171,17 @@ function zshFile(name: '.zshenv' | '.zprofile' | '.zshrc' | '.zlogin'): string {
 
 const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
  if [[ "$ADEA_SHELL_LOGIN" == 1 ]]; then
+  [[ "$ADEA_SHELL_BANNER_NOWRAP" == 1 ]] && builtin printf '\e[?7l'
   [[ -r /etc/profile ]] && builtin source /etc/profile
   if [[ -r "$HOME/.bash_profile" ]]; then builtin source "$HOME/.bash_profile"
   elif [[ -r "$HOME/.bash_login" ]]; then builtin source "$HOME/.bash_login"
   elif [[ -r "$HOME/.profile" ]]; then builtin source "$HOME/.profile"
   fi
+  [[ "$ADEA_SHELL_BANNER_NOWRAP" == 1 ]] && builtin printf '\e[?7h'
  else
   [[ -r "$HOME/.bashrc" ]] && builtin source "$HOME/.bashrc"
  fi
- builtin unset ADEA_SHELL_LOGIN
+ builtin unset ADEA_SHELL_LOGIN ADEA_SHELL_BANNER_NOWRAP
  _adea_key="$(< "$ADEA_SHELL_KEY_FILE")" 2>/dev/null
  _adea_helpers="$ADEA_SHELL_HELPERS"; _adea_cache="$ADEA_SHELL_CACHE"
  builtin unset ADEA_SHELL_KEY_FILE ADEA_SHELL_HELPERS ADEA_SHELL_CACHE

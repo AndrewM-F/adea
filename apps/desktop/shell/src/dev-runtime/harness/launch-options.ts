@@ -178,6 +178,14 @@ const TERMINAL_FULLSCREEN_DEFAULTS: Readonly<Record<string, HarnessTerminalLaunc
 }
 
 /**
+ * The fullscreen variables a harness in a sandbox still gets: plain switches with no host path,
+ * typed before its command in the guest. Every other host variable stays on the host.
+ */
+export const GUEST_HARNESS_ENV_KEYS: ReadonlySet<string> = new Set(
+  Object.values(TERMINAL_FULLSCREEN_DEFAULTS).flatMap((defaults) => Object.keys(defaults.env))
+)
+
+/**
  * Per-launch args and env that default a terminal-attached harness to fullscreen TUI mode without
  * modifying any native configuration file.
  */
