@@ -1,10 +1,12 @@
-// Claude sign-in inside a sandbox (Dec 11 feedback: `/login` failed with HTTP 401). The sandbox's
-// proxy refuses to pass an Anthropic token on ("OAuth refresh denied (no authorizing binding)")
-// until the person's `sbx` has approved the anthropic credential. `sbx` asks for that approval
-// only on an interactive run; ADEA creates sandboxes with no one to answer, so the credential was
-// always withheld. Andrew chose (Dec 11) that ADEA adds the approval itself: an `anthropic` entry
-// under `bindings` in sbx's credentials.yaml. The file holds approvals, never secrets. An entry the
-// person already has is theirs and is left exactly as it is.
+// Agent sign-in inside a sandbox (Dec 11 feedback: Claude's `/login` failed with HTTP 401). The
+// sandbox's proxy refuses to pass a provider's token on ("OAuth refresh denied (no authorizing
+// binding)") until the person's `sbx` has approved that provider's credential. `sbx` asks for the
+// approval only on an interactive run; ADEA creates sandboxes with no one to answer, so the
+// credential was always withheld. Andrew chose (Dec 11) that ADEA adds the approval itself, for
+// Claude Code (`anthropic`) and then Codex (`openai`): an entry under `bindings` in sbx's
+// credentials.yaml. The file holds approvals, never secrets. An entry the person already has is
+// theirs and is left exactly as it is. Verified on omarchy: with the anthropic entry the create
+// warning is gone and the proxy passes Claude's sign-in on.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -21,21 +23,41 @@ export function sbxCredentialsFile(
 }
 
 /**
- * The hosts Claude Code reaches with its sign-in: the built-in anthropic service's domains, and
- * platform.claude.com, where Claude Code refreshes its subscription token.
+ * The hosts each agent's sign-in reaches, by sbx service: the built-in service's domains, and the
+ * host its subscription token is refreshed at (platform.claude.com for Claude Code,
+ * auth.openai.com for Codex).
  */
-const ANTHROPIC_DOMAINS = [
-  'api.anthropic.com',
-  'console.anthropic.com',
-  'claude.ai',
-  'platform.claude.com',
-  'mcp-proxy.anthropic.com',
-] as const
+const SIGN_IN_DOMAINS = {
+  anthropic: [
+    'api.anthropic.com',
+    'console.anthropic.com',
+    'claude.ai',
+    'platform.claude.com',
+    'mcp-proxy.anthropic.com',
+  ],
+  openai: ['api.openai.com', 'openai.com', 'auth.openai.com', 'chatgpt.com', 'www.chatgpt.com'],
+} as const satisfies Record<string, readonly string[]>
 
-function anthropicEntry(indent: string): string[] {
-  const list = `[${ANTHROPIC_DOMAINS.join(', ')}]`
+export type SignInService = keyof typeof SIGN_IN_DOMAINS
+
+/** The sbx service whose sign-in each of Docker's agent kits uses. */
+const KIT_SERVICES: ReadonlyArray<readonly [RegExp, SignInService]> = [
+  [/^docker\.io\/sbx\/claude-mixin(?::|@|$)/, 'anthropic'],
+  [/^docker\.io\/sbx\/codex-mixin(?::|@|$)/, 'openai'],
+]
+
+/** The services the chosen kits sign in with, in kit order, each once. */
+export function signInServices(kits: readonly string[]): SignInService[] {
+  const services = kits.flatMap((kit) =>
+    KIT_SERVICES.filter(([pattern]) => pattern.test(kit)).map(([, service]) => service)
+  )
+  return [...new Set(services)]
+}
+
+function entry(service: SignInService, indent: string): string[] {
+  const list = `[${SIGN_IN_DOMAINS[service].join(', ')}]`
   return [
-    `${indent}anthropic:`,
+    `${indent}${service}:`,
     `${indent}${indent}apiKey:`,
     `${indent}${indent}${indent}domains: ${list}`,
     `${indent}${indent}oauth:`,
@@ -45,15 +67,20 @@ function anthropicEntry(indent: string): string[] {
 
 export type BindingResult = 'added' | 'present' | 'skipped'
 
-/**
- * Adds the anthropic approval to `file` when it has none. `skipped` for a file ADEA cannot read
- * as plain block YAML (it is left untouched) or cannot write.
- */
+/** Adds the anthropic approval to `file` when it has none (`ensureBinding`). */
 export function ensureAnthropicBinding(file: string): BindingResult {
+  return ensureBinding(file, 'anthropic')
+}
+
+/**
+ * Adds `service`'s approval to `file` when it has none. `skipped` for a file ADEA cannot read as
+ * plain block YAML (it is left untouched) or cannot write.
+ */
+export function ensureBinding(file: string, service: SignInService): BindingResult {
   try {
     if (!existsSync(file)) {
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-      writeFileSync(file, ['bindings:', ...anthropicEntry('  '), ''].join('\n'), { mode: 0o600 })
+      writeFileSync(file, ['bindings:', ...entry(service, '  '), ''].join('\n'), { mode: 0o600 })
       return 'added'
     }
     const text = readFileSync(file, 'utf8')
@@ -63,7 +90,7 @@ export function ensureAnthropicBinding(file: string): BindingResult {
       // No bindings yet. A top-level `bindings:` with a flow value ({}, [..]) is not ours to read.
       if (lines.some((line) => /^bindings\s*:/.test(line))) return 'skipped'
       const head = text === '' || text.endsWith('\n') ? text : `${text}\n`
-      writeFileSync(file, `${head}bindings:\n${anthropicEntry('  ').join('\n')}\n`)
+      writeFileSync(file, `${head}bindings:\n${entry(service, '  ').join('\n')}\n`)
       return 'added'
     }
     // The block's entries: the indented lines after `bindings:` up to the next top-level key.
@@ -74,12 +101,12 @@ export function ensureAnthropicBinding(file: string): BindingResult {
     const indent = keyed[0]?.match(/^(\s+)/)?.[1] ?? '  '
     if (
       keyed.some(
-        (line) => line.startsWith(indent) && /^anthropic\s*:/.test(line.slice(indent.length))
+        (line) => line.startsWith(indent) && line.slice(indent.length).startsWith(`${service}:`)
       )
     )
       return 'present'
     if (indent.includes('\t')) return 'skipped'
-    lines.splice(at + 1, 0, ...anthropicEntry(indent))
+    lines.splice(at + 1, 0, ...entry(service, indent))
     writeFileSync(file, lines.join('\n'))
     return 'added'
   } catch {
