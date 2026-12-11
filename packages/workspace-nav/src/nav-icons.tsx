@@ -2,7 +2,8 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { workspaceAccentRoles } from '@adea-ai/app-ui/components/workspace-accent'
 import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
 import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
-import { Circle, CircleAlert, GitPullRequest } from '@lucide/solid'
+import { Circle, GitPullRequest } from '@lucide/solid'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
 import { createEffect, createSignal, Match, Show, Switch } from 'solid-js'
@@ -30,7 +31,13 @@ export function LeafStatusIcon(props: {
         <Spinner size="inline" label={false} />
       </Match>
       <Match when={props.status === 'needs_you'}>
-        <CircleAlert aria-hidden="true" class={cn('text-warning', props.class)} />
+        {/* The app's accent dot, as on session tabs and pane headers: a wait, not a fault. */}
+        <span
+          aria-hidden="true"
+          class={cn('inline-flex shrink-0 items-center justify-center', props.class)}
+        >
+          <DotBadge />
+        </span>
       </Match>
       <Match when={props.status === 'in_review'}>
         <GitPullRequest aria-hidden="true" class={cn('text-info', props.class)} />

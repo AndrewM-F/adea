@@ -156,6 +156,7 @@ import {
   runningTerminalProgram,
 } from '../terminal/running-agents'
 import { terminalShellName } from '../terminal/terminal-shells'
+import { needsYouUnseen, reportNeedsYou } from '../layout/needs-you'
 import { sessionPanes } from '../layout/session-panes'
 import { devSessionTabsOn } from '../layout/session-layout'
 import {
@@ -2908,6 +2909,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     devSessionTabsOn() && !props.fixture && (props.sessionTabs ?? Boolean(props.sessionTabsMount))
   const allProjects = () =>
     source().tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
+  // Every session that waits for the person, so a pane the person focuses can mark its wait seen
+  // and the tab and the pane header drop the dot together (layout/needs-you).
+  createEffect(
+    () =>
+      allProjects().flatMap((project) =>
+        project.leaves
+          .filter((leaf) => leaf.status === 'needs_you')
+          .flatMap(
+            (leaf) =>
+              source()
+                .targets.get(leaf.id)
+                ?.sessions.map((s) => s.id) ?? []
+          )
+      ),
+    (waiting) => {
+      reportNeedsYou(waiting)
+    }
+  )
   /** The row of another folder of a project that the person picked last, when they did. */
   const [pickedRowId, setPickedRowId] = createSignal<string>()
   /**
@@ -3098,6 +3117,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         // what it shows (its tile already says which app), else the pane's name.
         label: renamed.has(leaf.id) ? label : (panes[0]?.detail ?? panes[0]?.name ?? label),
         status: leaf.status,
+        // A wait the person has seen (they focused one of its panes) keeps its status but drops
+        // its dot.
+        ...(leaf.status === 'needs_you' && !needsYouUnseen(runtimeSessionIds)
+          ? { needsYouSeen: true }
+          : {}),
         ...(leaf.statusDetail ? { detail: leaf.statusDetail } : {}),
         ...(agent ? { agent } : {}),
         panes,

@@ -82,3 +82,28 @@ test('needs you is a dot over the tiles, and work is dots in the close button sp
   expect(working.querySelectorAll('[data-slot="entity-icon-stack-tile"]')).toHaveLength(1)
   done()
 })
+
+test('a wait the person has seen keeps its words but drops the dot', () => {
+  const { host, done } = mount(() => (
+    <DevSessionTabs
+      projectName="adea"
+      tabs={[
+        {
+          id: 'leaf-a',
+          label: 'Pi',
+          status: 'needs_you',
+          needsYouSeen: true,
+          detail: 'a reply',
+          panes,
+        },
+      ]}
+      activeId="leaf-a"
+      onSelect={() => undefined}
+      onClose={() => undefined}
+    />
+  ))
+  const tab = host.querySelector('[data-dev-session-tab="leaf-a"]')!
+  expect(tab.querySelector('[data-slot="entity-icon-stack-dot"]')).toBeNull()
+  expect(tab.textContent).toContain('Needs you: a reply')
+  done()
+})

@@ -1,5 +1,6 @@
 import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import { SplitLayout } from '@adea-ai/ui/components/layout/split-layout'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -42,6 +43,11 @@ export type DevLayoutViewProps = Readonly<{
    * name in place of the terminal's, and the shell's name drops out.
    */
   paneAgent?(leaf: PaneLeaf): CliAgent | undefined
+  /**
+   * Whether the agent in this pane waits for the person and they have not looked yet: the app's
+   * dot over the agent's mark, the same one its session tab shows. Focusing the pane clears both.
+   */
+  paneNeedsYou?(leaf: PaneLeaf): boolean
   onResize(splitId: string, ratio: number): void
   onMoveTo(
     leafId: string,
@@ -130,11 +136,13 @@ function paneLabel(
   leaf: Accessor<PaneLeaf>,
   onRename?: (leafId: string) => void,
   detail?: (leaf: PaneLeaf) => string | undefined,
-  agentOf?: (leaf: PaneLeaf) => CliAgent | undefined
+  agentOf?: (leaf: PaneLeaf) => CliAgent | undefined,
+  needsYou?: (leaf: PaneLeaf) => boolean
 ) {
   const agent = () => (leaf().pane === 'terminal' ? agentOf?.(leaf()) : undefined)
   // A pane the person named keeps its name; otherwise an agent's pane is named for the agent.
   const title = () => leaf().title ?? agent()?.name ?? paneTitle(leaf())
+  const waiting = () => agent() !== undefined && needsYou?.(leaf()) === true
   const label = (
     <span
       class="dev-center-pane-label"
@@ -143,10 +151,24 @@ function paneLabel(
     >
       <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
         <Show when={agent()} fallback={<Terminal aria-hidden="true" />}>
-          {(running) => <HarnessMark harnessId={running().id} name={running().name} />}
+          {(running) => (
+            <span class="dev-center-pane-mark" data-pane-needs-you={waiting() ? '' : undefined}>
+              <HarnessMark harnessId={running().id} name={running().name} />
+              <Show when={waiting()}>
+                <DotBadge
+                  data-slot="pane-needs-you-dot"
+                  placement="corner"
+                  class="-end-0.5 -top-0.5"
+                />
+              </Show>
+            </span>
+          )}
         </Show>
       </Show>
       <span class="truncate">{title()}</span>
+      <Show when={waiting()}>
+        <span class="sr-only">Needs you</span>
+      </Show>
       {/* Beside a shell, its name (zsh); beside an app, what its window title shows (main.ts). */}
       <Show when={detail?.(leaf())}>
         {(text) => (
@@ -217,7 +239,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
         labelForSeparator={() => 'Resize workspace panes'}
         paneTabIndex={0}
         renderPaneLabel={(leaf) =>
-          paneLabel(leaf, props.onRenamePane, props.paneDetail, props.paneAgent)
+          paneLabel(leaf, props.onRenamePane, props.paneDetail, props.paneAgent, props.paneNeedsYou)
         }
         renderLeaf={(leaf) => (
           <PaneContent
@@ -251,7 +273,13 @@ export function DevLayoutView(props: DevLayoutViewProps) {
               leaf={leaf}
               label={`${paneName(leaf()).toLowerCase()} pane`}
               focused={props.state.focusedLeafId === id}
-              title={paneLabel(leaf, props.onRenamePane, props.paneDetail, props.paneAgent)}
+              title={paneLabel(
+                leaf,
+                props.onRenamePane,
+                props.paneDetail,
+                props.paneAgent,
+                props.paneNeedsYou
+              )}
               actions={props.paneActions ? actionsFor(leaf) : undefined}
               onFocus={() => props.onFocus(id)}
             >
