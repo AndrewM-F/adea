@@ -808,9 +808,16 @@ export function TerminalPane(props: TerminalPaneProps) {
     return screen && terminal.rows > 0 ? screen.clientHeight / terminal.rows : 0
   }
 
+  /** The fraction of a row the fit left over, which sits above the grid (terminal-pane.css). */
+  function gridSlack(): number {
+    const element = surface()
+    const grid = element?.querySelector<HTMLElement>('.xterm')
+    return element && grid ? Math.max(0, element.clientHeight - grid.offsetHeight) : 0
+  }
+
   function blockTopPx(block: BlockSnapshot): number {
     scrollVersion()
-    return (block.top - terminal.buffer.active.viewportY) * cellHeight()
+    return gridSlack() + (block.top - terminal.buffer.active.viewportY) * cellHeight()
   }
 
   function onSurfaceMouseMove(event: MouseEvent): void {

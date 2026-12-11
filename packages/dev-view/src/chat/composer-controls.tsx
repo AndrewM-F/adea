@@ -90,7 +90,7 @@ export function ComposerMenuPill(
         <PillFace icon={props.icon} text={props.text} />
         <ChevronDown aria-hidden="true" class="shrink-0" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent hideArrow class="w-72 max-w-full">
+      <DropdownMenuContent hideArrow class="w-72">
         {props.children}
       </DropdownMenuContent>
     </DropdownMenu>

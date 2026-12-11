@@ -340,7 +340,8 @@
 
 /* The pane's top bar keeps its title and actions clear of the card's top edge. */
 .dev-center [data-slot='split-layout'] > section[data-pane-id] > header {
-  padding-block: calc(var(--spacing) * 1) calc(var(--spacing) * 0.5);
+  /* The same inset as every other gap down a pane (terminal-pane.css --dev-pane-inset). */
+  padding-block: var(--dev-pane-inset, calc(var(--spacing) * 1.5)) calc(var(--spacing) * 0.5);
 }
 
 .dev-center-pane-label {
@@ -367,10 +368,19 @@
   color: var(--muted-foreground);
 }
 
+/* A pane's empty or unavailable state fills what is left of its pane and sits centred on both
+   axes, wrapping long text (a path, a reason) instead of running past the pane. */
 .dev-empty-state {
   display: grid;
+  flex: 1 1 auto;
+  align-self: stretch;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
   place-content: center;
   justify-items: center;
+  overflow-wrap: anywhere;
   gap: calc(var(--spacing) * 2);
   padding: calc(var(--spacing) * 8);
   text-align: center;

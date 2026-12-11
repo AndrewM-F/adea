@@ -1242,9 +1242,16 @@
    header and footer, so the tile grid grows to any app count without pushing
    the footer information out of view. */
 .workspace-app-library__body {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* The grid takes the body's width; the empty state its whole space, centred both ways. */
+.workspace-app-library__body > .workspace-app-library__grid {
+  flex: none;
 }
 /* The launchpad grid (KiroCrew library pattern): icon tiles with the sidebar
    toggle on the mark's corner, the name, and a status caption. The grid is
@@ -1256,8 +1263,13 @@
   gap: 0.25rem;
 }
 .workspace-app-library__empty {
+  display: grid;
+  flex: 1 1 auto;
   margin: 0;
+  place-content: center;
+  padding: calc(var(--spacing) * 8);
   color: var(--muted-foreground);
+  text-align: center;
 }
 .workspace-app-library__tile {
   position: relative;

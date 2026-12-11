@@ -9,6 +9,10 @@
  * picked, and an older shared stylesheet without the terminal axis falls back the same way.
  */
 :root {
+  /* The one gap of a terminal pane's frame (Andrew, Dec 11): the inner bottom of the terminal
+     surface, the space above each toolbar and below the last one all use it, and the pane header's
+     top inset in dev-view.css matches it, so every gap down the pane is equal. */
+  --dev-pane-inset: calc(var(--spacing) * 1.5);
   /* ADEA Symbols (Nerd Font icons, private use area only) draws the file and folder icons that
      tools like eza, lsd and Starship print, whatever the chosen typeface. */
   --dev-terminal-font: var(--font-terminal, var(--font-code, var(--font-mono))), 'ADEA Symbols';
@@ -31,6 +35,7 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+  isolation: isolate;
   background: var(--pane-fill, var(--background));
   color: var(--foreground);
 }
@@ -115,10 +120,31 @@
   flex-direction: column;
 }
 
+/* On a see-through window the terminal's own colour ends where the grid does. Instead of a hard
+   edge above the chips, that colour fades out over the next 4rem, behind the chips, the New
+   terminal session card and the input (Andrew, Dec 11). Behind them: the pane isolates, and the
+   fade sits at z-index -1 in it. Where the pane is opaque in the same colour it changes nothing. */
+.dev-terminal-surface-anchor::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  inset-inline: 0;
+  z-index: -1;
+  height: calc(var(--spacing) * 16);
+  background: linear-gradient(var(--terminal-background, transparent), transparent);
+  pointer-events: none;
+}
+
 .dev-terminal-surface {
+  display: flex;
   min-height: 0;
   flex: 1;
+  /* The fit addon fills whole rows only; the fraction of a row left over goes above the grid,
+     inside the terminal's own colour, so the inset under the last row is always the same. */
+  flex-direction: column;
+  justify-content: flex-end;
   padding: 0;
+  background: var(--terminal-background, transparent);
   font-family: var(--dev-terminal-font);
   font-size: var(--dev-terminal-font-size);
 }
@@ -201,18 +227,12 @@
  * "bottom"); they never take pointer events, so selection and links work as
  * in any terminal. Colors come from the same theme tokens as the pane.
  */
-/* The grid keeps clear of the pane's rounded border: a small inset above, below and at the
-   start. The fit addon subtracts this padding, so the rows and columns still fill the pane.
-   In Adea view the start inset also lets a block's stripe sit beside the text, not on it. */
+/* The grid keeps clear of the pane's rounded border: the pane inset above and below and a small
+   one at the start. The fit addon subtracts this padding, so the rows and columns still fill the
+   pane. In Adea view the start inset also lets a block's stripe sit beside the text, not on it. */
 .dev-terminal-pane .xterm {
-  padding-block: 0.375rem;
+  padding-block: var(--dev-pane-inset);
   padding-inline-start: 8px;
-}
-
-/* When the Adea toolbar sits under the terminal, drop xterm's bottom padding so the gap between
-   the terminal surface and the toolbar matches the toolbar's own bottom padding (0.375rem). */
-.dev-terminal-pane:has(> .dev-terminal-agent-toolbar[data-placement='bottom']) .xterm {
-  padding-block-end: 0;
 }
 
 .dev-terminal-pane .dev-terminal-block-frame {
@@ -295,7 +315,7 @@
   flex: none;
   flex-direction: column;
   gap: calc(var(--spacing) * 2);
-  margin: 0 calc(var(--spacing) * 2.5);
+  margin: var(--dev-pane-inset) calc(var(--spacing) * 2.5) 0;
   padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 3) calc(var(--spacing) * 1.5);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -378,8 +398,13 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 0.375rem;
-  padding: 0.5rem 0.625rem 0.25rem;
+  gap: var(--dev-pane-inset);
+  padding: var(--dev-pane-inset) calc(var(--spacing) * 2.5) 0;
+}
+
+/* With no toolbar under it (Shell view), the input keeps the pane inset from the bottom edge. */
+.dev-terminal-command-bottom:not(:has(+ .dev-terminal-agent-toolbar)) {
+  padding-block-end: var(--dev-pane-inset);
 }
 
 .dev-terminal-prompt-chips,
@@ -393,16 +418,18 @@
 }
 
 /* One row, one baseline. Top: the chips above the command input, left-aligned. Bottom: the
-   person's items on the left and the toolbar settings button fixed at the right end. */
+   person's items on the left and the toolbar settings button fixed at the right end. Each row
+   keeps one pane inset above it; the last row keeps one below it too, so the terminal, the chips
+   and the toolbar are all the same distance apart and from the pane's edge. */
 .dev-terminal-agent-toolbar {
   flex: none;
   flex-wrap: nowrap;
-  gap: 0.75rem;
-  padding: 0.375rem 0.625rem;
+  gap: calc(var(--spacing) * 3);
+  padding: var(--dev-pane-inset) calc(var(--spacing) * 2.5) 0;
 }
 
-.dev-terminal-agent-toolbar[data-placement='top'] {
-  padding-block-end: 0;
+.dev-terminal-agent-toolbar[data-placement='bottom'] {
+  padding-block-end: var(--dev-pane-inset);
 }
 
 /* A top row whose chips have nothing to show yet takes no space. */

@@ -114,6 +114,15 @@ describe('project command history', () => {
 
 describe('terminal pane styles', () => {
   const css = readFileSync(join(import.meta.dir, '../src/terminal/terminal-pane.css'), 'utf8')
+
+  test('on a see-through window the terminal colour fades out below the grid, no hard edge', () => {
+    const fade = css.match(/\.dev-terminal-surface-anchor::after \{[^}]*\}/)?.[0] ?? ''
+    expect(fade).toContain('linear-gradient(var(--terminal-background, transparent), transparent)')
+    expect(fade).toContain('top: 100%')
+    expect(fade).toContain('z-index: -1')
+    expect(fade).toContain('pointer-events: none')
+    expect(css).toMatch(/\.dev-terminal-pane \{[^}]*isolation: isolate/)
+  })
   const rule = (selector: string) => {
     const start = css.indexOf(`${selector} {`)
     expect(start).toBeGreaterThanOrEqual(0)
@@ -129,6 +138,28 @@ describe('terminal pane styles', () => {
     const chip = rule('.dev-terminal-chip--expanding > button')
     expect(chip).toMatch(/cursor:\s*copy;/)
     expect(chip).not.toContain('url(')
+  })
+
+  test('every gap down a terminal pane is the one pane inset (Andrew, Dec 11)', () => {
+    expect(css).toContain('--dev-pane-inset: calc(var(--spacing) * 1.5)')
+    // Inside the terminal's own colour under the last row, with the fit's leftover above the grid.
+    expect(rule('.dev-terminal-pane .xterm')).toContain('padding-block: var(--dev-pane-inset)')
+    expect(rule('.dev-terminal-surface')).toContain('justify-content: flex-end')
+    expect(rule('.dev-terminal-surface')).toContain('background: var(--terminal-background')
+    // Above each toolbar row, and below the last one.
+    expect(css).toMatch(
+      /\n\.dev-terminal-agent-toolbar \{[^}]*padding: var\(--dev-pane-inset\) calc\(var\(--spacing\) \* 2\.5\) 0;/
+    )
+    expect(rule(".dev-terminal-agent-toolbar[data-placement='bottom']")).toContain(
+      'padding-block-end: var(--dev-pane-inset)'
+    )
+    expect(rule('.dev-terminal-command-bottom')).toContain('padding: var(--dev-pane-inset)')
+    // No rule takes the terminal's bottom inset away again.
+    expect(css).not.toMatch(/\.xterm\s*\{\s*padding-block-end:\s*0/)
+    const devView = readFileSync(join(import.meta.dir, '../../ui/src/styles/dev-view.css'), 'utf8')
+    expect(devView).toMatch(
+      /section\[data-pane-id\] > header \{[^}]*padding-block: var\(--dev-pane-inset/
+    )
   })
 
   test('commands inside the terminal wear the Terminal font, not the Code font', () => {
