@@ -22,14 +22,41 @@
 //   (`--session-id` again). Entries are `{ type: 'message', id, message }` with `role` `user`,
 //   `assistant` (`text` / `thinking` / `toolCall` blocks and a `stopReason`) or `toolResult`. Pi
 //   writes the file once the first reply arrives, with every entry before it.
-// Codex, OpenCode, Antigravity and the other ACP harnesses keep their sessions in forms not read
-// here yet; for them chat reads the TUI's screen (tui-conversation in dev-view).
-import { existsSync, readdirSync, statSync } from 'node:fs'
+// - Gemini CLI 0.73: `<GEMINI_CLI_HOME or ~>/.gemini/tmp/<project>/chats/session-<time>-<first 8 of
+//   the id>.jsonl` (`--session-id` again), first line `{ sessionId, ... }`. Messages are
+//   `{ id, type: 'user' | 'gemini' | 'info' | 'error', content }`; a `gemini` message is written
+//   again under the same id as its `toolCalls` are scheduled and finish (`status` `success`,
+//   `error`, `cancelled`); `{ $set }` lines carry metadata. Tool results also come back as `user`
+//   messages of `functionResponse` parts, which carry nothing new.
+// Codex and OpenCode TUIs are clients of the harness's own local server; chat follows those through
+// the server (native-session.ts). Antigravity, Gemini and the other ACP harnesses keep their
+// sessions in forms not read yet; for them chat reads the TUI's screen (tui-conversation in dev-view).
+import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export type NativeTranscriptFormat = 'claude-code-jsonl' | 'pi-jsonl'
+/**
+ * How chat follows a family's terminal sessions: an append-only log it reads (Claude Code, Pi), or
+ * the harness's own local server its TUI is a client of (Codex, OpenCode; native-session.ts).
+ */
+export type NativeTranscriptFormat =
+  | 'claude-code-jsonl'
+  | 'pi-jsonl'
+  | 'gemini-jsonl'
+  | 'codex-app-server'
+  | 'opencode-server'
+
+/** The formats read from a log file here; the others are followed through a server. */
+export type NativeLogFormat = 'claude-code-jsonl' | 'pi-jsonl' | 'gemini-jsonl'
+
+const FAMILY_FORMATS: Readonly<Record<string, NativeTranscriptFormat>> = {
+  'claude-code': 'claude-code-jsonl',
+  pi: 'pi-jsonl',
+  gemini: 'gemini-jsonl',
+  codex: 'codex-app-server',
+  opencode: 'opencode-server',
+}
 
 /** One thing a log line says, for the host to record. */
 export type NativeTranscriptItem =
@@ -47,7 +74,11 @@ const isRecord = (value: unknown): value is Json =>
 export function nativeTranscriptFormat(
   family: string | undefined
 ): NativeTranscriptFormat | undefined {
-  return family === 'claude-code' ? 'claude-code-jsonl' : family === 'pi' ? 'pi-jsonl' : undefined
+  return family === undefined ? undefined : FAMILY_FORMATS[family]
+}
+
+export function isNativeLogFormat(format: NativeTranscriptFormat): format is NativeLogFormat {
+  return format === 'claude-code-jsonl' || format === 'pi-jsonl' || format === 'gemini-jsonl'
 }
 
 /** Claude Code's project folder name for a working directory. */
@@ -68,7 +99,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/
  * `/private/tmp`), since the harness names its folder by the path it sees.
  */
 export function nativeTranscriptLocator(
-  format: NativeTranscriptFormat,
+  format: NativeLogFormat,
   input: Readonly<{
     cwds: readonly string[]
     conversationId: string
@@ -84,6 +115,34 @@ export function nativeTranscriptLocator(
       join(root, 'projects', claudeProjectFolder(cwd), `${input.conversationId}.jsonl`)
     )
     return () => files.find((file) => existsSync(file))
+  }
+  if (format === 'gemini-jsonl') {
+    const tmp = join(input.env['GEMINI_CLI_HOME'] || home, '.gemini', 'tmp')
+    const suffix = `-${input.conversationId.slice(0, 8)}.jsonl`
+    const id = input.conversationId
+    return () => {
+      let projects: string[]
+      try {
+        projects = readdirSync(tmp)
+      } catch {
+        return undefined
+      }
+      for (const project of projects) {
+        const chats = join(tmp, project, 'chats')
+        let names: string[]
+        try {
+          names = readdirSync(chats)
+        } catch {
+          continue
+        }
+        for (const name of names) {
+          if (!name.startsWith('session-') || !name.endsWith(suffix)) continue
+          const file = join(chats, name)
+          if (firstLineSessionId(file) === id) return file
+        }
+      }
+      return undefined
+    }
   }
   const root = input.env['PI_CODING_AGENT_DIR'] || join(home, '.pi', 'agent')
   const folders = [...new Set(input.cwds)].map((cwd) =>
@@ -102,6 +161,25 @@ export function nativeTranscriptLocator(
       if (name) return join(folder, name)
     }
     return undefined
+  }
+}
+
+/** The `sessionId` a Gemini CLI session file names on its first line. */
+function firstLineSessionId(file: string): string | undefined {
+  let descriptor: number | undefined
+  try {
+    descriptor = openSync(file, 'r')
+    const head = Buffer.alloc(4_096)
+    const read = readSync(descriptor, head, 0, head.length, 0)
+    const line = head.subarray(0, read).toString('utf8').split('\n')[0] ?? ''
+    const parsed: unknown = JSON.parse(line)
+    return isRecord(parsed) && typeof parsed['sessionId'] === 'string'
+      ? parsed['sessionId']
+      : undefined
+  } catch {
+    return undefined
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor)
   }
 }
 
@@ -152,10 +230,163 @@ export type NativeTranscriptMapper = Readonly<{
   settle(): NativeTranscriptItem[]
 }>
 
-export function createNativeTranscriptMapper(
-  format: NativeTranscriptFormat
-): NativeTranscriptMapper {
-  return format === 'claude-code-jsonl' ? claudeMapper() : piMapper()
+export function createNativeTranscriptMapper(format: NativeLogFormat): NativeTranscriptMapper {
+  return format === 'claude-code-jsonl'
+    ? claudeMapper()
+    : format === 'gemini-jsonl'
+      ? geminiMapper()
+      : piMapper()
+}
+
+/** How long a Gemini reply with no tool call stays unsettled: the CLI may yet add its tool calls. */
+const GEMINI_SETTLE_MS = 1_500
+
+function geminiMapper(now: () => number = Date.now): NativeTranscriptMapper {
+  const said = new Map<string, string>()
+  const users = new Set<string>()
+  const started = new Set<string>()
+  const ended = new Set<string>()
+  let pendingEnd: { id: string; at: number } | undefined
+
+  const settle = (force: boolean): NativeTranscriptItem[] => {
+    if (!pendingEnd || (!force && now() - pendingEnd.at < GEMINI_SETTLE_MS)) return []
+    pendingEnd = undefined
+    return [
+      { kind: 'update', update: { sessionUpdate: 'prompt_response', stopReason: 'end_turn' } },
+    ]
+  }
+
+  // Gemini parts are `{ text }` with no `type`.
+  const partsText = (content: unknown): string =>
+    typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content
+            .flatMap((part) =>
+              isRecord(part) && typeof part['text'] === 'string' && part['thought'] !== true
+                ? [part['text']]
+                : []
+            )
+            .join('')
+        : ''
+
+  const toolOutputOf = (call: Json): unknown => {
+    const result = Array.isArray(call['result']) ? call['result'] : []
+    for (const part of result) {
+      if (!isRecord(part) || !isRecord(part['functionResponse'])) continue
+      const response = part['functionResponse']['response']
+      if (isRecord(response)) return response['output'] ?? response['error'] ?? response
+      return response
+    }
+    return undefined
+  }
+
+  return {
+    settle: () => settle(false),
+    line(line) {
+      let entry: unknown
+      try {
+        entry = JSON.parse(line)
+      } catch {
+        return []
+      }
+      if (!isRecord(entry) || typeof entry['id'] !== 'string' || !ID.test(entry['id'])) return []
+      const id = entry['id']
+      const type = entry['type']
+      if (type === 'user') {
+        const content = entry['content']
+        // Tool results come back as the user's turn; the tool call already carries them.
+        if (
+          Array.isArray(content) &&
+          content.some((part) => isRecord(part) && part['functionResponse'] !== undefined)
+        )
+          return []
+        const text = partsText(content).trim()
+        if (!text || text.startsWith('<session_context>') || users.has(id)) return []
+        users.add(id)
+        return [...settle(true), { kind: 'user', id, text }]
+      }
+      if (type === 'error' || type === 'info') {
+        const text = partsText(entry['content']).trim()
+        if (type === 'info' && !/cancel/i.test(text)) return []
+        if (users.has(id)) return []
+        users.add(id)
+        pendingEnd = undefined
+        return [
+          {
+            kind: 'update',
+            update:
+              type === 'error'
+                ? { sessionUpdate: 'prompt_response', stopReason: 'error', errorMessage: text }
+                : { sessionUpdate: 'prompt_response', stopReason: 'cancelled' },
+          },
+        ]
+      }
+      if (type !== 'gemini') return []
+      // Another write of a reply still in the turn: whatever ended it is not the end yet.
+      pendingEnd = undefined
+      const items: NativeTranscriptItem[] = []
+      const whole = partsText(entry['content'])
+      const before = said.get(id) ?? ''
+      if (whole && whole !== before) {
+        said.set(id, whole)
+        const rest = !before ? whole : whole.startsWith(before) ? whole.slice(before.length) : ''
+        if (rest)
+          items.push({
+            kind: 'update',
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              messageId: id,
+              content: { type: 'text', text: rest },
+            },
+          })
+      }
+      const calls = Array.isArray(entry['toolCalls']) ? entry['toolCalls'] : []
+      let callOpen = false
+      for (const call of calls) {
+        if (!isRecord(call) || typeof call['id'] !== 'string' || !ID.test(call['id'])) continue
+        const callId = call['id']
+        if (!started.has(callId)) {
+          started.add(callId)
+          const title =
+            typeof call['displayName'] === 'string'
+              ? call['displayName']
+              : typeof call['name'] === 'string'
+                ? call['name']
+                : undefined
+          items.push({
+            kind: 'update',
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: callId,
+              ...(title ? { title } : {}),
+              status: 'in_progress',
+              ...(call['args'] !== undefined ? { rawInput: call['args'] } : {}),
+            },
+          })
+        }
+        const status = call['status']
+        if (status === 'success' || status === 'error' || status === 'cancelled') {
+          if (ended.has(callId)) continue
+          ended.add(callId)
+          const output = toolOutputOf(call)
+          items.push({
+            kind: 'update',
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: callId,
+              status: status === 'success' ? 'completed' : 'failed',
+              ...(output !== undefined ? { rawOutput: output } : {}),
+            },
+          })
+        } else callOpen = true
+      }
+      // A reply that called no tool ends the turn, once the CLI has written all it will.
+      if (calls.length === 0 && whole) pendingEnd = { id, at: now() }
+      else if (callOpen) pendingEnd = undefined
+      return items
+    },
+  }
 }
 
 function claudeMapper(): NativeTranscriptMapper {

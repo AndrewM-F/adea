@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
   claudeProjectFolder,
   createNativeTranscriptMapper,
+  isNativeLogFormat,
   nativeTranscriptFormat,
   nativeTranscriptLocator,
   piSessionFolder,
@@ -73,11 +74,16 @@ const updates = (items: NativeTranscriptItem[]) =>
   items.map((item) => (item.kind === 'user' ? { user: item.text } : item.update))
 
 describe('native transcript families', () => {
-  test('only Claude Code and Pi are read from their logs', () => {
+  test('each harness with a structured session source has its format; the rest read the screen', () => {
     expect(nativeTranscriptFormat('claude-code')).toBe('claude-code-jsonl')
     expect(nativeTranscriptFormat('pi')).toBe('pi-jsonl')
-    for (const family of ['codex', 'opencode', 'antigravity', 'gemini', undefined])
+    expect(nativeTranscriptFormat('gemini')).toBe('gemini-jsonl')
+    expect(nativeTranscriptFormat('codex')).toBe('codex-app-server')
+    expect(nativeTranscriptFormat('opencode')).toBe('opencode-server')
+    for (const family of ['antigravity', 'auggie', 'kiro', undefined])
       expect(nativeTranscriptFormat(family)).toBeUndefined()
+    expect(isNativeLogFormat('gemini-jsonl')).toBe(true)
+    expect(isNativeLogFormat('codex-app-server')).toBe(false)
   })
 
   test('folder names follow each CLI', () => {
@@ -330,5 +336,130 @@ describe('finding and following the log', () => {
     appendFileSync(file, '{"new":1}\n')
     await tail.stop()
     expect(lines).toEqual(['{"new":1}'])
+  })
+})
+
+// Shapes as Gemini CLI 0.73 wrote them for `run echo hi`: the reply is written again under its
+// id as its tool call is scheduled and then done.
+const geminiSession = 'f3a1c2d4-0000-4000-8000-000000000001'
+const geminiLog = [
+  { sessionId: geminiSession, projectHash: 'p', startTime: '2026-12-10T00:00:00.000Z' },
+  { id: 'g0', type: 'user', content: [{ text: '<session_context>cwd</session_context>' }] },
+  { id: 'g1', type: 'user', content: [{ text: 'run echo hi' }] },
+  {
+    id: 'g2',
+    type: 'gemini',
+    content: '',
+    toolCalls: [
+      {
+        id: 'call-1',
+        name: 'run_shell_command',
+        displayName: 'Shell',
+        args: { command: 'echo hi' },
+        status: 'scheduled',
+      },
+    ],
+  },
+  {
+    id: 'g2',
+    type: 'gemini',
+    content: '',
+    toolCalls: [
+      {
+        id: 'call-1',
+        name: 'run_shell_command',
+        displayName: 'Shell',
+        args: { command: 'echo hi' },
+        status: 'success',
+        result: [
+          {
+            functionResponse: {
+              id: 'call-1',
+              name: 'run_shell_command',
+              response: { output: 'hi' },
+            },
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'g3',
+    type: 'user',
+    content: [{ functionResponse: { id: 'call-1', response: { output: 'hi' } } }],
+  },
+  { $set: { lastUpdated: '2026-12-10T00:00:01.000Z' } },
+  { id: 'g4', type: 'gemini', content: 'It printed hi.', thoughts: [] },
+].map((entry) => JSON.stringify(entry))
+
+describe('Gemini CLI session file', () => {
+  test('maps a turn; the end waits for the next message or quiet', () => {
+    const mapper = createNativeTranscriptMapper('gemini-jsonl')
+    const items = geminiLog.flatMap((line) => mapper.line(line))
+    expect(updates(items)).toEqual([
+      { user: 'run echo hi' },
+      {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-1',
+        title: 'Shell',
+        status: 'in_progress',
+        rawInput: { command: 'echo hi' },
+      },
+      {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-1',
+        status: 'completed',
+        rawOutput: 'hi',
+      },
+      {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'g4',
+        content: { type: 'text', text: 'It printed hi.' },
+      },
+    ])
+    // Too soon: the CLI may still add a tool call to that reply.
+    expect(mapper.settle()).toEqual([])
+    // The next message ends the turn at once.
+    expect(
+      updates(
+        mapper.line(JSON.stringify({ id: 'g5', type: 'user', content: [{ text: 'thanks' }] }))
+      )
+    ).toEqual([{ sessionUpdate: 'prompt_response', stopReason: 'end_turn' }, { user: 'thanks' }])
+    expect(
+      updates(
+        mapper.line(JSON.stringify({ id: 'g6', type: 'info', content: 'Request cancelled.' }))
+      )
+    ).toEqual([{ sessionUpdate: 'prompt_response', stopReason: 'cancelled' }])
+    expect(
+      updates(mapper.line(JSON.stringify({ id: 'g7', type: 'error', content: 'quota' })))
+    ).toEqual([{ sessionUpdate: 'prompt_response', stopReason: 'error', errorMessage: 'quota' }])
+    expect(
+      mapper.line(JSON.stringify({ id: 'g8', type: 'info', content: 'Model switched.' }))
+    ).toEqual([])
+  })
+
+  test('found by the id on its first line, in any project folder', () => {
+    const home = mkdtempSync(join(tmpdir(), 'adea-gemini-'))
+    try {
+      const chats = join(home, '.gemini', 'tmp', 'adea', 'chats')
+      mkdirSync(chats, { recursive: true })
+      const locate = nativeTranscriptLocator('gemini-jsonl', {
+        cwds: ['/w'],
+        conversationId: geminiSession,
+        env: { GEMINI_CLI_HOME: home },
+      })
+      expect(locate()).toBeUndefined()
+      // Same first 8 characters, another session: not it.
+      writeFileSync(
+        join(chats, 'session-2026-12-10T00-00-f3a1c2d4.jsonl'),
+        `${JSON.stringify({ sessionId: 'f3a1c2d4-ffff-4000-8000-000000000009' })}\n`
+      )
+      expect(locate()).toBeUndefined()
+      const file = join(chats, 'session-2026-12-10T00-01-f3a1c2d4.jsonl')
+      writeFileSync(file, `${geminiLog[0]}\n`)
+      expect(locate()).toBe(file)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })

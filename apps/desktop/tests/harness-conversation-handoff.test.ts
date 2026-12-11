@@ -223,6 +223,15 @@ describe('conversation flags per harness', () => {
     expect(harnessConversationArgs('codex', { kind: 'resume', id: 'abc' })).toEqual([])
     expect(assignsHarnessConversationId('opencode')).toBe(false)
     expect(resumesHarnessConversation('codex')).toBe(false)
+    // Gemini CLI takes a new session's id from 0.73; earlier ones refuse the flag.
+    expect(assignsHarnessConversationId('gemini', '0.73.0')).toBe(true)
+    expect(assignsHarnessConversationId('gemini', '1.2.3')).toBe(true)
+    expect(assignsHarnessConversationId('gemini', '0.72.9')).toBe(false)
+    expect(assignsHarnessConversationId('gemini')).toBe(false)
+    expect(harnessConversationArgs('gemini', { kind: 'resume', id: 'abc' })).toEqual([
+      '--resume',
+      'abc',
+    ])
     // An id that could be read as a flag never reaches a CLI.
     expect(harnessConversationArgs('claude-code', { kind: 'resume', id: '--yolo' })).toEqual([])
   })
