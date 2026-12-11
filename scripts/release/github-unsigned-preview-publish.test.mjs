@@ -21,6 +21,7 @@ const env = {
   CI_COMMIT_TAG: tag,
   CI_COMMIT_SHA: source,
   CI_PIPELINE_ID: '1003',
+  CI_PIPELINE_CREATED_AT: '2026-12-12T08:45:01Z',
 }
 const admission = {
   schema: 'adea/hosted-desktop-admission/v1',
@@ -85,6 +86,10 @@ test('rejects missing exact protected admission, incomplete matrix, other jobs a
     authorizePreview({ ...env, CI_JOB_NAME: 'desktop-github-intake' }, admission, fixture)
   )
   assert.throws(() => authorizePreview(env, { ...admission, qualification: 'skipped' }, fixture))
+  assert.throws(
+    () => authorizePreview({ ...env, CI_PIPELINE_CREATED_AT: 'not-a-time' }, admission, fixture),
+    /creation time/
+  )
 })
 
 test('rehashes bytes, signs five real Framework descriptors, and never writes an untrusted release', async () => {
@@ -114,8 +119,33 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
     await writeFile(unwanted, assetBody(fixture.assets[0].name))
     await assert.rejects(stagePreview(context, stage, out, signer, config, wrong), /not trusted/)
     const prepared = await stagePreview(context, stage, out, signer, config, privateKey)
-    assert.equal(prepared.assets.length, 17)
-    for (const file of prepared.assets.filter((asset) => asset.name.endsWith('.json'))) {
+    assert.equal(prepared.assets.length, 18)
+    const receiptName = `Adea-${tag}-installer-receipt.json`
+    const receiptBytes = await readFile(join(out, receiptName))
+    const receipt = JSON.parse(receiptBytes)
+    assert.deepEqual(receipt, {
+      schema: 'adea/github-installer-receipt/v1',
+      app: 'adea',
+      repository: 'AndrewM-F/adea',
+      tag,
+      sourceSha: source,
+      channel: 'daily',
+      pipelineId: 1003,
+      publishedAt: '2026-12-12T08:45:01.000Z',
+      assets: fixture.assets
+        .filter((file) => !file.name.endsWith('.zst'))
+        .toSorted((a, b) => a.name.localeCompare(b.name)),
+    })
+    assert.equal(receipt.assets.length, 7)
+    assert.deepEqual(
+      prepared.assets.find((asset) => asset.name === receiptName),
+      {
+        name: receiptName,
+        size: receiptBytes.length,
+        sha256: createHash('sha256').update(receiptBytes).digest('hex'),
+      }
+    )
+    for (const file of prepared.assets.filter((asset) => /^daily-.*\.json$/.test(asset.name))) {
       const doc = JSON.parse(await readFile(join(out, file.name), 'utf8'))
       assert(doc.descriptor.asset.url.startsWith('https://adea.dev/releases/adea/' + tag + '/'))
       assert.equal(doc.descriptor.sourceSha, source)
@@ -159,7 +189,8 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
     }
     const result = await publishPreview(opts)
     assert.equal(result.releaseId, 55)
-    assert.equal(result.assets.length, 17)
+    assert.equal(result.assets.length, 18)
+    assert(release.body.split('\n').includes(`<!-- adea-gitlab-installer-mirror:${source} -->`))
     assert.deepEqual(
       writes.map(([method, _path, payload]) => [
         method,

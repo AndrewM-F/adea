@@ -11,6 +11,7 @@ const sha = /^[0-9a-f]{40}$/
 const hash = /^[0-9a-f]{64}$/
 const version = /^v(?:0|[1-9]\d{0,9})\.(?:0|[1-9]\d{0,9})\.(?:0|[1-9]\d{0,9})$/
 const max = 2 * 1024 ** 3
+const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/
 const platforms = {
   'linux-x64': ['linux', 'x64'],
   'linux-arm64': ['linux', 'arm64'],
@@ -35,6 +36,11 @@ export function authorizePreview(env, admission, intake) {
       /^[1-9]\d*$/.test(pipeline ?? '') &&
       id(Number(pipeline)),
     'Requires the dedicated protected Adea GitLab tag job'
+  )
+  const createdAt = env.CI_PIPELINE_CREATED_AT
+  check(
+    typeof createdAt === 'string' && utc.test(createdAt) && Number.isFinite(Date.parse(createdAt)),
+    'Missing protected GitLab pipeline creation time'
   )
   check(
     admission?.schema === 'adea/hosted-desktop-admission/v1' &&
@@ -69,6 +75,7 @@ export function authorizePreview(env, admission, intake) {
   const required = new Set()
   const allowed = new Set()
   const updates = new Map()
+  const installers = new Set()
   for (const [platform, [os, arch]] of Object.entries(platforms)) {
     const row = evidence[platform]
     check(
@@ -91,8 +98,11 @@ export function authorizePreview(env, admission, intake) {
       ? ['.dmg']
       : os === 'win32'
         ? ['-Setup.exe']
-        : ['.AppImage', '.deb'])
+        : ['.AppImage', '.deb']) {
       required.add(stem + format)
+      installers.add(stem + format)
+    }
+    if (platform === 'linux-x64') installers.add(stem + '-Setup.tar.gz')
     allowed.add(`adea-cli-${tag}-${platform}.tar.gz`)
     if (os === 'linux') allowed.add(stem + '-Setup.tar.gz')
     if (os === 'win32') allowed.add(stem + '-Setup.zip')
@@ -120,7 +130,7 @@ export function authorizePreview(env, admission, intake) {
     [...required].every((name) => present.has(name)),
     'Incomplete five-platform installer/updater cohort'
   )
-  return { tag, source, pipeline, intake, updates }
+  return { tag, source, pipeline, intake, updates, installers, createdAt }
 }
 
 async function inspectFile(directory, asset) {
@@ -169,7 +179,7 @@ async function localJson(path, bound = 256 * 1024) {
 }
 
 export async function stagePreview(context, directory, scratch, signer, config, signingKey) {
-  const { tag, source, pipeline, updates, intake } = context
+  const { tag, source, pipeline, updates, intake, installers, createdAt } = context
   check(
     config.appId === 'dev.adea.desktop' &&
       config.repository === 'adea-ai/adea' &&
@@ -188,6 +198,17 @@ export async function stagePreview(context, directory, scratch, signer, config, 
   const paths = new Map()
   for (const asset of intake.assets) paths.set(asset.name, await inspectFile(directory, asset))
   const assets = [...intake.assets]
+  async function stageJson(name, data) {
+    const contents = Buffer.from(JSON.stringify(data) + '\n')
+    const path = join(scratch, name)
+    await writeFile(path, contents, { flag: 'wx', mode: 0o600 })
+    assets.push({
+      name,
+      size: contents.length,
+      sha256: createHash('sha256').update(contents).digest('hex'),
+    })
+    paths.set(name, path)
+  }
   for (const asset of intake.assets) {
     const target = updates.get(asset.name)
     if (!target) continue
@@ -220,24 +241,31 @@ export async function stagePreview(context, directory, scratch, signer, config, 
       signer.verifyReleaseDescriptor(envelope, trust)?.ok,
       'Preview updater descriptor is not trusted by the packaged app'
     )
-    const name = `daily-${target.platform}.json`
-    const contents = Buffer.from(JSON.stringify(envelope) + '\n')
-    const path = join(scratch, name)
-    await writeFile(path, contents, { flag: 'wx', mode: 0o600 })
-    assets.push({
-      name,
-      size: contents.length,
-      sha256: createHash('sha256').update(contents).digest('hex'),
-    })
-    paths.set(name, path)
+    await stageJson(`daily-${target.platform}.json`, envelope)
   }
+  // The website expects a receipt on this exact GitHub tag. Use the protected pipeline time to
+  // keep retries byte-identical; Stable soak must use GitHub's actual public publication time.
+  await stageJson(`Adea-${tag}-installer-receipt.json`, {
+    schema: 'adea/github-installer-receipt/v1',
+    app: 'adea',
+    repository: repo,
+    tag,
+    sourceSha: source,
+    channel: 'daily',
+    pipelineId: Number(pipeline),
+    publishedAt: new Date(createdAt).toISOString(),
+    assets: intake.assets
+      .filter((asset) => installers.has(asset.name))
+      .toSorted((a, b) => a.name.localeCompare(b.name)),
+  })
   return { assets, paths }
 }
 
 export async function publishPreview({ context, prepared, gh, publicRead, upload, active }) {
   const { tag, source, pipeline } = context
   const marker = `<!-- adea-gitlab-unsigned-preview:${source}:${pipeline} -->`
-  const body = `Adea desktop preview. macOS installers are not Developer ID-signed/notarized; Windows has no Authenticode signature. Verify the installer independently before use. This is not a Stable release.\n\n${marker}`
+  const installerMarker = `<!-- adea-gitlab-installer-mirror:${source} -->`
+  const body = `Adea desktop preview. macOS installers are not Developer ID-signed/notarized; Windows has no Authenticode signature. Verify the installer independently before use. This is not a Stable release.\n\n${marker}\n${installerMarker}`
   const expected = new Map(prepared.assets.map((asset) => [asset.name, asset]))
   check(
     expected.size === prepared.assets.length && expected.size < 100,
@@ -311,7 +339,8 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
       release.tag_name === tag &&
       typeof release.draft === 'boolean' &&
       release.prerelease === true &&
-      release.body?.split('\n').includes(marker),
+      release.body?.split('\n').includes(marker) &&
+      release.body.split('\n').includes(installerMarker),
     'Refusing to use a Stable or foreign GitHub release'
   )
   const readAssets = async () =>
@@ -351,7 +380,9 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
     view?.id === release.id &&
       view.tag_name === tag &&
       view.draft === false &&
-      view.prerelease === true,
+      view.prerelease === true &&
+      view.body?.split('\n').includes(marker) &&
+      view.body.split('\n').includes(installerMarker),
     'Unsigned preview is not public on the exact release ID'
   )
   const publicAssets = validate(view.assets)
