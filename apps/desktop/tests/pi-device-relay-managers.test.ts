@@ -433,6 +433,10 @@ describe('manager devices: attacks on the keyring', () => {
     }
   })
 
+  // Real work, not waiting: 70 manager changes, each signing a revision and verifying the manager
+  // chain back to the genesis key, a chain that grows to the 64-certificate cap (a change costs
+  // about 6 ms at the start and 30 ms at the cap). That is about 1.5 s on an idle machine and 3 to
+  // 5 s on a loaded one, so the suite's 5 s default timed it out; nothing in it waits on a clock.
   test('the manager chain never locks at the certificate cap: it compacts, and heads follow it', async () => {
     const w = await world({ [NEW_REF]: '0.146.0' })
     try {
@@ -462,7 +466,7 @@ describe('manager devices: attacks on the keyring', () => {
     } finally {
       w.cleanup()
     }
-  })
+  }, 30_000)
 
   test('a genesis device that accepted a keyring never starts a new one', async () => {
     const w = await world()

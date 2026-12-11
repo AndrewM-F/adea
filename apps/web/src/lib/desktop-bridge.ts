@@ -104,14 +104,43 @@ export async function pickDesktopFiles(
     : []
 }
 
+type RendererStorageAnswer = {
+  wanted?: boolean
+  /** A shell that takes deltas names what it now holds, for the next delta to build on. */
+  revision?: string
+  delta?: number
+  /** The delta did not apply to what the shell holds: send the whole store. */
+  resync?: boolean
+} | null
+
+/** The delta message version this renderer sends (apps/desktop/shell/src/renderer-storage-carryover.ts). */
+const RENDERER_STORAGE_DELTA_VERSION = 1
+
+/** The keys set or removed going from `before` to `after`, or null when nothing changed. */
+function rendererStorageDelta(
+  before: Readonly<Record<string, string>>,
+  after: Readonly<Record<string, string>>
+): { set: Record<string, string>; remove: string[] } | null {
+  const set: Record<string, string> = {}
+  const remove = Object.keys(before).filter((key) => !Object.hasOwn(after, key))
+  for (const [key, value] of Object.entries(after)) if (before[key] !== value) set[key] = value
+  return remove.length === 0 && Object.keys(set).length === 0 ? null : { set, remove }
+}
+
 /**
  * Hands the window's `localStorage` to the shell while macOS and Windows still draw it with CEF,
  * so the first system-webview build can carry the device preferences over
  * (apps/desktop/shell/src/renderer-storage-carryover.ts). Sends now, every few minutes, and when
- * the window is hidden; stops as soon as the shell says it does not want snapshots, or fails.
+ * the window is hidden, but only when the store changed; stops as soon as the shell says it does
+ * not want snapshots, or fails. The first send is the whole store. A shell that answers with a
+ * `revision` and `delta: 1` then gets only the changed keys, and the whole store again when it
+ * asks to `resync`; any other shell keeps getting the whole store.
  */
 export function startRendererStorageCarryOver(target: Window = window): void {
-  const send = () => {
+  /** What the shell holds, as it last acknowledged, and the revision deltas build on. */
+  let held: Readonly<Record<string, string>> | undefined
+  let revision: string | undefined
+  const read = () => {
     const storage = target.localStorage
     const entries: Record<string, string> = {}
     for (let index = 0; index < storage.length; index += 1) {
@@ -119,10 +148,41 @@ export function startRendererStorageCarryOver(target: Window = window): void {
       const value = key === null ? null : storage.getItem(key)
       if (key !== null && value !== null) entries[key] = value
     }
-    return invoke<{ wanted?: boolean } | null>('renderer_storage_snapshot', {
-      origin: target.location.origin,
+    return entries
+  }
+  const acknowledge = (answer: RendererStorageAnswer, entries: Record<string, string>) => {
+    if (!answer?.wanted) return answer
+    held = entries
+    revision =
+      answer.delta === RENDERER_STORAGE_DELTA_VERSION && typeof answer.revision === 'string'
+        ? answer.revision
+        : undefined
+    return answer
+  }
+  const sendNow = async (): Promise<RendererStorageAnswer> => {
+    const origin = target.location.origin
+    const entries = read()
+    const changed = held === undefined ? undefined : rendererStorageDelta(held, entries)
+    if (changed === null) return { wanted: true }
+    if (changed && revision !== undefined) {
+      const answer = await invoke<RendererStorageAnswer>('renderer_storage_snapshot', {
+        origin,
+        delta: { version: RENDERER_STORAGE_DELTA_VERSION, baseRevision: revision, ...changed },
+      })
+      if (!answer?.wanted || answer.resync !== true) return acknowledge(answer, entries)
+    }
+    const answer = await invoke<RendererStorageAnswer>('renderer_storage_snapshot', {
+      origin,
       entries,
     })
+    return acknowledge(answer, entries)
+  }
+  // One send at a time, so each delta builds on the revision the one before it was answered with.
+  let last: Promise<unknown> = Promise.resolve()
+  const send = (): Promise<RendererStorageAnswer> => {
+    const next = last.then(sendNow)
+    last = next.catch(() => {})
+    return next
   }
   let interval: ReturnType<typeof setInterval> | undefined
   const stop = () => {

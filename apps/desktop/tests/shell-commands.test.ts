@@ -542,6 +542,12 @@ describe('desktop shell command surface', () => {
           entries: { rail: 'wide' },
         })
       ).toEqual({ ok: true, value: { wanted: false } })
+      expect(
+        await invoke('renderer_storage_snapshot', {
+          origin: 'http://127.0.0.1:4789',
+          delta: { version: 1, baseRevision: 'r1', set: { rail: 'narrow' }, remove: [] },
+        })
+      ).toEqual({ ok: true, value: { wanted: false } })
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

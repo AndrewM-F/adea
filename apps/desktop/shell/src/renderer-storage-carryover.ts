@@ -4,12 +4,17 @@
 // editor, terminal toolbar, shortcuts, sound) would otherwise reset on the first system-webview
 // launch.
 //
-// A CEF build saves a snapshot through the bridge (`renderer_storage_snapshot`). The first
+// A CEF build saves a snapshot through the bridge (`renderer_storage_snapshot`): the whole store
+// first, then (from a shell that answers with a `revision` and `delta: 1`) only the keys that
+// changed since that revision. A delta on another revision is refused with `resync`, and the
+// renderer sends the whole store again. A renderer that sends only whole stores, and a shell that
+// answers without `delta`, keep the whole-store exchange. The first
 // system-webview build passes it to the window as a main-frame preload, which fills the keys the
 // new store does not have yet, once. The snapshot never travels over the loopback server, so no
 // other local process can read it there, and it is removed a week after it was first applied.
 // IndexedDB (relay sessions, queued relay commands) is not carried: its keys are non-extractable,
 // and the relay pairs again.
+import { randomUUID } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -24,13 +29,31 @@ const MAX_ENTRIES = 2000
 /** Characters across keys and values: Chromium's per-origin `localStorage` quota. */
 const MAX_CHARACTERS = 5 * 1024 * 1024
 const KEEP_AFTER_APPLY_MS = 7 * 24 * 60 * 60 * 1000
+/** The delta message version this shell applies; the renderer sends deltas only after seeing it. */
+const RENDERER_STORAGE_DELTA_VERSION = 1
 
 type Snapshot = Readonly<{
   version: 1
   origin: string
   entries: Readonly<Record<string, string>>
   appliedAt?: number
+  /** Names this content for the renderer's next delta; absent in files older shells wrote. */
+  revision?: string
 }>
+
+/** The keys set or removed since the shell's `baseRevision`. */
+type RendererStorageDelta = Readonly<{
+  version: number
+  baseRevision: string
+  set: Readonly<Record<string, string>>
+  remove: readonly string[]
+}>
+
+export type RendererStorageAnswer =
+  | Readonly<{ wanted: false }>
+  | Readonly<{ wanted: true; revision: string; delta: typeof RENDERER_STORAGE_DELTA_VERSION }>
+  /** The delta does not apply to what the shell holds: send the whole store. */
+  | Readonly<{ wanted: true; resync: true }>
 
 /** The platforms whose window moves from CEF to the system webview. */
 const MOVING_PLATFORMS = new Set(['darwin', 'win32'])
@@ -58,11 +81,28 @@ export function parseRendererStorageEntries(value: unknown): Record<string, stri
   return parsed
 }
 
+/** A delta message, or a throw when it is not one this shell can read. */
+function parseRendererStorageDelta(value: unknown): RendererStorageDelta {
+  const delta = value as Partial<RendererStorageDelta> | null
+  if (
+    typeof delta !== 'object' ||
+    delta === null ||
+    typeof delta.version !== 'number' ||
+    typeof delta.baseRevision !== 'string' ||
+    !Array.isArray(delta.remove) ||
+    delta.remove.length > MAX_ENTRIES ||
+    delta.remove.some((key) => typeof key !== 'string')
+  )
+    throw new Error('invalid renderer storage')
+  return { ...delta, set: parseRendererStorageEntries(delta.set) } as RendererStorageDelta
+}
+
 function readSnapshot(path: string): Snapshot | undefined {
   try {
     const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<Snapshot> | null
     if (value?.version !== 1 || typeof value.origin !== 'string') return undefined
     if (value.appliedAt !== undefined && !Number.isFinite(value.appliedAt)) return undefined
+    if (value.revision !== undefined && typeof value.revision !== 'string') return undefined
     return { ...value, entries: parseRendererStorageEntries(value.entries) } as Snapshot
   } catch {
     return undefined
@@ -70,8 +110,10 @@ function readSnapshot(path: string): Snapshot | undefined {
 }
 
 /**
- * Saves the window's entries for the system-webview build. Answers whether this shell wants
- * snapshots at all, so the renderer stops sending them when it does not.
+ * Saves the window's entries for the system-webview build: the whole store (`entries`), or the
+ * keys changed since a revision this shell answered (`delta`). Answers whether this shell wants
+ * snapshots at all, so the renderer stops sending them when it does not, and the revision the next
+ * delta builds on.
  */
 export function saveRendererStorageSnapshot(
   input: Readonly<{
@@ -79,20 +121,35 @@ export function saveRendererStorageSnapshot(
     platform: string
     renderer: DesktopRenderer
     origin: string
-    entries: unknown
+    entries?: unknown
+    delta?: unknown
   }>
-): { wanted: boolean } {
+): RendererStorageAnswer {
   if (!wantsRendererStorageSnapshot(input.platform, input.renderer)) return { wanted: false }
-  const snapshot: Snapshot = {
-    version: 1,
-    origin: input.origin,
-    entries: parseRendererStorageEntries(input.entries),
+  const path = join(input.stateDir, RENDERER_STORAGE_SNAPSHOT_FILE)
+  let entries: Record<string, string>
+  if (input.delta === undefined) entries = parseRendererStorageEntries(input.entries)
+  else {
+    const delta = parseRendererStorageDelta(input.delta)
+    const saved = readSnapshot(path)
+    if (
+      delta.version !== RENDERER_STORAGE_DELTA_VERSION ||
+      !saved?.revision ||
+      saved.revision !== delta.baseRevision ||
+      saved.origin !== input.origin
+    )
+      return { wanted: true, resync: true }
+    const merged: Record<string, string> = { ...saved.entries }
+    for (const key of delta.remove) delete merged[key]
+    Object.assign(merged, delta.set)
+    if (delta.remove.length === 0 && Object.keys(delta.set).length === 0)
+      return { wanted: true, revision: saved.revision, delta: RENDERER_STORAGE_DELTA_VERSION }
+    entries = parseRendererStorageEntries(merged)
   }
-  writeFileAtomicSync(
-    join(input.stateDir, RENDERER_STORAGE_SNAPSHOT_FILE),
-    JSON.stringify(snapshot)
-  )
-  return { wanted: true }
+  const revision = randomUUID()
+  const snapshot: Snapshot = { version: 1, origin: input.origin, entries, revision }
+  writeFileAtomicSync(path, JSON.stringify(snapshot))
+  return { wanted: true, revision, delta: RENDERER_STORAGE_DELTA_VERSION }
 }
 
 /** JSON that stays inert inside an inline script. */

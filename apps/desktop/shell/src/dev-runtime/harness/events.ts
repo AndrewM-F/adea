@@ -305,86 +305,148 @@ export function createSessionEventLog(input: {
     return event
   }
 
-  type Records = Readonly<{
-    others: readonly StoredEvent[]
-    scoped: readonly StoredEvent[]
-    /** What the live records' journal lines take; compaction starts at COMPACT_RATIO times it. */
-    liveBytes: number
-  }>
+  /** One runtime session's records in this scope, in append order, with their projections. */
+  type SessionIndex = { records: StoredEvent[]; events: RuntimeEvent[] }
   /**
-   * The log as last read or written, with this scope's records projected once. Reads are served
-   * from it while the journal is unchanged; lines another writer appended (a host composed for
-   * another scope shares the file) are read and applied alone; anything else reads the whole file.
+   * The log as last read or written. This scope's records are projected once and indexed per
+   * runtime session, so an append reads its own session and never passes over the whole scope.
+   * Reads are served from it while the journal is unchanged; lines another writer appended (a host
+   * composed for another scope shares the file) are applied alone; anything else reads the whole
+   * file. The state is changed in place only once a line is durable (or, for a tail, on read; a
+   * read that fails discards the state).
    */
-  type Snapshot = Records & {
+  type Snapshot = {
     /** Where the records are: the journal, the legacy whole-file store, or nowhere yet. */
     source: 'journal' | 'legacy' | 'none'
     /** The legacy file's identity (device, inode, size, mtime) when read from it. */
     legacyIdentity?: string
-    /**
-     * `scoped` projected to the wire DTO, in order. The events are frozen and shared; the arrays are
-     * never handed out (reads return filtered copies), so they are not frozen: freezing a
-     * 5,000-element array cost about 1.6 ms per append.
-     */
-    projected: readonly RuntimeEvent[]
+    /** Other scopes' records, in append order (kept for compaction only). */
+    others: StoredEvent[]
+    /** This scope's records in append order, each with its frozen, shared projection. */
+    scoped: Map<StoredEvent, RuntimeEvent>
+    /** This scope's records by event id. */
+    byId: Map<string, StoredEvent[]>
+    /** This scope's records by runtime session. */
+    sessions: Map<string, SessionIndex>
+    /** What the live records' journal lines take; compaction starts at COMPACT_RATIO times it. */
+    liveBytes: number
+    /** `scoped` projected to the wire DTO, in order; built on demand and dropped on change. */
+    projected?: readonly RuntimeEvent[]
     replayable?: readonly RuntimeEvent[]
   }
-  const NO_RECORDS: Records = { others: [], scoped: [], liveBytes: 0 }
   let snapshot: Snapshot | undefined
+
+  function emptySnapshot(source: Snapshot['source'], legacyIdentity?: string): Snapshot {
+    return {
+      source,
+      ...(legacyIdentity === undefined ? {} : { legacyIdentity }),
+      others: [],
+      scoped: new Map(),
+      byId: new Map(),
+      sessions: new Map(),
+      liveBytes: 0,
+    }
+  }
+
+  const NO_EVENTS: readonly RuntimeEvent[] = []
+  const sessionEventsOf = (state: Snapshot, runtimeSessionId: string): readonly RuntimeEvent[] =>
+    state.sessions.get(runtimeSessionId)?.events ?? NO_EVENTS
+
+  /** Adds one record at the end; this scope's records are projected (and refused) here. */
+  function addRecord(state: Snapshot, record: StoredEvent): void {
+    state.liveBytes += bytesOf(record)
+    if (!sameScope(record.scope, input.scope)) {
+      state.others.push(record)
+      return
+    }
+    const event = projectionFor(record)
+    state.scoped.set(record, event)
+    const same = state.byId.get(record.eventId)
+    if (same) same.push(record)
+    else state.byId.set(record.eventId, [record])
+    let session = state.sessions.get(record.runtimeSessionId)
+    if (!session) {
+      session = { records: [], events: [] }
+      state.sessions.set(record.runtimeSessionId, session)
+    }
+    session.records.push(record)
+    session.events.push(event)
+    state.projected = undefined
+    state.replayable = undefined
+  }
+
+  /** Drops this scope's records with the given ids. */
+  function dropScoped(state: Snapshot, ids: ReadonlySet<string>): void {
+    const touched = new Set<string>()
+    for (const id of ids) {
+      for (const record of state.byId.get(id) ?? []) {
+        state.liveBytes -= bytesOf(record)
+        state.scoped.delete(record)
+        touched.add(record.runtimeSessionId)
+      }
+      state.byId.delete(id)
+    }
+    for (const runtimeSessionId of touched) {
+      const session = state.sessions.get(runtimeSessionId)!
+      const keep = session.records.map((record) => !ids.has(record.eventId))
+      session.records = session.records.filter((_, index) => keep[index])
+      session.events = session.events.filter((_, index) => keep[index])
+      if (session.records.length === 0) state.sessions.delete(runtimeSessionId)
+    }
+    if (touched.size > 0) {
+      state.projected = undefined
+      state.replayable = undefined
+    }
+  }
 
   /** Applies journal lines in order: each drops its scope's evicted records, then adds one. */
   function applyLines(
-    base: Records,
+    state: Snapshot,
     lines: readonly JournalLine[],
     bytes: readonly number[]
-  ): Records {
-    let others = [...base.others]
-    let scoped = [...base.scoped]
-    let liveBytes = base.liveBytes
+  ): Snapshot {
     lines.forEach(({ add, drop }, index) => {
       lineBytes.set(add, bytes[index]!)
-      const mine = sameScope(add.scope, input.scope)
       if (drop && drop.length > 0) {
         const evicted = new Set(drop)
-        const keep = (record: StoredEvent) => {
-          if (!evicted.has(record.eventId) || !sameScope(record.scope, add.scope)) return true
-          liveBytes -= bytesOf(record)
-          return false
-        }
-        if (mine) scoped = scoped.filter(keep)
-        else others = others.filter(keep)
+        if (sameScope(add.scope, input.scope)) dropScoped(state, evicted)
+        else
+          state.others = state.others.filter((record) => {
+            if (!evicted.has(record.eventId) || !sameScope(record.scope, add.scope)) return true
+            state.liveBytes -= bytesOf(record)
+            return false
+          })
       }
-      ;(mine ? scoped : others).push(add)
-      liveBytes += bytesOf(add)
+      addRecord(state, add)
     })
-    return { others, scoped, liveBytes }
+    return state
   }
 
-  function snapshotOf(
-    source: Snapshot['source'],
-    records: Records,
-    legacyIdentity?: string
-  ): Snapshot {
-    return {
-      ...records,
-      source,
-      ...(legacyIdentity === undefined ? {} : { legacyIdentity }),
-      projected: records.scoped.map(projectionFor),
-    }
+  /** Every live record, in the order a compaction writes them: other scopes' first. */
+  const allRecords = (state: Snapshot): StoredEvent[] => [...state.others, ...state.scoped.keys()]
+
+  /** A copy that can be changed while `state` stays as it is. */
+  function copyOf(state: Snapshot): Snapshot {
+    const copy = emptySnapshot(state.source, state.legacyIdentity)
+    for (const record of allRecords(state)) addRecord(copy, record)
+    copy.liveBytes = state.liveBytes
+    return copy
   }
+
+  const projectedOf = (state: Snapshot): readonly RuntimeEvent[] =>
+    (state.projected ??= [...state.scoped.values()])
 
   function legacySnapshot(): Snapshot {
     const stats = statSync(legacyFile, { bigint: true, throwIfNoEntry: false })
     const identity = stats ? `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}` : undefined
     if (snapshot && snapshot.source !== 'journal' && snapshot.legacyIdentity === identity)
       return snapshot
-    if (identity === undefined) return snapshotOf('none', NO_RECORDS)
-    const others: StoredEvent[] = []
-    const scoped: StoredEvent[] = []
-    for (const record of legacy.load().records)
-      (sameScope(record.scope, input.scope) ? scoped : others).push(record)
+    if (identity === undefined) return emptySnapshot('none')
+    const state = emptySnapshot('legacy', identity)
+    for (const record of legacy.load().records) addRecord(state, record)
     // The size is unknown until serialized; the first append's compaction computes it.
-    return snapshotOf('legacy', { others, scoped, liveBytes: 0 }, identity)
+    state.liveBytes = 0
+    return state
   }
 
   function current(): Snapshot {
@@ -400,9 +462,9 @@ export function createSessionEventLog(input: {
           return snapshot!
         case 'tail':
           if (read.lines.length === 0) return snapshot!
-          return (snapshot = snapshotOf('journal', applyLines(snapshot!, read.lines, read.bytes)))
+          return (snapshot = applyLines(snapshot!, read.lines, read.bytes))
         case 'reload':
-          return (snapshot = snapshotOf('journal', applyLines(NO_RECORDS, read.lines, read.bytes)))
+          return (snapshot = applyLines(emptySnapshot('journal'), read.lines, read.bytes))
         case 'missing':
           return (snapshot = legacySnapshot())
       }
@@ -415,8 +477,8 @@ export function createSessionEventLog(input: {
   }
 
   /** Writes every live record into a fresh journal, then removes the legacy file it replaces. */
-  function compact(records: Records): Records {
-    const all = [...records.others, ...records.scoped]
+  function compact(state: Snapshot): void {
+    const all = allRecords(state)
     const lines = all.map((record) => `{"add":${jsonOf(record)}}`)
     journal.rewrite(lines)
     let liveBytes = 0
@@ -426,7 +488,7 @@ export function createSessionEventLog(input: {
       liveBytes += bytes
     })
     removeLegacyFile(legacyFile)
-    return { ...records, liveBytes }
+    state.liveBytes = liveBytes
   }
 
   function latestSeqOf(
@@ -448,12 +510,9 @@ export function createSessionEventLog(input: {
     return latestText
   }
 
-  const rawEvents = (): readonly RuntimeEvent[] => current().projected
   const select = (runtimeSessionId: string, generation?: number): RuntimeEvent[] => {
-    const selected = rawEvents().filter(
-      (event) =>
-        event.runtimeSessionId === runtimeSessionId &&
-        (generation === undefined || event.generation === generation)
+    const selected = sessionEventsOf(current(), runtimeSessionId).filter(
+      (event) => generation === undefined || event.generation === generation
     )
     const replayable = assertUsageReplayable(selected)
     assertVisibleSummaryReplay(replayable)
@@ -463,7 +522,7 @@ export function createSessionEventLog(input: {
   const all = (): RuntimeEvent[] => {
     const state = current()
     if (!state.replayable) {
-      const records = assertUsageReplayable(state.projected)
+      const records = assertUsageReplayable(projectedOf(state))
       assertVisibleSummaryReplay(records)
       state.replayable = records
     }
@@ -483,14 +542,10 @@ export function createSessionEventLog(input: {
       }
     }
     const state = current()
-    const records = state.projected
-    assertUsageReplayable(
-      records.filter(
-        (event) =>
-          event.runtimeSessionId === sessionInput.runtimeSessionId &&
-          event.generation === sessionInput.generation
-      )
-    )
+    // Every admission check reads the appended event's own session only, so it is given that
+    // session's records (in append order) instead of the whole scope.
+    const records = sessionEventsOf(state, sessionInput.runtimeSessionId)
+    assertUsageReplayable(records.filter((event) => event.generation === sessionInput.generation))
     validateRuntimeResponseReferences(
       sessionInput.kind,
       sessionInput.payload,
@@ -612,25 +667,19 @@ export function createSessionEventLog(input: {
     // were appended): sequences are per session, so ordering by them across
     // sessions would drop a newly opened conversation's events, even the one
     // being appended, before an idle conversation's oldest ones.
-    const sessionEvents = records.filter(
-      (event) => event.runtimeSessionId === candidate.runtimeSessionId
-    )
+    if (candidate.runtimeSessionId !== sessionInput.runtimeSessionId)
+      throw new TypeError('event.runtimeSessionId: admission changed the runtime session')
     // The ids of this scope's records the bounds evict.
     const drop: string[] = []
-    if (sessionEvents.length + 1 > maxPerSession) {
-      for (const event of sessionEvents
+    if (records.length + 1 > maxPerSession) {
+      for (const event of records
         .toSorted(compareRetentionOrder)
-        .slice(0, sessionEvents.length + 1 - maxPerSession))
+        .slice(0, records.length + 1 - maxPerSession))
         drop.push(event.eventId)
     }
     const evicted = new Set(drop)
-    let excess =
-      (evicted.size === 0
-        ? records.length
-        : records.reduce((count, event) => count + (evicted.has(event.eventId) ? 0 : 1), 0)) +
-      1 -
-      maxTotal
-    for (const event of records) {
+    let excess = state.scoped.size - evicted.size + 1 - maxTotal
+    for (const event of state.scoped.values()) {
       if (excess <= 0) break
       if (evicted.has(event.eventId)) continue
       drop.push(event.eventId)
@@ -642,28 +691,31 @@ export function createSessionEventLog(input: {
     const json = jsonOf(stored)
     const line =
       drop.length > 0 ? `{"add":${json},"drop":${JSON.stringify(drop)}}` : `{"add":${json}}`
-    let next = applyLines(state, [{ add: stored, drop }], [line.length + 1])
+    const added: JournalLine = { add: stored, drop }
     // Projected before anything is written, so a record that cannot be read back is never stored.
-    let nextSnapshot = snapshotOf('journal', next)
+    projectionFor(stored)
     if (state.source !== 'journal') {
-      // The first write: start the journal from everything held, migrating a legacy file.
-      next = compact(next)
-      nextSnapshot = { ...nextSnapshot, liveBytes: next.liveBytes }
+      // The first write: start the journal from everything held, migrating a legacy file. It is
+      // built on a copy, so a failed write leaves the state as it was.
+      const next = applyLines(copyOf(state), [added], [line.length + 1])
+      compact(next)
+      next.source = 'journal'
+      delete next.legacyIdentity
+      snapshot = next
     } else {
       // A streamed delta is superseded by its message, whose durable append flushes every line
       // before it; syncing each token stalled the main thread.
       journal.append(line, { durable: candidate.kind !== 'turn.assistant_delta' })
-      if (journal.size() > compactMinBytes && journal.size() > COMPACT_RATIO * next.liveBytes) {
+      applyLines(state, [added], [line.length + 1])
+      if (journal.size() > compactMinBytes && journal.size() > COMPACT_RATIO * state.liveBytes) {
         try {
-          next = compact(next)
-          nextSnapshot = { ...nextSnapshot, liveBytes: next.liveBytes }
+          compact(state)
         } catch {
           // The event is appended and durable; the journal is still whole and the next append
           // compacts again. Failing here would report a stored event as refused.
         }
       }
     }
-    snapshot = nextSnapshot
     for (const cb of subscribers.get(candidate.runtimeSessionId) ?? []) cb(candidate)
     return candidate
   }
