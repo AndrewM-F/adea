@@ -12,6 +12,7 @@ import {
   npmPackageOfPath,
   resolveHarnessUpdate,
   runHarnessUpdate,
+  targetHarnessUpdate,
   unchangedUpdateNotice,
 } from '../shell/src/dev-runtime/harness/update'
 
@@ -102,9 +103,10 @@ describe('the update command for an install', () => {
     expect(update?.argv).toEqual(['/Users/a/.volta/bin/volta', 'install', '@openai/codex@latest'])
   })
 
-  test('a mise npm tool upgrades through mise, bumping its pin and pruning the old version', () => {
+  test('a mise npm tool is pinned to the newest version globally, then the old one is pruned', () => {
     // Pi installed with `mise use -g npm:@earendil-works/pi-coding-agent@1.6.1`: mise owns the
-    // version folder and the exact pin in its config, so Pi's own `update` changes nothing.
+    // version folder and the exact pin in its config, so Pi's own `update` changes nothing, and
+    // `mise upgrade --global` skips a tool no global config names and trusts an hour-old list.
     const update = resolveHarnessUpdate({
       executable:
         '/Users/a/.local/share/mise/installs/npm-earendil-works-pi-coding-agent/1.6.1/node_modules/.bin/pi',
@@ -113,18 +115,36 @@ describe('the update command for an install', () => {
     })
     expect(update?.plan).toEqual({
       manager: 'mise',
-      command: 'mise upgrade --global --bump --prune npm:@earendil-works/pi-coding-agent',
+      command: 'mise use --global --pin npm:@earendil-works/pi-coding-agent@latest',
     })
     expect(update?.argv).toEqual([
       '/Users/a/.local/bin/mise',
-      'upgrade',
+      'use',
       '--global',
-      '--bump',
-      '--prune',
-      'npm:@earendil-works/pi-coding-agent',
+      '--pin',
+      'npm:@earendil-works/pi-coding-agent@latest',
+    ])
+    expect(update?.env).toEqual({ MISE_FETCH_REMOTE_VERSIONS_CACHE: '0' })
+    expect(update?.cleanup).toEqual([
+      ['/Users/a/.local/bin/mise', 'prune', 'npm:@earendil-works/pi-coding-agent'],
     ])
     expect(update?.pathDirs).toContain('/Users/a/.local/bin')
     expect(update?.npmPackage).toBe('@earendil-works/pi-coding-agent')
+
+    // With the registry's newest version known, mise is told it by name.
+    const targeted = update && targetHarnessUpdate(update, '1.10.2')
+    expect(targeted?.argv.at(-1)).toBe('npm:@earendil-works/pi-coding-agent@1.10.2')
+    expect(targeted?.plan.command).toBe(
+      'mise use --global --pin npm:@earendil-works/pi-coding-agent@1.10.2'
+    )
+    expect(update && targetHarnessUpdate(update, undefined)).toBe(update)
+    expect(update && targetHarnessUpdate(update, '1.0.0; rm -rf /')).toBe(update)
+  })
+
+  test('only a mise update is aimed at a named version', () => {
+    const plan = { manager: 'npm', command: 'npm install -g x@latest' } as const
+    const update = { plan, argv: ['/usr/bin/npm', 'install', '-g', 'x@latest'], pathDirs: [] }
+    expect(targetHarnessUpdate(update, '2.0.0')).toBe(update)
   })
 
   test('a mise tool with no npm request is left alone rather than handed to its own updater', () => {
@@ -252,7 +272,7 @@ describe('the update command for an install', () => {
         'Pi',
         '1.6.1'
       )
-    ).toContain('mise kept the configured version')
+    ).toContain('mise kept the version a project mise.toml pins')
   })
 })
 
@@ -281,6 +301,28 @@ describe('running an update', () => {
     } finally {
       rmSync(ok.dir, { recursive: true, force: true })
       rmSync(bad.dir, { recursive: true, force: true })
+    }
+  })
+
+  test('clean-up runs after the update with its env, and its failure never fails the update', async () => {
+    const tool = fakeProgram(
+      'echo "$MISE_FETCH_REMOTE_VERSIONS_CACHE" > "$(dirname "$0")/env"\nexit 0'
+    )
+    const prune = fakeProgram('exit 4')
+    try {
+      await runHarnessUpdate({
+        plan: { manager: 'mise', command: 'mise use --global --pin npm:x@latest' },
+        argv: [tool.path, 'use', '--global', '--pin', 'npm:x@latest'],
+        pathDirs: [],
+        env: { MISE_FETCH_REMOTE_VERSIONS_CACHE: '0' },
+        cleanup: [[prune.path, 'prune', 'npm:x']],
+      })
+      expect(tool.argv()).toBe('use --global --pin npm:x@latest')
+      expect(readFileSync(join(tool.dir, 'env'), 'utf8').trim()).toBe('0')
+      expect(prune.argv()).toBe('prune npm:x')
+    } finally {
+      rmSync(tool.dir, { recursive: true, force: true })
+      rmSync(prune.dir, { recursive: true, force: true })
     }
   })
 

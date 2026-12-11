@@ -6,11 +6,11 @@
 // `Caskroom`, a mise tool under `installs/`, a volta tool under its image, a distro package under
 // `/usr/lib`, and anything else is the vendor's own binary, which updates itself. The update is one
 // fixed-argv child (`bun add -g <package>@latest`, `npm install -g …`, `pnpm add -g …`,
-// `yarn global add …`, `brew upgrade …`, `mise upgrade …`, `volta install …`, `pacman -S …`,
+// `yarn global add …`, `brew upgrade …`, `mise use -g …`, `volta install …`, `pacman -S …`,
 // `<harness> update`); nothing a caller sends reaches the command line, and only the exit code and
 // a fixed failure category cross back — never subprocess output.
 //
-// An update leaves no second copy behind: mise replaces the version it installed (`--prune`), brew
+// An update leaves no second copy behind: mise prunes the version no config uses any more, brew
 // cleans its old Cellar version, and the npm-family managers replace the package in place. Adea
 // never copies a harness, so there is no Adea-owned backup to grow.
 //
@@ -67,6 +67,10 @@ export type ResolvedHarnessUpdate = Readonly<{
   latestSource?: string
   /** The harness this install belongs to; its rescan after the update probes only it. */
   harnessId?: string
+  /** Extra environment for every command of this update. */
+  env?: Readonly<Record<string, string>>
+  /** Clean-up commands run after the update succeeds; their failure never fails the update. */
+  cleanup?: readonly (readonly string[])[]
 }>
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000
@@ -260,10 +264,14 @@ export function resolveHarnessUpdate(input: {
   }
 
   // mise keeps each tool in its own version folder (`installs/<tool>/<version>`). Only mise may move
-  // the pin its config holds, including an exact one (`--bump`), and only `--prune` removes the
-  // version it replaced instead of leaving it on disk. A tool whose request Adea cannot name (a
-  // non-npm backend) stays unoffered: its own updater would write into a folder mise owns, which is
-  // how a "successful" update changes nothing.
+  // the pin its config holds. `mise upgrade --global` is not enough: its `latest` skips any release
+  // younger than `minimum_release_age` (24 hours by default), skips a tool no global config names,
+  // and trusts a version list cached for an hour, so it exits 0 with nothing newer. `mise use
+  // --global --pin` with the version named outright (the registry's newest, which is what Settings
+  // offered; see `targetHarnessUpdate`) writes it to the global config and installs it; `mise prune`
+  // then removes the old version unless another config still uses it. A tool whose request Adea
+  // cannot name (a non-npm backend) stays unoffered: its own updater would write into a folder mise
+  // owns, which is how a "successful" update changes nothing.
   const mise = executable.match(/^(.*\/mise)\/installs\/([^/]+)\/[^/]+\//)
   if (mise) {
     if (!mise[2]!.startsWith('npm-') || !spec?.npmPackage) return undefined
@@ -281,13 +289,16 @@ export function resolveHarnessUpdate(input: {
       exists
     )
     const tool = `npm:${spec.npmPackage}`
-    const args = ['upgrade', '--global', '--bump', '--prune', tool]
+    const args = ['use', '--global', '--pin', `${tool}@latest`]
     return {
       plan: { manager: 'mise', command: `mise ${args.join(' ')}` },
       argv: [found.program, ...args],
       pathDirs: dirsOf(found.dir, home && `${home}/.local/bin`, ...HOMEBREW_BINS, ...SYSTEM_BINS),
       npmPackage: spec.npmPackage,
       latestSource: spec.npmPackage,
+      // `@latest` (with no known newest version) must read the registry now, not an hour-old list.
+      env: { MISE_FETCH_REMOTE_VERSIONS_CACHE: '0' },
+      cleanup: [[found.program, 'prune', tool]],
     }
   }
 
@@ -369,7 +380,7 @@ export function unchangedUpdateNotice(
   const reason = {
     brew: 'Homebrew has no newer build yet.',
     bun: 'bun installed nothing newer.',
-    mise: 'mise kept the configured version; a project or global pin may hold it back.',
+    mise: 'mise kept the version a project mise.toml pins; update that pin to move it.',
     npm: 'npm installed nothing newer for this package.',
     pacman: 'pacman has no newer package yet.',
     pnpm: 'pnpm installed nothing newer.',
@@ -380,13 +391,52 @@ export function unchangedUpdateNotice(
   return `${plan.command} finished, but ${harnessName} is still ${version}: ${reason[plan.manager]}`
 }
 
-/** Runs the update and resolves when it exits 0; rejects with a classified error otherwise. */
-export function runHarnessUpdate(
+/**
+ * The update aimed at one known version. mise is told the registry's newest version by name, so
+ * neither its cached version list nor its release-age filter on `latest` can hold it back. Any
+ * other manager, or a version that is not a plain release number, keeps the update as resolved.
+ */
+export function targetHarnessUpdate(
+  update: ResolvedHarnessUpdate,
+  version: string | undefined
+): ResolvedHarnessUpdate {
+  if (
+    update.plan.manager !== 'mise' ||
+    !version ||
+    !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)
+  )
+    return update
+  const pinned = (arg: string) =>
+    arg.endsWith('@latest') ? `${arg.slice(0, -'latest'.length)}${version}` : arg
+  const argv = update.argv.map(pinned)
+  return {
+    ...update,
+    argv,
+    plan: { ...update.plan, command: `mise ${argv.slice(1).join(' ')}` },
+  }
+}
+
+/**
+ * Runs the update and resolves when it exits 0; rejects with a classified error otherwise. Its
+ * clean-up commands run afterwards, and a failed clean-up leaves the update successful.
+ */
+export async function runHarnessUpdate(
   update: ResolvedHarnessUpdate,
   options: { timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}
 ): Promise<void> {
+  await runUpdateCommand(update, update.argv, options)
+  for (const argv of update.cleanup ?? []) {
+    await runUpdateCommand(update, argv, options).catch(() => undefined)
+  }
+}
+
+function runUpdateCommand(
+  update: ResolvedHarnessUpdate,
+  argv: readonly string[],
+  options: { timeoutMs?: number; env?: NodeJS.ProcessEnv }
+): Promise<void> {
   const env = options.env ?? process.env
-  const [program, ...args] = update.argv
+  const [program, ...args] = argv
   if (!program) return Promise.reject(devError('invalid_state', 'the update has no command'))
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, {
@@ -410,6 +460,7 @@ export function runHarnessUpdate(
         CI: '1',
         NONINTERACTIVE: '1',
         HOMEBREW_NO_ENV_HINTS: '1',
+        ...update.env,
       }),
     })
     // Classify a bounded tail; no subprocess text crosses the runtime boundary.

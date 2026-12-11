@@ -177,7 +177,12 @@ import { createCredentialVault, type CredentialVault } from './vault'
 import { registerConnectionsRuntime, type ConnectionsRuntime } from './connections/register'
 import { workspaceAuditFile } from './connections/store'
 import { harnessFamilySpec } from './discovery/families'
-import { createLatestVersionCache, resolveHarnessUpdate, runHarnessUpdate } from './harness/update'
+import {
+  createLatestVersionCache,
+  resolveHarnessUpdate,
+  runHarnessUpdate,
+  targetHarnessUpdate,
+} from './harness/update'
 import { createGitRemoteEnvResolver } from './connections/transport-env'
 import { createPiSessionResolver } from './pi-sessions/resolver'
 import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
@@ -547,7 +552,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           latest: (source) => latestVersions.read(source),
           refreshLatest: (sources) => latestVersions.refresh(sources),
           run: async (update) => {
-            await runHarnessUpdate(update)
+            await runHarnessUpdate(
+              targetHarnessUpdate(
+                update,
+                update.latestSource ? latestVersions.read(update.latestSource) : undefined
+              )
+            )
             if (update.latestSource) latestVersions.forget(update.latestSource)
             await harness?.rescan(update.harnessId)
             if (update.latestSource) await latestVersions.refresh([update.latestSource])
