@@ -8,6 +8,7 @@ import {
   colorTileUrl,
   glyphTileUrl,
   harnessTileUrl,
+  logoNeedsTile,
   type ColorSvgIcon,
   type GlyphTile,
   type TileAppearance,
@@ -107,6 +108,9 @@ export function HarnessMark(props: {
     if (!lookup) return undefined
     const mode = appearance()
     const icon = lookup.colorIcon(props.harnessId, mode)
+    // A logo that would vanish on this surface (white-only in light mode) shows on its tile.
+    if (icon && logoNeedsTile(props.harnessId, mode))
+      return colorTileUrl(props.harnessId, icon, mode)
     if (icon) return colorIconUrl(props.harnessId, icon, mode)
     // An app with no logo shows its tile, small: the glyph alone would read as a plain icon.
     const glyph = lookup.glyph(props.harnessId)

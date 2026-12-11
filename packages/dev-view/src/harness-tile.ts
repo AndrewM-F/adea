@@ -19,6 +19,8 @@ const colors = tileColors as Readonly<{
   gloss: string
   /** Apps whose only logo is a dark one: their tile keeps the light surface in dark mode too. */
   lightSurface: readonly string[]
+  /** Apps whose only logo is a white one: their tile keeps the dark surface in light mode too. */
+  darkSurface: readonly string[]
   surface: Readonly<Record<TileAppearance, TileSurface>>
   harnesses: Readonly<Record<string, TileColors>>
 }>
@@ -103,6 +105,21 @@ const escape = (value: string) =>
 
 const urls = new Map<string, string>()
 
+/** The surface `appId`'s logo needs: its own (light- or dark-only logo) or the appearance's. */
+function tileSurface(appId: string, appearance: TileAppearance): TileAppearance {
+  if (colors.lightSurface.includes(appId)) return 'light'
+  if (colors.darkSurface.includes(appId)) return 'dark'
+  return appearance
+}
+
+/**
+ * Whether `appId`'s logo would vanish drawn bare in `appearance` (a dark-only logo in dark mode, a
+ * white-only one in light mode): such a mark shows on its tile instead.
+ */
+export function logoNeedsTile(appId: string, appearance: TileAppearance): boolean {
+  return tileSurface(appId, appearance) !== appearance
+}
+
 /** A data URL for a full-colour icon without a tile (for menus, lists, and pane headers). */
 export function colorIconUrl(
   appId: string,
@@ -127,7 +144,7 @@ export function colorTileUrl(
   const key = `tile|${appearance}|${appId}`
   const cached = urls.get(key)
   if (cached) return cached
-  const surface = colors.surface[colors.lightSurface.includes(appId) ? 'light' : appearance]
+  const surface = colors.surface[tileSurface(appId, appearance)]
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">` +
     `<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1">` +
