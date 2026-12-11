@@ -279,7 +279,7 @@ bypass literal scans.
 
 ### Shared UI reconciliation inventory
 
-[The traceability inventory](https://adea.dev/docs/reference/adea/) extends this ledger
+The traceability inventory extends this ledger
 and the pinned source manifest for the donor-first shared UI migration. It is an
 in-progress inventory, not a replacement architecture or a completion certificate.
 It records inspection bases, issue/PR coverage and retrieval limits, accepted
@@ -316,7 +316,7 @@ peers. These findings are tracked separately from donor adoption.
 
 ### Shared migration continuation (2026-09-30)
 
-The `migrationContinuation` section of [the existing inventory](https://adea.dev/docs/reference/adea/)
+The `migrationContinuation` section of the existing inventory
 records current implementation and acceptance separately from the historical
 reference snapshot. Adea [#811](https://github.com/adea-ai/adea/issues/811) requires
 shared primitives and reusable compositions throughout the app;
@@ -904,7 +904,7 @@ NOTICE obligation changed, only paths.
   `dev-runtime/project-session/register.ts` with run history in
   `dev-runtime/harness/runs.ts`, and the PR/checks/work-item UI is
   `packages/dev-view/src/source-control-app/**` (#1003). The full report with
-  per-file evidence is [the drift report](https://adea.dev/docs/reference/adea/).
+  per-file evidence is the drift report.
 - Adea now consumes `@adea-ai/ui` 0.110.0, which publishes the shared Tree
   (`components/composites/tree`), CatalogBrowser, appearance-editor, and the
   conversation paste-token/atomic-composer/transcript-composition entries the

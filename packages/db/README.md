@@ -42,7 +42,7 @@ user IDs or workspace foreign keys.
 Verified completion needs trusted delete and read-check receipts for every required coverage kind.
 Durable holds, deletion authority, and cleanup receipts live in `retention_*` tables
 (migration 0053). `src/retention-cleanup.ts` composes the gate over them. Both are described
-in the [retention policy guide](https://adea.dev/docs/reference/adea/).
+in the [retention policy guide](https://adea.dev/docs/reference/adea/retention/).
 
 ## Migration workflow
 
@@ -74,7 +74,7 @@ The root and package integration runners build the `types` and `auth` packages
 before running the database tests, so a fresh checkout needs no previous
 workspace build.
 
-Migration 0039 is the [relay retention expansion phase](https://adea.dev/docs/reference/adea/).
+Migration 0039 is the relay retention expansion phase.
 It adds a nullable purge marker, partial expiry index and expiry constraint before
 the matching application declaration/operator deploys. During this short staged
 rollout the generated snapshot is ahead of the runtime declaration: integrate
@@ -86,15 +86,15 @@ Production rollback is forward-only: deploy an application rollback while the ex
 compatible, then add a reviewed corrective migration. Point-in-time restore is for data-loss
 recovery, not routine schema rollback.
 
-Workspace migrations 0040/0041 are the [workspace schema expansion phase](https://adea.dev/docs/reference/adea/). They precede application use of personal identity/deletion metadata. Their snapshots preserve retention0039's expansion; runtime declarations remain staged ahead of activation. Do not generate migrations from an older declaration that would remove these columns or constraints. Verify production migration history/catalog before landing the matching application.
+Workspace migrations 0040/0041 are the workspace schema expansion phase. They precede application use of personal identity/deletion metadata. Their snapshots preserve retention0039's expansion; runtime declarations remain staged ahead of activation. Do not generate migrations from an older declaration that would remove these columns or constraints. Verify production migration history/catalog before landing the matching application.
 
-Migration 0042 adds the [workspace lead and direct-topic foundations](https://adea.dev/docs/reference/adea/).
+Migration 0042 adds the workspace lead and direct-topic foundations.
 It preserves the staged 0041 schema and all legacy identities, history and audiences.
 Apply it before the new lead/topic API callers; a designation or canonical message
 is not model readiness or execution acceptance.
 
 Migration 0045 adds the Agent `revision` that presentation and placement edits check before
-writing; see the [lead identity evidence](https://adea.dev/docs/reference/adea/).
+writing; see the lead identity evidence.
 It is additive with a default of zero. Apply it before callers that send `expectedRevision`:
 until every writer checks the revision, a pre-0045 writer can edit without advancing it, so
 complete the rollout before relying on conflicts.
@@ -211,7 +211,7 @@ which lock the project row first and the project's channels in id order, then
 compare-and-swap each channel `version`, so a concurrent write rolls the whole
 transaction back instead of losing an update.
 
-Migration `0048_graceful_prima` follows `0047_requested_role_model_selections` in the current `main` journal. It is expand-only and adds the `channel_archive_source` enum, `channels.archive_source`, positive `projects.version`, and `management_authority_consumptions` with its checks, workspace foreign key and index. The group-participation migrations follow it at 0049 and 0050. `db:verify` validates the journal and SQL against an isolated target; local verification does not establish production migration history or live Control Plane qualification. See [`docs/plans/m14-03-management-action-contract.md`](https://adea.dev/docs/reference/adea/).
+Migration `0048_graceful_prima` follows `0047_requested_role_model_selections` in the current `main` journal. It is expand-only and adds the `channel_archive_source` enum, `channels.archive_source`, positive `projects.version`, and `management_authority_consumptions` with its checks, workspace foreign key and index. The group-participation migrations follow it at 0049 and 0050. `db:verify` validates the journal and SQL against an isolated target; local verification does not establish production migration history or live Control Plane qualification. See [Management operations](https://adea.dev/docs/reference/adea/management-operations/).
 
 Migration `0052_lead_handoff_target` is additive and nullable only. It adds the exact direct session a lead turn coordinates (`lead_turn_intents.handoff_target_session_id`, `handoff_target_generation`, `handoff_target_task_id` and the `handoff_target_attempt` ordinal), a check that the four are all set or all null, and a partial unique index so one workspace channel holds at most one intent per target session, generation and attempt. A fresh request for a context whose newest runtime completed or failed admits a successor with the next attempt and leaves the predecessor untouched; any other runtime state recovers the retained request. A target is retained only for requests carried by the authenticated desktop-host channel.
 
@@ -312,7 +312,7 @@ tables before classification. It holds them until the migration transaction
 commits, preventing an old-runtime roster or authority write from racing the
 withdrawal and trigger installation. The reproducible synthetic qualification
 and measured lock observations are in
-[`docs/evidence/m18-1222-legacy-audience-quarantine-qualification.md`](https://adea.dev/docs/reference/adea/).
+`docs/evidence/m18-1222-legacy-audience-quarantine-qualification.md`.
 
 The migration's table-lock order can deadlock with an older writer that holds a
 membership write lock and later requests a channel write lock. The scratch

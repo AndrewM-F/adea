@@ -242,7 +242,7 @@ The v2 fenced body carries `authorityRevision`, `canonicalActorPrincipalId`, `sc
 locks as the unfenced evidence. They are disclosed only through the existing signed, scoped reader. The CP
 consumer may observe with them and may cancel only as the original actor. Its prepare, dispatch, resume and
 publication paths refuse fenced results. The typed consumer proposal and the immutable producer fixtures are in
-[m18-01-3-cp-consumer-proposal.md](https://adea.dev/docs/reference/adea/).
+`m18-01-3-cp-consumer-proposal.md`.
 
 ### Remaining CP obligations
 
@@ -269,7 +269,7 @@ publication paths refuse fenced results. The typed consumer proposal and the imm
 
 A joined source-level proof of the v2 consumer contract (retained identity, uncertain-effect refusal across
 restart and retry, and unknown, stale or unavailable evidence) runs against a pinned control-plane revision.
-It is recorded in [m18-01-3-joined-consumer-proof.md](https://adea.dev/docs/reference/adea/) and is not a
+It is recorded in `m18-01-3-joined-consumer-proof.md` and is not a
 production qualification.
 
 The two CP changes that gate fenced reads (the split evidence gate and fence-only acceptance) are

@@ -2,13 +2,13 @@
 
 The native shell's half of the desktop sign-in handoff: what it accepts, what it
 stores, and what it refuses. The cloud half (endpoints, the auth service, digest
-storage) lives in [Authentication boundary](https://adea.dev/docs/reference/adea/); this page is
+storage) lives in [Authentication boundary](https://adea.dev/docs/reference/adea/authentication/); this page is
 the contract to read before touching the desktop flows in
 `packages/auth/src/desktop.ts`, the shell command family in
 `apps/desktop/shell/src/commands.ts`, or the client runtime in
 `apps/web/src/lib/desktop-runtime.ts`.
 
-[ADR 0011](https://adea.dev/docs/reference/adea/) adds the
+[ADR 0011](https://adea.dev/docs/decisions/adea/adr-043-unified-workspace-projects/) adds the
 membership-checked device workspace scope for the Dev runtime (see
 [Device workspace scope](#device-workspace-scope)). It does not change the
 sign-in handoff below.
