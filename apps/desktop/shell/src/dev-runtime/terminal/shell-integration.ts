@@ -882,7 +882,7 @@ function sanitize(text: string): string {
 
 /** The sequence the renderer receives for one verified event. */
 export function encodeVerifiedEvent(
-  event: VerifiedShellEvent | Readonly<{ kind: 'W'; payload: string }>
+  event: VerifiedShellEvent | Readonly<{ kind: 'W' | 'F'; payload: string }>
 ): Uint8Array {
   return textEncoder.encode(`\x1b]6974;${event.kind};${sanitize(event.payload)}\x07`)
 }
@@ -928,6 +928,9 @@ export function encodeShellState(
       encodeVerifiedEvent({ kind: 'A', payload: '' }),
       encodeVerifiedEvent({ kind: 'C', payload: running })
     )
+  // The process in front of the shell (from Core, not the wrapper), after the command it ran.
+  const foreground = latest.get(FOREGROUND_STATE_KEY)
+  if (foreground !== undefined) parts.push(encodeVerifiedEvent({ kind: 'F', payload: foreground }))
   const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
   let offset = 0
   for (const part of parts) {
@@ -951,6 +954,8 @@ export function initialShellState(input: {
   branch?: string | undefined
   /** Live foreground command running in the shell (e.g. recovered from Core after a restart). */
   command?: string | undefined
+  /** The name of the process in front of the shell now, as Core reports it. */
+  foreground?: string | undefined
 }): Map<string, string> {
   const state = new Map<string, string>([
     ['S', `${input.shell};${input.promptMode}`],
@@ -958,8 +963,15 @@ export function initialShellState(input: {
   ])
   if (input.branch) state.set('G', input.branch)
   if (input.command) state.set(RUNNING_COMMAND_KEY, input.command)
+  if (input.foreground) state.set(FOREGROUND_STATE_KEY, input.foreground)
   return state
 }
+
+/**
+ * Where the state map keeps the name of the process in the terminal's foreground (Core's report,
+ * sent to the renderer as F): kept apart from the shell's own events, which never set it.
+ */
+export const FOREGROUND_STATE_KEY = 'F'
 
 /** Where the state map keeps the command running now, from its start (C) to its end (D or A). */
 const RUNNING_COMMAND_KEY = 'C'

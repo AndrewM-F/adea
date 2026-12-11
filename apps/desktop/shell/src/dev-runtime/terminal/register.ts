@@ -44,6 +44,8 @@ import {
   createShellEventFilter,
   createShellIntegration,
   encodeShellState,
+  encodeVerifiedEvent,
+  FOREGROUND_STATE_KEY,
   initialShellState,
   integratedShell,
   isAbsoluteCwd,
@@ -484,6 +486,7 @@ export function registerTerminalRuntime(
       cwd,
       branch: guest ? undefined : readGitBranch(cwd),
       command: foregroundProgramLabel(entry.core),
+      foreground: foregroundProgramLabel(entry.core),
     })
     terminalShellState.set(entry.terminalId, seeded)
     return seeded
@@ -594,6 +597,34 @@ export function registerTerminalRuntime(
     inputAuthorities.delete(terminalId)
   })
 
+  // The process in front of a terminal's shell (lazygit behind an `lg` alias, the editor `git
+  // commit` opens): Core sees it, the shell's command line cannot. Its name goes to each pane
+  // showing the terminal as a verified F event, and into the state a pane attaching later is sent.
+  const terminalForegrounds = new Map<string, string>()
+  backend.onForeground((notice) => {
+    if (terminalForegrounds.get(notice.terminalId) === notice.program) return
+    if (notice.program) terminalForegrounds.set(notice.terminalId, notice.program)
+    else terminalForegrounds.delete(notice.terminalId)
+    const known = terminalShellState.get(notice.terminalId)
+    if (known) {
+      if (notice.program) known.set(FOREGROUND_STATE_KEY, notice.program)
+      else known.delete(FOREGROUND_STATE_KEY)
+    }
+    const bytes = encodeVerifiedEvent({ kind: 'F', payload: notice.program ?? '' })
+    for (const state of readSessions.values()) {
+      if (state.terminalId !== notice.terminalId || state.generation !== notice.generation) continue
+      const sequence = state.nextSequence.toString()
+      state.nextSequence += 1n
+      // Host bytes: the renderer's acknowledgement of them returns no credit to Core.
+      state.outputCredit.append(bytes.byteLength, 0)
+      try {
+        state.session.send({ type: 'data', sequence, bytes })
+      } catch {
+        stopReadSession(state)
+      }
+    }
+  })
+
   const exitObservers = new Set<
     (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
   >()
@@ -639,6 +670,7 @@ export function registerTerminalRuntime(
     inputAuthorities.delete(terminalId)
     terminalCwds.delete(terminalId)
     terminalShellState.delete(terminalId)
+    terminalForegrounds.delete(terminalId)
     try {
       integration()?.forget(terminalId)
     } catch {

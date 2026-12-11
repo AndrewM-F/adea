@@ -15,6 +15,7 @@ import {
   type CoreStreamClose,
   type CoreTerminal,
 } from '../../herdr-core'
+import { foregroundProgramLabel } from './foreground-program-label'
 import { terminalAppearanceEnv } from './terminal-appearance'
 
 const LABEL = {
@@ -71,6 +72,13 @@ export type TerminalStatusNotice = Readonly<{
   terminalId: string
   generation: number
   status: AgentStatus
+}>
+
+/** The process in a terminal's foreground: its name, or undefined while its shell is in front. */
+export type TerminalForegroundNotice = Readonly<{
+  terminalId: string
+  generation: number
+  program: string | undefined
 }>
 
 function agentStatusFrom(raw: Readonly<Record<string, unknown>>): AgentStatus | undefined {
@@ -163,6 +171,11 @@ export type TerminalBackend = {
   /** A terminal got a new process (a kept shell replaced a lost program): old-generation work must stop. */
   onGenerationChange(callback: (terminalId: string, generation: number) => void): () => void
   /**
+   * The process in a terminal's foreground changed: `program` names it (its executable's name only,
+   * never its arguments), undefined once the terminal's own program (its shell) is in front again.
+   */
+  onForeground(callback: (notice: TerminalForegroundNotice) => void): () => void
+  /**
    * How many Adea terminals Core keeps running for another scope: a workspace or account this
    * device is not showing now. They are left running (switching workspaces never ends a session's
    * shells) and come back when that workspace is opened again; this only counts them.
@@ -208,6 +221,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   const generations = new Map<string, number>()
   const exitObservers = new Set<(exit: TerminalExit) => void>()
   const statusObservers = new Set<(notice: TerminalStatusNotice) => void>()
+  const foregroundObservers = new Set<(notice: TerminalForegroundNotice) => void>()
   const generationObservers = new Set<(terminalId: string, generation: number) => void>()
   const viewers = new Map<string, Set<{ stream: CoreAttachStream; cols: number; rows: number }>>()
   const silent = new Map<string, Promise<CoreAttachStream>>()
@@ -345,6 +359,20 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   const stopMirror = core.onTerminals(observeProcesses)
   observeProcesses()
   const stopEvents = core.onEvent((event) => {
+    if (event.type === 'foreground') {
+      const record = core.terminals().get(event.terminal)
+      const terminal = record && adopt(record)
+      if (!terminal) return
+      const program = foregroundProgramLabel({ pid: record.pid, foreground: event.data })
+      for (const observer of foregroundObservers) {
+        try {
+          observer({ terminalId: terminal.terminalId, generation: terminal.generation, program })
+        } catch {
+          /* an observer's failure never breaks the terminal runtime */
+        }
+      }
+      return
+    }
     if (event.type === 'status') {
       if (!event.data.reported || !event.data.status) return
       const status = agentStatusFrom(event.data.status)
@@ -634,6 +662,10 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     onGenerationChange: (callback) => {
       generationObservers.add(callback)
       return () => generationObservers.delete(callback)
+    },
+    onForeground: (callback) => {
+      foregroundObservers.add(callback)
+      return () => foregroundObservers.delete(callback)
     },
     otherScopeLiveCount: () => {
       let count = 0

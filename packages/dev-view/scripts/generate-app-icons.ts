@@ -3,6 +3,8 @@
  * `@iconify-json/thesvg-color` (MIT) into `src/app-icons/thesvg-subset.json`, so the app ships
  * only the ~140 relevant icons (~85 kB gzipped, lazy-loaded) instead of all 5,300+ brand logos.
  *
+ * Also copies the Lucide glyphs `src/app-icons/app-glyphs.json` names into `glyph-paths.json`.
+ *
  * Run from repo root: `bun packages/dev-view/scripts/generate-app-icons.ts`
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -169,6 +171,43 @@ export const THESVG_CATALOG: Readonly<Record<string, TheSvgSpec>> = {
   ssh: 'ssh',
   curl: 'curl',
   httpie: 'httpie',
+
+  // TUIs, terminals & tools with a brand of their own
+  glances: { light: 'glances-light', dark: 'glances-dark' },
+  spotify: 'spotify',
+  mpv: 'mpv',
+  vlc: 'vlc-media-player',
+  ffmpeg: 'ffmpeg',
+  youtube: 'youtube',
+  mastodon: 'mastodon',
+  discord: 'discord',
+  matrix: 'matrix-org',
+  telegram: 'telegram',
+  reddit: 'reddit',
+  thunderbird: 'thunderbird',
+  todoist: 'todoist',
+  bitwarden: 'bitwarden',
+  '1password': { light: '1password-light', dark: '1password-dark' },
+  spacemacs: 'spacemacs',
+  mercurial: 'mercurial',
+  fossil: 'fossil-scm',
+  nushell: 'nushell',
+  k3s: 'k3s',
+  argocd: 'argocd',
+  temporal: 'temporal',
+  kafka: 'kafka',
+  rabbitmq: 'rabbitmq',
+  influxdb: 'influxdb',
+  'lm-studio': 'lm-studio',
+  'llama-cpp': 'llama-cpp-server',
+  'arch-linux': 'arch-linux',
+  debian: 'debian',
+  ubuntu: 'ubuntu',
+  fedora: 'fedora',
+  opensuse: 'opensuse',
+  omarchy: 'omarchy',
+  hyprland: 'hyprland',
+  gnu: 'gnu',
 }
 
 type RawIcon = Readonly<{
@@ -196,6 +235,41 @@ for (const [appId, spec] of Object.entries(THESVG_CATALOG)) {
     }
   }
 }
+
+// Our own tiles for TUIs with no brand logo: a Lucide (ISC) glyph on the app's colour. The app list
+// and colours are `src/app-icons/app-glyphs.json`; this copies only the glyphs it names.
+type GlyphNode = readonly [string, Readonly<Record<string, string>>]
+const glyphSpec = (await Bun.file(
+  resolve(import.meta.dir, '../src/app-icons/app-glyphs.json')
+).json()) as Record<string, { glyph: string }>
+const lucideIcons = resolve(
+  dirname(Bun.resolveSync('@lucide/solid/package.json', import.meta.dir)),
+  'dist/source/icons'
+)
+const glyphs: Record<string, GlyphNode[]> = {}
+for (const { glyph } of Object.values(glyphSpec)) {
+  if (glyphs[glyph]) continue
+  let source = ''
+  // A renamed glyph's file re-exports the current one (`history` is `rotate-ccw-clock`).
+  for (let name: string | undefined = glyph; name;) {
+    const file = Bun.file(resolve(lucideIcons, `${name}.jsx`))
+    if (!(await file.exists())) throw new Error(`Missing Lucide glyph "${glyph}"`)
+    source = await file.text()
+    name = /from "\.\/([\w-]+)"/.exec(source)?.[1]
+  }
+  const nodes: GlyphNode[] = []
+  for (const match of source.matchAll(/\[\s*"(\w+)",\s*\{([^}]*)\}\s*\]/g)) {
+    const attrs: Record<string, string> = {}
+    for (const attr of match[2]!.matchAll(/(\w+):\s*"([^"]*)"/g))
+      if (attr[1] !== 'key') attrs[attr[1]!] = attr[2]!
+    nodes.push([match[1]!, attrs])
+  }
+  if (nodes.length === 0) throw new Error(`No shapes read from Lucide glyph "${glyph}"`)
+  glyphs[glyph] = nodes
+}
+const glyphPath = resolve(import.meta.dir, '../src/app-icons/glyph-paths.json')
+writeFileSync(glyphPath, `${JSON.stringify(glyphs)}\n`)
+console.log(`Wrote ${Object.keys(glyphs).length} Lucide glyphs to ${glyphPath}`)
 
 const outPath = resolve(import.meta.dir, '../src/app-icons/thesvg-subset.json')
 mkdirSync(dirname(outPath), { recursive: true })

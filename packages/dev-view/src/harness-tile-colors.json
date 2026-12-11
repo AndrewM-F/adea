@@ -1,6 +1,8 @@
 {
   "default": { "background": "#1c1c1e", "mark": "#ffffff" },
   "shell": { "background": "#2a2a2c", "mark": "#4ade80" },
+  "gloss": "#ffffff",
+  "lightSurface": ["helix", "mpv"],
   "surface": {
     "light": { "top": "#ffffff", "bottom": "#f1f3f5", "border": "#d8dde3" },
     "dark": { "top": "#2c2c30", "bottom": "#1e1e22", "border": "#3a3a40" }

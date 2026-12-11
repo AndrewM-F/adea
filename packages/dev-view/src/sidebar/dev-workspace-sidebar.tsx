@@ -147,11 +147,12 @@ import {
   writeNewSessionFolder,
   type DevStartFolder,
 } from './start-folders'
-import { commandProgramName, detectTerminalProgram } from '../terminal/agents'
+import { commandProgramName } from '../terminal/agents'
 import {
   runningSessionAgent,
   runningTerminalAgent,
   runningTerminalCommand,
+  runningTerminalProgram,
 } from '../terminal/running-agents'
 import { terminalShellName } from '../terminal/terminal-shells'
 import { sessionPanes } from '../layout/session-panes'
@@ -3062,7 +3063,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const panes = (sessionPanes(runtimeSessionIds) ?? []).map((pane): DevSessionTabPane => {
         const paneAgent = runningTerminalAgent(pane.terminalId)
         const runningCommand = runningTerminalCommand(pane.terminalId)
-        const paneProgram = paneAgent ?? detectTerminalProgram(runningCommand)
+        const paneProgram = paneAgent ?? runningTerminalProgram(pane.terminalId)
         const runningProgram = runningCommand ? commandProgramName(runningCommand) : undefined
         const folder = sandboxSession
           ? guestFolder(guestRoot, pane.folder)
