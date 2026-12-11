@@ -88,7 +88,7 @@ export const devOperationDefinitions = {
   'dev.browser.diagnostics': {
     body: '{ browserLaneId: string; expectedGeneration: integer; cursor?: string; limit?: integer(1..500) }',
     capabilities: ['dev.browser.read'],
-    reply: 'Page<BrowserDiagnostic>',
+    reply: 'BrowserDiagnosticsPage',
     resource: { kind: 'browser_lane', idField: 'browserLaneId' },
     stream: null,
   },

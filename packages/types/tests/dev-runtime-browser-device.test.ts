@@ -515,6 +515,32 @@ describe('browser lane replies', () => {
     ).toMatchObject({ items: [{ category: 'console' }] })
   })
 
+  test('a diagnostics page may name its ring, and nothing else is added (adea#366)', () => {
+    const row = { id: 'diag-1', level: 'info', category: 'console', message: 'hi', observedAt: now }
+    expect(
+      (
+        decodeDevReply(
+          reply('dev.browser.diagnostics', { items: [row], epoch: 'ring-1', observedAt: now })
+        ) as { value: unknown }
+      ).value
+    ).toMatchObject({ epoch: 'ring-1' })
+    expect(() =>
+      decodeDevReply(reply('dev.browser.diagnostics', { items: [row], epoch: '', observedAt: now }))
+    ).toThrow()
+    expect(() =>
+      decodeDevReply(reply('dev.browser.diagnostics', { items: [row], ring: 1, observedAt: now }))
+    ).toThrow()
+    expect(() =>
+      decodeDevReply(
+        reply('dev.browser.diagnostics', {
+          items: [{ ...row, extra: true }],
+          epoch: 'ring-1',
+          observedAt: now,
+        })
+      )
+    ).toThrow()
+  })
+
   test('decodes annotations, screenshots, cookie results, plans, and stream grants', () => {
     expect(
       (

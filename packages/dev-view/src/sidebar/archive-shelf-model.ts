@@ -1,4 +1,5 @@
 import type { DevOperation } from '@adea-ai/types/dev-runtime'
+import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 
 /**
  * Pure model for the provider-backed archive shelf (Dev Runtime spec:
@@ -94,12 +95,17 @@ export function confirmPendingDelete(state: ArchiveShelfState): {
   return { state: { ...state, pendingDeleteId: undefined }, commitId }
 }
 
-/** Legacy projections without an archive timestamp must not imply recency. */
+/**
+ * When a session was archived, in the machine's time zone as it is now. The formatter is shared per
+ * zone across the rows a list formats in one pass (zonedDateFormat). Legacy projections without an
+ * archive timestamp must not imply recency.
+ */
 export function archiveTimeLabel(value: string): string {
   if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'Archive time unavailable'
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return 'Archive time unavailable'
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-    date
-  )
+  return zonedDateFormat('archive-time', undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)
 }

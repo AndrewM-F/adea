@@ -1266,6 +1266,15 @@ type BrowserDiagnostic = {
   message: string
   observedAt: string
 }
+// Page<BrowserDiagnostic> plus the ring's epoch: a new value each time the host builds the lane's
+// diagnostics ring again (row ids and cursors restart), so a reader holding another epoch reads
+// the ring from its start.
+type BrowserDiagnosticsPage = {
+  items: BrowserDiagnostic[]
+  nextCursor?: string
+  epoch?: string
+  observedAt: string
+}
 type ScreenshotRef = {
   id: string
   scope: Scope

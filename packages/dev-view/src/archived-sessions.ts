@@ -4,20 +4,16 @@ import {
   devOperationMetadataFor_dev_session_get,
   devOperationMetadataFor_dev_worktree_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
-import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 
 import { buildDevCommandFromMetadata } from './browser/command-core'
 
 import { devProjectDisplayName, type DevProjectNames, type DevRuntimeService } from './platform'
 import type { ArchivedSessionSummary } from './sidebar/archive-shelf-model'
-import {
-  deleteArchivedSession,
-  listArchivedSessions,
-  restoreArchivedSession,
-  type ArchiveOperationFence,
-} from './utility-archive-operations'
+import type { ArchiveOperationFence } from './utility-archive-operations'
 
 export type { ArchivedSessionSummary } from './sidebar/archive-shelf-model'
+/** The archive time as Settings shows it: the shelf's zone-keyed label. */
+export { archiveTimeLabel as archiveTimeText } from './sidebar/archive-shelf-model'
 
 /** One project's archived sessions, newest first. */
 export type ArchivedSessionGroup = Readonly<{
@@ -59,6 +55,10 @@ function sameScope(a: Scope | undefined, b: Scope): boolean {
   )
 }
 
+// The archive operations load on first use: the Dev view entry imports this module for its
+// revision signal, and the operations stay out of its chunk (adea#364).
+const archiveOperations = () => import('./utility-archive-operations')
+
 /** Archive reads and changes over the Dev Runtime, outside the Dev view. */
 export function createArchivedSessionsClient(runtime: DevRuntimeService): ArchivedSessionsClient {
   const scope = () => runtime.preferenceScope?.()
@@ -81,7 +81,9 @@ export function createArchivedSessionsClient(runtime: DevRuntimeService): Archiv
     scope,
     list: async () => {
       await runtime.ready
-      return listArchivedSessions(fence())
+      const operation = fence()
+      const { listArchivedSessions } = await archiveOperations()
+      return listArchivedSessions(operation)
     },
     localProjectNames: async () => {
       const active = scope()
@@ -99,12 +101,16 @@ export function createArchivedSessionsClient(runtime: DevRuntimeService): Archiv
       return readWorktreeBranches(runtime, active)
     },
     restore: async (item) => {
-      await restoreArchivedSession(fence(), item)
+      const operation = fence()
+      const { restoreArchivedSession } = await archiveOperations()
+      await restoreArchivedSession(operation, item)
       setRevision((value) => value + 1)
     },
     remove: async (item) => {
       try {
-        await deleteArchivedSession(fence(), item)
+        const operation = fence()
+        const { deleteArchivedSession } = await archiveOperations()
+        await deleteArchivedSession(operation, item)
       } finally {
         setRevision((value) => value + 1)
       }
@@ -302,20 +308,6 @@ function archivedTime(item: ArchivedSessionSummary): number {
 function byArchivedAt(a: ArchivedSessionSummary, b: ArchivedSessionSummary): number {
   const newer = archivedTime(b) - archivedTime(a)
   return (Number.isNaN(newer) ? 0 : newer) || a.title.localeCompare(b.title)
-}
-
-/**
- * `archiveTimeLabel` with the same words for every value, sharing one formatter per time zone across
- * the rows a list formats in one pass.
- */
-export function archiveTimeText(value: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'Archive time unavailable'
-  const date = new Date(value)
-  if (!Number.isFinite(date.getTime())) return 'Archive time unavailable'
-  return zonedDateFormat('archive-time', undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date)
 }
 
 function sameArchivedItems(

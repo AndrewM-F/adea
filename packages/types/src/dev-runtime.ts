@@ -2249,6 +2249,14 @@ export type BrowserDiagnostic = Readonly<{
   observedAt: string
 }>
 
+/**
+ * A page of a lane's diagnostics ring. `epoch` names the ring itself: the host makes a new one
+ * whenever it builds the lane's ring again (row ids and cursors start over), so a reader that sees
+ * another epoch reads the ring from its start. Optional: hosts from before adea#366 send none.
+ */
+export type BrowserDiagnosticsPage = DevRuntimePage<BrowserDiagnostic> &
+  Readonly<{ epoch?: string }>
+
 export type ScreenshotRef = Readonly<{
   id: string
   scope: Scope
@@ -3112,6 +3120,15 @@ function folderPathValue(value: unknown, path: string): string {
   const text = stringValue(value, path, 1, 4096)
   if (/[\p{Cc}]/u.test(text)) fail(path, 'expected a path without control characters')
   return text
+}
+
+/** `Page<BrowserDiagnostic>` plus the ring's optional `epoch` (adea#366). */
+function decodeBrowserDiagnosticsPage(value: unknown, path: string): BrowserDiagnosticsPage {
+  const item = record(value, path)
+  const { epoch, ...page } = item
+  if (epoch !== undefined) stringValue(epoch, `${path}.epoch`, 1, 128)
+  decodeDevRuntimePage((entry, at) => namedType('BrowserDiagnostic', entry, at), page, path)
+  return value as BrowserDiagnosticsPage
 }
 
 function namedType(name: string, value: unknown, path: string): unknown {
@@ -6352,12 +6369,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.browser.cookieImportCommit': (value) =>
     namedType('CookieImportResult', value, 'reply.value'),
   'dev.browser.cookieImportPlan': (value) => decodeMutationPlan(value),
-  'dev.browser.diagnostics': (value) =>
-    decodeDevRuntimePage(
-      (item, path) => namedType('BrowserDiagnostic', item, path),
-      value,
-      'reply.value'
-    ),
+  'dev.browser.diagnostics': (value) => decodeBrowserDiagnosticsPage(value, 'reply.value'),
   'dev.browser.capture': (value) => namedType('BrowserCapture', value, 'reply.value'),
   'dev.browser.inspect': (value) => namedType('BrowserInspection', value, 'reply.value'),
   'dev.browser.input': (value) => decodeDevStreamGrant(value),

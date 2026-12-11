@@ -54,6 +54,41 @@ describe('archive shelf model', () => {
     }
   })
 
+  test('archive times follow a time zone change on the next task (adea#368)', async () => {
+    const timestamp = '2026-01-01T00:00:00Z'
+    const inZone = (timeZone: string) =>
+      new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone,
+      }).format(new Date(timestamp))
+    await Promise.resolve()
+    const original = Intl.DateTimeFormat.prototype.resolvedOptions
+    Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions() {
+      return { ...original.call(this), timeZone: 'Pacific/Auckland' }
+    }
+    try {
+      // Rows formatted in one pass share the zone read at its start (the matchers are kept out of
+      // the pass because they can run queued tasks).
+      const first = archiveTimeLabel(timestamp)
+      Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions() {
+        return { ...original.call(this), timeZone: 'America/Los_Angeles' }
+      }
+      const sameTask = archiveTimeLabel(timestamp)
+      // A zone change reaches the page between tasks, so the next task reads the zone again.
+      await Promise.resolve()
+      const nextTask = archiveTimeLabel(timestamp)
+      expect([first, sameTask, nextTask]).toEqual([
+        inZone('Pacific/Auckland'),
+        inZone('Pacific/Auckland'),
+        inZone('America/Los_Angeles'),
+      ])
+    } finally {
+      Intl.DateTimeFormat.prototype.resolvedOptions = original
+      await Promise.resolve()
+    }
+  })
+
   test('restore removes exactly the restored session', () => {
     expect(restoreCompleted(ready, 's1').items.map((item) => item.id)).toEqual(['s2'])
     expect(restoreCompleted(ready, 'ghost')).toBe(ready)

@@ -162,6 +162,12 @@ export type BrowserPaneProps = {
   context: DevUtilityContextReader
   /** Opens this page in the active lane once one is ready (the Design view's canvases). */
   openRequest?: () => BrowserOpenRequest | undefined
+  /**
+   * Whether the pane is on screen. A host that keeps the pane mounted while its tab is hidden
+   * passes false then, and the console tool stops reading until it shows again (adea#366).
+   * Absent, the pane counts as shown.
+   */
+  visible?: () => boolean
 }
 
 type LanePage = {
@@ -175,6 +181,8 @@ type DiagnosticsPage = {
   contextKey?: string
   laneId?: string
   laneGeneration?: number
+  /** The host ring the rows came from (adea#366). */
+  epoch?: string
   items: readonly {
     id: string
     level: string
@@ -743,11 +751,13 @@ export function BrowserPane(props: BrowserPaneProps) {
     sameKey
   )
 
-  // Console and network rows arrive as the page runs: while the console tool is open and the page is
-  // visible, read again. A hidden page reads nothing; its rows are taken once it shows again.
+  // Console and network rows arrive as the page runs: while the console tool is open and both the
+  // page and the pane are visible, read again. A hidden page or pane reads nothing; its rows are
+  // taken once it shows again.
   const pageVisible = createPageVisible()
+  const paneVisible = () => props.visible?.() ?? true
   createEffect(
-    () => devTool() === 'console' && Boolean(activeLane()) && pageVisible(),
+    () => devTool() === 'console' && Boolean(activeLane()) && pageVisible() && paneVisible(),
     (polling) => {
       if (!polling) return
       const timer = setInterval(() => void refetchDiagnostics(), DIAGNOSTICS_POLL_MS)

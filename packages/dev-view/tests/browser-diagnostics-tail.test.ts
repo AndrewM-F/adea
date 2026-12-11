@@ -168,3 +168,96 @@ describe('console tool diagnostics tail, kept between reads', () => {
     expect(refused).toEqual(first)
   })
 })
+
+/** A host ring that names itself; `rebuild` starts a new ring whose ids and positions restart. */
+function epochHost(total: number) {
+  let epoch = 'ring-1'
+  let rows = Array.from({ length: total }, (_, index) => ({
+    id: `diag-${index + 1}`,
+    message: 'old',
+  }))
+  const cursors: (string | undefined)[] = []
+  return {
+    cursors,
+    rebuild(count: number) {
+      epoch = `ring-${Number(epoch.slice(5)) + 1}`
+      rows = Array.from({ length: count }, (_, index) => ({
+        id: `diag-${index + 1}`,
+        message: 'new',
+      }))
+    },
+    append(count: number) {
+      const start = rows.length
+      for (let index = 0; index < count; index += 1)
+        rows.push({ id: `diag-${start + index + 1}`, message: 'new' })
+    },
+    read: async (cursor: string | undefined) => {
+      cursors.push(cursor)
+      const offset = cursor ? Number(cursor) : 0
+      const items = rows.slice(offset, offset + 500)
+      return {
+        items,
+        epoch,
+        ...(offset + 500 < rows.length ? { nextCursor: String(offset + 500) } : {}),
+      }
+    },
+  }
+}
+
+describe('console tool diagnostics tail across host ring rebuilds (adea#366)', () => {
+  test('the tail keeps the epoch of the ring it read', async () => {
+    const fake = epochHost(3)
+    const tail = await advanceDiagnosticsTail(undefined, fake.read)
+    expect(tail.epoch).toBe('ring-1')
+    fake.append(2)
+    const next = await advanceDiagnosticsTail(tail, fake.read)
+    expect(next.epoch).toBe('ring-1')
+    expect(next.items.map((row) => row.id)).toEqual([
+      'diag-1',
+      'diag-2',
+      'diag-3',
+      'diag-4',
+      'diag-5',
+    ])
+  })
+
+  test('a ring built again with the newest row id at the same position is read from its start', async () => {
+    const fake = epochHost(3)
+    const tail = await advanceDiagnosticsTail(undefined, fake.read)
+    // Same lane, same generation: the rebuilt ring reuses diag-1..diag-4, so diag-3 comes back at
+    // position 2 and only the epoch says it is another row.
+    fake.rebuild(4)
+    fake.cursors.length = 0
+    const next = await advanceDiagnosticsTail(tail, fake.read)
+    expect(fake.cursors).toEqual(['2', undefined])
+    expect(next.epoch).toBe('ring-2')
+    expect(next.taken).toBe(4)
+    expect(next.items.every((row) => row.message === 'new')).toBe(true)
+  })
+
+  test('a ring rebuilt between the pages of a full read is read again from its start', async () => {
+    const fake = epochHost(800)
+    let rebuilt = false
+    const read = async (cursor: string | undefined) => {
+      const page = await fake.read(cursor)
+      if (!rebuilt) {
+        rebuilt = true
+        fake.rebuild(2)
+      }
+      return page
+    }
+    const tail = await advanceDiagnosticsTail(undefined, read)
+    expect(tail.epoch).toBe('ring-2')
+    expect(tail.items.map((row) => row.id)).toEqual(['diag-1', 'diag-2'])
+    expect(tail.items.every((row) => row.message === 'new')).toBe(true)
+  })
+
+  test('a host that names no ring keeps the position check alone', async () => {
+    const fake = host(3)
+    const tail = await advanceDiagnosticsTail(undefined, fake.read)
+    expect(tail.epoch).toBeUndefined()
+    fake.cursors.length = 0
+    await advanceDiagnosticsTail(tail, fake.read)
+    expect(fake.cursors).toEqual(['2'])
+  })
+})

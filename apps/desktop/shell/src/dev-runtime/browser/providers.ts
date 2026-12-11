@@ -851,6 +851,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       return {
         items: page.items,
         nextCursor: page.nextCursor,
+        epoch: page.epoch,
         observedAt: new Date().toISOString(),
       }
     },
