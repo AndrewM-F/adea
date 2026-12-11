@@ -1,5 +1,6 @@
 // First: drops the launcher's CEF preload from what every child process inherits (Linux).
 import '../child-environment'
+import { APP_ROUTE_PREFIX, createAppPackagesHost } from '../app-packages/host'
 import { insertHeadScripts, serveDesktopClient } from '../client-assets'
 import {
   proxyClientDevRequest,
@@ -432,6 +433,8 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
               (await handlePiDeviceDecisionRequest(request, localContext))
             return local ?? cloud(request)
           }
+          // Installed App Library modules, verified file by file before they are served.
+          if (url.pathname.startsWith(APP_ROUTE_PREFIX)) return appPackages.serve(url.pathname)
           if (CLIENT_DEV_ORIGIN) {
             // Vite compiles on first request, which can outlast the default idle timeout.
             bunServer.timeout(request, 120)
@@ -867,6 +870,22 @@ const cortanaAddOn = createCortanaAddOnHost({
   // below; no lifecycle step settles before it exists, and a throw here is swallowed.
   onLaneChange: () => void piDevice.reconcile(),
 })
+// App Library installs (app-packages/host.ts): catalogs are read only when the Library opens or an
+// action needs one; installed modules are served at /__apps/ below; sidecars stop on quit.
+const appPackages = createAppPackagesHost({
+  root: join(DATA_DIR, 'apps'),
+  releaseBase: releaseConfig.releaseFeed.base,
+  vault: credentialStore,
+  adeaVersion: APP_VERSION,
+  resolveProjectRoot: (projectId) => {
+    try {
+      return host?.roots.validate({ scope: identity.currentScope(), bookmarkId: projectId })
+        .canonicalRoot
+    } catch {
+      return undefined
+    }
+  },
+})
 // This machine's own conversations (local-agent/): the personal workspace's Agent view needs no
 // account. `piDevice` is declared below; the host is only read once a command runs.
 // Settings › Providers names why the Pi host is not serving, and its Start button starts it.
@@ -973,6 +992,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   selfRelaySessions,
   piSpend: { alert: () => piDevice.spendAlert() },
   cortana: cortanaAddOn,
+  appPackages,
   updates,
   cloudOrigin: CLOUD_ORIGIN,
   onChatPresentation: (candidate) => presentedRuntimeSession.set(candidate),
@@ -1258,6 +1278,7 @@ function composeHost(scope = identity.currentScope()): {
         scope,
         identity,
         ccusageShippedDir: shippedCcusageDir(import.meta.dir),
+        appMcpServers: (cwd) => appPackages.mcpServers(cwd),
         askpassNotification: {
           windowFocused: () => desktopWindowFocused,
           enabled: () => readNotificationPreferences(DATA_DIR).enabledKinds.has('awaiting_input'),
@@ -1716,7 +1737,14 @@ installShellExit({
     devControlUiBridge?.close()
     instanceActivation?.close()
     return stopDesktopOwnedProcesses(
-      () => cortanaAddOn.terminateOnExit(),
+      () => {
+        // App sidecars go with the add-on: both are synchronous kills of processes this shell owns.
+        try {
+          appPackages.terminateOnExit()
+        } finally {
+          cortanaAddOn.terminateOnExit()
+        }
+      },
       () => piDevice.stop(),
       () => shellVoice.dispose()
     )

@@ -1,23 +1,10 @@
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import {
-  ArrowLeft,
-  ArrowRight,
-  Bot,
-  ChartColumn,
-  Check,
-  Code2,
-  GitBranch,
-  GripVertical,
-  Map,
-  Palette,
-  Plus,
-  Search,
-  SquareKanban,
-} from '@lucide/solid'
+import { ArrowLeft, ArrowRight, Check, GripVertical, Plus, Search } from '@lucide/solid'
 import { createEffect, createSignal, For, lazy, Loading, Show } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
+import type { AppPackagesLibraryService } from './app-packages'
 import type { CortanaAddOnLibraryService } from './cortana-add-on'
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
@@ -31,19 +18,12 @@ type RailDropPosition = 'after' | 'before'
 
 // The add-on card and its registry stay off the App Library route's static graph: they load
 // when the Add-ons section renders, and the route budget measures only static imports.
+const AppPackagesSection = lazy(() =>
+  import('./app-packages-section').then((module) => ({ default: module.AppPackagesSection }))
+)
 const CortanaAddOnCard = lazy(() =>
   import('./cortana-add-on-card').then((module) => ({ default: module.CortanaAddOnCard }))
 )
-
-const APP_ICONS = {
-  virtual: Map,
-  agent: Bot,
-  dev: Code2,
-  kanban: SquareKanban,
-  'source-control': GitBranch,
-  usage: ChartColumn,
-  design: Palette,
-}
 
 /**
  * One launchpad tile (the KiroCrew library pattern): the app's mark, its
@@ -86,7 +66,7 @@ function AppLibraryTile(props: {
     >
       <div class="workspace-app-library__tile-media">
         <span class="workspace-app-library__tile-icon" aria-hidden="true">
-          <Dynamic component={APP_ICONS[props.app.id]} />
+          <Dynamic component={props.app.icon} />
         </span>
         <ActionButton
           variant={props.enabled ? 'default' : 'outline'}
@@ -183,6 +163,10 @@ export function AppLibraryPage(props: {
   onEnabledOnlyChange?(value: boolean): void
   /** Desktop-only: the Cortana add-on's lifecycle. Add-ons are Library entries with no rail view. */
   cortanaAddOn?: CortanaAddOnLibraryService
+  /** Desktop-only: apps from the owner's app sources, installed on demand. */
+  appPackages?: AppPackagesLibraryService
+  onAppInstalled?(id: string): void
+  onAppUninstalled?(id: string): void
 }) {
   let searchInput: HTMLInputElement | undefined
   createEffect(
@@ -331,6 +315,18 @@ export function AppLibraryPage(props: {
               )}
             </For>
           </div>
+        </Show>
+        <Show when={!enabledOnly() && props.appPackages}>
+          {(service) => (
+            <Loading fallback={null}>
+              <AppPackagesSection
+                service={service()}
+                search={search()}
+                onInstalled={(id) => props.onAppInstalled?.(id)}
+                onUninstalled={(id) => props.onAppUninstalled?.(id)}
+              />
+            </Loading>
+          )}
         </Show>
         <Show when={!enabledOnly() && matchesText('Cortana add-on') && props.cortanaAddOn}>
           {(service) => (

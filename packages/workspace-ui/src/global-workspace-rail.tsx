@@ -5,43 +5,16 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
-import {
-  Bot,
-  ChartColumn,
-  Code2,
-  Home,
-  LayoutGrid,
-  GitBranch,
-  Map,
-  Palette,
-  Plug,
-  SquareKanban,
-} from '@lucide/solid'
+import { Home, LayoutGrid, Map, Plug } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { WorkspaceView } from './workspace-view-toggle'
-import type { WorkspaceAppId } from './workspace-apps'
+import { findWorkspaceApp, type WorkspaceAppId } from './workspace-apps'
 
-const VIEW_ICONS: Record<string, typeof Home> = {
-  virtual: Map,
-  agent: Bot,
-  dev: Code2,
-  kanban: SquareKanban,
-  'source-control': GitBranch,
-  usage: ChartColumn,
-  design: Palette,
-}
-
-const VIEW_LABELS: Record<string, string> = {
-  virtual: 'Virtual view',
-  agent: 'Agent view',
-  dev: 'Dev view',
-  kanban: 'Kanban',
-  'source-control': 'Source control',
-  usage: 'Usage',
-  design: 'Design',
-}
+/** Icons and labels come from each app's definition (built-in in `packages/apps`, or installed). */
+const viewIcon = (view: string) => findWorkspaceApp(view)?.icon as typeof Home | undefined
+const viewLabel = (view: string) => findWorkspaceApp(view)?.railLabel ?? view
 
 /**
  * The rail reorder contract: pointer drag-and-drop plus Alt+Arrow keyboard
@@ -208,7 +181,7 @@ export function globalWorkspaceRailSlots(props: {
             <For each={props.views}>
               {(view, index) => {
                 const railPosition = () => index() + 1 + (props.onOpenHome ? 1 : 0)
-                const Icon = VIEW_ICONS[view] ?? Map
+                const Icon = viewIcon(view) ?? Map
                 const active = () =>
                   !props.libraryActive && !props.homeActive && props.view === view
                 const onIntent = () => {
@@ -252,8 +225,8 @@ export function globalWorkspaceRailSlots(props: {
                       type="button"
                       active={active()}
                       aria-pressed={active() ? 'true' : undefined}
-                      label={VIEW_LABELS[view] ?? view}
-                      aria-label={VIEW_LABELS[view] ?? view}
+                      label={viewLabel(view)}
+                      aria-label={viewLabel(view)}
                       shortcut={railGoShortcut(railPosition()).shortcut}
                       keyshortcuts={railGoShortcut(railPosition()).keyshortcuts}
                       aria-description={
@@ -276,7 +249,7 @@ export function globalWorkspaceRailSlots(props: {
                         setDraggingId(view)
                         setDropTargetId(undefined)
                         setDropPosition(undefined)
-                        event.dataTransfer?.setData('text/plain', VIEW_LABELS[view] ?? view)
+                        event.dataTransfer?.setData('text/plain', viewLabel(view))
                         if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
                       }}
                       onDragEnd={() => {

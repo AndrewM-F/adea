@@ -1,0 +1,49 @@
+{
+  "name": "@adea-ai/apps",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Every built-in Adea app in one place: one folder per app, each a defineApp() from @adea-ai/app-sdk.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "solid": "./src/index.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./registry": {
+      "types": "./dist/registry.d.ts",
+      "solid": "./src/registry.ts",
+      "development": "./src/registry.ts",
+      "import": "./dist/registry.js",
+      "default": "./dist/registry.js"
+    },
+    "./services": {
+      "types": "./dist/services.d.ts",
+      "solid": "./src/services.ts",
+      "development": "./src/services.ts",
+      "import": "./dist/services.js",
+      "default": "./dist/services.js"
+    }
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
+    "dev": "vite build --watch",
+    "lint": "oxlint",
+    "test": "bun ../../scripts/orchestration/run-with-defaults.ts ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} --conditions=browser --preload @adea-ai/ui/testing/solid-transform tests/unit",
+    "typecheck": "bun check -p tsconfig.json"
+  },
+  "dependencies": {
+    "@adea-ai/app-sdk": "workspace:*",
+    "@adea-ai/dev-view": "workspace:*",
+    "@lucide/solid": "1.85.0",
+    "@solidjs/web": "2.0.4",
+    "solid-js": "2.0.4"
+  },
+  "devDependencies": {
+    "vite": "^8.3.7"
+  }
+}

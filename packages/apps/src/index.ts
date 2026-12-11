@@ -1,0 +1,8 @@
+export { builtInApps, registerBuiltInApps } from './registry'
+export { agentApp } from './agent/app'
+export { designApp } from './design/app'
+export { devApp } from './dev/app'
+export { kanbanApp } from './kanban/app'
+export { sourceControlApp } from './source-control/app'
+export { usageApp } from './usage/app'
+export { virtualApp } from './virtual/app'

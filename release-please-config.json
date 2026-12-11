@@ -82,6 +82,11 @@
     },
     {
       "type": "json",
+      "path": "packages/app-sdk/package.json",
+      "jsonpath": "$.version"
+    },
+    {
+      "type": "json",
       "path": "packages/audio/package.json",
       "jsonpath": "$.version"
     },

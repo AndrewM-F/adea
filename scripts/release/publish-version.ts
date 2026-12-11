@@ -1,7 +1,11 @@
 // The packages scripts/release/publish-packages.ts publishes, in order. Never add an engine package.
 // .circleci/config.yml decides through scripts/release/publish-pending.ts whether any of them still
 // needs a version, so every list consumer reads this one.
-export const PUBLISH_PACKAGES: readonly string[] = ['packages/audio', 'packages/spatial']
+export const PUBLISH_PACKAGES: readonly string[] = [
+  'packages/app-sdk',
+  'packages/audio',
+  'packages/spatial',
+]
 
 /** Where one version sits relative to another: below, equal, or above. */
 export type VersionOrder = -1 | 0 | 1

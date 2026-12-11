@@ -588,13 +588,22 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // icons.json, 315,375 raw in one on-demand chunk). The shared utility host now reaches it, so
 // opening that host has its own cap instead of sharing the Dev utility panes cap; subsetting
 // that icon set is the way to bring it back down.
+//
+// Re-measured Dec 11 2026 for installable apps (feat/app-packages on main f50a97b):
+//   total      7,829,888 raw / 2,635,525 gzip / 663 files
+//   startup    1,391,959 raw /   503,208 gzip; App Library 14,566 / 5,408.
+// Installed apps run on ADEA's own Solid, so the shell keeps Solid's whole client API (stores,
+// projections, optimistic state and the DOM runtime the Solid compiler emits) even where the shell
+// itself doesn't call it. Startup grew 49,267 raw / 18,900 gzip, 42,030 raw of it in the chunk
+// that holds Solid (app-sdk host-modules.ts lists exactly what is shared; server and hydration
+// APIs stay out). The rest is the app registry and the App Library's Get more apps section.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 7_777_000, gzipBytes: 2_606_000, fileCount: 657 },
-  startup: { rawBytes: 1_353_000, gzipBytes: 486_400 },
+  total: { rawBytes: 7_987_000, gzipBytes: 2_688_000, fileCount: 677 },
+  startup: { rawBytes: 1_417_000, gzipBytes: 512_100 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
-    appLibrary: { rawBytes: 14_550, gzipBytes: 5_530 },
+    appLibrary: { rawBytes: 14_860, gzipBytes: 5_530 },
     devShell: { rawBytes: 482_800, gzipBytes: 176_900 },
     devUtilityPanes: { rawBytes: 512_400, gzipBytes: 180_500 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
@@ -1014,8 +1023,9 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
     const closure = staticClosure([root], chunksByFile)
     // Dev imports the same host for its standalone fallback. Opening a
     // contextual utility must not charge the separate Dev route or its panes.
-    // Design also borrows the host, but is a separate product route; its
-    // chunks remain counted in the aggregate instead of this interaction.
+    // Design also borrows the host, but is a separate product route (packages/apps names its
+    // view module design-app-view to match); its chunks remain counted in the aggregate
+    // instead of this interaction.
     return (
       closure.has(sharedUtilityHost.file) &&
       !closure.has(devEntry.file) &&

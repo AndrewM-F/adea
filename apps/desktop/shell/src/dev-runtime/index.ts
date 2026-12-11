@@ -65,6 +65,7 @@ import { registerHarnessRuntime, type HarnessRuntimeRegistration } from './harne
 import type { HarnessDiscoverySource } from './discovery/types'
 import type { CheckpointRestoreAdapter } from './harness/checkpoints'
 import type { AcpLaneDriver } from './harness/acp-lane'
+import type { HarnessMcpServer } from './harness/mcp-servers'
 import type { MemoryStore } from '../memory/store'
 import type { MemoryAgentTrace } from '../memory/provenance'
 import type { HarnessInstallRunner } from './harness/install'
@@ -273,6 +274,8 @@ export type CreateDevRuntimeHostInput = {
   /** The shipped `resources/ccusage` lockfile folder the Usage app installs ccusage from
    *  (ccusage/install.ts); defaults to the checkout's. */
   ccusageShippedDir?: string
+  /** Installed App Library apps' sidecar MCP servers for a harness launch in a folder. */
+  appMcpServers?: (cwd: string | undefined) => readonly HarnessMcpServer[]
   /**
    * How a waiting SSH question reaches the person when Settings, Machines is not open: the shell's
    * fixed OS notification (notifications/askpass-notifications.ts). Absent, nothing is sent.
@@ -1290,6 +1293,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ? registerHarnessRuntime({
         authority: input.authority,
         designMcpServers: designStore.mcpServers,
+        ...(input.appMcpServers ? { appMcpServers: input.appMcpServers } : {}),
         readAttachments: () => attachmentReader?.readForDelivery,
         dataDir: input.dataDir,
         scope: input.scope,

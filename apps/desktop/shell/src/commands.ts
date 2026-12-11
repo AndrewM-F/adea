@@ -87,6 +87,7 @@ import {
   type DesktopUpdater,
 } from '@adea-ai/app-framework/desktop-updater'
 import { rendererStartupLines } from './startup-marks'
+import { appPackagesCommands, type AppPackagesHost } from './app-packages/host'
 
 // The version this shell reports; the packaged entry passes the version
 // Electrobun recorded in the bundle (bun/index.ts).
@@ -566,6 +567,11 @@ export function createCommandSurface(
     authorizedAccountId?: () => string | undefined
     /** The Cortana release feed seam; production downloads from adea.dev. */
     cortanaFeed?: CortanaReleaseFeed
+    /**
+     * App Library installs (`app_packages_*`, app-packages/host.ts). Absent, those commands are
+     * unknown and the window shows built-in apps only.
+     */
+    appPackages?: AppPackagesHost
     /**
      * This machine's own conversations (`local_agent_*`, local-agent/service.ts): the personal
      * workspace's Agent view reads and writes them here, with no account. Absent, every
@@ -1563,6 +1569,7 @@ export function createCommandSurface(
     // App metadata for the client's version surface.
     adea_app_version: () => APP_VERSION,
     ...deviceSyncHandlers(options?.deviceSync?.handlers),
+    ...(options?.appPackages ? appPackagesCommands(options.appPackages) : {}),
   }
 
   return function invoke(

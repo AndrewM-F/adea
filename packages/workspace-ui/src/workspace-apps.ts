@@ -1,3 +1,7 @@
+import type { AppDefinition, AppOrigin } from '@adea-ai/app-sdk/define'
+import { registeredApps } from '@adea-ai/app-sdk/registry'
+import { builtInApps } from '@adea-ai/apps/registry'
+
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
   defaultRailPreferences,
@@ -23,9 +27,16 @@ export type WorkspaceViewLayout = Readonly<{
 export type WorkspaceApp = Readonly<{
   id: WorkspaceAppId
   name: string
+  /** The rail button's label: `Agent view` for the surfaces, the app name otherwise. */
+  railLabel: string
   description: string
   view: WorkspaceView
   layout: WorkspaceViewLayout
+  icon: AppDefinition['icon']
+  /** The SDK definition the entry comes from (`@adea-ai/apps`, or an installed package). */
+  definition: AppDefinition
+  /** Built into ADEA, or installed from an app source (no services, only granted permissions). */
+  origin: AppOrigin
 }>
 
 /** A full-width page: no sidebar on either side. */
@@ -34,60 +45,50 @@ export const fullWidthLayout: WorkspaceViewLayout = Object.freeze({
   utilities: false,
 })
 
-/** Build-owned destinations. Only Agent/Dev are defaults; every extra requires
- * its explicit stored ID, including future registry entries. External plugin
- * metadata cannot register routes. */
-export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
-  {
-    id: 'virtual',
-    name: 'Virtual',
-    description: 'Rooms and the spatial workspace.',
-    view: 'virtual',
-    layout: { sidebar: true, utilities: true },
-  },
-  {
-    id: 'agent',
-    name: 'Agent',
-    description: 'Chat with your agents.',
-    view: 'agent',
-    layout: { sidebar: true, utilities: true },
-  },
-  {
-    id: 'dev',
-    name: 'Dev',
-    description: 'Projects, worktrees, terminals and developer tools.',
-    view: 'dev',
-    layout: { sidebar: true, utilities: true },
-  },
-  {
-    id: 'kanban',
-    name: 'Kanban',
-    description: 'Plan and track tasks on a full-width board.',
-    view: 'agent',
-    layout: fullWidthLayout,
-  },
-  {
-    id: 'source-control',
-    name: 'Source control',
-    description: 'Pull requests across your projects.',
-    view: 'dev',
-    layout: { sidebar: true, utilities: false },
-  },
-  {
-    id: 'usage',
-    name: 'Usage',
-    description: 'Tokens and cost for agents on this Mac.',
-    view: 'dev',
-    layout: fullWidthLayout,
-  },
-  {
-    id: 'design',
-    name: 'Design',
-    description: 'Claude Design, Figma and Canva canvases your agents can work on.',
-    view: 'dev',
-    layout: fullWidthLayout,
-  },
-])
+const fromDefinition = new WeakMap<AppDefinition, WorkspaceApp>()
+
+function workspaceAppFrom(definition: AppDefinition, origin: AppOrigin = 'built-in'): WorkspaceApp {
+  const cached = fromDefinition.get(definition)
+  if (cached) return cached
+  const app: WorkspaceApp = Object.freeze({
+    id: definition.id as WorkspaceAppId,
+    name: definition.name,
+    railLabel: definition.railLabel ?? definition.name,
+    description: definition.description,
+    view: definition.surface,
+    layout: definition.layout,
+    icon: definition.icon,
+    definition,
+    origin,
+  })
+  fromDefinition.set(definition, app)
+  return app
+}
+
+/** Build-owned destinations, read from the central app registry (`packages/apps`). Only
+ * Agent/Dev are defaults; every extra requires its explicit stored ID. Installed apps join
+ * through the SDK registry and never take a built-in id. */
+export const workspaceApps: readonly WorkspaceApp[] = Object.freeze(
+  builtInApps.map((definition) => workspaceAppFrom(definition))
+)
+
+/**
+ * Built-in apps, then the installed apps the SDK registry holds now. Reactive: an install or
+ * uninstall updates every list that reads it (rail, Library, frame).
+ */
+export function allWorkspaceApps(): readonly WorkspaceApp[] {
+  const installed = registeredApps().filter((app) => app.origin === 'installed')
+  return installed.length === 0
+    ? workspaceApps
+    : [
+        ...workspaceApps,
+        ...installed.map((definition) => workspaceAppFrom(definition, 'installed')),
+      ]
+}
+
+export function findWorkspaceApp(id: string): WorkspaceApp | undefined {
+  return allWorkspaceApps().find((app) => app.id === id)
+}
 
 /**
  * Every built-in destination in its shared rail-preference order, including
@@ -95,8 +96,8 @@ export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
  * the preference record but are not promoted into this compiled app list.
  */
 export function orderedWorkspaceApps(preferences: RailPreferencesV1): readonly WorkspaceApp[] {
-  const byId = new Map(workspaceApps.map((app) => [app.id, app]))
-  const order = [...new Set([...preferences.order, ...workspaceApps.map((app) => app.id)])]
+  const byId = new Map(allWorkspaceApps().map((app) => [app.id, app]))
+  const order = [...new Set([...preferences.order, ...allWorkspaceApps().map((app) => app.id)])]
   return order.flatMap((id) => {
     const app = byId.get(id as WorkspaceAppId)
     return app ? [app] : []
@@ -118,14 +119,14 @@ export function reorderWorkspaceAppsRelativeTo(
 ): RailPreferencesV1 {
   if (id === targetId) return preferences
   if (
-    !workspaceApps.some((app) => app.id === id) ||
-    !workspaceApps.some((app) => app.id === targetId)
+    !allWorkspaceApps().some((app) => app.id === id) ||
+    !allWorkspaceApps().some((app) => app.id === targetId)
   )
     return preferences
 
   const order = [...preferences.order]
   const hidden = new Set(preferences.hidden)
-  for (const app of workspaceApps) {
+  for (const app of allWorkspaceApps()) {
     if (order.includes(app.id)) continue
     order.push(app.id)
     if (!defaultRailPreferences.order.includes(app.id)) hidden.add(app.id)
@@ -156,7 +157,7 @@ export function setWorkspaceAppEnabled(
   id: string,
   enabled: boolean
 ): RailPreferencesV1 {
-  if (!workspaceApps.some((app) => app.id === id)) return preferences
+  if (!allWorkspaceApps().some((app) => app.id === id)) return preferences
   const ordered =
     enabled && !preferences.order.includes(id)
       ? { ...preferences, order: Object.freeze([...preferences.order, id]) }
