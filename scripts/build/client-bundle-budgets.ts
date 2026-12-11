@@ -25,7 +25,10 @@ export interface ClientBundleBudgetSet {
     | 'devEditor'
     | 'devLocationPane',
     BundleBudget
-  >
+  > & {
+    /** Opening the shared utility host from Chat or Virtual. Without it, the Dev utility panes cap applies. */
+    sharedUtilityOpen?: BundleBudget
+  }
 }
 
 export const CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
@@ -561,30 +564,48 @@ export const CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
 
 const ENTRY_CHUNK_NAME = /^index-[\w-]{8}\.js$/
 const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solarized Light']
-// The entry's pane landmark (aria-label in dev-workspace-entry.tsx). The empty
-// state copy lives in DevEmptyView, so it is not a marker for the entry itself.
-// The desktop package now carries all workspace routes, native adapters and
-// lazy editor grammars. The measured Dec 10 production output is 7,362,403
-// raw bytes / 640 files (startup closure: 1,319,336 raw). Node and Bun agree on
-// raw bytes; the larger gzip results are 2,480,984 total / 477,100 startup.
-// These desktop limits leave about 2% headroom above the larger results. The
-// legacy limits above are unchanged for their existing callers.
+
+// The desktop lane's caps, enforced by `apps/web/start/check-client.ts --desktop`, which
+// apps/desktop/scripts/client.ts runs after every desktop client build (the e2e lane's headless
+// shell and the release lane build through it). The desktop package carries all workspace routes,
+// native adapters and lazy editor grammars, so the legacy caps above do not fit it.
+//
+// How these numbers are set: each cap is the measured production desktop output plus about 2%
+// headroom, rounded up (to 10 bytes under 50 KB, 100 bytes under 1 MB, 1,000 above). Gzip is
+// Node's zlib default level, as the gate measures it. The headroom absorbs hash and origin noise
+// between builds, not features: a change that grows a route past its cap re-measures and states
+// why in this comment, as the Dec 10 baseline did.
+//
+// Measured Dec 11 2026 (main at 7728e26, `bun apps/desktop/scripts/client.ts`):
+//   total      7,624,371 raw / 2,554,364 gzip / 644 files
+//   startup    1,325,739 raw /   476,830 gzip / 164 files
+//   Virtual 145,037 / 58,441; Chat 323,548 / 125,048; App Library 14,264 / 5,415;
+//   Dev View shell 473,266 / 173,371; Dev utility panes 502,310 / 176,917;
+//   shared utility open 838,626 / 247,789; Dev terminal 1,078,254 / 338,841;
+//   Dev editor 853,489 / 297,958; Dev location pane 17,091 / 7,174.
+// The Dec 10 baseline (7,362,403 raw / 640 files, startup 1,319,336) grew mainly through the
+// Catppuccin file icons (dev-view file-icons/engine.ts with @iconify-json/catppuccin's whole
+// icons.json, 315,375 raw in one on-demand chunk). The shared utility host now reaches it, so
+// opening that host has its own cap instead of sharing the Dev utility panes cap; subsetting
+// that icon set is the way to bring it back down.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 7_510_000, gzipBytes: 2_531_000, fileCount: 653 },
-  startup: { rawBytes: 1_346_000, gzipBytes: 486_700 },
+  total: { rawBytes: 7_777_000, gzipBytes: 2_606_000, fileCount: 657 },
+  startup: { rawBytes: 1_353_000, gzipBytes: 486_400 },
   views: {
-    virtual: { rawBytes: 148_000, gzipBytes: 59_900 },
-    chat: { rawBytes: 330_200, gzipBytes: 128_100 },
-    appLibrary: { rawBytes: 14_600, gzipBytes: 5_550 },
-    devShell: { rawBytes: 469_000, gzipBytes: 172_100 },
-    // Shared utility open (521,627 raw / 185,713 gzip) is the larger of the two.
-    devUtilityPanes: { rawBytes: 532_100, gzipBytes: 189_500 },
-    devTerminal: { rawBytes: 1_087_000, gzipBytes: 342_600 },
-    devEditor: { rawBytes: 857_000, gzipBytes: 300_500 },
-    devLocationPane: { rawBytes: 17_400, gzipBytes: 7_320 },
+    virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
+    chat: { rawBytes: 330_100, gzipBytes: 127_600 },
+    appLibrary: { rawBytes: 14_550, gzipBytes: 5_530 },
+    devShell: { rawBytes: 482_800, gzipBytes: 176_900 },
+    devUtilityPanes: { rawBytes: 512_400, gzipBytes: 180_500 },
+    sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
+    devTerminal: { rawBytes: 1_100_000, gzipBytes: 345_700 },
+    devEditor: { rawBytes: 870_600, gzipBytes: 304_000 },
+    devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }
 
+// The entry's pane landmark (aria-label in dev-workspace-entry.tsx). The empty
+// state copy lives in DevEmptyView, so it is not a marker for the entry itself.
 const DEV_ENTRY_MARKERS = ['Developer workspace panes']
 const DEV_LAYOUT_MARKER = 'Developer center panes'
 const SHARED_UTILITY_HOST_MARKER = 'Shared developer utilities'
@@ -748,6 +769,26 @@ function asyncClosure(
   }
 
   return visited
+}
+
+/**
+ * The shared file icon (editor deck, terminal route) loads its SVG renderer only when a file icon
+ * is visible. Wherever a route's static closure renders the icon, that one package edge is expected.
+ */
+function expectFileIconRenderer(
+  staticFiles: ReadonlySet<string>,
+  expected: Map<string, string[]>,
+  chunksByFile: ReadonlyMap<string, ClientChunk>
+): void {
+  for (const file of staticFiles) {
+    const source = chunksByFile.get(file)
+    if (!source?.renderedModules?.some((id) => id.endsWith('/file-icons/file-icon.tsx'))) continue
+    const iconEngine = dynamicChunkTargets([file], chunksByFile).filter(({ renderedModules }) =>
+      renderedModules?.some((id) => id.endsWith('/file-icons/engine.ts'))
+    )
+    if (iconEngine.length !== 1) throw new Error('Expected one on-demand file icon renderer')
+    expected.set(file, [...(expected.get(file) ?? []), iconEngine[0]!.file])
+  }
 }
 
 function assertDynamicRouteClosure(
@@ -1053,6 +1094,7 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
     if (navLoaderTargets.length > 0)
       devTerminalExpected.set(file, [...(devTerminalExpected.get(file) ?? []), ...navLoaderTargets])
   }
+  expectFileIconRenderer(devTerminalStatic, devTerminalExpected, chunksByFile)
   assertDynamicRouteClosure(
     [runtimeTerminalPane, terminalPane],
     devTerminalExpected,
@@ -1077,17 +1119,7 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
     [codeEditor.file, [editorMirror.file, fileStream.file]],
     [editorMirror.file, editorGrammarRoots.map(({ file }) => file)],
   ])
-  // The editor deck uses the shared file icon. Its SVG renderer still loads
-  // only when a file icon is visible; recognize that exact package edge.
-  for (const file of editorStatic) {
-    const source = chunksByFile.get(file)
-    if (!source?.renderedModules?.some((id) => id.endsWith('/file-icons/file-icon.tsx'))) continue
-    const iconEngine = dynamicChunkTargets([file], chunksByFile).filter(({ renderedModules }) =>
-      renderedModules?.some((id) => id.endsWith('/file-icons/engine.ts'))
-    )
-    if (iconEngine.length !== 1) throw new Error('Expected one on-demand file icon renderer')
-    editorExpected.set(file, [...(editorExpected.get(file) ?? []), iconEngine[0]!.file])
-  }
+  expectFileIconRenderer(editorStatic, editorExpected, chunksByFile)
   assertDynamicRouteClosure(
     [codeEditor, editorMirror, fileStream],
     editorExpected,
@@ -1186,7 +1218,7 @@ export function assertClientBundleBudgets(
   assertByteBudget(
     'Shared utility open',
     report.views.sharedUtilityOpen,
-    budgets.views.devUtilityPanes
+    budgets.views.sharedUtilityOpen ?? budgets.views.devUtilityPanes
   )
   assertByteBudget('Dev terminal route', report.views.devTerminal, budgets.views.devTerminal)
   if (report.views.devLocationPane) {

@@ -144,8 +144,8 @@ if (!desktop && workspaceChunks.length)
   )
 if (desktop) {
   // The workspace budgets, against the ceilings in scripts/build/client-bundle-budgets.ts.
+  // The report prints before the caps are compared, so a failing run still shows every measurement.
   const bundle = inspectClientBundle(chunks)
-  assertClientBundleBudgets(bundle, DESKTOP_CLIENT_BUNDLE_BUDGETS)
   console.log(
     JSON.stringify({
       clientJavaScriptFiles: bundle.total.fileCount,
@@ -156,6 +156,7 @@ if (desktop) {
       modules: modules.length,
     })
   )
+  assertClientBundleBudgets(bundle, DESKTOP_CLIENT_BUNDLE_BUDGETS)
 } else {
   const total = chunks.reduce(
     (sum, chunk) => ({

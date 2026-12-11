@@ -61,6 +61,10 @@ run(
     cwd: repositoryRoot,
   }
 )
+// The desktop budget gate: the client policy checks, the workspace graph invariants and the
+// measured caps in scripts/build/client-bundle-budgets.ts. Every desktop client build runs it,
+// so the e2e lane's headless shell and the release lane enforce it too.
+run('bun', ['run', 'start:check-desktop-bundle'], { cwd: webRoot })
 console.log(
   `desktop client: ${clientRoot} (${target.mode} build, cloud origin ${target.cloudOrigin})`
 )
