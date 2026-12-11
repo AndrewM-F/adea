@@ -459,3 +459,50 @@ test('the editor may lazily load an identified CodeMirror grammar but not unclas
     ])
   ).toThrow('Dev editor route dynamic chunk attribution changed')
 })
+
+test('a file icon in the terminal route may load its renderer on demand, and nothing else', () => {
+  const chunks = fixture().map((item) =>
+    item.file === 'terminal-helper.js'
+      ? {
+          ...item,
+          source: 'import("./icon-engine.js"); export const terminal = true;',
+          renderedModules: ['<repository>/packages/dev-view/src/file-icons/file-icon.tsx'],
+        }
+      : item
+  )
+  const engine = {
+    ...chunk('icon-engine.js', 'export const icons = true;'),
+    renderedModules: ['<repository>/packages/dev-view/src/file-icons/engine.ts'],
+  }
+  const report = inspectClientBundle([...chunks, engine])
+  expect(report.views.devTerminal.files).not.toContain('icon-engine.js')
+  // Without the file icon module, the same edge is unattributed.
+  const withoutIcon = chunks.map((item) =>
+    item.file === 'terminal-helper.js' ? { ...item, renderedModules: [] } : item
+  )
+  expect(() => inspectClientBundle([...withoutIcon, engine])).toThrow(
+    'Dev terminal route dynamic chunk attribution changed'
+  )
+})
+
+test('a budget set may cap opening the shared utility host on its own', () => {
+  const report = inspectClientBundle(fixture())
+  const budgets = {
+    ...CLIENT_BUNDLE_BUDGETS,
+    views: {
+      ...CLIENT_BUNDLE_BUDGETS.views,
+      sharedUtilityOpen: {
+        rawBytes: CLIENT_BUNDLE_BUDGETS.views.devUtilityPanes.rawBytes * 2,
+        gzipBytes: CLIENT_BUNDLE_BUDGETS.views.devUtilityPanes.gzipBytes * 2,
+      },
+    },
+  }
+  report.views.sharedUtilityOpen.rawBytes = CLIENT_BUNDLE_BUDGETS.views.devUtilityPanes.rawBytes + 1
+  expect(() => assertClientBundleBudgets(report, budgets)).not.toThrow()
+  report.views.sharedUtilityOpen.rawBytes = budgets.views.sharedUtilityOpen.rawBytes + 1
+  expect(() => assertClientBundleBudgets(report, budgets)).toThrow(
+    'Shared utility open exceeds raw byte budget'
+  )
+  // The desktop caps name it, so the desktop gate never falls back to the panes cap.
+  expect(DESKTOP_CLIENT_BUNDLE_BUDGETS.views.sharedUtilityOpen).toBeDefined()
+})
