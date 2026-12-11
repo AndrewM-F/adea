@@ -25,6 +25,19 @@
   display: none;
 }
 
+/* The row's own popups (an action's open menu or popover) belong to the top layer. Should an
+   engine lay one out inside the actions anyway, it takes no room there: the buttons stay at the
+   row's end and the name keeps its place. Every action itself is a button. */
+.workspace-nav-row-actions > :not(button) {
+  position: fixed;
+}
+
+/* A row's name never gives all its room to the actions: a project keeps a few letters of its
+   name beside its buttons while they show (hovered, focused, or with its menu open). */
+[role='treeitem'] > span:has(> [data-slot='workspace-nav-name']) {
+  min-width: 2.5rem;
+}
+
 @media (any-pointer: coarse) {
   .workspace-nav-row-actions {
     display: flex;

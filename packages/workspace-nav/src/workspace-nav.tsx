@@ -16,7 +16,7 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { ChevronDown, FolderPlus, ListFilter } from '@lucide/solid'
+import { ChevronDown, FolderPlus, ListFilter, type LucideIcon } from '@lucide/solid'
 import {
   For,
   Show,
@@ -121,6 +121,11 @@ export type WorkspaceNavProps = {
    * execution modes, adea#325). Built only once the row's actions are mounted.
    */
   projectCreateMenu?: (project: NavProject) => JSX.Element
+  /**
+   * The icon of a project row's create button, when it is not the + (Dev: the worktree icon
+   * where the project's new sessions start in a worktree). The button still starts a session.
+   */
+  projectCreateIcon?: (project: NavProject) => LucideIcon | undefined
   /**
    * Projects only (Dev's horizontal layout, where a project's sessions are tabs): the rows list
    * no leaves and select a project; grouping is by project, so its menu is hidden.
@@ -305,6 +310,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             fileRows={props.fileRows}
             projectActions={props.projectActions}
             projectCreateMenu={props.projectCreateMenu}
+            projectCreateIcon={props.projectCreateIcon}
           />
         </Show>
       </section>

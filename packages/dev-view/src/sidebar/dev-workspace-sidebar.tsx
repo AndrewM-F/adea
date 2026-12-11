@@ -26,7 +26,6 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
@@ -49,7 +48,6 @@ import {
   type NavProject,
 } from '@adea-ai/workspace-nav/model'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
-import { RowActionPlaceholder, type RowActions } from '@adea-ai/workspace-nav/row-actions'
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import {
@@ -174,7 +172,6 @@ import {
   rememberGitButlerState,
 } from '../gitbutler/worktree-mode'
 import { gitButlerUpdateNeeded } from '../gitbutler/update-needed'
-import { shortcutTooltip } from '../shortcut-tooltip'
 
 const DevNameDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
@@ -2510,51 +2507,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     </NewWorktreePopover>
   )
 
-  /**
-   * Worktrees ON: each repository project's "New worktree" button. Until the row is used it is a
-   * look-alike placeholder (see workspace-nav's row-actions); its press opens the popover.
-   */
-  const projectNewWorktree = (project: NavProject, actions: RowActions) => (
-    <Show when={newWorktreeFor(project)}>
-      <Show
-        when={actions.mounted()}
-        fallback={
-          <RowActionPlaceholder
-            actions={actions}
-            action="new-worktree"
-            dialog
-            tooltip
-            aria-label={`New worktree in ${project.name}`}
-            onActivate={() => openWorktreePopover('project', project)}
-          >
-            <GitBranchPlus aria-hidden="true" />
-          </RowActionPlaceholder>
-        }
-      >
-        <NewWorktreePopover
-          {...worktreePopoverProps('project', project.id)}
-          placement="right-start"
-          onOpenChange={(open) =>
-            open ? openWorktreePopover('project', project) : setWorktreePopover(undefined)
-          }
-        >
-          <PopoverTrigger
-            as={ActionButton}
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            tooltip="New worktree"
-            tooltipShortcut={shortcutTooltip('dev.new-worktree')}
-            aria-label={`New worktree in ${project.name}`}
-            data-row-action="new-worktree"
-          >
-            <GitBranchPlus aria-hidden="true" />
-          </PopoverTrigger>
-        </NewWorktreePopover>
-      </Show>
-    </Show>
-  )
-
   const openNewProject = () => {
     if (!production()) return
     setDialog({ kind: 'new-project' })
@@ -3324,13 +3276,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                         ? newWorktreeRow()
                         : undefined
                     }
-                    projectActions={
-                      production() && worktreeMode() !== undefined
-                        ? (project, actions) =>
-                            source().peerProjects.has(project.id)
-                              ? undefined
-                              : projectNewWorktree(project, actions)
-                        : undefined
+                    projectCreateIcon={(project) =>
+                      modeMenuFor(project)?.defaultMode === 'worktree' ? GitBranchPlus : undefined
                     }
                     fileRows
                     projectLeading={(project, expanded) =>
