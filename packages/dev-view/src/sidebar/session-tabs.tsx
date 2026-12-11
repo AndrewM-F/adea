@@ -11,6 +11,10 @@
 // and the folder used last; the chevron beside it starts one in another mode, lists "Start in" for a
 // project with more than one folder, and opens Execution settings. Each tab leads with its session's
 // execution mode, then its harness tiles, then its title: [mode][harness][title].
+// Closing a Worktree session's tab ends the session and keeps its worktree: the tab stays, muted,
+// and a click starts a new session there. Its close button becomes a trash can that deletes the
+// worktree, and its menu gets Delete worktree. Right-clicking a tab opens its menu and keeps the
+// hover card shut until the pointer leaves the tab.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 import {
@@ -30,7 +34,7 @@ import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Pencil, Plus, X } from '@lucide/solid'
+import { Pencil, Plus, Trash2, X } from '@lucide/solid'
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -57,6 +61,11 @@ export type DevSessionTab = Readonly<{
    * session not shown since the app started: its tab then shows its agent's mark, or a terminal.
    */
   panes?: readonly DevSessionTabPane[]
+  /**
+   * The session was closed and its worktree kept: the tab is muted, a click starts a new session
+   * in the worktree, and its trash can deletes the worktree.
+   */
+  closed?: boolean
 }>
 
 export type DevSessionTabPane = Readonly<{
@@ -89,6 +98,8 @@ export type DevSessionTabsProps = Readonly<{
    * deleted.
    */
   onClose(id: string): void
+  /** Deletes a closed tab's worktree (its trash can, Delete worktree in its menu). */
+  onDeleteWorktree?: (id: string) => void
   /** Opens the rename dialog for the session; absent where sessions cannot be renamed. */
   onRename?: (id: string) => void
   /** Absent while no session can start (no runtime, or the project has no repository). */
@@ -182,86 +193,154 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
           {/* Keyed by id: the host builds new tab objects on every session update, and keying by
               object remounted every tab (closing its open menu, flashing the strip) each time. */}
           <For each={props.tabs} keyed={(tab) => tab.id}>
-            {(tab) => (
-              // The close button sits inside the tab's own highlight and focus ring, the way a
-              // browser tab holds its X: the trigger keeps room at its end and the button is laid
-              // over that room (dev-view.css), since a button cannot nest inside the trigger.
-              <HoverCard openDelay={500}>
-                <HoverCardTrigger
-                  as="span"
-                  tabindex={-1}
-                  data-dev-session-tab-wrap=""
-                  data-working={tab().status === 'running' ? '' : undefined}
+            {(tab) => {
+              // A right-click opens the tab's menu and shuts its hover card, which stays shut while
+              // the menu is open and until the pointer leaves the tab: the two never show at once.
+              const [hoverOpen, setHoverOpen] = createSignal(false)
+              const [menuOpen, setMenuOpen] = createSignal(false)
+              const [hushed, setHushed] = createSignal(false)
+              let leftDuringMenu = false
+              const hush = () => {
+                setHushed(true)
+                setHoverOpen(false)
+              }
+              const deleteWorktree = () => props.onDeleteWorktree?.(tab().id)
+              return (
+                // The close button sits inside the tab's own highlight and focus ring, the way a
+                // browser tab holds its X: the trigger keeps room at its end and the button is laid
+                // over that room (dev-view.css), since a button cannot nest inside the trigger.
+                <HoverCard
+                  openDelay={500}
+                  open={hoverOpen() && !hushed() && !menuOpen()}
+                  onOpenChange={(open) => setHoverOpen(open && !hushed() && !menuOpen())}
                 >
-                  <ContextMenu>
-                    <ContextMenuTrigger class="contents">
-                      <TabsTrigger
-                        appearance="segmented"
-                        value={tab().id}
-                        data-dev-session-tab={tab().id}
-                        onDblClick={() => props.onRename?.(tab().id)}
-                        onPointerEnter={() => props.onIntent?.(tab().id)}
-                        onFocus={() => props.onIntent?.(tab().id)}
-                      >
-                        <Show when={tab().execution}>
-                          {(execution) => (
-                            <ExecutionModeMark {...execution()} open={activeId() === tab().id} />
+                  <HoverCardTrigger
+                    as="span"
+                    tabindex={-1}
+                    data-dev-session-tab-wrap=""
+                    data-working={tab().status === 'running' && !tab().closed ? '' : undefined}
+                    data-dev-session-tab-closed={tab().closed ? '' : undefined}
+                    onContextMenu={hush}
+                    onPointerLeave={() => {
+                      if (menuOpen()) leftDuringMenu = true
+                      else setHushed(false)
+                    }}
+                  >
+                    <ContextMenu
+                      onOpenChange={(open) => {
+                        setMenuOpen(open)
+                        if (open) {
+                          leftDuringMenu = false
+                          hush()
+                        } else if (leftDuringMenu) setHushed(false)
+                      }}
+                    >
+                      <ContextMenuTrigger class="contents">
+                        <TabsTrigger
+                          appearance="segmented"
+                          value={tab().id}
+                          data-dev-session-tab={tab().id}
+                          onDblClick={() => props.onRename?.(tab().id)}
+                          onPointerEnter={() => props.onIntent?.(tab().id)}
+                          onFocus={() => props.onIntent?.(tab().id)}
+                        >
+                          <Show when={tab().execution}>
+                            {(execution) => (
+                              <ExecutionModeMark {...execution()} open={activeId() === tab().id} />
+                            )}
+                          </Show>
+                          <EntityIconStack
+                            items={tiles(tab())}
+                            dot={
+                              tab().status === 'needs_you' && !tab().needsYouSeen && !tab().closed
+                            }
+                            data-dev-session-tab-agent={tab().agent?.id}
+                          />
+                          <Show when={tab().status === 'in_review' && !tab().closed}>
+                            <LeafStatusIcon status="in_review" class="size-3.5" />
+                          </Show>
+                          <span data-dev-session-tab-label="">{tab().label}</span>
+                          <Show when={tab().closed}>
+                            <span class="sr-only">Session ended</span>
+                          </Show>
+                          <Show when={tab().status === 'needs_you' && !tab().closed}>
+                            <span class="sr-only">
+                              {tab().detail ? `Needs you: ${tab().detail}` : 'Needs you'}
+                            </span>
+                          </Show>
+                        </TabsTrigger>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <Show when={props.onRename}>
+                          {(rename) => (
+                            <ContextMenuItem onSelect={() => rename()(tab().id)}>
+                              <Pencil aria-hidden="true" />
+                              Rename
+                            </ContextMenuItem>
                           )}
                         </Show>
-                        <EntityIconStack
-                          items={tiles(tab())}
-                          dot={tab().status === 'needs_you' && !tab().needsYouSeen}
-                          data-dev-session-tab-agent={tab().agent?.id}
-                        />
-                        <Show when={tab().status === 'in_review'}>
-                          <LeafStatusIcon status="in_review" class="size-3.5" />
-                        </Show>
-                        <span data-dev-session-tab-label="">{tab().label}</span>
-                        <Show when={tab().status === 'needs_you'}>
-                          <span class="sr-only">
-                            {tab().detail ? `Needs you: ${tab().detail}` : 'Needs you'}
-                          </span>
-                        </Show>
-                      </TabsTrigger>
-                    </ContextMenuTrigger>
-                    <ContextMenuContent>
-                      <Show when={props.onRename}>
-                        {(rename) => (
-                          <ContextMenuItem onSelect={() => rename()(tab().id)}>
-                            <Pencil aria-hidden="true" />
-                            Rename
+                        <Show
+                          when={tab().closed && props.onDeleteWorktree}
+                          fallback={
+                            <ContextMenuItem onSelect={() => props.onClose(tab().id)}>
+                              <X aria-hidden="true" />
+                              Close
+                            </ContextMenuItem>
+                          }
+                        >
+                          <ContextMenuItem
+                            variant="destructive"
+                            data-dev-session-tab-delete-worktree-item=""
+                            onSelect={deleteWorktree}
+                          >
+                            <Trash2 aria-hidden="true" />
+                            Delete worktree
                           </ContextMenuItem>
-                        )}
-                      </Show>
-                      <ContextMenuItem onSelect={() => props.onClose(tab().id)}>
-                        <X aria-hidden="true" />
-                        Close
-                      </ContextMenuItem>
-                    </ContextMenuContent>
-                  </ContextMenu>
-                  <Show when={tab().status === 'running'}>
-                    <span data-dev-session-tab-working="">
-                      <Spinner variant="dots" size="inline" label="Agent working" />
-                    </span>
-                  </Show>
-                  <ActionButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    tooltip="Close session"
-                    tooltipShortcut={shortcutTooltip('dev.close-session')}
-                    aria-label={`Close ${tab().label}`}
-                    data-dev-session-tab-close={tab().id}
-                    onClick={() => props.onClose(tab().id)}
-                  >
-                    <X aria-hidden="true" />
-                  </ActionButton>
-                </HoverCardTrigger>
-                <HoverCardContent placement="bottom-start" class="w-72">
-                  <SessionTabPanes tab={tab()} />
-                </HoverCardContent>
-              </HoverCard>
-            )}
+                        </Show>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                    <Show when={tab().status === 'running' && !tab().closed}>
+                      <span data-dev-session-tab-working="">
+                        <Spinner variant="dots" size="inline" label="Agent working" />
+                      </span>
+                    </Show>
+                    <Show
+                      when={tab().closed && props.onDeleteWorktree}
+                      fallback={
+                        <ActionButton
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          tooltip="Close session"
+                          tooltipShortcut={shortcutTooltip('dev.close-session')}
+                          aria-label={`Close ${tab().label}`}
+                          data-dev-session-tab-close={tab().id}
+                          onClick={() => props.onClose(tab().id)}
+                        >
+                          <X aria-hidden="true" />
+                        </ActionButton>
+                      }
+                    >
+                      <ActionButton
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        tooltip="Delete worktree"
+                        aria-label={`Delete ${tab().label}`}
+                        data-dev-session-tab-close={tab().id}
+                        data-dev-session-tab-delete-worktree={tab().id}
+                        onClick={deleteWorktree}
+                      >
+                        <Trash2 aria-hidden="true" />
+                      </ActionButton>
+                    </Show>
+                  </HoverCardTrigger>
+                  <HoverCardContent placement="bottom-start" class="w-72">
+                    <SessionTabPanes tab={tab()} />
+                  </HoverCardContent>
+                </HoverCard>
+              )
+            }}
           </For>
         </TabsList>
       </Tabs>
@@ -341,6 +420,7 @@ function SessionTabPanes(props: { tab: DevSessionTab }): JSX.Element {
 }
 
 function leafStatusText(tab: DevSessionTab): string {
+  if (tab.closed) return 'Session ended. Click to start a new session.'
   if (tab.status === 'needs_you') return tab.detail ? `Needs you: ${tab.detail}` : 'Needs you'
   if (tab.status === 'running') return 'Running'
   if (tab.status === 'in_review') return 'In review'

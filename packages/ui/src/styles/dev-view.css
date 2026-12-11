@@ -325,6 +325,16 @@
   display: none;
 }
 
+/* A closed Worktree session's tab (its worktree kept): muted, and still a tab to click, which
+   starts a new session in the worktree. Its trash can sits where the X does. */
+[data-dev-session-tab-closed] [data-slot='tabs-trigger'] {
+  color: var(--muted-foreground);
+}
+[data-dev-session-tab-closed] [data-slot='tabs-trigger'] > :not([data-dev-session-tab-label]) {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
+
 .dev-session-tabs [data-dev-session-tab-label] {
   min-width: 0;
   overflow: hidden;

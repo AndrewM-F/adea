@@ -236,6 +236,7 @@ export class AgentHqApiClient {
   private readonly getTemporaryCredential?: () => string | undefined
   private readonly localAgents = new Map<string, LocalAgentPort>()
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
+  private readonly thisMachineModels = new Map<string, AgentHqModelConnectionsClient>()
   private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
   private readonly machineContent = new Map<string, RelayContent>()
   private readonly machineLeadEvents = new Map<string, MachineLeadEvents>()
@@ -572,6 +573,19 @@ export class AgentHqApiClient {
   }
 
   /**
+   * This computer's own model connections for a workspace, read while no machine is connected for
+   * it (Settings › Machines › Octy on This computer): the relay's machine, once connected, still
+   * wins. Null stops reading them.
+   */
+  useThisMachineModelConnections(
+    workspaceId: string,
+    models: AgentHqModelConnectionsClient | null
+  ) {
+    if (models) this.thisMachineModels.set(workspaceId, models)
+    else this.thisMachineModels.delete(workspaceId)
+  }
+
+  /**
    * Drives a workspace's lead turns on its machine over the device relay, once this session's
    * relay is approved; null leaves the session unable to drive them.
    */
@@ -723,7 +737,7 @@ export class AgentHqApiClient {
 
   /** Model connections live on the workspace's machine, beside its provider keys. */
   private models(workspaceId: string): AgentHqModelConnectionsClient {
-    const models = this.machineModels.get(workspaceId)
+    const models = this.machineModels.get(workspaceId) ?? this.thisMachineModels.get(workspaceId)
     if (!models) throw new MachineNotConnectedError()
     return models
   }

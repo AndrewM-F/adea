@@ -13,6 +13,7 @@ import { deviceFolderHostId, sshFolderHostId } from '../../../packages/types/src
 import { createHostExecutionProviders } from '../shell/src/dev-runtime/execution'
 import {
   CODEX_NO_UPDATE_CHECK_LINE,
+  GUEST_TRUST_LINES,
   classifySbxFailure,
   createSandboxExecutionProvider,
   forgeCloneUrl,
@@ -1148,4 +1149,53 @@ test("Codex's update check is turned off in the guest, above the kit's tables, o
   expect(readFileSync(config, 'utf8')).toBe(
     'check_for_update_on_startup = false\nmodel = "x"\n[model_providers.sandboxd]\nname = "s"\n'
   )
+})
+
+// Dec 11: a new session's harness opened on its folder trust prompt. The guest's folder is trusted
+// for Claude Code and Codex as the sandbox is made, keeping every other key.
+test('the guest trusts its working folder for Claude Code and Codex, keeping other keys', async () => {
+  const { made, sbx, base } = provider()
+  await made.prepare(request(base))
+  expect(
+    sbx.guestScripts.find((entry) => entry.script.includes('git fetch -q "$3"'))!.script
+  ).toContain(GUEST_TRUST_LINES)
+  const { mkdirSync, mkdtempSync, realpathSync, symlinkSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  for (const interpreter of ['node', 'python3']) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'adea-guest-trust-')))
+    const home = join(root, 'home')
+    const work = join(root, 'work space')
+    const bin = join(root, 'bin')
+    for (const dir of [join(home, '.codex'), work, bin]) mkdirSync(dir, { recursive: true })
+    for (const name of ['claude', 'codex']) {
+      writeFileSync(join(bin, name), '#!/bin/sh\n')
+      chmodSync(join(bin, name), 0o755)
+    }
+    const found = Bun.which(interpreter)
+    if (!found) continue
+    symlinkSync(found, join(bin, interpreter))
+    expect(Bun.spawnSync(['git', 'init', '-q', work]).exitCode).toBe(0)
+    writeFileSync(
+      join(home, '.claude.json'),
+      JSON.stringify({ userID: 'u', projects: { '/other': { allowedTools: ['x'] } } })
+    )
+    const config = join(home, '.codex', 'config.toml')
+    writeFileSync(config, 'check_for_update_on_startup = false\nmodel = "x"\n')
+    const run = () =>
+      Bun.spawnSync(['bash', '--norc', '--noprofile', '-c', `set -e\n${GUEST_TRUST_LINES}`], {
+        cwd: work,
+        // Only the fake harnesses and the one interpreter under test, besides the system tools.
+        env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+      })
+    expect(run().exitCode).toBe(0)
+    expect(run().exitCode).toBe(0)
+    expect(JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'))).toEqual({
+      userID: 'u',
+      projects: { '/other': { allowedTools: ['x'] }, [work]: { hasTrustDialogAccepted: true } },
+    })
+    // Appended once, after the kit's keys.
+    expect(readFileSync(config, 'utf8')).toBe(
+      `check_for_update_on_startup = false\nmodel = "x"\n\n[projects."${work}"]\ntrust_level = "trusted"\n`
+    )
+  }
 })

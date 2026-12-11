@@ -2,6 +2,7 @@ import type { WindowOpacityChoice } from './window-opacity'
 import type { AppPackagesLibraryService } from './app-packages'
 import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from './cortana-add-on'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
 import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
 import type { UpdateChannelService } from '@adea-ai/app-framework/update-adapter'
@@ -654,6 +655,11 @@ export type WorkspacePlatformServices = Readonly<{
   relayApprovals?: RelayApprovalService
   /** Desktop-only: lets the signed-in app drive the workspace's other machines over the relay. */
   selfRelaySession?: SelfRelaySessionService
+  /**
+   * Desktop-only: this computer's own model connections, read from its Pi host. Settings ›
+   * Machines › Octy reads them while no machine is connected for the workspace.
+   */
+  thisMachineModels?: AgentHqModelConnectionsClient
   /** Desktop-only: this machine's Pi host reporting that spend reached the alert line. */
   spendAlert?: SpendAlertService
   /** Desktop-only, and only while the Cortana add-on is active: memories agents proposed. */

@@ -185,6 +185,13 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
         throw new ScmError('unavailable', 'The runtime did not authorize that folder.')
       return call<Project>('dev.project.import', { projectId, rootBookmarkId: root.id })
     },
+    /** Re-prove a registered repository from its checkout (its remote included). */
+    refreshRepo: (repoId: string, expectedVersion: number) =>
+      call<Repo>(
+        'dev.repo.refresh',
+        { repoId, expectedVersion },
+        { kind: 'repository', id: repoId, generation: expectedVersion }
+      ),
     /** Clone a provider repository into a new managed Adea project. */
     cloneRepository: (body: Readonly<Record<string, unknown>>) =>
       call<Project>('dev.project.clone', { ...body }),

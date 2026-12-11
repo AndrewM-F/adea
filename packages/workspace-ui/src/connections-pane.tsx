@@ -127,16 +127,38 @@ export function ConnectionsPane(props: {
         : `${host} now uses the selected credential in this workspace.`
     )
 
-  const [updating, setUpdating] = createSignal<string>()
+  // Several harnesses update at once: only a row whose update is running waits. The host runs two
+  // updates through the same package manager one after the other (installer-lanes.ts).
+  const [updating, setUpdating] = createSignal<ReadonlySet<string>>(new Set())
   const updateHarness = (row: HarnessAccountRow) => {
     const update = props.service?.updateHarness
-    if (!update || updating()) return
-    setUpdating(row.harnessId)
-    void mutate(
-      `Updating ${row.displayName}`,
-      () => update({ harnessId: row.harnessId }),
-      `${row.displayName} updated.`
-    ).finally(() => setUpdating(undefined))
+    if (!update || updating().has(row.harnessId)) return
+    setUpdating((current) => new Set(current).add(row.harnessId))
+    setNotice(undefined)
+    void update({ harnessId: row.harnessId })
+      .then(
+        // Another row's failure stays shown until the person acts again.
+        () =>
+          setNotice((current) =>
+            current?.tone === 'alert'
+              ? current
+              : { tone: 'status', text: `${row.displayName} updated.` }
+          ),
+        (error: unknown) =>
+          setNotice({
+            tone: 'alert',
+            text: connectionsNotice(`Updating ${row.displayName}`, error),
+          })
+      )
+      // Always re-read the authoritative state; never keep a guessed outcome.
+      .then(load)
+      .finally(() =>
+        setUpdating((current) => {
+          const next = new Set(current)
+          next.delete(row.harnessId)
+          return next
+        })
+      )
   }
 
   // Install from Settings: Claude Code, Codex, Antigravity and Pi, when missing, sit under the list

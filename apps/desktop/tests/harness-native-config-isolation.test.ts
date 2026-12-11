@@ -437,7 +437,11 @@ function seedInstallation(
 }
 
 describe('the terminal launch of Codex and OpenCode', () => {
-  async function launchInTerminal(family: 'codex' | 'opencode', probeExit = 0) {
+  async function launchInTerminal(
+    family: 'codex' | 'opencode',
+    probeExit = 0,
+    trusted: Array<{ family: string | undefined; folder: string }> = []
+  ) {
     const dataDir = tempDir('adea-a37-pty-')
     const worktreeRoot = tempDir('adea-a37-tree-')
     const installationId = '00000000-0000-4000-8000-0000000000e7'
@@ -481,6 +485,8 @@ describe('the terminal launch of Codex and OpenCode', () => {
       persistSession: (next) => sessions.set(next.id, next),
       resolveWorktreeRoot: () => worktreeRoot,
       isolateNativeConfig: (input) => nativeConfigIsolation({ ...input, probe }),
+      trustFolder: ({ family: trustedFamily, folder }) =>
+        void trusted.push({ family: trustedFamily, folder }),
       spawnHarnessTerminal: (request) => {
         spawns.push(request)
         return { ok: true as const, terminalId: 'term-a37', terminalGeneration: 1 }
@@ -536,6 +542,14 @@ describe('the terminal launch of Codex and OpenCode', () => {
     expect(JSON.parse(spawns[0]!.env!['OPENCODE_CONFIG_CONTENT']!)).toEqual({
       mcp: { 'planted-user': { enabled: false }, 'planted project': { enabled: false } },
     })
+  })
+
+  test("a terminal launch trusts the session's folder for its harness before it starts", async () => {
+    const trusted: Array<{ family: string | undefined; folder: string }> = []
+    const { spawns, worktreeRoot, error } = await launchInTerminal('codex', 0, trusted)
+    expect(error).toBeUndefined()
+    expect(spawns).toHaveLength(1)
+    expect(trusted).toEqual([{ family: 'codex', folder: worktreeRoot }])
   })
 
   test('a terminal launch whose MCP servers cannot be read starts nothing', async () => {

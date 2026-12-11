@@ -38,6 +38,7 @@ import {
   ensureManagedWorktreeBase,
   proveManagedWorktreeRoot,
 } from '../shell/src/dev-runtime/repos/managed'
+import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
 import { workflowDigest } from '../shell/src/dev-runtime/worktrees/bootstrap'
 import { createWorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import type { SessionBranchCoordinator } from '../shell/src/gitbutler/session-branches'
@@ -477,6 +478,35 @@ const liveLeases = (
     .some((view) => view.effectiveState === 'active')
 
 describe('Worktree provider (#328)', () => {
+  test("a New session in Worktree mode lands in the project's .adea/worktrees/<name>", async () => {
+    // Andrew, Dec 11: the session worktree was not under `.adea/worktrees`. The provider asks the
+    // same base every create path uses (the sidebar's New worktree, a Worktree-sourced sandbox):
+    // by default `<project>/.adea/worktrees`, created on first use and excluded from git status.
+    const f = fixture()
+    try {
+      await f.registerRepo()
+      const provider = worktreeProvider(f, {
+        baseDirFor: (repo) =>
+          ensureWorktreeBaseDir({ roots: f.roots, scope, repoCanonicalRoot: repo.canonicalRoot }),
+      })
+      const context = await provider.prepare({
+        sessionId: 's-adea',
+        projectId: projectIdA,
+        hostId,
+        basePath: f.repoPath,
+      })
+      expect(context.state).toBe('ready')
+      const path = pathOf(context)
+      const base = join(f.repoPath, '.adea', 'worktrees')
+      expect(join(path, '..')).toBe(base)
+      expect(existsSync(join(path, '.git'))).toBe(true)
+      expect(readFileSync(join(f.repoPath, '.git', 'info', 'exclude'), 'utf8')).toContain('/.adea/')
+      expect(git(f.repoPath, ['status', '--porcelain']).stdout).toBe('')
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('one worktree per session from the chosen ref; every pane shares its path', async () => {
     const f = fixture()
     try {

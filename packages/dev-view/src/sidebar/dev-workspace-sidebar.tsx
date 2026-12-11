@@ -434,6 +434,15 @@ type DialogState =
       plan: DevCleanupPlan
     }>
   | Readonly<{
+      /** A closed tab's worktree with uncommitted changes (or changes that could not be read). */
+      kind: 'delete-closed-worktree'
+      leafId: string
+      record: DevNavWorktreeRecord
+      label: string
+      sessions: readonly Readonly<{ id: string; generation: number }>[]
+      changes: boolean | undefined
+    }>
+  | Readonly<{
       kind: 'archive-project' | 'delete-project'
       projectId: string
       name: string
@@ -3015,11 +3024,43 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       environment: branch ? displayBranch(branch) : undefined,
     }
   }
+  /**
+   * A worktree whose session tab was closed with the worktree kept: its tab stays, muted, until a
+   * click starts a new session there or the worktree is deleted. Only while the worktree is listed
+   * and no session is live in it.
+   */
+  const closedWorktreeTab = (leaf: NavLeaf): boolean => {
+    if (!marks().closedWorktreeTabs.includes(leaf.id)) return false
+    const target = source().targets.get(leaf.id)
+    const record = target?.worktree
+    if (!target || record?.kind !== 'managed' || record.archived) return false
+    return target.sessions.every((session) => closingSessionIds().has(session.id))
+  }
+  /** A project's tabs: its leaves with a live session, and its closed worktree tabs. */
+  const tabLeavesOf = (project: NavProject) => {
+    const live = new Set(sessionLeavesOf(project).map((leaf) => leaf.id))
+    return project.leaves.filter((leaf) => live.has(leaf.id) || closedWorktreeTab(leaf))
+  }
   const sessionTabs = createMemo<readonly DevSessionTab[]>(() => {
     const project = selectedNavProject()
     if (!project) return []
     const renamed = new Set(marks().renamedLeaves)
-    return sessionLeavesOf(project).map((leaf) => {
+    return tabLeavesOf(project).map((leaf): DevSessionTab => {
+      if (closedWorktreeTab(leaf)) {
+        const record = source().targets.get(leaf.id)?.worktree
+        const branch = record?.branchRef ?? record?.headRef
+        return {
+          id: leaf.id,
+          label: leafLabel(leaf, project),
+          status: 'idle',
+          closed: true,
+          execution: {
+            mode: 'worktree',
+            machine: 'This computer',
+            environment: branch ? displayBranch(branch) : undefined,
+          },
+        }
+      }
       const target = source().targets.get(leaf.id)
       const runtimeSessionIds = target?.sessions.map((session) => session.id) ?? []
       const agent = runningSessionAgent(runtimeSessionIds)
@@ -3119,19 +3160,147 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const project = selectedNavProject()
     const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
     if (!project || !leaf) return
-    // Closing the tab on show moves to its neighbour now, not after the runtime answers.
+    // A closed worktree tab has no session left to close.
+    if (closedWorktreeTab(leaf)) return
+    const target = source().targets.get(leafId)
+    const record = target?.worktree
+    const keepWorktree =
+      production() &&
+      target !== undefined &&
+      record?.kind === 'managed' &&
+      !record.archived &&
+      !isSessionLeafId(leaf.id) &&
+      target.sessions.length > 0 &&
+      target.sessions.every((session) => (session.executionMode ?? 'worktree') === 'worktree')
+    // Closing the tab on show moves to its neighbour now, not after the runtime answers. A closed
+    // worktree tab is no neighbour to move to: picking it starts a session.
     if (selectedLeafId() === leafId) {
-      const tabs = sessionTabs()
+      const tabs = sessionTabs().filter((tab) => !tab.closed || tab.id === leafId)
       const index = tabs.findIndex((tab) => tab.id === leafId)
       const neighbour = tabs[index + 1] ?? tabs[index - 1]
       if (neighbour) selectTab(neighbour.id)
+      // A tab that stays must not stay selected, or a click on it would pick nothing.
+      else if (keepWorktree) props.onSelectSession(project.id, null)
+    }
+    if (keepWorktree && record) {
+      closeWorktreeTab(leaf, project, record, target.sessions)
+      return
     }
     leafAction('archive', leaf, project)
+  }
+
+  /**
+   * Closes a Worktree session's tab: its sessions end (archived, as any close) and its worktree is
+   * kept, listed, with every file. The tab stays, muted: a click starts a new session in the
+   * worktree, and its trash can deletes the worktree.
+   */
+  const closeWorktreeTab = (
+    leaf: NavLeaf,
+    project: NavProject,
+    record: DevNavWorktreeRecord,
+    sessions: readonly DevNavSessionRef[]
+  ) => {
+    const scope = props.scope
+    if (!scope) return
+    const label = leafLabel(leaf, project)
+    updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', leaf.id, true))
+    const ids = sessions.map((session) => session.id)
+    setClosingSessionIds((current) => new Set([...current, ...ids]))
+    void (async () => {
+      const actions = await loadActions()
+      let failure: string | undefined
+      for (const session of sessions) {
+        const result = await actions.closeSession(props.runtime, scope, session)
+        if (!result.ok) failure ??= result.message
+      }
+      // The host archives a Worktree session's own worktree with it; the closed tab keeps it.
+      const kept = failure
+        ? undefined
+        : await actions.keepWorktreeListed(props.runtime, scope, record)
+      await props.onBindingsChanged()
+      await refresh()
+      setClosingSessionIds((current) => {
+        const next = new Set(current)
+        for (const id of ids) next.delete(id)
+        return next
+      })
+      if (failure) {
+        updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', leaf.id, false))
+        fail(`${label} could not be closed: ${failure}`)
+        return
+      }
+      updateMarks((current) => clearDevNavUnread(current, [leaf.id]))
+      if (kept && !kept.ok) {
+        // The session closed and its worktree went to the archive with it, as before.
+        updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', leaf.id, false))
+        props.announce(`${label} archived.`)
+        return
+      }
+      props.announce(`${label} closed. Its worktree is kept.`)
+    })()
+  }
+
+  /**
+   * A closed tab's trash can (or Delete worktree in its menu): the worktree goes with the sessions
+   * that worked in it, its uncommitted and untracked files saved to ADEA's handoff folder first.
+   * Asks first only when the worktree has uncommitted changes, or they cannot be read.
+   */
+  const deleteClosedWorktree = (leafId: string) => {
+    const project = selectedNavProject()
+    const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
+    const record = source().targets.get(leafId)?.worktree
+    if (!project || !leaf || !record) return
+    const label = leafLabel(leaf, project)
+    void runAction(async (actions, scope) => {
+      const sessions = await actions.archivedSessionsOn(props.runtime, scope, record.id)
+      if (!sessions.ok) {
+        fail(`${label} cannot be deleted: ${sessions.message}`)
+        return
+      }
+      // No session leads to it any more: the worktree's own cleanup, with its plan.
+      if (sessions.value.length === 0) {
+        worktreeAction('delete', record, label)
+        return
+      }
+      const changes = await actions.worktreeHasChanges(props.runtime, scope, record)
+      if (changes !== false) {
+        setDialog({
+          kind: 'delete-closed-worktree',
+          leafId,
+          record,
+          label,
+          sessions: sessions.value,
+          changes,
+        })
+        return
+      }
+      const error = await removeClosedWorktree(leafId, label, sessions.value)
+      if (error) fail(error)
+    })
+  }
+
+  /** Deletes the sessions that worked in a closed tab's worktree, and with them the worktree. */
+  const removeClosedWorktree = async (
+    leafId: string,
+    label: string,
+    sessions: readonly Readonly<{ id: string; generation: number }>[]
+  ): Promise<string | undefined> => {
+    const scope = props.scope
+    if (!scope) return 'Dev Runtime isn’t ready yet.'
+    const actions = await loadActions()
+    const result = await actions.deleteWorktreeSessions(props.runtime, scope, sessions)
+    await props.onBindingsChanged()
+    await refresh()
+    if (!result.ok) return `${label} could not be deleted: ${result.message}`
+    updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', leafId, false))
+    props.announce(`${label} deleted.`)
+    return undefined
   }
   onSettled(() =>
     props.registerSessionTabs?.({
       selectNeighbor: (step) => {
-        const tabs = sessionTabs()
+        // A closed worktree tab starts a session when picked: stepping through tabs skips it.
+        const tabs = sessionTabs().filter((tab) => !tab.closed || tab.id === selectedLeafId())
         if (tabs.length < 2) return false
         const index = tabs.findIndex((tab) => tab.id === selectedLeafId())
         const next = tabs[(Math.max(index, 0) + step + tabs.length) % tabs.length]
@@ -3140,7 +3309,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         return true
       },
       selectAt: (index) => {
-        const tab = sessionTabs()[index]
+        const tab = sessionTabs().filter((entry) => !entry.closed)[index]
         if (!tab) return false
         selectTab(tab.id)
         return true
@@ -3331,7 +3500,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               onSelect={selectTab}
               onIntent={prefetchLeaf}
               onClose={closeTab}
-              {...(production() ? { onRename: renameTab } : {})}
+              {...(production()
+                ? { onRename: renameTab, onDeleteWorktree: deleteClosedWorktree }
+                : {})}
               {...(production() && selectedNavProject()
                 ? {
                     onNew: () => newSession(selectedNavProject()!),
@@ -3530,6 +3701,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     await afterWorktreeChange()
                     return undefined
                   }}
+                  onClose={close}
+                />
+              )
+            if (state.kind === 'delete-closed-worktree')
+              return (
+                <DevConfirmDialog
+                  title={`Delete ${state.label}?`}
+                  description={
+                    state.changes
+                      ? 'It has uncommitted changes. ADEA saves them to its handoff folder first. The branch and its commits stay.'
+                      : "Its changes can't be read. ADEA saves what it finds to its handoff folder first. The branch and its commits stay."
+                  }
+                  confirmLabel="Delete worktree"
+                  destructive
+                  onConfirm={() => removeClosedWorktree(state.leafId, state.label, state.sessions)}
                   onClose={close}
                 />
               )

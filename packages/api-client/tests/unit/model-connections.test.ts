@@ -24,3 +24,30 @@ test('an approved relay routes one workspace’s model metadata to its machine',
   await expect(client.listModelConnections('one')).rejects.toBeInstanceOf(MachineNotConnectedError)
   expect(calls).toEqual(['machine:one'])
 })
+
+test('this computer’s models answer only while no machine is connected for the workspace', async () => {
+  const calls: string[] = []
+  const client = new AgentHqApiClient({ baseUrl: 'https://adea.test/api' })
+  const reader = (name: string) =>
+    ({
+      listModelConnections: async (workspaceId: string) => {
+        calls.push(`${name}:${workspaceId}`)
+        return {
+          availability: 'available' as const,
+          target: null,
+          connections: [],
+          canManage: true,
+        }
+      },
+    }) as unknown as Parameters<AgentHqApiClient['useThisMachineModelConnections']>[1]
+  client.useThisMachineModelConnections('one', reader('this'))
+  await client.listModelConnections('one')
+  // The relay's machine wins once connected; disconnected, this computer answers again.
+  client.useMachineModelConnections('one', reader('relay'))
+  await client.listModelConnections('one')
+  client.useMachineModelConnections('one', null)
+  await client.listModelConnections('one')
+  client.useThisMachineModelConnections('one', null)
+  await expect(client.listModelConnections('one')).rejects.toBeInstanceOf(MachineNotConnectedError)
+  expect(calls).toEqual(['this:one', 'relay:one', 'this:one'])
+})

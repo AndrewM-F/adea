@@ -28,7 +28,8 @@ export const THESVG_CATALOG: Readonly<Record<string, TheSvgSpec>> = {
   kilo: { light: 'kilo-code-light', dark: 'kilo-code-dark' },
   kiro: 'kiro',
   devin: 'devin',
-  hermes: 'hermes',
+  // Nous Research's Hermes Agent (CLI `hermes`), not the parcel carrier thesvg calls `hermes`.
+  hermes: 'nousresearch-hermes',
   amp: 'amp',
   kimi: 'kimi',
   cline: 'cline',

@@ -136,6 +136,21 @@ function ignoreAnswersChanged(segments: readonly string[]): boolean {
   return entry === 'index' || entry === 'info/exclude' || entry === 'config'
 }
 
+/**
+ * ADEA's own folder in a project: `<project>/.adea/worktrees` holds the session worktrees (Worktree
+ * location › In the project) and ADEA lists `/.adea/` in the repository's `info/exclude`, so git
+ * calls the whole folder ignored. A change to the folder's own entries (the worktrees folder, a
+ * worktree made, moved into place or removed) still invalidates, so the Files tree re-lists it;
+ * the churn inside a worktree's checkout is dropped like any other ignored directory's.
+ */
+const ADEA_FOLDER = '.adea'
+/** `.adea`, `.adea/worktrees`, `.adea/worktrees/<name>`: the entries Files shows of the folder. */
+const ADEA_FOLDER_ENTRY_DEPTH = 3
+
+function adeaFolderEntry(segments: readonly string[]): boolean {
+  return segments[0] === ADEA_FOLDER && segments.length <= ADEA_FOLDER_ENTRY_DEPTH
+}
+
 /** The top-level directory an event sits under: the one directory whose ignore answer can drop it,
  *  whatever its name, so gitignored churn anywhere at the top is dropped. Nested directories get no
  *  name-based exemption, git's own `.git` is never one, and a file at the top has no directory to ask. */
@@ -268,6 +283,7 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
     }
     const directory = topLevelDirectory(segments)
     if (directory === undefined) return true
+    if (adeaFolderEntry(segments)) return true
     const known = ignoredDirectories.get(directory)
     if (known === true) return false
     if (known === undefined) lookUpIgnored(directory)

@@ -1,7 +1,8 @@
 /*
- * Settings › Machines › Your machines (adea#331): the directory, this computer first. Each row is
- * one line (HostRow) for one machine however many ways it is reached, with its status, Reconnect while it is not online,
- * links to its Execution and Agents pages, and Remove or Revoke for the way it was added. Pure
+ * Settings › Machines › Your machines (adea#331): the directory, this computer first. Each row
+ * (HostRow) is one machine however many ways it is reached: its name, status and controls on the
+ * first line (Reconnect while it is not online, links to its Execution and Agents pages, and
+ * Remove or Revoke for the way it was added), and how it is reached on the second, muted. Pure
  * rendering over machine-directory.ts; every action is the caller's.
  */
 import { Button } from '@adea-ai/ui/components/ui/button'

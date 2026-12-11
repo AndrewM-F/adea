@@ -205,8 +205,8 @@ export type MachineHarnessView = Readonly<{
   readError?: string
   actionError?: string
   scanning: boolean
-  /** The harness whose update is running on this machine. */
-  updating?: string
+  /** The harnesses whose update is running on this machine; the others can update meanwhile. */
+  updating?: readonly string[]
   signingIn?: string
 }>
 
@@ -242,15 +242,24 @@ export function createMachineHarnessesController(input: {
       ...current,
       [machineId]: { ...(current[machineId] ?? emptyView(machineId)), ...change },
     }))
-  const clear = (
-    machineId: FolderHostId,
-    key: 'readError' | 'actionError' | 'updating' | 'signingIn'
-  ) =>
+  const clear = (machineId: FolderHostId, key: 'readError' | 'actionError' | 'signingIn') =>
     setViews((current) => {
       const view = current[machineId]
       if (!view || view[key] === undefined) return current
       const { [key]: _dropped, ...rest } = view
       return { ...current, [machineId]: rest as MachineHarnessView }
+    })
+  /** Marks one harness's update as running on a machine, or done. */
+  const markUpdating = (machineId: FolderHostId, harnessId: string, running: boolean) =>
+    setViews((current) => {
+      const view = current[machineId] ?? emptyView(machineId)
+      const others = (view.updating ?? []).filter((id) => id !== harnessId)
+      const updating = running ? [...others, harnessId] : others
+      const { updating: _dropped, ...rest } = view
+      return {
+        ...current,
+        [machineId]: updating.length > 0 ? { ...rest, updating } : (rest as MachineHarnessView),
+      }
     })
 
   /** Reads one machine's inventory; a reply is kept only if it is still that machine's newest. */
@@ -421,8 +430,9 @@ export function createMachineHarnessesController(input: {
     },
     /** Runs a harness's own update command on the selected machine. */
     update(harnessId: string, machineId: FolderHostId = selected()) {
-      if (viewOf(machineId).updating) return Promise.resolve()
-      patch(machineId, { updating: harnessId })
+      // Only this harness waits: others update alongside it (the host orders runs of one manager).
+      if (viewOf(machineId).updating?.includes(harnessId)) return Promise.resolve()
+      markUpdating(machineId, harnessId, true)
       return act(
         machineId,
         async (target) => {
@@ -431,7 +441,7 @@ export function createMachineHarnessesController(input: {
           })
         },
         'The update did not complete.'
-      ).finally(() => clear(machineId, 'updating'))
+      ).finally(() => markUpdating(machineId, harnessId, false))
     },
     /**
      * Whether `harnessId` can be signed in from here: only on this computer, since a harness's

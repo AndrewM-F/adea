@@ -1,9 +1,11 @@
 // #336 Q32 (omarchy recheck): with Worktree as the machine default, closing a session (its row's
 // Archive, its tab's Close or ×, Alt+Shift+W) only archived the worktree. The session stayed listed
 // as a row of its own and a tab, Settings › Archived sessions stayed empty, and closing that row
-// again said "is not listed by the runtime yet". Every close path now closes the row's sessions:
-// each is archived (the host archives its own worktree with it), so the row and tab go and the
-// session waits in Archived sessions with Restore and Delete.
+// again said "is not listed by the runtime yet". Every close path now closes the row's sessions.
+//
+// Andrew, Dec 11: closing a Worktree session's tab ends the session and keeps its worktree. The tab
+// stays, muted; a click starts a new session in the worktree; its close button becomes a trash can
+// that deletes the worktree (asking first only when it has uncommitted changes).
 import { afterAll, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -12,7 +14,10 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
 const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
+const { setDevSessionLayout } = await import('../src/layout/session-layout')
+const { DEV_NAV_MARKS_STORAGE_KEY } = await import('../src/sidebar/nav-marks')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -26,58 +31,141 @@ const SCOPE: Scope = {
 const PROJECT = '00000000-0000-4000-8000-0000000000a1'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settleLong = async () => {
+  for (let tick = 0; tick < 30; tick += 1) await settle()
+}
 
-/** A runtime listing the checkout and, unless `archived`, the session's own worktree. */
-function fakeRuntime(options: { worktreeArchived?: boolean } = {}) {
-  const operations: string[] = []
+type RuntimeOptions = { worktreeArchived?: boolean; dirty?: boolean }
+
+/**
+ * A runtime listing the checkout and the session's own worktree. Archiving the session archives
+ * the worktree with it, as the host does; unarchiving lists it again.
+ */
+function fakeRuntime(options: RuntimeOptions = {}) {
+  const operations: DevCommand[] = []
+  const state = {
+    worktreeArchived: options.worktreeArchived === true,
+    worktreeGeneration: 1,
+    sessionArchived: false,
+    sessionGeneration: 1,
+    worktreeDeleted: false,
+  }
+  const worktree = () => ({
+    id: 'wt-1',
+    projectId: PROJECT,
+    kind: 'managed',
+    provenance: 'adea',
+    repoId: 'repo-1',
+    branchRef: 'refs/heads/adea/feature',
+    generation: state.worktreeGeneration,
+    version: 1,
+    ...(state.worktreeArchived ? { archived: true } : {}),
+  })
   const execute = async (command: DevCommand): Promise<DevReply> => {
-    operations.push(command.operation)
+    operations.push(command)
     const base = { schemaVersion: 1 as const, operation: command.operation, requestId: '' }
     const ok = (value: unknown) => ({ ...base, ok: true, value }) as DevReply
+    const body = command.body as Record<string, unknown>
     switch (command.operation) {
-      case 'dev.worktree.list':
+      case 'dev.worktree.list': {
+        const items: unknown[] = [
+          {
+            id: 'wt-main',
+            projectId: PROJECT,
+            kind: 'primary',
+            repoId: 'repo-1',
+            headRef: 'refs/heads/main',
+            generation: 1,
+            version: 1,
+          },
+        ]
+        if (!state.worktreeDeleted) items.push(worktree())
+        const wanted = body.archived === true
         return ok({
-          items: [
-            {
-              id: 'wt-main',
-              projectId: PROJECT,
-              kind: 'primary',
-              repoId: 'repo-1',
-              headRef: 'refs/heads/main',
-              generation: 1,
-              version: 1,
-            },
-            {
-              id: 'wt-1',
-              projectId: PROJECT,
-              kind: 'managed',
-              provenance: 'adea',
-              repoId: 'repo-1',
-              branchRef: 'refs/heads/adea/feature',
-              generation: 1,
-              version: 1,
-              ...(options.worktreeArchived ? { archived: true } : {}),
-            },
-          ],
+          items: items.filter(
+            (item) =>
+              body.archived === undefined ||
+              Boolean((item as { archived?: boolean }).archived) === wanted
+          ),
         })
+      }
+      case 'dev.worktree.unarchive':
+        if (body.expectedGeneration !== state.worktreeGeneration)
+          return {
+            ...base,
+            ok: false,
+            error: { code: 'stale_generation', message: 'moved', retryable: false },
+          } as DevReply
+        state.worktreeArchived = false
+        state.worktreeGeneration += 1
+        return ok(worktree())
       case 'dev.session.get':
-        return ok({ id: 'ses-1', generation: 1, executionMode: 'worktree', hasActivity: false })
+        return ok({
+          id: 'ses-1',
+          generation: state.sessionGeneration,
+          executionMode: 'worktree',
+          hasActivity: false,
+        })
       case 'dev.session.archive':
+        state.sessionArchived = true
+        state.sessionGeneration += 1
+        // The host archives a Worktree session's own worktree with it.
+        if (!state.worktreeArchived) {
+          state.worktreeArchived = true
+          state.worktreeGeneration += 1
+        }
+        return ok({ id: 'ses-1' })
+      case 'dev.session.list':
+        return ok({
+          items: state.sessionArchived
+            ? [
+                {
+                  id: 'ses-1',
+                  generation: state.sessionGeneration,
+                  worktreeId: 'wt-1',
+                  state: 'archived',
+                },
+              ]
+            : [],
+        })
+      case 'dev.git.status':
+        return ok({
+          worktreeId: 'wt-1',
+          indexSha: 'x',
+          entries: options.dirty ? [{ path: 'a.txt' }] : [],
+          observedAt: '',
+        })
+      case 'dev.session.delete':
+        state.worktreeDeleted = true
         return ok({ id: 'ses-1' })
       default:
         return ok({ items: [] })
     }
   }
-  return { operations, runtime: { execute } }
+  return { operations, state, runtime: { execute } }
 }
 
-async function mountSidebar(options: { worktreeArchived?: boolean } = {}) {
-  const { operations, runtime } = fakeRuntime(options)
+async function mountSidebar(options: RuntimeOptions = {}) {
+  localStorage.removeItem(DEV_NAV_MARKS_STORAGE_KEY)
+  setDevSessionLayout('horizontal')
+  const { operations, state, runtime } = fakeRuntime(options)
   const errors: string[] = []
   const announced: string[] = []
+  const selected: (string | null)[] = []
   let tabs: { closeSelected(): boolean } | undefined
   const container = document.createElement('div')
-  document.body.appendChild(container)
+  const tabsMount = document.createElement('div')
+  document.body.append(container, tabsMount)
+  const session = {
+    id: 'ses-1',
+    title: 'Feature',
+    worktreeId: 'wt-1',
+    state: 'active' as const,
+    generation: 1,
+    executionMode: 'worktree' as const,
+  }
+  // The projection: the session leaves the live list once it is archived.
+  const [sessions, setSessions] = createSignal([session])
   const dispose = render(
     () => (
       <DevWorkspaceSidebar
@@ -92,16 +180,7 @@ async function mountSidebar(options: { worktreeArchived?: boolean } = {}) {
             branch: 'main',
             source: 'local_repo',
             version: 1,
-            sessions: [
-              {
-                id: 'ses-1',
-                title: 'Feature',
-                worktreeId: 'wt-1',
-                state: 'active',
-                generation: 1,
-                executionMode: 'worktree',
-              },
-            ],
+            sessions: sessions(),
           },
         ]}
         bindingsLoaded
@@ -114,8 +193,13 @@ async function mountSidebar(options: { worktreeArchived?: boolean } = {}) {
         compactOpen={false}
         onOpenChange={() => undefined}
         wideViewportAtLoad
-        onSelectSession={() => undefined}
-        onBindingsChanged={async () => undefined}
+        sessionTabsMount={tabsMount}
+        onSelectSession={(_project, sessionId) => {
+          selected.push(sessionId)
+        }}
+        onBindingsChanged={async () => {
+          if (state.sessionArchived) setSessions([])
+        }}
         registerSessionTabs={(api) => {
           tabs = api
         }}
@@ -128,29 +212,97 @@ async function mountSidebar(options: { worktreeArchived?: boolean } = {}) {
     container
   )
   for (let tick = 0; tick < 10; tick += 1) await settle()
-  return { operations, errors, announced, tabs: () => tabs, dispose }
+  return {
+    operations,
+    names: () => operations.map((command) => command.operation),
+    state,
+    errors,
+    announced,
+    selected,
+    tabsMount,
+    tabs: () => tabs,
+    dispose: () => {
+      dispose()
+      container.remove()
+      tabsMount.remove()
+    },
+  }
 }
 
-describe('closing a Worktree session (#336 Q32)', () => {
-  test('the tab close (and its shortcut) archives the session, never the worktree alone', async () => {
+describe('closing a Worktree session tab keeps its worktree', () => {
+  test('the session is archived, the worktree listed again, and the tab stays muted', async () => {
     const view = await mountSidebar()
+    expect(view.tabsMount.querySelector('[data-dev-session-tab="wt-1"]')).not.toBeNull()
     expect(view.tabs()?.closeSelected()).toBe(true)
-    for (let tick = 0; tick < 20; tick += 1) await settle()
-    expect(view.operations).toContain('dev.session.archive')
-    expect(view.operations).not.toContain('dev.worktree.archive')
-    // The worktree list is read again, so the archived worktree's row goes with its session.
-    const lists = view.operations.filter((operation) => operation === 'dev.worktree.list')
-    expect(lists.length).toBeGreaterThan(1)
+    await settleLong()
+    expect(view.names()).toContain('dev.session.archive')
+    // Never the worktree's own archive: the host archives it with the session, and it is kept.
+    expect(view.names()).not.toContain('dev.worktree.archive')
+    expect(view.names()).toContain('dev.worktree.unarchive')
+    expect(view.state.worktreeArchived).toBe(false)
     expect(view.errors).toEqual([])
-    expect(view.announced).toContain('adea/feature archived.')
+    expect(view.announced).toContain('adea/feature closed. Its worktree is kept.')
+    // The tab stays, closed, with a trash can in place of its X.
+    const wrap = view.tabsMount.querySelector('[data-dev-session-tab-closed]')
+    expect(wrap).not.toBeNull()
+    expect(wrap!.querySelector('[data-dev-session-tab="wt-1"]')).not.toBeNull()
+    expect(wrap!.querySelector('[data-dev-session-tab-delete-worktree="wt-1"]')).not.toBeNull()
+    // The tab no longer shows selected, so a click on it picks it.
+    expect(view.selected).toContain(null)
+    // It survives a reload: the closed tab is a stored mark.
+    expect(localStorage.getItem(DEV_NAV_MARKS_STORAGE_KEY)).toContain('wt-1')
+    view.dispose()
+  })
+
+  test('clicking a closed tab starts a new session in the same worktree', async () => {
+    const view = await mountSidebar()
+    view.tabs()?.closeSelected()
+    await settleLong()
+    const trigger = view.tabsMount.querySelector<HTMLElement>('[data-dev-session-tab="wt-1"]')!
+    trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    trigger.click()
+    await settleLong()
+    const create = view.operations.find((command) => command.operation === 'dev.session.create')
+    expect(create).toBeDefined()
+    expect((create!.body as { worktreeId?: string }).worktreeId).toBe('wt-1')
+    view.dispose()
+  })
+
+  test('the trash can deletes a clean worktree at once, with the session that worked in it', async () => {
+    const view = await mountSidebar()
+    view.tabs()?.closeSelected()
+    await settleLong()
+    view.tabsMount
+      .querySelector<HTMLElement>('[data-dev-session-tab-delete-worktree="wt-1"]')!
+      .click()
+    await settleLong()
+    expect(view.names()).toContain('dev.git.status')
+    expect(view.names()).toContain('dev.session.delete')
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(view.announced).toContain('adea/feature deleted.')
+    expect(view.tabsMount.querySelector('[data-dev-session-tab="wt-1"]')).toBeNull()
+    view.dispose()
+  })
+
+  test('a worktree with uncommitted changes asks first', async () => {
+    const view = await mountSidebar({ dirty: true })
+    view.tabs()?.closeSelected()
+    await settleLong()
+    view.tabsMount
+      .querySelector<HTMLElement>('[data-dev-session-tab-delete-worktree="wt-1"]')!
+      .click()
+    await settleLong()
+    expect(view.names()).not.toContain('dev.session.delete')
+    expect(document.body.textContent).toContain('It has uncommitted changes.')
     view.dispose()
   })
 
   test('a session left on a worktree archived on its own closes too, with no "not listed"', async () => {
     const view = await mountSidebar({ worktreeArchived: true })
     expect(view.tabs()?.closeSelected()).toBe(true)
-    for (let tick = 0; tick < 20; tick += 1) await settle()
-    expect(view.operations).toContain('dev.session.archive')
+    await settleLong()
+    expect(view.names()).toContain('dev.session.archive')
     expect(view.errors).toEqual([])
     view.dispose()
   })

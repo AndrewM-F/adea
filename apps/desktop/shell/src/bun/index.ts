@@ -1294,6 +1294,8 @@ function composeHost(scope = identity.currentScope()): {
         identity,
         ccusageShippedDir: shippedCcusageDir(import.meta.dir),
         appMcpServers: (cwd) => appPackages.mcpServers(cwd),
+        // A new session's harness opens on the session, not on its folder trust prompt.
+        trustHarnessFolders: true,
         askpassNotification: {
           windowFocused: () => desktopWindowFocused,
           enabled: () => readNotificationPreferences(DATA_DIR).enabledKinds.has('awaiting_input'),

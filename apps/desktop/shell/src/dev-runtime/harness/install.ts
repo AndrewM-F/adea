@@ -27,6 +27,7 @@ import {
   type HarnessInstallMethod,
 } from '../../../../../../packages/types/src/harness-catalog'
 import type { DevScope } from '../authority'
+import { installLane, machineInstallerLanes, type InstallerLanes } from './installer-lanes'
 import { prependPath } from '../discovery/probe'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
 
@@ -251,6 +252,8 @@ export type HarnessInstallerInput = Readonly<{
   installed: (harnessId: InstallableHarnessId) => InstalledHarness | undefined
   /** Told when an install finishes, either way. */
   onSettled?: (status: HarnessInstallStatus) => void
+  /** Orders runs of the same package manager (installer-lanes.ts); tests pass their own. */
+  lanes?: InstallerLanes
 }>
 
 export type HarnessInstaller = Readonly<{
@@ -269,6 +272,7 @@ export function createHarnessInstaller(input: HarnessInstallerInput): HarnessIns
   const now = input.now ?? Date.now
   const run = input.run ?? ((harnessId) => runHarnessInstaller(harnessId))
   const platform = input.platform ?? process.platform
+  const lanes = input.lanes ?? machineInstallerLanes
   const inFlight = new Map<string, Promise<void>>()
   const failures = new Map<string, Readonly<{ code: DevError['code']; message: string }>>()
 
@@ -310,7 +314,10 @@ export function createHarnessInstaller(input: HarnessInstallerInput): HarnessIns
     // could settle it.
     const job = Promise.resolve().then(async () => {
       try {
-        await run(harnessId)
+        // Another harness's npm install waits its turn; a script installer runs at once.
+        await lanes.run(installLane(harnessCatalogEntry(harnessId)?.install, harnessId), () =>
+          run(harnessId)
+        )
         await input.rescan(harnessId)
         if (!input.installed(harnessId))
           failures.set(harnessId, {

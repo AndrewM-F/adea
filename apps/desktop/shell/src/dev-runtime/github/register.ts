@@ -375,9 +375,24 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     const result = await runGit(['config', '--get', `remote.${remoteName}.url`], {
       cwd: canonicalRoot,
     }).catch(() => ({ stdout: '', stderr: 'no such remote', exitCode: 128 }))
-    if (result.exitCode !== 0)
-      throw devError('invalid_state', `the repository has no ${remoteName} remote configured`)
-    return parseGitHubRemote(result.stdout.trim(), trustedHosts)
+    if (result.exitCode === 0) return parseGitHubRemote(result.stdout.trim(), trustedHosts)
+    // A checkout without `origin` (its remotes named `github` or `upstream`): the first
+    // configured remote on a trusted GitHub host, in config order.
+    if (remoteName === 'origin') {
+      const listed = await runGit(['config', '--get-regexp', '^remote\\..*\\.url$'], {
+        cwd: canonicalRoot,
+      }).catch(() => undefined)
+      for (const line of listed?.exitCode === 0 ? listed.stdout.split('\n') : []) {
+        const space = line.indexOf(' ')
+        if (space <= 0) continue
+        try {
+          return parseGitHubRemote(line.slice(space + 1).trim(), trustedHosts)
+        } catch {
+          continue
+        }
+      }
+    }
+    throw devError('invalid_state', `the repository has no ${remoteName} remote configured`)
   }
 
   function repoContext(command: DevCommand): { repoId: string; record: GithubRepoContext } {
