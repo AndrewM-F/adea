@@ -19,8 +19,11 @@ const HIDDEN_KINDS: ReadonlySet<RuntimeEvent['kind']> = new Set<RuntimeEvent['ki
   'run.resumed',
   'run.completed',
   'run.cancel_requested',
+  'run.settings_observed',
   'usage.observed',
   'commands.available',
+  // The host saying it follows the harness's own session: what chat draws is that session.
+  'terminal.transcript_reference',
 ])
 
 /** Whether the chat leaves this event kind out of the transcript (and out of its search). */

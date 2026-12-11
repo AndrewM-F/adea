@@ -865,7 +865,12 @@ function registerRig(
       if (options.spawnOk === false) {
         return { ok: false as const, code: 'spawn_failed', message: 'scripted spawn failure' }
       }
-      return { ok: true as const, terminalId: 'term-rig-1', terminalGeneration: 1 }
+      // Each spawn is its own terminal: term-rig-1, term-rig-2, …
+      return {
+        ok: true as const,
+        terminalId: `term-rig-${spawnSeamInputs.length}`,
+        terminalGeneration: 1,
+      }
     },
     observeTerminalExit: (cb) => {
       exitObservers.add(cb)
@@ -1239,6 +1244,113 @@ describe('runs whose terminal is gone are not left running', () => {
       } finally {
         before.cleanup()
       }
+    }
+  })
+})
+
+describe('a second agent alongside the session’s own run (another pane of the session)', () => {
+  function launchAlongside(
+    rig: ReturnType<typeof registerRig>,
+    body: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> {
+    return rig.call('dev.session.launchHarness', {
+      runtimeSessionId: rig.session.id,
+      expectedGeneration: rig.currentSession().generation,
+      harnessInstallationId: '00000000-0000-4000-8000-0000000000e1',
+      agentProfileId: 'profile-1',
+      agentProfileVersion: 1,
+      attachTerminal: true,
+      alongside: true,
+      ...body,
+    }) as Promise<Record<string, unknown>>
+  }
+
+  test('starts its own terminal-bound run and leaves the session with its own run', async () => {
+    const rig = registerRig()
+    try {
+      const first = (await rig.launch(true)) as { id: string }
+      const session = rig.currentSession()
+      const second = (await launchAlongside(rig)) as {
+        id: string
+        terminalId: string
+        alongside?: true
+      }
+      expect(second.id).not.toBe(first.id)
+      expect(second.terminalId).toBe('term-rig-2')
+      expect(second.alongside).toBe(true)
+      expect(rig.spawnSeamInputs).toHaveLength(2)
+      // The session keeps its generation and its own active run.
+      expect(rig.currentSession().generation).toBe(session.generation)
+      expect(rig.currentSession().activeHarnessRunId).toBe(first.id)
+      const events = rig.registration.events.read(rig.session.id)
+      const created = events.find(
+        (event) =>
+          event.kind === 'run.created' &&
+          (event.payload as { harnessRunId?: string }).harnessRunId === second.id
+      )
+      expect(created?.payload).toMatchObject({ terminalId: 'term-rig-2', alongside: true })
+      expect(
+        events.filter(
+          (event) => event.kind === 'session.starting' && event.harnessRunId === second.id
+        )
+      ).toHaveLength(0)
+      // A plain launch of the same harness still answers with the session's own run.
+      const again = (await launchAlongside(rig, { alongside: false })) as { id: string }
+      expect(again.id).toBe(first.id)
+      // A third pane gets a third run.
+      const third = (await launchAlongside(rig)) as { id: string; terminalId: string }
+      expect(third.terminalId).toBe('term-rig-3')
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('its exit and its stop end only that run and say nothing about the session', async () => {
+    const rig = registerRig()
+    try {
+      const first = (await rig.launch(true)) as { id: string }
+      const second = (await launchAlongside(rig)) as { id: string }
+      const third = (await launchAlongside(rig)) as { id: string }
+      const generation = rig.currentSession().generation
+      rig.emitExit({ terminalId: 'term-rig-2', generation: 1, exitCode: null })
+      expect(rig.registration.history.get(second.id)!.state).toBe('disconnected')
+      expect(rig.registration.history.get(first.id)!.state).toBe('starting')
+      await rig.call('dev.session.cancelHarness', {
+        runtimeSessionId: rig.session.id,
+        expectedGeneration: generation,
+        harnessRunId: third.id,
+      })
+      expect(rig.registration.history.get(third.id)!.state).toBe('disconnected')
+      expect(rig.registration.history.get(first.id)!.state).toBe('starting')
+      expect(rig.currentSession().generation).toBe(generation)
+      expect(rig.currentSession().activeHarnessRunId).toBe(first.id)
+      const sessionFacts = rig.registration.events
+        .read(rig.session.id)
+        .filter(
+          (event) =>
+            event.kind.startsWith('session.') &&
+            (event.harnessRunId === second.id || event.harnessRunId === third.id)
+        )
+      expect(sessionFacts).toHaveLength(0)
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('needs a terminal, and with no run of the session it is the session’s own run', async () => {
+    const rig = registerRig()
+    try {
+      await expect(launchAlongside(rig, { attachTerminal: false })).rejects.toMatchObject({
+        code: 'invalid_state',
+      })
+      expect(rig.registration.history.list()).toHaveLength(0)
+      const generation = rig.currentSession().generation
+      const run = (await launchAlongside(rig)) as { id: string; alongside?: true }
+      expect(run.alongside).toBeUndefined()
+      expect(rig.currentSession().activeHarnessRunId).toBe(run.id)
+      expect(rig.currentSession().generation).toBe(generation + 1)
+    } finally {
+      rig.cleanup()
     }
   })
 })

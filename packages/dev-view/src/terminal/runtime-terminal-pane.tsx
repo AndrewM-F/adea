@@ -103,7 +103,7 @@ export type RuntimeTerminalPaneProps = Readonly<{
   /** Opens a new terminal started with the chosen shell profile. */
   onNewTerminal?: () => void
   /** See `TerminalPaneProps.onNewAgentTerminal`. */
-  onNewAgentTerminal?: (command: string) => void
+  onNewAgentTerminal?: (command: string, harness?: string) => void
   /** Told when this pane's terminal turns out to have exited, so a new one can take the pane. */
   onEnded?: (terminalId: string) => void
   /**

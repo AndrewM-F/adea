@@ -70,6 +70,12 @@ export type DevPaneActionHandlers = Readonly<{
   /** False for a pane with no close (a session's last terminal); absent means every pane closes. */
   canClose?(leafId: string): boolean
   close(leafId: string): void
+  /**
+   * The agent pane's Chat UI / Agent TUI switch: what the pane shows now, for the pane of a session
+   * whose agent can show either. Undefined for every other pane.
+   */
+  agentSurface?(leafId: string): 'chat' | 'terminal' | undefined
+  toggleAgentSurface?(leafId: string): void
 }>
 
 /** Domain content only; shared UI owns stable pane owners, drag, separators and focus return. */
@@ -218,6 +224,8 @@ export function DevLayoutView(props: DevLayoutViewProps) {
         canZoom={actions.canZoom()}
         canSplit={actions.canSplit()}
         canClose={actions.canClose?.(leaf().id) ?? true}
+        agentSurface={actions.agentSurface?.(leaf().id)}
+        onToggleAgentSurface={() => actions.toggleAgentSurface?.(leaf().id)}
         onSplit={(direction) => actions.split(leaf().id, direction)}
         onFloat={() => actions.float(leaf().id)}
         onZoom={() => actions.zoom(leaf().id)}

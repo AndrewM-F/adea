@@ -84,8 +84,9 @@ test('a preview still redacts matches that cross its cutoff', () => {
   const prefix = 'a '.repeat(119)
   const tail = ' '.repeat(100)
   expect(redactSearchText(prefix + 'secret-unitFixture1234' + tail)).toBe(prefix + '[s')
-  expect(redactSearchText(prefix + 'C:\\Users\\unit-fixture' + tail)).toBe(prefix + '[p')
-  expect(redactSearchText(prefix + '/home/unit-fixture' + tail)).toBe(prefix + '[p')
+  // A home path keeps its place; the account name crossing the cutoff never shows.
+  expect(redactSearchText(prefix + 'C:\\Users\\unit-fixture' + tail)).toBe(prefix + '~ ')
+  expect(redactSearchText(prefix + '/home/unit-fixture' + tail)).toBe(prefix + '~ ')
   const bearer = prefix + 'Bearer' + tail + 'unitFixture1234'
   expect(redactSearchText(bearer, 260)).toBe(prefix + 'Bearer [secret redacte')
 })

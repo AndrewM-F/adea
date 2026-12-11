@@ -43,6 +43,8 @@ import {
 } from './model/call-output'
 import type { ChatTurnCall } from './model/turns'
 import {
+  parseCallInput,
+  titleWords,
   workTitle,
   type ToolCallFacts,
   type ToolKind,
@@ -141,7 +143,9 @@ function SubagentInput(props: { input: ChatCallData }): JSX.Element {
   return (
     <TraceLine title="Input" data-call-input="">
       <Show when={inlineText(props.input)}>
-        {(text) => <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="12rem" />}
+        {(text) => (
+          <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="12rem" complete />
+        )}
       </Show>
       <Show when={dataNote('Input', props.input)}>
         {(note) => <TraceDetail data-call-note="">{note()}</TraceDetail>}
@@ -155,7 +159,9 @@ function SubagentResult(props: { output: ChatCallData }): JSX.Element {
   return (
     <>
       <Show when={inlineText(props.output)}>
-        {(text) => <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="12rem" />}
+        {(text) => (
+          <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="12rem" complete />
+        )}
       </Show>
       <Show when={dataNote('Output', props.output)}>
         {(note) => (
@@ -191,81 +197,6 @@ function CallLines(props: {
   )
 }
 
-/** A call's title: the verb, its subject (in code when it is a command, a pattern or a path) and what follows. */
-function WorkTitleText(props: { title: WorkTitle }): JSX.Element {
-  return (
-    <>
-      {props.title.verb}
-      <Show when={props.title.subject}>
-        {(subject) => (
-          <>
-            {' '}
-            <Show when={props.title.code} fallback={subject()}>
-              <InlineCode>{subject()}</InlineCode>
-            </Show>
-          </>
-        )}
-      </Show>
-      <Show when={props.title.suffix}>{(suffix) => <> {suffix()}</>}</Show>
-    </>
-  )
-}
-
-const PLAN_STATUS: Readonly<Record<string, TaskItemStatus>> = {
-  complete: 'complete',
-  active: 'active',
-  pending: 'pending',
-}
-
-/** What the call was given and what it returned, as text, for a kind with no body of its own. */
-function CallData(props: { call: ChatCall }): JSX.Element {
-  return (
-    <>
-      <Show when={inlineText(props.call.input)}>
-        {(text) => (
-          <TraceDetail data-call-input="">
-            <CodeBlock code={text()} language="json" size="sm" wrap maxHeight="12rem" />
-          </TraceDetail>
-        )}
-      </Show>
-      <Show when={callOutputText(inlineText(props.call.output))}>
-        {(text) => (
-          <TraceDetail data-call-output="">
-            <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="16rem" />
-          </TraceDetail>
-        )}
-      </Show>
-    </>
-  )
-}
-
-/** A failed call's error: its first line as an alert, then a stack trace or the rest of its output. */
-function CallFailure(props: { call: ChatCall; title: string }): JSX.Element {
-  const text = () => callOutputText(inlineText(props.call.output))
-  return (
-    <>
-      <Alert variant="destructive" data-call-failure="">
-        <AlertTitle>{props.title}</AlertTitle>
-        <Show when={firstLine(text())}>
-          {(line) => <AlertDescription>{line()}</AlertDescription>}
-        </Show>
-      </Alert>
-      <Show
-        when={looksLikeStack(text())}
-        fallback={
-          <Show when={text()}>
-            {(output) => (
-              <CodeBlock code={output()} language="text" size="sm" wrap maxHeight="16rem" />
-            )}
-          </Show>
-        }
-      >
-        <StackTrace text={text()!} />
-      </Show>
-    </>
-  )
-}
-
 /** A failed call as an alert on its own, where the turn's work is folded away. */
 export function CallAlert(props: { entry: () => ChatTurnCall }): JSX.Element {
   const step = createMemo(() => workStep(props.entry(), false)!)
@@ -284,9 +215,76 @@ export function CallAlert(props: { entry: () => ChatTurnCall }): JSX.Element {
   )
 }
 
-/** The body a call's kind draws when its line opens. */
-function CallBody(props: { call: ChatCall; step: WorkStep; live: boolean }): JSX.Element {
-  const facts = (): ToolCallFacts => props.step.facts
+const PLAN_STATUS: Readonly<Record<string, TaskItemStatus>> = {
+  complete: 'complete',
+  active: 'active',
+  pending: 'pending',
+}
+
+/**
+ * What a call's line says, AI Elements `ToolHeader` style: a readable name and, beside it, what
+ * the call ran on. A command the harness described in its own words ("Run the db package tests",
+ * Claude Code's `Bash` description) is named by that description, with the command line beside
+ * it; every other call is named by its kind's title in plain words ("Read journal.ts", "Ran bun test").
+ */
+export function callHeading(
+  facts: ToolCallFacts,
+  title: WorkTitle
+): Readonly<{ name: string; command?: string }> {
+  if (facts.kind === 'command' && facts.purpose !== undefined && facts.command !== undefined)
+    return { name: facts.purpose, command: facts.command }
+  return { name: titleWords(title) }
+}
+
+/**
+ * What a call's kind draws in place of the shared Tool's plain input and output sections, or
+ * nothing when the sections say it best. Each is the AI Elements component meant for that result:
+ * a command's `Terminal`, an edit's diff, a search's matches, a plan's `Task` list, a web search's
+ * `Sources`, and a failure's `StackTrace` when its output is one.
+ */
+type CallBodyKind =
+  | Readonly<{ type: 'stack'; text: string }>
+  | Readonly<{ type: 'matches'; results: NonNullable<ReturnType<typeof callOutputSearchResults>> }>
+  | Readonly<{ type: 'snippet'; command: string }>
+  | Readonly<{ type: 'terminal'; command: string }>
+  | Readonly<{ type: 'diff'; patch: string }>
+  | Readonly<{ type: 'plan'; steps: NonNullable<ToolCallFacts['plan']>['steps'] }>
+  | Readonly<{ type: 'sources'; sources: ReturnType<typeof callOutputSources> }>
+
+function callBodyKind(call: ChatCall, step: WorkStep): CallBodyKind | undefined {
+  const facts = step.facts
+  const output = inlineText(call.output)
+  const text = callOutputText(output)
+  if (step.status === 'failed' && facts.kind !== 'command')
+    return looksLikeStack(text) ? { type: 'stack', text: text! } : undefined
+  if (isSearch(facts) && step.status === 'completed') {
+    const results = callOutputSearchResults(output)
+    if (results) return { type: 'matches', results }
+  }
+  if (facts.kind === 'command' && facts.command !== undefined) {
+    // A command still waiting to run, or left unfinished, with nothing printed: the command line
+    // to copy, not an empty terminal.
+    if (
+      (step.status === 'pending' || step.status === 'stopped') &&
+      !text?.trim() &&
+      !facts.command.includes('\n')
+    )
+      return { type: 'snippet', command: facts.command }
+    return { type: 'terminal', command: facts.command }
+  }
+  if (facts.kind === 'edit' && facts.change?.patch)
+    return { type: 'diff', patch: facts.change.patch }
+  if (facts.kind === 'plan' && facts.plan?.steps.length)
+    return { type: 'plan', steps: facts.plan.steps }
+  if (facts.kind === 'web-search') {
+    const sources = callOutputSources(output)
+    if (sources.length > 0) return { type: 'sources', sources }
+  }
+  return undefined
+}
+
+/** The body a call's kind draws inside its Tool, under the input and output sections. */
+function CallBody(props: { call: ChatCall; step: WorkStep; body: CallBodyKind }): JSX.Element {
   const output = () => inlineText(props.call.output)
   const terminalStatus = (): TerminalStatus | undefined => {
     if (props.step.status === 'running') return { state: 'running' }
@@ -294,41 +292,27 @@ function CallBody(props: { call: ChatCall; step: WorkStep; live: boolean }): JSX
     const code = callExitCode(output())
     return code === undefined ? undefined : { state: 'exited', code }
   }
-  const sources = createMemo(() =>
-    facts().kind === 'web-search' ? callOutputSources(output()) : []
-  )
-  const matches = createMemo(() =>
-    isSearch(facts()) && props.step.status === 'completed'
-      ? callOutputSearchResults(output())
-      : undefined
-  )
-  // A command still waiting to run, or left unfinished, with nothing printed: the command line to
-  // copy, not an empty terminal.
-  const quietCommand = () =>
-    facts().kind === 'command' &&
-    (props.step.status === 'pending' || props.step.status === 'stopped') &&
-    !callOutputText(output())?.trim() &&
-    facts().command !== undefined &&
-    !facts().command!.includes('\n')
-      ? facts().command
-      : undefined
+  const as = <T extends CallBodyKind['type']>(type: T) =>
+    props.body.type === type ? (props.body as Extract<CallBodyKind, { type: T }>) : undefined
   return (
-    <Switch fallback={<CallData call={props.call} />}>
-      <Match when={props.step.status === 'failed' && facts().kind !== 'command'}>
-        <CallFailure call={props.call} title={workTitle(facts(), 'failed').text} />
-      </Match>
-      <Match when={matches()}>
-        {(results) => (
-          <SearchResults results={results()} pattern={facts().query} maxHeight="16rem" />
+    <Switch>
+      <Match when={as('stack')}>{(body) => <StackTrace text={body().text} />}</Match>
+      <Match when={as('matches')}>
+        {(body) => (
+          <SearchResults
+            results={body().results}
+            pattern={props.step.facts.query}
+            maxHeight="16rem"
+          />
         )}
       </Match>
-      <Match when={quietCommand()}>
-        {(command) => <Snippet code={command()} prefix="$" label="Command" />}
+      <Match when={as('snippet')}>
+        {(body) => <Snippet code={body().command} prefix="$" label="Command" />}
       </Match>
-      <Match when={facts().kind === 'command' && facts().command}>
-        {(command) => (
+      <Match when={as('terminal')}>
+        {(body) => (
           <Terminal
-            command={command()}
+            command={body().command}
             output={callOutputText(output()) ?? ''}
             status={terminalStatus()}
             size="sm"
@@ -337,32 +321,37 @@ function CallBody(props: { call: ChatCall; step: WorkStep; live: boolean }): JSX
           />
         )}
       </Match>
-      <Match when={facts().kind === 'edit' && facts().change?.patch}>
-        {(patch) => <DiffBlock patch={patch()} />}
-      </Match>
-      <Match
-        when={facts().kind === 'plan' && facts().plan?.steps.length ? facts().plan : undefined}
-      >
-        {(plan) => (
+      <Match when={as('diff')}>{(body) => <DiffBlock patch={body().patch} />}</Match>
+      <Match when={as('plan')}>
+        {(body) => (
           <TaskItemList label="Plan">
-            <For each={plan().steps}>
+            <For each={body().steps}>
               {(step) => <TaskItemRow text={step.label} status={PLAN_STATUS[step.state]} />}
             </For>
           </TaskItemList>
         )}
       </Match>
-      <Match when={sources().length > 0}>
-        <Sources sources={sources()} defaultOpen />
+      <Match when={as('sources')}>
+        {(body) => <Sources sources={body().sources} defaultOpen />}
       </Match>
     </Switch>
   )
 }
 
+/** The error a failed call's output reports, for the Tool's error section; a stack has its own. */
+function callErrorText(call: ChatCall, step: WorkStep, body: CallBodyKind | undefined) {
+  if (step.status !== 'failed' || step.facts.kind === 'command' || body?.type === 'stack')
+    return undefined
+  return callOutputText(inlineText(call.output))?.trim() || undefined
+}
+
 /**
- * A tool or subagent call the producer identified, with the calls it parented inside it. Its line
- * is titled by kind ("Ran `bun test`", "Edited a.ts +12 -3") and opens to the kind's body: a
- * command's terminal, an edit's diff, a plan's steps, a web search's pages, a failure's error.
- * An MCP or unknown tool keeps the shared Tool with its input and output. `open`: the line opens
+ * A tool or subagent call the producer identified, with the calls it parented inside it, drawn
+ * with the AI Elements component meant for it. A subagent is a `Subagent`. Every other call is a
+ * `Tool`: a readable name ("Run the db package tests", "Read journal.ts"), what it ran on, its
+ * status and duration, and, open, what it was given and what came back: a command's `Terminal`, an
+ * edit's diff, a search's matches, a plan's tasks, a web search's sources, a failure's error (or
+ * `StackTrace`), and otherwise the call's own input and output sections. `open`: the line opens
  * by itself (a failure, the command still running).
  */
 export function CallLine(props: {
@@ -375,6 +364,8 @@ export function CallLine(props: {
   const status = createMemo(() => callStatus(call(), props.live()))
   const step = createMemo(() => workStep(props.entry(), props.live())!)
   const title = createMemo(() => workTitle(step().facts, step().status))
+  const heading = createMemo(() => callHeading(step().facts, title()))
+  const body = createMemo(() => callBodyKind(call(), step()))
   // Only a change in approval state should update Tool's default disclosure state.
   const openForApproval = createMemo(() => status() === 'awaiting-approval')
   const common = () => ({
@@ -384,14 +375,27 @@ export function CallLine(props: {
     'data-call-phase': call().phase,
     'data-call-kind': step().facts.kind,
   })
-  const generic = () => step().facts.kind === 'mcp' || step().facts.kind === 'tool'
-  const nested = () => (
-    <Show when={children().length > 0}>
-      <Trace size="sm">
-        <CallLines entries={children} live={props.live} />
-      </Trace>
-    </Show>
-  )
+  // A body that draws the call's input (a command line, a diff, a plan) or its output (a terminal,
+  // matches, sources) leaves that section out; a failure keeps what it was asked.
+  const drawsInput = () => {
+    const type = body()?.type
+    return type === 'terminal' || type === 'snippet' || type === 'diff' || type === 'plan'
+  }
+  const drawsOutput = () => body() !== undefined || step().status === 'failed'
+  const shownInput = () => {
+    const text = inlineText(call().input)
+    return text === undefined || drawsInput() ? undefined : parseCallInput(text)
+  }
+  const shownOutput = () => {
+    const raw = inlineText(call().output)
+    if (raw === undefined || drawsOutput()) return undefined
+    const text = callOutputText(raw)
+    // Output with no text of its own is shown as the structure it is, pretty-printed.
+    return text === raw ? parseCallInput(raw) : text
+  }
+  const notes = () =>
+    dataNote('Input', call().input) !== undefined || dataNote('Output', call().output) !== undefined
+  const extra = createMemo(() => body() !== undefined || notes() || children().length > 0)
   return (
     <Switch>
       <Match when={call().family === 'subagent'}>
@@ -416,38 +420,43 @@ export function CallLine(props: {
           <CallLines entries={children} live={props.live} />
         </Subagent>
       </Match>
-      <Match when={generic()}>
+      <Match when={true}>
         <Tool
           {...common()}
           icon={kindIcon(step().facts)}
-          name={title().text}
+          name={heading().name}
+          description={
+            heading().command !== undefined ? (
+              <InlineCode>{heading().command}</InlineCode>
+            ) : undefined
+          }
           status={status()}
           defaultOpen={openForApproval() || props.open === true}
           meta={callMeta(call(), props.live())}
-          input={inlineText(call().input)}
-          output={inlineText(call().output)}
+          input={shownInput()}
+          output={shownOutput()}
+          errorText={callErrorText(call(), step(), body())}
         >
-          <CallNotes call={call()} />
-          {nested()}
+          {
+            // The shared Tool opens onto its children whenever any are given, so they are given
+            // only when there is something to draw.
+            extra() ? (
+              <>
+                <Show when={body()}>
+                  {(kind) => <CallBody call={call()} step={step()} body={kind()} />}
+                </Show>
+                <Show when={notes()}>
+                  <CallNotes call={call()} />
+                </Show>
+                <Show when={children().length > 0}>
+                  <Trace size="sm">
+                    <CallLines entries={children} live={props.live} />
+                  </Trace>
+                </Show>
+              </>
+            ) : undefined
+          }
         </Tool>
-      </Match>
-      <Match when={true}>
-        <TraceLine
-          {...common()}
-          title={<WorkTitleText title={title()} />}
-          icon={kindIcon(step().facts)}
-          status={status() as TraceStatus | undefined}
-          meta={callMeta(call(), props.live())}
-          defaultOpen={props.open === true}
-        >
-          {() => (
-            <>
-              <CallBody call={call()} step={step()} live={props.live()} />
-              <CallNotes call={call()} />
-              {nested()}
-            </>
-          )}
-        </TraceLine>
       </Match>
     </Switch>
   )

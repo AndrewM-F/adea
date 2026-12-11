@@ -50,6 +50,11 @@ export type ToolCallFacts = Readonly<{
   name?: string
   /** A command's command line. */
   command?: string
+  /**
+   * What the harness said a command is for, in its own words (Claude Code's `Bash` input carries
+   * `description`: "Run the db package tests"). Only ever read from the call's input.
+   */
+  purpose?: string
   /** A command that only reads: `cat`, `rg`, `ls`. It is counted as exploring, not running. */
   intent?: 'read' | 'search' | 'list'
   /** The files the call names, in its order. */
@@ -680,10 +685,14 @@ export function classifyToolCall(description: ToolCallDescription): ToolCallFact
     (COMMAND_NAMES.has(token) ? firstString(record, ['script', 'code', 'args']) : undefined)
   if (command !== undefined || COMMAND_NAMES.has(token)) {
     const intent = command !== undefined ? commandIntent(command) : undefined
+    const purpose = firstString(record, ['description'])
     return {
       ...base,
       kind: 'command',
       ...(command !== undefined ? { command } : {}),
+      ...(purpose !== undefined && purpose.length <= 200 && !purpose.includes('\n')
+        ? { purpose }
+        : {}),
       ...(intent
         ? {
             intent: intent.intent,

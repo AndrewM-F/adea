@@ -228,8 +228,9 @@ function redactWithProvenance(
   )
   traced = replaceTraced(
     traced,
-    /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s`"']{1,512}/g,
-    '[private path]'
+    // Paths stay readable; only the account's own name under Users or home becomes `~`.
+    /(?:\/Users\/|\/home\/)[^\s/`"']{1,128}|[A-Za-z]:\\Users\\[^\s\\`"']{1,128}/g,
+    '~'
   )
   const redacted = traced.text
   const from = traced.from
@@ -712,7 +713,7 @@ function redactionSpans(value: string): RedactionSpan[] {
   )
   collect(/\bBearer\s+[A-Za-z0-9._~+/=-]{1,512}/gi, 'Bearer [secret redacted]')
   collect(/\b(?:sk|pk|api|token|secret)[-_][A-Za-z0-9._-]{8,512}/gi, '[secret redacted]')
-  collect(/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s`"']{1,512}/g, '[private path]')
+  collect(/(?:\/Users\/|\/home\/)[^\s/`"']{1,128}|[A-Za-z]:\\Users\\[^\s\\`"']{1,128}/g, '~')
   spans.sort((left, right) => left.start - right.start || right.end - left.end)
   const merged: Array<{ start: number; end: number; replacement: string }> = []
   for (const span of spans) {

@@ -84,6 +84,7 @@ import {
   type SessionEventLog,
 } from './events'
 import { transcriptEvent, transcriptPromptText } from './transcript-content'
+import { VISIBLE_SUMMARY_TEXT_MAX } from '../../../../../../packages/types/src/dev-runtime-visible-summaries'
 import { createConversationCheckpointRuntime, type CheckpointRestoreAdapter } from './checkpoints'
 import {
   assignsHarnessConversationId,
@@ -518,10 +519,19 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   /** Runs whose bound terminal's exit and status this register observes. */
   const observedTerminalRuns = new Set<string>()
 
+  /**
+   * Reasoning the native follower just read from a harness's own session log, by source event id:
+   * the one observation the event log admits a `turn.reasoning_summary` on. Each is taken once.
+   */
+  const nativeReasoningSeen = new Set<string>()
   const events = createSessionEventLog({
     dataDir: input.dataDir,
     scope: input.scope,
     resolveSession: input.resolveSession,
+    verifyVisibleSummary: (observation) =>
+      observation.source === 'native' &&
+      observation.kind === 'turn.reasoning_summary' &&
+      nativeReasoningSeen.delete(observation.sourceEventId),
   })
   const checkpoints = createConversationCheckpointRuntime({
     dataDir: input.dataDir,
@@ -915,6 +925,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     terminalGeneration?: number
     nativeConversationId?: string
     resumedFrom?: string
+    alongside?: true
     diagnostics?: readonly HarnessRunDiagnostic[]
   }): HarnessRun {
     if (!Number.isSafeInteger(params.agentProfileVersion) || params.agentProfileVersion < 1) {
@@ -943,6 +954,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ? { nativeConversationId: params.nativeConversationId }
         : {}),
       ...(params.resumedFrom !== undefined ? { resumedFrom: params.resumedFrom } : {}),
+      ...(params.alongside ? { alongside: true as const } : {}),
       state: params.state,
       generation: params.generation,
       startedAt: at,
@@ -953,10 +965,19 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
 
+  /**
+   * The session's own active run. A run launched `alongside` it (another agent in another pane of
+   * the session) is never the session's run: cancel, memory and relaunch keep answering for this one.
+   */
   function activeRunFor(sessionId: string): HarnessRun | undefined {
     return runs
       .list()
-      .filter((run) => run.runtimeSessionId === sessionId && RUN_ACTIVE_STATES.includes(run.state))
+      .filter(
+        (run) =>
+          run.runtimeSessionId === sessionId &&
+          run.alongside !== true &&
+          RUN_ACTIVE_STATES.includes(run.state)
+      )
       .toSorted((left, right) => (right.startedAt ?? '').localeCompare(left.startedAt ?? ''))[0]
   }
 
@@ -1024,6 +1045,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     run: HarnessRun,
     body: Readonly<Record<string, unknown>>
   ): Promise<HarnessRun> {
+    if (run.alongside === true) return stopAlongsideRun(session, run)
     const resolution = resolveInstallation(run.installationId)
     const confirmable =
       resolution?.kind === 'connection' &&
@@ -1106,6 +1128,44 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return next
   }
 
+  /**
+   * Stops a run that runs alongside the session's own: it lives in its own terminal and holds no
+   * structured connection, so nothing confirms the stop and the run ends `disconnected`. The
+   * session, its generation, its connection and its queued messages belong to the session's own run
+   * and stay as they are.
+   */
+  function stopAlongsideRun(session: RuntimeSession, run: HarnessRun): HarnessRun {
+    appendEventFact({
+      session,
+      harnessRunId: run.id,
+      kind: 'run.cancel_requested',
+      payload: { harnessRunId: run.id },
+      sourceEventId: `host:run-cancel-requested:${run.id}:${run.version}`,
+    })
+    stopNativeTranscript(run.id)
+    const next = runs.observe({
+      runId: run.id,
+      to: 'disconnected',
+      source: 'host',
+      observedAt: iso(),
+      detail: 'stop requested; the harness did not confirm it',
+    })
+    appendEventFact({
+      session,
+      harnessRunId: next.id,
+      kind: 'run.disconnected',
+      payload: { harnessRunId: next.id, reason: 'stop requested; not confirmed by the harness' },
+      sourceEventId: `host:run-disconnected:${next.id}:${next.version}`,
+    })
+    publish('run.disconnected', {
+      harnessRunId: next.id,
+      runtimeSessionId: session.id,
+      generation: session.generation,
+      cancelRequested: true,
+    })
+    return next
+  }
+
   /** Moves a run to `to` as `source` reported it, writing the canonical status events once. */
   function applyRunTransition(
     session: RuntimeSession,
@@ -1139,7 +1199,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           payload: { harnessRunId: next.id, from: run.state, to: next.state, source },
           sourceEventId: `host:run-status:${next.id}:${next.version}:${next.state}`,
         })
-        const sessionKind = sessionKindFor(next.state)
+        // A run alongside the session's own says nothing about the session.
+        const sessionKind = next.alongside === true ? undefined : sessionKindFor(next.state)
         if (sessionKind) {
           appendEventFact({
             session,
@@ -1563,7 +1624,55 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         item,
       })
     }
+    let settingsSeen = 0
     const recordItem = (item: NativeTranscriptItem) => {
+      if (item.kind === 'settings') {
+        settingsSeen += 1
+        appendEventFact({
+          session: live(),
+          harnessRunId: run.id,
+          kind: 'run.settings_observed',
+          payload: {
+            harnessRunId: run.id,
+            ...(item.modelId !== undefined ? { modelId: item.modelId } : {}),
+            ...(item.effort !== undefined ? { effort: item.effort } : {}),
+          },
+          sourceEventId: `host:native-settings:${run.id}:${Date.now()}:${settingsSeen}`,
+        })
+        return
+      }
+      if (item.kind === 'reasoning') {
+        const sourceEventId = `native:reasoning:${userKey}:${item.id}`
+        nativeReasoningSeen.add(sourceEventId)
+        try {
+          events.append({
+            runtimeSessionId: session.id,
+            generation: session.generation,
+            harnessRunId: run.id,
+            kind: 'turn.reasoning_summary',
+            source: 'native',
+            confidence: 'authoritative',
+            classification: 'workspace_private',
+            payload: {
+              schemaVersion: 1,
+              provenance: 'source_reported',
+              visibility: 'user_visible',
+              format: 'snapshot',
+              revision: 0,
+              // The contract holds 4096 characters; a longer thought keeps its opening.
+              text: [...item.text].slice(0, VISIBLE_SUMMARY_TEXT_MAX).join(''),
+              status: 'completed',
+              summaryId: item.id,
+            },
+            sourceEventId,
+          })
+        } catch {
+          // A thought the contract refuses is left out; the reply around it still shows.
+        } finally {
+          nativeReasoningSeen.delete(sourceEventId)
+        }
+        return
+      }
       if (item.kind === 'user') {
         events.append({
           runtimeSessionId: session.id,
@@ -1723,7 +1832,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         },
         sourceEventId: `host:run-exit:${run.id}:${notice.generation}`,
       })
-      const sessionKind = sessionKindFor(outcome)
+      const sessionKind = run.alongside === true ? undefined : sessionKindFor(outcome)
       if (sessionKind) {
         appendEventFact({
           session: live,
@@ -1887,14 +1996,16 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         },
         sourceEventId: `host:run-exit:${run.id}:unobserved`,
       })
-      // The session's stream says it ended too, as an observed exit does.
-      appendEventFact({
-        session: live,
-        harnessRunId: run.id,
-        kind: 'session.disconnected',
-        payload: { harnessRunId: run.id },
-        sourceEventId: `host:session-exit:${run.id}:unobserved`,
-      })
+      // The session's stream says it ended too, as an observed exit does (not for a run alongside
+      // the session's own, which says nothing about the session).
+      if (run.alongside !== true)
+        appendEventFact({
+          session: live,
+          harnessRunId: run.id,
+          kind: 'session.disconnected',
+          payload: { harnessRunId: run.id },
+          sourceEventId: `host:session-exit:${run.id}:unobserved`,
+        })
     }
     publish('run.status', {
       harnessRunId: run.id,
@@ -2108,13 +2219,28 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     effort?: string
     initialPrompt?: string
     attachTerminal?: boolean
+    /**
+     * Start another terminal-bound run next to the session's own active run (a second agent in
+     * another pane of the session), instead of handing that run back or refusing. Needs
+     * `attachTerminal`. Without an active run the launch is the session's own run, as without it.
+     */
+    alongside?: boolean
     /** An ended run of this session whose conversation the new run reopens. */
     resumeFromHarnessRunId?: string
   }): Promise<HarnessRun> {
+    if (params.alongside === true && params.attachTerminal !== true)
+      throw devError(
+        'invalid_state',
+        'a harness launched alongside the session’s own run starts in its own terminal'
+      )
     let active = activeRunFor(params.session.id)
     // A run whose terminal is gone is not a live run to hand back: the caller would be told the
     // harness started and shown a pane on a terminal that no longer exists. End it and start fresh.
     if (active && retireRunWithoutTerminal(active, params.session)) active = undefined
+    // A second agent next to the session's live run: its own terminal, its own conversation, and
+    // the session (its generation, active run and connection) stays with the run it has.
+    const alongside = params.alongside === true && active !== undefined
+    if (alongside) active = undefined
     // Reopening a conversation is never answered with a live run that holds another one.
     if (active && params.resumeFromHarnessRunId !== undefined) {
       throw devError(
@@ -2353,6 +2479,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ? { nativeConversationId }
         : {}),
       ...(resume ? { resumedFrom: resume.priorRunId } : {}),
+      ...(alongside ? { alongside: true as const } : {}),
       ...(memory.preamble?.diagnostic ? { diagnostics: [memory.preamble.diagnostic] } : {}),
       state: 'starting',
       generation: 1,
@@ -2362,10 +2489,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       observeBoundRunExit(run, params.session)
       observeBoundRunStatus(run, params.session)
     }
-    const nextSession = applySession(params.session, {
-      activeHarnessRunId: run.id,
-      lifecycle: 'active',
-    })
+    // A run alongside the session's own leaves the session as it is: no new generation (the
+    // session's own run, its connection and its queued messages keep theirs) and no new active run.
+    const nextSession = alongside
+      ? params.session
+      : applySession(params.session, {
+          activeHarnessRunId: run.id,
+          lifecycle: 'active',
+        })
     appendEventFact({
       session: nextSession,
       harnessRunId: run.id,
@@ -2381,6 +2512,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ? { terminalId: run.terminalId, terminalGeneration: run.terminalGeneration }
           : {}),
         ...(run.resumedFrom !== undefined ? { resumedFrom: run.resumedFrom } : {}),
+        ...(run.alongside === true ? { alongside: true } : {}),
         // Account provenance: which binding the launch resolved — the
         // profile id, never the secret.
         ...(account
@@ -2423,13 +2555,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       },
       sourceEventId: `host:run-starting:${run.id}`,
     })
-    appendEventFact({
-      session: nextSession,
-      harnessRunId: run.id,
-      kind: 'session.starting',
-      payload: { harnessRunId: run.id },
-      sourceEventId: `host:session-starting:${run.id}`,
-    })
+    if (!alongside)
+      appendEventFact({
+        session: nextSession,
+        harnessRunId: run.id,
+        kind: 'session.starting',
+        payload: { harnessRunId: run.id },
+        sourceEventId: `host:session-starting:${run.id}`,
+      })
     // A bounded memory overflow (or an unreadable store) is a typed host
     // fact on the run's own stream — never a silent truncation.
     if (memory.preamble?.diagnostic) {
@@ -3011,6 +3144,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
         ...(typeof body.initialPrompt === 'string' ? { initialPrompt: body.initialPrompt } : {}),
         ...(body.attachTerminal === true ? { attachTerminal: true } : {}),
+        ...(body.alongside === true ? { alongside: true } : {}),
         ...(typeof body.resumeFromHarnessRunId === 'string'
           ? { resumeFromHarnessRunId: body.resumeFromHarnessRunId }
           : {}),

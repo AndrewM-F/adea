@@ -1598,6 +1598,12 @@ export type HarnessRun = Readonly<{
   nativeConversationId?: string
   /** The run whose conversation this run resumed (`resumeFromHarnessRunId` at launch). */
   resumedFrom?: string
+  /**
+   * The run was launched `alongside` the session's own run: a second agent in another terminal
+   * pane of the same session (launchHarness `alongside`). It never becomes the session's active
+   * run, so cancel, send and the session's run state keep answering for the session's own run.
+   */
+  alongside?: true
   state: HarnessRunState
   generation: number
   startedAt?: string
@@ -4961,6 +4967,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'terminalGeneration',
         'nativeConversationId',
         'resumedFrom',
+        'alongside',
         'diagnostics',
         'pendingApprovals',
       ],
@@ -5012,6 +5019,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
       !uuidPattern.test(stringValue(item.resumedFrom, `${path}.resumedFrom`))
     )
       fail(`${path}.resumedFrom`, 'expected lowercase UUID')
+    if (item.alongside !== undefined && item.alongside !== true)
+      fail(`${path}.alongside`, 'expected true')
     literal(
       item.state,
       [

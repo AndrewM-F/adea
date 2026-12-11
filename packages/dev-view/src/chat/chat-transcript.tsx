@@ -9,6 +9,7 @@ import {
   subscribeChatPreferences,
   type OutputDetail,
 } from './chat-preferences'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
@@ -95,6 +96,12 @@ import {
 } from './model/work-view'
 import { lifecycleKindWords } from './model/lifecycle'
 import { ChatApproval } from './chat-approval'
+import {
+  CHAT_HISTORY_RAIL_GUTTER,
+  CHAT_HISTORY_RAIL_MIN_ITEMS,
+  ChatHistoryRail,
+  type ChatHistoryRailItem,
+} from './chat-history-rail'
 import { CallAlert, CallLine, kindIcon } from './chat-calls'
 import { ResultLine } from './chat-results'
 import { chatTranscriptActionDisabledReason } from './transcript-availability'
@@ -394,6 +401,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   // holds the event (a session switch loads it a moment later), then scrolls to
   // its entry and marks it; History gives up on a request nothing answers.
   let thread: HTMLDivElement | undefined
+  const [threadElement, setThreadElement] = createSignal<HTMLDivElement>()
   onCleanup(registerEventRevealConsumer())
   createEffect(
     () => {
@@ -493,7 +501,18 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
       </div>
     )
 
-  return (
+  let railCache = new Map<string, ChatHistoryRailItem>()
+  const railItems = createMemo<readonly ChatHistoryRailItem[]>(
+    () => {
+      const next = props.hideUser ? [] : historyRailItems(projection().turns, railCache)
+      railCache = new Map(next.map((item) => [item.key, item]))
+      return next
+    },
+    { equals: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]) }
+  )
+  const railShown = () => railItems().length >= CHAT_HISTORY_RAIL_MIN_ITEMS
+
+  const scroller = (
     <MessageScroller
       data-dev-chat-stream=""
       aria-label="Conversation transcript"
@@ -504,7 +523,10 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
       initialReadingPosition={props.readingPosition}
       onReadingPositionChange={props.onReadingPositionChange}
       announcement={announcement()}
-      ref={(element: HTMLDivElement) => (thread = element)}
+      ref={(element: HTMLDivElement) => {
+        thread = element
+        setThreadElement(element)
+      }}
     >
       <Show
         when={hasEntries()}
@@ -515,10 +537,75 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
           />
         }
       >
-        {turns()}
+        {/* Side room so the thread never runs to the pane's edges, and room for the rail. */}
+        <div
+          class={cn('px-4 @min-[40rem]/chat-thread:px-8', railShown() && CHAT_HISTORY_RAIL_GUTTER)}
+          data-chat-column=""
+        >
+          {turns()}
+        </div>
       </Show>
     </MessageScroller>
   )
+
+  return (
+    // The thread and its message history rail, which stays put while the thread scrolls.
+    <div class="@container/chat-thread relative flex min-h-0 flex-1 flex-col" data-chat-thread="">
+      {scroller}
+      <ChatHistoryRail
+        items={railItems}
+        scroller={threadElement}
+        class="@max-[26rem]/chat-thread:hidden"
+      />
+    </div>
+  )
+}
+
+/**
+ * The rail's lines: each turn the person started (unless the host shows the person's words
+ * itself) and each checkpoint, in order. An unchanged line keeps its object, so a streamed reply
+ * redraws only its own turn's line.
+ */
+function historyRailItems(
+  turns: readonly PresentedTurn[],
+  previous: ReadonlyMap<string, ChatHistoryRailItem>
+): readonly ChatHistoryRailItem[] {
+  const items: ChatHistoryRailItem[] = []
+  const keep = (item: ChatHistoryRailItem) => {
+    const prior = previous.get(item.key)
+    items.push(
+      prior &&
+        prior.kind === item.kind &&
+        prior.text === item.text &&
+        prior.reply === item.reply &&
+        prior.target.value === item.target.value
+        ? prior
+        : item
+    )
+  }
+  for (const turn of turns) {
+    const user = turn.user
+    if (user) {
+      const reply = turn.entries.findLast((entry) => entry.type === 'text' && entry.text)
+      keep({
+        key: `${turn.key}:user`,
+        kind: 'message',
+        target: { attribute: 'data-anchor-id', value: `${turn.key}:user` },
+        text: user.body ?? user.text ?? user.label,
+        ...(reply?.type === 'text' && reply.text ? { reply: reply.text } : {}),
+      })
+    }
+    for (const entry of turn.entries) {
+      if (entry.type !== 'result' || entry.result.type !== 'checkpoint') continue
+      keep({
+        key: `checkpoint:${entry.id}`,
+        kind: 'checkpoint',
+        target: { attribute: 'data-entry-id', value: entry.id },
+        text: entry.result.name,
+      })
+    }
+  }
+  return items
 }
 
 type TurnViewProps = {
@@ -1133,7 +1220,14 @@ function ActivityLine(props: {
               <TraceLine {...lineProps()}>
                 {() => (
                   <TraceDetail>
-                    <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="12rem" />
+                    <CodeBlock
+                      code={text()}
+                      language="text"
+                      size="sm"
+                      wrap
+                      maxHeight="12rem"
+                      complete
+                    />
                   </TraceDetail>
                 )}
               </TraceLine>

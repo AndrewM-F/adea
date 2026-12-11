@@ -183,10 +183,11 @@ export type TerminalPaneProps = {
   onNewTerminal?: () => void
   /**
    * Starts a new terminal that runs `command` as it opens: where the launch menu starts an agent
-   * while this terminal is busy (an agent or a command runs in it). Absent where the surface
-   * cannot create terminals.
+   * while this terminal is busy (an agent or a command runs in it). `harness` is the agent's
+   * family (`claude-code`, `pi`, …), so the host can start it as a run of its own. Absent where
+   * the surface cannot create terminals.
    */
-  onNewAgentTerminal?: (command: string) => void
+  onNewAgentTerminal?: (command: string, harness?: string) => void
   /**
    * Told whenever the CLI agent the toolbar shows changes (undefined: a plain shell again). Not
    * told on unmount: the terminal keeps running.
@@ -1702,7 +1703,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         ...(props.onNewAgentTerminal
           ? {
               onLaunchHarnessInNewTerminal: (harness: LaunchableHarness) =>
-                props.onNewAgentTerminal?.(harness.command),
+                props.onNewAgentTerminal?.(harness.command, harness.id),
             }
           : {}),
         ...(props.onNewTerminal ? { onNewTerminal: props.onNewTerminal } : {}),

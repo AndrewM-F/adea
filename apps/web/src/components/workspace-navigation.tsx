@@ -560,7 +560,7 @@ type DevSessionChatSlots = Readonly<{
   /** Opens a new session's first terminal running the person's default CLI harness. */
   launchHarnessTerminal?: (
     session: DevSessionChatTarget,
-    options?: Readonly<{ signal?: AbortSignal }>
+    options?: Readonly<{ signal?: AbortSignal; harness?: string; alongside?: true }>
   ) => Promise<DevHarnessTerminalLaunch>
   /** Reads what that launch needs ahead of it, so a new session's harness starts at once. */
   prepareHarnessTerminal?: (scope: DevSessionChatTarget['scope']) => void

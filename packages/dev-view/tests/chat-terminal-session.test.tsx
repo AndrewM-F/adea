@@ -137,7 +137,7 @@ test('chat for a terminal-launched session points at the terminal instead of pre
   expect(text).toContain('This session runs in the terminal.')
   expect(text).not.toContain('Chat is unavailable while the runtime is preparing.')
   const button = [...host.querySelectorAll('button')].find(
-    (candidate) => candidate.textContent?.trim() === 'Show terminal'
+    (candidate) => candidate.textContent?.trim() === 'Show Agent TUI'
   )
   expect(button).toBeDefined()
   button!.click()

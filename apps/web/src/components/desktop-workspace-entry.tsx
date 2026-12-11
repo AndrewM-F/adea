@@ -1170,6 +1170,8 @@ function DesktopWorkspace(props: {
                 workspaceId: props.activeWorkspace.id,
                 target,
                 signal: options?.signal,
+                ...(options?.harness !== undefined ? { harness: options.harness } : {}),
+                ...(options?.alongside ? { alongside: true as const } : {}),
               })
             ),
           prepareHarnessTerminal: (scope) =>
@@ -1190,7 +1192,9 @@ function DesktopWorkspace(props: {
                     target={target}
                     onShowTerminal={() => {
                       if (!isCurrentSelectionAuthority(mountedAuthority)) return
-                      setSessionSurface(target.runtimeSessionId, 'terminal')
+                      // A pane's own agent flips only its pane; the session's agent, the session.
+                      if (target.terminalId !== undefined) target.showAgentTerminal?.()
+                      else setSessionSurface(target.runtimeSessionId, 'terminal')
                     }}
                     onLaunched={(conversation) => {
                       if (!isCurrentSelectionAuthority(mountedAuthority)) return

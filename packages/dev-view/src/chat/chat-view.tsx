@@ -59,6 +59,7 @@ import {
   sessionEndedRun,
   sessionRunAwaitingFirstMessage,
   sessionRunEnded,
+  sessionRunEvents,
   sessionRunRelaunchInput,
   sessionTerminalRun,
   type SessionEndedRun,
@@ -138,6 +139,13 @@ function HandoffLiveSection(props: {
 
 export type ChatViewProps = Readonly<{
   conversation: ChatConversation
+  /**
+   * The pane's terminal, for a chat over an agent launched alongside the session's own run (a
+   * second agent in another pane of the session): chat follows only the run bound to it, and
+   * leaves the session's own run (its state, restart and hand-offs) to that run's chat. Absent,
+   * chat is the session's own and leaves out the runs launched alongside it.
+   */
+  terminalId?: string
   model?: Pick<ChatConversationModel, 'openTranscript' | 'send' | 'cancel'> &
     Partial<
       Pick<
@@ -323,9 +331,22 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   const lifecycle = createMemo(() => conversation().status)
   const projection = createMemo(() => conversation().projection)
   // Both start from the conversation as it opens; the attach effect below resets them per session.
-  const [transcript, setTranscript] = createSignal<TranscriptAccumulator>(
+  const [sessionTranscript, setTranscript] = createSignal<TranscriptAccumulator>(
     untrack(() => initialTranscript(conversation()))
   )
+  // The runs this chat shows (`terminalId`): another agent's conversation in the same session is
+  // left out, so two panes' chats never mix.
+  const runIdentity = () => ({
+    runtimeSessionId: sessionId(),
+    generation: generation(),
+    ...(props.terminalId !== undefined ? { terminalId: props.terminalId } : {}),
+  })
+  const transcript = createMemo(() => {
+    const window = sessionTranscript()
+    const events = sessionRunEvents(window.events, runIdentity())
+    return events === window.events ? window : { ...window, events }
+  })
+  const paneChat = () => props.terminalId !== undefined
   const [streamState, setStreamState] = createSignal<StreamState>(
     untrack(() => (props.connected === false ? 'disconnected' : 'idle'))
   )
@@ -341,22 +362,17 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   }
   // A harness launched into a terminal has no structured driver: chat says so and points at the
   // terminal, rather than "preparing" for as long as the CLI runs.
-  const terminalRun = createMemo(
-    () =>
-      sessionTerminalRun(transcript().events, {
-        runtimeSessionId: sessionId(),
-        generation: generation(),
-      }),
-    {
-      equals: (left, right) =>
-        left?.harnessRunId === right?.harnessRunId &&
-        left?.terminalId === right?.terminalId &&
-        left?.transcript === right?.transcript &&
-        left?.installationId === right?.installationId &&
-        left?.modelId === right?.modelId &&
-        left?.effort === right?.effort,
-    }
-  )
+  const terminalRun = createMemo(() => sessionTerminalRun(transcript().events, runIdentity()), {
+    equals: (left, right) =>
+      left?.harnessRunId === right?.harnessRunId &&
+      left?.terminalId === right?.terminalId &&
+      left?.transcript === right?.transcript &&
+      left?.installationId === right?.installationId &&
+      left?.modelId === right?.modelId &&
+      left?.effort === right?.effort &&
+      left?.observedModelId === right?.observedModelId &&
+      left?.observedEffort === right?.observedEffort,
+  })
   const runsInTerminal = createMemo(() => terminalRun() !== undefined)
   // Chat UI for any CLI: the terminal the run lives in stays mounted under this chat, so chat types
   // into it and reads the replies off its screen, whether or not the harness has a structured
@@ -435,6 +451,12 @@ export function ChatView(props: ChatViewProps): JSX.Element {
           harnessRunId={live.run.harnessRunId}
           {...(live.run.modelId !== undefined ? { launchedModelId: live.run.modelId } : {})}
           {...(live.run.effort !== undefined ? { launchedEffort: live.run.effort } : {})}
+          {...(live.run.observedModelId !== undefined
+            ? { observedModelId: live.run.observedModelId }
+            : {})}
+          {...(live.run.observedEffort !== undefined
+            ? { observedEffort: live.run.observedEffort }
+            : {})}
           offer={live.offer}
           busy={followsLog() ? logTurnOpen() : tui.working()}
           send={(text) => tui.send(text)}
@@ -447,7 +469,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   const [handoffError, setHandoffError] = createSignal<string | undefined>()
   // Not where chat already follows the harness's own log: it is the same session either way.
   const canContinueInChat = () =>
-    !conversation().archived && props.model?.handoffToChat !== undefined && !followsLog()
+    !conversation().archived &&
+    !paneChat() &&
+    props.model?.handoffToChat !== undefined &&
+    !followsLog()
   const continueInChat = async () => {
     const run = terminalRun()
     const model = props.model
@@ -482,39 +507,29 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // the host's run state, not the lifecycle.
   const [runStateEnded, setRunStateEnded] = createSignal(false)
   const runEnded = createMemo(
-    () =>
-      runStateEnded() ||
-      sessionRunEnded(transcript().events, {
-        runtimeSessionId: sessionId(),
-        generation: generation(),
-      })
+    () => runStateEnded() || sessionRunEnded(transcript().events, runIdentity())
   )
   const busy = () => lifecycle() === 'active' && !runEnded()
   // A structured run with no message handed to it yet (Start again) has nothing to work on: it
   // is waiting for the person, so the transcript never says it is working or responding.
   const awaitingFirstMessage = createMemo(() =>
-    sessionRunAwaitingFirstMessage(transcript().events, {
-      runtimeSessionId: sessionId(),
-      generation: generation(),
-    })
+    sessionRunAwaitingFirstMessage(transcript().events, runIdentity())
   )
   const responding = () => busy() && !runWaiting() && !awaitingFirstMessage()
   const detail = useOutputDetail('chat')
   // A structured run whose harness ended (crashed, killed, or gone with an earlier app): the live
   // stream is not a live session, so chat says the harness ended and offers to start it again, as
   // an ended terminal offers a new one.
-  const endedRun = createMemo(
-    () =>
-      sessionEndedRun(transcript().events, {
-        runtimeSessionId: sessionId(),
-        generation: generation(),
-      }),
-    { equals: (left, right) => JSON.stringify(left) === JSON.stringify(right) }
-  )
+  const endedRun = createMemo(() => sessionEndedRun(transcript().events, runIdentity()), {
+    equals: (left, right) => JSON.stringify(left) === JSON.stringify(right),
+  })
   const [restarting, setRestarting] = createSignal(false)
   const [restartError, setRestartError] = createSignal<string | undefined>()
+  // A pane's agent starts again from its own terminal (Show Agent TUI): a restart here would launch
+  // the session's own harness.
   const canRestart = () =>
     !conversation().archived &&
+    !paneChat() &&
     (props.onRestart !== undefined ||
       (props.model?.launch !== undefined && endedRun()?.relaunch !== undefined))
   // A restart reopens the ended run's conversation where the model can, else starts a fresh one.
@@ -530,7 +545,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // Continue in CLI: the structured run (live, or ended) stops and the same harness reopens its
   // conversation in a new terminal, which the host shows in the agent's pane.
   const structuredRunId = () => {
-    if (runsInTerminal()) return undefined
+    if (runsInTerminal() || paneChat()) return undefined
     const ended = endedRun()
     return ended
       ? ended.terminal
@@ -592,7 +607,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       void runCursor()
       void lifecycle()
       void generation()
-      return { model: props.model, runtimeSessionId: sessionId() }
+      // The host's run state is the session's own run's, not a pane's agent's.
+      return { model: paneChat() ? undefined : props.model, runtimeSessionId: sessionId() }
     },
     ({ model, runtimeSessionId }) => {
       if (!model?.runState) {
@@ -986,7 +1002,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                     data-chat-show-terminal=""
                     onClick={() => props.onJumpToTerminal?.()}
                   >
-                    Show terminal
+                    Show Agent TUI
                   </Button>
                 </Show>
                 <Show when={canContinueInChat()}>
@@ -1070,7 +1086,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                       size="sm"
                       onClick={() => props.onJumpToTerminal?.()}
                     >
-                      Show terminal
+                      Show Agent TUI
                     </Button>
                   </Show>
                   <Show when={canContinueInChat()}>
@@ -1109,7 +1125,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                         size="sm"
                         onClick={() => props.onJumpToTerminal?.()}
                       >
-                        Show terminal
+                        Show Agent TUI
                       </Button>
                     </Show>
                     <Show when={canRestart()}>
@@ -1222,7 +1238,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   awaitingApproval={props.awaitingApproval}
                   runsInTerminal={runsInTerminal() && !wrapsTerminal()}
                   drivesTerminal={wrapsTerminal()}
-                  sessionControls={liveModelControls()}
+                  sessionControls={wrapsTerminal() ? liveModelControls() : undefined}
                   restartsOnSend={restartLaunch() !== undefined}
                   busy={followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy()}
                   onSend={wrapsTerminal() || props.onSend || props.model ? send : undefined}

@@ -71,7 +71,15 @@ const claudeLog = [
 ].map((entry) => JSON.stringify(entry))
 
 const updates = (items: NativeTranscriptItem[]) =>
-  items.map((item) => (item.kind === 'user' ? { user: item.text } : item.update))
+  items.map((item) =>
+    item.kind === 'user'
+      ? { user: item.text }
+      : item.kind === 'reasoning'
+        ? { reasoning: item.text }
+        : item.kind === 'settings'
+          ? { settings: { modelId: item.modelId, effort: item.effort } }
+          : item.update
+  )
 
 describe('native transcript families', () => {
   test('each harness with a structured session source has its format; the rest read the screen', () => {
@@ -170,6 +178,56 @@ describe('Claude Code log', () => {
   })
 })
 
+describe('the model, reasoning level and thoughts the log reports', () => {
+  test('Claude Code: each reply names its model and effort; only a change is sent, thoughts once', () => {
+    const mapper = createNativeTranscriptMapper('claude-code-jsonl')
+    const reply = (id: string, effort: string, content: unknown[]) =>
+      JSON.stringify({
+        type: 'assistant',
+        effort,
+        message: { id, model: 'claude-opus-5-5', content, stop_reason: null },
+      })
+    const items = [
+      reply('msg_1', 'high', [
+        { type: 'thinking', thinking: 'Count the letters.', signature: 's' },
+      ]),
+      reply('msg_1', 'high', [{ type: 'thinking', thinking: '', signature: 's' }]),
+      reply('msg_1', 'high', [{ type: 'text', text: 'Three.' }]),
+      reply('msg_2', 'max', [{ type: 'text', text: 'Again.' }]),
+    ].flatMap((line) => mapper.line(line))
+    expect(items.filter((item) => item.kind !== 'update')).toEqual([
+      { kind: 'settings', modelId: 'claude-opus-5-5', effort: 'high' },
+      { kind: 'reasoning', id: 'msg_1.0', text: 'Count the letters.' },
+      { kind: 'settings', modelId: 'claude-opus-5-5', effort: 'max' },
+    ])
+  })
+
+  test('Pi: the model and thinking level lines, and the model each reply names', () => {
+    const mapper = createNativeTranscriptMapper('pi-jsonl')
+    const items = [
+      { type: 'model_change', id: 'a', provider: 'anthropic', modelId: 'claude-sonnet-5' },
+      { type: 'thinking_level_change', id: 'b', thinkingLevel: 'high' },
+      {
+        type: 'message',
+        id: 'c',
+        message: {
+          role: 'assistant',
+          provider: 'anthropic',
+          model: 'claude-sonnet-5',
+          content: [{ type: 'text', text: 'Hi.' }],
+          stopReason: 'stop',
+        },
+      },
+      { type: 'thinking_level_change', id: 'd', thinkingLevel: 'low' },
+    ].flatMap((entry) => mapper.line(JSON.stringify(entry)))
+    expect(items.filter((item) => item.kind === 'settings')).toEqual([
+      { kind: 'settings', modelId: 'anthropic/claude-sonnet-5' },
+      { kind: 'settings', modelId: 'anthropic/claude-sonnet-5', effort: 'high' },
+      { kind: 'settings', modelId: 'anthropic/claude-sonnet-5', effort: 'low' },
+    ])
+  })
+})
+
 describe('Pi log', () => {
   test('maps messages, tool calls, results and the stop reason', () => {
     const mapper = createNativeTranscriptMapper('pi-jsonl')
@@ -222,6 +280,7 @@ describe('Pi log', () => {
     ].map((entry) => JSON.stringify(entry))
     expect(updates(lines.flatMap((line) => mapper.line(line)))).toEqual([
       { user: 'list files' },
+      { reasoning: 'hmm' },
       {
         sessionUpdate: 'tool_call',
         toolCallId: 'c1',

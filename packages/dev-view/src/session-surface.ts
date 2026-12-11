@@ -15,6 +15,25 @@ import { createCurrentSignal } from './current-signal'
  */
 export type SessionSurface = 'terminal' | 'chat'
 
+/**
+ * The agents whose own session Chat UI follows (their session log, or the local server their TUI is
+ * a client of), so chat draws every message, tool call and reply the TUI shows. Any other agent
+ * keeps its session in a form ADEA does not read, so its sessions open in its TUI even when Agent
+ * view says Chat UI.
+ */
+export const CHAT_UI_AGENTS: Readonly<Record<string, string>> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi',
+  opencode: 'OpenCode',
+  gemini: 'Gemini CLI',
+}
+
+/** Whether Chat UI can show this agent's session (an agent id as `CliAgent` names it). */
+export function chatUiShowsAgent(agentId: string): boolean {
+  return Object.hasOwn(CHAT_UI_AGENTS, agentId)
+}
+
 export type SessionSurfacePreferencesV1 = Readonly<{
   version: 1
   /** Appearance › Agent view: what every session shows unless it was moved. */

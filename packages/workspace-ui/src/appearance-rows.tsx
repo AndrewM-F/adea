@@ -5,10 +5,12 @@ import {
   type DevSessionLayout,
 } from '@adea-ai/dev-view/terminal-preferences'
 import {
+  CHAT_UI_AGENTS,
   sessionSurfacePreferences,
   setDefaultSessionSurface,
   type SessionSurface,
 } from '@adea-ai/dev-view/session-surface'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   editorPreferences,
   setEditorPreferences,
@@ -22,6 +24,7 @@ import {
   Bot,
   Droplet,
   Highlighter,
+  Info,
   ListOrdered,
   MessageSquare,
   PanelsTopLeft,
@@ -43,6 +46,9 @@ import {
 } from './window-opacity'
 
 export { TerminalAppearanceRows } from './terminal-settings'
+
+/** The hover text beside Agent view: which agents Chat UI shows, and what the others do. */
+const AGENT_VIEW_NOTICE = `Chat UI shows ${new Intl.ListFormat('en', { type: 'conjunction' }).format(Object.values(CHAT_UI_AGENTS))} sessions. Other agents, such as Antigravity, keep their sessions in a form ADEA can't read yet, so they open in their Agent TUI.`
 
 const SESSION_LAYOUT_OPTIONS = [
   { value: 'horizontal', label: 'Horizontal' },
@@ -169,12 +175,25 @@ export function GlobalAppearanceRows() {
         />
       </AppearanceSettingsRow>
       <AppearanceSettingsRow title="Agent view" icon={<Bot />}>
-        <ChoiceGroup
-          aria-label="Agent view"
-          value={sessionSurfacePreferences().defaultSurface}
-          options={AGENT_VIEW_OPTIONS}
-          onChange={setDefaultSessionSurface}
-        />
+        <div class="flex items-center gap-1">
+          {/* Which agents Chat UI shows; the rest stay in their own TUI under Chat UI too. */}
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Which agents Chat UI shows"
+            tooltip={AGENT_VIEW_NOTICE}
+            data-agent-view-info=""
+          >
+            <Info aria-hidden="true" />
+          </ActionButton>
+          <ChoiceGroup
+            aria-label="Agent view"
+            value={sessionSurfacePreferences().defaultSurface}
+            options={AGENT_VIEW_OPTIONS}
+            onChange={setDefaultSessionSurface}
+          />
+        </div>
       </AppearanceSettingsRow>
     </>
   )

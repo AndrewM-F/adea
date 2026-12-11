@@ -58,3 +58,18 @@ test('choosing Chat UI sets every session to chat, and leaves Terminal view alon
   await settle()
   expect(sessionSurfacePreferences().defaultSurface).toBe('terminal')
 })
+
+test('an info icon beside Agent view names the agents Chat UI shows and says the rest use their TUI', async () => {
+  dispose = render(() => <GlobalAppearanceRows />, document.body)
+  await settle()
+  const info = document.querySelector<HTMLButtonElement>('[data-agent-view-info]')!
+  expect(info.getAttribute('aria-label')).toBe('Which agents Chat UI shows')
+  expect(info.closest('section')?.textContent).toContain('Agent view')
+  info.focus()
+  info.dispatchEvent(new MouseEvent('pointerenter', { bubbles: true }))
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  expect(document.body.textContent).toContain(
+    'Chat UI shows Claude Code, Codex, Pi, OpenCode, and Gemini CLI sessions.'
+  )
+  expect(document.body.textContent).toContain('Antigravity')
+})

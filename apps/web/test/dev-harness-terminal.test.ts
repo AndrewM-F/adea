@@ -222,6 +222,42 @@ test('a model last picked for the default harness rides along', async () => {
   expect(launched[0]?.['modelId']).toBe('pi-model')
 })
 
+test('a harness picked for a new pane starts as itself, alongside the running agent', async () => {
+  const { runtime, launched } = runtimeWith({}, [installation, opencode])
+  const result = await launchDefaultHarnessTerminal({
+    client: { getWorkspace: async () => ({ agents: [] }) as never },
+    runtime,
+    workspaceId: scope.workspaceId,
+    target: { scope, projectId: 'p', runtimeSessionId },
+    selection: { harnessId: 'pi', modelId: 'pi-model' },
+    harness: 'opencode',
+    alongside: true,
+  })
+  expect(result).toEqual({ ok: true, terminalId: 'term_1' })
+  expect(launched[0]).toMatchObject({
+    harnessInstallationId: 'inst-opencode',
+    attachTerminal: true,
+    alongside: true,
+  })
+  // Pi's model does not ride along to OpenCode.
+  expect(launched[0]?.['modelId']).toBeUndefined()
+})
+
+test('a harness picked by name that is not installed starts nothing else', async () => {
+  const { runtime, seen } = runtimeWith({}, [installation])
+  const result = await launchDefaultHarnessTerminal({
+    client: { getWorkspace: async () => ({ agents: [] }) as never },
+    runtime,
+    workspaceId: scope.workspaceId,
+    target: { scope, projectId: 'p', runtimeSessionId },
+    selection: {},
+    harness: 'codex',
+    alongside: true,
+  })
+  expect(result.ok).toBe(false)
+  expect(dispatches(seen)).toBe(0)
+})
+
 test('a prepared launch dispatches without waiting on the workspace or inventory reads again', async () => {
   const client = { getWorkspace: async () => ({ agents: [] }) as never }
   const ready = runtimeWith()

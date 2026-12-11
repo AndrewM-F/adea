@@ -312,7 +312,7 @@ test.describe('summaries and citations: truth, preservation and untrusted text',
     expect(text).not.toContain('/Users/example')
     // Source metadata is redacted like message text, and an unsafe link is not offered.
     expect(text).toContain('Report [secret redacted]')
-    expect(text).toContain('Saved to [private path] with Bearer [secret redacted]')
+    expect(text).toContain('Saved to ~/secret with Bearer [secret redacted]')
     expect(text).not.toContain('token_abcdefgh12345')
     await expect(answer.locator('a[href*="token_"], a[href*="canary.example"]')).toHaveCount(0)
     // The two spans end together: one badge, and no span is called unmarked.
@@ -1443,7 +1443,7 @@ test.describe('structured results', () => {
       const input = agent.locator('[data-call-input]')
       await input.getByRole('button').first().click()
       await expect(input).toContainText('summarize')
-      await expect(input).toContainText('[private path]')
+      await expect(input).toContainText('notes.txt')
       await expect(input).not.toContainText('someone')
       // An output held by reference is said to be, not dropped.
       await expect(agent).toContainText('Output is held by reference (8192 bytes)')

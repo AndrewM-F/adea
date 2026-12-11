@@ -247,7 +247,7 @@ describe('structured results', () => {
     expect(shown).not.toContain('efgh12345678')
     expect(shown).not.toContain('/home/someone')
     expect(shown).toContain('[secret redacted]')
-    expect(shown).toContain('[private path]')
+    expect(shown).toContain('~/project')
   })
 
   test('an escape sequence cannot hide a secret from redaction', () => {
@@ -508,7 +508,7 @@ describe('structured results', () => {
     const result = results(turns[0]!.entries)[0]?.result
     expect(result).toMatchObject({
       title: 'Rotate [secret redacted] now',
-      description: 'see [private path]',
+      description: 'see ~/x',
     })
   })
 

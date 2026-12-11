@@ -1983,7 +1983,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.session.launchHarness': {
-    body: '{ runtimeSessionId: string; expectedGeneration: integer; harnessInstallationId: string; agentProfileId: string; agentProfileVersion: integer; modelId?: string; effort?: string(1..16); initialPrompt?: string(1..65536); attachTerminal?: boolean; resumeFromHarnessRunId?: string(1..256) }',
+    body: '{ runtimeSessionId: string; expectedGeneration: integer; harnessInstallationId: string; agentProfileId: string; agentProfileVersion: integer; modelId?: string; effort?: string(1..16); initialPrompt?: string(1..65536); attachTerminal?: boolean; alongside?: boolean; resumeFromHarnessRunId?: string(1..256) }',
     capabilities: ['dev.session.manage'],
     reply: 'HarnessRun',
     resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
