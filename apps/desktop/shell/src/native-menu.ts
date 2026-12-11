@@ -1,4 +1,4 @@
-// The macOS application menu. Chromium on macOS delivers the standard key
+// The macOS application menu. macOS delivers the standard key
 // equivalents (Cmd+C, V, X, A, Z, Q, H, M, Ctrl+Cmd+F) through the application's
 // main menu; a process that never installs one has none of them, so the
 // window's text fields cannot copy or paste and the OS-level chords do nothing.
@@ -40,6 +40,33 @@ export function menuVariantFrom(value: string | undefined): MenuVariant {
   return value === 'full' || value === 'no-accelerator' || value === 'none' ? value : 'roles-only'
 }
 
+/**
+ * The macOS key equivalents of the standard roles that Electrobun leaves without one. Electrobun
+ * (2.0.5) gives a role item a key equivalent only for the Edit roles (undo through select all), so
+ * the menu's Quit, Hide and Minimize had none and Cmd+Q did nothing. A bare key means Command.
+ * Close keeps none: Cmd+W is the page's (it closes the focused pane).
+ */
+const ROLE_KEY_EQUIVALENTS: Readonly<Record<string, string>> = {
+  quit: 'q',
+  hide: 'h',
+  hideOthers: 'Command+Alt+h',
+  minimize: 'm',
+  toggleFullScreen: 'Control+Command+f',
+}
+
+/** Gives each standard role item its macOS key equivalent, unless it already names one. */
+export function withRoleKeyEquivalents(items: readonly NativeMenuItem[]): NativeMenuItem[] {
+  return items.map((item) => {
+    if ('type' in item) return item
+    const accelerator = item.role && !item.accelerator ? ROLE_KEY_EQUIVALENTS[item.role] : undefined
+    return {
+      ...item,
+      ...(accelerator ? { accelerator } : {}),
+      ...(item.submenu ? { submenu: withRoleKeyEquivalents(item.submenu) } : {}),
+    }
+  })
+}
+
 /** The standard application, Edit, View and Window menus; `undefined` where the OS has none to fill. */
 export function standardApplicationMenu(
   name: string,
@@ -47,7 +74,7 @@ export function standardApplicationMenu(
   variant: MenuVariant = 'roles-only'
 ): readonly NativeMenuItem[] | undefined {
   if (platform !== 'darwin' || variant === 'none') return undefined
-  return createApplicationMenu({
+  const menu = createApplicationMenu({
     name,
     platform,
     settings: variant !== 'roles-only',
@@ -58,6 +85,7 @@ export function standardApplicationMenu(
       settingsAction: OPEN_SETTINGS_MENU_ACTION,
     },
   })
+  return menu ? withRoleKeyEquivalents(menu) : menu
 }
 
 /**

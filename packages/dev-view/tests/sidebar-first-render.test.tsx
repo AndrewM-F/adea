@@ -152,7 +152,9 @@ describe('the Dev sidebar before its reads answer', () => {
     expect(knownWorktreeMode(SCOPE)).toBe('on')
   })
 
-  test('with worktrees off saved, the first render and later ones never show New worktree', async () => {
+  // GitButler mode keeps the project's own New worktree (Andrew Dec 10: GitButler never blocks
+  // worktrees); the top New worktree row stays a worktrees-on control.
+  test('with worktrees off saved, the top New worktree row never shows', async () => {
     setDevSessionLayout('vertical')
     rememberGitButlerState(SCOPE, { ...STATE, worktrees: false })
     forgetGitButlerStates() // a fresh page: only the device's saved mode is left
@@ -165,7 +167,6 @@ describe('the Dev sidebar before its reads answer', () => {
     answer({ ...STATE, worktrees: false })
     await settle()
     expect(newWorktreeRow()).toBeNull()
-    expect(document.querySelector('[aria-label="New worktree in App"]')).toBeNull()
   })
 
   test('with worktrees on saved, New worktree is there on the first render', () => {

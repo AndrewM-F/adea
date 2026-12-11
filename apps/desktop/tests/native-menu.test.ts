@@ -11,6 +11,7 @@ import {
   OPEN_SETTINGS_MENU_ACTION,
   standardApplicationMenu,
   type NativeMenuItem,
+  withRoleKeyEquivalents,
 } from '../shell/src/native-menu'
 
 const rolesOf = (items: readonly NativeMenuItem[]): string[] =>
@@ -148,7 +149,7 @@ describe('native application menu', () => {
     const accelerators: unknown[] = []
     const walk = (items: readonly NativeMenuItem[]) => {
       for (const item of items) {
-        if ('accelerator' in item) accelerators.push(item.accelerator)
+        if ('action' in item && 'accelerator' in item) accelerators.push(item.accelerator)
         if ('submenu' in item && item.submenu) walk(item.submenu)
       }
     }
@@ -186,17 +187,39 @@ describe('native application menu', () => {
     expect(calls).toEqual(['could not open Settings: Error: no subscribers'])
   })
 
-  test('the product menu carries standard roles only: no action, no custom key equivalent', () => {
+  test('the product menu carries standard roles only: no action, only the roles’ own keys', () => {
     const custom: unknown[] = []
+    const keys = new Map<string, string>()
     const walk = (items: readonly NativeMenuItem[]) => {
       for (const item of items) {
-        if ('action' in item || 'accelerator' in item) custom.push(item)
+        if ('action' in item) custom.push(item)
+        if ('role' in item && item.role && 'accelerator' in item && item.accelerator)
+          keys.set(item.role, item.accelerator)
         if ('submenu' in item && item.submenu) walk(item.submenu)
       }
     }
     walk(standardApplicationMenu('Adea', 'darwin')!)
     expect(custom).toEqual([])
     expect(menuVariantFrom(undefined)).toBe('roles-only')
+    // Electrobun gives only the Edit roles a key equivalent; without these Cmd+Q did nothing.
+    expect(keys.get('quit')).toBe('q')
+    expect(keys.get('hide')).toBe('h')
+    expect(keys.get('minimize')).toBe('m')
+    // Cmd+W is the page's: it closes the focused pane, never the window.
+    expect(keys.has('close')).toBe(false)
+    expect(keys.has('copy')).toBe(false)
+  })
+
+  test('a role that already names its key keeps it', () => {
+    expect(
+      withRoleKeyEquivalents([
+        { role: 'quit', accelerator: 'Command+Shift+q' },
+        { label: 'App', submenu: [{ role: 'hide' }, { type: 'separator' }] },
+      ])
+    ).toEqual([
+      { role: 'quit', accelerator: 'Command+Shift+q' },
+      { label: 'App', submenu: [{ role: 'hide', accelerator: 'h' }, { type: 'separator' }] },
+    ])
   })
 
   test('the bisect variants drop the accelerator, the item, or the whole menu', () => {

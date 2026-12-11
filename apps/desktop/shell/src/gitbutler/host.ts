@@ -5,9 +5,10 @@
 // Settings › Source control and read here (like the app icon). 'auto' is OFF when GitButler is
 // installed and ON otherwise; Windows is always ON. With worktrees OFF and GitButler installed,
 // Adea is in "GitButler mode": sessions share the main checkout on their own GitButler branches,
-// and Adea's own commit, checkout and merge-back are refused (gitWriteGuard).
+// and Adea's own commit and merge-back in that checkout are refused (gitWriteGuard). Worktrees
+// stay available: a session can still choose one.
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
 import type {
@@ -386,16 +387,28 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
       return snapshot()
     },
     gitButlerMode,
-    gitWriteGuard(action) {
+    gitWriteGuard(action, repoRoot) {
       if (!gitButlerMode()) return
-      const what =
-        action === 'commit' ? 'commits' : action === 'checkout' ? 'new worktrees' : 'merge-back'
+      // GitButler owns the main checkout only. A new worktree is a folder of its own beside it,
+      // so GitButler never blocks one, and a commit inside one is that worktree's own.
+      if (action === 'checkout') return
+      if (action === 'commit' && repoRoot && isLinkedWorktree(repoRoot)) return
+      const what = action === 'commit' ? 'commits' : 'merge-back'
       throw new GitButlerHostError(
         'invalid_state',
-        `GitButler manages this checkout, so ADEA doesn't make ${what} here. Choose Worktree in Settings › Machines › Execution to use them.`
+        `GitButler manages this checkout, so ADEA doesn't make ${what} here. Use a worktree session for them.`
       )
     },
     cli: () => cli,
     sessions,
+  }
+}
+
+/** A linked worktree's root holds a `.git` file pointing at the main repository; a checkout, a folder. */
+function isLinkedWorktree(root: string): boolean {
+  try {
+    return lstatSync(join(root, '.git')).isFile()
+  } catch {
+    return false
   }
 }

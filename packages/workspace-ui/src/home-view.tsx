@@ -151,7 +151,13 @@ export type HomeDestination =
 
 export type HomeViewProps = {
   data?: HomeData
+  /** Nothing is read yet: every widget draws its card and title with a placeholder body. */
   loading?: boolean
+  /**
+   * Widgets whose own data is still on its way. Each card and title draws at once; only the
+   * listed widgets' bodies wait, so one slow source (a forge, a usage read) holds up no other.
+   */
+  pending?: readonly HomeWidgetId[]
   userName?: string
   /** Keeps reminders apart per workspace; omitted, they are shared on this device. */
   storageScope?: string
@@ -462,6 +468,8 @@ function Widget(props: {
   onOpen?: () => void
   action?: JSX.Element
   drag?: WidgetDrag
+  /** Its data is on its way: the body draws placeholder rows, the header stays. */
+  pending?: boolean
   children: JSX.Element
 }) {
   const heading = () => (
@@ -476,6 +484,7 @@ function Widget(props: {
     <section
       aria-label={props.title}
       data-home-widget={props.id}
+      aria-busy={props.pending ? 'true' : undefined}
       class={cn(
         'group/widget flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-foreground/10 bg-card/60 px-2.5 pt-2.5 pb-2 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150 transition-opacity',
         {
@@ -510,11 +519,11 @@ function Widget(props: {
             </ActionButton>
           </Show>
         </h2>
-        <span class="flex items-center">{props.action}</span>
-        <Show when={props.hidden}>
+        <span class="flex items-center">{props.pending ? undefined : props.action}</span>
+        <Show when={!props.pending && props.hidden}>
           <span class="text-xs text-muted-foreground tabular-nums">+{props.hidden}</span>
         </Show>
-        <Show when={props.count}>
+        <Show when={!props.pending && props.count}>
           <span class="inline-flex items-center gap-1.5 px-1">
             <Show when={props.urgent}>
               <DotBadge />
@@ -539,8 +548,20 @@ function Widget(props: {
           )}
         </Show>
       </header>
-      {props.children}
+      <Show when={!props.pending} fallback={<WidgetPlaceholder />}>
+        {props.children}
+      </Show>
     </section>
+  )
+}
+
+/** A loading widget's body: two dim rows the height of real ones, so nothing jumps when data lands. */
+function WidgetPlaceholder() {
+  return (
+    <div class="flex flex-col gap-1.5 px-2 py-1.5" aria-hidden="true">
+      <Skeleton class="h-4 w-3/4" />
+      <Skeleton class="h-4 w-1/2" />
+    </div>
   )
 }
 
@@ -875,7 +896,16 @@ export function HomeView(props: HomeViewProps) {
   createEffect(
     () => {
       // Re-measure when what Home shows changes: data, widgets, layout, Focus, width.
-      void [props.data, props.loading, settings(), focusMode(), wide(), reminders(), answered()]
+      void [
+        props.data,
+        props.loading,
+        props.pending,
+        settings(),
+        focusMode(),
+        wide(),
+        reminders(),
+        answered(),
+      ]
       return grid()
     },
     (root) => {
@@ -900,6 +930,9 @@ export function HomeView(props: HomeViewProps) {
     Math.max(0, Math.min(total, MAX_ROWS) - shownItems(id)) + Math.max(0, total - MAX_ROWS)
   let reminderInput: HTMLInputElement | undefined
 
+  // Reminders live on this device and are never waited on.
+  const waiting = (id: HomeWidgetId) =>
+    id !== 'reminders' && (Boolean(props.loading) || Boolean(props.pending?.includes(id)))
   const widget = (id: HomeWidgetId, drag: WidgetDrag): JSX.Element => {
     switch (id) {
       case 'needs-you':
@@ -913,6 +946,7 @@ export function HomeView(props: HomeViewProps) {
             opens="Inbox"
             onOpen={() => props.onOpenApp?.('inbox')}
             drag={drag}
+            pending={waiting(id)}
           >
             <Show
               when={pending().length}
@@ -1007,6 +1041,7 @@ export function HomeView(props: HomeViewProps) {
             opens="Sessions"
             onOpen={() => props.onOpenApp?.('sessions')}
             drag={drag}
+            pending={waiting(id)}
           >
             <Rows
               rows={props.data?.running}
@@ -1026,6 +1061,7 @@ export function HomeView(props: HomeViewProps) {
             opens="Source control"
             onOpen={() => props.onOpenApp?.('source-control')}
             drag={drag}
+            pending={waiting(id)}
           >
             <Show
               when={!props.data?.pullRequestsDisconnected}
@@ -1067,6 +1103,7 @@ export function HomeView(props: HomeViewProps) {
             opens="Providers"
             onOpen={() => props.onOpenApp?.('providers')}
             drag={drag}
+            pending={waiting(id)}
             action={
               <Show when={props.data?.usage?.length}>
                 {/* One toggle, like a theme switch: the icon is the view a click turns to. */}
@@ -1192,6 +1229,7 @@ export function HomeView(props: HomeViewProps) {
             opens="Add a reminder"
             onOpen={() => reminderInput?.focus()}
             drag={drag}
+            pending={waiting(id)}
             action={
               <Show when={reminders().length}>
                 <DoneRing done={reminders().length - openReminders()} total={reminders().length} />
@@ -1335,6 +1373,7 @@ export function HomeView(props: HomeViewProps) {
             opens="Sessions"
             onOpen={() => props.onOpenApp?.('sessions')}
             drag={drag}
+            pending={waiting(id)}
           >
             <Rows
               rows={props.data?.recent}
@@ -1354,6 +1393,7 @@ export function HomeView(props: HomeViewProps) {
             opens="Board"
             onOpen={() => props.onOpenApp?.('kanban')}
             drag={drag}
+            pending={waiting(id)}
           >
             <Show when={props.data?.tasks?.length}>
               <ToneBar rows={props.data!.tasks!} label={toneSummary(props.data!.tasks!)} />
@@ -1519,57 +1559,38 @@ export function HomeView(props: HomeViewProps) {
           when={!focusMode()}
           fallback={<p class="mt-6 text-sm opacity-80">Approvals still notify you.</p>}
         >
-          <Show
-            when={!props.loading}
-            fallback={
-              <div
-                class="mt-5 grid shrink-0 grid-cols-1 gap-4 min-[900px]:max-h-160 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:shrink min-[900px]:grid-cols-2"
-                aria-busy="true"
-              >
-                <For each={[0, 1]}>
-                  {() => (
-                    <div class="flex flex-col gap-4">
-                      <Skeleton class="h-40" />
-                      <Skeleton class="h-28" />
-                    </div>
-                  )}
-                </For>
-              </div>
-            }
+          <div
+            ref={setGrid}
+            class={cn(
+              'mt-5 grid shrink-0 grid-cols-1 gap-3.5 min-[900px]:max-h-160 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:shrink',
+              {
+                'min-[900px]:grid-cols-2': columns().length > 1,
+              }
+            )}
           >
-            <div
-              ref={setGrid}
-              class={cn(
-                'mt-5 grid shrink-0 grid-cols-1 gap-3.5 min-[900px]:max-h-160 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:shrink',
-                {
-                  'min-[900px]:grid-cols-2': columns().length > 1,
-                }
+            <For each={columns()}>
+              {(column) => (
+                <div
+                  data-home-column
+                  class="flex min-w-0 flex-col gap-3.5 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
+                  onDragOver={(event) => {
+                    if (!dragging()) return
+                    event.preventDefault()
+                    setDropAt(undefined)
+                  }}
+                  onDrop={(event) => {
+                    const moving = dragging()
+                    if (!moving) return
+                    event.preventDefault()
+                    setLayout(moveHomeWidget(settings().layout, moving, column.index))
+                    endDrag()
+                  }}
+                >
+                  <For each={column.ids}>{(id) => widget(id, dragFor(id, column.index))}</For>
+                </div>
               )}
-            >
-              <For each={columns()}>
-                {(column) => (
-                  <div
-                    data-home-column
-                    class="flex min-w-0 flex-col gap-3.5 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
-                    onDragOver={(event) => {
-                      if (!dragging()) return
-                      event.preventDefault()
-                      setDropAt(undefined)
-                    }}
-                    onDrop={(event) => {
-                      const moving = dragging()
-                      if (!moving) return
-                      event.preventDefault()
-                      setLayout(moveHomeWidget(settings().layout, moving, column.index))
-                      endDrag()
-                    }}
-                  >
-                    <For each={column.ids}>{(id) => widget(id, dragFor(id, column.index))}</For>
-                  </div>
-                )}
-              </For>
-            </div>
-          </Show>
+            </For>
+          </div>
         </Show>
         <p class="sr-only" role="status" aria-live="polite">
           {announcement()}

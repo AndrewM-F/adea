@@ -161,7 +161,7 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
 
   // ── Dev view ────────────────────────────────────────────────────────────────────────────────
   // A Mac follows iTerm, Ghostty and Herdr (⌘T opens a tab, ⌘D splits, ⌘W closes, ⌘[ ⌘] walk the
-  // panes).
+  // panes). A new tab runs the default harness, as the tab bar's + does; ⌘N does the same.
   // Windows and Linux follow their terminals: Ctrl+Shift with the same letters, so a bare Ctrl key
   // (Ctrl+W deletes a word, Ctrl+D ends input, Ctrl+T transposes) stays the program's.
   {
@@ -171,8 +171,9 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     keys: mac('cmd+t', 'ctrl+shift+t'),
   },
   {
+    // The id predates the swap: ⌘T became the + (default harness), this one the plain shell.
     id: 'dev.new-agent-terminal',
-    label: 'New tab with default agent',
+    label: 'New shell tab',
     scope: 'dev',
     keys: mac('cmd+alt+t', 'ctrl+shift+a'),
   },

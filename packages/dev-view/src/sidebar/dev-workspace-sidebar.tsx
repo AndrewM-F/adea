@@ -2430,8 +2430,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     setWorktreePopover({ anchor, projectId: project.id })
   }
 
+  // GitButler mode (worktrees off) keeps New worktree: it is a folder of its own beside the
+  // checkout GitButler manages, so nothing there blocks it.
   const openNewWorktreeFromShortcut = () => {
-    if (!production() || !worktreesOn()) return
+    if (!production() || worktreeMode() === undefined) return
     openWorktreePopover('row', defaultWorktreeProject())
   }
 
@@ -3290,7 +3292,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                         : undefined
                     }
                     projectActions={
-                      production() && worktreesOn()
+                      production() && worktreeMode() !== undefined
                         ? (project, actions) =>
                             source().peerProjects.has(project.id)
                               ? undefined

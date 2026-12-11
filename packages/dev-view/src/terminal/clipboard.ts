@@ -68,3 +68,27 @@ export function classifyClipboardFailure(error?: unknown): ClipboardOutcome {
   }
   return 'unavailable'
 }
+
+/** The most an OSC 52 copy may carry: a program cannot fill the clipboard with megabytes. */
+export const OSC52_MAX_BYTES = 1024 * 1024
+
+/**
+ * The text an OSC 52 clipboard write carries (`Pc ; base64`), or undefined for a read (`?`), an
+ * empty or oversized payload, or one that is not base64 UTF-8. The selection names (`c`, `p`,
+ * `s`, `0`-`7`) all mean the one clipboard a browser has.
+ */
+export function osc52ClipboardText(data: string): string | undefined {
+  const separator = data.indexOf(';')
+  if (separator < 0) return undefined
+  const payload = data.slice(separator + 1).replace(/\s/g, '')
+  if (payload === '' || payload === '?') return undefined
+  if (payload.length > Math.ceil(OSC52_MAX_BYTES / 3) * 4) return undefined
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(payload)) return undefined
+  try {
+    const binary = atob(payload)
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
+}

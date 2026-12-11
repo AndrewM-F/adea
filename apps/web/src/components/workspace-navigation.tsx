@@ -212,7 +212,7 @@ import {
 } from '../lib/desktop-default-terminal'
 import { ADEA_SOURCE_URL, adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
-import { homeOpensOnLaunch } from '@adea-ai/workspace-ui/home-settings'
+import { homeOpensOnLaunch, type HomeWidgetId } from '@adea-ai/workspace-ui/home-settings'
 import { workspaceSurface } from '../lib/workspace-surface'
 import {
   homeAnswer,
@@ -1982,9 +1982,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
   const [homeLead, setHomeLead] = createSignal<readonly HomeLeadApproval[]>([])
   const [notificationsOpen, setNotificationsOpen] = createSignal(false)
-  // A full snapshot (with running, recent and pull requests) has landed; until then Home shows
-  // its skeletons even when Needs you was already read for the notifications.
+  // Home's sessions (running, recent) have been read with Home open, and separately its pull
+  // requests: each widget draws its rows as its own source lands, not when the slowest does.
   const [homeDevFull, setHomeDevFull] = createSignal(false)
+  const [homePullsRead, setHomePullsRead] = createSignal(false)
   // Which conversations the last approvals read covered, so a refetched list the person did not
   // change re-reads nothing, and a message re-reads only the conversation it was posted in.
   let leadCovered: { workspaceId: string; signatures: Map<string, string> } | undefined
@@ -2049,9 +2050,24 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       let cancelled = false
       const read = async () => {
         try {
-          const snapshot = await readHomeDev(utilityRuntime, { attentionOnly: !full })
+          const snapshot = await readHomeDev(utilityRuntime, {
+            attentionOnly: !full,
+            // Sessions land before the forges answer; the pull requests shown last stay meanwhile.
+            onSessions: (sessions) => {
+              if (cancelled) return
+              setHomeDevFull(true)
+              setHomeDev((previous) => ({
+                ...sessions,
+                pullRequests: previous?.pullRequests,
+                targets: new Map([...(previous?.targets ?? []), ...sessions.targets]),
+              }))
+            },
+          })
           if (cancelled) return
-          if (full) setHomeDevFull(true)
+          if (full) {
+            setHomeDevFull(true)
+            setHomePullsRead(true)
+          }
           // Closed, only Needs you is refreshed; what Home showed last stays until it opens.
           setHomeDev((previous) =>
             full || !previous
@@ -2064,7 +2080,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           )
         } catch {
           if (cancelled) return
-          if (full) setHomeDevFull(true)
+          if (full) {
+            setHomeDevFull(true)
+            setHomePullsRead(true)
+          }
           setHomeDev((previous) => previous ?? { targets: new Map() })
         }
       }
@@ -2088,7 +2107,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         service
           .read()
           .then((accounts) => !cancelled && setHomeLimits(accounts))
-          .catch(() => undefined)
+          // A failed first read still ends Usage left's wait: it offers Connect.
+          .catch(() => !cancelled && setHomeLimits((previous) => previous ?? []))
       if (pageAttended()) void read()
       const stop = visibleInterval(read, 30_000)
       return () => {
@@ -2110,6 +2130,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       spend: spendAlert.notice(),
     })
     return { ...data, approvals: stampNeedsYou(data.approvals ?? [], needsYouFirstSeen) }
+  })
+  /** Which Home widgets still wait on their own first read; the rest draw at once. */
+  const homePending = createMemo((): HomeWidgetId[] => {
+    const waiting: HomeWidgetId[] = []
+    if (!homeDev()) waiting.push('needs-you')
+    if (!homeDevFull()) waiting.push('running', 'recent')
+    if (!homePullsRead()) waiting.push('pull-requests')
+    if (props.services.usageLimits && homeLimits() === undefined) waiting.push('usage')
+    if (props.activeWorkspace?.id && homeTasks.isPending) waiting.push('tasks')
+    return waiting
   })
   /** Home's Needs you and the top bar's notifications: one list. */
   const needsYou = () => homeLiveData().approvals
@@ -3007,7 +3037,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   <Show when={surface() === 'home'}>
                     <HomeView
                       data={homeLiveData()}
-                      loading={!homeDev() || !homeDevFull()}
+                      pending={homePending()}
                       storageScope={props.activeWorkspace?.id}
                       userName={
                         props.account.authenticated ? homeFirstName(props.account.label) : undefined

@@ -29,6 +29,7 @@ import {
   searchShortcutKeyshortcuts,
 } from '@adea-ai/ui/components/ui/kbd'
 import { Popover, PopoverAnchor, PopoverContent } from '@adea-ai/ui/components/ui/popover'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 import { Toaster, toast } from '@adea-ai/ui/components/ui/toast'
@@ -513,9 +514,11 @@ function ConnectedApp(
   }
   const triedAdopt = new Set<string>()
   createEffect(
+    // One add at a time: a row picked while another is being added waits for it, rather than
+    // being marked tried and left showing a button.
     () => {
       const project = selectedProject()
-      return project?.local ? project : undefined
+      return project?.local && !adopting() ? project : undefined
     },
     (project) => {
       if (!project || triedAdopt.has(project.repoId)) return
@@ -614,15 +617,19 @@ function ConnectedApp(
                       : `Cloned at ${tildePath(project().local!.path)}`
                   }
                 >
-                  <ActionButton
-                    type="button"
-                    busy={adopting() === project().repoId}
-                    busyLabel="Adding"
-                    disabled={adopting() !== undefined}
-                    onClick={() => void adoptSelected(project())}
+                  {/* The checkout is added as soon as the row opens; only a failure asks. */}
+                  <Show
+                    when={adoptError()?.repoId === project().repoId}
+                    fallback={<Spinner size="sm" label={`Adding ${project().name}`} />}
                   >
-                    {adoptError()?.repoId === project().repoId ? 'Try again' : 'Add'}
-                  </ActionButton>
+                    <ActionButton
+                      type="button"
+                      disabled={adopting() !== undefined}
+                      onClick={() => void adoptSelected(project())}
+                    >
+                      Try again
+                    </ActionButton>
+                  </Show>
                 </StateMessage>
               )}
             </Match>

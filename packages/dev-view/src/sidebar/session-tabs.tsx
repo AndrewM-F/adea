@@ -268,9 +268,9 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
               type="button"
               variant="ghost"
               size="icon-sm"
-              tooltip="New session"
-              tooltipShortcut={shortcutTooltip('dev.new-session')}
-              aria-keyshortcuts={shortcutAria('dev.new-session')}
+              tooltip="New tab"
+              tooltipShortcut={shortcutTooltip('dev.new-terminal')}
+              aria-keyshortcuts={shortcutAria('dev.new-terminal')}
               aria-label={props.projectName ? `New session in ${props.projectName}` : 'New session'}
               data-dev-session-tab-new=""
               onClick={() => onNew()()}

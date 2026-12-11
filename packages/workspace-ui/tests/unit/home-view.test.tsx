@@ -42,6 +42,7 @@ const rowOf = (title: string) =>
     element.textContent?.includes(title)
   )
 
+const card = (id: string) => document.querySelector<HTMLElement>(`[data-home-widget="${id}"]`)
 const settle = async () => {
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
@@ -61,6 +62,38 @@ test('Home starts on the theme’s first scene, with the greeting and empty widg
   expect(text()).toContain('Nothing running')
   expect(text()).toContain('No accounts connected')
   expect(text()).not.toContain('Recent sessions')
+})
+
+test('each widget draws its card and title at once; only a pending one waits for its rows', async () => {
+  dispose = render(
+    () => (
+      <HomeView
+        data={{ running: [homeRow('r1', 'Fix the header')] }}
+        pending={['pull-requests', 'usage']}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  // Running landed: its rows show while the forges and the usage read are still out.
+  expect(rowOf('Fix the header')).toBeDefined()
+  expect(card('running')?.getAttribute('aria-busy')).toBeNull()
+  for (const id of ['pull-requests', 'usage']) {
+    expect(card(id)?.getAttribute('aria-busy')).toBe('true')
+    expect(card(id)?.querySelector('h2')?.textContent).toBeTruthy()
+  }
+  expect(text()).not.toContain('No open pull requests')
+  expect(text()).not.toContain('No accounts connected')
+})
+
+test('loading draws every card with its title; reminders never wait', async () => {
+  dispose = render(() => <HomeView loading />, document.body)
+  await settle()
+  expect(document.querySelectorAll('[data-home-widget][aria-busy="true"]').length).toBeGreaterThan(
+    0
+  )
+  expect(text()).toContain('Running now')
+  expect(text()).not.toContain('Nothing running')
 })
 
 test('Needs you answers inline and Focus hides the widgets', async () => {

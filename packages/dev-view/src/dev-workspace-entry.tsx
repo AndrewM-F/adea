@@ -2055,18 +2055,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           setAnnouncement('Pane moved')
         },
         newWorktree: () => openNewWorktree?.(),
-        // ⌘T (`dev.new-terminal`) opens a new session tab whose first terminal is a plain shell, as
-        // a terminal app's new tab does; ⌘D is the split.
+        // ⌘T (`dev.new-terminal`) is the tab bar's +: a new session tab with the default harness
+        // running in its first terminal, as ⌘N (New session) also does. ⌘D is the split.
         newTerminal: () => {
+          if (selectedProject()) openNewSessionPanel?.(selectedProject())
+        },
+        // ⌘⌥T (`dev.new-agent-terminal`) opens a new session tab whose first terminal is a plain
+        // shell, as a terminal app's new tab does.
+        newAgentTerminal: () => {
           const projectId = selectedProject()
           if (!projectId || !openNewSessionPanel) return
           shellTabRequestedAt = Date.now()
           openNewSessionPanel(projectId)
-        },
-        // ⌘⌥T (`dev.new-agent-terminal`) opens a new session tab with the default harness running
-        // in its first terminal, as New session does.
-        newAgentTerminal: () => {
-          if (selectedProject()) openNewSessionPanel?.(selectedProject())
         },
         splitFocusedPane: (direction) => {
           // A terminal splits into a new terminal; its empty pane is filled instead of split.
