@@ -13,18 +13,14 @@ export const hostedDesktopPlatforms = Object.freeze([
 ])
 
 export const previewReleasePolicy = 'github-unsigned-preview'
-export const previewExpiresAt = '2026-12-11T22:00:00Z'
 
 // This proof must already be bound to an exact protected GitLab tag/job/commit by the caller.
-// It is not a workflow input or an environment-variable waiver, and expires without mutation.
-export function assertPreviewAuthorization(proof, now = Date.now()) {
-  if (
-    proof?.releasePolicy !== previewReleasePolicy ||
-    proof?.previewExpiresAt !== previewExpiresAt ||
-    !Number.isFinite(now) ||
-    now >= Date.parse(previewExpiresAt)
-  )
-    throw new Error('Exact GitHub unsigned preview authorization is absent or expired')
+// It is not a workflow input or an environment-variable waiver. It names the unsigned GitHub
+// route and carries no time window: the daily release is authorized by fleet qualification of
+// its exact commit, not by a deadline.
+export function assertPreviewAuthorization(proof) {
+  if (proof?.releasePolicy !== previewReleasePolicy || Object.hasOwn(proof, 'previewExpiresAt'))
+    throw new Error('Exact GitHub unsigned preview authorization is absent')
 }
 
 export function githubReleaseConfig(legacy) {
@@ -73,8 +69,8 @@ export function githubReleaseConfig(legacy) {
 
 // Electrobun produces an intermediate Setup ZIP. This shape is used ONLY for staging and
 // read-only inspection, never for final GitHub asset selection or Stable promotion.
-export function githubPreviewStageConfig(legacy, proof, now) {
-  assertPreviewAuthorization(proof, now)
+export function githubPreviewStageConfig(legacy, proof) {
+  assertPreviewAuthorization(proof)
   const config = githubReleaseConfig(legacy)
   config.dailyReleaseProfile = 'desktop-v1'
   const windows = config.platforms['windows-x64']

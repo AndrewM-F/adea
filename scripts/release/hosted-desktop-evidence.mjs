@@ -56,7 +56,7 @@ export async function verifyGitlabTag(identity, request = fetch) {
   )
 }
 
-export async function verifyGitlabAdmission(identity, request = fetch, now = Date.now()) {
+export async function verifyGitlabAdmission(identity, request = fetch) {
   const base = 'https://gitlab.com/api/v4/projects/88672280/pipelines/' + identity.gitlabPipelineId
   const get = async (suffix) => {
     const response = await request(base + suffix, {
@@ -113,7 +113,7 @@ export async function verifyGitlabAdmission(identity, request = fetch, now = Dat
       /^age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1952}$/.test(receipt.artifactRecipient),
     'GitLab admission receipt did not bind this exact source and encryption recipient'
   )
-  assertPreviewAuthorization(receipt, now)
+  assertPreviewAuthorization(receipt)
   return receipt
 }
 

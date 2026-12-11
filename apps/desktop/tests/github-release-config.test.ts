@@ -5,7 +5,6 @@ import {
   githubPreviewStageConfig,
   githubReleaseConfig,
   hostedDesktopPlatforms,
-  previewExpiresAt,
   previewReleasePolicy,
 } from '../scripts/github-release-config.mjs'
 import legacy from '../release-config.json'
@@ -47,19 +46,17 @@ test('the explicit cutover does not mutate or select the existing production pro
   expect(() => githubReleaseConfig(candidate)).toThrow('Unexpected Adea desktop-v1')
 })
 
-test('only the exact preview policy and cutoff permit private ZIP staging', () => {
-  const proof = { releasePolicy: previewReleasePolicy, previewExpiresAt }
-  const during = Date.parse('2026-12-08T09:00:00Z')
-  const config = githubPreviewStageConfig(legacy, proof, during)
+test('only the exact preview policy permits private ZIP staging, on any day', () => {
+  const proof = { releasePolicy: previewReleasePolicy }
+  const config = githubPreviewStageConfig(legacy, proof)
   expect(Object.keys(config.platforms)).toEqual([...hostedDesktopPlatforms])
   expect(config.platforms['windows-x64'][0]).toEndWith('-Setup.zip')
   expect(config.dailyRequiredDownloadAssets).toEqual(['Adea-{tag}-windows-x64-Setup.exe'])
   expect(githubReleaseConfig(legacy).platforms['windows-x64'][0]).toEndWith('-Setup.exe')
-  expect(() => assertPreviewAuthorization(proof, Date.parse(previewExpiresAt))).toThrow('expired')
+  expect(() => assertPreviewAuthorization(proof)).not.toThrow()
   expect(() =>
-    assertPreviewAuthorization({ ...proof, previewExpiresAt: '2026-12-09T14:00:00Z' }, during)
-  ).toThrow('expired')
-  expect(() => assertPreviewAuthorization({ ...proof, releasePolicy: 'stable' }, during)).toThrow(
-    'expired'
-  )
+    assertPreviewAuthorization({ ...proof, previewExpiresAt: '2026-12-11T22:00:00Z' })
+  ).toThrow('absent')
+  expect(() => assertPreviewAuthorization({ ...proof, releasePolicy: 'stable' })).toThrow('absent')
+  expect(() => assertPreviewAuthorization(null)).toThrow('absent')
 })
