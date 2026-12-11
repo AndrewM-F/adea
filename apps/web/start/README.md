@@ -217,7 +217,7 @@ cleanup is required. Do not reset or delete user data.
 - [TanStack Start](https://tanstack.com/start/latest/docs/framework/solid/overview)
 - [TanStack Solid Router search params](https://tanstack.com/router/latest/docs/framework/solid/guide/search-params)
 - [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/)
-- [Decision 0007: SolidJS on TanStack Start](https://adea.dev/docs/reference/adea/)
+- [Decision 0007: SolidJS on TanStack Start](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/)
 
 ## Stream disconnect qualification
 
@@ -245,7 +245,7 @@ loopback, and removes only its own processes, database and compose volume.
 `start:test:local` includes this regression after the existing browser checks.
 
 The timestamped evidence is in
-[`docs/evidence/worker-disconnect-2026-10-18.json`](https://adea.dev/docs/reference/adea/).
+`docs/evidence/worker-disconnect-2026-10-18.json`.
 The captured 12:09 UTC deployment used for diagnosis predates the later release
 #1463 deployment. These local results do not establish current production CPU,
 Hyperdrive usage, hosted-database cost reductions, or browser hidden/resume behavior.

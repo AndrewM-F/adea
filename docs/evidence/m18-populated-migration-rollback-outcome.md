@@ -296,7 +296,7 @@ edges, found by review, and **no live exploit and no production defect is claime
   operator identity system, so who may declare the window and how the cohort is chosen are
   operational decisions this record does not make. Production lock durations and production-sized
   data volumes are not measured here; the synthetic timings in
-  [m18-1222-legacy-audience-quarantine-qualification.md](https://adea.dev/docs/reference/adea/)
+  `m18-1222-legacy-audience-quarantine-qualification.md`
   are not production estimates either.
 - **Native gate.** The runtime's native session inventory is not a database family. No user's
   native session file is read, no runtime host is contacted, and the native-session family stays

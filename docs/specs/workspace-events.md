@@ -9,7 +9,7 @@ the workspace events route, or `packages/data/src/events.ts`.
 **Changelog discipline:** a change to the behaviour described here lands in the
 same commit as the update to this page (see `../../CONTRIBUTING.md`).
 
-**Projects, not rooms:** [ADR 0011](https://adea.dev/docs/reference/adea/)
+**Projects, not rooms:** [ADR 0011](https://adea.dev/docs/decisions/adea/adr-043-unified-workspace-projects/)
 renamed the cloud room entity to projects in one migration (`0030`). The
 `project` family (`project.created`, `project.updated`, `project.archived`,
 `project.reordered`, `project.restored`, `project.deleted`) replaced `room.*`,
@@ -425,7 +425,7 @@ desktop sessions share one path, and the cursor travels explicitly.
   switching — so conventional, spatial, and dev surfaces read the same query
   state without reconnecting on each surface change, and transient UI
   coordination stays in the Solid workspace store (`solid-js/store`; decision
-  [0007](https://adea.dev/docs/reference/adea/)).
+  [0007](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/)).
 
 ## The account summary
 
@@ -434,7 +434,7 @@ queries of the two most recently left workspaces, so returning paints from the
 cache while stale entries revalidate on mount and the stream resumes from its
 cursor; older ones are released (`releaseWorkspaceCache`). Unread status for the other
 workspaces comes from a counts-only account summary instead
-([ADR 0011](https://adea.dev/docs/reference/adea/), "Counts-only
+([ADR 0011](https://adea.dev/docs/decisions/adea/adr-043-unified-workspace-projects/), "Counts-only
 cross-workspace status").
 
 - **Route.** `GET /api/v1/account/summary` resolves the caller with

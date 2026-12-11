@@ -15,7 +15,7 @@ Read this page before touching any routed Dev Runtime path in `AGENTS.md`.
 - Browser caller and frame-transport boundary: the browser caller gap note
 - Threat model: [Dev View threat model](../security/dev-view-threat-model.md)
 - Delivery order: the M12 implementation plan
-- Redesign in progress: [ADR 0011](https://adea.dev/docs/reference/adea/).
+- Redesign in progress: [ADR 0011](https://adea.dev/docs/decisions/adea/adr-043-unified-workspace-projects/).
   The sections below stay normative until each change lands with its
   amendment. The device workspace scope (the Dev scope bound to the selected
   cloud workspace), the primary checkout worktree record, and the removal of
@@ -3904,7 +3904,7 @@ host admission establish owned typed facts. Legacy data is never upgraded and
 new legacy appends are refused. No production adapter currently emits these
 six kinds; no runner, terminal parser, UI renderer, queue or reasoning producer
 is added. The integration handoff lists the shared aggregation conflicts in
-[the #1394 evidence note](https://adea.dev/docs/reference/adea/).
+the #1394 evidence note.
 
 ### Structured questions and correlated outcomes (#1395)
 
@@ -4213,7 +4213,7 @@ type RuntimeCallData =
   byte-for-byte against `encodeCbor`, so decoders do not carry the full encoder. A producer must use
   bounded references or less inline data when the whole event does not fit;
   individual field budgets never justify increasing the transport cap.
-  The [aggregate budget evidence](https://adea.dev/docs/reference/adea/)
+  The aggregate budget evidence
   pins the combined-field, exact-limit, UTF-8 and real-channel cases.
 - References contain an opaque ID, optional nonnegative safe-integer byte
   length and optional lowercase SHA-256 digest. They grant no file/network
@@ -4788,7 +4788,7 @@ host admission establish owned typed facts. Legacy data is never upgraded and
 new legacy appends are refused. No production adapter currently emits these
 six kinds; no runner, terminal parser, UI renderer, queue or reasoning producer
 is added. The integration handoff lists the shared aggregation conflicts in
-[the #1394 evidence note](https://adea.dev/docs/reference/adea/).
+the #1394 evidence note.
 
 ## Terminal protocol
 
@@ -7856,7 +7856,7 @@ with unavailable/demo providers. No second transcript store or scroll authority
 is introduced. The #1385 owner must connect these methods to the shared
 `MessageScroller` (`hasOlder`, `loadingOlder`, awaited `onLoadOlder`) and retain
 stable message anchors and reset scope; this branch does not edit that canvas.
-See [implementation evidence and the exact integration handoff](https://adea.dev/docs/reference/adea/).
+See implementation evidence and the exact integration handoff.
 
 ## Browser and device lanes
 
@@ -9852,7 +9852,7 @@ Collapsed contextual navigation is excluded from keyboard focus and the
 accessibility tree at desktop and narrow widths; collapsing its grid column
 alone is insufficient.
 
-[Owner correction #757](https://adea.dev/docs/reference/adea/)
+Owner correction #757
 separates **App Library** from the external **Plugins** marketplace. Library is
 an always-reachable full-screen destination directly below the rail's app
 icons. Fresh installs enable Chat and Dev only. Virtual, Kanban and Source
@@ -9873,7 +9873,7 @@ load callbacks, so a stale failure cannot clear a newer task selection. Neither
 is in Chat's initial graph.
 Library retains rail reorder and reset controls.
 Add-ons are Library entries without a rail destination. The first is Cortana
-([ADR 0019](https://adea.dev/docs/reference/adea/)): installing it is the
+([ADR 0019](https://adea.dev/docs/decisions/adea/adr-052-cortana-app-library-add-on/)): installing it is the
 opt-in, it activates only through the compiled add-on registry, and every state
 other than an active add-on leaves agents on the no-provider baseline. The desktop host installs
 only a release it verifies, supervises it as the optional `cortana` component, serves its context

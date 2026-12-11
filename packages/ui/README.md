@@ -5,7 +5,7 @@ host surface styles. Reusable controls come from the published
 `@adea-ai/ui` package. Import its component subpaths directly; do not add another
 local primitive or a forwarding barrel here. Scene branding and Three.js runtime
 behavior stay in their owning packages. The Solid stack is recorded in
-[decision 0007](https://adea.dev/docs/reference/adea/).
+[decision 0007](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/).
 
 The root lint configuration also enforces the published consumer rules for
 inline CSS and icon actions. Use shared `ActionButton` with a nonblank tooltip
