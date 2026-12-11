@@ -197,6 +197,7 @@ import {
 import { HarnessMark } from './harness-mark'
 import type { CliAgent } from './terminal/agents'
 import { markNeedsYouSeen, needsYouUnseen } from './layout/needs-you'
+import { pendingDevOpen, settleDevOpen } from './layout/open-request'
 import { layoutOwnerAfterEdit, reportSessionPanes, type SessionPane } from './layout/session-panes'
 import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -2759,6 +2760,49 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       if (!isAgentPane(leafById(leafId))) return
       const pane = document.querySelector(`[data-pane-id="${CSS.escape(leafId)}"]`)
       if (pane?.contains(document.activeElement)) markNeedsYouSeen(sessionId)
+    }
+  )
+  // A notification's Open (or Home's Needs you): show its session as a tab click would, then focus
+  // the pane whose program waits, never whichever pane the session last had focused.
+  createEffect(
+    () => pendingDevOpen(),
+    (request) => {
+      if (!request || selectedSession() === request.runtimeSessionId) return
+      const projectId =
+        request.projectId ??
+        projects().find((project) =>
+          project.sessions.some((session) => session.id === request.runtimeSessionId)
+        )?.id
+      if (projectId) selectSession(projectId, request.runtimeSessionId)
+    }
+  )
+  createEffect(
+    () => {
+      const request = pendingDevOpen()
+      if (!request) return undefined
+      // The session's own panes are on screen, not the previous session's.
+      if (
+        selectedSession() !== request.runtimeSessionId ||
+        layoutSessionId() !== request.runtimeSessionId
+      )
+        return undefined
+      const leaves = listLeaves(layout().center)
+      const waiting =
+        (request.terminalId !== undefined
+          ? leaves.find(
+              (leaf) => leaf.pane === 'terminal' && paneTerminalId(leaf) === request.terminalId
+            )
+          : undefined) ?? leaves.find((leaf) => isAgentPane(leaf))
+      return { request, leafId: waiting?.id }
+    },
+    (found) => {
+      if (!found) return
+      settleDevOpen(found.request)
+      if (!found.leafId) return
+      const leafId = found.leafId
+      updateLayout((state) => focusPane(state, leafId))
+      focusPaneElement(leafId, { typing: true })
+      markNeedsYouSeen(found.request.runtimeSessionId)
     }
   )
   const floatingLeaf = createMemo(() =>

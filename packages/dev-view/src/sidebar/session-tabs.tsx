@@ -270,7 +270,10 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                           </Show>
                         </TabsTrigger>
                       </ContextMenuTrigger>
-                      <ContextMenuContent>
+                      {/* Drawn under the body, not inside the tab: a menu panel laid out in the tab's
+                          own box (a webview without the top layer, or a frame before it is shown)
+                          stretched the tab to the panel's width while the hover card was closing. */}
+                      <ContextMenuContent container={document.body}>
                         <Show when={props.onRename}>
                           {(rename) => (
                             <ContextMenuItem onSelect={() => rename()(tab().id)}>

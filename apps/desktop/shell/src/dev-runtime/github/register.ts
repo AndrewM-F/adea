@@ -461,6 +461,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       visibility: item.visibility ?? (item.private === true ? 'private' : 'public'),
       updatedAt: item.updated_at,
       isFork: item.fork,
+      isArchived: item.archived,
     }
   }
 
@@ -478,6 +479,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       ),
       updatedAt: requiredIsoTimestamp(item.updatedAt, 'repository.updatedAt'),
       isFork: bool(item.isFork, 'repository.isFork'),
+      ...(item.isArchived === true ? { archived: true } : {}),
       observedAt: iso(now()),
     }
   }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { devPullStatus, pullLatestMain } from '../shell/src/dev-pull'
+import { devPullStatus, devPullStatusAsync, pullLatestMain } from '../shell/src/dev-pull'
 
 // The behaviour (fast-forward, refusal for local commits, divergence, primary checkout) is
 // covered against real temporary repositories in main-worktree.test.ts. These two drive the one
@@ -97,5 +97,25 @@ describe('desktop dev pull status', () => {
     expect(
       devPullStatus({ run: failing.run, checkout: '/worktree', env: managed }).behind
     ).toBeUndefined()
+  })
+
+  // Dec 11: Adea (Dev) polls this for its updates badge, so it must not block the shell.
+  test('the polled check gives the same answers without blocking', async () => {
+    const counting = scriptedRun([
+      ['git fetch origin main', ok('')],
+      ['git rev-list --count HEAD..origin/main', ok('4\n')],
+    ])
+    const run = async (command: string, args: readonly string[], cwd: string) =>
+      counting.run(command, args, cwd)
+    expect(await devPullStatusAsync({ run, checkout: '/worktree', env: managed })).toEqual({
+      behind: 4,
+    })
+    const failing = scriptedRun([['git fetch origin main', { status: 1, output: 'offline\n' }]])
+    const failingRun = async (command: string, args: readonly string[], cwd: string) =>
+      failing.run(command, args, cwd)
+    expect(
+      (await devPullStatusAsync({ run: failingRun, checkout: '/worktree', env: managed })).behind
+    ).toBeUndefined()
+    expect(failing.calls.some((line) => line.includes('rev-list'))).toBe(false)
   })
 })

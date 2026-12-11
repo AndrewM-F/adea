@@ -1,5 +1,6 @@
 {
   "default": { "background": "#1c1c1e", "mark": "#ffffff" },
+  "monoMark": { "light": "#1c1c1e", "dark": "#f1f3f5" },
   "shell": { "background": "#2a2a2c", "mark": "#4ade80" },
   "gloss": "#ffffff",
   "lightSurface": [

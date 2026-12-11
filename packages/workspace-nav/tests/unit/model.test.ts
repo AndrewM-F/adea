@@ -7,6 +7,7 @@ import {
   navTimeAgo,
   projectCollapsedSummary,
   projectSummary,
+  leafNeedsYou,
   reuseGrouping,
   leafGroups,
   sortProjectLeaves,
@@ -93,6 +94,17 @@ describe('summaries', () => {
     expect(projectCollapsedSummary(running)).toBe('1 running')
     const idle = project({ id: 'i', leaves: [leaf({ id: 'y' })] })
     expect(projectCollapsedSummary(idle)).toBeUndefined()
+  })
+
+  // Dec 11: the sidebar said "1 needs you" while no tab showed a dot; a wait the person has seen
+  // (focused its pane) shows no dot on its tab, so it is not counted either.
+  test('a seen wait keeps its status but is neither dotted nor counted', () => {
+    const seen = leaf({ id: 's', status: 'needs_you', needsYouSeen: true })
+    expect(leafNeedsYou(seen)).toBe(false)
+    expect(leafNeedsYou(leaf({ id: 'w', status: 'needs_you' }))).toBe(true)
+    const quiet = project({ id: 'q', leaves: [seen] })
+    expect(projectSummary(quiet).needsYou).toBe(0)
+    expect(projectCollapsedSummary(quiet)).toBeUndefined()
   })
 })
 

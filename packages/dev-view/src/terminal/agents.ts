@@ -24,6 +24,9 @@ const AGENTS: Readonly<Record<string, CliAgent>> = {
   kilocode: { id: 'kilo', name: 'Kilo Code' },
   kimi: { id: 'kimi', name: 'Kimi CLI' },
   'kiro-cli': { id: 'kiro', name: 'Kiro' },
+  // Kiro Crew's CLI (`kirocrew chat`), an inline REPL under Kiro's mark.
+  kirocrew: { id: 'kiro', name: 'Kiro Crew' },
+  'kiro-crew': { id: 'kiro', name: 'Kiro Crew' },
   opencode: { id: 'opencode', name: 'OpenCode' },
   pi: { id: 'pi', name: 'Pi' },
   qwen: { id: 'qwen', name: 'Qwen Code' },

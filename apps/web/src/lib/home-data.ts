@@ -56,7 +56,13 @@ export type HomeAnswer =
   | Readonly<{ kind: 'harness'; item: HomeDevAttention; decision: 'approved' | 'denied' }>
 
 export type HomeOpen =
-  | Readonly<{ kind: 'session'; runtimeSessionId: string; projectId?: string }>
+  | Readonly<{
+      kind: 'session'
+      runtimeSessionId: string
+      projectId?: string
+      /** The terminal whose program waits for the person: its pane takes focus. */
+      terminalId?: string
+    }>
   | Readonly<{ kind: 'url'; url: string }>
   /** Opens in Source control; `url` is the forge page, for when Source control is off the rail. */
   | Readonly<{ kind: 'pull-request'; pullRequestId: string; url?: string }>
@@ -357,16 +363,20 @@ export function homeApprovalOpen(
           kind: 'session',
           runtimeSessionId: item.runtimeSessionId,
           ...(item.projectId ? { projectId: item.projectId } : {}),
+          ...(item.terminalId ? { terminalId: item.terminalId } : {}),
         }
       : undefined
   }
   if (approvalId.startsWith(SESSION)) {
     const runtimeSessionId = approvalId.slice(SESSION.length)
     const target = dev?.targets.get(runtimeSessionId)
+    // The pane that waits: the terminal its program reported from, when it is a terminal program.
+    const terminalId = dev?.attention?.find((candidate) => candidate.id === approvalId)?.terminalId
     return {
       kind: 'session',
       runtimeSessionId,
       ...(target?.kind === 'session' && target.projectId ? { projectId: target.projectId } : {}),
+      ...(terminalId ? { terminalId } : {}),
     }
   }
   if (approvalId.startsWith(MACHINE)) return { kind: 'machines' }

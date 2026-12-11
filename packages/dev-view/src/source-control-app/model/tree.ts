@@ -46,6 +46,8 @@ export type RemoteRepoFact = Readonly<{
   host: string
   /** `owner/repo`, or `group/subgroup/repo` on GitLab. */
   nameWithOwner: string
+  /** The provider archived it: it lists below its group's show-more line by default. */
+  archived?: boolean
 }>
 
 export type TreeProject = Readonly<{
@@ -136,6 +138,9 @@ export const isRemoteRepoId = (repoId: string): boolean => repoId.startsWith('re
 
 const groupKey = (provider: ScmProvider, host: string, namespace: string) =>
   `${provider}:${host}/${namespace}`.toLowerCase()
+
+/** The most repositories one provider listing returns (`dev.<provider>.repositories` limit). */
+export const REMOTE_LISTING_BOUND = 200
 
 export function buildTree(
   projects: readonly ProjectFact[],
@@ -267,7 +272,7 @@ export function buildTree(
       projectName: path,
       host: remote.host,
       provider: remote.provider,
-      archived: false,
+      archived: remote.archived === true,
       openCountMore: false,
     })
     remoteRows.set(key, rows)
@@ -289,6 +294,32 @@ export function buildTree(
       .find((key) => listed.has(key))
     if (first) standsFor.set(clone, first)
   }
+  // A repository moved on its provider (a GitLab project moved to another group, a GitHub repo
+  // renamed or transferred) keeps its checkout's old remote. The checkout stands for the listed
+  // repository of the same name on the same host when exactly one is listed and none of its
+  // remotes is: it opens as that repository, never as a folder of a group that no longer exists.
+  const listedByName = new Map<string, string[]>()
+  for (const remote of remotes) {
+    const key = remoteKey(remote.host, remote.nameWithOwner)
+    const name = `${key.slice(0, key.indexOf('/'))}|${key.slice(key.lastIndexOf('/') + 1)}`
+    listedByName.set(name, [...(listedByName.get(name) ?? []), key])
+  }
+  for (const clone of onDisk) {
+    if (standsFor.has(clone)) continue
+    const moved = clone.remotes
+      .map((remote) => {
+        const key = remoteKey(remote.host, remote.ownerPath)
+        const matches =
+          listedByName.get(
+            `${key.slice(0, key.indexOf('/'))}|${key.slice(key.lastIndexOf('/') + 1)}`
+          ) ?? []
+        return matches.length === 1 ? matches[0] : undefined
+      })
+      .find((key) => key !== undefined && !cloned.has(key) && !cloneByKey.has(key))
+    if (!moved) continue
+    standsFor.set(clone, moved)
+    cloneByKey.set(moved, clone)
+  }
   for (const remote of remotes) {
     const key = remoteKey(remote.host, remote.nameWithOwner)
     if (cloned.has(key)) continue
@@ -301,13 +332,27 @@ export function buildTree(
   }
   // A checkout on disk the providers did not list (a provider not signed in, or past the
   // listing's bound) still lists, under its first GitHub or GitLab remote.
+  // A provider whose whole listing arrived (fewer than its bound) lists every repository the
+  // account can open there, archived ones included: a checkout whose remote it does not list is
+  // stale (the project was deleted, moved where no name matches, or access was lost) and opening
+  // it fails, so it is not listed.
+  const listedPerHost = new Map<string, number>()
+  for (const remote of remotes) {
+    const host = remoteKey(remote.host, '').replace(/\/$/, '')
+    listedPerHost.set(host, (listedPerHost.get(host) ?? 0) + 1)
+  }
+  const completeListing = (host: string) => {
+    const count = listedPerHost.get(remoteKey(host, '').replace(/\/$/, ''))
+    return count !== undefined && count < REMOTE_LISTING_BOUND
+  }
   for (const clone of onDisk) {
     if (usedClones.has(clone)) continue
     const remote = clone.remotes.find(
       (candidate) =>
         (candidate.provider === 'github' || candidate.provider === 'gitlab') &&
         !cloned.has(remoteKey(candidate.host, candidate.ownerPath)) &&
-        !listed.has(remoteKey(candidate.host, candidate.ownerPath))
+        !listed.has(remoteKey(candidate.host, candidate.ownerPath)) &&
+        !completeListing(candidate.host)
     )
     if (!remote || (remote.provider !== 'github' && remote.provider !== 'gitlab')) continue
     const fact: RemoteRepoFact = {

@@ -588,7 +588,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         const items = arr(
           await rest(
             DEFAULT_HOST,
-            `projects?membership=true&archived=false&order_by=last_activity_at&sort=desc&per_page=${perPage}&page=${page}`,
+            `projects?membership=true&order_by=last_activity_at&sort=desc&per_page=${perPage}&page=${page}`,
             { operation: 'project list' }
           ),
           'projects'
@@ -608,6 +608,9 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           ),
           updatedAt: requiredIsoTimestamp(item.last_activity_at, 'project.last_activity_at'),
           isFork: item.forked_from_project !== undefined && item.forked_from_project !== null,
+          // Listed too, so a checkout of an archived project is known as one (Source control
+          // shows it below its group's line) rather than as a repository the account lost.
+          ...(item.archived === true ? { archived: true } : {}),
           observedAt: iso(now()),
         }
       })

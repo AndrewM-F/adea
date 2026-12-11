@@ -23,6 +23,7 @@ import type {
   UpdateChannelSetting,
 } from '@adea-ai/workspace-ui/platform'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
+import { devPullStatus } from '../lib/dev-pull'
 import type { StartSurfaceSettingsProps } from '@adea-ai/workspace-ui/start-surface-settings'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { invoke, listen, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
@@ -120,6 +121,18 @@ import {
 } from '../lib/desktop-workspace-deletion'
 import { registerBuiltInApps } from '@adea-ai/apps/registry'
 
+// Defined only by the desktop build (vite.desktop.config.ts); absent from the web build.
+declare const __ADEA_DEVELOPER_APP__: boolean | undefined
+/** Adea (Dev): the shell runs from the main worktree with the UI on the Vite dev server. */
+const developerApp = typeof __ADEA_DEVELOPER_APP__ !== 'undefined' && __ADEA_DEVELOPER_APP__
+/** How often Adea (Dev) looks for new commits on origin/main for the updates badge. */
+const DEV_MAIN_CHECK_MS = 10 * 60_000
+/** Adea (Dev)'s updates badge: on while origin/main has commits the checkout lacks. */
+const checkMainForUpdates = () =>
+  void devPullStatus()
+    .then((pull) => noteUpdatePhase((pull.behind ?? 0) > 0 ? 'available' : undefined))
+    .catch(() => undefined)
+
 // The start surface's Settings lists the apps' pages, which can open before the shell has loaded.
 registerBuiltInApps()
 
@@ -216,6 +229,14 @@ export function DesktopWorkspaceEntry(props: {
   // check only where the idle check is opted in (shell network-policy.ts), so
   // a default start contacts no release feed.
   onSettled(() => {
+    // Adea (Dev) installs nothing: its update is new commits on origin/main, which Pull latest
+    // changes (the version dialog) brings in. The same badge says so, read off the main thread
+    // now and every few minutes.
+    if (developerApp) {
+      checkMainForUpdates()
+      const timer = setInterval(checkMainForUpdates, DEV_MAIN_CHECK_MS)
+      return () => clearInterval(timer)
+    }
     void invoke<{ phase: string }>('desktop_update_status')
       .then((snapshot) => noteUpdatePhase(snapshot.phase))
       .catch(() => noteUpdatePhase(undefined))

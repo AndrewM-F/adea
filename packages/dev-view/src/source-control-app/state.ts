@@ -321,8 +321,20 @@ export function createSourceControlState(options: {
    */
   const hiddenRepoIds = createMemo(() => new Set(preferences().hiddenRepoIds))
   // Every repository starts above its group's line, cloned or not: the viewer moves the ones they
-  // don't want below it. (`shownRepoIds` is the old opt-in list for uncloned ones, now unused.)
-  const isRepoHidden = (repoId: string): boolean => hiddenRepoIds().has(repoId)
+  // don't want below it.
+  // An archived repository the provider lists starts below its group's line (Andrew, Dec 11): it
+  // moves above only when the viewer moves it (`shownRepoIds`).
+  const archivedRemoteIds = createMemo(
+    () =>
+      new Set(
+        tree().owners.flatMap((owner) =>
+          owner.projects.filter((row) => row.remote && row.archived).map((row) => row.repoId)
+        )
+      )
+  )
+  const shownRepoIds = createMemo(() => new Set(preferences().shownRepoIds))
+  const isRepoHidden = (repoId: string): boolean =>
+    hiddenRepoIds().has(repoId) || (archivedRemoteIds().has(repoId) && !shownRepoIds().has(repoId))
 
   const setRepoHidden = (repoId: string, hidden: boolean) =>
     setPreferences((current) => ({
@@ -330,6 +342,9 @@ export function createSourceControlState(options: {
       hiddenRepoIds: hidden
         ? [...new Set([...current.hiddenRepoIds, repoId])]
         : current.hiddenRepoIds.filter((entry) => entry !== repoId),
+      shownRepoIds: hidden
+        ? current.shownRepoIds.filter((entry) => entry !== repoId)
+        : [...new Set([...current.shownRepoIds, repoId])],
     }))
 
   /** Active Adea projects above the show-more lines: what the shortcuts count. */
@@ -522,7 +537,12 @@ export function createSourceControlState(options: {
             } catch {
               continue
             }
-            facts.push({ provider, host, nameWithOwner: item.nameWithOwner })
+            facts.push({
+              provider,
+              host,
+              nameWithOwner: item.nameWithOwner,
+              ...(item.archived === true ? { archived: true } : {}),
+            })
           }
           setRemotes((current) =>
             new Map(current).set(provider, {
