@@ -10,6 +10,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createSignal, Show } from 'solid-js'
 
+import { inheritMachineKeys } from './inherited-key-setup'
 import { projectSelectableModels } from './lead-model-state'
 import { type ModelSetupAction, type ModelSetupBlock, modelSetupBlock } from './model-setup-state'
 import { requestAddProvider } from './provider-setup-intent'
@@ -47,10 +48,14 @@ export function useModelSetup(client: AgentHqApiClient, workspaceId: () => strin
     queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all(workspaceId()) })
 
   // The keys answering again means the host serves again: the models behind it can load now.
+  // Each time they answer, the workspace takes this machine's keys it has none of its own for.
   createEffect(
-    () => [workspaceId(), keys.isSuccess] as const,
-    ([, answered], previous) => {
+    () => [workspaceId(), keys.isSuccess, keys.data?.canManage === true] as const,
+    ([id, answered, manages], previous) => {
       if (answered && previous && !previous[1]) void refreshModels()
+      // Only a page that manages the keys copies them (a shared viewer leaves them alone).
+      if (manages && (!previous || !previous[2] || previous[0] !== id))
+        void inheritMachineKeys(client, queryClient, id)
     }
   )
 

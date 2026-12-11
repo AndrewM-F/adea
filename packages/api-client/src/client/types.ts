@@ -470,11 +470,24 @@ export type ApiProviderKey = Readonly<{
   rotatedAt?: string
   expiresAt?: string
   revokedAt?: string
+  /** A copy of this machine's own key (Settings › Machines › Providers) the workspace inherits. */
+  source?: 'machine'
 }>
 
 export type ApiProviderKeysResponse = Readonly<{
   canManage: boolean
   connections: readonly ApiProviderKey[]
+}>
+
+/** Which keys a call reads or changes: the workspace's own, or this machine's, which all inherit. */
+export type ApiProviderKeyScope = 'workspace' | 'machine'
+
+/** What copying this machine's keys into the workspace's vault left there. */
+export type ApiMachineKeysSyncResponse = Readonly<{
+  /** The machine keys the workspace holds now, unchanged copies. */
+  inherited: readonly ApiProviderKey[]
+  /** The copies this call added or replaced: their models still need setting up. */
+  changed: readonly ApiProviderKey[]
 }>
 
 export type ApiProviderKeyResponse = Readonly<{ connection: ApiProviderKey }>

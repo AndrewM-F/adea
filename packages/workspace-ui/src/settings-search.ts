@@ -168,6 +168,10 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Machines in this workspace', ['enable machine', 'disable machine', 'hide machine', 'ssh']],
   ],
   'workspace-overrides': [
+    [
+      'Provider keys',
+      ['api key', 'override', 'workspace key', 'own key', 'openai', 'anthropic', 'provider'],
+    ],
     ['Git hosting', ['github', 'gitlab', 'pull request', 'repository', 'git', 'account']],
   ],
   agents: [

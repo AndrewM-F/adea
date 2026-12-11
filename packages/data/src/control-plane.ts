@@ -2,6 +2,7 @@ import type {
   AgentHqApiClient,
   ApiProviderKeyCreateInput,
   ApiProviderKeyRotateInput,
+  ApiProviderKeyScope,
 } from '@adea-ai/api-client'
 import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
 import { useMutation, useQuery } from './use-query'
@@ -20,6 +21,19 @@ export const controlPlaneQueryKeys = {
   all: (workspaceId: string) => ['workspaces', workspaceId, 'control-plane'] as const,
   providerKeys: (workspaceId: string) =>
     ['workspaces', workspaceId, 'control-plane', 'provider-keys'] as const,
+  /** This machine's own keys, answered under the workspace's path; every workspace inherits them. */
+  machineProviderKeys: (workspaceId: string) =>
+    ['workspaces', workspaceId, 'control-plane', 'provider-keys', 'machine'] as const,
+}
+
+/** The list a scope's keys are cached under. */
+export function providerKeysQueryKey(
+  workspaceId: string,
+  scope: ApiProviderKeyScope = 'workspace'
+) {
+  return scope === 'machine'
+    ? controlPlaneQueryKeys.machineProviderKeys(workspaceId)
+    : controlPlaneQueryKeys.providerKeys(workspaceId)
 }
 
 /** A fresh key per user action; retries of that action reuse it. */
@@ -79,46 +93,77 @@ function providerKeyStartingInterval(query: ProviderKeyQuery): number | false {
 }
 
 export const controlPlaneQueryOptions = {
-  providerKeys: (client: AgentHqApiClient, workspaceId?: string, enabled = true) => ({
+  providerKeys: (
+    client: AgentHqApiClient,
+    workspaceId?: string,
+    enabled = true,
+    scope: ApiProviderKeyScope = 'workspace'
+  ) => ({
     enabled: Boolean(workspaceId) && enabled,
-    queryFn: () => client.listProviderKeys(workspaceId!),
-    queryKey: controlPlaneQueryKeys.providerKeys(workspaceId ?? ''),
+    queryFn: () =>
+      scope === 'machine'
+        ? client.listProviderKeys(workspaceId!, scope)
+        : client.listProviderKeys(workspaceId!),
+    queryKey: providerKeysQueryKey(workspaceId ?? '', scope),
     retry: false,
     refetchInterval: providerKeyStartingInterval,
   }),
 }
 
+/** The scope argument, left out for a workspace's own keys (the client's default). */
+const scoped = (scope: ApiProviderKeyScope): [] | ['machine'] =>
+  scope === 'machine' ? ['machine'] : []
+
 type WithOptionalKey<T extends { idempotencyKey: string }> = Omit<T, 'idempotencyKey'> &
   Readonly<{ idempotencyKey?: string }>
 
 export const controlPlaneMutationOptions = {
-  createProviderKey: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
+  createProviderKey: (
+    client: AgentHqApiClient,
+    queryClient: QueryClient,
+    workspaceId: string,
+    scope: ApiProviderKeyScope = 'workspace'
+  ) => ({
     // The variables carry the write-only secret: drop the finished mutation
     // from the cache at once instead of keeping it for the default window.
     gcTime: 0,
     mutationFn: (input: WithOptionalKey<ApiProviderKeyCreateInput>) =>
-      client.createProviderKey(workspaceId, {
-        ...input,
-        idempotencyKey: input.idempotencyKey ?? controlPlaneIdempotencyKey(),
-      }),
+      client.createProviderKey(
+        workspaceId,
+        { ...input, idempotencyKey: input.idempotencyKey ?? controlPlaneIdempotencyKey() },
+        ...scoped(scope)
+      ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: controlPlaneQueryKeys.providerKeys(workspaceId),
       })
     },
   }),
-  revokeProviderKey: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
+  revokeProviderKey: (
+    client: AgentHqApiClient,
+    queryClient: QueryClient,
+    workspaceId: string,
+    scope: ApiProviderKeyScope = 'workspace'
+  ) => ({
     mutationFn: (variables: Readonly<{ credentialId: string; idempotencyKey?: string }>) =>
-      client.revokeProviderKey(workspaceId, variables.credentialId, {
-        idempotencyKey: variables.idempotencyKey ?? controlPlaneIdempotencyKey(),
-      }),
+      client.revokeProviderKey(
+        workspaceId,
+        variables.credentialId,
+        { idempotencyKey: variables.idempotencyKey ?? controlPlaneIdempotencyKey() },
+        ...scoped(scope)
+      ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: controlPlaneQueryKeys.providerKeys(workspaceId),
       })
     },
   }),
-  rotateProviderKey: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
+  rotateProviderKey: (
+    client: AgentHqApiClient,
+    queryClient: QueryClient,
+    workspaceId: string,
+    scope: ApiProviderKeyScope = 'workspace'
+  ) => ({
     // The variables carry the write-only secret: drop the finished mutation
     // from the cache at once instead of keeping it for the default window.
     gcTime: 0,
@@ -128,10 +173,15 @@ export const controlPlaneMutationOptions = {
         input: WithOptionalKey<ApiProviderKeyRotateInput>
       }>
     ) =>
-      client.rotateProviderKey(workspaceId, variables.credentialId, {
-        ...variables.input,
-        idempotencyKey: variables.input.idempotencyKey ?? controlPlaneIdempotencyKey(),
-      }),
+      client.rotateProviderKey(
+        workspaceId,
+        variables.credentialId,
+        {
+          ...variables.input,
+          idempotencyKey: variables.input.idempotencyKey ?? controlPlaneIdempotencyKey(),
+        },
+        ...scoped(scope)
+      ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: controlPlaneQueryKeys.providerKeys(workspaceId),
@@ -144,37 +194,41 @@ type Accessor<T> = () => T
 
 export function useProviderKeysQuery(
   client: AgentHqApiClient,
-  workspaceId: Accessor<string | undefined>
+  workspaceId: Accessor<string | undefined>,
+  scope: ApiProviderKeyScope = 'workspace'
 ) {
-  return useQuery(() => controlPlaneQueryOptions.providerKeys(client, workspaceId()))
+  return useQuery(() => controlPlaneQueryOptions.providerKeys(client, workspaceId(), true, scope))
 }
 
 export function useCreateProviderKeyMutation(
   client: AgentHqApiClient,
-  workspaceId: Accessor<string>
+  workspaceId: Accessor<string>,
+  scope: ApiProviderKeyScope = 'workspace'
 ) {
   const queryClient = useQueryClient()
   return useMutation(() =>
-    controlPlaneMutationOptions.createProviderKey(client, queryClient, workspaceId())
+    controlPlaneMutationOptions.createProviderKey(client, queryClient, workspaceId(), scope)
   )
 }
 
 export function useRotateProviderKeyMutation(
   client: AgentHqApiClient,
-  workspaceId: Accessor<string>
+  workspaceId: Accessor<string>,
+  scope: ApiProviderKeyScope = 'workspace'
 ) {
   const queryClient = useQueryClient()
   return useMutation(() =>
-    controlPlaneMutationOptions.rotateProviderKey(client, queryClient, workspaceId())
+    controlPlaneMutationOptions.rotateProviderKey(client, queryClient, workspaceId(), scope)
   )
 }
 
 export function useRevokeProviderKeyMutation(
   client: AgentHqApiClient,
-  workspaceId: Accessor<string>
+  workspaceId: Accessor<string>,
+  scope: ApiProviderKeyScope = 'workspace'
 ) {
   const queryClient = useQueryClient()
   return useMutation(() =>
-    controlPlaneMutationOptions.revokeProviderKey(client, queryClient, workspaceId())
+    controlPlaneMutationOptions.revokeProviderKey(client, queryClient, workspaceId(), scope)
   )
 }

@@ -7,9 +7,10 @@
 //   of this machine's Pi host, never to the cloud, and is cleared from the window on every
 //   outcome. The machine then registers the model connection, and the first provider becomes the
 //   lead's model, so the key is usable the moment it is added.
-import type { AgentHqApiClient, ApiProviderKey } from '@adea-ai/api-client'
+import type { AgentHqApiClient, ApiProviderKey, ApiProviderKeyScope } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import {
+  controlPlaneQueryKeys,
   useCreateProviderKeyMutation,
   useProviderKeysQuery,
   useRevokeProviderKeyMutation,
@@ -54,6 +55,7 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Ellipsis, KeyRound, LogIn, Plus, Trash2 } from '@lucide/solid'
+import { useQueryClient } from '@tanstack/solid-query'
 import { For, Match, Show, Switch, createEffect, createSignal, onSettled } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -178,6 +180,17 @@ function signedInUse(harnessId: string): string {
 }
 
 const HELP = 'Model providers for your agents. Keys stay on this computer.'
+const MACHINE_HELP = 'Keys every workspace on this computer uses. They never leave it.'
+const WORKSPACE_HELP =
+  "Keys only this workspace uses. A key here replaces this computer's key for the same provider."
+
+/** The section's title and help for a scope. */
+function scopeCopy(scope: ApiProviderKeyScope, overrides: boolean) {
+  if (scope === 'machine') return { title: 'Providers', help: MACHINE_HELP }
+  return overrides
+    ? { title: 'Provider keys', help: WORKSPACE_HELP }
+    : { title: 'Providers', help: HELP }
+}
 
 export default function ProvidersPane(props: {
   client?: AgentHqApiClient
@@ -185,14 +198,22 @@ export default function ProvidersPane(props: {
   connections?: WorkspaceConnectionsService
   /** Usage limits, drawn under the providers with the same sign-ins and keys. */
   usageLimits?: UsageLimitsService
+  /**
+   * `machine`: this computer's own keys, which every workspace inherits (Machines › Providers).
+   * `workspace` (default): the workspace's own keys, with inherited copies marked.
+   */
+  scope?: ApiProviderKeyScope
+  /** Shown as a workspace's overrides: its own keys, titled and explained as such. */
+  overrides?: boolean
 }) {
+  const copy = () => scopeCopy(props.scope ?? 'workspace', props.overrides === true)
   return (
     <Show
       when={props.client}
       keyed
       fallback={
         <>
-          <SettingsSection title="Providers" help={HELP}>
+          <SettingsSection title={copy().title} help={copy().help}>
             <EmptyDescription role="status">Manage providers in ADEA Desktop.</EmptyDescription>
           </SettingsSection>
           <Show when={props.usageLimits}>
@@ -205,6 +226,8 @@ export default function ProvidersPane(props: {
         <ProvidersContent
           client={client}
           workspaceId={props.workspaceId}
+          scope={props.scope ?? 'workspace'}
+          overrides={props.overrides === true}
           {...(props.connections ? { connections: props.connections } : {})}
           {...(props.usageLimits ? { usageLimits: props.usageLimits } : {})}
         />
@@ -216,14 +239,43 @@ export default function ProvidersPane(props: {
 function ProvidersContent(props: {
   client: AgentHqApiClient
   workspaceId: string
+  scope: ApiProviderKeyScope
+  overrides: boolean
   connections?: WorkspaceConnectionsService
   usageLimits?: UsageLimitsService
 }) {
   const workspaceId = () => props.workspaceId
-  const keys = useProviderKeysQuery(props.client, workspaceId)
-  const create = useCreateProviderKeyMutation(props.client, workspaceId)
-  const rotate = useRotateProviderKeyMutation(props.client, workspaceId)
-  const revoke = useRevokeProviderKeyMutation(props.client, workspaceId)
+  const machine = props.scope === 'machine'
+  const keys = useProviderKeysQuery(props.client, workspaceId, props.scope)
+  const create = useCreateProviderKeyMutation(props.client, workspaceId, props.scope)
+  const rotate = useRotateProviderKeyMutation(props.client, workspaceId, props.scope)
+  const revoke = useRevokeProviderKeyMutation(props.client, workspaceId, props.scope)
+  const queryClient = useQueryClient()
+  const sectionCopy = scopeCopy(props.scope, props.overrides)
+  /**
+   * The workspace's copies of this machine's keys, as the last copy run left them. Machine keys
+   * are used through these: their models are set up, and picked, on the copy.
+   */
+  const [copies, setCopies] = createSignal<readonly ApiProviderKey[]>([])
+  /** Copies this machine's keys into the workspace now. Undefined when its host cannot answer. */
+  const syncCopies = async () => {
+    try {
+      const synced = await props.client.syncMachineProviderKeys(props.workspaceId)
+      setCopies(synced.inherited)
+      await queryClient.invalidateQueries({
+        queryKey: controlPlaneQueryKeys.providerKeys(props.workspaceId),
+      })
+      return synced
+    } catch {
+      return undefined
+    }
+  }
+  /** The workspace's copy of a machine key; a workspace key is its own copy. */
+  const copyOf = (key: ApiProviderKey): ApiProviderKey | undefined =>
+    machine ? copies().find((entry) => entry.connectorRef === key.connectorRef) : key
+  onSettled(() => {
+    if (machine) void syncCopies()
+  })
   const models = useModelConnectionsQuery(props.client, workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, workspaceId)
   const register = useCreateModelConnectionMutation(props.client, workspaceId)
@@ -267,8 +319,13 @@ function ProvidersContent(props: {
   const canManage = () => Boolean(page()?.canManage)
   const listed = () => connectedKeys(page()?.connections ?? [])
   const groups = () => providerKeyGroups(page()?.connections ?? [])
-  const inUse = (group: ProviderKeyGroup) =>
-    keyInUse(group, pickedProviderKey(props.workspaceId, group.provider))
+  const inUse = (group: ProviderKeyGroup) => {
+    const picked = pickedProviderKey(props.workspaceId, group.provider)
+    if (!machine) return keyInUse(group, picked)
+    // The workspace remembers the copy it uses; the row shows the machine key that copy came from.
+    const source = group.keys.find((key) => copyOf(key)?.credentialId === picked)
+    return keyInUse(group, source?.credentialId ?? picked)
+  }
   /** The provider the Add key dialog opens on, when a provider row's + opened it. */
   const [addFor, setAddFor] = createSignal<string>()
 
@@ -351,6 +408,32 @@ function ProvidersContent(props: {
     }
   }
 
+  /**
+   * A machine key changed: copy it into this workspace and set its models up on the copy, as for
+   * a key added here. A workspace with its own key for the provider keeps using that one.
+   */
+  const setUpMachineKey = async (
+    key: ApiProviderKey,
+    done: (result: ReadyResult) => string,
+    pick: boolean
+  ): Promise<boolean> => {
+    const name = providerName(key.provider)
+    const synced = await syncCopies()
+    const target =
+      synced?.changed.find((entry) => entry.connectorRef === key.connectorRef) ?? copyOf(key)
+    if (!target) {
+      setNotice({
+        tone: 'status',
+        text: synced
+          ? `${name} is saved for this computer. This workspace keeps its own ${name} key.`
+          : `${name} is saved for this computer. Each workspace gets it when its Pi host runs.`,
+      })
+      return false
+    }
+    if (pick) pickProviderKey(props.workspaceId, key.provider, target.credentialId)
+    return setUpModels(target, done)
+  }
+
   const addKey = async (provider: string, secret: string, keyLabel?: string): Promise<boolean> => {
     const problem =
       secretProblem(secret) ??
@@ -370,16 +453,22 @@ function ProvidersContent(props: {
         secret,
         ...(keyLabel === undefined ? {} : { name: keyLabel }),
       })
-      // A new key is the one the provider uses from now on: its setup moves the defaults onto it.
-      pickProviderKey(props.workspaceId, provider, created.connection.credentialId)
-      // The key is saved either way, so the dialog closes; the notice says how far setup got.
-      await setUpModels(created.connection, (result) =>
+      const connected = (result: ReadyResult) =>
         result.leadModel
           ? `${name} connected. The lead now uses ${result.leadModel}.`
           : keyLabel === undefined
             ? `${name} connected.`
             : `${name} now uses the ${keyLabel} key.`
-      )
+      // A new key is the one the provider uses from now on: its setup moves the defaults onto it.
+      // The key is saved either way, so the dialog closes; the notice says how far setup got.
+      if (machine) {
+        await setUpMachineKey(created.connection, connected, true)
+        return true
+      }
+      pickProviderKey(props.workspaceId, provider, created.connection.credentialId)
+      await setUpModels(created.connection, connected)
+      // A key of the workspace's own replaces this computer's copy for the provider.
+      void syncCopies()
       return true
     } catch (error) {
       setNotice({ tone: 'alert', text: controlPlaneActionNotice(`Connecting ${name}`, error) })
@@ -404,7 +493,9 @@ function ProvidersContent(props: {
         credentialId: key.credentialId,
         input: { expectedRevision: key.revision, secret },
       })
-      await setUpModels(rotated.connection, (result) => replacedNotice(name, result))
+      if (machine)
+        await setUpMachineKey(rotated.connection, (result) => replacedNotice(name, result), false)
+      else await setUpModels(rotated.connection, (result) => replacedNotice(name, result))
       return true
     } catch (error) {
       setNotice({
@@ -424,7 +515,9 @@ function ProvidersContent(props: {
     setBusy(true)
     setNotice(undefined)
     try {
-      await setUpModels(key, (result) =>
+      const target = copyOf(key)
+      if (!target) return
+      await setUpModels(target, (result) =>
         result.leadModel
           ? `${name} models are set up. The lead now uses ${result.leadModel}.`
           : `${name} models are set up.`
@@ -439,9 +532,14 @@ function ProvidersContent(props: {
     const name = providerName(key.provider)
     setBusy(true)
     setNotice(undefined)
-    pickProviderKey(props.workspaceId, key.provider, key.credentialId)
+    const target = copyOf(key)
+    if (!target) {
+      setBusy(false)
+      return
+    }
+    pickProviderKey(props.workspaceId, key.provider, target.credentialId)
     try {
-      await setUpModels(key, () => `${name} now uses the ${keyName(key)} key.`)
+      await setUpModels(target, () => `${name} now uses the ${keyName(key)} key.`)
     } finally {
       setBusy(false)
     }
@@ -451,7 +549,9 @@ function ProvidersContent(props: {
    * A key needs setup when its setup failed in this window, or when the machine's own state says a
    * setup or replacement did not finish; the second part survives reopening Settings.
    */
-  const needsSetup = (key: ApiProviderKey) => {
+  const needsSetup = (shown: ApiProviderKey) => {
+    const key = copyOf(shown)
+    if (!key) return false
     if (unset().has(key.credentialId)) return true
     const inventory = settledData(models)
     if (!inventory || inventory.availability !== 'available' || !inventory.canManage) return false
@@ -469,7 +569,9 @@ function ProvidersContent(props: {
   const removeKey = async (key: ApiProviderKey) => {
     const name = providerName(key.provider)
     const group = groups().find((entry) => entry.provider === key.provider)
-    const used = !group || inUse(group).credentialId === key.credentialId
+    // A machine key is used here through its copy; with no copy this workspace never used it.
+    const used =
+      (!group || inUse(group).credentialId === key.credentialId) && copyOf(key) !== undefined
     const next = group?.keys.find((entry) => entry.credentialId !== key.credentialId)
     setBusy(true)
     setNotice(undefined)
@@ -486,12 +588,18 @@ function ProvidersContent(props: {
           })
       await revoke.mutateAsync({ credentialId: key.credentialId })
       markWorkspaceLeadChanged(props.workspaceId)
+      // Workspaces give back their copy of a removed machine key; a removed copy is not copied again.
+      await syncCopies()
       setNotice({
         tone: 'status',
         text:
           group && group.keys.length > 1
             ? `The ${keyName(key)} ${name} key was removed from this computer.`
-            : `${name} removed from this computer.`,
+            : machine
+              ? `${name} removed from this computer and its workspaces.`
+              : key.source === 'machine'
+                ? `${name} removed from this workspace. Other workspaces keep this computer's key.`
+                : `${name} removed from this computer.`,
       })
     } catch (error) {
       setNotice({ tone: 'alert', text: controlPlaneActionNotice(`Removing ${name}`, error) })
@@ -540,8 +648,8 @@ function ProvidersContent(props: {
   return (
     <>
       <SettingsSection
-        title="Providers"
-        help={HELP}
+        title={sectionCopy.title}
+        help={sectionCopy.help}
         action={
           <Show when={canManage() || props.connections}>
             <Button
@@ -955,6 +1063,9 @@ function KeyRow(props: {
           <Badge variant={connectionStatusTone(props.connection)}>
             {connectionStatusLabel(props.connection)}
           </Badge>
+          <Show when={props.connection.source === 'machine'}>
+            <Badge variant="secondary">From this computer</Badge>
+          </Show>
           <Show when={props.keys.length > 1}>
             <NativeSelect
               aria-label={`Key for ${name()}`}

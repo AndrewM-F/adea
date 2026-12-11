@@ -2,7 +2,6 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Text } from '@adea-ai/ui/components/ui/typography'
 import { lazy, Loading, Show } from 'solid-js'
 
 import type { WorkspacePlatformServices } from './platform'
@@ -153,6 +152,9 @@ export function WorkspaceSettingsSectionBody(props: {
         </Loading>
       </Show>
       <Show when={props.open && props.section === 'overrides'}>
+        <Loading fallback={<LoadingIndicator label="Loading provider keys" />}>
+          <ProvidersPane client={deviceClient()} workspaceId={props.workspace.id} overrides />
+        </Loading>
         <Loading fallback={<LoadingIndicator label="Loading connections" />}>
           <ConnectionsPane part="git" service={props.services?.connections} />
         </Loading>
@@ -201,8 +203,9 @@ export function WorkspaceSettingsSectionBody(props: {
 }
 
 /**
- * Settings › Machines › Providers on This computer: the harness sign-ins, the API keys in this
- * computer's vault and the models agents use. Keys never leave the computer.
+ * Settings › Machines › Providers on This computer: the harness sign-ins, this computer's own API
+ * keys (every workspace inherits them; a workspace's Overrides can hold its own instead) and the
+ * models agents use. Keys never leave the computer.
  */
 export function MachineProvidersBody(props: {
   client?: AgentHqApiClient
@@ -212,13 +215,11 @@ export function MachineProvidersBody(props: {
   const client = () => props.client ?? props.services?.client
   return (
     <>
-      <Text tone="muted" data-slot="machine-providers-scope">
-        Keys are kept on this computer for {props.workspace.name}.
-      </Text>
       <Loading fallback={<LoadingIndicator label="Loading providers" />}>
         <ProvidersPane
           client={client()}
           workspaceId={props.workspace.id}
+          scope="machine"
           {...(props.services?.connections ? { connections: props.services.connections } : {})}
           {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
         />

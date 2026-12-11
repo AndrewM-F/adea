@@ -5,6 +5,7 @@ import type { Project } from '../../../../../packages/types/src/dev-runtime'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
+import type { MachineProviderKeys } from '../pi-device/machine-provider-keys'
 import type { PiDeviceLocalHost, PiHostControl } from '../pi-device/local-credentials'
 import type { DirectMachines } from '../pi-device/direct-machines'
 import type { DeviceHomeHistory } from './home-backup'
@@ -31,6 +32,8 @@ export function createDeviceLocalAgent(
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
     /** The host's manager: why it is not serving, and Settings › Providers' Start. */
     hostControl?: PiHostControl
+    /** This machine's own provider keys, which every workspace inherits. */
+    machineKeys?: MachineProviderKeys
     /** Machines paired directly; one the person chose runs the turns instead of this host. */
     direct?: DirectMachines
     boundProjects?: () => readonly Project[]
@@ -63,6 +66,7 @@ export function createDeviceLocalAgent(
     keyHost: options.host,
     ...(options.direct ? { direct: directLeadHost(options.direct) } : {}),
     ...(options.hostControl ? { keyHostControl: options.hostControl } : {}),
+    ...(options.machineKeys ? { machineKeys: options.machineKeys } : {}),
     boundProjects: options.boundProjects,
     deviceHomeHistory: options.deviceHomeHistory,
     authorizeProjects: options.authorizeProjects,

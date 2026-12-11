@@ -20,6 +20,11 @@ import type {
 } from '../dev-runtime/channel/identity'
 import { piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
 import type { PiDeviceIdentity } from './identity'
+import {
+  MachineKeyError,
+  type InheritedKey,
+  type MachineProviderKeys,
+} from './machine-provider-keys'
 import type { PiDevicePairing } from './pairing'
 
 /**
@@ -48,6 +53,12 @@ const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{16,96}$/
 const STATUSES = new Set(['active', 'expired', 'revoked', 'secret_required'])
 const ROUTE =
   /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys(?:\/([A-Za-z0-9_]{1,64})\/(rotate|revoke))?$/
+/**
+ * This machine's own keys (Settings › Machines › Providers), which every workspace on it inherits.
+ * They sit under a workspace's path so the same owner check and the same bridge answer them.
+ */
+const MACHINE_ROUTE =
+  /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys\/machine(?:\/(sync)|\/(crd_[0-9A-HJKMNP-TV-Z]{26})\/(rotate|revoke))?$/
 /** Settings › Providers' Start button. */
 const HOST_START_ROUTE = /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys\/host\/start$/
 /** A host status as the manager names it (`PiDeviceStatus`), safe to hand to the window. */
@@ -86,6 +97,8 @@ export type LocalCredentialContext = Readonly<{
   localOwner?: boolean
   /** The host's manager: its status names why keys are unavailable, and Start asks it to start. */
   control?: PiHostControl
+  /** This machine's own keys, which every workspace inherits. Without it they are refused. */
+  machineKeys?: MachineProviderKeys
   fetchImpl?: typeof fetch
   now?: () => number
 }>
@@ -103,6 +116,8 @@ export async function handlePiDeviceCredentialRequest(
   const url = new URL(request.url)
   const hostStart = HOST_START_ROUTE.exec(url.pathname)
   if (hostStart) return startHost(request, hostStart[1]!, context)
+  const machine = MACHINE_ROUTE.exec(url.pathname)
+  if (machine) return machineKeysRequest(request, machine, context)
   const route = ROUTE.exec(url.pathname)
   if (!route) return undefined
   const [, workspaceId, credentialId, action] = route
@@ -136,8 +151,15 @@ export async function handlePiDeviceCredentialRequest(
     const access = await managerAccess(request, workspaceId!, context)
     if (access instanceof Response) return access
     try {
+      const connections = await client.list()
+      const inherited = inheritedFrom(context, host.workspaceId)
       return Response.json(
-        { canManage: access, connections: await client.list() },
+        {
+          canManage: access,
+          connections: connections.map((entry) =>
+            inherited(entry) ? { ...entry, source: 'machine' } : entry
+          ),
+        },
         { headers: { 'cache-control': 'private, no-store' } }
       )
     } catch {
@@ -235,6 +257,246 @@ async function startHost(
   if (status !== 'running' && status !== 'host_starting') return hostUnavailable(context, status)
   return Response.json({ status }, { headers: { 'cache-control': 'private, no-store' } })
 }
+
+const answer = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } })
+
+/** Machine keys: listed, added, replaced and removed here; copied into a workspace by `sync`. */
+async function machineKeysRequest(
+  request: Request,
+  route: RegExpExecArray,
+  context: LocalCredentialContext
+): Promise<Response> {
+  const [, workspaceId, sync, credentialId, action] = route
+  const store = context.machineKeys
+  const listing = request.method === 'GET' && !sync && !credentialId
+  if (!listing && request.method !== 'POST') return failure(405, 'method_not_allowed')
+  if (!UUID.test(workspaceId!)) return failure(400, 'invalid_request')
+  const text = listing ? '' : await boundedText(request)
+  if (text === null) return failure(413, 'request_too_large')
+  if (!store) return failure(503, 'machine_keys_unavailable')
+  const access = await managerAccess(request, workspaceId!, context)
+  if (access instanceof Response) return access
+  try {
+    if (listing) return answer({ canManage: access, connections: store.list() })
+    if (!access) return failure(403, 'forbidden')
+    if (sync) {
+      const running = context.host()
+      const host = running?.workspaceId === workspaceId && running.ready() ? running : undefined
+      if (!host) return hostUnavailable(context)
+      return answer(await inheritMachineKeys(host, store, context))
+    }
+    const body = parseJson(text!)
+    if (!credentialId) {
+      if (!isRecord(body) || typeof body.provider !== 'string')
+        return failure(400, 'invalid_request')
+      if (!PI_DEVICE_CREDENTIAL_PROVIDERS.has(body.provider))
+        return failure(422, 'provider_not_supported_on_device')
+      const input = body.expiresAt === undefined ? parseCreate(body, Date.now()) : null
+      if (!input) return failure(400, 'invalid_request')
+      return answer({ connection: store.create(input) }, 201)
+    }
+    if (action === 'rotate') {
+      const input = parseRotate(body)
+      if (!input) return failure(400, 'invalid_request')
+      return answer({ connection: store.rotate(credentialId, input) })
+    }
+    if (
+      !isRecord(body) ||
+      Object.keys(body).join(',') !== 'idempotencyKey' ||
+      typeof body.idempotencyKey !== 'string' ||
+      !IDEMPOTENCY_KEY.test(body.idempotencyKey)
+    )
+      return failure(400, 'invalid_request')
+    const revoked = store.revoke(credentialId)
+    return answer({ connection: { ...revoked, status: 'revoked' } })
+  } catch (error) {
+    if (error instanceof MachineKeyError) return failure(error.status, error.code)
+    if (error instanceof HostRefusal && error.code) return failure(error.status, error.code)
+    return failure(503, 'pi_device_unavailable')
+  }
+}
+
+/** Whether a vault credential is a machine key this workspace inherited, unchanged since. */
+function inheritedFrom(
+  context: Pick<LocalCredentialContext, 'machineKeys'>,
+  workspaceId: string
+): (entry: Connection) => boolean {
+  let entries: readonly InheritedKey[] = []
+  try {
+    entries = Object.values(context.machineKeys?.inherited(workspaceId) ?? {})
+  } catch {
+    // An unreadable machine key file marks nothing; the keys themselves still list.
+  }
+  return (entry) =>
+    entries.some(
+      (inherited) =>
+        !inherited.declined &&
+        inherited.credentialId === entry.credentialId &&
+        inherited.revision === entry.revision
+    )
+}
+
+export type InheritResult = Readonly<{
+  /** The machine keys this workspace's vault holds now, as unchanged copies. */
+  inherited: readonly Connection[]
+  /** The copies written by this call (added or replaced): their models need setting up. */
+  changed: readonly Connection[]
+}>
+
+const inheriting = new WeakMap<MachineProviderKeys, Promise<unknown>>()
+
+/**
+ * Copies this machine's keys into the running workspace's vault. A workspace that holds a key of
+ * its own for a provider uses that one: the machine's copy is left out, or taken back if it was
+ * copied before. A copy the workspace replaced becomes its own key; one it removed stays removed
+ * (declined) until the machine key itself goes. A machine key that went is taken back from every
+ * workspace that still holds the unchanged copy. One call runs at a time.
+ */
+export function inheritMachineKeys(
+  host: PiDeviceLocalHost,
+  store: MachineProviderKeys,
+  context: Pick<LocalCredentialContext, 'fetchImpl' | 'now'>
+): Promise<InheritResult> {
+  const previous = inheriting.get(store) ?? Promise.resolve()
+  const run = previous.catch(() => undefined).then(() => inherit(host, store, context))
+  inheriting.set(store, run)
+  return run
+}
+
+async function inherit(
+  host: PiDeviceLocalHost,
+  store: MachineProviderKeys,
+  context: Pick<LocalCredentialContext, 'fetchImpl' | 'now'>
+): Promise<InheritResult> {
+  const client = hostClient(host, {
+    ...context,
+    host: () => host,
+    session: () => null,
+    cloud: refuseCloud,
+  })
+  const at = () => context.now?.() ?? Date.now()
+  const vault = await client.list()
+  const keys = store.secrets()
+  const prior = store.inherited(host.workspaceId)
+  const byId = new Map(vault.map((entry) => [String(entry.credentialId), entry]))
+  const next: Record<string, InheritedKey> = {}
+  const changed: Connection[] = []
+  /** Copies still as this machine wrote them, by machine key id. */
+  const copies = new Map<string, Connection>()
+
+  for (const [keyId, entry] of Object.entries(prior)) {
+    const keyExists = keys.some((key) => key.credentialId === keyId)
+    const vaulted = byId.get(entry.credentialId)
+    if (entry.declined) {
+      if (keyExists) next[keyId] = entry
+      continue
+    }
+    // Gone from the vault, or replaced there by the workspace: no longer this machine's copy.
+    if (!vaulted || vaulted.revision !== entry.revision) continue
+    if (vaulted.status !== 'active') {
+      if (keyExists) next[keyId] = { ...entry, declined: true }
+      continue
+    }
+    copies.set(keyId, vaulted)
+  }
+  const copyIds = new Set([...copies.values()].map((entry) => entry.credentialId))
+  const ownProviders = new Set(
+    vault
+      .filter((entry) => entry.status === 'active' && !copyIds.has(entry.credentialId))
+      .map((entry) => String(entry.provider))
+  )
+  const revoke = async (entry: Connection) => {
+    const target = { credentialId: entry.credentialId }
+    await client.write(
+      '/v1/credentials/revoke',
+      'credential.revoke',
+      `machine-key-revoke:${opaqueId('k', at())}`,
+      target,
+      target
+    )
+  }
+
+  const inheritOne = async (
+    key: ReturnType<MachineProviderKeys['secrets']>[number],
+    copy: Connection | undefined
+  ) => {
+    if (ownProviders.has(key.provider)) {
+      if (copy) await revoke(copy)
+      return
+    }
+    if (copy) {
+      const entry = prior[key.credentialId]!
+      if (entry.keyRevision === key.revision) {
+        next[key.credentialId] = entry
+        return
+      }
+      const target = { credentialId: copy.credentialId, expectedRevision: Number(copy.revision) }
+      const rotated = await client.write(
+        '/v1/credentials/rotate',
+        'credential.rotate',
+        `machine-key-rotate:${opaqueId('k', at())}`,
+        target,
+        { ...target, secret: key.secret }
+      )
+      next[key.credentialId] = {
+        credentialId: String(rotated.credentialId),
+        revision: Number(rotated.revision),
+        keyRevision: key.revision,
+      }
+      changed.push(rotated)
+      return
+    }
+    const metadata = { connectorRef: key.connectorRef, provider: key.provider }
+    const created = await client.write(
+      '/v1/credentials/create',
+      'credential.create',
+      `machine-key-create:${opaqueId('k', at())}`,
+      metadata,
+      { ...metadata, secret: key.secret }
+    )
+    next[key.credentialId] = {
+      credentialId: String(created.credentialId),
+      revision: Number(created.revision),
+      keyRevision: key.revision,
+    }
+    changed.push(created)
+  }
+  for (const key of keys) {
+    if (next[key.credentialId]?.declined) continue
+    const copy = copies.get(key.credentialId)
+    copies.delete(key.credentialId)
+    try {
+      await inheritOne(key, copy)
+    } catch {
+      // The vault refused this key (a name it holds already, or the host went away): the others
+      // still copy, and the next run tries this one again.
+      if (copy) next[key.credentialId] = prior[key.credentialId]!
+    }
+  }
+  // Copies of machine keys that are gone: taken back while the workspace left them as they were.
+  for (const copy of copies.values()) await revoke(copy).catch(() => undefined)
+  store.setInherited(host.workspaceId, next)
+
+  const held = new Set(
+    Object.values(next)
+      .filter((entry) => !entry.declined)
+      .map((entry) => `${entry.credentialId}:${entry.revision}`)
+  )
+  const inherited = [
+    ...vault.filter((entry) => held.has(`${entry.credentialId}:${entry.revision}`)),
+    ...changed,
+  ].map((entry): Connection => ({ ...entry, source: 'machine' }))
+  return {
+    inherited: inherited.filter(
+      (entry, index) =>
+        inherited.findIndex((other) => other.credentialId === entry.credentialId) === index
+    ),
+    changed: changed.map((entry): Connection => ({ ...entry, source: 'machine' })),
+  }
+}
+
+const refuseCloud = () => Promise.reject(new Error('NO_CLOUD'))
 
 /**
  * Whether the caller may change the workspace's keys: it must hold this machine's own session, and
@@ -360,8 +622,36 @@ function hostClient(host: PiDeviceLocalHost, context: LocalCredentialContext) {
     throw new HostRefusal(503, '')
   }
 
+  /** One vault write; the credential it answers, as allow-listed metadata. */
+  const write = async (
+    path: string,
+    operation: string,
+    idempotencyKey: string,
+    hashedPayload: Record<string, unknown>,
+    payload: Record<string, unknown>
+  ): Promise<Connection> => {
+    const at = now()
+    const body = {
+      caller: { servicePrincipalId: 'svc_agent-hq' },
+      commandId: opaqueId('cmd', at),
+      contractVersion: CONTRACT_VERSION,
+      correlation: { traceId: opaqueId('trc', at) },
+      idempotencyKey,
+      issuedAt: new Date(at).toISOString(),
+      operation,
+      payload,
+      payloadHash: createHash('sha256').update(canonicalJson(hashedPayload)).digest('hex'),
+      requestId: opaqueId('req', at),
+      workspaceId,
+    }
+    const data = await post(path, 'credential:write', body)
+    if (!isRecord(data)) throw new HostRefusal(503, '')
+    return connection(data.credential, workspaceId)
+  }
+
   return {
     list,
+    write,
     async command(
       path: string,
       operation: string,
@@ -370,25 +660,11 @@ function hostClient(host: PiDeviceLocalHost, context: LocalCredentialContext) {
       payload: Record<string, unknown>,
       status: number
     ): Promise<Response> {
-      const at = now()
-      const body = {
-        caller: { servicePrincipalId: 'svc_agent-hq' },
-        commandId: opaqueId('cmd', at),
-        contractVersion: CONTRACT_VERSION,
-        correlation: { traceId: opaqueId('trc', at) },
-        idempotencyKey,
-        issuedAt: new Date(at).toISOString(),
-        operation,
-        payload,
-        payloadHash: createHash('sha256').update(canonicalJson(hashedPayload)).digest('hex'),
-        requestId: opaqueId('req', at),
-        workspaceId,
-      }
       try {
-        const data = await post(path, 'credential:write', body)
-        if (!isRecord(data)) throw new HostRefusal(503, '')
         return Response.json(
-          { connection: connection(data.credential, workspaceId) },
+          {
+            connection: await write(path, operation, idempotencyKey, hashedPayload, payload),
+          },
           { status, headers: { 'cache-control': 'private, no-store' } }
         )
       } catch (error) {

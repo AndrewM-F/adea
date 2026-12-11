@@ -94,6 +94,8 @@ import type {
   ApiProviderKeyResponse,
   ApiProviderKeyRotateInput,
   ApiProviderKeysResponse,
+  ApiProviderKeyScope,
+  ApiMachineKeysSyncResponse,
   ApiReadStateResponse,
   ApiTaskCommand,
   ApiTaskCreateInput,
@@ -768,9 +770,15 @@ export class AgentHqApiClient {
     return this.models(workspaceId).getModelSelectionFunding(workspaceId, input)
   }
 
-  /** Provider key metadata from the workspace's machine; never secret material. */
-  async listProviderKeys(workspaceId: string): Promise<ApiProviderKeysResponse> {
-    return this.request(controlPlanePath(workspaceId, 'provider-keys'))
+  /**
+   * Provider key metadata from the workspace's machine; never secret material. The `machine` scope
+   * is that machine's own keys, which every workspace on it inherits.
+   */
+  async listProviderKeys(
+    workspaceId: string,
+    scope: ApiProviderKeyScope = 'workspace'
+  ): Promise<ApiProviderKeysResponse> {
+    return this.request(controlPlanePath(workspaceId, providerKeysPath(scope)))
   }
 
   /**
@@ -784,19 +792,24 @@ export class AgentHqApiClient {
   /** The secret travels in the body only, once; the response never carries it. */
   async createProviderKey(
     workspaceId: string,
-    input: ApiProviderKeyCreateInput
+    input: ApiProviderKeyCreateInput,
+    scope: ApiProviderKeyScope = 'workspace'
   ): Promise<ApiProviderKeyResponse> {
-    return this.postJson(controlPlanePath(workspaceId, 'provider-keys'), input)
+    return this.postJson(controlPlanePath(workspaceId, providerKeysPath(scope)), input)
   }
 
   /** The new secret travels in the body only, once; the response never carries it. */
   async rotateProviderKey(
     workspaceId: string,
     credentialId: string,
-    input: ApiProviderKeyRotateInput
+    input: ApiProviderKeyRotateInput,
+    scope: ApiProviderKeyScope = 'workspace'
   ): Promise<ApiProviderKeyResponse> {
     return this.postJson(
-      controlPlanePath(workspaceId, `provider-keys/${encodeURIComponent(credentialId)}/rotate`),
+      controlPlanePath(
+        workspaceId,
+        `${providerKeysPath(scope)}/${encodeURIComponent(credentialId)}/rotate`
+      ),
       input
     )
   }
@@ -804,12 +817,24 @@ export class AgentHqApiClient {
   async revokeProviderKey(
     workspaceId: string,
     credentialId: string,
-    input: Readonly<{ idempotencyKey: string }>
+    input: Readonly<{ idempotencyKey: string }>,
+    scope: ApiProviderKeyScope = 'workspace'
   ): Promise<ApiProviderKeyResponse> {
     return this.postJson(
-      controlPlanePath(workspaceId, `provider-keys/${encodeURIComponent(credentialId)}/revoke`),
+      controlPlanePath(
+        workspaceId,
+        `${providerKeysPath(scope)}/${encodeURIComponent(credentialId)}/revoke`
+      ),
       input
     )
+  }
+
+  /**
+   * Copies this machine's keys into the workspace's vault, where the workspace has none of its own
+   * for the provider. Needs the workspace's Pi host running.
+   */
+  async syncMachineProviderKeys(workspaceId: string): Promise<ApiMachineKeysSyncResponse> {
+    return this.postJson(controlPlanePath(workspaceId, 'provider-keys/machine/sync'), {})
   }
 
   /**
@@ -2076,6 +2101,10 @@ export class AgentHqApiClient {
 function throwIfAborted(signal: AbortSignal | null | undefined): void {
   if (signal?.aborted)
     throw signal.reason ?? new DOMException('The operation was aborted', 'AbortError')
+}
+
+function providerKeysPath(scope: ApiProviderKeyScope) {
+  return scope === 'machine' ? 'provider-keys/machine' : 'provider-keys'
 }
 
 function controlPlanePath(workspaceId: string, path: string) {

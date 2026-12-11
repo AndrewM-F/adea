@@ -82,6 +82,14 @@ export function deriveDirectMachinesKey(seed: Buffer): Buffer {
   return derive(seed, 'direct-machines-v1')
 }
 
+/**
+ * The AES-256-GCM key that seals this machine's own provider keys (machine-provider-keys.ts),
+ * which every workspace on the machine inherits.
+ */
+export function deriveMachineProviderKeysKey(seed: Buffer): Buffer {
+  return derive(seed, 'machine-provider-keys-v1')
+}
+
 function rawPublic(key: KeyObject): string {
   const x = key.export({ format: 'jwk' }).x
   if (!x) throw new Error('PI_DEVICE_KEY_INVALID')
