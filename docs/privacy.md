@@ -38,8 +38,7 @@ needs.
 
 ## At startup
 
-Starting Adea contacts no host. Every request below waits for the feature that needs it, or for an
-explicit opt-in:
+Requests wait for the feature that needs them or for an explicit opt-in:
 
 - The Adea release check runs when you open the version dialog. The background check that lights
   the update dot on its own is off unless you opt in (see below).
@@ -48,6 +47,9 @@ explicit opt-in:
 - Usage limits reads nothing until Home or Settings, Providers opens, and then only the sign-ins
   described above.
 - `models.dev` is read only after you turn on online prices in Usage.
+- Before loading an installed app, Adea checks its own catalog and the app's source catalog for
+  revocations. Automatic checks happen at most once per source per day. Requests carry the
+  catalog URL and any token you set for that source.
 
 An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's, as
 acceptance and certification runs use) never looks for or reads the machine's real Claude Code,

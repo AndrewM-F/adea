@@ -29,11 +29,13 @@ export type AppSource = Readonly<{
   auth?: AppSourceAuthScheme
 }>
 
-/**
- * Adea's catalog signing keys. Empty until the release key is published; until then the Adea
- * source shows as not set up and nothing installs from it (the same gate the Cortana add-on uses).
- */
-const ADEA_APP_CATALOG_KEYS: readonly CatalogKey[] = Object.freeze([])
+/** Add a successor before a planned rotation. Remove retired keys from this list. */
+const ADEA_APP_CATALOG_KEYS: readonly CatalogKey[] = Object.freeze([
+  Object.freeze({
+    keyId: 'adea-2026-12',
+    publicKey: '9hH6yn1zgtQMjCM4Uz93qQmcojrsDccserFU6goou6Q=',
+  }),
+])
 
 const COMMUNITY_KEY_ID = 'community-2026-12'
 const COMMUNITY_PUBLIC_KEY = '2HWQa6m2GsqcIxmBRgzsCZ1kddOQqOshtxoj/Dygppc='

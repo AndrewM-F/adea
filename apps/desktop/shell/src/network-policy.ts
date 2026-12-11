@@ -8,7 +8,8 @@
 //   Harnesses is open),
 // - the models.dev price catalog for Usage's online prices (only once they are turned on).
 //
-// Startup contacts nothing. The idle release check is opt-in: it runs only when
+// Catalog checks for installed apps run before loading those apps, at most once a day per
+// relevant source. The idle release check is opt-in: it runs only when
 // `ADEA_UPDATE_CHECK_WHEN_IDLE=1` or the managed policy says `{ "updateCheckWhenIdle": true }`, and
 // never while the switch below is on.
 //

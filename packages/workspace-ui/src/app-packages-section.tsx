@@ -494,7 +494,9 @@ export function AppPackagesSection(props: {
         <For each={state()?.revoked ?? []}>
           {(entry) => (
             <Text variant="caption" role="status">
-              {entry.id} was removed by its publisher: {entry.reason}. Its data was kept.
+              {entry.removedByAdea
+                ? `Adea removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
+                : `${entry.id} was removed by its publisher: ${entry.reason}. Its data was kept.`}
             </Text>
           )}
         </For>

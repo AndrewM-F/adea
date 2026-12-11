@@ -106,6 +106,8 @@ type StateFile = {
     string,
     Readonly<{ digest: string; revoked: readonly CatalogRevocation[] }>
   >
+  catalogChecks?: Record<string, { checkedAt: number; config: string }>
+  revokedRemovals?: { id: string; reason: string; removedByAdea?: true }[]
   /** Default apps the user removed; never reinstalled by themselves. */
   removedDefaults: string[]
 }
@@ -375,6 +377,8 @@ export function createAppInstaller(
       renameSync(unpacked, target)
       state.apps[record.id] = record
       state.removedDefaults = state.removedDefaults.filter((id) => id !== record.id)
+      if (state.revokedRemovals)
+        state.revokedRemovals = state.revokedRemovals.filter((entry) => entry.id !== record.id)
       writeState(state)
     } catch (error) {
       rmSync(target, { recursive: true, force: true })
@@ -733,6 +737,18 @@ export function createAppInstaller(
       state.catalogProofs = { ...state.catalogProofs, [source]: { digest, revoked } }
       writeState(state)
     },
+    lastCatalogCheck(source: string, config: string): number | undefined {
+      const check = readState().catalogChecks?.[source]
+      return check?.config === config ? check.checkedAt : undefined
+    },
+    recordCatalogCheck(source: string, config: string, checkedAt: number): void {
+      const state = readState()
+      state.catalogChecks = { ...state.catalogChecks, [source]: { checkedAt, config } }
+      writeState(state)
+    },
+    revokedRemovals(): NonNullable<Readonly<StateFile>['revokedRemovals']> {
+      return readState().revokedRemovals ?? []
+    },
     removedDefaults(): readonly string[] {
       return readState().removedDefaults
     },
@@ -771,13 +787,24 @@ export function createAppInstaller(
     /** Removes the app's package and record; its data folder goes too unless kept. */
     uninstall(
       id: string,
-      options_: Readonly<{ keepData: boolean; wasDefault?: boolean; revoke?: boolean }>
+      options_: Readonly<{
+        keepData: boolean
+        wasDefault?: boolean
+        revoke?: boolean
+        revocation?: { reason: string; removedByAdea?: true }
+      }>
     ): void {
       if (!isAppId(id)) return
       if (!options_.revoke && busy.has(id)) throw new InstallError('busy')
       const state = readState()
       if (!state.apps[id]) return
       delete state.apps[id]
+      if (options_.revocation !== undefined) {
+        state.revokedRemovals = [
+          ...(state.revokedRemovals ?? []).filter((entry) => entry.id !== id),
+          { id, ...options_.revocation },
+        ]
+      }
       if (options_.wasDefault && !state.removedDefaults.includes(id)) state.removedDefaults.push(id)
       writeState(state)
       if (existsSync(packagesRoot) && lstatSync(packagesRoot).isDirectory())

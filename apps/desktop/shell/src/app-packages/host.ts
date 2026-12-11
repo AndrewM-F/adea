@@ -1,8 +1,8 @@
 // The App Library's desktop side: which sources and apps there are, installing, updating and
 // removing them, serving installed modules to the window, and running app sidecars.
 //
-// Network: nothing here runs at startup or on a timer (network-policy.ts). Catalogs are read when
-// the App Library opens (`refresh`) or an action needs one; revocations apply at that read.
+// Catalogs are read when the App Library opens, on an install action, or before loading an
+// installed app (at most once a day per relevant source). There is no scheduled catalog polling.
 //
 // Sources: anyone can add a catalog, signed or not, and install a single package from a link or a
 // local folder. There is no review: an app is `verified` only when it comes from a source whose
@@ -115,7 +115,7 @@ export type AppLibraryState = Readonly<{
   }>[]
   apps: readonly AppLibraryApp[]
   /** Apps a catalog revoked and this machine removed (data kept), with the catalog's reason. */
-  revoked: readonly Readonly<{ id: string; reason: string }>[]
+  revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
 }>
 
 /** A link or folder package staged for the owner's consent (`installStaged` or `discardStaged`). */
@@ -197,6 +197,8 @@ const SIDECAR_READY_MS = 20_000
 const SIDECAR_READY_BYTES = 64 * 1024
 /** How long a harness launch waits for app sidecars it started to report ready. */
 const LAUNCH_SIDECAR_WAIT_MS = 5_000
+const REVOCATION_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
+const REVOCATION_LOAD_TIMEOUT_MS = 3_000
 
 /** The OS credential-store service app secrets are kept under (one entry per app and key). */
 export const APP_SECRET_SERVICE = 'com.adea.desktop.app-secrets'
@@ -239,6 +241,14 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 
 function sha256Of(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex')
+}
+
+function sourceConfig(source: AppSource): string {
+  return sha256Of(Buffer.from(JSON.stringify([source.catalogUrl, source.auth, source.keys])))
+}
+
+function cwdWithin(cwd: string, root: string): boolean {
+  return cwd === root || cwd.startsWith(`${root}${sep}`)
 }
 
 function notFound(): Response {
@@ -398,7 +408,7 @@ export function createAppPackagesHost(
   const offFile = join(options.root, APPS_OFF_FILE)
   const off = new Set<string>(readOffList(offFile))
   const catalogs = new Map<string, Readonly<{ catalog: CatalogBody; verified: boolean }>>()
-  const refreshing = new Map<string, symbol>()
+  const refreshing = new Map<string, Promise<void>>()
   const knownRevocations = new Map<string, readonly CatalogRevocation[]>()
   for (const source of sources.list()) {
     const checkpoint = installer.catalogCheckpoint(source.id)
@@ -406,7 +416,6 @@ export function createAppPackagesHost(
   }
   const statuses = new Map<string, AppSourceStatus>()
   const progress = new Map<string, { bytes: number; total: number }>()
-  const revoked: { id: string; reason: string }[] = []
   const sidecars = new Map<
     string,
     {
@@ -444,22 +453,26 @@ export function createAppPackagesHost(
     return revocations ? isRevoked({ revoked: revocations }, id, version) : null
   }
 
-  async function refreshSource(source: AppSource): Promise<void> {
+  async function readSource(
+    source: AppSource,
+    timeoutMs: number,
+    requestIsCurrent: () => boolean
+  ): Promise<void> {
     const early = sourceStatus(source)
     if (early === 'not_set_up' || early === 'needs_token') return
-    const request = Symbol()
-    refreshing.set(source.id, request)
+    const config = sourceConfig(source)
+    installer.recordCatalogCheck(source.id, config, options.now?.() ?? Date.now())
     let raw: unknown
     try {
       raw = await fetchJson(source.catalogUrl, {
         fetch: options.fetch,
         auth: sources.auth(source),
         authOrigin: new URL(source.catalogUrl).origin,
-        timeoutMs: 20_000,
+        timeoutMs,
         maxBytes: MAX_CATALOG_BYTES,
       })
     } catch (error) {
-      if (refreshing.get(source.id) !== request) return
+      if (!requestIsCurrent()) return
       statuses.set(
         source.id,
         error instanceof SourceFetchError && error.code === 'forbidden'
@@ -468,7 +481,8 @@ export function createAppPackagesHost(
       )
       return
     }
-    if (refreshing.get(source.id) !== request) return
+    const current = sources.get(source.id)
+    if (!requestIsCurrent() || current === undefined || sourceConfig(current) !== config) return
     const checkpoint = installer.catalogCheckpoint(source.id)
     const verified = verifyCatalog(raw, {
       source: source.id,
@@ -489,14 +503,31 @@ export function createAppPackagesHost(
     }
     catalogs.set(source.id, verified.value)
     statuses.set(source.id, 'ready')
+    applyRevocations()
+  }
+
+  function refreshSource(source: AppSource, timeoutMs = 20_000): Promise<void> {
+    const active = refreshing.get(source.id)
+    if (active) return active
+    const requestIsCurrent = () => refreshing.get(source.id) === pending
+    const pending = readSource(source, timeoutMs, requestIsCurrent).finally(() => {
+      if (requestIsCurrent()) refreshing.delete(source.id)
+    })
+    refreshing.set(source.id, pending)
+    return pending
+  }
+
+  function applyRevocations(): void {
     for (const app of installer.list()) {
-      // Adea's revocations reach apps from every source; another source's only its own.
-      if (source.kind !== 'adea' && app.source !== source.id) continue
-      const revocation = isRevoked(catalog, app.id, app.version)
+      const adea = adeaRevocation(app.id, app.version)
+      const revocation = adea ?? sourceRevocation(app.source, app.id, app.version)
       if (!revocation) continue
       stopSidecars(app.id)
-      installer.uninstall(app.id, { keepData: true, revoke: true })
-      revoked.push({ id: app.id, reason: revocation.reason })
+      installer.uninstall(app.id, {
+        keepData: true,
+        revoke: true,
+        revocation: { reason: revocation.reason, ...(adea ? { removedByAdea: true } : {}) },
+      })
     }
   }
 
@@ -513,13 +544,43 @@ export function createAppPackagesHost(
     return null
   }
 
-  /** Before an install: reads Adea's catalogs if they weren't yet, so its revocations apply. */
-  async function readAdeaRevocations(): Promise<void> {
-    await Promise.all(
-      adeaSources()
-        .filter((source) => !currentCatalog(source.id))
-        .map((source) => refreshSource(source))
+  function latestAllowed(catalog: CatalogBody, id: string) {
+    return latestEntry(catalog, id, options.adeaVersion, (entry) =>
+      Boolean(adeaRevocation(entry.id, entry.version))
     )
+  }
+
+  async function readDueRevocations(relevant: readonly AppSource[], timeoutMs: number) {
+    const now = options.now?.() ?? Date.now()
+    await Promise.all(
+      relevant.map((source) => {
+        const inFlight = refreshing.get(source.id)
+        if (inFlight) return inFlight
+        const lastCheck = installer.lastCatalogCheck(source.id, sourceConfig(source))
+        if (
+          lastCheck === undefined ||
+          now < lastCheck ||
+          now - lastCheck >= REVOCATION_CHECK_INTERVAL_MS
+        )
+          return refreshSource(source, timeoutMs)
+        return undefined
+      })
+    )
+    applyRevocations()
+  }
+
+  function readLoadRevocations(apps: readonly InstalledApp[]) {
+    if (apps.length === 0) return
+    const appSources = new Set(apps.map((app) => app.source))
+    return readDueRevocations(
+      sources.list().filter((source) => source.kind === 'adea' || appSources.has(source.id)),
+      REVOCATION_LOAD_TIMEOUT_MS
+    )
+  }
+
+  /** Rechecks Adea's revocations on an install action when its daily check is due. */
+  async function readAdeaRevocations(): Promise<void> {
+    await readDueRevocations(adeaSources(), 20_000)
   }
 
   /**
@@ -550,8 +611,8 @@ export function createAppPackagesHost(
       if (!catalog) continue
       for (const id of new Set(catalog.apps.map((entry) => entry.id))) {
         if (apps.has(id)) continue
-        const entry = latestEntry(catalog, id, options.adeaVersion)
-        if (!entry || adeaRevocation(entry.id, entry.version)) continue
+        const entry = latestAllowed(catalog, id)
+        if (!entry) continue
         const mine = installed.get(id)
         if (mine && mine.source !== source.id) continue
         if (source.kind === 'third-party') {
@@ -610,7 +671,7 @@ export function createAppPackagesHost(
         needsToken: source.auth !== undefined,
       })),
       apps: [...apps.values()].toSorted((left, right) => left.name.localeCompare(right.name)),
-      revoked: [...revoked],
+      revoked: installer.revokedRemovals(),
     }
   }
 
@@ -632,11 +693,13 @@ export function createAppPackagesHost(
     grants: readonly AppPermissionGrant[],
     previous?: InstalledApp
   ): Promise<InstalledApp> {
+    await readAdeaRevocations()
     const { source, catalog } = await catalogFor(sourceId)
-    const entry = latestEntry(catalog, id, options.adeaVersion)
-    if (!entry) throw new Error('app_not_available')
-    if (source.kind !== 'adea') await readAdeaRevocations()
-    if (adeaRevocation(entry.id, entry.version)) throw new Error('app_revoked')
+    const entry = latestAllowed(catalog, id)
+    if (!entry) {
+      if (latestEntry(catalog, id, options.adeaVersion)) throw new Error('app_revoked')
+      throw new Error('app_not_available')
+    }
     const checkCurrent = () => {
       const current = installer.get(id)
       if (!previous && current) throw new Error('already_installed')
@@ -653,7 +716,7 @@ export function createAppPackagesHost(
       const currentSourceCatalog = currentCatalog(source.id)
       if (!currentSourceCatalog)
         throw new Error(catalogs.has(source.id) ? 'expired' : 'app_not_available')
-      const currentEntry = latestEntry(currentSourceCatalog, id, options.adeaVersion)
+      const currentEntry = latestAllowed(currentSourceCatalog, id)
       if (
         currentEntry?.version !== entry.version ||
         currentEntry.sha256 !== entry.sha256 ||
@@ -696,7 +759,7 @@ export function createAppPackagesHost(
     const current = installer.get(id)
     if (!current) throw new Error('not_installed')
     const { catalog } = await catalogFor(current.source)
-    const entry = latestEntry(catalog, id, options.adeaVersion)
+    const entry = latestAllowed(catalog, id)
     if (!entry || compareSemver(entry.version, current.version) <= 0) return state()
     if (current.source === THIRD_PARTY_SOURCE_ID) {
       const repository = thirdPartyReleaseRepository(entry.url)
@@ -868,9 +931,14 @@ export function createAppPackagesHost(
     return state()
   }
 
+  function installedModules(): readonly InstalledApp[] {
+    return installer.list().filter((app) => app.manifest.kind === 'module')
+  }
+
   /** Installed module apps whose files still verify, for the window to import. */
-  function loadable(): readonly LoadableApp[] {
-    return installer.list().flatMap((app) => {
+  async function loadable(): Promise<readonly LoadableApp[]> {
+    await readLoadRevocations(installedModules())
+    return installedModules().flatMap((app) => {
       const entry = app.manifest.module?.entry
       if (app.manifest.kind !== 'module' || !entry || app.manifest.sdk === undefined) return []
       if (adeaRevocation(app.id, app.version) || sourceRevocation(app.source, app.id, app.version))
@@ -1135,7 +1203,9 @@ export function createAppPackagesHost(
   }
 
   /** Starts (or returns) the app's sidecar; resolves once it reported ready, failed or timed out. */
-  function startSidecar(id: string, project?: string): Promise<SidecarState> {
+  async function startSidecar(id: string, project?: string): Promise<SidecarState> {
+    const installed = installer.get(id)
+    if (installed?.manifest.sidecar && !off.has(id)) await readLoadRevocations([installed])
     const app = installer.get(id)
     const sidecar = app?.manifest.sidecar
     if (
@@ -1145,20 +1215,18 @@ export function createAppPackagesHost(
       adeaRevocation(id, app.version) ||
       sourceRevocation(app.source, id, app.version)
     )
-      return Promise.resolve({ status: 'unavailable' })
+      return { status: 'unavailable' }
     if (!isSidecarCommand(sidecar.command))
-      return Promise.resolve({ status: 'failed', message: 'sidecar_command_invalid' })
+      return { status: 'failed', message: 'sidecar_command_invalid' }
     const key = sidecarKey(id, project)
     const existing = sidecars.get(key)
     if (existing && existing.state.status !== 'failed') return existing.ready
-    if (!installer.verify(id).ok)
-      return Promise.resolve({ status: 'failed', message: 'files_changed' })
+    if (!installer.verify(id).ok) return { status: 'failed', message: 'files_changed' }
     let root: string | undefined
     if (sidecar.scope === 'project') {
-      if (!app.grants.includes('project-files') || !project)
-        return Promise.resolve({ status: 'unavailable' })
+      if (!app.grants.includes('project-files') || !project) return { status: 'unavailable' }
       root = options.resolveProjectRoot?.(project)
-      if (!root) return Promise.resolve({ status: 'unavailable' })
+      if (!root) return { status: 'unavailable' }
     }
     const dir = installer.packageDir(app.id, app.version)
     const [entry, ...args] = sidecar.command
@@ -1198,7 +1266,7 @@ export function createAppPackagesHost(
       started = (options.spawn ?? bunSpawn)(argv, { cwd: dir, env })
     } catch (error) {
       record.state = { status: 'failed', message: (error as Error).message }
-      return Promise.resolve(record.state)
+      return record.state
     }
     record.process = started.process
     void started.process.exited.then(() => {
@@ -1254,6 +1322,13 @@ export function createAppPackagesHost(
    * launch waits for them a few seconds at most, and one still starting is left out.
    */
   async function mcpServers(cwd: string | undefined): Promise<readonly AppMcpServer[]> {
+    const relevant = [...agentApps()]
+    for (const record of sidecars.values()) {
+      if (record.root === undefined || !cwd || !cwdWithin(cwd, record.root)) continue
+      const app = installer.get(record.app)
+      if (app?.grants.includes('mcp-server') && !off.has(app.id)) relevant.push(app)
+    }
+    await readLoadRevocations(relevant)
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
       startMcpSidecars(),
@@ -1270,7 +1345,7 @@ export function createAppPackagesHost(
     for (const record of sidecars.values()) {
       if (record.state.status !== 'running') continue
       if (record.root !== undefined) {
-        if (!cwd || !(cwd === record.root || cwd.startsWith(`${record.root}${sep}`))) continue
+        if (!cwd || !cwdWithin(cwd, record.root)) continue
       }
       if (off.has(record.app)) continue
       if (!installer.get(record.app)?.grants.includes('mcp-server')) continue
