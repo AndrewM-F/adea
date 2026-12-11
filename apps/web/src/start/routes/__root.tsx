@@ -1,6 +1,6 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/solid-router'
 import type { JSX } from '@solidjs/web'
-import { appearanceThemeScript } from '@adea-ai/app-framework/appearance-preferences'
+import { ThemeScript } from '@adea-ai/app-framework/appearance-host'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { restoreNativeHistoryScript } from '../../lib/native-history'
@@ -90,14 +90,6 @@ export const Route = createRootRoute({
       { name: 'robots', content: 'noindex, nofollow, noarchive' },
       // The theme-color pair is written in Document: the router keeps one meta per name.
     ],
-    // The no-flash theme script. A route head script, not a child of Document's <head>: the
-    // router emits head scripts after the route's stylesheet links, so the script runs once the
-    // boot stylesheet has loaded and appends the stored theme's own sheet after it. There its
-    // [data-theme] rules win over theme.css at equal specificity, and, appended while the body
-    // has not started, its blocking="render" holds the first frame until the palette arrives.
-    // From <body> the link could not block rendering and the first frames showed the default
-    // palette; as a child of Document's <head> it ran before the boot stylesheet and lost to it.
-    scripts: [{ children: appearanceThemeScript(THEME_STYLESHEETS) }],
   }),
   component: () => <Outlet />,
   shellComponent: Document,
@@ -130,6 +122,8 @@ function Document(props: { children: JSX.Element }) {
       <head>
         {/* Also renders Solid's hydration bookkeeping, without which the client cannot hydrate. */}
         <HeadContent />
+        {/* A dynamically linked catalogue sheet is render-blocking only from the head. */}
+        <ThemeScript {...THEME_STYLESHEETS} />
         {/* Not route head meta: the router de-duplicates metas by name, which
             dropped the light variant. */}
         <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />

@@ -592,60 +592,102 @@ test.describe('App Library navigation', () => {
   })
 })
 
-test('a saved catalogue theme paints from the stylesheet and never flashes while the catalogue loads', async ({
-  page,
-}) => {
-  const saved = JSON.stringify({
-    version: 2,
+for (const { mode, theme, background, cssAccent, hydratedAccent } of [
+  {
     mode: 'dark',
-    lightThemeId: 'adea-light',
-    darkThemeId: 'catppuccin-mocha',
-    terminalThemeId: 'theme',
-    accent: 'violet',
-    surface: 'opaque',
-    reduceTransparency: false,
-  })
-  await page.addInitScript((payload) => {
-    if (sessionStorage.getItem('saved-theme-seeded') === '1') return
-    sessionStorage.setItem('saved-theme-seeded', '1')
-    localStorage.setItem('appearance', payload)
-    // Every frame from the first one records what the page is painted with, so a
-    // frame on the default theme while the catalogue is in flight is a failure.
-    const frames: string[] = []
-    ;(window as unknown as { themeFrames: string[] }).themeFrames = frames
-    const record = () => {
+    theme: 'catppuccin-mocha',
+    background: 'oklch(0.2429 0.0304 283.91)',
+    cssAccent: 'oklch(0.709 0.1592 293.54)',
+    hydratedAccent: '#a78bfa',
+  },
+  {
+    mode: 'light',
+    theme: 'catppuccin-latte',
+    background: 'oklch(0.9578 0.0058 264.53)',
+    cssAccent: 'oklch(0.4907 0.2412 292.58)',
+    hydratedAccent: '#6d28d9',
+  },
+]) {
+  test(`a saved ${mode} catalogue theme is correct on the first contentful paint`, async ({
+    page,
+  }) => {
+    const saved = JSON.stringify({
+      version: 2,
+      mode,
+      lightThemeId: mode === 'light' ? theme : 'adea-light',
+      darkThemeId: mode === 'dark' ? theme : 'adea-dark',
+      terminalThemeId: 'theme',
+      accent: 'violet',
+      surface: 'opaque',
+      reduceTransparency: false,
+    })
+    type ThemePaint = { at: number; background: string; primary: string }
+    type ThemeWindow = Window & { firstThemePaint?: ThemePaint }
+    await page.addInitScript((payload) => {
+      if (sessionStorage.getItem('saved-theme-seeded') === '1') return
+      sessionStorage.setItem('saved-theme-seeded', '1')
+      localStorage.setItem('appearance', payload)
+      // The unbundled dev server can exceed the browser's default 250-resource buffer.
+      performance.setResourceTimingBufferSize(5_000)
+      const observer = new PerformanceObserver((list) => {
+        const paint = list.getEntries().find((entry) => entry.name === 'first-contentful-paint')
+        if (!paint) return
+        const style = getComputedStyle(document.documentElement)
+        ;(window as ThemeWindow).firstThemePaint = {
+          at: paint.startTime,
+          background: style.getPropertyValue('--background').trim(),
+          primary: style.getPropertyValue('--primary').trim(),
+        }
+        observer.disconnect()
+      })
+      observer.observe({ type: 'paint', buffered: true })
+    }, saved)
+    let stylesheetRequests = 0
+    await page.route(`**/themes/*/${theme}.css`, async (route) => {
+      stylesheetRequests += 1
+      const response = await route.fetch()
+      // Make a fallback paint observable even on a warm or very fast runner.
+      await new Promise((done) => setTimeout(done, 350))
+      await route.fulfill({ response })
+    })
+    const catalogueRequests: string[] = []
+    page.on('request', (request) => {
+      if (/theme-catalogue/.test(request.url())) catalogueRequests.push(request.url())
+    })
+    await page.goto('/?view=agent')
+    await expect(page.getByRole('main')).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    await expect.poll(() => catalogueRequests.length).toBeGreaterThan(0)
+    await expect
+      .poll(() => page.evaluate(() => (window as ThemeWindow).firstThemePaint))
+      .toMatchObject({ background })
+    const rendered = await page.evaluate((id) => {
       const root = document.documentElement
-      if (root.dataset.theme) {
-        frames.push(
-          `${root.dataset.theme}|${getComputedStyle(root).getPropertyValue('--background').trim()}`
-        )
+      const style = getComputedStyle(root)
+      const sheet = performance
+        .getEntriesByType('resource')
+        .find((entry) => new URL(entry.name).pathname.endsWith(`/${id}.css`)) as
+        | PerformanceResourceTiming
+        | undefined
+      return {
+        firstPaint: (window as ThemeWindow).firstThemePaint?.at ?? -1,
+        firstAccent: (window as ThemeWindow).firstThemePaint?.primary,
+        sheetReady: sheet?.responseEnd ?? Infinity,
+        background: style.getPropertyValue('--background').trim(),
+        primary: style.getPropertyValue('--primary').trim(),
+        stored: localStorage.getItem('appearance'),
+        inlineCard: root.style.getPropertyValue('--card').trim(),
       }
-      requestAnimationFrame(record)
-    }
-    requestAnimationFrame(record)
-  }, saved)
-  const catalogueRequests: string[] = []
-  page.on('request', (request) => {
-    if (/theme-catalogue/.test(request.url())) catalogueRequests.push(request.url())
+    }, theme)
+    expect(rendered.firstPaint).toBeGreaterThanOrEqual(rendered.sheetReady)
+    // The provider may already have projected the saved preset when the paint observer runs.
+    // Either representation has to be the selected violet, never the theme's default accent.
+    expect([cssAccent, hydratedAccent]).toContain(rendered.firstAccent)
+    expect([cssAccent, hydratedAccent]).toContain(rendered.primary)
+    expect(rendered).toMatchObject({ background, stored: saved, inlineCard: '' })
+    expect(stylesheetRequests).toBe(1)
   })
-  await page.goto('/?view=agent')
-  await expect(page.getByRole('main')).toBeVisible()
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
-  // The provider fetches the catalogue itself, because the saved selection names a theme
-  // beyond the default pair; nothing else needs to open for it to arrive.
-  await expect.poll(() => catalogueRequests.length).toBeGreaterThan(0)
-  await page.waitForTimeout(500)
-  const frames = await page.evaluate(
-    () => (window as unknown as { themeFrames: string[] }).themeFrames
-  )
-  expect(frames.length).toBeGreaterThan(0)
-  expect(new Set(frames).size).toBe(1)
-  expect(await page.evaluate(() => localStorage.getItem('appearance'))).toBe(saved)
-  // The stylesheet is the palette: the provider adds no catalogue token inline.
-  expect(
-    await page.evaluate(() => document.documentElement.style.getPropertyValue('--card').trim())
-  ).toBe('')
-})
+}
 
 test('a corrupt stored appearance quarantines into the recovery envelope and survives a save', async ({
   page,

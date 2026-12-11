@@ -4,7 +4,19 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { Plugin } from 'vite'
 
-/** The catalogue themes' own sheets, as the published UI package ships them. */
+/**
+ * The hosted palette needs to beat the boot sheet's :root/.dark defaults even when the
+ * render-blocking link comes first. A type selector breaks that tie without beating
+ * .dark[data-accent]. Light palettes restate their accent rules at the same specificity;
+ * scope those overrides so a sheet left loaded cannot affect another theme.
+ */
+function hostedThemeStylesheet(id: string, source: string): string {
+  return source
+    .replace(/^\[data-theme=/gm, 'html$&')
+    .replace(/^\[data-accent=/gm, `html:where([data-theme='${id}'])$&`)
+}
+
+/** The catalogue palettes, scoped to the document for the hosted asset. */
 export function themeStylesheetSources(): ReadonlyMap<string, string> {
   const require = createRequire(import.meta.url)
   const directory = join(dirname(require.resolve('@adea-ai/ui/package.json')), 'src/styles/themes')
@@ -12,10 +24,10 @@ export function themeStylesheetSources(): ReadonlyMap<string, string> {
     .filter((file) => file.endsWith('.css'))
     .toSorted()
   return new Map(
-    files.map((file) => [
-      file.slice(0, -'.css'.length),
-      readFileSync(join(directory, file), 'utf8'),
-    ])
+    files.map((file) => {
+      const id = file.slice(0, -'.css'.length)
+      return [id, hostedThemeStylesheet(id, readFileSync(join(directory, file), 'utf8'))]
+    })
   )
 }
 
