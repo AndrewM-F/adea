@@ -944,6 +944,7 @@ export function createCommandSurface(
         renderer: desktopRendererFor(process.platform),
         origin,
         entries: args?.entries,
+        delta: args?.delta,
       })
     },
     shell_open_external: (args) => {

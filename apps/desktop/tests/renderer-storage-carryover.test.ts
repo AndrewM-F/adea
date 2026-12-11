@@ -11,6 +11,7 @@ import {
   rendererStorageCarryOverWindowOptions,
   saveRendererStorageSnapshot,
   wantsRendererStorageSnapshot,
+  type RendererStorageAnswer,
 } from '../shell/src/renderer-storage-carryover'
 
 const ORIGIN = 'http://127.0.0.1:4789'
@@ -82,7 +83,7 @@ describe('renderer storage carry-over', () => {
           origin: ORIGIN,
           entries: { rail: 'wide', theme: 'old', tricky: '</script><script>alert(1)</script>' },
         })
-      ).toEqual({ wanted: true })
+      ).toMatchObject({ wanted: true, delta: 1 })
       expect(rendererStorageCarryOverPreload({ stateDir, renderer: 'cef' })).toBeNull()
 
       const preload = rendererStorageCarryOverPreload({ stateDir, renderer: 'native', now: 1000 })
@@ -159,4 +160,160 @@ describe('renderer storage carry-over', () => {
       const options = rendererStorageCarryOverWindowOptions({ stateDir, renderer: 'native' })
       expect(typeof options.preload).toBe('string')
     }))
+
+  describe('per-key deltas', () => {
+    const cef = { platform: 'darwin', renderer: 'cef', origin: ORIGIN } as const
+    const revisionOf = (answer: RendererStorageAnswer): string => {
+      if (!answer.wanted || !('revision' in answer)) throw new Error('no revision')
+      return answer.revision
+    }
+    const carried = (stateDir: string) =>
+      runPreload(rendererStorageCarryOverPreload({ stateDir, renderer: 'native' }) ?? '')
+
+    test('a delta on the last revision sets and removes keys and names a new revision', () =>
+      withStateDir((stateDir) => {
+        const first = saveRendererStorageSnapshot({
+          ...cef,
+          stateDir,
+          entries: { rail: 'wide', sound: '1', theme: 'dark' },
+        })
+        expect(first).toEqual({ wanted: true, revision: expect.any(String), delta: 1 })
+        const second = saveRendererStorageSnapshot({
+          ...cef,
+          stateDir,
+          delta: {
+            version: 1,
+            baseRevision: revisionOf(first),
+            set: { rail: 'narrow', editor: 'wrap' },
+            remove: ['sound', 'absent'],
+          },
+        })
+        expect(revisionOf(second)).not.toBe(revisionOf(first))
+        // A further delta builds on the new revision.
+        saveRendererStorageSnapshot({
+          ...cef,
+          stateDir,
+          delta: {
+            version: 1,
+            baseRevision: revisionOf(second),
+            set: { theme: 'light' },
+            remove: [],
+          },
+        })
+        expect(carried(stateDir)).toEqual({
+          rail: 'narrow',
+          editor: 'wrap',
+          theme: 'light',
+          [RENDERER_STORAGE_CARRIED_KEY]: '1',
+        })
+      }))
+
+    test('a delta on another revision, version or origin, or on no snapshot, asks for the whole store', () =>
+      withStateDir((stateDir) => {
+        const path = join(stateDir, RENDERER_STORAGE_SNAPSHOT_FILE)
+        const delta = (overrides: Record<string, unknown> = {}) => ({
+          version: 1,
+          baseRevision: 'r0',
+          set: { rail: 'narrow' },
+          remove: [],
+          ...overrides,
+        })
+        expect(saveRendererStorageSnapshot({ ...cef, stateDir, delta: delta() })).toEqual({
+          wanted: true,
+          resync: true,
+        })
+        const revision = revisionOf(
+          saveRendererStorageSnapshot({ ...cef, stateDir, entries: { rail: 'wide' } })
+        )
+        const before = readFileSync(path, 'utf8')
+        for (const answer of [
+          saveRendererStorageSnapshot({ ...cef, stateDir, delta: delta() }),
+          saveRendererStorageSnapshot({
+            ...cef,
+            stateDir,
+            delta: delta({ baseRevision: revision, version: 2 }),
+          }),
+          saveRendererStorageSnapshot({
+            ...cef,
+            stateDir,
+            origin: 'http://127.0.0.1:9999',
+            delta: delta({ baseRevision: revision }),
+          }),
+        ])
+          expect(answer).toEqual({ wanted: true, resync: true })
+        expect(readFileSync(path, 'utf8')).toBe(before)
+
+        // A file an older shell wrote names no revision: no delta applies to it.
+        writeFileSync(
+          path,
+          JSON.stringify({ version: 1, origin: ORIGIN, entries: { rail: 'wide' } })
+        )
+        expect(
+          saveRendererStorageSnapshot({
+            ...cef,
+            stateDir,
+            delta: delta({ baseRevision: revision }),
+          })
+        ).toEqual({ wanted: true, resync: true })
+      }))
+
+    test('an empty delta keeps the file and its revision', () =>
+      withStateDir((stateDir) => {
+        const path = join(stateDir, RENDERER_STORAGE_SNAPSHOT_FILE)
+        const revision = revisionOf(
+          saveRendererStorageSnapshot({ ...cef, stateDir, entries: { rail: 'wide' } })
+        )
+        const before = readFileSync(path, 'utf8')
+        expect(
+          saveRendererStorageSnapshot({
+            ...cef,
+            stateDir,
+            delta: { version: 1, baseRevision: revision, set: {}, remove: [] },
+          })
+        ).toEqual({ wanted: true, revision, delta: 1 })
+        expect(readFileSync(path, 'utf8')).toBe(before)
+      }))
+
+    test('a malformed delta, or one that breaks the bounds once applied, is refused', () =>
+      withStateDir((stateDir) => {
+        const revision = revisionOf(
+          saveRendererStorageSnapshot({
+            ...cef,
+            stateDir,
+            entries: { a: 'x'.repeat(3 * 1024 * 1024) },
+          })
+        )
+        for (const bad of [
+          null,
+          { version: 1, baseRevision: revision, set: { a: 1 }, remove: [] },
+          { version: 1, baseRevision: revision, set: {}, remove: [1] },
+          { version: 1, baseRevision: revision, set: {} },
+          { version: '1', baseRevision: revision, set: {}, remove: [] },
+          {
+            version: 1,
+            baseRevision: revision,
+            set: { [RENDERER_STORAGE_CARRIED_KEY]: '1' },
+            remove: [],
+          },
+          {
+            version: 1,
+            baseRevision: revision,
+            set: { b: 'y'.repeat(3 * 1024 * 1024) },
+            remove: [],
+          },
+        ])
+          expect(() => saveRendererStorageSnapshot({ ...cef, stateDir, delta: bad })).toThrow(
+            'invalid renderer storage'
+          )
+      }))
+
+    test('a renderer that sends only whole stores keeps working, and its last store is kept', () =>
+      withStateDir((stateDir) => {
+        for (const rail of ['wide', 'narrow'])
+          expect(
+            saveRendererStorageSnapshot({ ...cef, stateDir, entries: { rail } })
+          ).toMatchObject({ wanted: true })
+        expect(carried(stateDir)).toEqual({ rail: 'narrow', [RENDERER_STORAGE_CARRIED_KEY]: '1' })
+      }))
+  })
 })
