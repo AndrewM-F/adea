@@ -14,6 +14,7 @@ import { publicFontAssetDirectories } from './start/public-font-assets.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { lucideDevShimCheck } from './start/lucide-dev-shim-check.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
+import { themeStylesheets } from './start/theme-stylesheets.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')
@@ -189,6 +190,7 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
       watch: ['start/lucide-solid-dev-shim.tsx'],
       check: lucideDevShimCheck(root),
     }),
+    themeStylesheets(),
     protectClientGraph(),
   ],
 })

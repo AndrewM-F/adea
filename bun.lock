@@ -5,7 +5,7 @@
     "": {
       "name": "adea",
       "devDependencies": {
-        "@adea-ai/app-framework": "0.78.0",
+        "@adea-ai/app-framework": "0.78.5",
         "@adea-ai/ui": "0.179.4",
         "@babel/core": "^8.1.0",
         "@babel/parser": "^8.1.0",
@@ -34,7 +34,7 @@
       "version": "0.155.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
-        "@adea-ai/app-framework": "0.78.0",
+        "@adea-ai/app-framework": "0.78.5",
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
         "@adea-ai/runtime-gateway-protocol": "1.19.6",
@@ -65,7 +65,7 @@
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
-        "@adea-ai/app-framework": "0.78.0",
+        "@adea-ai/app-framework": "0.78.5",
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/audio": "workspace:*",
         "@adea-ai/auth": "workspace:*",
@@ -259,7 +259,7 @@
         "solid-js": "2.0.4",
       },
       "devDependencies": {
-        "@adea-ai/app-framework": "0.78.0",
+        "@adea-ai/app-framework": "0.78.5",
         "@solidjs/vite-plugin": "3.0.1",
         "vite": "^8.3.7",
       },
@@ -287,7 +287,7 @@
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
-        "@adea-ai/app-framework": "0.78.0",
+        "@adea-ai/app-framework": "0.78.5",
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/audio": "workspace:*",
         "@adea-ai/data": "workspace:*",
@@ -338,7 +338,7 @@
 
     "@adea-ai/app-core": ["@adea-ai/app-core@workspace:packages/app-core"],
 
-    "@adea-ai/app-framework": ["@adea-ai/app-framework@0.78.0", "", { "dependencies": { "@adea-ai/voice": "0.8.24", "tar": "^8.0.0" }, "peerDependencies": { "@adea-ai/ui": "^0.178.0", "@lucide/solid": "^1.77.0", "@solidjs/web": "^2.0.3", "solid-js": "^2.0.3" }, "bin": { "adea-cef-helper": "dist/cli/cef-helper-cli.js", "create-adea-app": "dist/cli/create-application-cli.js", "adea-cut-release": "dist/cli/release-cut-cli.js", "adea-publish-arch": "dist/cli/release-arch-cli.js", "adea-release-step": "dist/cli/release-step-cli.js", "adea-sign-release": "dist/cli/release-sign-cli.js", "adea-developer-app": "dist/cli/developer-app-cli.js", "adea-desktop-release": "ci/desktop-release.sh", "adea-promote-release": "dist/cli/release-promote-cli.js", "adea-publish-release": "dist/cli/release-publish-cli.js", "adea-finalize-release": "dist/cli/release-finalize-cli.js", "adea-toolchain-identity": "dist/cli/toolchain-identity-cli.js", "adea-plan-release-assets": "dist/cli/release-assets-plan-cli.js", "adea-update-app-framework": "dist/cli/framework-update-cli.js", "adea-verify-macos-signing": "dist/cli/macos-signing-cli.js", "adea-patch-windows-runtime": "dist/cli/windows-runtime-patch-cli.js", "adea-build-windows-installer": "dist/cli/windows-installer-build-cli.js", "adea-sign-release-descriptors": "dist/cli/release-descriptor-staging-cli.js", "adea-patch-electrobun-shortcuts": "dist/cli/electrobun-shortcut-patch-cli.js" } }, "sha512-dxNrXKOv6p2P+HcDDP5SNi+h1gGc4VXA4Nh4CKKmf2nbC/yG12TOjzV1yvFumeDZJUXhlYJ/BW+GreCW4gJt9g=="],
+    "@adea-ai/app-framework": ["@adea-ai/app-framework@0.78.5", "", { "dependencies": { "@adea-ai/voice": "0.8.24", "tar": "^8.0.0" }, "peerDependencies": { "@adea-ai/ui": "^0.179.2", "@lucide/solid": "^1.77.0", "@solidjs/web": "^2.0.3", "solid-js": "^2.0.3" }, "bin": { "adea-cef-helper": "dist/cli/cef-helper-cli.js", "create-adea-app": "dist/cli/create-application-cli.js", "adea-cut-release": "dist/cli/release-cut-cli.js", "adea-publish-arch": "dist/cli/release-arch-cli.js", "adea-release-step": "dist/cli/release-step-cli.js", "adea-sign-release": "dist/cli/release-sign-cli.js", "adea-developer-app": "dist/cli/developer-app-cli.js", "adea-desktop-release": "ci/desktop-release.sh", "adea-promote-release": "dist/cli/release-promote-cli.js", "adea-publish-release": "dist/cli/release-publish-cli.js", "adea-finalize-release": "dist/cli/release-finalize-cli.js", "adea-toolchain-identity": "dist/cli/toolchain-identity-cli.js", "adea-plan-release-assets": "dist/cli/release-assets-plan-cli.js", "adea-update-app-framework": "dist/cli/framework-update-cli.js", "adea-verify-macos-signing": "dist/cli/macos-signing-cli.js", "adea-patch-windows-runtime": "dist/cli/windows-runtime-patch-cli.js", "adea-build-windows-installer": "dist/cli/windows-installer-build-cli.js", "adea-sign-release-descriptors": "dist/cli/release-descriptor-staging-cli.js", "adea-patch-electrobun-shortcuts": "dist/cli/electrobun-shortcut-patch-cli.js" } }, "sha512-fbQGUtXLHXlo3PO/NYkbTXNHRlcdj7hkMxOYBcnq7Eb/lYqi7CWbJmcbKxOqB245TcXmymkM6bitYDgvmzCPPw=="],
 
     "@adea-ai/app-framework-release-tools": ["@adea-ai/app-framework-release-tools@0.16.5", "", { "dependencies": { "@aws-sdk/client-s3": "3.1185.0", "effect": "4.2.0", "tar": "^8.0.0" }, "bin": { "adea-release": "dist/cli.js" } }, "sha512-ygOuXA7MDTOx3SKACAP6AFK5579RNo3NdAC/uUKKNXcBSq5/EgMh2i0L1QmbDf5PQfQrC83Y0ACahEGCu4Kfvw=="],
 

@@ -10,6 +10,7 @@ import {
 import { installTooltipStyle } from '@adea-ai/workspace-ui/tooltip-style'
 import { onCleanup } from 'solid-js'
 import { WorkspaceEntry } from '../components/workspace-entry'
+import { THEME_STYLESHEETS } from '../lib/theme-stylesheets'
 import { parseWorkspaceSearch } from './search-codec.ts'
 import { workspaceSelection } from './workspace-selection.ts'
 
@@ -36,7 +37,7 @@ export default function WorkspaceMount() {
     },
   }
   return (
-    <ThemeProvider>
+    <ThemeProvider {...THEME_STYLESHEETS}>
       <AgentHqQueryProvider>
         <SoundProvider>
           <WorkspaceEntry

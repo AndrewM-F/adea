@@ -83,6 +83,7 @@
           "__ADEA_NAVIGATION_START__",
           "__ADEA_RELEASE__",
           "__ADEA_THEME_LIBRARY__",
+          "__ADEA_THEME_STYLESHEET_HREF__",
           "__adeaAgentSim",
           "__adeaDesktop",
           "__adeaScmChurn",

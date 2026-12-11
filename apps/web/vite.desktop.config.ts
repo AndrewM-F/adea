@@ -23,6 +23,7 @@ import {
 import { PUBLIC_ENV_NAMES } from './start/client-policy.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
+import { themeStylesheets } from './start/theme-stylesheets.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 type ChunkNaming = {
@@ -225,6 +226,7 @@ export default defineConfig(({ command, mode }) => {
       trimZodLocales(),
       betterAuthBrowserEnv(),
       adeaTailwindSources(root),
+      themeStylesheets(),
       protectClientGraph(),
       clientAssets.plugin,
     ],
