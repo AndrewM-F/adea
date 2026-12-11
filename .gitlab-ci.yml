@@ -16,6 +16,9 @@ include:
   - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
     ref: ef5cc9fb432a9df1bd1682b886f26ff8474364a1
     file: templates/factory-route.yml
+  - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
+    ref: c24836215def6beb8a9052ea4c1e63b828814cb2
+    file: templates/release.yml
 
 workflow:
   auto_cancel:
