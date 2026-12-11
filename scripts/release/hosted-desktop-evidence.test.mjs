@@ -10,10 +10,7 @@ import {
   verifyGitlabTag,
   verifyGitlabAdmission,
 } from './hosted-desktop-evidence.mjs'
-import {
-  previewExpiresAt,
-  previewReleasePolicy,
-} from '../../apps/desktop/scripts/github-release-config.mjs'
+import { previewReleasePolicy } from '../../apps/desktop/scripts/github-release-config.mjs'
 import { assertCiphertextOutput } from './hosted-desktop-transport.mjs'
 
 const source = 'a'.repeat(40)
@@ -112,7 +109,6 @@ test('only the completed required admission job can start a hosted build', async
     qualificationPipelineId: 15,
     artifactRecipient: 'age1pq1' + 'q'.repeat(1952),
     releasePolicy: previewReleasePolicy,
-    previewExpiresAt,
   }
   const fake =
     (jobs, run = pipeline, evidence = receipt) =>
@@ -123,11 +119,14 @@ test('only the completed required admission job can start a hosted build', async
       }
       return Response.json(url.includes('/jobs?') ? jobs : run)
     }
-  const before = Date.parse('2026-12-10T17:00:00Z')
-  expect(await verifyGitlabAdmission(identity, fake([job]), before)).toEqual(receipt)
-  await expect(
-    verifyGitlabAdmission(identity, fake([job]), Date.parse(previewExpiresAt))
-  ).rejects.toThrow('expired')
+  expect(await verifyGitlabAdmission(identity, fake([job]))).toEqual(receipt)
+  for (const refused of [
+    { ...receipt, releasePolicy: 'stable' },
+    { ...receipt, previewExpiresAt: '2026-12-11T22:00:00Z' },
+  ])
+    await expect(verifyGitlabAdmission(identity, fake([job], pipeline, refused))).rejects.toThrow(
+      'authorization is absent'
+    )
   for (const invalid of [
     { ...receipt, pipelineId: 8 },
     { ...receipt, jobId: 102 },

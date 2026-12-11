@@ -1,4 +1,5 @@
-// The owner-approved, one-night exception. Never use Daily publication or stable discovery.
+// The unsigned GitHub preview route. Never use Daily publication or stable discovery. It carries
+// no time window: the daily release is authorized by fleet qualification of its exact commit.
 import { createHash, createPrivateKey } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -6,8 +7,6 @@ import { dirname, join, resolve } from 'node:path'
 
 const repo = 'AndrewM-F/adea'
 const policy = 'github-unsigned-preview'
-const expires = '2026-12-11T22:00:00Z'
-const windowStart = Date.parse('2026-12-10T15:00:00Z')
 const sha = /^[0-9a-f]{40}$/
 const hash = /^[0-9a-f]{64}$/
 const version = /^v(?:0|[1-9]\d{0,9})\.(?:0|[1-9]\d{0,9})\.(?:0|[1-9]\d{0,9})$/
@@ -24,7 +23,7 @@ const check = (condition, error) => {
 }
 const id = (value) => Number.isSafeInteger(value) && value > 0
 
-export function authorizePreview(env, admission, intake, now = Date.now()) {
+export function authorizePreview(env, admission, intake) {
   const { CI_COMMIT_TAG: tag, CI_COMMIT_SHA: source, CI_PIPELINE_ID: pipeline } = env
   check(
     env.GITLAB_CI === 'true' &&
@@ -37,7 +36,6 @@ export function authorizePreview(env, admission, intake, now = Date.now()) {
       id(Number(pipeline)),
     'Requires the dedicated protected Adea GitLab tag job'
   )
-  check(now >= windowStart && now < Date.parse(expires), 'Unsigned preview approval is not active')
   check(
     admission?.schema === 'adea/hosted-desktop-admission/v1' &&
       admission.app === 'adea' &&
@@ -49,7 +47,7 @@ export function authorizePreview(env, admission, intake, now = Date.now()) {
       admission.qualification === 'passed' &&
       id(admission.qualificationPipelineId) &&
       admission.releasePolicy === policy &&
-      admission.previewExpiresAt === expires,
+      !Object.hasOwn(admission, 'previewExpiresAt'),
     'Missing exact protected unsigned-preview admission'
   )
   check(
@@ -239,7 +237,7 @@ export async function stagePreview(context, directory, scratch, signer, config, 
 export async function publishPreview({ context, prepared, gh, publicRead, upload, active }) {
   const { tag, source, pipeline } = context
   const marker = `<!-- adea-gitlab-unsigned-preview:${source}:${pipeline} -->`
-  const body = `One-time Adea desktop preview. macOS installers are not Developer ID-signed/notarized; Windows has no Authenticode signature. Verify the installer independently before use. This is not a Stable release.\n\n${marker}`
+  const body = `Adea desktop preview. macOS installers are not Developer ID-signed/notarized; Windows has no Authenticode signature. Verify the installer independently before use. This is not a Stable release.\n\n${marker}`
   const expected = new Map(prepared.assets.map((asset) => [asset.name, asset]))
   check(
     expected.size === prepared.assets.length && expected.size < 100,

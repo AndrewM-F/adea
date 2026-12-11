@@ -14,7 +14,7 @@ import {
 } from './hosted-desktop-evidence.mjs'
 
 // Hosted control from Test Suite !1101, commit f58251afb36bfb4f0a1919dbecd2f59ecd53ada8.
-// The hosted control also includes the approved December 8 preview expiry extension.
+// The hosted control carries no preview time window (the route marker and bindings are unchanged).
 // hosted_desktop_release.py also accepts the .tar.gz command-line archive on Windows (Test Suite fix(hosted)).
 // Envelope and age pins are unchanged from !1093.
 const vendor = fileURLToPath(new URL('./vendor/hosted-desktop/', import.meta.url))
@@ -22,7 +22,7 @@ const envelope = 'hosted_release_envelope.py'
 const pins = 'hosted-release-age.json'
 const sourcePins = {
   [envelope]: '51c79a8a639c2c4bc0251e74bafcb2fdfb250c00a7c69dfeeffdd3bbb4d05fcd',
-  'hosted_desktop_release.py': '9127f2999af2eda99f22d0aa86f177086cefa9c191cf2329e375afacadacd0aa',
+  'hosted_desktop_release.py': '024dc806bbce65d26a63803073649cf2916fc658dd853abf57e38326bb735fd1',
   [pins]: 'a14354df43a877b160ddd759d9c8085ffc812d35abcbb4133475d8caab05343e',
 }
 
