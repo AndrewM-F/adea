@@ -34,6 +34,16 @@ type Input = Readonly<{
    * answer is a refusal; after dispatch it is ignored, so the real answer is always reported.
    */
   signal?: AbortSignal
+  /**
+   * The harness family to start (the launch menu's pick for a new pane) instead of the person's
+   * default. The remembered model rides along only when it was chosen for that same harness.
+   */
+  harness?: string
+  /**
+   * Start it next to the session's running agent, in its own terminal and conversation, rather
+   * than being answered with the running one (`dev.session.launchHarness` `alongside`).
+   */
+  alongside?: true
 }>
 
 const TOO_LONG: DevHarnessTerminalLaunch = { ok: false, message: 'it took too long' }
@@ -129,17 +139,20 @@ export async function launchDefaultHarnessTerminal(
   const facts = known ?? (await beforeAbort(readFacts(prepared), signal))
   if (facts === aborted) return TOO_LONG
   const remembered = input.selection ?? launchSelectionMemory().last
-  const preferred = preferredInstallation(facts.installations)
+  const wanted = input.harness ?? preferredInstallation(facts.installations)?.family
   const choice = deviceLaunchChoice(
     facts.installations,
-    preferred && remembered.harnessId === preferred.family
+    wanted !== undefined && remembered.harnessId === wanted
       ? remembered
-      : preferred
-        ? { harnessId: preferred.family }
+      : wanted !== undefined
+        ? { harnessId: wanted }
         : {}
   )
   if (!choice)
     return { ok: false, message: 'no harness is installed on this machine', noHarness: true }
+  // A harness asked for by name starts as itself or not at all, never as another one.
+  if (input.harness !== undefined && choice.installation.family !== input.harness)
+    return { ok: false, message: `${input.harness} is not installed on this machine` }
 
   // The launch is fenced on the session's generation, read fresh: it was just created.
   const listed = await beforeAbort(
@@ -174,6 +187,7 @@ export async function launchDefaultHarnessTerminal(
         ...(choice.modelId ? { modelId: choice.modelId } : {}),
         // Always the terminal: this is the CLI, even for a harness that also speaks ACP.
         attachTerminal: true,
+        ...(input.alongside ? { alongside: true } : {}),
       },
       resource: {
         kind: 'runtime_session',

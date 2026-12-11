@@ -14,7 +14,8 @@ export function filteredTranscriptText(text: string): string {
       '[secret redacted]'
     )
     .replace(/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@]+@/gi, '$1[secret redacted]@')
-    .replace(/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s`"']+/g, '[private path]')
+    // A path keeps its place under the home folder; only the account's own name is left out.
+    .replace(/(?:\/Users\/|\/home\/)[^\s/`"']+|[A-Za-z]:\\Users\\[^\s\\`"']+/g, '~')
   let safe = ''
   for (const char of filtered) {
     const code = char.codePointAt(0)!

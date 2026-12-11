@@ -64,6 +64,16 @@ export type NativeTranscriptItem =
   | Readonly<{ kind: 'user'; id: string; text: string }>
   /** An ACP-shaped update the event producer reads (text, tool calls, the turn's end). */
   | Readonly<{ kind: 'update'; update: Readonly<Record<string, unknown>> }>
+  /**
+   * Reasoning the harness showed in its own TUI (Claude Code and Pi `thinking` blocks, Gemini
+   * thoughts), whole as the log wrote it. `id` is unique within the log.
+   */
+  | Readonly<{ kind: 'reasoning'; id: string; text: string }>
+  /**
+   * The model and reasoning level the session runs on now, as the log says (Claude Code names both
+   * on every reply; Pi writes a line when either changes). Only sent when one of them changed.
+   */
+  | Readonly<{ kind: 'settings'; modelId?: string; effort?: string }>
 
 type Json = Record<string, unknown>
 
@@ -194,6 +204,35 @@ function contentText(content: unknown): string {
     .join('\n\n')
 }
 
+/** Reasoning ids a log line may give, made safe for the event contract. */
+function reasoningId(...parts: readonly (string | number)[]): string | undefined {
+  const id = parts
+    .join('.')
+    .replace(/[^a-zA-Z0-9_.:-]/g, '-')
+    .slice(0, 128)
+  return /^[a-zA-Z0-9]/.test(id) ? id : undefined
+}
+
+/** Remembers the model and level last reported, so only a change is sent on. */
+function settingsTracker(): (modelId?: string, effort?: string) => NativeTranscriptItem[] {
+  let model: string | undefined
+  let level: string | undefined
+  return (modelId, effort) => {
+    const nextModel = modelId && modelId.length <= 256 ? modelId : model
+    const nextLevel = effort && effort.length <= 32 ? effort : level
+    if (nextModel === model && nextLevel === level) return []
+    model = nextModel
+    level = nextLevel
+    return [
+      {
+        kind: 'settings',
+        ...(model !== undefined ? { modelId: model } : {}),
+        ...(level !== undefined ? { effort: level } : {}),
+      },
+    ]
+  }
+}
+
 /** A tool result's output as text (Claude: a string or text blocks). */
 function toolOutput(content: unknown): string | undefined {
   const text = contentText(content)
@@ -246,6 +285,7 @@ function geminiMapper(now: () => number = Date.now): NativeTranscriptMapper {
   const users = new Set<string>()
   const started = new Set<string>()
   const ended = new Set<string>()
+  const thoughtsSeen = new Set<string>()
   let pendingEnd: { id: string; at: number } | undefined
 
   const settle = (force: boolean): NativeTranscriptItem[] => {
@@ -341,6 +381,20 @@ function geminiMapper(now: () => number = Date.now): NativeTranscriptMapper {
             },
           })
       }
+      // Thoughts are written whole as the reply grows; each is shown once.
+      const thoughtList = Array.isArray(entry['thoughts']) ? entry['thoughts'] : []
+      for (const [index, thought] of thoughtList.entries()) {
+        if (!isRecord(thought)) continue
+        const subject = typeof thought['subject'] === 'string' ? thought['subject'].trim() : ''
+        const description =
+          typeof thought['description'] === 'string' ? thought['description'].trim() : ''
+        const text =
+          subject && description ? `**${subject}**\n\n${description}` : subject || description
+        const thoughtId = reasoningId(id, index)
+        if (!text || !thoughtId || thoughtsSeen.has(thoughtId)) continue
+        thoughtsSeen.add(thoughtId)
+        items.push({ kind: 'reasoning', id: thoughtId, text })
+      }
       const calls = Array.isArray(entry['toolCalls']) ? entry['toolCalls'] : []
       let callOpen = false
       for (const call of calls) {
@@ -392,6 +446,9 @@ function geminiMapper(now: () => number = Date.now): NativeTranscriptMapper {
 function claudeMapper(): NativeTranscriptMapper {
   // The end of the turn the newest assistant message announced, held until another line or quiet.
   let pendingEnd: string | undefined
+  const settings = settingsTracker()
+  // Thinking blocks already seen per message, for their ids.
+  const thoughts = new Map<string, number>()
   // Text blocks already seen per message, so a second block is set apart from the first.
   const textBlocks = new Map<string, number>()
   const settle = (): NativeTranscriptItem[] => {
@@ -417,6 +474,14 @@ function claudeMapper(): NativeTranscriptMapper {
       if (type === 'assistant') {
         const messageId = typeof message['id'] === 'string' ? message['id'] : undefined
         const items: NativeTranscriptItem[] = []
+        // Every reply names the model and level it ran on; `<synthetic>` is Claude's own notice.
+        const model = message['model']
+        items.push(
+          ...settings(
+            typeof model === 'string' && !model.startsWith('<') ? model : undefined,
+            typeof entry['effort'] === 'string' ? entry['effort'] : undefined
+          )
+        )
         // A block of a new message ends the turn the earlier one closed (never the case in a
         // well-formed log, but a turn is never left open on a line that disagrees).
         if (pendingEnd !== undefined && messageId !== undefined && !textBlocks.has(messageId))
@@ -424,7 +489,18 @@ function claudeMapper(): NativeTranscriptMapper {
         const content = Array.isArray(message['content']) ? message['content'] : []
         for (const block of content) {
           if (!isRecord(block)) continue
-          if (block['type'] === 'text' && typeof block['text'] === 'string' && block['text']) {
+          if (block['type'] === 'thinking' && typeof block['thinking'] === 'string') {
+            // A model that keeps its reasoning private writes the block with no text.
+            const thought = block['thinking'].trim()
+            const seen = messageId ? (thoughts.get(messageId) ?? 0) : 0
+            if (messageId) thoughts.set(messageId, seen + 1)
+            const id = messageId ? reasoningId(messageId, seen) : undefined
+            if (thought && id) items.push({ kind: 'reasoning', id, text: thought })
+          } else if (
+            block['type'] === 'text' &&
+            typeof block['text'] === 'string' &&
+            block['text']
+          ) {
             const seen = messageId ? (textBlocks.get(messageId) ?? 0) : 0
             if (messageId) textBlocks.set(messageId, seen + 1)
             items.push({
@@ -492,6 +568,7 @@ function claudeMapper(): NativeTranscriptMapper {
 }
 
 function piMapper(): NativeTranscriptMapper {
+  const settings = settingsTracker()
   return {
     settle: () => [],
     line(text) {
@@ -501,7 +578,17 @@ function piMapper(): NativeTranscriptMapper {
       } catch {
         return []
       }
-      if (!isRecord(entry) || entry['type'] !== 'message' || !isRecord(entry['message'])) return []
+      if (!isRecord(entry)) return []
+      // Pi writes the session's model and thinking level when it starts and whenever they change.
+      if (entry['type'] === 'model_change')
+        return typeof entry['provider'] === 'string' && typeof entry['modelId'] === 'string'
+          ? settings(`${entry['provider']}/${entry['modelId']}`)
+          : []
+      if (entry['type'] === 'thinking_level_change')
+        return typeof entry['thinkingLevel'] === 'string'
+          ? settings(undefined, entry['thinkingLevel'])
+          : []
+      if (entry['type'] !== 'message' || !isRecord(entry['message'])) return []
       const id = typeof entry['id'] === 'string' ? entry['id'] : undefined
       const message = entry['message']
       const role = message['role']
@@ -529,11 +616,19 @@ function piMapper(): NativeTranscriptMapper {
       }
       if (role !== 'assistant') return []
       const items: NativeTranscriptItem[] = []
+      if (typeof message['provider'] === 'string' && typeof message['model'] === 'string')
+        items.push(...settings(`${message['provider']}/${message['model']}`))
       const content = Array.isArray(message['content']) ? message['content'] : []
       let texts = 0
-      for (const block of content) {
+      let thoughts = 0
+      for (const [index, block] of content.entries()) {
         if (!isRecord(block)) continue
-        if (block['type'] === 'text' && typeof block['text'] === 'string' && block['text']) {
+        if (block['type'] === 'thinking' && typeof block['thinking'] === 'string') {
+          const said = block['thinking'].trim()
+          const reasoning = id ? reasoningId(id, thoughts) : reasoningId('pi', index)
+          thoughts += 1
+          if (said && reasoning) items.push({ kind: 'reasoning', id: reasoning, text: said })
+        } else if (block['type'] === 'text' && typeof block['text'] === 'string' && block['text']) {
           items.push({
             kind: 'update',
             update: {

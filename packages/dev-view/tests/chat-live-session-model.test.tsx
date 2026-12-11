@@ -14,6 +14,7 @@ const { transcriptWindow } = await import('../src/chat/model/transcript')
 const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
 const { resetTuiTurns } = await import('../src/chat/tui-conversation')
 const { sessionTerminalRun } = await import('../src/chat/model/terminal-run')
+const { liveModelLabel } = await import('../src/chat/live-session-controls')
 const { liveEffortCommand, liveModelCommand, liveSessionTakesChanges } =
   await import('../src/chat/model/live-session-commands')
 
@@ -87,6 +88,9 @@ const terminalLaunch: RuntimeEvent[] = [
   native(8, 'turn.result', { messageId: 'msg_2', summary: 'end_turn' }),
 ]
 const identity = { runtimeSessionId: 'session-a', generation: 2 }
+/** Facts the host recorded after the launch (the model and level the harness's log reports). */
+let later: RuntimeEvent[] = []
+const windowEvents = () => [...terminalLaunch, ...later]
 
 const conversation = {
   runtimeSessionId: 'session-a',
@@ -104,14 +108,14 @@ const conversation = {
   draft: '',
   draftBlocks: [],
   get events() {
-    return terminalLaunch
+    return windowEvents()
   },
   retention: { maxEvents: 1_000, complete: true },
 }
 
 const model = {
   openTranscript: async () => ({
-    state: () => transcriptWindow(terminalLaunch, { ...identity, fromSequence: '1', limit: 1_000 }),
+    state: () => transcriptWindow(windowEvents(), { ...identity, fromSequence: '1', limit: 1_000 }),
     subscribe: () => () => {},
     deliveredThrough: () => undefined,
     loadOlder: async () => {},
@@ -189,6 +193,7 @@ let cleanup: (() => void)[] = []
 afterEach(() => {
   for (const step of cleanup.splice(0)) step()
   resetTuiTurns()
+  later = []
 })
 
 function mount() {
@@ -266,4 +271,27 @@ test('the composer shows the live session model and level, and a pick types it i
   expect(cli.written).toEqual(['/effort max', '\r'])
   // The pill follows the change (a new trigger once it can be changed again).
   await until(() => group.querySelector('[aria-label="Reasoning: Max"]') !== null)
+})
+
+test("the pills show what the harness's own log says it runs on, over the launch facts", async () => {
+  later = [event(9, 'run.settings_observed', { modelId: 'claude-opus-5-5', effort: 'xhigh' })]
+  expect(sessionTerminalRun(windowEvents(), identity)).toMatchObject({
+    modelId: 'sonnet',
+    effort: 'high',
+    observedModelId: 'claude-opus-5-5',
+    observedEffort: 'xhigh',
+  })
+  expect(liveModelLabel('claude-opus-5-5')).toBe('Claude Opus 5.5')
+  expect(liveModelLabel('anthropic/claude-sonnet-4-5-20250929')).toBe('Claude Sonnet 4.5')
+  const cli = fakeCli(() => 'ok')
+  cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-live-model]') !== null)
+  const group = host.querySelector('[data-chat-live-model]')!
+  await until(() => group.querySelector('[aria-label="Model: Claude Opus 5.5"]') !== null)
+  expect(group.querySelector('[aria-label="Reasoning: Extra high"]')).not.toBeNull()
+  // A live session's composer never offers to launch another one.
+  expect(host.querySelector('[aria-label="Resolve & launch"]')).toBeNull()
+  // The host's note that it follows the log is not a line in the conversation.
+  expect(host.textContent).not.toContain('transcript reference')
 })

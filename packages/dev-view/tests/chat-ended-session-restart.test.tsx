@@ -171,7 +171,7 @@ test('chat for a terminal session whose CLI exited offers Start again and keeps 
     expect(text).not.toContain('Chat is unavailable while the runtime is completed.')
     expect(view.host.querySelector('textarea')?.disabled).toBe(false)
 
-    view.button('Show terminal')!.click()
+    view.button('Show Agent TUI')!.click()
     expect(view.jumped()).toBe(1)
 
     view.button('Start again')!.click()

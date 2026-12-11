@@ -61,7 +61,7 @@ describe('chat surface presentation', () => {
     // kind; its raw payload never becomes content. Credential events are the
     // one exclusion.
     expect(rows).toHaveLength(3)
-    expect(rows[0]?.text).toContain('[private path]')
+    expect(rows[0]?.text).toContain('~/private/project')
     expect(rows[0]?.text).toContain('[secret redacted]')
     expect(rows[0]?.text).not.toContain('supersecret')
     expect(rows[1]?.role).toBe('approval')

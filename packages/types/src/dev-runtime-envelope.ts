@@ -46,6 +46,8 @@ export const runtimeEventKinds = [
   'run.cancelled',
   // A stop the host asked for; `run.cancelled` follows only once the harness confirms it.
   'run.cancel_requested',
+  // The model and reasoning level a live run uses now, as its harness's own session says.
+  'run.settings_observed',
   'turn.user_input',
   'turn.assistant_delta',
   'turn.assistant_message',

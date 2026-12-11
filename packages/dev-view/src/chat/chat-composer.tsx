@@ -657,7 +657,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             )}
           </Show>
           {props.sessionControls}
-          <Show when={decisionReady()}>
+          {/* Resolve & launch asks the Control Plane to pick a harness, model and machine for a NEW
+              launch: a live session already runs one, so its composer shows that session's own
+              pills instead. */}
+          <Show when={decisionReady() && !props.sessionControls}>
             {/* The launch pins are the bar's pills, as Agent view's composer draws its machine,
                 model and reasoning pills: no agent-profile or Auto/Customize pill of their own. A
                 pick turns on Customize, so the launch sends it. */}

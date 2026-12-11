@@ -560,7 +560,7 @@ describe('tool and subagent calls', () => {
     const [call] = calls(turns[0]!.entries)
     expect(call?.call.input).toMatchObject({ type: 'inline', truncated: false })
     const text = call?.call.input?.type === 'inline' ? call.call.input.text : ''
-    expect(text).toContain('[private path]')
+    expect(text).toContain('~/.env')
     expect(text).toContain('[secret redacted]')
     expect(text).not.toContain('sk-abcdefgh12345678')
     expect(text).not.toContain('/home/someone')
@@ -570,7 +570,7 @@ describe('tool and subagent calls', () => {
   describe('inline data is redacted before it is written as JSON', () => {
     test('a Windows path is private even though JSON doubles its backslashes', () => {
       const text = inputText({ file: 'C:\\Users\\someone\\notes.txt' })
-      expect(text).toContain('[private path]')
+      expect(text).toContain('~\\\\notes.txt')
       expect(text).not.toContain('someone')
     })
 

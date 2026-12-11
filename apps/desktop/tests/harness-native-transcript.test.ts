@@ -284,14 +284,26 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
       log,
       line({
         type: 'assistant',
+        effort: 'high',
         message: {
           id: 'msg_1',
-          content: [
-            { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'echo hi' } },
-          ],
-          stop_reason: 'tool_use',
+          model: 'claude-opus-5-5',
+          content: [{ type: 'thinking', thinking: 'Run it in the shell.', signature: 's' }],
+          stop_reason: null,
         },
       }) +
+        line({
+          type: 'assistant',
+          effort: 'high',
+          message: {
+            id: 'msg_1',
+            model: 'claude-opus-5-5',
+            content: [
+              { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'echo hi' } },
+            ],
+            stop_reason: 'tool_use',
+          },
+        }) +
         line({
           type: 'user',
           uuid: 'u2',
@@ -314,6 +326,7 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
     const native = events.filter((event) => event.source === 'native').map((event) => event.kind)
     expect(native).toEqual([
       'turn.user_input',
+      'turn.reasoning_summary',
       'tool.started',
       'tool.completed',
       'turn.assistant_delta',
@@ -322,6 +335,17 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
     ])
     const reply = events.find((event) => event.kind === 'turn.assistant_message')
     expect(reply?.payload).toMatchObject({ messageId: 'msg_2', text: 'It printed hi.' })
+    // The thought the TUI showed, and the model and level the session runs on.
+    const thought = events.find((event) => event.kind === 'turn.reasoning_summary')
+    expect(thought?.payload).toMatchObject({
+      text: 'Run it in the shell.',
+      status: 'completed',
+      summaryId: 'msg_1.0',
+    })
+    const settings = events.filter((event) => event.kind === 'run.settings_observed')
+    expect(settings.map((event) => event.payload)).toEqual([
+      { harnessRunId: run.id, modelId: 'claude-opus-5-5', effort: 'high' },
+    ])
     // The harness keeps running: nothing ended it.
     expect(kinds(events, run.id)).not.toContain('run.completed')
     harness.quit(run)

@@ -116,7 +116,7 @@ describe('searchConversationHistory', () => {
     expect(page.items.map((item) => item.kind)).toEqual(['prompt', 'approval'])
     const prompt = page.items.find((item) => item.kind === 'prompt')
     expect(prompt?.preview).toContain('[secret redacted]')
-    expect(prompt?.preview).toContain('[private path]')
+    expect(prompt?.preview).toContain('~/private')
     expect(prompt?.jump).toMatchObject({ runtimeSessionId: session.id, eventId: 'event-1' })
   })
 

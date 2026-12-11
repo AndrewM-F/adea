@@ -947,3 +947,178 @@ export const retentionStreamScript = (seq: string): RuntimeEvent =>
     { text: `${retentionWord(seq)} ` },
     `chat-visual-d${seq}`
   )
+
+/** `fixtureEvent` at a time `seconds` after the fixture's start, so a turn's durations are real. */
+function nativeEvent(
+  seq: string,
+  seconds: number,
+  kind: RuntimeEvent['kind'],
+  payload: unknown,
+  classification: RuntimeEvent['classification'] = 'workspace_private'
+): RuntimeEvent {
+  const at = new Date(Date.parse('2026-09-22T10:00:00.000Z') + seconds * 1000).toISOString()
+  return {
+    ...fixtureEvent(seq, kind, payload, `native-${seq}`),
+    occurredAt: at,
+    receivedAt: at,
+    classification,
+  }
+}
+
+/** A tool event as acp-event-producer.ts writes it from a `tool_call` / `tool_call_update`. */
+const nativeCall = (
+  seq: string,
+  seconds: number,
+  kind: RuntimeEvent['kind'],
+  payload: Record<string, unknown>
+): RuntimeEvent =>
+  nativeEvent(
+    seq,
+    seconds,
+    kind,
+    { schemaVersion: 1, permissionEligibility: 'unknown', ...payload },
+    'restricted_local'
+  )
+
+/**
+ * Two Claude Code turns exactly as the host records them from the harness's own session log
+ * (native-transcript.ts through acp-event-producer.ts, `source: 'native'`): the person's words, a
+ * reasoning summary, the first message's text, a `Bash` call (`title` is the tool's name, `rawInput`
+ * its `{ command, description }`, `rawOutput` the result's text), a `Read` that failed with Claude's
+ * own error text, the first message settled only when the next one starts, the closing text and
+ * the `end_turn` result. The second turn is the person's follow-up and a short reply.
+ */
+export const nativeClaudeTurnEvents: readonly RuntimeEvent[] = [
+  nativeEvent('1', 0, 'turn.user_input', {
+    text: 'Why is the db package test failing? Fix it if it is a missing import.',
+  }),
+  {
+    ...nativeEvent('2', 1, 'turn.reasoning_summary', {
+      schemaVersion: 1,
+      provenance: 'source_reported',
+      visibility: 'user_visible',
+      format: 'snapshot',
+      revision: 1,
+      summaryId: 'native-think-1',
+      text: 'The person wants the failing db test explained. Run the package tests first to see the failure, then open the file the stack points at.',
+      status: 'completed',
+      durationMs: 3200,
+    }),
+  },
+  nativeEvent('3', 4, 'turn.assistant_delta', {
+    messageId: 'msg_01',
+    deltaIndex: 0,
+    text: "I'll run the db package tests to see the failure.",
+  }),
+  nativeCall('4', 4, 'tool.started', {
+    callId: 'toolu_01Bash',
+    phase: 'started',
+    name: 'Bash',
+    input: {
+      type: 'inline',
+      value: { command: 'bun test packages/db', description: 'Run the db package tests' },
+    },
+  }),
+  nativeCall('5', 9, 'tool.completed', {
+    callId: 'toolu_01Bash',
+    phase: 'completed',
+    output: {
+      type: 'inline',
+      value: [
+        'bun test v1.3.4',
+        '',
+        'packages/db/test/schema.test.ts:',
+        '✓ schema > creates tables [12.01ms]',
+        '✗ schema > reads the migration journal [3.20ms]',
+        '',
+        'error: Cannot find module "./journal" from "packages/db/src/migrate.ts"',
+        '    at resolve (packages/db/src/migrate.ts:4:1)',
+        '    at <anonymous> (packages/db/test/schema.test.ts:18:5)',
+        '',
+        ' 1 pass',
+        ' 1 fail',
+        'Ran 2 tests across 1 file. [182.00ms]',
+      ].join('\n'),
+    },
+  }),
+  nativeCall('6', 11, 'tool.started', {
+    callId: 'toolu_02Read',
+    phase: 'started',
+    name: 'Read',
+    input: { type: 'inline', value: { file_path: '/home/dev/adea/packages/db/src/journal.ts' } },
+  }),
+  nativeCall('7', 11, 'tool.failed', {
+    callId: 'toolu_02Read',
+    phase: 'failed',
+    output: {
+      type: 'inline',
+      value: 'File does not exist. Note: your current working directory is /home/dev/adea.',
+    },
+  }),
+  nativeEvent('8', 12, 'turn.assistant_message', {
+    messageId: 'msg_01',
+    supersedes: 'deltas',
+    text: "I'll run the db package tests to see the failure.",
+  }),
+  nativeEvent('9', 14, 'turn.assistant_delta', {
+    messageId: 'msg_03',
+    deltaIndex: 0,
+    text: 'The test fails because `packages/db/src/migrate.ts` imports `./journal`, and that file does not exist. The journal helpers live in `./migration-journal.ts`, so the import path is wrong rather than a module missing.',
+  }),
+  nativeEvent('10', 15, 'turn.assistant_message', {
+    messageId: 'msg_03',
+    supersedes: 'deltas',
+    text: 'The test fails because `packages/db/src/migrate.ts` imports `./journal`, and that file does not exist. The journal helpers live in `./migration-journal.ts`, so the import path is wrong rather than a module missing.',
+  }),
+  nativeEvent('11', 15, 'turn.result', { messageId: 'msg_03', summary: 'end_turn' }),
+  nativeEvent('12', 60, 'turn.user_input', { text: 'Yes, fix the import and rerun the test.' }),
+  nativeCall('13', 62, 'tool.started', {
+    callId: 'toolu_03Edit',
+    phase: 'started',
+    name: 'Edit',
+    input: {
+      type: 'inline',
+      value: {
+        file_path: '/home/dev/adea/packages/db/src/migrate.ts',
+        old_string: "import { readJournal } from './journal'",
+        new_string: "import { readJournal } from './migration-journal'",
+      },
+    },
+  }),
+  nativeCall('14', 63, 'tool.completed', {
+    callId: 'toolu_03Edit',
+    phase: 'completed',
+    output: {
+      type: 'inline',
+      value: 'The file /home/dev/adea/packages/db/src/migrate.ts has been updated.',
+    },
+  }),
+  nativeCall('15', 64, 'tool.started', {
+    callId: 'toolu_04Bash',
+    phase: 'started',
+    name: 'Bash',
+    input: {
+      type: 'inline',
+      value: { command: 'bun test packages/db', description: 'Rerun the db package tests' },
+    },
+  }),
+  nativeCall('16', 68, 'tool.completed', {
+    callId: 'toolu_04Bash',
+    phase: 'completed',
+    output: {
+      type: 'inline',
+      value: 'bun test v1.3.4\n\n 2 pass\n 0 fail\nRan 2 tests across 1 file. [171.00ms]',
+    },
+  }),
+  nativeEvent('17', 70, 'turn.assistant_delta', {
+    messageId: 'msg_05',
+    deltaIndex: 0,
+    text: 'Fixed: `migrate.ts` now imports `./migration-journal`, and both db tests pass.',
+  }),
+  nativeEvent('18', 70, 'turn.assistant_message', {
+    messageId: 'msg_05',
+    supersedes: 'deltas',
+    text: 'Fixed: `migrate.ts` now imports `./migration-journal`, and both db tests pass.',
+  }),
+  nativeEvent('19', 70, 'turn.result', { messageId: 'msg_05', summary: 'end_turn' }),
+]

@@ -2,12 +2,22 @@
  * The actions at the top right of every center pane, in this order: Split Right, Split Down,
  * Float Pane, Zoom Pane, Close Pane. Each tooltip names the action and draws its chord as keys.
  * A zoomed pane shows only Restore Pane, pressed in the accent tint the side rail gives its
- * active destination, and Close Pane. An agent pane carries no CLI / Chat switch: Appearance ›
- * Agent view decides how every session shows its agent.
+ * active destination, and Close Pane. The pane of a running agent leads with one more: a single
+ * icon that flips it between Chat UI and the agent's own TUI (Appearance › Agent view sets which
+ * one sessions open in).
  */
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { Columns2, Maximize2, Minimize2, PictureInPicture2, Rows2, X } from '@lucide/solid'
+import {
+  Columns2,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  PictureInPicture2,
+  Rows2,
+  SquareTerminal,
+  X,
+} from '@lucide/solid'
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
@@ -28,18 +38,23 @@ export type PaneActionsProps = Readonly<{
   onFloat(): void
   onZoom(): void
   onClose(): void
+  /** What an agent pane shows now; undefined hides the Chat UI / Agent TUI switch. */
+  agentSurface?: 'chat' | 'terminal' | undefined
+  onToggleAgentSurface?(): void
 }>
 
 function PaneAction(props: {
   title: string
   label: string
-  shortcut: string
+  /** The chord the action answers to; an action with none draws no keys. */
+  shortcut?: string
   pressed?: boolean
   disabled?: boolean
   onClick(): void
   children: JSX.Element
 }) {
-  const caps = () => chordCaps(props.shortcut, platformModifierKey())
+  const caps = () =>
+    props.shortcut === undefined ? undefined : chordCaps(props.shortcut, platformModifierKey())
   return (
     <ActionButton
       type="button"
@@ -50,7 +65,9 @@ function PaneAction(props: {
       // A disabled action's chord does nothing either, so its tooltip draws no keys.
       tooltipShortcut={props.disabled ? undefined : caps()}
       aria-label={props.label}
-      aria-keyshortcuts={ariaKeyshortcuts(props.shortcut)}
+      aria-keyshortcuts={
+        props.shortcut === undefined ? undefined : ariaKeyshortcuts(props.shortcut)
+      }
       aria-pressed={props.pressed === undefined ? undefined : props.pressed ? 'true' : 'false'}
       disabled={props.disabled}
       data-pane-action={props.shortcut}
@@ -64,6 +81,21 @@ function PaneAction(props: {
 export function PaneActions(props: PaneActionsProps) {
   return (
     <span class="dev-pane-actions" role="group" aria-label={`${props.paneName} pane actions`}>
+      <Show when={props.agentSurface}>
+        {(surface) => (
+          <PaneAction
+            title={surface() === 'chat' ? 'Show Agent TUI' : 'Show Chat UI'}
+            label={surface() === 'chat' ? 'Show Agent TUI' : 'Show Chat UI'}
+            onClick={() => props.onToggleAgentSurface?.()}
+          >
+            {surface() === 'chat' ? (
+              <SquareTerminal aria-hidden="true" />
+            ) : (
+              <MessageSquare aria-hidden="true" />
+            )}
+          </PaneAction>
+        )}
+      </Show>
       <Show when={!props.zoomed}>
         <PaneAction
           title="Split Right"

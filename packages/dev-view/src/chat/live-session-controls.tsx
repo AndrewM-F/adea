@@ -24,7 +24,30 @@ export type LiveHarnessOffer = Readonly<{
 /** The selector row for a run that named no model: it runs on the harness's own default. */
 export const LIVE_DEFAULT_MODEL = 'harness-default'
 
-type LiveChoice = Readonly<{ modelId?: string; effort?: string }>
+/**
+ * A pick typed into the TUI, with what the harness's log said when it was made: once the log says
+ * something newer (the harness took the pick, or the person changed it in the TUI), the log wins.
+ */
+type LiveChoice = Readonly<{
+  modelId?: string
+  effort?: string
+  basisModelId?: string
+  basisEffort?: string
+}>
+
+/** A readable name for a model id the harness's inventory does not list: `claude-opus-5-5` reads "Claude Opus 5.5". */
+export function liveModelLabel(id: string): string {
+  // The provider and a dated snapshot suffix say nothing a person picks by.
+  const name = id.slice(id.lastIndexOf('/') + 1).replace(/-\d{8}$/, '')
+  const words: string[] = []
+  for (const part of name.split(/[-_\s]+/).filter(Boolean)) {
+    const previous = words.at(-1)
+    if (/^\d+$/.test(part) && previous !== undefined && /\d$/.test(previous))
+      words[words.length - 1] = `${previous}.${part}`
+    else words.push(/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1))
+  }
+  return words.join(' ') || id
+}
 
 /**
  * What the person switched each live run to, by harness run id: the run's `run.created` still
@@ -39,6 +62,9 @@ export function LiveSessionModelControls(
     /** What the run was launched with; undefined model means the harness's own default. */
     launchedModelId?: string
     launchedEffort?: string
+    /** What the harness's own session log says it runs on now; wins over the launch facts. */
+    observedModelId?: string
+    observedEffort?: string
     offer: LiveHarnessOffer
     /** The harness is working on a reply: a typed command would land inside its turn. */
     busy: boolean
@@ -46,31 +72,52 @@ export function LiveSessionModelControls(
     send: (text: string) => Promise<void>
   }>
 ): JSX.Element {
-  const [choice, setChoice] = createSignal<LiveChoice>(choices.get(props.harnessRunId) ?? {})
+  const [stored, setChoice] = createSignal<LiveChoice>(choices.get(props.harnessRunId) ?? {})
+  // A pick stands until the log reports something other than what it said when the pick was made.
+  const choice = (): LiveChoice => {
+    const pick = stored()
+    return {
+      ...(pick.modelId !== undefined && pick.basisModelId === props.observedModelId
+        ? { modelId: pick.modelId }
+        : {}),
+      ...(pick.effort !== undefined && pick.basisEffort === props.observedEffort
+        ? { effort: pick.effort }
+        : {}),
+    }
+  }
   const [sending, setSending] = createSignal(false)
   const [error, setError] = createSignal<string | undefined>()
   const remember = (next: LiveChoice) => {
-    choices.set(props.harnessRunId, next)
-    setChoice(next)
+    const pick: LiveChoice = {
+      ...next,
+      ...(props.observedModelId !== undefined ? { basisModelId: props.observedModelId } : {}),
+      ...(props.observedEffort !== undefined ? { basisEffort: props.observedEffort } : {}),
+    }
+    choices.set(props.harnessRunId, pick)
+    setChoice(pick)
   }
+  /** The model the session runs on, as far as anything says: a pick, the log, then the launch. */
+  const currentModelId = () => choice().modelId ?? props.observedModelId ?? props.launchedModelId
   const familyEfforts = () =>
     props.offer.models.find((model) => model.efforts !== undefined)?.efforts
   const models = (): readonly ModelOption[] => {
     const listed = props.offer.models
-    if (props.launchedModelId !== undefined || choice().modelId !== undefined) return listed
-    // A run on the harness's own default: that is what the selector shows until a model is picked.
+    const current = currentModelId()
+    if (current !== undefined && listed.some((model) => model.id === current)) return listed
+    // The harness runs a model its inventory does not list (its own default, or one picked in the
+    // TUI): shown by its own id. Before the log names one, the harness's default.
     const efforts = familyEfforts()
     return [
       {
-        id: LIVE_DEFAULT_MODEL,
-        label: 'Default model',
+        id: current ?? LIVE_DEFAULT_MODEL,
+        label: current !== undefined ? liveModelLabel(current) : `${props.offer.name} default`,
         provider: props.offer.name,
         ...(efforts ? { efforts } : {}),
       },
       ...listed,
     ]
   }
-  const modelId = () => choice().modelId ?? props.launchedModelId ?? LIVE_DEFAULT_MODEL
+  const modelId = () => currentModelId() ?? LIVE_DEFAULT_MODEL
   /** The selected model's levels, as the reasoning pill lists them. */
   const effortOptions = () =>
     (models().find((model) => model.id === modelId())?.efforts ?? familyEfforts() ?? []).map(
@@ -81,6 +128,7 @@ export function LiveSessionModelControls(
     )
   const effort = () =>
     choice().effort ??
+    props.observedEffort ??
     props.launchedEffort ??
     defaultEffortLevel(
       props.offer.family,

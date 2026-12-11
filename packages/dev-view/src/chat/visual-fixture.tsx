@@ -30,6 +30,7 @@ import {
   groundedStoppedEvents,
   hostileEvents,
   largeEvents,
+  nativeClaudeTurnEvents,
   longApprovalEvents,
   retentionStreamEvents,
   retentionStreamScript,
@@ -107,6 +108,8 @@ export type ChatVisualFixtureState =
   | 'retention-turn'
   /** The same, for one reply streamed in deltas far past the window. */
   | 'retention-stream'
+  /** Two Claude Code turns exactly as the host records them from the harness's own session log. */
+  | 'native-claude-turn'
 
 const codeStreamInitial: readonly RuntimeEvent[] = [
   fixtureEvent('1', 'turn.user_input', { text: 'Add a helper.' }),
@@ -136,6 +139,7 @@ const STATE_EVENTS: Partial<Record<ChatVisualFixtureState, readonly RuntimeEvent
   'history-split': [historySplitEnd, historySplitTail],
   'retention-turn': retentionTurnEvents,
   'retention-stream': retentionStreamEvents,
+  'native-claude-turn': nativeClaudeTurnEvents,
 }
 
 const STATE_TITLES: Partial<Record<ChatVisualFixtureState, string>> = {
@@ -205,7 +209,10 @@ function conversation(
           ? 'failed'
           : state === 'cancelled' || state === 'grounded-stopped' || state === 'results-edge'
             ? 'cancelled'
-            : state === 'empty' || state === 'grounded' || state === 'grounded-hostile'
+            : state === 'empty' ||
+                state === 'grounded' ||
+                state === 'grounded-hostile' ||
+                state === 'native-claude-turn'
               ? 'ready'
               : 'active',
     archived: false,

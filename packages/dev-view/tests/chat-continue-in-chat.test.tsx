@@ -152,7 +152,7 @@ test('a live terminal run offers Continue in chat, which hands the run to the mo
     await flush()
     await flush()
     expect(view.host.textContent).toContain('This session runs in the terminal.')
-    expect(view.button('Show terminal')).toBeDefined()
+    expect(view.button('Show Agent TUI')).toBeDefined()
     const continueButton = view.button('Continue in chat')
     expect(continueButton).toBeDefined()
     continueButton!.click()
@@ -200,7 +200,7 @@ test('without a model that hands off, the notice offers only Show terminal', asy
   try {
     await flush()
     await flush()
-    expect(view.button('Show terminal')).toBeDefined()
+    expect(view.button('Show Agent TUI')).toBeDefined()
     expect(view.button('Continue in chat')).toBeUndefined()
   } finally {
     view.dispose()

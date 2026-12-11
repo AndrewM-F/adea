@@ -22,6 +22,13 @@ export type SessionTerminalRun = Readonly<{
   installationId?: string
   modelId?: string
   effort?: string
+  /**
+   * What the harness says it runs on now (`run.settings_observed`, read from its own session log):
+   * the model and level after a `/model` or `/effort` typed in its TUI, or the harness's own
+   * defaults for a run launched without them. Newer than the launch facts whenever present.
+   */
+  observedModelId?: string
+  observedEffort?: string
 }>
 
 const RUN_ENDED_KINDS: ReadonlySet<string> = new Set([
@@ -43,6 +50,71 @@ function payloadOf(event: RuntimeEvent): Record<string, unknown> | undefined {
     : undefined
 }
 
+/**
+ * Which session a chat shows, and for which pane. A session can run more than one agent: the
+ * session's own run, and runs launched alongside it into other panes of the session (a second
+ * agent in a split). With `terminalId` the chat is that pane's: only the runs bound to that
+ * terminal count. Without it the chat is the session's own: runs launched alongside it do not.
+ */
+export type SessionRunIdentity = Readonly<{
+  runtimeSessionId: string
+  generation: number
+  terminalId?: string
+}>
+
+function runIdOf(event: RuntimeEvent): string | undefined {
+  const payload = payloadOf(event)
+  return typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
+}
+
+/**
+ * The runs of the session's generation a chat with this identity shows, as a test on a run id:
+ * with a terminal, the runs bound to it (`run.created` / `run.starting` name it); without one,
+ * every run not launched alongside the session's own (`run.created` says `alongside`). A run whose
+ * `run.created` left the window counts for the session's own chat and for no pane's.
+ */
+export function sessionRunScope(
+  events: readonly RuntimeEvent[],
+  identity: SessionRunIdentity
+): (harnessRunId: string) => boolean {
+  const bound = new Set<string>()
+  const alongside = new Set<string>()
+  for (const event of events) {
+    if (
+      event.runtimeSessionId !== identity.runtimeSessionId ||
+      event.generation !== identity.generation ||
+      (event.kind !== 'run.created' && event.kind !== 'run.starting')
+    )
+      continue
+    const harnessRunId = runIdOf(event)
+    if (!harnessRunId) continue
+    const payload = payloadOf(event)
+    if (identity.terminalId !== undefined && payload?.terminalId === identity.terminalId)
+      bound.add(harnessRunId)
+    if (event.kind === 'run.created' && payload?.alongside === true) alongside.add(harnessRunId)
+  }
+  return identity.terminalId !== undefined
+    ? (harnessRunId) => bound.has(harnessRunId)
+    : (harnessRunId) => !alongside.has(harnessRunId)
+}
+
+/**
+ * The events a chat with this identity draws: the session's own facts (no run named) and the
+ * events of the runs it shows (`sessionRunScope`), so two agents' conversations in one session
+ * never mix. The same array when nothing is left out.
+ */
+export function sessionRunEvents(
+  events: readonly RuntimeEvent[],
+  identity: SessionRunIdentity
+): readonly RuntimeEvent[] {
+  const shows = sessionRunScope(events, identity)
+  const kept = events.filter((event) => {
+    const harnessRunId = runIdOf(event)
+    return harnessRunId === undefined || shows(harnessRunId)
+  })
+  return kept.length === events.length ? events : kept
+}
+
 function sequenceOf(event: RuntimeEvent): bigint {
   try {
     return BigInt(event.seq)
@@ -58,12 +130,14 @@ function sequenceOf(event: RuntimeEvent): bigint {
  */
 export function sessionTerminalRun(
   events: readonly RuntimeEvent[],
-  identity: Readonly<{ runtimeSessionId: string; generation: number }>
+  identity: SessionRunIdentity
 ): SessionTerminalRun | undefined {
   let newest: { harnessRunId: string; seq: bigint; payload?: Record<string, unknown> } | undefined
   const terminals = new Map<string, string | undefined>()
   const ended = new Set<string>()
   const transcripts = new Map<string, string>()
+  const observed = new Map<string, { seq: bigint; modelId?: string; effort?: string }>()
+  const shows = sessionRunScope(events, identity)
   for (const event of events) {
     if (
       event.runtimeSessionId !== identity.runtimeSessionId ||
@@ -73,7 +147,7 @@ export function sessionTerminalRun(
     const payload = payloadOf(event)
     const harnessRunId =
       typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
-    if (!harnessRunId) continue
+    if (!harnessRunId || !shows(harnessRunId)) continue
     if (event.kind === 'run.created') {
       const seq = sequenceOf(event)
       if (!newest || seq > newest.seq)
@@ -86,6 +160,16 @@ export function sessionTerminalRun(
     }
     if (event.kind === 'terminal.transcript_reference' && typeof payload?.format === 'string')
       transcripts.set(harnessRunId, payload.format)
+    if (event.kind === 'run.settings_observed') {
+      const seq = sequenceOf(event)
+      const previous = observed.get(harnessRunId)
+      if (!previous || seq > previous.seq)
+        observed.set(harnessRunId, {
+          seq,
+          ...(typeof payload?.modelId === 'string' ? { modelId: payload.modelId } : {}),
+          ...(typeof payload?.effort === 'string' ? { effort: payload.effort } : {}),
+        })
+    }
     if (RUN_ENDED_KINDS.has(event.kind) || SESSION_ENDED_KINDS.has(event.kind))
       ended.add(harnessRunId)
   }
@@ -94,6 +178,7 @@ export function sessionTerminalRun(
   const terminalId = terminals.get(newest.harnessRunId)
   const transcript = transcripts.get(newest.harnessRunId)
   const facts = newest.payload
+  const now = observed.get(newest.harnessRunId)
   return {
     harnessRunId: newest.harnessRunId,
     ...(terminalId ? { terminalId } : {}),
@@ -101,6 +186,8 @@ export function sessionTerminalRun(
     ...(typeof facts?.installationId === 'string' ? { installationId: facts.installationId } : {}),
     ...(typeof facts?.modelId === 'string' ? { modelId: facts.modelId } : {}),
     ...(typeof facts?.effort === 'string' ? { effort: facts.effort } : {}),
+    ...(now?.modelId !== undefined ? { observedModelId: now.modelId } : {}),
+    ...(now?.effort !== undefined ? { observedEffort: now.effort } : {}),
   }
 }
 
@@ -113,11 +200,12 @@ export function sessionTerminalRun(
  */
 export function sessionRunEnded(
   events: readonly RuntimeEvent[],
-  identity: Readonly<{ runtimeSessionId: string; generation: number }>
+  identity: SessionRunIdentity
 ): boolean {
   let created: { harnessRunId: string; seq: bigint } | undefined
   let latest: { harnessRunId: string; seq: bigint } | undefined
   const ended = new Set<string>()
+  const shows = sessionRunScope(events, identity)
   for (const event of events) {
     if (
       event.runtimeSessionId !== identity.runtimeSessionId ||
@@ -127,7 +215,7 @@ export function sessionRunEnded(
     const payload = payloadOf(event)
     const harnessRunId =
       typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
-    if (!harnessRunId) continue
+    if (!harnessRunId || !shows(harnessRunId)) continue
     const seq = sequenceOf(event)
     if (event.kind === 'run.created' && (!created || seq > created.seq))
       created = { harnessRunId, seq }
@@ -170,12 +258,13 @@ export type SessionEndedRun = Readonly<{
  */
 export function sessionEndedRun(
   events: readonly RuntimeEvent[],
-  identity: Readonly<{ runtimeSessionId: string; generation: number }>
+  identity: SessionRunIdentity
 ): SessionEndedRun | undefined {
   let created: { harnessRunId: string; seq: bigint; payload?: Record<string, unknown> } | undefined
   let latest: { harnessRunId: string; seq: bigint } | undefined
   const terminal = new Set<string>()
   const ended = new Map<string, { detail?: string }>()
+  const shows = sessionRunScope(events, identity)
   for (const event of events) {
     if (
       event.runtimeSessionId !== identity.runtimeSessionId ||
@@ -185,7 +274,7 @@ export function sessionEndedRun(
     const payload = payloadOf(event)
     const harnessRunId =
       typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
-    if (!harnessRunId) continue
+    if (!harnessRunId || !shows(harnessRunId)) continue
     const seq = sequenceOf(event)
     if (event.kind === 'run.created' && (!created || seq > created.seq))
       created = { harnessRunId, seq, ...(payload ? { payload } : {}) }
@@ -253,12 +342,13 @@ export function sessionRunRelaunchInput(run: SessionEndedRun): ConversationLaunc
  */
 export function sessionRunAwaitingFirstMessage(
   events: readonly RuntimeEvent[],
-  identity: Readonly<{ runtimeSessionId: string; generation: number }>
+  identity: SessionRunIdentity
 ): boolean {
   let created: { harnessRunId: string; seq: bigint } | undefined
   const terminal = new Set<string>()
   const engaged = new Set<string>()
   const ended = new Set<string>()
+  const shows = sessionRunScope(events, identity)
   for (const event of events) {
     if (
       event.runtimeSessionId !== identity.runtimeSessionId ||
@@ -268,7 +358,7 @@ export function sessionRunAwaitingFirstMessage(
     const payload = payloadOf(event)
     const harnessRunId =
       typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
-    if (!harnessRunId) continue
+    if (!harnessRunId || !shows(harnessRunId)) continue
     const seq = sequenceOf(event)
     if (event.kind === 'run.created' && (!created || seq > created.seq))
       created = { harnessRunId, seq }

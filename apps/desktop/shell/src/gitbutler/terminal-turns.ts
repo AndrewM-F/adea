@@ -51,6 +51,8 @@ export function createGitButlerTerminalTurns(
       await sessions.turnStarted(sessionId)
       return
     }
+    // Reasoning and model/effort readings change no files, so GitButler has nothing to observe.
+    if (item.kind !== 'update') return
     // Updates count only for a session whose branch a typed prompt (or a chat prompt) made.
     const record = sessions.branchOf(sessionId)
     if (!record || record.repoRoot !== repoRoot) return

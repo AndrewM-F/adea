@@ -729,6 +729,10 @@ export function DevSessionChat(
                 </Show>
                 <ChatView
                   conversation={active()}
+                  // A pane's own agent (launched alongside the session's run): only its run.
+                  {...(props.target.terminalId !== undefined
+                    ? { terminalId: props.target.terminalId }
+                    : {})}
                   model={model()!}
                   dictation={props.dictation}
                   onJumpToTerminal={props.onShowTerminal}

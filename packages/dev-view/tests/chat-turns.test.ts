@@ -709,7 +709,7 @@ describe('reasoning and method summaries', () => {
     const [row] = projectTranscriptEvents([
       think('r1', 1, 'Key sk-supersecretvalue1234 in /Users/example/private'),
     ])
-    expect(row!.summary?.text).toBe('Key [secret redacted] in [private path]')
+    expect(row!.summary?.text).toBe('Key [secret redacted] in ~/private')
   })
 })
 
@@ -795,8 +795,8 @@ describe('cited responses', () => {
       }),
     ])
     const [source] = row!.references!.sources
-    expect(source!.title).toBe('Guide [secret redacted] for [private path]')
-    expect(source!.snippet).toBe('Bearer [secret redacted] and [private path]')
+    expect(source!.title).toBe('Guide [secret redacted] for ~/private')
+    expect(source!.snippet).toBe('Bearer [secret redacted] and ~/notes')
     expect(source!.url).toBe('https://example.com/guide')
     expect(JSON.stringify(row!.references)).not.toMatch(
       /supersecret|abcdefghijklmnop|example\/private/
