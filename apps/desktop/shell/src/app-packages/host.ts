@@ -4,17 +4,32 @@
 // Network: nothing here runs at startup or on a timer (network-policy.ts). Catalogs are read when
 // the App Library opens (`refresh`) or an action needs one; revocations apply at that read.
 //
+// Sources: anyone can add a catalog, signed or not, and install a single package from a link or a
+// local folder. There is no review: an app is `verified` only when it comes from a source whose
+// signature checked; everything else installs as unverified after the owner's consent. Adea's own
+// catalog keeps its say over every source: an id (or id and version) it revokes is removed
+// wherever it was installed from, and can't be installed again.
+//
 // Serving: an installed module is served at `/__apps/<id>/<version>/<path>`, only for a file the
 // install recorded, and only after `verify` rehashed whatever changed on disk since the last check.
 //
 // Sidecars: an app may ship one command run with Adea's own Bun (`adea-app.json` `sidecar`). It
-// gets a small environment (no shell secrets), the telemetry opt-outs, its data folder, and for a
-// project-scoped sidecar `--root <project>` resolved by the shell from the project's root bookmark,
-// never a path the window names. Its first stdout line, a JSON object, is what the app reads
-// (`AppSidecarState.info`, e.g. a port). Sidecars stop on uninstall, update and quit.
-import { readFileSync } from 'node:fs'
+// gets a small environment (no shell secrets; the proxy and CA variables pass through), the
+// telemetry opt-outs, its data folder and storage file, its `secret` settings as
+// `ADEA_APP_SECRET_<KEY>` (read from the OS credential store at each start, never written to a
+// file), and for a project-scoped sidecar `--root <project>` resolved by the shell from the
+// project's root bookmark, never a path the window names. Its first stdout line, a JSON object, is
+// what the app reads (`AppSidecarState.info`, e.g. a port). Sidecars stop on uninstall, update,
+// turning the app off, and quit; `restartSidecar` starts a fresh one (new settings and secrets).
+//
+// Agents: an app-scoped sidecar of an app granted `mcp-server` that the owner has not turned off is
+// started without its view, so harness launches get its server: lazily by the first launch that
+// asks (`mcpServers`), and at startup (`startMcpSidecars`) only when the network policy allows
+// background work. Turning an app off (`setEnabled`) stops it and keeps it from being offered.
+import { existsSync, readFileSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 
+import { writeFileDurably } from '../durable-file'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
@@ -25,9 +40,29 @@ import {
   type CatalogBody,
 } from './catalog'
 import { fetchJson, SourceFetchError } from './fetch'
-import { createAppInstaller, InstallError, type InstalledApp } from './installer'
-import { compareSemver, isAppId, isPermissionGrant, type AppPermissionGrant } from './manifest'
-import { builtInAppSources, createAppSourceStore, parseAppSource, type AppSource } from './sources'
+import {
+  createAppInstaller,
+  InstallError,
+  type InstalledApp,
+  type StagedPackage,
+} from './installer'
+import {
+  compareSemver,
+  isAppId,
+  isPermissionGrant,
+  type AppManifestSetting,
+  type AppPermissionGrant,
+} from './manifest'
+import { APP_STORAGE_FILE, createAppStorage } from './storage'
+import {
+  builtInAppSources,
+  createAppSourceStore,
+  LINK_SOURCE_ID,
+  LOCAL_SOURCE_ID,
+  parseAppSource,
+  sourceFromCatalogLink,
+  type AppSource,
+} from './sources'
 
 export type AppSourceStatus =
   | 'ready'
@@ -44,7 +79,12 @@ export type AppLibraryApp = Readonly<{
   publisher: string
   description: string
   kind: 'module' | 'content'
+  /** A catalog source's id, or `link` / `local` for a package installed from a link or folder. */
   source: string
+  /** True only for an app from a source whose catalog signature checked. */
+  verified: boolean
+  /** Where a link or folder install came from. */
+  origin?: string
   permissions: readonly AppPermissionGrant[]
   /** The newest version this Adea can install from the source, with its download size. */
   available?: Readonly<{ version: string; bytes: number; unpackedBytes: number }>
@@ -67,13 +107,27 @@ export type AppLibraryState = Readonly<{
   revoked: readonly Readonly<{ id: string; reason: string }>[]
 }>
 
+/** A link or folder package staged for the owner's consent (`installStaged` or `discardStaged`). */
+export type AppPackagePreview = Readonly<{ token: string; app: AppLibraryApp }>
+
+/** What a pasted link turned out to be: a catalog (added as a source) or one package (staged). */
+export type AppLinkResult =
+  | Readonly<{ kind: 'source'; state: AppLibraryState }>
+  | Readonly<{ kind: 'package'; preview: AppPackagePreview }>
+
 export type LoadableApp = Readonly<{
   id: string
   version: string
   name: string
   sdk: number
   url: string
+  /** The app's stylesheet, linked while the app is loaded. */
+  css?: string
+  /** Where the app's own package files are served (`host.assetUrl`). */
+  base: string
   grants: readonly AppPermissionGrant[]
+  /** Settings the manifest declares (`adea-app.json` `settings`). */
+  settings?: readonly AppManifestSetting[]
 }>
 
 export type SidecarState =
@@ -117,9 +171,37 @@ const SIDECAR_ENV_KEEP = [
   'XDG_CONFIG_HOME',
   'XDG_DATA_HOME',
   'XDG_CACHE_HOME',
+  // A sidecar behind a proxy or a TLS-inspecting gateway reaches its hosts the way Adea does.
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'NO_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'no_proxy',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
 ]
 
 const SIDECAR_READY_MS = 20_000
+/** How long a harness launch waits for app sidecars it started to report ready. */
+const LAUNCH_SIDECAR_WAIT_MS = 5_000
+
+/** The OS credential-store service app secrets are kept under (one entry per app and key). */
+export const APP_SECRET_SERVICE = 'com.adea.desktop.app-secrets'
+/** The app's storage key that lists the names (never the values) of its stored secrets. */
+const SECRET_INDEX_KEY = 'adea:secrets'
+const SECRET_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
+const SECRET_MAX_BYTES = 16 * 1024
+/** Apps the owner turned off: their sidecars are not started for agents. */
+const APPS_OFF_FILE = 'apps-off.json'
+
+/**
+ * The variable a sidecar reads secret `key` from: `apiKey` and `api_key` are both
+ * `ADEA_APP_SECRET_API_KEY`. The App SDK's `appSecretEnvName` (sidecar.ts) is the same function.
+ */
+function appSecretEnvName(key: string): string {
+  return `ADEA_APP_SECRET_${key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase()}`
+}
 /** How long a sidecar has to exit after its stdin closes before it is terminated. */
 const SIDECAR_STOP_GRACE_MS = 3_000
 
@@ -148,6 +230,16 @@ function refusal(error: unknown): never {
   throw error
 }
 
+function readOffList(path: string): string[] {
+  if (!existsSync(path)) return []
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown
+    return Array.isArray(raw) ? raw.filter(isAppId) : []
+  } catch {
+    return []
+  }
+}
+
 function sidecarEnv(base: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const env: Record<string, string> = {}
   for (const name of SIDECAR_ENV_KEEP) {
@@ -158,8 +250,9 @@ function sidecarEnv(base: Readonly<Record<string, string | undefined>>): Record<
 }
 
 /**
- * Bun.spawn with stdout read up to the first newline; stderr is dropped. Stdin stays an open pipe:
- * closing it is how a sidecar is asked to stop.
+ * Bun.spawn with stdout's first line returned; stderr is dropped. Stdout is read to its end and
+ * the rest discarded, so a sidecar that keeps logging never blocks on a full pipe. Stdin stays an
+ * open pipe: closing it is how a sidecar is asked to stop.
  */
 function bunSpawn(
   argv: readonly string[],
@@ -186,16 +279,25 @@ function bunSpawn(
     }, SIDECAR_STOP_GRACE_MS)
     timer.unref?.()
   }
-  const firstLine = (async () => {
+  const { promise: firstLine, resolve: answer } = Promise.withResolvers<string | null>()
+  void (async () => {
     const decoder = new TextDecoder()
-    let buffer = ''
-    for await (const chunk of child.stdout) {
-      buffer += decoder.decode(chunk, { stream: true })
-      const newline = buffer.indexOf('\n')
-      if (newline >= 0) return buffer.slice(0, newline)
-      if (buffer.length > 64 * 1024) return null
+    let buffer: string | undefined = ''
+    try {
+      for await (const chunk of child.stdout) {
+        // After the ready line every chunk is read and dropped.
+        if (buffer === undefined) continue
+        buffer += decoder.decode(chunk, { stream: true })
+        const newline = buffer.indexOf('\n')
+        if (newline >= 0) answer(buffer.slice(0, newline))
+        else if (buffer.length > 64 * 1024) answer(null)
+        else continue
+        buffer = undefined
+      }
+    } catch {
+      // The pipe closed under us: the sidecar is gone.
     }
-    return null
+    answer(null)
   })()
   return { process: { stop, exited: child.exited }, firstLine }
 }
@@ -241,6 +343,8 @@ export function createAppPackagesHost(
     spawn?: Spawn
     /** Built-in sources; Adea's own by default. */
     builtInSources?: readonly AppSource[]
+    /** The credential-store service app secrets use; `APP_SECRET_SERVICE` by default. */
+    secretService?: string
   }>
 ) {
   const installer = createAppInstaller({
@@ -254,6 +358,12 @@ export function createAppPackagesHost(
     builtIn: options.builtInSources ?? builtInAppSources(options.releaseBase),
     vault: options.vault,
   })
+  const storage = createAppStorage((id) =>
+    isAppId(id) && installer.get(id) ? installer.dataDir(id) : undefined
+  )
+  const secretService = options.secretService ?? APP_SECRET_SERVICE
+  const offFile = join(options.root, APPS_OFF_FILE)
+  const off = new Set<string>(readOffList(offFile))
   const catalogs = new Map<string, CatalogBody>()
   const statuses = new Map<string, AppSourceStatus>()
   const progress = new Map<string, { bytes: number; total: number }>()
@@ -269,8 +379,9 @@ export function createAppPackagesHost(
     }
   >()
 
+  /** Adea's own sources are only read signed; until their key ships they are not set up. */
   function sourceStatus(source: AppSource): AppSourceStatus {
-    if (source.keys.length === 0) return 'not_set_up'
+    if (source.kind === 'adea' && source.keys.length === 0) return 'not_set_up'
     if (source.auth && !sources.auth(source)) return 'needs_token'
     return statuses.get(source.id) ?? 'not_checked'
   }
@@ -307,17 +418,48 @@ export function createAppPackagesHost(
       return
     }
     const catalog = verified.value.catalog
-    installer.recordSequence(source.id, catalog.sequence)
+    // An unsigned catalog's sequence proves nothing, so it never raises the replay floor.
+    if (verified.value.verified) installer.recordSequence(source.id, catalog.sequence)
     catalogs.set(source.id, catalog)
     statuses.set(source.id, 'ready')
     for (const app of installer.list()) {
-      if (app.source !== source.id) continue
+      // Adea's revocations reach apps from every source; another source's only its own.
+      if (source.kind !== 'adea' && app.source !== source.id) continue
       const revocation = isRevoked(catalog, app.id, app.version)
       if (!revocation) continue
       stopSidecars(app.id)
       installer.uninstall(app.id, { keepData: true })
       revoked.push({ id: app.id, reason: revocation.reason })
     }
+  }
+
+  function adeaSources(): readonly AppSource[] {
+    return sources.list().filter((source) => source.kind === 'adea')
+  }
+
+  /** Adea's revocation of this id (or this id and version), from the catalogs read so far. */
+  function adeaRevocation(id: string, version: string) {
+    for (const source of adeaSources()) {
+      const catalog = catalogs.get(source.id)
+      const revocation = catalog ? isRevoked(catalog, id, version) : null
+      if (revocation) return revocation
+    }
+    return null
+  }
+
+  /** Before an install: reads Adea's catalogs if they weren't yet, so its revocations apply. */
+  async function readAdeaRevocations(): Promise<void> {
+    await Promise.all(
+      adeaSources()
+        .filter((source) => !catalogs.has(source.id))
+        .map((source) => refreshSource(source))
+    )
+  }
+
+  /** A source's apps are verified only when the source signs and its signature checked. */
+  function sourceVerified(sourceId: string): boolean {
+    const source = sources.get(sourceId)
+    return source !== undefined && source.keys.length > 0
   }
 
   /** Reads every source's catalog. Called when the App Library opens and by actions. */
@@ -335,7 +477,7 @@ export function createAppPackagesHost(
       for (const id of new Set(catalog.apps.map((entry) => entry.id))) {
         if (apps.has(id)) continue
         const entry = latestEntry(catalog, id, options.adeaVersion)
-        if (!entry) continue
+        if (!entry || adeaRevocation(entry.id, entry.version)) continue
         const mine = installed.get(id)
         if (mine && mine.source !== source.id) continue
         apps.set(id, {
@@ -345,6 +487,7 @@ export function createAppPackagesHost(
           description: entry.description,
           kind: entry.kind,
           source: source.id,
+          verified: sourceVerified(source.id),
           permissions: entry.permissions,
           available: {
             version: entry.version,
@@ -366,6 +509,8 @@ export function createAppPackagesHost(
         description: app.manifest.description,
         kind: app.manifest.kind,
         source: app.source,
+        verified: sourceVerified(app.source),
+        ...(app.origin ? { origin: app.origin } : {}),
         permissions: app.manifest.permissions,
         installed: { version: app.version, grants: app.grants },
         updateAvailable: false,
@@ -403,6 +548,8 @@ export function createAppPackagesHost(
     const { source, catalog } = await catalogFor(sourceId)
     const entry = latestEntry(catalog, id, options.adeaVersion)
     if (!entry) throw new Error('app_not_available')
+    if (source.kind !== 'adea') await readAdeaRevocations()
+    if (adeaRevocation(entry.id, entry.version)) throw new Error('app_revoked')
     progress.set(id, { bytes: 0, total: entry.bytes })
     try {
       return await installer.install({
@@ -423,6 +570,8 @@ export function createAppPackagesHost(
   ): Promise<AppLibraryState> {
     if (installer.get(input.id)) throw new Error('already_installed')
     await installFrom(input.source, input.id, input.grants)
+    // Installing turns an app on, as the rail does.
+    setEnabled(input.id, true)
     return state()
   }
 
@@ -444,7 +593,19 @@ export function createAppPackagesHost(
 
   function uninstall(id: string, keepData: boolean): AppLibraryState {
     stopSidecars(id)
+    // Secrets live outside the data folder; "delete data" takes them too. Read before the folder goes.
+    const secretKeys = keepData || !installer.get(id) ? [] : secretNames(id)
     installer.uninstall(id, { keepData })
+    if (!keepData) {
+      for (const key of secretKeys) {
+        try {
+          options.vault.delete(secretService, `${id}/${key}`)
+        } catch {
+          // The credential store is unavailable; the entry is unreachable without the app anyway.
+        }
+      }
+      setEnabled(id, true)
+    }
     return state()
   }
 
@@ -464,6 +625,117 @@ export function createAppPackagesHost(
     return state()
   }
 
+  function preview(staged: StagedPackage, source: string): AppPackagePreview {
+    const { manifest } = staged
+    const mine = installer.get(manifest.id)
+    return {
+      token: staged.token,
+      app: {
+        id: manifest.id,
+        name: manifest.name,
+        publisher: manifest.publisher,
+        description: manifest.description,
+        kind: manifest.kind,
+        source,
+        verified: false,
+        origin: staged.origin,
+        permissions: manifest.permissions,
+        available: {
+          version: manifest.version,
+          bytes: staged.bytes,
+          unpackedBytes: staged.unpackedBytes,
+        },
+        ...(mine ? { installed: { version: mine.version, grants: mine.grants } } : {}),
+        updateAvailable: false,
+      },
+    }
+  }
+
+  /**
+   * Refuses a staged package that can't be installed: one Adea revoked, one this Adea is too old
+   * for, or an id a catalog source's app already holds. A link or folder install may replace an
+   * earlier link or folder install of the same app (an author's next build).
+   */
+  function checkStaged(staged: StagedPackage): void {
+    const { manifest } = staged
+    const fail = (code: string): never => {
+      installer.discardStaged(staged.token)
+      throw new Error(code)
+    }
+    if (adeaRevocation(manifest.id, manifest.version)) fail('app_revoked')
+    if (compareSemver(manifest.minAdea, options.adeaVersion) > 0) fail('app_not_available')
+    const mine = installer.get(manifest.id)
+    if (mine && mine.source !== LINK_SOURCE_ID && mine.source !== LOCAL_SOURCE_ID)
+      fail('already_installed')
+  }
+
+  /**
+   * A link the owner pasted. A `.json` link is a catalog: it is added as an unsigned source and
+   * read. Anything else is one package archive (.tar.gz with `adea-app.json` inside): it is
+   * downloaded, checked and staged for consent.
+   */
+  async function addLink(link: string): Promise<AppLinkResult> {
+    let url: URL
+    try {
+      url = new URL(link.trim())
+    } catch {
+      throw new Error('link_invalid')
+    }
+    if (url.pathname.toLowerCase().endsWith('.json')) {
+      if (url.protocol !== 'https:') throw new Error('link_invalid')
+      const source = sourceFromCatalogLink(url.toString())
+      if (!source) throw new Error('link_invalid')
+      const existing = sources.get(source.id)
+      if (!existing) sources.add(source, null)
+      catalogs.delete(source.id)
+      statuses.delete(source.id)
+      await refreshSource(existing ?? source)
+      return { kind: 'source', state: state() }
+    }
+    await readAdeaRevocations()
+    const staged = await installer.stageLink({ url: url.toString() }).catch(refusal)
+    checkStaged(staged)
+    return { kind: 'package', preview: preview(staged, LINK_SOURCE_ID) }
+  }
+
+  /** A local folder the owner picked (their own app): copied in, checked and staged for consent. */
+  async function stageFolder(path: string): Promise<AppPackagePreview> {
+    await readAdeaRevocations()
+    let staged: StagedPackage
+    try {
+      staged = installer.stageFolder(path)
+    } catch (error) {
+      return refusal(error)
+    }
+    checkStaged(staged)
+    return preview(staged, LOCAL_SOURCE_ID)
+  }
+
+  /** Installs a staged package with the grants the owner approved. */
+  async function installStaged(
+    token: string,
+    grants: readonly AppPermissionGrant[]
+  ): Promise<AppLibraryState> {
+    const staged = installer.staged(token)
+    if (!staged) throw new Error('staged_expired')
+    await readAdeaRevocations()
+    checkStaged(staged)
+    stopSidecars(staged.manifest.id)
+    const source = staged.from === 'folder' ? LOCAL_SOURCE_ID : LINK_SOURCE_ID
+    try {
+      installer.commitStaged(token, { source, grants })
+    } catch (error) {
+      refusal(error)
+    }
+    setEnabled(staged.manifest.id, true)
+    return state()
+  }
+
+  function discardStaged(token: string): AppLibraryState {
+    installer.discardStaged(token)
+    return state()
+  }
+
   function removeSource(id: string): AppLibraryState {
     if (installer.list().some((app) => app.source === id)) throw new Error('source_in_use')
     sources.remove(id)
@@ -478,14 +750,21 @@ export function createAppPackagesHost(
       const entry = app.manifest.module?.entry
       if (app.manifest.kind !== 'module' || !entry || app.manifest.sdk === undefined) return []
       if (!installer.verify(app.id).ok) return []
+      const beside = `${entry.slice(0, -'.js'.length)}.css`
+      const css =
+        app.manifest.module?.css ?? (Object.hasOwn(app.files, beside) ? beside : undefined)
+      const base = `${APP_ROUTE_PREFIX}${app.id}/${app.version}/`
       return [
         {
           id: app.id,
           version: app.version,
           name: app.manifest.name,
           sdk: app.manifest.sdk,
-          url: `${APP_ROUTE_PREFIX}${app.id}/${app.version}/${entry}`,
+          url: `${base}${entry}`,
+          ...(css ? { css: `${base}${css}` } : {}),
+          base,
           grants: app.grants,
+          ...(app.manifest.settings ? { settings: app.manifest.settings } : {}),
         },
       ]
     })
@@ -508,6 +787,125 @@ export function createAppPackagesHost(
         'cache-control': 'no-cache',
       },
     })
+  }
+
+  /** Names of the app's stored secrets (the values stay in the credential store). */
+  function secretNames(id: string): string[] {
+    let raw: unknown
+    try {
+      raw = storage.get(id, SECRET_INDEX_KEY)
+    } catch {
+      return []
+    }
+    return Array.isArray(raw)
+      ? raw.filter((key): key is string => typeof key === 'string' && SECRET_KEY.test(key))
+      : []
+  }
+
+  function checkSecretKey(id: string, key: unknown): asserts key is string {
+    const app = isAppId(id) ? installer.get(id) : undefined
+    if (!app) throw new Error('not_installed')
+    if (typeof key !== 'string' || !SECRET_KEY.test(key)) throw new Error('secret_key_invalid')
+    // An app that declares its settings keeps secrets only under the keys it declared secret.
+    const declared = app.manifest.settings
+    if (declared && !declared.some((field) => field.key === key && field.type === 'secret'))
+      throw new Error('secret_key_invalid')
+  }
+
+  /**
+   * An installed app's `secret` settings, kept in the OS credential store. The window may set,
+   * clear and list them, never read one back: only the app's sidecar gets the values, as env.
+   */
+  const secrets = Object.freeze({
+    /** The keys that hold a value. */
+    keys(id: string): readonly string[] {
+      if (!isAppId(id) || !installer.get(id)) throw new Error('not_installed')
+      return secretNames(id)
+    },
+    set(id: string, key: unknown, value: unknown): void {
+      checkSecretKey(id, key)
+      if (typeof value !== 'string' || value === '') throw new Error('secret_value_invalid')
+      if (Buffer.byteLength(value) > SECRET_MAX_BYTES) throw new Error('secret_value_too_large')
+      const names = secretNames(id)
+      if (names.some((name) => name !== key && appSecretEnvName(name) === appSecretEnvName(key)))
+        throw new Error('secret_key_invalid')
+      try {
+        options.vault.set(secretService, `${id}/${key}`, Buffer.from(value, 'utf8'))
+      } catch {
+        throw new Error('secret_store_unavailable')
+      }
+      if (!names.includes(key)) storage.set(id, SECRET_INDEX_KEY, [...names, key])
+    },
+    delete(id: string, key: unknown): void {
+      // Any stored key may go, declared or not (an update may have dropped it).
+      if (!isAppId(id) || !installer.get(id)) throw new Error('not_installed')
+      if (typeof key !== 'string' || !SECRET_KEY.test(key)) throw new Error('secret_key_invalid')
+      try {
+        options.vault.delete(secretService, `${id}/${key}`)
+      } catch {
+        throw new Error('secret_store_unavailable')
+      }
+      const names = secretNames(id)
+      if (names.includes(key))
+        storage.set(
+          id,
+          SECRET_INDEX_KEY,
+          names.filter((name) => name !== key)
+        )
+    },
+  })
+
+  /** The app's secrets as its sidecar's environment; one the store can't answer is left out. */
+  function secretEnv(id: string): Record<string, string> {
+    const env: Record<string, string> = {}
+    const declared = installer.get(id)?.manifest.settings
+    for (const key of secretNames(id)) {
+      if (declared && !declared.some((field) => field.key === key && field.type === 'secret'))
+        continue
+      try {
+        const value = options.vault.get(secretService, `${id}/${key}`)
+        if (value) env[appSecretEnvName(key)] = value.toString('utf8')
+      } catch {
+        // The credential store is unavailable: the sidecar starts without this secret.
+      }
+    }
+    return env
+  }
+
+  /** Turning an app off in the rail stops its sidecars and keeps it from agents until it's on. */
+  function setEnabled(id: string, enabled: boolean): void {
+    if (!isAppId(id)) throw new Error('id_invalid')
+    if (enabled === !off.has(id)) return
+    if (enabled) off.delete(id)
+    else {
+      off.add(id)
+      stopSidecars(id)
+    }
+    writeFileDurably(offFile, JSON.stringify([...off].toSorted()), {
+      mode: 0o600,
+      directoryMode: 0o700,
+    })
+  }
+
+  /** Installed apps whose app-scoped sidecar offers agents an MCP server, and are on. */
+  function agentApps(): readonly InstalledApp[] {
+    return installer
+      .list()
+      .filter(
+        (app) =>
+          app.manifest.sidecar?.scope === 'app' &&
+          app.grants.includes('mcp-server') &&
+          !off.has(app.id)
+      )
+  }
+
+  /**
+   * Starts every sidecar that offers agents an MCP server and isn't running yet. The shell calls
+   * it at startup (only when background network is allowed) and each harness launch through
+   * `mcpServers`, so agents get the server without the app's view ever opening.
+   */
+  function startMcpSidecars(): Promise<readonly SidecarState[]> {
+    return Promise.all(agentApps().map((app) => startSidecar(app.id)))
   }
 
   /** One sidecar per project for project-scoped ones, one per app otherwise. */
@@ -546,10 +944,14 @@ export function createAppPackagesHost(
       ...args,
       ...(root ? ['--root', root] : []),
     ]
+    const dataDir = installer.dataDir(app.id)
     const env = withTelemetryOptOut({
       ...sidecarEnv(options.env ?? process.env),
+      ...secretEnv(app.id),
       ADEA_APP_ID: app.id,
-      ADEA_APP_DATA_DIR: installer.dataDir(app.id),
+      ADEA_APP_DATA_DIR: dataDir,
+      ADEA_APP_STORAGE_FILE: join(dataDir, APP_STORAGE_FILE),
+      ADEA_APP_PACKAGE_DIR: dir,
       ADEA_APP_GRANTS: app.grants.join(','),
     })
     const record: {
@@ -610,18 +1012,38 @@ export function createAppPackagesHost(
     record?.process?.stop()
   }
 
+  /** Stops the app's sidecar and starts a fresh one, which reads current settings and secrets. */
+  function restartSidecar(id: string, project?: string): Promise<SidecarState> {
+    stopSidecar(id, project)
+    return startSidecar(id, project)
+  }
+
   /**
-   * Stdio MCP servers that running sidecars offer (`stdio` in their ready line), for a harness
-   * launch in `cwd`: an app's own, or a project sidecar's when `cwd` is inside its project. Only
-   * apps granted `mcp-server`.
+   * Stdio MCP servers that sidecars offer (`stdio` in their ready line), for a harness launch in
+   * `cwd`: an app's own, or a project sidecar's when `cwd` is inside its project. Only apps granted
+   * `mcp-server` and not turned off. App-scoped sidecars that aren't running are started first; the
+   * launch waits for them a few seconds at most, and one still starting is left out.
    */
-  function mcpServers(cwd: string | undefined): readonly AppMcpServer[] {
+  async function mcpServers(cwd: string | undefined): Promise<readonly AppMcpServer[]> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      startMcpSidecars(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, LAUNCH_SIDECAR_WAIT_MS)
+      }),
+    ])
+    clearTimeout(timer)
+    return runningMcpServers(cwd)
+  }
+
+  function runningMcpServers(cwd: string | undefined): readonly AppMcpServer[] {
     const servers: AppMcpServer[] = []
     for (const record of sidecars.values()) {
       if (record.state.status !== 'running') continue
       if (record.root !== undefined) {
         if (!cwd || !(cwd === record.root || cwd.startsWith(`${record.root}${sep}`))) continue
       }
+      if (off.has(record.app)) continue
       if (!installer.get(record.app)?.grants.includes('mcp-server')) continue
       const stdio = stdioServer(record.state.info)
       if (stdio) servers.push({ name: record.app.replaceAll('.', '-'), ...stdio })
@@ -646,11 +1068,21 @@ export function createAppPackagesHost(
     setGrants,
     addSource,
     removeSource,
+    addLink,
+    stageFolder,
+    installStaged,
+    discardStaged,
     loadable,
     serve,
+    /** An installed app's own key-value store (`host.storage` in the App SDK). */
+    storage,
+    secrets,
+    setEnabled,
     sidecarState,
     startSidecar,
+    restartSidecar,
     stopSidecar,
+    startMcpSidecars,
     mcpServers,
     /** Stops every sidecar; the shell's quit path calls this. */
     terminateOnExit: () => stopSidecars(),
@@ -701,12 +1133,48 @@ export function appPackagesCommands(
     app_packages_add_source: (args) =>
       host.addSource(args?.source, optionalString(args, 'token') ?? null),
     app_packages_remove_source: (args) => host.removeSource(stringArg(args, 'id')),
+    // A pasted link: a catalog becomes an unsigned source, a package archive is staged for consent.
+    app_packages_add_link: (args) => host.addLink(stringArg(args, 'url')),
+    // A folder the owner picked with the desktop's folder picker. The window names the path only;
+    // the shell reads, copies and hashes the files itself.
+    app_packages_stage_folder: (args) => host.stageFolder(stringArg(args, 'path')),
+    app_packages_install_staged: (args) =>
+      host.installStaged(stringArg(args, 'token'), grantsFrom(args?.grants)),
+    app_packages_discard_staged: (args) => host.discardStaged(stringArg(args, 'token')),
     app_packages_loadable: () => host.loadable(),
+    app_packages_storage_get: (args) => host.storage.get(stringArg(args, 'id'), args?.key),
+    app_packages_storage_set: (args) => {
+      host.storage.set(stringArg(args, 'id'), args?.key, args?.value)
+      return null
+    },
+    app_packages_storage_delete: (args) => {
+      host.storage.delete(stringArg(args, 'id'), args?.key)
+      return null
+    },
     app_packages_sidecar_start: (args) =>
       host.startSidecar(stringArg(args, 'id'), optionalString(args, 'project')),
     app_packages_sidecar_state: (args) =>
       host.sidecarState(stringArg(args, 'id'), optionalString(args, 'project')),
     app_packages_sidecar_stop: (args) =>
       host.stopSidecar(stringArg(args, 'id'), optionalString(args, 'project')),
+    // After a settings or secret change: a fresh sidecar reads the new values.
+    app_packages_sidecar_restart: (args) =>
+      host.restartSidecar(stringArg(args, 'id'), optionalString(args, 'project')),
+    // The rail's on/off switch for an installed app: off stops its sidecars and its agent server.
+    app_packages_set_enabled: (args) => {
+      if (typeof args?.enabled !== 'boolean') throw new Error('enabled_invalid')
+      host.setEnabled(stringArg(args, 'id'), args.enabled)
+      return null
+    },
+    // Secrets are write-only from the window: it sets, clears and lists names, never reads values.
+    app_packages_secret_keys: (args) => host.secrets.keys(stringArg(args, 'id')),
+    app_packages_secret_set: (args) => {
+      host.secrets.set(stringArg(args, 'id'), args?.key, args?.value)
+      return null
+    },
+    app_packages_secret_delete: (args) => {
+      host.secrets.delete(stringArg(args, 'id'), args?.key)
+      return null
+    },
   }
 }

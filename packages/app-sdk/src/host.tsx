@@ -31,6 +31,39 @@ export type AppSidecarState =
   | Readonly<{ status: 'failed'; message: string }>
   | Readonly<{ status: 'unavailable' }>
 
+/**
+ * The app's own key-value store. Installed apps' values are kept by the desktop in the app's data
+ * folder (they survive restarts and updates; uninstalling with "delete data" clears them). Values
+ * are JSON; the desktop caps key length, value size and the total, and refuses a write past them.
+ */
+export type AppStorage = Readonly<{
+  get(key: string): Promise<unknown>
+  set(key: string, value: unknown): Promise<void>
+  delete(key: string): Promise<void>
+}>
+
+/**
+ * The app's `secret` settings, kept by the desktop in the OS credential store. A view can set,
+ * clear and list them, never read one back: only the app's sidecar gets the values, as its
+ * environment when it starts (`readAppSecret` in `@adea-ai/app-sdk/sidecar`), so restart the
+ * sidecar after a change.
+ */
+export type AppSecrets = Readonly<{
+  /** The keys that hold a value. */
+  keys(): Promise<readonly string[]>
+  set(key: string, value: string): Promise<void>
+  delete(key: string): Promise<void>
+}>
+
+/** The system clipboard. Installed apps need `clipboard-read` / `clipboard-write` granted. */
+export type AppClipboard = Readonly<{
+  readText(): Promise<string>
+  writeText(text: string): Promise<void>
+}>
+
+/** A host call the app was not granted, or a sidecar that isn't running. */
+export class AppHostError extends Error {}
+
 /** `id` is the project's root bookmark id; pass it to `sidecar()` for a project-scoped sidecar. */
 export type AppProject = Readonly<{ id: string; root: string; name: string }>
 
@@ -64,6 +97,28 @@ export type AppHost = Readonly<{
   setSetting(key: string, value: AppSettingValue): void
   /** The app's sidecar for a scope (a project root for project-scoped sidecars). */
   sidecar(scope?: string): Accessor<AppSidecarState>
+  /**
+   * Stops the app's sidecar for a scope and starts a fresh one (after a settings or secret
+   * change); `sidecar(scope)` follows the new one. Resolves with its state once it reported.
+   */
+  restartSidecar(scope?: string): Promise<AppSidecarState>
+  /** The app's own persisted key-value store. */
+  storage: AppStorage
+  /** The app's `secret` settings (write-only from the view). */
+  secrets: AppSecrets
+  /**
+   * A request to the app's own sidecar, at the loopback `port` its ready line names, with its
+   * `token` (if it gave one) as a bearer token. Waits while the sidecar starts; rejects with an
+   * AppHostError when it isn't running. `path` starts with `/`.
+   */
+  sidecarFetch(path: string, init?: RequestInit, scope?: string): Promise<Response>
+  /**
+   * The URL of one of the app's own package files (`assets/logo.svg`), served by the desktop
+   * after the install verified it. Undefined where the app has no package (built-in apps).
+   */
+  assetUrl(path: string): string | undefined
+  /** The clipboard; rejects with an AppHostError where the permission wasn't granted. */
+  clipboard: AppClipboard
 }>
 
 const AppHostContext = createContext<AppHost | undefined>(undefined)
@@ -118,6 +173,97 @@ export function useSidecar(scope?: string): Accessor<AppSidecarState> {
   return useAppHost().sidecar(scope)
 }
 
+export function useAppStorage(): AppStorage {
+  return useAppHost().storage
+}
+
+export function useAppSecrets(): AppSecrets {
+  return useAppHost().secrets
+}
+
+export function useSidecarFetch(
+  scope?: string
+): (path: string, init?: RequestInit) => Promise<Response> {
+  const host = useAppHost()
+  return (path, init) => host.sidecarFetch(path, init, scope)
+}
+
+export function useAssetUrl(): AppHost['assetUrl'] {
+  return useAppHost().assetUrl
+}
+
+export function useClipboard(): AppClipboard {
+  return useAppHost().clipboard
+}
+
+const SIDECAR_WAIT_MS = 20_000
+
+/** Waits out `starting`, then fetches from the running sidecar's loopback port. */
+export async function fetchFromSidecar(
+  state: Accessor<AppSidecarState>,
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  if (!path.startsWith('/')) throw new AppHostError('sidecarFetch: path must start with /')
+  const deadline = Date.now() + SIDECAR_WAIT_MS
+  let current = state()
+  while (current.status === 'starting' && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    current = state()
+  }
+  if (current.status !== 'running') throw new AppHostError(`sidecar ${current.status}`)
+  const { port, token } = current.info
+  if (typeof port !== 'number' || !Number.isInteger(port) || port <= 0 || port > 65_535)
+    throw new AppHostError('the sidecar named no port')
+  const headers = new Headers(init.headers)
+  if (typeof token === 'string' && !headers.has('authorization'))
+    headers.set('authorization', `Bearer ${token}`)
+  return fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers })
+}
+
+/** A store in memory, for hosts that persist nothing (tests, previews, the web app). */
+function memoryStorage(): AppStorage {
+  const values = new Map<string, string>()
+  return Object.freeze({
+    get: async (key: string) => {
+      const value = values.get(key)
+      return value === undefined ? undefined : JSON.parse(value)
+    },
+    set: async (key: string, value: unknown) => {
+      values.set(key, JSON.stringify(value))
+    },
+    delete: async (key: string) => {
+      values.delete(key)
+    },
+  })
+}
+
+/** Secret names in memory, for hosts with no credential store; the values go nowhere. */
+function memorySecrets(): AppSecrets {
+  const keys = new Set<string>()
+  return Object.freeze({
+    keys: async () => [...keys],
+    set: async (key: string) => {
+      keys.add(key)
+    },
+    delete: async (key: string) => {
+      keys.delete(key)
+    },
+  })
+}
+
+function systemClipboard(granted: (permission: string) => boolean): AppClipboard {
+  const need = (permission: string) => {
+    if (!granted(permission)) throw new AppHostError(`${permission} was not granted`)
+    if (!globalThis.navigator?.clipboard) throw new AppHostError('no clipboard here')
+    return globalThis.navigator.clipboard
+  }
+  return Object.freeze({
+    readText: async () => need('clipboard-read').readText(),
+    writeText: async (text: string) => need('clipboard-write').writeText(text),
+  })
+}
+
 /**
  * Builds a host from what the shell has; anything left out does nothing (or reads as unavailable),
  * so a shell that has no sidecars or notifications still gives every app a complete host.
@@ -126,9 +272,11 @@ export function createAppHost(
   input: Readonly<{ app: AppHost['app'] }> & Partial<Omit<AppHost, 'app'>>
 ): AppHost {
   let stored: AppSettingValues = {}
+  const granted = input.granted ?? (() => true)
+  const sidecar = input.sidecar ?? (() => () => ({ status: 'unavailable' as const }))
   return Object.freeze({
     app: input.app,
-    granted: input.granted ?? (() => true),
+    granted,
     services: input.services ?? {},
     project: input.project ?? (() => undefined),
     active: input.active ?? (() => true),
@@ -144,7 +292,17 @@ export function createAppHost(
       ((key: string, value: AppSettingValue) => {
         stored = { ...stored, [key]: value }
       }),
-    sidecar: input.sidecar ?? (() => () => ({ status: 'unavailable' as const })),
+    sidecar,
+    restartSidecar:
+      input.restartSidecar ?? (() => Promise.resolve({ status: 'unavailable' as const })),
+    storage: input.storage ?? memoryStorage(),
+    secrets: input.secrets ?? memorySecrets(),
+    sidecarFetch:
+      input.sidecarFetch ??
+      ((path: string, init?: RequestInit, scope?: string) =>
+        fetchFromSidecar(sidecar(scope), path, init)),
+    assetUrl: input.assetUrl ?? (() => undefined),
+    clipboard: input.clipboard ?? systemClipboard(granted),
   })
 }
 

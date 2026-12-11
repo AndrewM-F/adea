@@ -1,6 +1,6 @@
 // First: drops the launcher's CEF preload from what every child process inherits (Linux).
 import '../child-environment'
-import { APP_ROUTE_PREFIX, createAppPackagesHost } from '../app-packages/host'
+import { APP_ROUTE_PREFIX, APP_SECRET_SERVICE, createAppPackagesHost } from '../app-packages/host'
 import { insertHeadScripts, serveDesktopClient } from '../client-assets'
 import {
   proxyClientDevRequest,
@@ -197,7 +197,7 @@ import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-k
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
-import { idleUpdateCheckAllowed } from '../network-policy'
+import { idleUpdateCheckAllowed, nonessentialTrafficDisabled } from '../network-policy'
 import { createSystemThemeHost } from '../system-theme'
 
 // Opt-in boot timing (ADEA_STARTUP_TRACE=1): one stderr line per boot phase, in milliseconds
@@ -876,6 +876,7 @@ const appPackages = createAppPackagesHost({
   root: join(DATA_DIR, 'apps'),
   releaseBase: releaseConfig.releaseFeed.base,
   vault: credentialStore,
+  secretService: isolatedCredentialServiceName(APP_SECRET_SERVICE, ACTIVE_DESKTOP_PROFILE),
   adeaVersion: APP_VERSION,
   resolveProjectRoot: (projectId) => {
     try {
@@ -886,6 +887,11 @@ const appPackages = createAppPackagesHost({
     }
   },
 })
+// Agents get installed apps' MCP servers without the apps being opened: those sidecars start a
+// little after boot, unless background network is off (../network-policy.ts); then the first
+// harness launch that asks starts them.
+if (!nonessentialTrafficDisabled())
+  setTimeout(() => void appPackages.startMcpSidecars().catch(() => undefined), 5_000).unref?.()
 // This machine's own conversations (local-agent/): the personal workspace's Agent view needs no
 // account. `piDevice` is declared below; the host is only read once a command runs.
 // Settings › Providers names why the Pi host is not serving, and its Start button starts it.

@@ -21,6 +21,8 @@ const APP_PERMISSIONS = [
   'notifications',
   /** Write to the clipboard after a user gesture in the app. */
   'clipboard-write',
+  /** Read the clipboard. */
+  'clipboard-read',
 ] as const
 type AppPermission = (typeof APP_PERMISSIONS)[number]
 
@@ -39,6 +41,27 @@ type AppSidecar = Readonly<{
   scope: 'project' | 'app'
 }>
 
+type SettingBase = Readonly<{ key: string; label: string; description?: string; help?: string }>
+
+/**
+ * A setting the app declares in its manifest, the same shape as the App SDK's `AppSettingField`.
+ * Declared here, the shell knows them without running the app: a `secret` key must be one of
+ * them, and the window draws them when the app's own definition lists none.
+ */
+export type AppManifestSetting =
+  | (SettingBase & Readonly<{ type: 'switch'; default: boolean }>)
+  | (SettingBase &
+      Readonly<{
+        type: 'choice'
+        default: string
+        options: readonly Readonly<{ value: string; label: string }>[]
+      }>)
+  | (SettingBase &
+      Readonly<{ type: 'text'; default: string; placeholder?: string; maxLength?: number }>)
+  | (SettingBase &
+      Readonly<{ type: 'number'; default: number; min?: number; max?: number; step?: number }>)
+  | (SettingBase & Readonly<{ type: 'secret'; placeholder?: string }>)
+
 export type AppManifest = Readonly<{
   schema: typeof APP_MANIFEST_SCHEMA
   id: string
@@ -49,14 +72,20 @@ export type AppManifest = Readonly<{
   kind: AppKind
   /** The SDK major the module was built against; the host refuses one it does not serve. */
   sdk?: number
-  /** The ES module the host imports (a `module` app). Its default export is a `defineApp` result. */
-  module?: Readonly<{ entry: string }>
+  /**
+   * The ES module the host imports (a `module` app); its default export is a `defineApp` result.
+   * `css` is the stylesheet the host links while the app is loaded; without it, a `.css` file
+   * beside the entry (`app/main.css`, as `@adea-ai/app-sdk/vite` writes it) is used.
+   */
+  module?: Readonly<{ entry: string; css?: string }>
   sidecar?: AppSidecar
   permissions: readonly AppPermissionGrant[]
   /** The oldest Adea that can run it. */
   minAdea: string
   /** Optional icon file inside the package (svg or png). */
   icon?: string
+  /** The app's settings, declared without running it. */
+  settings?: readonly AppManifestSetting[]
 }>
 
 const APP_ID = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){1,4}$/
@@ -120,6 +149,127 @@ function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= max
 }
 
+const SETTING_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
+const MAX_SETTINGS = 64
+
+function optionalText(value: unknown, max: number): boolean {
+  return value === undefined || text(value, max)
+}
+
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** One declared setting, checked field by field; undefined when anything is wrong. */
+function parseSetting(raw: unknown): AppManifestSetting | undefined {
+  if (!isRecord(raw)) return undefined
+  const common = ['key', 'label', 'description', 'help', 'type']
+  if (typeof raw.key !== 'string' || !SETTING_KEY.test(raw.key)) return undefined
+  if (!text(raw.label, 80) || !optionalText(raw.description, 300) || !optionalText(raw.help, 300))
+    return undefined
+  const base = {
+    key: raw.key,
+    label: raw.label,
+    ...(raw.description !== undefined ? { description: raw.description as string } : {}),
+    ...(raw.help !== undefined ? { help: raw.help as string } : {}),
+  }
+  switch (raw.type) {
+    case 'switch':
+      if (!onlyKeys(raw, [...common, 'default']) || typeof raw.default !== 'boolean')
+        return undefined
+      return Object.freeze({ ...base, type: 'switch', default: raw.default })
+    case 'choice': {
+      if (!onlyKeys(raw, [...common, 'default', 'options'])) return undefined
+      const options = raw.options
+      if (!Array.isArray(options) || options.length === 0 || options.length > 50) return undefined
+      if (
+        !options.every(
+          (option) =>
+            isRecord(option) &&
+            onlyKeys(option, ['value', 'label']) &&
+            typeof option.value === 'string' &&
+            option.value.length <= 200 &&
+            text(option.label, 80)
+        )
+      )
+        return undefined
+      const values = options.map((option) => (option as { value: string }).value)
+      if (new Set(values).size !== values.length || !values.includes(raw.default as string))
+        return undefined
+      return Object.freeze({
+        ...base,
+        type: 'choice',
+        default: raw.default as string,
+        options: Object.freeze(
+          options.map((option) =>
+            Object.freeze({
+              value: (option as { value: string }).value,
+              label: (option as { label: string }).label,
+            })
+          )
+        ),
+      })
+    }
+    case 'text': {
+      if (!onlyKeys(raw, [...common, 'default', 'placeholder', 'maxLength'])) return undefined
+      const maxLength = raw.maxLength
+      if (
+        maxLength !== undefined &&
+        !(Number.isInteger(maxLength) && (maxLength as number) > 0 && (maxLength as number) <= 2000)
+      )
+        return undefined
+      if (
+        typeof raw.default !== 'string' ||
+        raw.default.length > ((maxLength as number | undefined) ?? 2000) ||
+        !(
+          raw.placeholder === undefined ||
+          (typeof raw.placeholder === 'string' && raw.placeholder.length <= 200)
+        )
+      )
+        return undefined
+      return Object.freeze({
+        ...base,
+        type: 'text',
+        default: raw.default,
+        ...(raw.placeholder !== undefined ? { placeholder: raw.placeholder as string } : {}),
+        ...(maxLength !== undefined ? { maxLength: maxLength as number } : {}),
+      })
+    }
+    case 'number': {
+      if (!onlyKeys(raw, [...common, 'default', 'min', 'max', 'step'])) return undefined
+      const { min, max, step } = raw
+      if (!finite(raw.default)) return undefined
+      if ((min !== undefined && !finite(min)) || (max !== undefined && !finite(max)))
+        return undefined
+      if (step !== undefined && !(finite(step) && step > 0)) return undefined
+      if ((min !== undefined && raw.default < min) || (max !== undefined && raw.default > max))
+        return undefined
+      return Object.freeze({
+        ...base,
+        type: 'number',
+        default: raw.default,
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+        ...(step !== undefined ? { step } : {}),
+      })
+    }
+    case 'secret':
+      if (!onlyKeys(raw, [...common, 'placeholder'])) return undefined
+      if (!(
+        raw.placeholder === undefined ||
+        (typeof raw.placeholder === 'string' && raw.placeholder.length <= 200)
+      ))
+        return undefined
+      return Object.freeze({
+        ...base,
+        type: 'secret',
+        ...(raw.placeholder !== undefined ? { placeholder: raw.placeholder as string } : {}),
+      })
+    default:
+      return undefined
+  }
+}
+
 export type AppManifestRefusal = Readonly<{ code: 'manifest_invalid'; field: string }>
 
 function refuse(field: string): AppManifestRefusal {
@@ -143,6 +293,7 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
     'permissions',
     'minAdea',
     'icon',
+    'settings',
   ]
   if (!onlyKeys(raw, keys)) return refuse('root')
   if (raw.schema !== APP_MANIFEST_SCHEMA) return refuse('schema')
@@ -159,11 +310,16 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
   let module: AppManifest['module']
   if (raw.kind === 'module') {
     const value = raw.module
-    if (!isRecord(value) || !onlyKeys(value, ['entry'])) return refuse('module')
+    if (!isRecord(value) || !onlyKeys(value, ['entry', 'css'])) return refuse('module')
     if (!isPackagePath(value.entry) || !value.entry.endsWith('.js')) return refuse('module.entry')
+    if (value.css !== undefined && (!isPackagePath(value.css) || !value.css.endsWith('.css')))
+      return refuse('module.css')
     if (typeof raw.sdk !== 'number' || !Number.isInteger(raw.sdk) || raw.sdk < 1)
       return refuse('sdk')
-    module = Object.freeze({ entry: value.entry })
+    module = Object.freeze({
+      entry: value.entry,
+      ...(typeof value.css === 'string' ? { css: value.css } : {}),
+    })
   } else if (raw.module !== undefined || raw.sdk !== undefined) return refuse('module')
 
   let sidecar: AppSidecar | undefined
@@ -196,6 +352,18 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
   if (new Set(raw.permissions).size !== raw.permissions.length) return refuse('permissions')
   if (raw.permissions.includes('mcp-server') && !sidecar) return refuse('permissions')
 
+  let settings: AppManifestSetting[] | undefined
+  if (raw.settings !== undefined) {
+    if (!Array.isArray(raw.settings) || raw.settings.length > MAX_SETTINGS)
+      return refuse('settings')
+    settings = []
+    for (const entry of raw.settings) {
+      const setting = parseSetting(entry)
+      if (!setting || settings.some((other) => other.key === setting.key)) return refuse('settings')
+      settings.push(setting)
+    }
+  }
+
   return Object.freeze({
     schema: APP_MANIFEST_SCHEMA,
     id: raw.id,
@@ -209,6 +377,7 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
     permissions: Object.freeze([...(raw.permissions as AppPermissionGrant[])]),
     minAdea: raw.minAdea,
     ...(raw.icon ? { icon: raw.icon } : {}),
+    ...(settings ? { settings: Object.freeze(settings) } : {}),
   })
 }
 

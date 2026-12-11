@@ -275,7 +275,9 @@ export type CreateDevRuntimeHostInput = {
    *  (ccusage/install.ts); defaults to the checkout's. */
   ccusageShippedDir?: string
   /** Installed App Library apps' sidecar MCP servers for a harness launch in a folder. */
-  appMcpServers?: (cwd: string | undefined) => readonly HarnessMcpServer[]
+  appMcpServers?: (
+    cwd: string | undefined
+  ) => readonly HarnessMcpServer[] | Promise<readonly HarnessMcpServer[]>
   /**
    * How a waiting SSH question reaches the person when Settings, Machines is not open: the shell's
    * fixed OS notification (notifications/askpass-notifications.ts). Absent, nothing is sent.

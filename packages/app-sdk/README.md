@@ -5,7 +5,8 @@ Build apps for [Adea](https://adea.dev): the views that open in Adea's App Libra
 - `defineApp()` describes an app: its id, name, icon, view, settings and the permissions it asks for.
 - `@adea-ai/app-sdk/host` is what a running app may use: its project, granted services, sidecar state and settings.
 - `@adea-ai/app-sdk/shell` and `@adea-ai/app-sdk/settings-page` are the shell pieces Adea's own views use, so an installed app looks native.
-- `@adea-ai/app-sdk/vite` builds an app into the single ES module an install loads. Solid and the SDK come from the running Adea, not from your bundle.
+- `@adea-ai/app-sdk/vite` builds an app into the single ES module an install loads. Solid, the SDK, the common `@adea-ai/ui` components (button, input, switch, select, badge, card, list rows, tooltip, empty state, settings, page, sidebar nav, ...) and the icons Adea draws come from the running Adea, not from your bundle; any other `@lucide/solid` icon is bundled.
+- `@adea-ai/app-sdk/sidecar` is for the app's sidecar process: `readAppSettings`, `readAppStorage`, `readAppSecret`, and `serveStdioLaunches` / `relayStdioLaunch` to offer agents a stdio MCP server without putting secrets on a command line.
 
 ```ts
 // vite.config.ts
@@ -33,6 +34,8 @@ export default defineApp({
 ```
 
 The build writes one ES module, `dist/app/main.js`.
+
+Settings may also be declared in `adea-app.json` (`"settings": [...]`, the same fields as `defineApp`). A `secret` field is kept in the OS credential store: the view can set or clear it (`host.secrets`), and only the sidecar reads it, from `ADEA_APP_SECRET_<KEY>`; call `host.restartSidecar()` after a change. A sidecar of an app granted `mcp-server` runs without its view, so agents get its server. The view reaches its own sidecar with `host.sidecarFetch('/path')` (the ready line's `port` and `token`), its own package files with `host.assetUrl('assets/x.svg')`, and the clipboard with `host.clipboard` (`clipboard-read` / `clipboard-write`).
 
 An installed app ships as a signed package with an `adea-app.json` manifest. Apps run in Adea's window with the permissions the person granted at install.
 

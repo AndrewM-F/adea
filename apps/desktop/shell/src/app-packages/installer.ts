@@ -13,9 +13,16 @@
 // and agree with the entry (id, version, kind, permissions) -> hash every file -> rename into
 // packages/ -> record it. An update installs beside the running version and switches the record;
 // the old folder goes only after the switch, so a failed update leaves the old version in place.
+//
+// A package from a link or a local folder has no catalog entry to hold it to. It is staged first
+// (downloaded and unpacked, or copied, into tmp; manifest parsed; every file hashed) so the owner
+// consents to exactly what is on disk, then committed the same way. From then on its per-file
+// hashes are checked before every load like any other app's.
 import { createHash, randomBytes } from 'node:crypto'
 import {
+  copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -23,10 +30,10 @@ import {
   rmSync,
   statSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
-import { archiveUrl, type CatalogEntry } from './catalog'
+import { archiveUrl, downloadableUrl, type CatalogEntry } from './catalog'
 import { downloadToFile, type SourceAuth, type SourceFetchOptions } from './fetch'
 import {
   APP_MANIFEST_FILE,
@@ -52,7 +59,33 @@ export type InstalledApp = Readonly<{
   grants: readonly AppPermissionGrant[]
   manifest: AppManifest
   files: Readonly<Record<string, InstalledFile>>
+  /** Where a link or folder install came from (its URL or folder path). */
+  origin?: string
 }>
+
+/** A link or folder package unpacked in tmp, waiting for the owner's consent. */
+export type StagedPackage = Readonly<{
+  token: string
+  manifest: AppManifest
+  /** The archive's SHA-256, or for a folder the SHA-256 of its sorted file list and hashes. */
+  sha256: string
+  manifestSha256: string
+  bytes: number
+  unpackedBytes: number
+  /** The link's URL or the folder's path. */
+  origin: string
+  from: 'link' | 'folder'
+}>
+
+/** Ceilings for link and folder packages (a catalog sets its own per entry). */
+const MAX_LINK_ARCHIVE_BYTES = 256 * 1024 * 1024
+const MAX_LOOSE_UNPACKED_BYTES = 1024 * 1024 * 1024
+const MAX_LOOSE_FILES = 20_000
+/** A staged package nobody answered is dropped after this long. */
+const STAGED_TTL_MS = 30 * 60 * 1000
+/** Files the author-repo layout copies from the folder root besides `dist/` (as adea-app-pack). */
+const FOLDER_DOCS = ['LICENSE', 'NOTICE', 'README.md', 'THIRD_PARTY_NOTICES.md']
+const FOLDER_LICENSES = 'licenses'
 
 type StateFile = {
   schemaVersion: 1
@@ -70,6 +103,9 @@ export type InstallRefusal =
   | 'manifest_invalid'
   | 'grants_invalid'
   | 'busy'
+  | 'link_invalid'
+  | 'folder_invalid'
+  | 'staged_expired'
 
 export class InstallError extends Error {
   constructor(
@@ -90,6 +126,86 @@ function hashTree(dir: string, paths: readonly string[]): Record<string, Install
     const data = readFileSync(join(dir, ...path.split('/')))
     files[path] = { sha256: sha256(data), bytes: data.length }
   }
+  return files
+}
+
+/** One digest for a whole tree: its sorted paths with their hashes. */
+function treeDigest(files: Readonly<Record<string, InstalledFile>>): string {
+  const hash = createHash('sha256')
+  for (const path of Object.keys(files).toSorted())
+    hash.update(`${path}\u0000${files[path]!.sha256}\n`)
+  return hash.digest('hex')
+}
+
+/** Reads and checks `adea-app.json` in an unpacked package, and that its required files exist. */
+function readPackageManifest(
+  unpacked: string,
+  paths: readonly string[],
+  expectedSha256?: string
+): Readonly<{ manifest: AppManifest; manifestSha256: string }> {
+  const manifestPath = join(unpacked, APP_MANIFEST_FILE)
+  if (!existsSync(manifestPath)) throw new InstallError('manifest_invalid', 'missing')
+  const manifestBytes = readFileSync(manifestPath)
+  if (expectedSha256 !== undefined && sha256(manifestBytes) !== expectedSha256)
+    throw new InstallError('manifest_mismatch')
+  let parsedJson: unknown
+  try {
+    parsedJson = JSON.parse(manifestBytes.toString('utf8'))
+  } catch {
+    throw new InstallError('manifest_invalid', 'json')
+  }
+  const manifest = parseAppManifest(parsedJson)
+  if (isManifestRefusal(manifest)) throw new InstallError('manifest_invalid', manifest.field)
+  const required = [
+    manifest.module?.entry,
+    manifest.module?.css,
+    manifest.sidecar?.command[0],
+    manifest.icon,
+  ].filter((path): path is string => path !== undefined)
+  for (const path of required)
+    if (!isPackagePath(path) || !paths.includes(path))
+      throw new InstallError('manifest_invalid', `missing ${path}`)
+  return { manifest, manifestSha256: sha256(manifestBytes) }
+}
+
+/**
+ * The files a local folder contributes, as package path -> file on disk. An author's repository
+ * (a `dist/` folder beside `adea-app.json`) maps `dist/` to the package root and adds the manifest,
+ * icon, license texts and docs, as adea-app-pack does; any other folder is the package itself.
+ * Hidden entries, `node_modules` and links are left out; nothing outside the folder is read.
+ */
+function folderFiles(root: string, icon: string | undefined): Map<string, string> {
+  const files = new Map<string, string>()
+  let bytes = 0
+  const add = (path: string, full: string) => {
+    if (!isPackagePath(path)) throw new InstallError('folder_invalid', path)
+    const stat = lstatSync(full)
+    if (!stat.isFile()) return
+    bytes += stat.size
+    if (bytes > MAX_LOOSE_UNPACKED_BYTES || files.size >= MAX_LOOSE_FILES)
+      throw new InstallError('folder_invalid', 'too_large')
+    files.set(path, full)
+  }
+  const walk = (dir: string, prefix: string) => {
+    for (const name of readdirSync(dir).toSorted()) {
+      if (name.startsWith('.') || name === 'node_modules') continue
+      const full = join(dir, name)
+      const stat = lstatSync(full)
+      const path = prefix ? `${prefix}/${name}` : name
+      if (stat.isDirectory()) walk(full, path)
+      else if (stat.isFile()) add(path, full)
+    }
+  }
+  const dist = join(root, 'dist')
+  if (existsSync(dist) && lstatSync(dist).isDirectory()) {
+    add(APP_MANIFEST_FILE, join(root, APP_MANIFEST_FILE))
+    for (const name of FOLDER_DOCS) if (existsSync(join(root, name))) add(name, join(root, name))
+    if (icon && isPackagePath(icon) && existsSync(join(root, ...icon.split('/'))))
+      add(icon, join(root, ...icon.split('/')))
+    const licenses = join(root, FOLDER_LICENSES)
+    if (existsSync(licenses) && lstatSync(licenses).isDirectory()) walk(licenses, FOLDER_LICENSES)
+    walk(dist, '')
+  } else walk(root, '')
   return files
 }
 
@@ -144,6 +260,192 @@ export function createAppInstaller(
     }
   }
 
+  /** Moves an unpacked, checked package into packages/ and records it as the installed version. */
+  function commit(unpacked: string, record: InstalledApp): void {
+    const target = packageDir(record.id, record.version)
+    rmSync(target, { recursive: true, force: true })
+    mkdirSync(join(packagesRoot, record.id), { recursive: true, mode: 0o755 })
+    renameSync(unpacked, target)
+    const state = readState()
+    const previous = state.apps[record.id]
+    state.apps[record.id] = record
+    state.removedDefaults = state.removedDefaults.filter((id) => id !== record.id)
+    writeState(state)
+    mkdirSync(join(dataRoot, record.id), { recursive: true, mode: 0o700 })
+    for (const key of verifiedStamp.keys())
+      if (key.startsWith(`${record.id}/`)) verifiedStamp.delete(key)
+    if (previous && previous.version !== record.version)
+      rmSync(packageDir(record.id, previous.version), { recursive: true, force: true })
+  }
+
+  const staged = new Map<
+    string,
+    {
+      value: StagedPackage
+      work: string
+      unpacked: string
+      files: Record<string, InstalledFile>
+      expires: number
+    }
+  >()
+
+  function now(): number {
+    return (options.now?.() ?? new Date()).getTime()
+  }
+
+  function dropStaged(token: string): void {
+    const entry = staged.get(token)
+    staged.delete(token)
+    if (entry) rmSync(entry.work, { recursive: true, force: true })
+  }
+
+  function pruneStaged(): void {
+    for (const [token, entry] of staged) if (entry.expires <= now()) dropStaged(token)
+  }
+
+  function keepStaged(
+    work: string,
+    unpacked: string,
+    origin: Readonly<{ from: 'link' | 'folder'; at: string }>,
+    archive: Readonly<{ sha256: string; bytes: number }> | undefined
+  ): StagedPackage {
+    const paths = walkFiles(unpacked)
+    const { manifest, manifestSha256 } = readPackageManifest(unpacked, paths)
+    const files = hashTree(unpacked, paths)
+    const unpackedBytes = Object.values(files).reduce((sum, file) => sum + file.bytes, 0)
+    const token = randomBytes(16).toString('hex')
+    const value: StagedPackage = Object.freeze({
+      token,
+      manifest,
+      sha256: archive?.sha256 ?? treeDigest(files),
+      manifestSha256,
+      bytes: archive?.bytes ?? unpackedBytes,
+      unpackedBytes,
+      origin: origin.at,
+      from: origin.from,
+    })
+    staged.set(token, { value, work, unpacked, files, expires: now() + STAGED_TTL_MS })
+    return value
+  }
+
+  /** Downloads and unpacks a package archive from a link, for the owner to review. */
+  async function stageLink(
+    input: Readonly<{ url: string; onProgress?: (bytes: number) => void }>
+  ): Promise<StagedPackage> {
+    pruneStaged()
+    let url: string
+    try {
+      url = downloadableUrl(new URL(input.url))
+    } catch {
+      throw new InstallError('link_invalid')
+    }
+    const work = join(tmpRoot, `link-${randomBytes(6).toString('hex')}`)
+    try {
+      mkdirSync(work, { recursive: true, mode: 0o700 })
+      const archive = join(work, 'archive.tar.gz')
+      let downloaded: Readonly<{ bytes: number; sha256: string }>
+      try {
+        downloaded = await downloadToFile(url, archive, {
+          fetch: options.fetch,
+          timeoutMs: 15 * 60 * 1000,
+          maxBytes: MAX_LINK_ARCHIVE_BYTES,
+          onProgress: input.onProgress,
+        })
+      } catch (error) {
+        throw new InstallError('download_failed', (error as Error).message)
+      }
+      const unpacked = join(work, 'package')
+      try {
+        await unpackTarGz(archive, unpacked, {
+          maxBytes: MAX_LOOSE_UNPACKED_BYTES,
+          maxFiles: Math.min(options.maxFiles ?? MAX_LOOSE_FILES, MAX_LOOSE_FILES),
+        })
+      } catch (error) {
+        throw new InstallError('archive_invalid', (error as Error).message)
+      }
+      rmSync(archive, { force: true })
+      return keepStaged(work, unpacked, { from: 'link', at: url }, downloaded)
+    } catch (error) {
+      rmSync(work, { recursive: true, force: true })
+      throw error
+    }
+  }
+
+  /** Copies a local folder (the owner's own app) into tmp, for the owner to review. */
+  function stageFolder(path: string): StagedPackage {
+    pruneStaged()
+    if (!isAbsolute(path)) throw new InstallError('folder_invalid', 'not absolute')
+    let manifestRaw: unknown
+    try {
+      if (!statSync(path).isDirectory()) throw new Error('not a folder')
+      manifestRaw = JSON.parse(readFileSync(join(path, APP_MANIFEST_FILE), 'utf8'))
+    } catch {
+      throw new InstallError('folder_invalid', 'no adea-app.json')
+    }
+    const icon =
+      typeof manifestRaw === 'object' && manifestRaw !== null
+        ? (manifestRaw as { icon?: unknown }).icon
+        : undefined
+    const work = join(tmpRoot, `folder-${randomBytes(6).toString('hex')}`)
+    try {
+      const sources = folderFiles(path, typeof icon === 'string' ? icon : undefined)
+      const unpacked = join(work, 'package')
+      mkdirSync(unpacked, { recursive: true, mode: 0o700 })
+      for (const [packagePath, full] of sources) {
+        const target = join(unpacked, ...packagePath.split('/'))
+        mkdirSync(dirname(target), { recursive: true })
+        copyFileSync(full, target)
+      }
+      return keepStaged(work, unpacked, { from: 'folder', at: path }, undefined)
+    } catch (error) {
+      rmSync(work, { recursive: true, force: true })
+      if (error instanceof InstallError) throw error
+      throw new InstallError('folder_invalid', (error as Error).message)
+    }
+  }
+
+  /** Installs a staged package with the grants the owner approved, under `source`. */
+  function commitStaged(
+    token: string,
+    input: Readonly<{ source: string; grants: readonly AppPermissionGrant[] }>
+  ): InstalledApp {
+    pruneStaged()
+    const entry = staged.get(token)
+    if (!entry) throw new InstallError('staged_expired')
+    const { value } = entry
+    const id = value.manifest.id
+    if (busy.has(id)) throw new InstallError('busy')
+    if (!input.grants.every((grant) => value.manifest.permissions.includes(grant)))
+      throw new InstallError('grants_invalid')
+    busy.add(id)
+    try {
+      // The staged copy is rehashed: what is committed is exactly what the owner reviewed.
+      const files = hashTree(entry.unpacked, Object.keys(entry.files))
+      if (
+        treeDigest(files) !== treeDigest(entry.files) ||
+        walkFiles(entry.unpacked).length !== Object.keys(files).length
+      )
+        throw new InstallError('archive_invalid', 'changed while staged')
+      const record: InstalledApp = Object.freeze({
+        id,
+        version: value.manifest.version,
+        source: input.source,
+        sha256: value.sha256,
+        manifestSha256: value.manifestSha256,
+        installedAt: (options.now?.() ?? new Date()).toISOString(),
+        grants: Object.freeze([...input.grants]),
+        manifest: value.manifest,
+        files,
+        origin: value.origin,
+      })
+      commit(entry.unpacked, record)
+      return record
+    } finally {
+      dropStaged(token)
+      busy.delete(id)
+    }
+  }
+
   async function install(
     input: Readonly<{
       entry: CatalogEntry
@@ -195,19 +497,8 @@ export function createAppInstaller(
       }
       rmSync(archive, { force: true })
 
-      const manifestPath = join(unpacked, APP_MANIFEST_FILE)
-      if (!existsSync(manifestPath)) throw new InstallError('manifest_invalid', 'missing')
-      const manifestBytes = readFileSync(manifestPath)
-      if (sha256(manifestBytes) !== entry.manifestSha256)
-        throw new InstallError('manifest_mismatch')
-      let parsedJson: unknown
-      try {
-        parsedJson = JSON.parse(manifestBytes.toString('utf8'))
-      } catch {
-        throw new InstallError('manifest_invalid', 'json')
-      }
-      const manifest = parseAppManifest(parsedJson)
-      if (isManifestRefusal(manifest)) throw new InstallError('manifest_invalid', manifest.field)
+      const paths = files.map((file) => file.path)
+      const { manifest } = readPackageManifest(unpacked, paths, entry.manifestSha256)
       const samePermissions =
         manifest.permissions.length === entry.permissions.length &&
         manifest.permissions.every((grant) => entry.permissions.includes(grant))
@@ -218,13 +509,6 @@ export function createAppInstaller(
         !samePermissions
       )
         throw new InstallError('manifest_mismatch')
-      const paths = files.map((file) => file.path)
-      const required = [manifest.module?.entry, manifest.sidecar?.command[0], manifest.icon].filter(
-        (path): path is string => path !== undefined
-      )
-      for (const path of required)
-        if (!isPackagePath(path) || !paths.includes(path))
-          throw new InstallError('manifest_invalid', `missing ${path}`)
 
       const record: InstalledApp = Object.freeze({
         id: entry.id,
@@ -238,19 +522,7 @@ export function createAppInstaller(
         files: hashTree(unpacked, paths),
       })
 
-      const target = packageDir(entry.id, entry.version)
-      rmSync(target, { recursive: true, force: true })
-      mkdirSync(join(packagesRoot, entry.id), { recursive: true, mode: 0o755 })
-      renameSync(unpacked, target)
-
-      const state = readState()
-      const previous = state.apps[entry.id]
-      state.apps[entry.id] = record
-      state.removedDefaults = state.removedDefaults.filter((id) => id !== entry.id)
-      writeState(state)
-      mkdirSync(join(dataRoot, entry.id), { recursive: true, mode: 0o700 })
-      if (previous && previous.version !== entry.version)
-        rmSync(packageDir(entry.id, previous.version), { recursive: true, force: true })
+      commit(unpacked, record)
       return record
     } finally {
       rmSync(work, { recursive: true, force: true })
@@ -261,6 +533,15 @@ export function createAppInstaller(
   return Object.freeze({
     recover,
     install,
+    stageLink,
+    stageFolder,
+    commitStaged,
+    /** The staged package for a token, or undefined once it was committed, dropped or expired. */
+    staged(token: string): StagedPackage | undefined {
+      pruneStaged()
+      return staged.get(token)?.value
+    },
+    discardStaged: dropStaged,
     list(): readonly InstalledApp[] {
       return Object.values(readState().apps)
     },
@@ -335,6 +616,19 @@ export function createAppInstaller(
         if (key.startsWith(`${id}/`)) verifiedStamp.delete(key)
     },
   })
+}
+
+/** Every regular file under `dir`, as package paths. */
+function walkFiles(dir: string, prefix = ''): string[] {
+  return readdirSync(dir)
+    .toSorted()
+    .flatMap((name) => {
+      const full = join(dir, name)
+      const stat = lstatSync(full)
+      const path = prefix ? `${prefix}/${name}` : name
+      if (stat.isDirectory()) return walkFiles(full, path)
+      return stat.isFile() ? [path] : []
+    })
 }
 
 function safeList(dir: string): string[] {

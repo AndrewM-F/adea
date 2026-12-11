@@ -36,6 +36,7 @@ const NOTES: AppPackage = {
   description: 'Quick notes beside your sessions',
   kind: 'module',
   source: 'adea',
+  verified: true,
   permissions: ['project-files', 'network:api.example.dev'],
   available: { version: '1.0.0', bytes: 2_500_000, unpackedBytes: 6_000_000 },
   updateAvailable: false,
@@ -58,6 +59,20 @@ function fakeService(initial: State, overrides: Partial<Service> = {}) {
       return state
     },
     update: async (id) => (calls.push(['update', id]), state),
+    addLink: async (url) => {
+      calls.push(['addLink', url])
+      return { kind: 'package', preview: { token: 'tok-1', app: MINE } }
+    },
+    stageFolder: async () => (calls.push(['stageFolder']), { token: 'tok-2', app: MINE }),
+    installStaged: async (token, grants) => {
+      calls.push(['installStaged', token, grants])
+      state = {
+        ...state,
+        apps: [...state.apps, { ...MINE, installed: { version: '0.1.0', grants } }],
+      }
+      return state
+    },
+    discardStaged: async (token) => (calls.push(['discardStaged', token]), state),
     uninstall: async (id, keepData) => {
       calls.push(['uninstall', id, keepData])
       state = {
@@ -69,11 +84,31 @@ function fakeService(initial: State, overrides: Partial<Service> = {}) {
     load: async () => (calls.push(['load']), ['dev.example.notes']),
     unload: (id) => void calls.push(['unload', id]),
     grants: () => undefined,
+    assetUrl: () => undefined,
     startSidecar: async () => ({ status: 'unavailable' }),
+    restartSidecar: async () => ({ status: 'unavailable' }),
+    setEnabled: async () => {},
     project: async () => undefined,
+    secrets: () => ({ keys: async () => [], set: async () => {}, delete: async () => {} }),
+    storage: () => ({ get: async () => undefined, set: async () => {}, delete: async () => {} }),
+    settings: () => ({ read: async () => undefined, write: async () => {} }),
     ...overrides,
   }
   return { service, calls }
+}
+
+const MINE: AppPackage = {
+  id: 'dev.me.scratch',
+  name: 'Scratch',
+  publisher: 'Me',
+  description: 'My own app',
+  kind: 'module',
+  source: 'local',
+  verified: false,
+  origin: '/home/me/scratch',
+  permissions: ['clipboard-write'],
+  available: { version: '0.1.0', bytes: 4096, unpackedBytes: 4096 },
+  updateAvailable: false,
 }
 
 const READY: State = {
@@ -150,7 +185,7 @@ test('a refusal shows plain copy and changes nothing', async () => {
   await settle()
   button('Install')!.click()
   await settle()
-  expect(text()).toContain("The download didn't match the signed app list.")
+  expect(text()).toContain("The download didn't match the app list.")
 })
 
 test('sources that are not ready, revocations and search are shown', async () => {
@@ -174,4 +209,97 @@ test('copy helpers', () => {
   expect(appPackageFailureCopy('whatever')).toBe("That didn't work. Nothing changed. Try again.")
   expect(formatAppSize(512)).toBe('512 B')
   expect(formatAppSize(4096)).toBe('4 KB')
+})
+
+test('an unverified app is labelled, and its consent step warns before the permissions', async () => {
+  const { service, calls } = fakeService({
+    ...READY,
+    apps: [{ ...NOTES, source: 'community', verified: false }],
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  expect(document.querySelector('[data-unverified]')?.textContent?.trim()).toBe('Unverified')
+  document.querySelector<HTMLButtonElement>('button[aria-label="Install Notes"]')!.click()
+  await settle()
+  const consent = document.querySelector('[data-step="consent"]')!.textContent ?? ''
+  expect(consent).toContain('Unverified app')
+  expect(consent).toContain('It runs with full access to Adea and this computer.')
+  expect(consent.indexOf('full access')).toBeLessThan(consent.indexOf('It will be able to'))
+  button('Install')!.click()
+  await settle()
+  expect(calls).toContainEqual(['install', 'community', 'dev.example.notes', NOTES.permissions])
+})
+
+test('a verified app shows no warning', async () => {
+  const { service } = fakeService(READY)
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  expect(document.querySelector('[data-unverified]')).toBeNull()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Install Notes"]')!.click()
+  await settle()
+  expect(document.querySelector('[data-unverified-warning]')).toBeNull()
+})
+
+test('a pasted package link is staged, warned about and installed with its grants', async () => {
+  const installed: string[] = []
+  const { service, calls } = fakeService(READY, {
+    load: async () => ['dev.me.scratch'],
+  })
+  dispose = render(
+    () => (
+      <AppPackagesSection service={service} search="" onInstalled={(id) => installed.push(id)} />
+    ),
+    document.body
+  )
+  await settle()
+  button('Install from link or folder')!.click()
+  await settle()
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="App or catalog link"]')!
+  input.value = 'https://example.dev/scratch.tar.gz'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  button('Add')!.click()
+  await settle()
+  expect(calls).toContainEqual(['addLink', 'https://example.dev/scratch.tar.gz'])
+  expect(text()).toContain('Unverified app')
+  expect(text()).toContain('From /home/me/scratch')
+  expect(text()).toContain('Copy to the clipboard')
+  button('Install')!.click()
+  await settle()
+  expect(calls).toContainEqual(['installStaged', 'tok-1', ['clipboard-write']])
+  expect(installed).toEqual(['dev.me.scratch'])
+  expect(text()).toContain('Scratch was installed.')
+})
+
+test('a picked folder is staged, and Cancel drops what was staged', async () => {
+  const { service, calls } = fakeService(READY)
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  button('Install from link or folder')!.click()
+  await settle()
+  button('Choose folder')!.click()
+  await settle()
+  expect(calls).toContainEqual(['stageFolder'])
+  expect(text()).toContain('Unverified app')
+  button('Cancel')!.click()
+  await settle()
+  expect(calls).toContainEqual(['discardStaged', 'tok-2'])
+  expect(document.querySelector('[data-step="consent"]')).toBeNull()
+})
+
+test('a catalog link is added as a source', async () => {
+  const { service } = fakeService(READY, {
+    addLink: async () => ({ kind: 'source', state: READY }),
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  button('Install from link or folder')!.click()
+  await settle()
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="App or catalog link"]')!
+  input.value = 'https://example.dev/catalog.json'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  button('Add')!.click()
+  await settle()
+  expect(text()).toContain('The catalog was added.')
 })

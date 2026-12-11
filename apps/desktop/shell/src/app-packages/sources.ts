@@ -1,7 +1,9 @@
-// Where installable apps come from. A source is a signed catalog at an HTTPS URL plus the keys it
-// signs with. Adea's own sources are compiled in; an admin can add private or enterprise sources
-// (their URL, their public key, and a read token). Tokens live in the OS credential store, never in
-// the sources file, and are sent only to the source's own origin (fetch.ts).
+// Where installable apps come from. A source is a catalog at an HTTPS URL, plus the keys it signs
+// with when it signs. Adea's own sources are compiled in and always signed; anyone can add another
+// source (its URL, optionally its public keys and a read token). A source without keys is read
+// unsigned and its apps are unverified. Tokens live in the OS credential store, never in the
+// sources file, and are sent only to the source's own origin (fetch.ts).
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -20,6 +22,7 @@ export type AppSource = Readonly<{
   name: string
   kind: AppSourceKind
   catalogUrl: string
+  /** Empty for an unsigned source. Adea's own sources are never read without keys. */
   keys: readonly CatalogKey[]
   /** Present when the source needs a token to read its catalog and archives. */
   auth?: AppSourceAuthScheme
@@ -44,6 +47,13 @@ export function builtInAppSources(releaseBase: string): readonly AppSource[] {
 }
 
 const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
+/**
+ * Source ids no catalog source can take: installs from a package link and from a local folder are
+ * recorded under these.
+ */
+export const LINK_SOURCE_ID = 'link'
+export const LOCAL_SOURCE_ID = 'local'
+const RESERVED_SOURCE_IDS: readonly string[] = ['adea', LINK_SOURCE_ID, LOCAL_SOURCE_ID]
 const KEY_ID = /^[a-z0-9][a-z0-9.-]{1,63}$/
 const APP_SOURCE_TOKEN_SERVICE = 'com.adea.desktop.app-sources'
 
@@ -56,7 +66,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Validates a source an admin entered or the sources file holds. */
 export function parseAppSource(raw: unknown): AppSource | null {
   if (!isRecord(raw)) return null
-  if (typeof raw.id !== 'string' || !SOURCE_ID.test(raw.id) || raw.id === 'adea') return null
+  if (typeof raw.id !== 'string' || !SOURCE_ID.test(raw.id) || RESERVED_SOURCE_IDS.includes(raw.id))
+    return null
   if (typeof raw.name !== 'string' || raw.name.trim() === '' || raw.name.length > 40) return null
   if (raw.kind !== 'private') return null
   if (typeof raw.catalogUrl !== 'string') return null
@@ -67,9 +78,10 @@ export function parseAppSource(raw: unknown): AppSource | null {
     return null
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.hash) return null
-  if (!Array.isArray(raw.keys) || raw.keys.length === 0 || raw.keys.length > 4) return null
+  const rawKeys = raw.keys ?? []
+  if (!Array.isArray(rawKeys) || rawKeys.length > 4) return null
   const keys: CatalogKey[] = []
-  for (const key of raw.keys) {
+  for (const key of rawKeys) {
     if (!isRecord(key) || typeof key.keyId !== 'string' || !KEY_ID.test(key.keyId)) return null
     if (typeof key.publicKey !== 'string' || Buffer.from(key.publicKey, 'base64').length !== 32)
       return null
@@ -89,6 +101,31 @@ export function parseAppSource(raw: unknown): AppSource | null {
     catalogUrl: url.toString(),
     keys: Object.freeze(keys),
     ...(raw.auth ? { auth: raw.auth } : {}),
+  })
+}
+
+/**
+ * An unsigned source for a catalog link someone pasted: its id comes from the host and the URL, so
+ * adding the same link twice replaces the first.
+ */
+export function sourceFromCatalogLink(link: string): AppSource | null {
+  let url: URL
+  try {
+    url = new URL(link)
+  } catch {
+    return null
+  }
+  const host = url.hostname
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 30)
+  const digest = createHash('sha256').update(url.toString()).digest('hex').slice(0, 8)
+  return parseAppSource({
+    id: `${host || 'source'}-${digest}`.replace(/^-+/, ''),
+    name: url.hostname.slice(0, 40),
+    kind: 'private',
+    catalogUrl: url.toString(),
   })
 }
 

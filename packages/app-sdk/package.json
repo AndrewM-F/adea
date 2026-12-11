@@ -89,6 +89,12 @@
       "import": "./dist/shared-modules.js",
       "default": "./dist/shared-modules.js"
     },
+    "./sidecar": {
+      "types": "./dist/sidecar.d.ts",
+      "development": "./src/sidecar.ts",
+      "import": "./dist/sidecar.js",
+      "default": "./dist/sidecar.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "development": "./src/vite.ts",
@@ -111,6 +117,8 @@
   },
   "devDependencies": {
     "@solidjs/compiler": "2.0.3",
+    "@solidjs/vite-plugin": "3.0.1",
+    "@tailwindcss/postcss": "^4.3.5",
     "vite": "^8.3.7"
   }
 }

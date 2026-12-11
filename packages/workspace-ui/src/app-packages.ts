@@ -20,7 +20,15 @@ export type AppPackage = Readonly<{
   publisher: string
   description: string
   kind: 'module' | 'content'
+  /** A catalog source's id, or `link` / `local` for a package from a link or a local folder. */
   source: string
+  /**
+   * True only for an app from a source whose signature checked. Anything else is unverified: it
+   * installs after the owner reads a full-access warning.
+   */
+  verified: boolean
+  /** Where a link or folder install came from. */
+  origin?: string
   permissions: readonly AppPackagePermission[]
   /** The newest version this ADEA can install, with its download and unpacked sizes. */
   available?: Readonly<{ version: string; bytes: number; unpackedBytes: number }>
@@ -43,6 +51,14 @@ export type AppPackagesState = Readonly<{
   revoked: readonly Readonly<{ id: string; reason: string }>[]
 }>
 
+/** A package from a link or a folder, staged by the shell until the owner installs or cancels. */
+export type AppPackagePreview = Readonly<{ token: string; app: AppPackage }>
+
+/** What a pasted link was: a catalog (now a source) or one package (staged for consent). */
+export type AppPackageLinkResult =
+  | Readonly<{ kind: 'source'; state: AppPackagesState }>
+  | Readonly<{ kind: 'package'; preview: AppPackagePreview }>
+
 /** An installed app's module, ready for the window to import. */
 export type LoadableAppPackage = Readonly<{
   id: string
@@ -50,7 +66,16 @@ export type LoadableAppPackage = Readonly<{
   name: string
   sdk: number
   url: string
+  /** The app's stylesheet (`app/main.css`), linked while the app is loaded. */
+  css?: string
+  /** Where the app's own package files are served, ending in `/`. */
+  base: string
   grants: readonly AppPackagePermission[]
+  /**
+   * Settings the manifest declares, in `@adea-ai/app-sdk`'s `AppSettingField` shape (the shell
+   * checked each one); used when the app's definition lists none.
+   */
+  settings?: readonly Readonly<Record<string, unknown>>[]
 }>
 
 /**
@@ -67,6 +92,15 @@ export type AppPackagesLibraryService = Readonly<{
     grants: readonly AppPackagePermission[]
   ): Promise<AppPackagesState>
   update(id: string): Promise<AppPackagesState>
+  /** A catalog or package link the owner pasted. */
+  addLink(url: string): Promise<AppPackageLinkResult>
+  /**
+   * Opens the desktop's folder picker and stages the picked folder (the owner's own app); resolves
+   * undefined when nothing was picked. Absent where there is no folder picker.
+   */
+  stageFolder?(): Promise<AppPackagePreview | undefined>
+  installStaged(token: string, grants: readonly AppPackagePermission[]): Promise<AppPackagesState>
+  discardStaged(token: string): Promise<AppPackagesState>
   uninstall(id: string, keepData: boolean): Promise<AppPackagesState>
   /**
    * Loads installed apps into this window (registered as installed apps); resolves with the ids
@@ -77,10 +111,42 @@ export type AppPackagesLibraryService = Readonly<{
   unload(id: string): void
   /** The permissions the owner granted a loaded app, or undefined for an app that isn't one. */
   grants(id: string): readonly AppPackagePermission[] | undefined
+  /** The URL of a loaded app's own package file, or undefined for an app that isn't loaded. */
+  assetUrl(id: string, path: string): string | undefined
   /** Starts (or returns) a loaded app's sidecar; `project` is a root bookmark id. */
   startSidecar(id: string, project?: string): Promise<AppPackageSidecarState>
+  /** Stops a loaded app's sidecar and starts a fresh one (new settings and secrets). */
+  restartSidecar(id: string, project?: string): Promise<AppPackageSidecarState>
+  /**
+   * Tells the shell an installed app was turned on or off in the rail: off stops its sidecars and
+   * keeps its MCP server from agents.
+   */
+  setEnabled(id: string, enabled: boolean): Promise<void>
   /** A Dev Runtime project as installed apps see it, or undefined when it has no local folder. */
   project(projectId: string): Promise<AppPackageProject | undefined>
+  /** A loaded app's own key-value store (`host.storage`), kept by the desktop. */
+  storage(id: string): AppPackageStorage
+  /** A loaded app's `secret` settings (`host.secrets`), kept in the OS credential store. */
+  secrets(id: string): AppPackageSecrets
+  /** A loaded app's settings values, kept by the desktop beside its storage. */
+  settings(id: string): Readonly<{
+    read(): Promise<Readonly<Record<string, unknown>> | undefined>
+    write(values: Readonly<Record<string, unknown>>): Promise<void>
+  }>
+}>
+
+/** As `@adea-ai/app-sdk`'s `AppStorage`. */
+export type AppPackageStorage = Readonly<{
+  get(key: string): Promise<unknown>
+  set(key: string, value: unknown): Promise<void>
+  delete(key: string): Promise<void>
+}>
+
+/** As `@adea-ai/app-sdk`'s `AppSecrets`: write-only, the window never reads a value back. */
+export type AppPackageSecrets = Readonly<{
+  keys(): Promise<readonly string[]>
+  set(key: string, value: string): Promise<void>
+  delete(key: string): Promise<void>
 }>
 
 /** As `@adea-ai/app-sdk`'s `AppProject`: `id` is the root bookmark id a project sidecar takes. */
@@ -99,6 +165,7 @@ const PERMISSION_COPY: Readonly<Record<string, string>> = {
   'harness-launch': 'Start agent sessions in the open project',
   notifications: 'Show notifications',
   'clipboard-write': 'Copy to the clipboard',
+  'clipboard-read': 'Read the clipboard',
 }
 
 /** Plain copy for one permission. */
@@ -113,7 +180,15 @@ export function appPackageFailureCopy(code: string): string {
     case 'app_not_available':
       return "This app isn't available for this version of ADEA."
     case 'already_installed':
-      return 'This app is already installed.'
+      return 'An app with this id is already installed.'
+    case 'app_revoked':
+      return 'Adea has blocked this app. Nothing was installed.'
+    case 'link_invalid':
+      return 'Use an https link to a catalog (.json) or an app package (.tar.gz).'
+    case 'folder_invalid':
+      return "That folder isn't an Adea app. It needs an adea-app.json."
+    case 'staged_expired':
+      return 'This took too long. Add the app again.'
     case 'not_installed':
       return "This app isn't installed."
     case 'busy':
@@ -135,10 +210,11 @@ export function appPackageFailureCopy(code: string): string {
     case 'rolled_back':
       return "The app list didn't match its signature. Nothing was installed."
     case 'archive_mismatch':
+    case 'manifest_mismatch':
+      return "The download didn't match the app list. Nothing was installed."
     case 'archive_invalid':
     case 'manifest_invalid':
-    case 'manifest_mismatch':
-      return "The download didn't match the signed app list. Nothing was installed."
+      return "This isn't a valid Adea app package. Nothing was installed."
     case 'too_large':
       return 'This app is larger than ADEA allows. Nothing was installed.'
     default:

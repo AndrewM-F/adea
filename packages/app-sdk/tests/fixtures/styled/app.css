@@ -1,0 +1,7 @@
+@import 'tailwindcss/theme' theme(reference);
+@import 'tailwindcss/utilities' source(none);
+@source './app.tsx';
+
+.styled-app {
+  color: rebeccapurple;
+}
