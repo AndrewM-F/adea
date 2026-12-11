@@ -188,6 +188,7 @@ import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
 import { Popover, PopoverContent, PopoverTitle } from '@adea-ai/ui/components/ui/popover'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
+  runningSessionAgent,
   runningTerminalAgent,
   runningTerminalCommand,
   runningTerminalDetail,
@@ -2733,8 +2734,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       : listLeaves(layout().center).find((leaf) => leaf.id === leafId)
   // A session that waits for the person shows the app's dot on its tab and on its agent panes'
   // headers. Focusing one of those panes is seeing the wait: both dots go (layout/needs-you).
-  const isAgentPane = (leaf: PaneLeaf | undefined) =>
-    leaf?.pane === 'terminal' && runningTerminalAgent(paneTerminalId(leaf)) !== undefined
+  // The wait is the session's run, so it belongs to the session's own agent: a second agent
+  // started in another pane of the session (Codex beside Claude Code) does not wear its dot.
+  const isAgentPane = (leaf: PaneLeaf | undefined) => {
+    if (leaf?.pane !== 'terminal') return false
+    const agent = runningTerminalAgent(paneTerminalId(leaf))
+    if (!agent) return false
+    const sessionAgent = runningSessionAgent([selectedSession()])
+    return sessionAgent === undefined || sessionAgent.id === agent.id
+  }
   const sessionNeedsYou = () => {
     const sessionId = selectedSession()
     return sessionId !== '' && needsYouUnseen([sessionId])
