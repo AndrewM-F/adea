@@ -60,7 +60,19 @@ export function controlPlaneSettingsClient(
         return Response.json([])
       const runtimeInventory = await runtimeInventoryFixtureResponse(url, init?.signal ?? undefined)
       if (runtimeInventory) return runtimeInventory
-      const path = url.pathname.replace(/^\/api\/workspaces\/[^/]+\//u, '')
+      // Machines › Providers keeps this computer's keys (`provider-keys/machine`). The harness
+      // keeps one list: each machine key is its own workspace copy, so models set up on a copy
+      // stay with the key, as the desktop's copy run does.
+      const path = url.pathname
+        .replace(/^\/api\/workspaces\/[^/]+\//u, '')
+        .replace(/^provider-keys\/machine(?=\/|$)/u, 'provider-keys')
+      if (path === 'provider-keys/sync' && method === 'POST')
+        return Response.json({
+          inherited: connections
+            .filter((item) => item.status === 'active')
+            .map((item) => ({ ...item, source: 'machine' })),
+          changed: [],
+        })
       if (path === 'provider-keys' && method === 'GET')
         return Response.json({ canManage: true, connections })
       if (path === 'provider-keys' && method === 'POST') {

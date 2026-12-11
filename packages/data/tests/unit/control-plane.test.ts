@@ -140,3 +140,27 @@ test('real provider-key refetches slow only an uninterrupted run of starting ref
   expect(getPoll()).toBe(false)
   queryClient.clear()
 })
+
+describe('machine provider keys', () => {
+  test('sit under the workspace provider keys, so changing either refreshes both', async () => {
+    const { api, calls } = recordingClient()
+    expect(controlPlaneQueryKeys.machineProviderKeys('w')).toEqual([
+      'workspaces',
+      'w',
+      'control-plane',
+      'provider-keys',
+      'machine',
+    ])
+    const options = controlPlaneQueryOptions.providerKeys(api, 'w', true, 'machine')
+    expect(options.queryKey).toEqual(controlPlaneQueryKeys.machineProviderKeys('w'))
+    await options.queryFn()
+    const { queryClient } = recordingQueryClient()
+    await controlPlaneMutationOptions
+      .revokeProviderKey(api, queryClient, 'w', 'machine')
+      .mutationFn({ credentialId: 'crd_1', idempotencyKey: 'adea-revoke-0123456789' })
+    expect(calls).toEqual([
+      ['connections', 'w', 'machine'],
+      ['revoke', 'w', 'crd_1', { idempotencyKey: 'adea-revoke-0123456789' }, 'machine'],
+    ])
+  })
+})

@@ -191,7 +191,8 @@ import {
   createClaudeStreamDriver,
   createFamilyDriver,
 } from '../dev-runtime/harness/claude-stream-driver'
-import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
+import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
+import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
@@ -421,6 +422,7 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
             const localContext = {
               host: () => piDevice.localHost(),
               control: piHostControl,
+              machineKeys: machineProviderKeys,
               session: loadDesktopSession,
               cloud,
             }
@@ -882,11 +884,17 @@ const PI_HOST_BOOT_FALLBACK_MS = 15_000
 const directMachines = createDeviceDirectMachines(DATA_DIR, credentialStore, {
   reverseInvite: () => requestLocalServeInvite(cliDataDir()),
 })
+// Settings › Machines › Providers: this machine's own keys, copied into a workspace's vault by its
+// copy run (local-credentials.ts `inheritMachineKeys`), which the window starts while its host runs.
+const machineProviderKeys = createDeviceMachineProviderKeys(DATA_DIR, credentialStore, () =>
+  opaqueId('crd', Date.now())
+)
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
   host: () => piDevice.localHost(),
   hostControl: piHostControl,
+  machineKeys: machineProviderKeys,
   direct: directMachines,
   boundProjects: () => {
     const projects = host?.projectSession?.workspaceDeletionProjects() ?? []

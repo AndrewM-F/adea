@@ -36,6 +36,7 @@ import {
   type PiHostControl,
 } from '../pi-device/local-credentials'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
+import type { MachineProviderKeys } from '../pi-device/machine-provider-keys'
 import type { PiDevicePairing } from '../pi-device/pairing'
 import type { Project } from '../../../../../packages/types/src/dev-runtime'
 import { localProjectRequest, type LocalProjectAuthorization } from './projects'
@@ -99,6 +100,8 @@ export type LocalAgentOptions = Readonly<{
   keyHost?: () => PiDeviceLocalHost | undefined
   /** The host's manager: why the host is not serving, and Settings › Providers' Start. */
   keyHostControl?: PiHostControl
+  /** This machine's own provider keys, which every workspace inherits. */
+  machineKeys?: MachineProviderKeys
   /**
    * A machine paired directly (`adea serve --listen`) chosen to run this machine's turns instead
    * of its own host. Its prompts and answers are sealed under that machine's content key.
@@ -804,9 +807,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
     workspaceId?: string
   ): Promise<LocalAgentResponse> {
     const running = options.keyHost?.()
-    // Start is the one call that needs no running host: it is how the person starts it.
+    // Start needs no running host (it is how the person starts it), nor do the machine's own keys.
     const hostStart = segments.join('/') === 'provider-keys/host/start'
-    const target = running?.workspaceId ?? (hostStart ? workspaceId : undefined)
+    const machineKeys = segments[0] === 'provider-keys' && segments[1] === 'machine'
+    const target = running?.workspaceId ?? (hostStart || machineKeys ? workspaceId : undefined)
     if (!target) {
       const reason = hostUnavailableReason(options.keyHostControl)
       return {
@@ -827,6 +831,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         // The shell's own bridge already authenticated this call as the machine's owner.
         localOwner: true,
         ...(options.keyHostControl ? { control: options.keyHostControl } : {}),
+        ...(options.machineKeys ? { machineKeys: options.machineKeys } : {}),
         session: () => null,
         cloud: () => Promise.reject(new Error('NO_CLOUD')),
       }

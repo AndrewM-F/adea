@@ -684,7 +684,9 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   await expect(confirm).toContainText('Remove OpenAI?')
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(
-    panel.getByRole('status').filter({ hasText: 'OpenAI removed from this computer.' })
+    panel
+      .getByRole('status')
+      .filter({ hasText: 'OpenAI removed from this computer and its workspaces.' })
   ).toBeVisible()
   await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toHaveCount(0)
 
@@ -708,7 +710,7 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   await expect(anthropic.locator('[data-provider-mark="anthropic"]')).toBeVisible()
 
   const created = (await recordedRequests(page)).find(
-    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys')
+    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys/machine')
   )
   // The fixture records only the key's length, so the page itself never holds it.
   expect(created?.body).toEqual({
@@ -749,7 +751,7 @@ test('a second key of a provider is named, and the provider row picks which key 
   await expect.poll(async () => activeConnections(await modelState(page), 'openai').length).toBe(1)
 
   const created = (await recordedRequests(page)).find(
-    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys')
+    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys/machine')
   )
   expect(created?.body).toMatchObject({ provider: 'openai', name: 'work' })
   expect(await page.content()).not.toContain(KEY_SECRET_CANARY)
@@ -917,7 +919,9 @@ test('a failed model registration is reported, and Set up models finishes it wit
   await keyAction(page, 'Anthropic', 'Remove')
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(
-    panel.getByRole('status').filter({ hasText: 'Anthropic removed from this computer.' })
+    panel
+      .getByRole('status')
+      .filter({ hasText: 'Anthropic removed from this computer and its workspaces.' })
   ).toBeVisible()
 
   await failModelCalls(page, 'register')
@@ -939,7 +943,7 @@ test('a failed model registration is reported, and Set up models finishes it wit
   await expect(panel.getByRole('button', { name: 'Set up Anthropic models' })).toHaveCount(0)
   // The retry reused the saved key: one write of it, one connection.
   const writes = (await recordedRequests(page)).filter(
-    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys')
+    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys/machine')
   )
   expect(writes).toHaveLength(1)
   expect(activeConnections(await modelState(page), 'anthropic')).toHaveLength(1)

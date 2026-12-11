@@ -6,7 +6,7 @@
 // The window only ever sees `DirectMachine` summaries. Removing a machine forgets its keys here;
 // the machine itself drops the session when its owner runs `adea sessions revoke`, and until then
 // nobody holds the keys it would accept.
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
@@ -24,6 +24,7 @@ import {
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
 import { deriveDirectMachinesKey, loadPiDeviceSeed } from './identity'
+import { openJson, sealJson } from './sealed-json'
 import { sealDirectReverseOffer, sendDirectReverseOffer } from './direct-reverse-offer'
 import { RelayDeviceError } from '@adea-ai/api-client/relay-device-fetch'
 import {
@@ -108,9 +109,6 @@ export type DirectPairDirection = MachineDirection
 /** A reverse pairing code this machine's own listener issued, for a two-way link. */
 export type DirectReverseInvite = DirectPairInvite & Readonly<{ expiresAt: string }>
 
-const FILE_VERSION = 1
-const GCM_IV_BYTES = 12
-const GCM_TAG_BYTES = 16
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 /** The pairing label rules (direct-pair.ts): letters, digits, space and `._'()-`. */
 const LABEL_CHARACTER = /[^\p{L}\p{N} ._'()-]/gu
@@ -126,39 +124,12 @@ export function directPairLabel(name: string = hostname()): string {
 }
 
 function seal(key: Buffer, value: unknown): string {
-  const iv = randomBytes(GCM_IV_BYTES)
-  const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES })
-  const data = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()])
-  return JSON.stringify({
-    v: FILE_VERSION,
-    iv: iv.toString('base64'),
-    tag: cipher.getAuthTag().toString('base64'),
-    data: data.toString('base64'),
-  })
+  return sealJson(key, value)
 }
 
 function open(key: Buffer, text: string): unknown {
   try {
-    const file = JSON.parse(text) as { v?: unknown; iv?: unknown; tag?: unknown; data?: unknown }
-    if (
-      file.v !== FILE_VERSION ||
-      typeof file.iv !== 'string' ||
-      typeof file.tag !== 'string' ||
-      typeof file.data !== 'string'
-    )
-      throw new Error('shape')
-    const iv = Buffer.from(file.iv, 'base64')
-    const tag = Buffer.from(file.tag, 'base64')
-    if (iv.length !== GCM_IV_BYTES || tag.length !== GCM_TAG_BYTES) throw new Error('shape')
-    if (iv.toString('base64') !== file.iv || tag.toString('base64') !== file.tag)
-      throw new Error('shape')
-    const decipher = createDecipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES })
-    decipher.setAuthTag(tag)
-    const plain = Buffer.concat([
-      decipher.update(Buffer.from(file.data, 'base64')),
-      decipher.final(),
-    ])
-    return JSON.parse(plain.toString('utf8'))
+    return openJson(key, text)
   } catch {
     throw new DirectMachineError('store_corrupt', 'the paired machines file cannot be read')
   }
