@@ -87,7 +87,7 @@ import {
   type ChatTerminalResult,
 } from './results'
 import { followRedaction, parseTerminalOutput } from './terminal-style'
-import { isHiddenChatEventKind, runEndsToldBySession } from './lifecycle'
+import { isHiddenChatEventKind, runEndLinkKey, runEndsToldBySession } from './lifecycle'
 
 /** Longest assistant block the canvas renders; longer text is cut and says so. */
 export const CHAT_ASSISTANT_TEXT_LIMIT = 32_768
@@ -422,6 +422,10 @@ function boundedSummary(body: string): string {
  * `text` is the trimmed one-line form used for labels.
  */
 export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnProjection {
+  return foldChatTurns(items)
+}
+
+function foldChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnProjection {
   const turns: { id: string; user?: ChatTranscriptItem; entries: ChatTurnEntry[] }[] = []
   const entryByEventId = new Map<string, string>()
   let open: { id: string; user?: ChatTranscriptItem; entries: ChatTurnEntry[] } | undefined
@@ -1098,6 +1102,168 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
     if (turn.entries.includes(FOLDED))
       turn.entries = turn.entries.filter((entry) => entry !== FOLDED)
   return { turns, entryByEventId }
+}
+
+/**
+ * The cross-turn identities an item takes part in: a call, a result, a reasoning summary or a
+ * method that a later turn can extend, a request an outcome in a later turn can settle, and a run
+ * end a session end can tell. `buildChatTurns` joins items only through these (and through the
+ * turn an item arrives in), so turns that share none fold independently. The keys may be broader
+ * than the fold's own (a call's family is left out, say): a key shared by two turns that the fold
+ * would not have joined only folds them together, which gives the same answer.
+ */
+const linkKeysByItem = new WeakMap<ChatTranscriptItem, readonly string[]>()
+
+function linkKeys(item: ChatTranscriptItem): readonly string[] {
+  const known = linkKeysByItem.get(item)
+  if (known !== undefined) return known
+  const keys: string[] = []
+  const event = item.event
+  if (event !== undefined) {
+    const scope = summaryScope(item)
+    if (item.call !== undefined) keys.push(JSON.stringify(['call', scope, item.call.callId]))
+    if (item.result !== undefined) {
+      const identity = resultIdentity(item.result)
+      if (identity !== undefined) keys.push(JSON.stringify(['result', scope, identity]))
+    }
+    const interaction = item.interaction
+    if (interaction?.phase === 'outcome')
+      keys.push(
+        JSON.stringify([
+          'request',
+          event.runtimeSessionId,
+          event.generation,
+          interaction.requestEventId,
+        ])
+      )
+    if (item.role === 'approval' || item.role === 'question')
+      keys.push(JSON.stringify(['request', event.runtimeSessionId, event.generation, item.id]))
+  }
+  if (item.summary !== undefined) {
+    const scope = summaryScope(item)
+    const summary = item.summary as Partial<RuntimeReasoningSummary & RuntimeMethodStepSummary>
+    if (item.role === 'reasoning')
+      keys.push(JSON.stringify(['reasoning', scope, summary.summaryId]))
+    if (item.role === 'method') keys.push(JSON.stringify(['method', scope, summary.methodId]))
+  }
+  const runEnd = runEndLinkKey(item)
+  if (runEnd !== undefined) keys.push(JSON.stringify(['run', runEnd]))
+  linkKeysByItem.set(item, keys)
+  return keys
+}
+
+/** A set of turns the fold joins through a shared identity, and what folding them gave. */
+type FoldedGroup = Readonly<{
+  items: readonly ChatTranscriptItem[]
+  projection: ChatTurnProjection
+}>
+
+export type ChatTurnFold = Readonly<{
+  /** The same projection `buildChatTurns(items)` returns, reusing the last pass's unchanged turns. */
+  build: (items: readonly ChatTranscriptItem[]) => ChatTurnProjection
+}>
+
+/**
+ * `buildChatTurns`, made incremental across frames.
+ *
+ * The window is cut at each prompt into the turns it will draw, and turns that share an
+ * identity (`linkKeys`) are grouped: an approval answered two turns later, a call or a command
+ * whose events arrive in a later turn, a run end and the session end that tells it. Each group
+ * is folded on its own by the same fold `buildChatTurns` runs, and a group whose items are the
+ * very same rows as on the last pass keeps the last pass's turns, objects and all. A streamed
+ * delta then folds only the turn it arrives in (and, once the window is full, the turn that
+ * loses its oldest event), not the whole window.
+ *
+ * The answer is exactly `buildChatTurns(items)`: the fold joins items only through the turn
+ * they arrive in and through these identities, so a group folds the same alone as inside the
+ * whole window. Only the iteration order of `entryByEventId` may differ; it is a lookup.
+ */
+export function createChatTurnFold(): ChatTurnFold {
+  let previous = new Map<ChatTranscriptItem, FoldedGroup>()
+  return {
+    build(items) {
+      // Cut the window into turns: a prompt starts one, and rows before the first prompt
+      // form the lead turn (which draws nothing when they are all hidden).
+      const starts: number[] = []
+      for (let index = 0; index < items.length; index += 1)
+        if (index === 0 || items[index]!.kind === 'turn.user_input') starts.push(index)
+      const spans = starts.length
+      const end = (span: number) => (span + 1 < spans ? starts[span + 1]! : items.length)
+
+      // Group the turns that share an identity (union-find, smallest turn as the root).
+      const parent = Array.from({ length: spans }, (_, span) => span)
+      const root = (span: number): number => {
+        let top = span
+        while (parent[top] !== top) top = parent[top]!
+        while (parent[span] !== top) {
+          const next = parent[span]!
+          parent[span] = top
+          span = next
+        }
+        return top
+      }
+      const owner = new Map<string, number>()
+      for (let span = 0; span < spans; span += 1)
+        for (let index = starts[span]!; index < end(span); index += 1)
+          for (const key of linkKeys(items[index]!)) {
+            const known = owner.get(key)
+            if (known === undefined) {
+              owner.set(key, span)
+              continue
+            }
+            const left = root(known)
+            const right = root(span)
+            if (left !== right) parent[Math.max(left, right)] = Math.min(left, right)
+          }
+
+      const members = new Map<number, number[]>()
+      for (let span = 0; span < spans; span += 1) {
+        const top = root(span)
+        const group = members.get(top)
+        if (group) group.push(span)
+        else members.set(top, [span])
+      }
+
+      const next = new Map<ChatTranscriptItem, FoldedGroup>()
+      const turnsBySpan: (ChatTurn | undefined)[] = Array.from({ length: spans })
+      const projections: ChatTurnProjection[] = []
+      for (const group of members.values()) {
+        const groupItems =
+          group.length === 1
+            ? items.slice(starts[group[0]!]!, end(group[0]!))
+            : group.flatMap((span) => items.slice(starts[span]!, end(span)))
+        const first = groupItems[0]!
+        const known = previous.get(first)
+        const folded =
+          known !== undefined &&
+          known.items.length === groupItems.length &&
+          known.items.every((item, index) => item === groupItems[index])
+            ? known
+            : { items: groupItems, projection: foldChatTurns(groupItems) }
+        next.set(first, folded)
+        projections.push(folded.projection)
+        // Every prompt draws one turn; the lead rows draw one only when any of them shows.
+        const groupTurns = folded.projection.turns
+        let at = 0
+        for (const span of group) {
+          const lead = items[starts[span]!]!.kind !== 'turn.user_input'
+          if (lead && groupTurns.length === group.length - 1) continue
+          turnsBySpan[span] = groupTurns[at]
+          at += 1
+        }
+      }
+      previous = next
+
+      const turns: ChatTurn[] = []
+      for (const turn of turnsBySpan) if (turn !== undefined) turns.push(turn)
+      if (projections.length === 1) return { turns, entryByEventId: projections[0]!.entryByEventId }
+      const entryByEventId = new Map<string, string>()
+      for (const projection of projections)
+        for (const [eventId, entryId] of projection.entryByEventId)
+          entryByEventId.set(eventId, entryId)
+      return { turns, entryByEventId }
+    },
+  }
 }
 
 /** The entries that share the turn's one quiet column of lines. */

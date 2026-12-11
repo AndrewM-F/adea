@@ -473,6 +473,82 @@ describe('Files re-lists its open folders once per push burst', () => {
   }, 10_000)
 })
 
+describe('Files re-lists only the open folders a push names (#359)', () => {
+  test('a push naming changed directories re-lists just those, and one saying all re-lists every open folder', async () => {
+    const folders = ['alpha', 'bravo', 'charlie']
+    const fake = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }], 50, undefined, {
+      directories: folders,
+    })
+    const deliveries: Array<(event: unknown) => void> = []
+    const runtime = {
+      ...fake.runtime,
+      events: () => ({
+        on: (_name: string, _scope: unknown, deliver: (event: unknown) => void) => {
+          deliveries.push(deliver)
+          return () => undefined
+        },
+      }),
+    } as unknown as DevRuntimeService
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    const text = () => container.textContent ?? ''
+    const listings = () =>
+      fake.calls
+        .filter((call) => call.operation === 'dev.files.list')
+        .map((call) => (call.body.path as { relativePath: string }).relativePath)
+    await until(() => text().includes('alpha'), 'the root listing')
+    // One at a time: each open waits for its listing to show.
+    for (const [opened, folder] of folders.entries()) {
+      const row = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(
+        (candidate) => candidate.textContent?.includes(folder)
+      )
+      row?.click()
+      await until(() => text().split('inner.txt').length - 1 === opened + 1, `${folder} open`)
+    }
+    await promisesSettled()
+    const push = (directories?: unknown) =>
+      deliveries[0]!({
+        worktreeId: 'wt-a',
+        generation: 1,
+        reason: 'tree_changed',
+        ...(directories === undefined ? {} : { directories }),
+      })
+    const relisted = async (act: () => void, expected: number) => {
+      const before = listings().length
+      act()
+      await until(() => listings().length >= before + expected, 'the re-list pass', 3_000)
+      // Past the debounce once more, so a pass that listed too much would show.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await promisesSettled()
+      return listings().slice(before)
+    }
+
+    // Two pushes of one burst, naming an open folder and folders the pane does not hold.
+    expect(
+      await relisted(() => {
+        push(['bravo', 'bravo/deeper'])
+        push(['not-open'])
+      }, 1)
+    ).toEqual(['bravo'])
+    // The root is a directory like any other.
+    expect(await relisted(() => push(['']), 1)).toEqual(['.'])
+    // A push saying all, or one from a shell that names nothing, re-lists every open folder.
+    expect((await relisted(() => push('all'), 4)).toSorted()).toEqual(['.', ...folders].toSorted())
+    expect((await relisted(() => push(), 4)).toSorted()).toEqual(['.', ...folders].toSorted())
+    // A burst naming one folder that a push saying all joins re-lists everything once.
+    expect(
+      (
+        await relisted(() => {
+          push(['alpha'])
+          push('all')
+        }, 4)
+      ).toSorted()
+    ).toEqual(['.', ...folders].toSorted())
+    expect(text().split('inner.txt').length - 1).toBe(folders.length)
+  }, 15_000)
+})
+
 describe('a worktree switch with reads in flight', () => {
   test("Source Control never shows the previous worktree's status or history under the new one", async () => {
     // Reads held by key (`operation:worktreeId`) until the test releases them.

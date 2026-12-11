@@ -74,6 +74,22 @@ export function runEndsToldBySession(items: readonly LifecycleItem[]): ReadonlyS
 }
 
 /**
+ * The pairing `runEndsToldBySession` matches on, for one item: a session end and the run end it
+ * tells share a key. Anything else has none. An incremental fold folds items that share a key
+ * together, so the pairing is never split.
+ */
+export function runEndLinkKey(item: LifecycleItem): string | undefined {
+  const sessionKind = item.kind.startsWith('session.')
+    ? item.kind
+    : Object.hasOwn(RUN_END_SESSION_KIND, item.kind)
+      ? RUN_END_SESSION_KIND[item.kind]
+      : undefined
+  if (sessionKind === undefined) return undefined
+  const run = runOf(item)
+  return run ? `${run}\u0000${sessionKind}` : undefined
+}
+
+/**
  * A lifecycle or status kind in words, for one the chat has no title for: `run.disconnected`
  * reads "Run disconnected". The wire name itself is never shown.
  */

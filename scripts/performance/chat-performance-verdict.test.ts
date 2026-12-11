@@ -3,6 +3,8 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  CHAT_FRAME_P95_BUDGET_MS,
+  CHAT_FRAME_REFOLDED_TURNS_BUDGET,
   CHAT_INITIAL_GRAPH_BUDGET_MS,
   CHAT_STREAM_DELTA_MAX_BUDGET_MS,
   CHAT_STREAM_DELTA_P95_BUDGET_MS,
@@ -35,6 +37,30 @@ describe('the verdict', () => {
     expect(slow.problems[0]).toContain('initial graph')
     expect(slow.problems[1]).toContain('p95')
     expect(slow.problems[2]).toContain('slowest')
+  })
+
+  test('a painted frame is gated on its p95 and on how many turns it refolds', () => {
+    const steady = judgeChatBudgets({
+      ...base,
+      initialMs: 10,
+      deltaDurationsMs: [1],
+      frameDurationsMs: [1, 2, 3],
+      refoldedTurns: [1, CHAT_FRAME_REFOLDED_TURNS_BUDGET],
+    })
+    expect(steady.status).toBe('passed')
+    expect(steady.frameP95Ms).toBe(3)
+    expect(steady.maxRefoldedTurns).toBe(CHAT_FRAME_REFOLDED_TURNS_BUDGET)
+    const slow = judgeChatBudgets({
+      ...base,
+      initialMs: 10,
+      deltaDurationsMs: [1],
+      frameDurationsMs: Array.from({ length: 20 }, () => CHAT_FRAME_P95_BUDGET_MS + 1),
+      refoldedTurns: [CHAT_FRAME_REFOLDED_TURNS_BUDGET + 1],
+    })
+    expect(slow.status).toBe('failed')
+    expect(slow.problems).toHaveLength(2)
+    expect(slow.problems[0]).toContain('painted frame p95')
+    expect(slow.problems[1]).toContain('refolded')
   })
 
   test('no deltas is not a crash', () => {

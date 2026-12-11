@@ -145,6 +145,11 @@ export type DevGitStatusInvalidated = Readonly<{
   /** Monotonic invalidation counter for the source watcher. */
   revision: number
   reason: 'tree_changed' | 'refreshed' | 'degraded' | 'refenced' | 'stopped'
+  /**
+   * The worktree-relative directories whose entries changed (`''` is the root), or `all`.
+   * Absent means `all`. A pane that holds directory listings re-lists only these.
+   */
+  directories?: readonly string[] | 'all'
 }>
 
 /** The typed push-event map the service can deliver. */

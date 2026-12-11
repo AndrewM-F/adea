@@ -89,6 +89,28 @@ describe('decodeStatusInvalidated structural guard', () => {
     })
   })
 
+  test('keeps the changed directories, and widens a malformed list to all rather than dropping', () => {
+    const narrowed = { ...VALID_EVENT, directories: ['', 'src', 'src/lib'] }
+    expect(decodeStatusInvalidated(narrowed)).toEqual(narrowed)
+    expect(decodeStatusInvalidated({ ...VALID_EVENT, directories: 'all' })).toEqual({
+      ...VALID_EVENT,
+      directories: 'all',
+    })
+    for (const directories of [
+      'src',
+      [1],
+      ['src', null],
+      ['x'.repeat(4_097)],
+      Array.from({ length: 257 }, (_, at) => `d${at}`),
+    ])
+      expect(decodeStatusInvalidated({ ...VALID_EVENT, directories })).toEqual({
+        ...VALID_EVENT,
+        directories: 'all',
+      })
+    // An older shell sends none: the event stays as it was, and consumers read it as all.
+    expect(decodeStatusInvalidated(VALID_EVENT)).not.toHaveProperty('directories')
+  })
+
   test('drops malformed transport bytes, never trusting them', () => {
     expect(decodeStatusInvalidated(undefined)).toBeUndefined()
     expect(decodeStatusInvalidated('tree_changed')).toBeUndefined()

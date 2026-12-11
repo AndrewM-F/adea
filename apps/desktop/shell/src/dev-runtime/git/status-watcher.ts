@@ -31,6 +31,8 @@ export const STATUS_WATCHER_LIMITS = {
   coalesceMs: 500,
   /** Degraded-lane fingerprint check floor (spec: "no faster than"). */
   fingerprintMinIntervalMs: 60_000,
+  /** Changed directories one invalidation names; past this it says `all`. */
+  changedDirectoriesMax: 64,
 } as const
 
 export type StatusWatchEvent = Readonly<{
@@ -39,6 +41,14 @@ export type StatusWatchEvent = Readonly<{
   /** Monotonic invalidation counter for this watcher. */
   revision: number
   reason: 'tree_changed' | 'degraded' | 'refenced'
+  /**
+   * The worktree-relative directories whose entries changed in the burst (the parent of each
+   * changed path; `''` is the root), sorted, or `all` when the burst is not known path by path:
+   * an event without a filename, the root itself, more than `changedDirectoriesMax` directories,
+   * a manual invalidation, a degraded check or a re-fence. A consumer that holds directory
+   * listings re-lists only these. Status itself is still re-read whole.
+   */
+  directories: readonly string[] | 'all'
 }>
 
 export type WatcherHandle = Readonly<{ close(): void }>
@@ -187,12 +197,17 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
   let handle: WatcherHandle | undefined
   let coalesceCancel: (() => void) | undefined
   let fingerprint = ''
+  // The directories the pending coalesce window has seen changed, or `all`.
+  let changed: Set<string> | 'all' = new Set()
   let lastFingerprintAt = -Number.POSITIVE_INFINITY
 
   const listeners = new Set<(event: StatusWatchEvent) => void>()
   if (input.onChange) listeners.add(input.onChange)
 
-  function emit(reason: StatusWatchEvent['reason']): void {
+  function emit(
+    reason: StatusWatchEvent['reason'],
+    directories: StatusWatchEvent['directories'] = 'all'
+  ): void {
     input.onTreeMoved?.()
     revision += 1
     const event: StatusWatchEvent = {
@@ -200,6 +215,7 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
       generation,
       revision,
       reason,
+      directories,
     }
     // Set iteration tolerates a listener unsubscribing mid-emit.
     for (const listener of listeners) {
@@ -258,16 +274,36 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
     return true
   }
 
+  /** Notes the directory a relevant event changed: the changed path's parent. */
+  function noteChanged(filename: string | Buffer | null | undefined): void {
+    if (changed === 'all') return
+    const segments = filename === null || filename === undefined ? [] : watchSegments(filename)
+    if (segments.length === 0) {
+      changed = 'all'
+      return
+    }
+    changed.add(segments.slice(0, -1).join('/'))
+    if (changed.size > limits.changedDirectoriesMax) changed = 'all'
+  }
+
+  /** The window's directories, handed to the event that closes it; the next window starts empty. */
+  function takeChanged(): StatusWatchEvent['directories'] {
+    const directories = changed === 'all' ? 'all' : [...changed].toSorted()
+    changed = new Set()
+    return directories
+  }
+
   /** One invalidation per burst: the coalesce window is scheduled only when
    *  no window is already pending, so a thousand-event burst ticks once. */
   function onTreeEvent(filename?: string | Buffer | null): void {
     if (mode !== 'watching') return
     if (!treeEventRelevant(filename)) return
     input.onTreeMoved?.()
+    noteChanged(filename)
     if (coalesceCancel) return
     coalesceCancel = schedule(() => {
       coalesceCancel = undefined
-      if (mode === 'watching') emit('tree_changed')
+      if (mode === 'watching') emit('tree_changed', takeChanged())
     }, limits.coalesceMs)
   }
 
@@ -277,6 +313,7 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
     closeHandle()
     coalesceCancel?.()
     coalesceCancel = undefined
+    changed = new Set()
     fingerprint = worktreeStatusFingerprint(input.canonicalRoot)
     lastFingerprintAt = now()
     mode = 'degraded'
@@ -312,6 +349,7 @@ export function createWorktreeStatusWatcher(input: StatusWatcherInput) {
       mode = 'stopped'
       coalesceCancel?.()
       coalesceCancel = undefined
+      changed = new Set()
       closeHandle()
     },
 

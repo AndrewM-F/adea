@@ -14,7 +14,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack }
 import { type JSX } from '@solidjs/web'
 import { AtSign, Columns2, CopyPlus, Ellipsis, FolderPlus, X } from '@lucide/solid'
 
-import type { DevRuntimeService } from '../platform'
+import type { DevGitStatusInvalidated, DevRuntimeService } from '../platform'
 import { createDebouncedRefresh, createLatest } from '../polling'
 import {
   createQuickOpenIndex,
@@ -277,6 +277,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   )
   // The re-list a push asks for waits for the burst to settle (trailing), like the marker read.
   const scheduleRelist = createDebouncedRefresh(() => relistLoaded(), RELIST_DEBOUNCE_MS)
+  // The directories the pushes since the last re-list pass said changed, or `all`. A pass
+  // re-lists only the open folders among them (#359).
+  let relistChanged: Set<string> | 'all' = new Set()
+  function noteRelist(directories: DevGitStatusInvalidated['directories']): void {
+    if (relistChanged === 'all') return
+    if (directories === undefined || directories === 'all') relistChanged = 'all'
+    else for (const directory of directories) relistChanged.add(directory)
+  }
 
   // The context whose tree is listed. Revealing waits for it: a reveal made while the first
   // listing is still out would be overwritten when that listing lands.
@@ -292,8 +300,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       setShownContext(undefined)
       setNodes([])
     },
-    onInvalidate: () => {
+    onInvalidate: (event) => {
       scheduleMarkerRefresh()
+      noteRelist(event.directories)
       scheduleRelist()
     },
     onError: (reply, worktreeId) => {
@@ -339,6 +348,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     markerRead.invalidate()
     setShownContext(undefined)
     listed.clear()
+    relistChanged = new Set()
     setNodes([])
     setExpanded(new Set<string>())
     setMarkerCache(emptyStatusCache<ReadonlyMap<string, ModificationMarker>>(0))
@@ -403,11 +413,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setNodes((current) => replaceDirectoryListing(current, relativePath, entries))
   }
 
-  // Re-lists every folder the pane holds, parents first, keeping what is expanded. One pass at a
-  // time: a burst of changes during a pass runs one more pass after it, not one per change.
+  // Re-lists the folders the pane holds that the pushes named as changed (every one when a push
+  // said `all`), parents first, keeping what is expanded. One pass at a time: a burst of changes
+  // during a pass runs one more pass after it, not one per change.
   let relisting: Promise<void> | undefined
   let relistAgain = false
-  async function relistLoaded(): Promise<void> {
+  async function relistLoaded(everything = false): Promise<void> {
+    if (everything) relistChanged = 'all'
     if (relisting) {
       relistAgain = true
       return relisting
@@ -417,10 +429,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         relistAgain = false
         const context = worktree()
         if (!context) return
+        const changed = relistChanged
+        relistChanged = new Set()
         // Folders by depth, the root first. A folder's existence is decided by its parent's listing,
         // so the folders of one depth are re-listed together, up to RELIST_CONCURRENCY at a time.
         const byDepth = new Map<number, string[]>()
         for (const folder of listed) {
+          if (changed !== 'all' && !changed.has(folder)) continue
           const depth = folder === '' ? 0 : depthOf(folder)
           const atDepth = byDepth.get(depth)
           if (atDepth) atDepth.push(folder)
@@ -442,9 +457,11 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             }
           })
         }
-        // Folders that disappeared stop being expanded, so recreating one starts it closed. The
-        // pass's one index of the tree is read here, after the last listing.
+        // Folders that disappeared stop being expanded, so recreating one starts it closed, and
+        // stop being held (one renamed away was not named itself). The pass's one index of the
+        // tree is read here, after the last listing.
         const index = nodeIndex()
+        for (const folder of listed) if (folder !== '' && !index.has(folder)) listed.delete(folder)
         setExpanded((current) => {
           const kept = [...current].filter((path) => index.has(path))
           return kept.length === current.size ? current : new Set(kept)
@@ -575,7 +592,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   /** The Refresh button: re-list what is on screen, keeping folders open. */
   async function refreshInPlace(): Promise<void> {
     setNotice(undefined)
-    await Promise.all([relistLoaded(), refreshMarkers()])
+    await Promise.all([relistLoaded(true), refreshMarkers()])
   }
 
   async function searchContents(value: string): Promise<void> {

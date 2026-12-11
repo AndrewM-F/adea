@@ -95,8 +95,18 @@ class Level {
   }
 }
 
+/** A call's ids, children included, by entry: a reused turn hands the same entries back. */
+const callEventIds = new WeakMap<ChatTurnEntry, readonly string[]>()
+
 function eventIdsOf(entry: ChatTurnEntry): readonly string[] {
-  if (entry.type === 'call') return [...entry.eventIds, ...entry.children.flatMap(eventIdsOf)]
+  if (entry.type === 'call') {
+    let ids = callEventIds.get(entry)
+    if (ids === undefined) {
+      ids = [...entry.eventIds, ...entry.children.flatMap(eventIdsOf)]
+      callEventIds.set(entry, ids)
+    }
+    return ids
+  }
   return entry.type === 'text' ||
     entry.type === 'result' ||
     entry.type === 'reasoning' ||
@@ -140,6 +150,13 @@ function sameData(left: unknown, right: unknown): boolean {
 }
 
 /**
+ * The turn entry each presented entry was last found equal to. An incremental fold
+ * (`createChatTurnFold`) hands an unchanged turn's entries back as the same objects, and an
+ * entry whose key and source are both unchanged is the kept object without comparing it again.
+ */
+const presentedFrom = new WeakMap<PresentedEntry, ChatTurnEntry>()
+
+/**
  * The previous pass's object for `key` when it holds exactly the same data,
  * otherwise `next`. A finished turn (and an unchanged segment of the live
  * turn) keeps its object across a streamed delta, so the views bound to it
@@ -172,7 +189,12 @@ export function createChatPresentationIdentity(): ChatPresentationIdentity {
         // instead of walking every entry of the window again (twice).
         const keyed = turn.entries.map((entry): PresentedEntry => {
           const key = entries.name(entry.id, eventIdsOf(entry))
-          const kept = reuse(previousEntries, key, { ...entry, key })
+          const prior = previousEntries.get(key)
+          const kept =
+            prior !== undefined && presentedFrom.get(prior) === entry
+              ? prior
+              : reuse(previousEntries, key, { ...entry, key })
+          presentedFrom.set(kept, entry)
           nextEntries.set(key, kept)
           return kept
         })

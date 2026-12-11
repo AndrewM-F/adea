@@ -10,6 +10,17 @@ export const CHAT_STREAM_DELTA_P95_BUDGET_MS = 50
 /** One 60 Hz frame: the target a streamed delta should fit in. Reported, not gated (see chat-performance-budgets.ts). */
 export const CHAT_STREAM_DELTA_FRAME_TARGET_MS = 16
 export const CHAT_STREAM_DELTA_MAX_BUDGET_MS = 100
+/**
+ * A painted frame as the Dev chat runs it (accept, project, the incremental fold and the
+ * presentation), p95 on the full window: one 60 Hz frame. Gated (#367).
+ */
+export const CHAT_FRAME_P95_BUDGET_MS = 16
+/**
+ * Turns the incremental fold builds anew for one streamed delta on a full window: the turn the
+ * delta reaches and the oldest turn, which loses an event. More means the fold stopped reusing
+ * turns; it is a count, so it does not depend on the machine (#367).
+ */
+export const CHAT_FRAME_REFOLDED_TURNS_BUDGET = 2
 
 /** What the measurement reports to the verdict: the graph, one initial projection, and the deltas. */
 export interface ChatTranscriptMeasurement {
@@ -17,6 +28,10 @@ export interface ChatTranscriptMeasurement {
   readonly initialRows: number
   readonly initialMs: number
   readonly deltaDurationsMs: readonly number[]
+  /** Whole painted frames on the full window, with the incremental fold and the presentation. */
+  readonly frameDurationsMs?: readonly number[]
+  /** Per frame, the turns that were not the previous frame's objects. */
+  readonly refoldedTurns?: readonly number[]
 }
 
 /** The verdict over measured timings. */
@@ -34,6 +49,13 @@ export interface ChatBudgetVerdict {
   readonly streamDeltaFrameTargetMs: number
   readonly streamDeltaFrameTargetMet: boolean
   readonly streamDeltaMaxBudgetMs: number
+  readonly frames: number
+  readonly frameP50Ms: number
+  readonly frameP95Ms: number
+  readonly frameMaxMs: number
+  readonly frameP95BudgetMs: number
+  readonly maxRefoldedTurns: number
+  readonly refoldedTurnsBudget: number
   readonly notCovered: string
 }
 
@@ -59,6 +81,17 @@ export function judgeChatBudgets(measured: ChatTranscriptMeasurement): ChatBudge
     problems.push(
       `slowest streamed delta ${max.toFixed(1)}ms (budget ${CHAT_STREAM_DELTA_MAX_BUDGET_MS}ms)`
     )
+  const frames = measured.frameDurationsMs ?? []
+  const frameP95 = percentile(frames, 0.95)
+  if (frameP95 > CHAT_FRAME_P95_BUDGET_MS)
+    problems.push(
+      `painted frame p95 ${frameP95.toFixed(2)}ms (budget ${CHAT_FRAME_P95_BUDGET_MS}ms)`
+    )
+  const refolded = Math.max(0, ...(measured.refoldedTurns ?? []))
+  if (refolded > CHAT_FRAME_REFOLDED_TURNS_BUDGET)
+    problems.push(
+      `a streamed frame refolded ${refolded} turns (budget ${CHAT_FRAME_REFOLDED_TURNS_BUDGET})`
+    )
   return {
     status: problems.length ? 'failed' : 'passed',
     problems,
@@ -73,6 +106,13 @@ export function judgeChatBudgets(measured: ChatTranscriptMeasurement): ChatBudge
     streamDeltaFrameTargetMs: CHAT_STREAM_DELTA_FRAME_TARGET_MS,
     streamDeltaFrameTargetMet: p95 <= CHAT_STREAM_DELTA_FRAME_TARGET_MS,
     streamDeltaMaxBudgetMs: CHAT_STREAM_DELTA_MAX_BUDGET_MS,
+    frames: frames.length,
+    frameP50Ms: Number(percentile(frames, 0.5).toFixed(3)),
+    frameP95Ms: Number(frameP95.toFixed(3)),
+    frameMaxMs: Number(Math.max(0, ...frames).toFixed(3)),
+    frameP95BudgetMs: CHAT_FRAME_P95_BUDGET_MS,
+    maxRefoldedTurns: refolded,
+    refoldedTurnsBudget: CHAT_FRAME_REFOLDED_TURNS_BUDGET,
     notCovered:
       'browser layout and paint per delta (agent-view-streaming-performance.spec.ts) and the route module graph (start:check-bundle)',
   }

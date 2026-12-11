@@ -7022,7 +7022,14 @@ lost. There is no name-based exemption: nested build folders such as
 `apps/web/dist` or `node_modules` invalidate unless git's answer for their
 top-level directory says ignored. An event without a filename always counts. Bursts coalesce for 500 ms into ONE
 invalidation, and the named limits live in `STATUS_WATCHER_LIMITS`
-(`coalesceMs`, `fingerprintMinIntervalMs`). Every event carries the worktree
+(`coalesceMs`, `fingerprintMinIntervalMs`, `changedDirectoriesMax`). Each
+invalidation names the directories its burst changed (`directories`): the
+worktree-relative parent of every counted path (`''` is the root), sorted and
+deduplicated, or `all` when the burst is not known path by path (an event without
+a filename or naming the root itself, more than `changedDirectoriesMax` (64)
+directories in one window, a manual invalidation, a degraded check or a
+re-fence). The list only narrows what a consumer that holds directory listings
+re-lists; status is still re-read whole. Every event carries the worktree
 generation it was produced under; a re-fence announces the new generation
 (`refenced`) so consumers re-resolve before trusting what they cached.
 
@@ -7054,13 +7061,17 @@ desktop `DevRuntimeService` exposes an optional `events()` subscription surface
 (`DevEventSubscription`) that delivers `git.statusInvalidated` over the
 gateway's existing signed event stream through the bridge's existing
 `listen` seam — the bridge contract is not widened. The surface is typed
-(`DevGitStatusInvalidated`: worktree, generation, revision, reason),
+(`DevGitStatusInvalidated`: worktree, generation, revision, reason, and the
+optional changed `directories`),
 capability-checked (a scope is subscribed only when its capability snapshot,
 read through the authenticated command path, grants `dev.git.read`; a refused
 probe subscribes nothing — fail closed), and generation-fenced. SSE payloads
 are transport bytes: the surface structurally validates each payload before
 delivery and drops a malformed frame rather than trusting it, while tolerating
-additive payload fields. Consumers decide through one shared pure predicate
+additive payload fields. A malformed or oversized `directories` (not an array of
+strings, more than 256 entries, an entry over 4,096 characters) widens to `all`
+rather than dropping the invalidation, and an absent one, from a shell that
+predates it, is read as `all`. Consumers decide through one shared pure predicate
 (`pushInvalidationDecision`): a same-generation `tree_changed`/`degraded`
 event invalidates the cache and repopulates through the capability-checked
 pull, a moved generation re-resolves the worktree context (a re-fence), and
@@ -7099,8 +7110,11 @@ off-screen and publishes once (open folders stay open; the status read happens
 once per refresh), and independent reads (tree and markers; status and
 history) run in parallel. The open-folder re-list that a push asks for is
 debounced separately: it waits 250 ms after the last push (a trailing debounce),
-then re-lists depth by depth with four folders in flight. Refresh is not
-debounced.
+then re-lists depth by depth with four folders in flight. It re-lists only the
+open folders that the burst's pushes named in `directories` (every open folder
+when any of them said `all`); an open folder that a re-listed parent no longer
+lists is dropped, so one renamed or deleted away needs no event of its own.
+Refresh is not debounced and re-lists every open folder.
 
 The shell bridge's legacy SSE subscription token is event-scoped. The
 `POST /__adea/events-token` request MUST authenticate the channel and mint a
@@ -10206,7 +10220,7 @@ never truncates silently or allocates an unbounded fallback.
 | terminal              | 64 KiB chunks; 4 MiB/10,000-chunk memory ring; 256 MiB/session; 2 GiB/workspace; 4,096 sealed segments/session; 8 subscribers; 1 MiB input/subscriber queue                                                                                                                    |
 | terminal liveness     | 15-second heartbeat; unhealthy at 45 seconds; reconnect 250 ms exponential to 30 seconds; checkpoint ≤5 seconds and each 1 MiB                                                                                                                                                 |
 | scanner               | depth 16; 100,000 entries; 10,000 packages; 2 MiB/manifest; 10 seconds; concurrency 8                                                                                                                                                                                          |
-| watcher/status        | 500 ms coalesce into one invalidation (the lane runs no git beyond bounded ignore answers); degraded fingerprint no faster than 60 seconds                                                                                                                                     |
+| watcher/status        | 500 ms coalesce into one invalidation naming at most 64 changed directories, else `all` (the lane runs no git beyond bounded ignore answers); degraded fingerprint no faster than 60 seconds                                                                                   |
 | include copy          | 1,000 regular files; 100 MiB total; 16 MiB/file                                                                                                                                                                                                                                |
 | bootstrap/teardown    | 15 minutes/step; 10 MiB output; one owned process group                                                                                                                                                                                                                        |
 | files                 | directory page 500; inline read/write 256 KiB on the control path; bulk via `file-bytes-v1` stream (64 MiB, 64 KiB frames, 1 MiB read credit); editable 8 MiB; preview 64 MiB; 30-second operation; tree plans: depth 64, 5,000 items, 256 MiB copy volume, 10-minute plan TTL |

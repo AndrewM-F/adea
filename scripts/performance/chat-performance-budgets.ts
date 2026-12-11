@@ -15,6 +15,15 @@
 //     re-redacting the whole delta streak for every delta. On 2026-11-10 the per-fragment
 //     redaction and the assistant identity became cached by retained event, and the same run
 //     measured about 7 to 8 ms p95. The one-frame target stays reported, not gated.
+//   - painted frame (#367): what the Dev chat runs per streamed delta on that full window, accept,
+//     project, the incremental fold (`createChatTurnFold`) and the presentation identity. Budget:
+//     p95 within one 60 Hz frame (16 ms), and no frame refolding more than two turns (the one the
+//     delta reaches and the oldest, which loses an event), a count that does not depend on the
+//     machine. On 2026-12-11 the frame measured about 2.5 ms p50 and 5 ms p95 with the whole-window
+//     fold and about 2 ms p50 and 4 ms p95 with the incremental one, on a 4-core Linux container;
+//     most of what remains is the per-fragment redaction of the streaming reply.
+//     The streaming delta budget above keeps timing `buildChatTurns`, the whole-window fold the
+//     incremental one must equal.
 //
 // The browser's own share of a streamed delta (layout and paint) is measured by
 // apps/web/e2e/agent-view-streaming-performance.spec.ts, and the route's initial module graph is
@@ -26,7 +35,12 @@ import {
   acceptRuntimeEvent,
   createTranscriptAccumulator,
 } from '../../packages/dev-view/src/chat/model/transcript.ts'
-import { buildChatTurns } from '../../packages/dev-view/src/chat/model/turns.ts'
+import { createChatPresentationIdentity } from '../../packages/dev-view/src/chat/model/identity.ts'
+import {
+  buildChatTurns,
+  createChatTurnFold,
+  type ChatTurn,
+} from '../../packages/dev-view/src/chat/model/turns.ts'
 import { projectTranscriptEvents } from '../../packages/dev-view/src/chat/presentation.ts'
 import { fixtureEvent } from '../../packages/dev-view/src/chat/visual-fixture-data.ts'
 import { judgeChatBudgets } from './chat-performance-verdict.ts'
@@ -120,6 +134,7 @@ export function measureChatBudgets(
     throw new Error(`the chat window held ${state.events.length} events`)
   if (initial.items.length === 0) throw new Error('the chat projection produced no rows')
 
+  const opened = state
   const durations: number[] = []
   let next = windowEvents + 1
   for (let delta = 0; delta < deltas; delta += 1) {
@@ -135,10 +150,43 @@ export function measureChatBudgets(
   if (state.events.length > CHAT_WINDOW_EVENTS)
     throw new Error('the chat window grew past its retention bound while streaming')
 
+  // Painted frames, as the view runs them, over the same stream from the same opened window:
+  // one fold and one presentation memory for the whole stream, warmed by the window as it opens.
+  state = opened
+  next = windowEvents + 1
+  const fold = createChatTurnFold()
+  const identity = createChatPresentationIdentity()
+  const paint = (current: TranscriptState) => {
+    const items = projectTranscriptEvents(current.events, undefined, {
+      assistantContextLost: current.assistantContextLost,
+    })
+    const turns = fold.build(items)
+    identity.present(turns)
+    return turns.turns
+  }
+  let previousTurns: readonly ChatTurn[] = paint(state)
+  const frameDurations: number[] = []
+  const refoldedTurns: number[] = []
+  for (let delta = 0; delta < deltas; delta += 1) {
+    const event = fixtureEvent(String(next), 'turn.assistant_delta', {
+      text: `token ${delta} `,
+    })
+    next += 1
+    const started = now()
+    state = acceptRuntimeEvent(state, event)
+    const turns = paint(state)
+    frameDurations.push(now() - started)
+    const kept = new Set(previousTurns)
+    refoldedTurns.push(turns.filter((turn) => !kept.has(turn)).length)
+    previousTurns = turns
+  }
+
   return judgeChatBudgets({
     windowEvents: state.events.length,
     initialRows: initial.items.length,
     initialMs,
     deltaDurationsMs: durations,
+    frameDurationsMs: frameDurations,
+    refoldedTurns,
   })
 }

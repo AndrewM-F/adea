@@ -9,7 +9,7 @@
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 'solid-js'
 
 import { createCurrentSignal } from '../current-signal'
-import type { DevRuntimeService } from '../platform'
+import type { DevGitStatusInvalidated, DevRuntimeService } from '../platform'
 import { createLatest } from '../polling'
 import { pushInvalidationDecision } from './status-cache'
 import { resolveWorktreeContext, type WorktreeContext } from './worktree-context'
@@ -42,8 +42,8 @@ export type WorktreePaneContextOptions = Readonly<{
   onMissing?: () => void
   /** Resolving the context or loading it failed; the context is already cleared. */
   onError: (reply: unknown, worktreeId: string | undefined) => void
-  /** A same-generation push invalidation for the shown worktree. */
-  onInvalidate: () => void
+  /** A same-generation push invalidation for the shown worktree, with what it says changed. */
+  onInvalidate: (event: DevGitStatusInvalidated) => void
 }>
 
 export type WorktreePaneContext = Readonly<{
@@ -88,7 +88,7 @@ export function createWorktreePaneContext(
       const context = worktree()
       if (!context) return
       const decision = pushInvalidationDecision(context, event)
-      if (decision === 'invalidate') options.onInvalidate()
+      if (decision === 'invalidate') options.onInvalidate(event)
       else if (decision === 'refence') void refresh()
     })
   }
