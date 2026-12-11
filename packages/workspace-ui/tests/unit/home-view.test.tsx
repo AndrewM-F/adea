@@ -5,6 +5,8 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { HomeView } = await import('../../src/home-view')
+const { useWidgetFrame } = await import('@adea-ai/app-sdk/shell')
+const { Inbox } = await import('@lucide/solid')
 const { globalWorkspaceRailSlots } = await import('../../src/global-workspace-rail')
 await import('../fixtures/built-in-apps')
 const { HOME_SETTINGS_STORAGE_KEY, defaultHomeSettings, homeColumns } =
@@ -47,6 +49,34 @@ test('hidden widgets reflow and an empty column collapses', () => {
   expect(homeColumns(layout, only(['needs-you', 'usage']))).toEqual([['usage'], ['needs-you']])
   expect(homeColumns(layout, only(['running', 'tasks']))).toEqual([['running', 'tasks']])
   expect(homeColumns(layout, () => false)).toEqual([])
+})
+
+/** A widget body that says its count in the card header, as every app's widget does. */
+function CountedBody() {
+  const frame = useWidgetFrame()
+  frame.header(() => ({ count: 3 }))
+  return <p>three things</p>
+}
+
+test('a widget body sets its card header while it renders, and Home draws it', async () => {
+  // Every app's widget calls `useWidgetFrame().header(...)` in its component body. That write lands
+  // inside the card's owned scope; Solid's development build refuses such writes unless the signal
+  // allows them, and Home failed to load in Adea (Dev) when it did not. The package's tests run on
+  // that build (`--conditions=development`) so this throws here too.
+  dispose = render(
+    () => (
+      <HomeView
+        widgets={[
+          { id: 'counted', title: 'Counted', icon: Inbox, defaultShown: true, body: CountedBody },
+        ]}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const card = document.querySelector('[data-home-widget="counted"]')
+  expect(card?.textContent).toContain('three things')
+  expect(card?.querySelector('header')?.textContent).toContain('3')
 })
 
 test('a picked scene draws behind Home', async () => {

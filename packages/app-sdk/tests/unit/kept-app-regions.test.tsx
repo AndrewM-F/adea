@@ -147,30 +147,31 @@ describe('KeptAppRegions', () => {
 
 describe('createAppModes', () => {
   test('an owner takes the mode the open app asks only while it shows', () => {
-    createRoot((dispose) => {
+    // The writes stay outside the root: a write in an owned scope throws in Solid's dev build.
+    const [showing, setShowing] = createSignal<string | undefined>('agent')
+    const [requested, setRequested] = createSignal<AppDefinition['modeOf']>()
+    const mode = createRoot((dispose) => {
       disposers.push(dispose)
-      const [showing, setShowing] = createSignal<string | undefined>('agent')
-      const [requested, setRequested] = createSignal<AppDefinition['modeOf']>()
-      const mode = createAppModes({ showing, requested })
-      flush()
-      expect(mode('agent')).toBeUndefined()
-
-      // Kanban opens: Agent shows in its board mode.
-      setRequested({ app: 'agent', mode: 'board' })
-      flush()
-      expect(mode('agent')).toBe('board')
-
-      // Leaving Kanban for Dev hides Agent: it keeps the board rather than rebuilding behind Dev.
-      setShowing('dev')
-      setRequested(undefined)
-      flush()
-      expect(mode('agent')).toBe('board')
-      expect(mode('dev')).toBeUndefined()
-
-      // Opening Agent itself shows it in no mode.
-      setShowing('agent')
-      flush()
-      expect(mode('agent')).toBeUndefined()
+      return createAppModes({ showing, requested })
     })
+    flush()
+    expect(mode('agent')).toBeUndefined()
+
+    // Kanban opens: Agent shows in its board mode.
+    setRequested({ app: 'agent', mode: 'board' })
+    flush()
+    expect(mode('agent')).toBe('board')
+
+    // Leaving Kanban for Dev hides Agent: it keeps the board rather than rebuilding behind Dev.
+    setShowing('dev')
+    setRequested(undefined)
+    flush()
+    expect(mode('agent')).toBe('board')
+    expect(mode('dev')).toBeUndefined()
+
+    // Opening Agent itself shows it in no mode.
+    setShowing('agent')
+    flush()
+    expect(mode('agent')).toBeUndefined()
   })
 })
