@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Desktop release from a release-tag pipeline (.circleci/config.yml, workflow desktop-release). It builds,
-# ad-hoc signs and publishes this machine's platform of a desktop release to the release feed
+# Builds, ad-hoc signs, and publishes this machine's platform from a protected release-tag pipeline
+# to the release feed
 # (Cloudflare R2 bucket adea-releases, served at https://adea.dev/releases/), with the
 # app-framework's local release mode, then links the published files on the GitLab release.
 #
@@ -24,10 +24,9 @@
 # `publish-packages --local`, and holds its pointers in <dir>/linux-formats, which `advance` merges
 # last. They are raw, unsigned packages: no update descriptor names them.
 #
-# The script reads GitLab's CI variable names and falls back to CircleCI's and GitHub Actions' own
-# (tag, commit, run id), so the same script runs on any of them.
+# The script reads the release identity from GitLab CI or GitHub Actions.
 #
-# Environment (CircleCI contexts release-feed, adea-desktop-release and release-please):
+# Environment from the protected release job:
 #   DESKTOP_UPDATE_SIGNING_KEY_B64   base64 of the Ed25519 update key PEM (daily; refused when missing)
 #   CORTANA_ADDON_SIGNING_KEY_B64    base64 of Cortana's add-on key PEM (Cortana daily only)
 #   CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY   R2 S3 API token
@@ -46,14 +45,13 @@ case "$channel" in daily|advance|stable|formats) ;; *) echo "channel must be dai
 dry=${DESKTOP_RELEASE_DRY_RUN:-}
 bucket=${R2_BUCKET:-adea-releases}
 say() { printf '%s\n' "$*"; }
-if [ -z "${CI_COMMIT_TAG:-}" ]; then
-  CI_COMMIT_TAG=${CIRCLE_TAG:-}
-  [ -n "$CI_COMMIT_TAG" ] || [ "${GITHUB_REF_TYPE:-}" != tag ] || CI_COMMIT_TAG=${GITHUB_REF_NAME:-}
+CI_COMMIT_TAG=${CI_COMMIT_TAG:-}
+if [ -z "$CI_COMMIT_TAG" ] && [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+  CI_COMMIT_TAG=${GITHUB_REF_NAME:-}
 fi
-CI_COMMIT_SHA=${CI_COMMIT_SHA:-${CIRCLE_SHA1:-${GITHUB_SHA:-}}}
-# The run id signs into the descriptors and must be a positive integer: CircleCI's build number,
-# not its workflow id (a UUID).
-CI_PIPELINE_ID=${CI_PIPELINE_ID:-${CIRCLE_BUILD_NUM:-${GITHUB_RUN_ID:-}}}
+CI_COMMIT_SHA=${CI_COMMIT_SHA:-${GITHUB_SHA:-}}
+# The run ID signs into the descriptors and must be a positive integer.
+CI_PIPELINE_ID=${CI_PIPELINE_ID:-${GITHUB_RUN_ID:-}}
 sha256() { if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; }
 b64d() { printf '%s' "$1" | base64 -d 2>/dev/null || printf '%s' "$1" | base64 -D; }
 

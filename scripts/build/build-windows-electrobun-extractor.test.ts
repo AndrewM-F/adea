@@ -424,60 +424,20 @@ describe('Windows Electrobun extractor source build', () => {
     expect(readdirSync(runnerTemp)).toEqual([])
   })
 
-  test('accepts a CircleCI cloud Windows executor with a job-owned temp dir only', async () => {
+  test('accepts GitHub Actions only with the full run identity', () => {
     const directory = makeTemporaryDirectory()
     const runnerTemp = join(directory, 'runner-temp')
     mkdirSync(runnerTemp)
-    const circle = {
-      CIRCLECI: 'true',
-      CIRCLE_BUILD_NUM: '4821',
-      ADEA_CI_RESOURCE_CLASS: 'windows.medium',
+    const github = {
+      GITHUB_ACTIONS: 'true',
+      GITHUB_RUN_ID: '1',
+      GITHUB_RUN_ATTEMPT: '1',
       RUNNER_TEMP: runnerTemp,
     }
-    expect(disposableRunnerTemp(circle)).toBe(runnerTemp)
-    expect(disposableRunnerTemp({ ...circle, ADEA_CI_RESOURCE_CLASS: 'windows.large' })).toBe(
-      runnerTemp
-    )
-    // GitHub Actions keeps its existing identity check.
-    expect(
-      disposableRunnerTemp({
-        GITHUB_ACTIONS: 'true',
-        GITHUB_RUN_ID: '1',
-        GITHUB_RUN_ATTEMPT: '1',
-        RUNNER_TEMP: runnerTemp,
-      })
-    ).toBe(runnerTemp)
-
-    const refused: Record<string, string | undefined>[] = [
-      {},
-      // An undeclared self-hosted CircleCI class still matches nothing: the host has to be named,
-      // either as a cloud executor here or as a GitLab CI build host below.
-      { ...circle, ADEA_CI_RESOURCE_CLASS: 'adea-ai/windows' },
-      { ...circle, ADEA_CI_RESOURCE_CLASS: undefined },
-      { ...circle, ADEA_CI_RESOURCE_CLASS: 'medium' },
-      { ...circle, CIRCLECI: undefined },
-      { ...circle, CIRCLECI: 'false' },
-      { ...circle, CIRCLE_BUILD_NUM: undefined },
-      { ...circle, CIRCLE_BUILD_NUM: '0' },
-      { ...circle, CIRCLE_BUILD_NUM: '12x' },
-      { ...circle, RUNNER_TEMP: undefined },
-      { ...circle, RUNNER_TEMP: 'relative/temp' },
-      { ...circle, RUNNER_TEMP: join(directory, 'missing') },
-      { ...circle, RUNNER_TEMP: join(directory, 'file') },
-      // A CircleCI job cannot borrow the GitHub branch with a partial identity.
-      { ...circle, GITHUB_ACTIONS: 'true' },
-    ]
-    writeFileSync(join(directory, 'file'), '')
-    for (const env of refused) expect(disposableRunnerTemp(env)).toBeUndefined()
-
-    await expect(
-      buildPatchedWindowsInstaller({
-        platform: 'win32',
-        arch: 'x64',
-        env: { ...circle, ADEA_CI_RESOURCE_CLASS: 'adea-ai/windows' },
-      })
-    ).rejects.toThrow('declared GitLab CI build host')
-    expect(readdirSync(runnerTemp)).toEqual([])
+    expect(disposableRunnerTemp(github)).toBe(runnerTemp)
+    expect(disposableRunnerTemp({ ...github, GITHUB_RUN_ID: undefined })).toBeUndefined()
+    expect(disposableRunnerTemp({ ...github, GITHUB_RUN_ATTEMPT: undefined })).toBeUndefined()
+    expect(disposableRunnerTemp({ ...github, GITHUB_ACTIONS: undefined })).toBeUndefined()
   })
 
   test('accepts a declared GitLab CI Windows build host with a job-owned temp dir only', () => {
@@ -491,7 +451,7 @@ describe('Windows Electrobun extractor source build', () => {
       RUNNER_TEMP: runnerTemp,
     }
     expect(disposableRunnerTemp(gitlab)).toBe(runnerTemp)
-    // The CircleCI and GitHub branches are unaffected by the GitLab one.
+    // A declared host does not substitute for a GitLab runner identity.
     expect(disposableRunnerTemp({ ...gitlab, GITLAB_CI: undefined })).toBeUndefined()
 
     const refused: Record<string, string | undefined>[] = [
@@ -506,13 +466,11 @@ describe('Windows Electrobun extractor source build', () => {
       { ...gitlab, RUNNER_TEMP: undefined },
       { ...gitlab, RUNNER_TEMP: 'relative\\temp' },
       { ...gitlab, RUNNER_TEMP: join(directory, 'missing') },
-      // A CircleCI identity without a declared cloud class is refused, whichever branch it takes.
-      { ...gitlab, GITLAB_CI: undefined, CIRCLECI: 'true' },
     ]
     for (const env of refused) expect(disposableRunnerTemp(env)).toBeUndefined()
   })
 
-  test('builds the patched installer on a CircleCI cloud Windows executor', async () => {
+  test('builds the patched installer on a declared GitLab Windows host', async () => {
     const directory = makeTemporaryDirectory()
     const runnerTemp = join(directory, 'runner-temp')
     const repository = join(directory, 'repository')
@@ -527,9 +485,9 @@ describe('Windows Electrobun extractor source build', () => {
       repositoryRoot: repository,
       env: {
         ...rest,
-        CIRCLECI: 'true',
-        CIRCLE_BUILD_NUM: '4821',
-        ADEA_CI_RESOURCE_CLASS: 'windows.medium',
+        GITLAB_CI: 'true',
+        CI_PIPELINE_ID: '4821',
+        ADEA_CI_BUILD_HOST: 'adea-windows-11',
       },
       platform: 'win32',
       arch: 'x64',

@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Provides Ubuntu packages without root, for CircleCI hosts with no passwordless sudo (the
-# self-hosted adea-ai/linux runner, ms-a2-lxc115). linux-desktop-packages in .circleci/config.yml
-# calls it with the packages that are not installed when `sudo -n` fails.
+# Provides Ubuntu packages without root when the runner lacks passwordless sudo.
 #
 #   bash scripts/desktop/linux-user-packages.sh jq libasound2-dev libnss3 ...
 #
