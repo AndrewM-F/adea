@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.ts'
+import { isFirstPublishRefusal, PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.ts'
 
 const root = resolve(import.meta.dir, '../..')
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8')
@@ -130,6 +130,21 @@ console.log(field === 'version' ? version : entry.latest ?? '')
   })
   return { status: result.status, output: `${result.stdout}${result.stderr}` }
 }
+
+describe('first publish of a new package', () => {
+  test('a refused first publish is skipped, so the release stays green until the manual publish', () => {
+    expect(isFirstPublishRefusal(null, 'npm error code E404\nnpm error 404 Not Found - PUT')).toBe(
+      true
+    )
+    expect(isFirstPublishRefusal(null, 'npm error code ENEEDAUTH')).toBe(true)
+    expect(isFirstPublishRefusal(undefined, 'npm error code E403')).toBe(true)
+  })
+
+  test('a package already on npm still fails loudly', () => {
+    expect(isFirstPublishRefusal('0.154.0', 'npm error code E404')).toBe(false)
+    expect(isFirstPublishRefusal(null, 'npm error code ETIMEDOUT')).toBe(false)
+  })
+})
 
 describe('GitLab publish decision covers every published package', () => {
   test('audio published and spatial absent is still pending, so the retry publishes spatial', () => {
