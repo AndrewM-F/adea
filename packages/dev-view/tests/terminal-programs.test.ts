@@ -7,7 +7,13 @@ import appGlyphs from '../src/app-icons/app-glyphs.json'
 import glyphPaths from '../src/app-icons/glyph-paths.json'
 import subset from '../src/app-icons/thesvg-subset.json'
 import { appGlyphTile, thesvgColorIcon } from '../src/harness-mark-more'
-import { SQUIRCLE_PATH, colorTileUrl, glyphTileUrl, harnessTileUrl } from '../src/harness-tile'
+import {
+  SQUIRCLE_PATH,
+  colorTileUrl,
+  glyphTileUrl,
+  harnessTileUrl,
+  logoNeedsTile,
+} from '../src/harness-tile'
 import { parseShellEvent } from '../src/terminal/command-blocks'
 import { detectTerminalProgram, programByName, terminalProgram } from '../src/terminal/programs'
 
@@ -221,6 +227,19 @@ describe('app icons', () => {
     expect(color).toContain(`<path d="${SQUIRCLE_PATH}" fill="url(#t)"/>`)
     const shell = decoded(harnessTileUrl(undefined, undefined))
     expect(shell).toContain(SQUIRCLE_PATH)
+  })
+
+  test('a white-only logo keeps the dark surface in light mode, a dark-only one the light surface', () => {
+    for (const appId of ['goose', 'mastra']) {
+      const tile = decoded(colorTileUrl(appId, thesvgColorIcon(appId, 'light')!, 'light'))
+      expect(tile).toContain('stop-color="#2c2c30"')
+    }
+    const curl = decoded(colorTileUrl('curl', thesvgColorIcon('curl', 'dark')!, 'dark'))
+    expect(curl).toContain('stop-color="#ffffff"')
+    expect(logoNeedsTile('goose', 'light')).toBe(true)
+    expect(logoNeedsTile('goose', 'dark')).toBe(false)
+    expect(logoNeedsTile('curl', 'dark')).toBe(true)
+    expect(logoNeedsTile('neovim', 'light')).toBe(false)
   })
 
   test('a dark-glyph tile draws its glyph in its own colour', () => {

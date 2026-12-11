@@ -26,6 +26,7 @@
     "valkey",
     "wireguard"
   ],
+  "darkSurface": ["goose", "mastra"],
   "surface": {
     "light": { "top": "#ffffff", "bottom": "#f1f3f5", "border": "#d8dde3" },
     "dark": { "top": "#2c2c30", "bottom": "#1e1e22", "border": "#3a3a40" }
