@@ -63,7 +63,7 @@ import type { DevScope } from '../../authority'
 import type { WorktreeService } from '../../worktrees/service'
 import { assertOwnHost, ownHostId, ProviderExecutionError, repoForBase } from '../common'
 import { porcelainPaths } from '../worktree-session-environment'
-import { ensureAnthropicBinding } from './credential-binding'
+import { ensureBinding, signInServices } from './credential-binding'
 import { KEYRING_LOCKED_MESSAGE, SBX_KEYRING_LOCKED, type SbxResult, type SbxRun } from './sbx'
 import type { SandboxRecord, SandboxStore } from './store'
 
@@ -451,9 +451,9 @@ export type SandboxExecutionProviderInput = Readonly<{
    */
   claudeHome?: string
   /**
-   * sbx's credentials.yaml: a sandbox with Claude Code gets the anthropic approval added there
-   * first (credential-binding.ts), or its `/login` is refused by the sandbox's proxy. Unset, the
-   * file is not touched.
+   * sbx's credentials.yaml: a sandbox with Claude Code or Codex gets that agent's sign-in approval
+   * added there first (credential-binding.ts), or its sign-in is refused by the sandbox's proxy.
+   * Unset, the file is not touched.
    */
   credentialsFile?: string
 }>
@@ -629,18 +629,24 @@ export function createSandboxExecutionProvider(
   /** Sessions whose create is running in this process: reconcile leaves their records alone. */
   const inFlight = new Set<string>()
 
-  /** Whether this process already made sure sbx approves the anthropic credential. */
-  let signInAllowed = false
-  /** Adds the anthropic approval to sbx's credentials once per process, before a Claude create. */
-  function allowClaudeSignIn(): void {
-    if (signInAllowed || !input.credentialsFile) return
-    signInAllowed = true
-    ensureAnthropicBinding(input.credentialsFile)
+  /** The services whose approval this process already made sure of in sbx's credentials. */
+  const signInAllowed = new Set<string>()
+  /**
+   * Adds the sign-in approvals the chosen kits need (Claude Code: anthropic, Codex: openai) to
+   * sbx's credentials before a create, once per service per process.
+   */
+  function allowSignIn(kits: readonly string[]): void {
+    const file = input.credentialsFile
+    if (!file) return
+    for (const service of signInServices(kits)) {
+      if (signInAllowed.has(service)) continue
+      signInAllowed.add(service)
+      ensureBinding(file, service)
+    }
   }
 
   /** The shared Claude Code folder, made owner-only on first use; undefined when it cannot be. */
   function sharedClaudeHome(): string | undefined {
-    allowClaudeSignIn()
     const dir = input.claudeHome
     if (!dir || !dir.startsWith('/') || dir.includes(':') || dir.includes(',')) return undefined
     try {
@@ -702,6 +708,7 @@ export function createSandboxExecutionProvider(
       await dropWarm()
       const name = `adea-warm-${randomBytes(6).toString('hex')}`
       liveWarm = name
+      allowSignIn(kits)
       const claudeHome = kits.some((kit) => CLAUDE_KIT.test(kit)) ? sharedClaudeHome() : undefined
       const record: SandboxRecord = {
         sessionId: WARM_ID,
@@ -1031,7 +1038,7 @@ export function createSandboxExecutionProvider(
     // One Claude Code sign-in for every sandbox on this computer: an extra `host:guest` mount
     // after the workspace (sbx 0.55 takes `--mount` only for a path a kit declares). A `forge`
     // sandbox has no workspace mount to put it after, so it keeps its own sign-in.
-    if (kits.some((kit) => CLAUDE_KIT.test(kit))) allowClaudeSignIn()
+    allowSignIn(kits)
     const claudeHome =
       record.source !== 'forge' && kits.some((kit) => CLAUDE_KIT.test(kit))
         ? sharedClaudeHome()

@@ -413,17 +413,23 @@ describe('every way the code gets in', () => {
   })
 
   // Dec 11 feedback: `/login` in a sandbox failed with HTTP 401, the sandbox proxy's refusal
-  // without sbx's anthropic approval. ADEA adds that approval before a Claude Code create.
-  test('a Claude Code sandbox is created after sbx approves the anthropic credential', async () => {
+  // without sbx's anthropic approval. ADEA adds each agent's approval before the create.
+  test('a Claude Code or Codex sandbox is created after sbx approves its sign-in', async () => {
     const probe = repo()
     const credentialsFile = join(probe.base, '..', 'sbx', 'credentials.yaml')
     const { made, base } = provider({ credentialsFile })
-    await made.prepare(request(base, { kits: ['docker.io/sbx/codex-mixin:latest'] }))
+    await made.prepare(request(base, { kits: [] }))
     expect(existsSync(credentialsFile)).toBe(false)
     await made.prepare(
       request(base, { sessionId: 'session-2', kits: ['docker.io/sbx/claude-mixin:latest'] })
     )
     expect(readFileSync(credentialsFile, 'utf8')).toContain('  anthropic:\n')
+    expect(readFileSync(credentialsFile, 'utf8')).not.toContain('  openai:\n')
+    // Codex's sign-in, as `openai`, the same way.
+    await made.prepare(
+      request(base, { sessionId: 'session-3', kits: ['docker.io/sbx/codex-mixin:latest'] })
+    )
+    expect(readFileSync(credentialsFile, 'utf8')).toContain('  openai:\n')
   })
 
   test('every Claude Code sandbox with a workspace mounts one shared ~/.claude, owner-only', async () => {

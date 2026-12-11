@@ -1473,7 +1473,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             handoffDir: join(input.dataDir, 'dev-runtime', 'sandboxes', 'handoff'),
             // One Claude Code sign-in for every sandbox on this computer.
             claudeHome: join(input.dataDir, 'dev-runtime', 'sandboxes', 'claude'),
-            // Claude's sign-in in a sandbox needs sbx's anthropic approval (Andrew, Dec 11).
+            // Claude Code's and Codex's sign-in in a sandbox need sbx's approval (Andrew, Dec 11).
             ...(sbxCredentialsFile() ? { credentialsFile: sbxCredentialsFile() } : {}),
             git: (args, cwd) => runGit(args, { cwd, timeoutMs: 120_000 }),
             // A Worktree-sourced sandbox's host worktree goes where Worktree sessions' go.

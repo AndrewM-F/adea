@@ -7,7 +7,9 @@ import { join } from 'node:path'
 
 import {
   ensureAnthropicBinding,
+  ensureBinding,
   sbxCredentialsFile,
+  signInServices,
 } from '../shell/src/dev-runtime/execution/sandbox/credential-binding'
 
 const dir = mkdtempSync(join(tmpdir(), 'adea-sbx-credentials-'))
@@ -76,4 +78,29 @@ test("other approvals stay as they are, and the person's own anthropic entry is 
   writeFileSync(flow, 'bindings: {}\n')
   expect(ensureAnthropicBinding(flow)).toBe('skipped')
   expect(readFileSync(flow, 'utf8')).toBe('bindings: {}\n')
+})
+
+// Codex too (Andrew, Dec 11): its ChatGPT sign-in goes through the same proxy, as `openai`.
+test("Codex gets the openai approval beside Claude Code's; only agent kits ask for one", () => {
+  expect(
+    signInServices([
+      'docker.io/sbx/codex-mixin:latest',
+      'docker.io/sbx/claude-mixin:latest',
+      'docker.io/sbx/codex-mixin@sha256:00',
+      'docker.io/sbx/cursor-mixin:latest',
+    ])
+  ).toEqual(['openai', 'anthropic'])
+  const path = file()
+  expect(ensureBinding(path, 'anthropic')).toBe('added')
+  expect(ensureBinding(path, 'openai')).toBe('added')
+  expect(ensureBinding(path, 'openai')).toBe('present')
+  const text = readFileSync(path, 'utf8')
+  expect(text).toStartWith('bindings:\n  openai:\n    apiKey:\n')
+  expect(text).toContain(
+    '    oauth:\n      domains: [api.openai.com, openai.com, auth.openai.com, chatgpt.com, www.chatgpt.com]\n  anthropic:\n'
+  )
+  // A service whose name starts another's is still its own.
+  const own = join(dir, 'prefix.yaml')
+  writeFileSync(own, 'bindings:\n  openai-compatible:\n    apiKey:\n      domains: [x.example]\n')
+  expect(ensureBinding(own, 'openai')).toBe('added')
 })
