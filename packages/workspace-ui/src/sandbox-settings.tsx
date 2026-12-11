@@ -58,7 +58,7 @@ export function SandboxSettings(props: {
       </SettingsRow>
       <SettingsRow
         label="Sandbox agents"
-        help="Docker's prebuilt agent kits, added to every new sandbox. Sign in once on this computer: sbx secret set openai --oauth for Codex, sbx secret set anthropic for an Anthropic API key."
+        help="Docker's prebuilt agent kits, added to every new sandbox. Sign in once on this computer: sbx secret set openai --oauth for Codex, sbx secret set anthropic for an Anthropic API key, or /login in any sandbox for a Claude subscription."
         orientation="vertical"
       >
         <div class="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3" data-sandbox-harnesses>

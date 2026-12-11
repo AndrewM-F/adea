@@ -232,6 +232,14 @@ export type HarnessRuntimeInput = {
    * Each item a terminal run's own session log says (native-transcript.ts), after it is recorded:
    * GitButler mode turns a prompt typed into the TUI into a session branch and turn (#344 Q06).
    */
+  /**
+   * A Sandbox session's guest, seen from this host (execution/sandbox): the folder its harnesses
+   * run in, and the shared Claude Code folder its sandbox mounts as the guest's `~/.claude`.
+   * `undefined` for any other session; `null` for a Sandbox session whose guest is not known yet.
+   */
+  sandboxHarnessView?: (
+    runtimeSessionId: string
+  ) => Readonly<{ guestPath: string; claudeHome?: string }> | null | undefined
   onNativeTranscriptItem?: (
     event: Readonly<{
       runtimeSessionId: string
@@ -1497,17 +1505,28 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     if (nativeTranscripts.has(run.id)) return
     const family = resolveInstallation(run.installationId)?.installation.family
     const format = nativeTranscriptFormat(family)
-    const cwd = input.resolveWorktreeRoot?.(session.worktreeId)
+    // A Sandbox session's harness runs in its guest: chat follows Claude Code there through the
+    // shared folder the sandbox mounts as its `~/.claude`, named by the guest's own folder. Any
+    // other harness in a sandbox keeps its session inside the guest, so chat reads its screen.
+    const guest = input.sandboxHarnessView?.(session.id)
+    if (guest === null) return
+    if (guest && (format !== 'claude-code-jsonl' || !guest.claudeHome)) return
+    const cwd = guest ? guest.guestPath : input.resolveWorktreeRoot?.(session.worktreeId)
     if (!format || !cwd) return
     if (isNativeLogFormat(format) && run.nativeConversationId === undefined) return
     const cwds = [cwd]
-    try {
-      const real = realpathSync(cwd)
-      if (real !== cwd) cwds.push(real)
-    } catch {
-      /* the folder as given is the only candidate */
+    if (!guest)
+      try {
+        const real = realpathSync(cwd)
+        if (real !== cwd) cwds.push(real)
+      } catch {
+        /* the folder as given is the only candidate */
+      }
+    const env = {
+      ...process.env,
+      ...options.env,
+      ...(guest?.claudeHome ? { CLAUDE_CONFIG_DIR: guest.claudeHome } : {}),
     }
-    const env = { ...process.env, ...options.env }
     const producer = createAcpEventProducer({
       events,
       session,
@@ -2256,10 +2275,13 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...isolation.args,
           ...fullscreen.args,
           ...harnessLaunchArgs(installation.family, options),
-          ...terminalMcpArgs(
-            installation.family,
-            (await designMcpFor(isolationCwd)).mcpServers ?? []
-          ),
+          // The design and app MCP servers are programs on this host: a sandbox has none of them.
+          ...(input.sandboxHarnessView?.(params.session.id) === undefined
+            ? terminalMcpArgs(
+                installation.family,
+                (await designMcpFor(isolationCwd)).mcpServers ?? []
+              )
+            : []),
           ...(openCodeServer ? ['--port', String(openCodeServer.port)] : []),
           ...(terminalConversation
             ? harnessConversationArgs(installation.family, terminalConversation)

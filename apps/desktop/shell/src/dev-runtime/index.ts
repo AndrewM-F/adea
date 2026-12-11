@@ -1323,6 +1323,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         // A prompt typed into a harness's own TUI makes the session's GitButler branch and turn as
         // a chat prompt does (#344 Q06), from the harness's session log. Never for a Sandbox
         // session: its harness runs in the guest, on no checkout GitButler manages.
+        // A Sandbox session's guest, for chat to follow its harness (execution/sandbox).
+        sandboxHarnessView: (runtimeSessionId) =>
+          projectSession?.getSession(runtimeSessionId)?.executionMode === 'sandbox'
+            ? (execution?.sandbox?.harnessView(runtimeSessionId) ?? null)
+            : undefined,
         onNativeTranscriptItem: ({ runtimeSessionId, worktreeRoot, item }) => {
           if (projectSession?.getSession(runtimeSessionId)?.executionMode === 'sandbox') return
           void gitButlerTerminalTurns.observe({
@@ -1465,6 +1470,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               join(input.dataDir, 'dev-runtime', 'sandboxes', 'sessions.json')
             ),
             handoffDir: join(input.dataDir, 'dev-runtime', 'sandboxes', 'handoff'),
+            // One Claude Code sign-in for every sandbox on this computer.
+            claudeHome: join(input.dataDir, 'dev-runtime', 'sandboxes', 'claude'),
             git: (args, cwd) => runGit(args, { cwd, timeoutMs: 120_000 }),
             // A Worktree-sourced sandbox's host worktree goes where Worktree sessions' go.
             worktreeBaseDir: (root) => worktrees.baseDirFor({ id: '', canonicalRoot: root }),

@@ -5,7 +5,7 @@
 // ports, mountless mode, and the environment every `sbx` child gets. Docker never runs here;
 // real-device runs belong to #336.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { SessionExecutionContext } from '../../../packages/types/src/execution-mode'
@@ -52,6 +52,7 @@ function provider(
     status?: DockerSandboxesStatus | undefined
     layout?: 'bare_managed'
     root?: string
+    claudeHome?: string
   } = {}
 ) {
   const { base, linked } = repo()
@@ -69,6 +70,7 @@ function provider(
     handoffDir,
     git: gitHost.run,
     freePort: async () => nextPort++,
+    ...(options.claudeHome ? { claudeHome: options.claudeHome } : {}),
   })
   return { made, sbx, gitHost, store, base, linked, handoffDir }
 }
@@ -152,9 +154,13 @@ describe('create and select the ref', () => {
       resource: { kind: 'sandbox', sandboxId: name, name, guestPath: base, shell: 'bash' },
     })
     expect(sbx.calls[0]).toEqual(['create', '--clone', '--name', name, 'shell', base])
-    expect(sbx.calls[1]).toEqual(['run', '-d', '--name', name])
-    const select = sbx.guestScripts.find((entry) => entry.script.includes('git fetch -q "$4"'))!
-    expect(select.args).toEqual([base, 'feature/ref-a', `adea/${name}`, '/run/sandbox/source'])
+    // Create starts it: no `sbx run -d` follows.
+    expect(sbx.calls.some((call) => call[0] === 'run')).toBe(false)
+    // One guest call finds the clone, selects the ref and names the login shell.
+    const select = sbx.guestScripts.find((entry) => entry.script.includes('git fetch -q "$3"'))!
+    expect(select.args).toEqual(['feature/ref-a', `adea/${name}`, '/run/sandbox/source'])
+    expect(select.script).toContain('ADEA_LOGIN_SHELL=')
+    expect(sbx.calls.filter((call) => call[0] === 'exec')).toHaveLength(1)
     expect(store.get('session-1')).toMatchObject({
       state: 'running',
       guestPath: base,
@@ -277,6 +283,53 @@ describe('every way the code gets in', () => {
         request(refused.base, { sessionId: 'session-2', kits: ['--network=host'] })
       )
     ).rejects.toMatchObject({ code: 'context_unavailable' })
+  })
+
+  test('every Claude Code sandbox with a workspace mounts one shared ~/.claude, owner-only', async () => {
+    const probe = repo()
+    const claudeHome = join(probe.base, '..', 'sandbox-claude')
+    const { made, sbx, base } = provider({ claudeHome })
+    const claude = 'docker.io/sbx/claude-mixin:latest'
+    const context = await made.prepare(request(base, { kits: [claude] }))
+    const name = sandboxName('session-1')
+    expect(sbx.calls[0]).toEqual([
+      'create',
+      '--clone',
+      '--name',
+      name,
+      '--kit',
+      claude,
+      'shell',
+      base,
+      `${claudeHome}:/home/agent/.claude`,
+    ])
+    expect(statSync(claudeHome).mode & 0o777).toBe(0o700)
+    // Chat follows Claude Code through the shared folder, by the guest's own folder.
+    expect(made.harnessView(context.sessionId)).toEqual({ guestPath: base, claudeHome })
+    // A forge sandbox has no workspace mount to put the shared folder after: it keeps its own.
+    await made.prepare(request(base, { sessionId: 'session-2', source: 'forge', kits: [claude] }))
+    expect(
+      sbx.calls.find((call) => call[0] === 'create' && call[2] === sandboxName('session-2'))
+    ).toEqual(['create', '--name', sandboxName('session-2'), '--kit', claude, 'shell'])
+    expect(made.harnessView('session-2')).toEqual({ guestPath: '/home/agent/workspace/workspace' })
+    // Without the Claude Code kit nothing is mounted, and chat has no shared folder to read.
+    await made.prepare(
+      request(base, { sessionId: 'session-3', kits: ['docker.io/sbx/codex-mixin:latest'] })
+    )
+    expect(
+      sbx.calls.find((call) => call[0] === 'create' && call[3] === sandboxName('session-3'))
+    ).toEqual([
+      'create',
+      '--clone',
+      '--name',
+      sandboxName('session-3'),
+      '--kit',
+      'docker.io/sbx/codex-mixin:latest',
+      'shell',
+      base,
+    ])
+    expect(made.harnessView('session-3')).toEqual({ guestPath: base })
+    expect(made.harnessView('nobody')).toBeUndefined()
   })
 
   test('folder mounts the project folder read-write and switches nothing in it', async () => {
