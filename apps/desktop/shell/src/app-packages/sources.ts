@@ -12,7 +12,7 @@ import { writeFileDurably } from '../durable-file'
 import type { CatalogKey } from './catalog'
 import type { SourceAuth } from './fetch'
 
-type AppSourceKind = 'adea' | 'private'
+type AppSourceKind = 'adea' | 'community' | 'private'
 
 /** How a source's token is presented. GitLab registries take `PRIVATE-TOKEN` or `DEPLOY-TOKEN`. */
 type AppSourceAuthScheme = 'private-token' | 'deploy-token' | 'bearer'
@@ -34,6 +34,21 @@ export type AppSource = Readonly<{
  */
 const ADEA_APP_CATALOG_KEYS: readonly CatalogKey[] = Object.freeze([])
 
+const COMMUNITY_KEY_ID = 'community-2026-12'
+const COMMUNITY_PUBLIC_KEY = '2HWQa6m2GsqcIxmBRgzsCZ1kddOQqOshtxoj/Dygppc='
+
+/**
+ * The key the community catalog (apps ported from open-source plugins, built from
+ * gitlab.com/adea-ai/misc/community) is signed with. The signature proves the catalog and its
+ * archives are the ones Adea published; it does not mean anyone reviewed the apps, so they stay
+ * unverified and install after the full-access warning.
+ */
+const COMMUNITY_APP_CATALOG_KEYS: readonly CatalogKey[] = Object.freeze([
+  Object.freeze({ keyId: COMMUNITY_KEY_ID, publicKey: COMMUNITY_PUBLIC_KEY }),
+])
+
+export const COMMUNITY_SOURCE_ID = 'community'
+
 export function builtInAppSources(releaseBase: string): readonly AppSource[] {
   return Object.freeze([
     Object.freeze({
@@ -42,6 +57,13 @@ export function builtInAppSources(releaseBase: string): readonly AppSource[] {
       kind: 'adea' as const,
       catalogUrl: new URL('apps/catalog.v1.json', releaseBase).toString(),
       keys: ADEA_APP_CATALOG_KEYS,
+    }),
+    Object.freeze({
+      id: COMMUNITY_SOURCE_ID,
+      name: 'Community',
+      kind: 'community' as const,
+      catalogUrl: new URL('apps/community/catalog.v1.json', releaseBase).toString(),
+      keys: COMMUNITY_APP_CATALOG_KEYS,
     }),
   ])
 }
@@ -53,7 +75,12 @@ const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
  */
 export const LINK_SOURCE_ID = 'link'
 export const LOCAL_SOURCE_ID = 'local'
-const RESERVED_SOURCE_IDS: readonly string[] = ['adea', LINK_SOURCE_ID, LOCAL_SOURCE_ID]
+const RESERVED_SOURCE_IDS: readonly string[] = [
+  'adea',
+  'community',
+  LINK_SOURCE_ID,
+  LOCAL_SOURCE_ID,
+]
 const KEY_ID = /^[a-z0-9][a-z0-9.-]{1,63}$/
 const APP_SOURCE_TOKEN_SERVICE = 'com.adea.desktop.app-sources'
 

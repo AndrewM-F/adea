@@ -72,8 +72,8 @@ async function request(url: string, options: SourceFetchOptions): Promise<Respon
   throw new SourceFetchError('redirect_loop')
 }
 
-/** Reads a small JSON document (a catalog). */
-export async function fetchJson(url: string, options: SourceFetchOptions): Promise<unknown> {
+/** Reads a small file (a catalog icon) whole, within `maxBytes`. */
+export async function fetchBytes(url: string, options: SourceFetchOptions): Promise<Buffer> {
   const response = await request(url, options)
   const chunks: Uint8Array[] = []
   let total = 0
@@ -82,8 +82,14 @@ export async function fetchJson(url: string, options: SourceFetchOptions): Promi
     if (total > options.maxBytes) throw new SourceFetchError('too_large')
     chunks.push(chunk)
   }
+  return Buffer.concat(chunks)
+}
+
+/** Reads a small JSON document (a catalog). */
+export async function fetchJson(url: string, options: SourceFetchOptions): Promise<unknown> {
+  const body = await fetchBytes(url, options)
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    return JSON.parse(body.toString('utf8'))
   } catch {
     throw new SourceFetchError('http_error')
   }

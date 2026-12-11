@@ -115,14 +115,15 @@ describe('a source with keys', () => {
 })
 
 describe('sources anyone adds', () => {
-  test('keys are optional; link and local are reserved', () => {
+  test('keys are optional; adea, community, link and local are reserved', () => {
     const base = {
-      name: 'Community',
+      name: 'Team apps',
       kind: 'private',
       catalogUrl: 'https://apps.example.dev/c.json',
     }
-    expect(parseAppSource({ id: 'community', ...base })?.keys).toEqual([])
-    for (const id of ['adea', 'link', 'local']) expect(parseAppSource({ id, ...base })).toBeNull()
+    expect(parseAppSource({ id: 'team', ...base })?.keys).toEqual([])
+    for (const id of ['adea', 'community', 'link', 'local'])
+      expect(parseAppSource({ id, ...base })).toBeNull()
     expect(
       parseAppSource({ id: 'x', ...base, catalogUrl: 'http://apps.example.dev/c.json' })
     ).toBeNull()

@@ -26,20 +26,23 @@
 // started without its view, so harness launches get its server: lazily by the first launch that
 // asks (`mcpServers`), and at startup (`startMcpSidecars`) only when the network policy allows
 // background work. Turning an app off (`setEnabled`) stops it and keeps it from being offered.
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
+  downloadableUrl,
   isRevoked,
   latestEntry,
   MAX_CATALOG_BYTES,
+  MAX_CATALOG_ICON_BYTES,
   verifyCatalog,
   type CatalogBody,
 } from './catalog'
-import { fetchJson, SourceFetchError } from './fetch'
+import { fetchBytes, fetchJson, SourceFetchError } from './fetch'
 import {
   createAppInstaller,
   InstallError,
@@ -85,6 +88,10 @@ export type AppLibraryApp = Readonly<{
   verified: boolean
   /** Where a link or folder install came from. */
   origin?: string
+  /** The catalog's icon for the app, served by the shell at `/__apps/_icons/...`. */
+  icon?: string
+  /** `glyph` for an SVG (one colour, drawn in the theme's text colour), `image` for a PNG. */
+  iconKind?: 'glyph' | 'image'
   permissions: readonly AppPermissionGrant[]
   /** The newest version this Adea can install from the source, with its download size. */
   available?: Readonly<{ version: string; bytes: number; unpackedBytes: number }>
@@ -219,6 +226,13 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 }
 
 export const APP_ROUTE_PREFIX = '/__apps/'
+/** Catalog icons: `/__apps/_icons/<source>/<id>/<version>` (`_icons` is never an app id). */
+export const APP_ICON_ROUTE_PREFIX = `${APP_ROUTE_PREFIX}_icons/`
+const ICON_TYPES = new Set(['.png', '.svg'])
+
+function sha256Of(data: Buffer): string {
+  return createHash('sha256').update(data).digest('hex')
+}
 
 function notFound(): Response {
   return new Response(null, { status: 404 })
@@ -381,7 +395,7 @@ export function createAppPackagesHost(
 
   /** Adea's own sources are only read signed; until their key ships they are not set up. */
   function sourceStatus(source: AppSource): AppSourceStatus {
-    if (source.kind === 'adea' && source.keys.length === 0) return 'not_set_up'
+    if (source.kind !== 'private' && source.keys.length === 0) return 'not_set_up'
     if (source.auth && !sources.auth(source)) return 'needs_token'
     return statuses.get(source.id) ?? 'not_checked'
   }
@@ -456,10 +470,14 @@ export function createAppPackagesHost(
     )
   }
 
-  /** A source's apps are verified only when the source signs and its signature checked. */
+  /**
+   * A source's apps are verified only when the source signs and its signature checked. The
+   * community source signs too, but only to prove its catalog and archives are the ones Adea
+   * published: nobody reviewed those apps, so they install as unverified.
+   */
   function sourceVerified(sourceId: string): boolean {
     const source = sources.get(sourceId)
-    return source !== undefined && source.keys.length > 0
+    return source !== undefined && source.kind !== 'community' && source.keys.length > 0
   }
 
   /** Reads every source's catalog. Called when the App Library opens and by actions. */
@@ -488,6 +506,12 @@ export function createAppPackagesHost(
           kind: entry.kind,
           source: source.id,
           verified: sourceVerified(source.id),
+          ...(entry.icon && ICON_TYPES.has(extname(entry.icon).toLowerCase())
+            ? {
+                icon: `${APP_ICON_ROUTE_PREFIX}${source.id}/${id}/${entry.version}`,
+                iconKind: extname(entry.icon).toLowerCase() === '.svg' ? 'glyph' : 'image',
+              }
+            : {}),
           permissions: entry.permissions,
           available: {
             version: entry.version,
@@ -767,6 +791,68 @@ export function createAppPackagesHost(
           ...(app.manifest.settings ? { settings: app.manifest.settings } : {}),
         },
       ]
+    })
+  }
+
+  /** Icons read this session, by hash; a read in flight is shared. */
+  const icons = new Map<string, Promise<Buffer | null>>()
+
+  /**
+   * A catalog app's icon, read on first request (the App Library showing the app) from the source,
+   * checked against the hash its catalog pins and kept under `<root>/icons`.
+   */
+  function readIcon(source: AppSource, url: string, sha256: string, ext: string) {
+    const file = join(options.root, 'icons', `${sha256}${ext}`)
+    let pending = icons.get(sha256)
+    if (!pending) {
+      pending = (async () => {
+        if (existsSync(file)) {
+          const kept = readFileSync(file)
+          if (sha256Of(kept) === sha256) return kept
+        }
+        const data = await fetchBytes(downloadableUrl(new URL(url, source.catalogUrl)), {
+          fetch: options.fetch,
+          auth: sources.auth(source),
+          authOrigin: new URL(source.catalogUrl).origin,
+          timeoutMs: 20_000,
+          maxBytes: MAX_CATALOG_ICON_BYTES,
+        })
+        if (sha256Of(data) !== sha256) return null
+        mkdirSync(join(options.root, 'icons'), { recursive: true })
+        writeFileSync(file, data)
+        return data
+      })().catch(() => null)
+      icons.set(sha256, pending)
+      // A failed read is tried again the next time the App Library asks.
+      void pending.then((data) => {
+        if (!data) icons.delete(sha256)
+      })
+    }
+    return pending
+  }
+
+  /** Answers `/__apps/_icons/<source>/<id>/<version>` for an app a catalog read this session lists. */
+  async function serveIcon(pathname: string): Promise<Response> {
+    if (!pathname.startsWith(APP_ICON_ROUTE_PREFIX)) return notFound()
+    const [sourceId, id, version, ...rest] = pathname.slice(APP_ICON_ROUTE_PREFIX.length).split('/')
+    if (!sourceId || !id || !version || rest.length > 0) return notFound()
+    const source = sources.get(sourceId)
+    const entry = catalogs
+      .get(sourceId)
+      ?.apps.find((candidate) => candidate.id === id && candidate.version === version)
+    if (!source || !entry?.icon || !entry.iconSha256) return notFound()
+    const ext = extname(entry.icon).toLowerCase()
+    if (!ICON_TYPES.has(ext)) return notFound()
+    const data = await readIcon(source, entry.icon, entry.iconSha256, ext)
+    if (!data) return notFound()
+    return new Response(new Uint8Array(data), {
+      headers: {
+        'content-type': CONTENT_TYPES[ext]!,
+        'x-content-type-options': 'nosniff',
+        // An SVG opened on its own runs nothing.
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+        'cache-control': 'private, max-age=86400',
+      },
     })
   }
 
@@ -1074,6 +1160,7 @@ export function createAppPackagesHost(
     discardStaged,
     loadable,
     serve,
+    serveIcon,
     /** An installed app's own key-value store (`host.storage` in the App SDK). */
     storage,
     secrets,

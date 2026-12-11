@@ -230,6 +230,90 @@ test('an unverified app is labelled, and its consent step warns before the permi
   expect(calls).toContainEqual(['install', 'community', 'dev.example.notes', NOTES.permissions])
 })
 
+const COMMUNITY_READY: State = {
+  sources: [
+    ...READY.sources,
+    { id: 'community', name: 'Community', kind: 'community', status: 'ready', needsToken: false },
+  ],
+  apps: [
+    NOTES,
+    {
+      ...NOTES,
+      id: 'community.base64',
+      name: 'Base64',
+      publisher: 'DanielSinclair, ported by Adea community',
+      description: 'Encode or decode Base64 text',
+      source: 'community',
+      verified: false,
+      icon: '/__apps/_icons/community/community.base64/0.1.0',
+      permissions: ['clipboard-write'],
+    },
+  ],
+  revoked: [],
+}
+
+test('community apps get their own section, with catalog icons and one unreviewed note', async () => {
+  const { service, calls } = fakeService(COMMUNITY_READY)
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  const section = document.querySelector('[data-app-packages-community]')!
+  expect(section.textContent).toContain('Community')
+  expect(section.textContent).toContain('Nobody reviews them')
+  expect(section.querySelector('[data-app-package="community.base64"]')).not.toBeNull()
+  expect(section.querySelector('[data-app-package="dev.example.notes"]')).toBeNull()
+  expect(section.querySelector('img')?.getAttribute('src')).toBe(
+    '/__apps/_icons/community/community.base64/0.1.0'
+  )
+  // No per-tile Unverified caption inside Community; the consent step still warns.
+  expect(document.querySelector('[data-unverified]')).toBeNull()
+  section.querySelector<HTMLButtonElement>('button[aria-label="Install Base64"]')!.click()
+  await settle()
+  const consent = section.querySelector('[data-step="consent"]')!.textContent ?? ''
+  expect(consent).toContain('Unverified app')
+  button('Install')!.click()
+  await settle()
+  expect(calls).toContainEqual(['install', 'community', 'community.base64', ['clipboard-write']])
+})
+
+test('a glyph icon (SVG) is drawn in the text colour through a mask', async () => {
+  const { service } = fakeService({
+    ...COMMUNITY_READY,
+    apps: COMMUNITY_READY.apps.map((app) =>
+      app.icon ? { ...app, iconKind: 'glyph' as const } : app
+    ),
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  const glyph = document.querySelector<HTMLElement>('[data-app-icon="glyph"]')!
+  expect(glyph.querySelector('img')).toBeNull()
+  expect(glyph.innerHTML).toContain('/__apps/_icons/community/community.base64/0.1.0')
+})
+
+test('the Community section waits for its catalog, and search covers it', async () => {
+  const notReady: State = {
+    ...COMMUNITY_READY,
+    sources: COMMUNITY_READY.sources.map((source) =>
+      source.id === 'community' ? { ...source, status: 'unreachable' as const } : source
+    ),
+  }
+  const first = fakeService(notReady)
+  dispose = render(() => <AppPackagesSection service={first.service} search="" />, document.body)
+  await settle()
+  expect(document.querySelector('[data-app-packages-community]')).toBeNull()
+  expect(text()).toContain("Community couldn't be reached.")
+  dispose()
+  document.body.innerHTML = ''
+  const second = fakeService(COMMUNITY_READY)
+  dispose = render(
+    () => <AppPackagesSection service={second.service} search="base64" />,
+    document.body
+  )
+  await settle()
+  expect(document.querySelector('[data-app-package="community.base64"]')).not.toBeNull()
+  expect(document.querySelector('[data-app-package="dev.example.notes"]')).toBeNull()
+  expect(text()).not.toContain('No apps to install')
+})
+
 test('a verified app shows no warning', async () => {
   const { service } = fakeService(READY)
   dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
