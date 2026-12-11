@@ -7,7 +7,6 @@ import {
   readNewRailApps,
   writeNewRailApps,
   normalizeRailPreferences,
-  railItemsForViews,
   railMoveAnnouncement,
   readRailPreferences,
   reorderRailItems,
@@ -18,8 +17,15 @@ import {
   type RailItem,
 } from '../../src/rail-preferences'
 
+// The rail's views, as the shell lists them from the app registry.
+const views: readonly RailItem[] = [
+  { id: 'virtual', label: 'Virtual view', kind: 'optional-app' },
+  { id: 'agent', label: 'Agent view', kind: 'core-view' },
+  { id: 'dev', label: 'Dev view', kind: 'core-view' },
+]
+
 const items: readonly RailItem[] = [
-  ...railItemsForViews(['virtual', 'agent', 'dev']),
+  ...views,
   { id: 'app:roadmap', label: 'Roadmap', kind: 'optional-app' },
 ]
 
@@ -57,7 +63,7 @@ describe('rail preferences', () => {
   test('unknown contributions preserved in the record keep their position', () => {
     const resolved = resolveRailItems(
       { version: 1, order: ['agent', 'app:future', 'dev'], hidden: [] },
-      railItemsForViews(['virtual', 'agent', 'dev'])
+      views
     )
     expect(resolved.map((item) => item.id)).toEqual(['agent', 'dev', 'virtual'])
   })

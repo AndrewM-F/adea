@@ -16,7 +16,7 @@ import {
   Show,
   type Accessor,
 } from 'solid-js'
-import { type ComponentProps, type JSX } from '@solidjs/web'
+import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
 import { useNavigate, useSearch } from '@tanstack/solid-router'
 import type {
@@ -169,9 +169,10 @@ import {
   createAppHost,
   type AppHost,
   type AppProject,
+  type AppServices,
   type AppSidecarState,
 } from '@adea-ai/app-sdk/host'
-import { AppRegion } from '@adea-ai/app-sdk/shell'
+import { AppRegion, preloadAppRegion } from '@adea-ai/app-sdk/shell'
 import '@adea-ai/apps/services'
 import {
   resolveWorkspacePersistenceOwner,
@@ -197,7 +198,7 @@ import {
   workspaceSearchKey,
   type LegacyDirectoryIntent,
 } from '../lib/workspace-search'
-import { createDevWorkspaceNavHost, type DevWorkspaceNavHost } from '../lib/dev-workspace-nav-host'
+import { createDevWorkspaceNavHost } from '../lib/dev-workspace-nav-host'
 import { RuntimeResourcesControl } from './runtime-resources-control'
 import { NotificationsControl } from './notifications-control'
 import type { WorkspaceSearch } from '../start/routes/__root'
@@ -295,107 +296,6 @@ const breadcrumbHost = (
     }
   },
 })
-
-const DevWorkspace = lazyComponent(
-  () =>
-    import('@adea-ai/dev-view').then(
-      async ({
-        DevWorkspaceEntry,
-        createUnavailableDevRuntimeService: createUnavailableDevRuntimeServiceFromView,
-      }) => {
-        // Fixture mode is DEV-only (`devE2e=preserved`). Reading the fixture
-        // workspace behind the build constant lets a production build drop
-        // it from the Dev entry chunk instead of shipping dead data.
-        const fixtures = import.meta.env.DEV
-          ? await import('@adea-ai/dev-view/fixtures/sidebar')
-          : undefined
-        return (entryProps: {
-          fixture: boolean
-          runtime?: WorkspacePlatformServices['devRuntime']
-          toolbarMount?: HTMLElement
-          sidebarActionMount?: HTMLElement
-          sidebarOpener?: () => HTMLElement | undefined
-          utilityOwner?: SharedDevUtilityOwner
-          utilityHostOwnedByShell?: boolean
-          deepLinkSelection?: () => { projectId?: string; sessionId?: string } | undefined
-          onSelectionChange?: (selection: { projectId: string; sessionId: string | null }) => void
-          workspaceNav?: DevWorkspaceNavHost
-          pickFolder?: () => Promise<string | null | undefined>
-          terminalAgentTools?: ComponentProps<typeof DevWorkspaceEntry>['terminalAgentTools']
-          openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
-          openInTerminal?: () => Readonly<{ id: string; label: string }> | undefined
-          externalOpen?: {
-            openerFor(relativePath: string): Readonly<{ id: string; label: string }> | undefined
-          }
-          openExternalUrl?: (url: string) => Promise<void>
-          sessionChat?: DevSessionChatSlots
-        }) => {
-          const unavailable =
-            entryProps.runtime ??
-            createUnavailableDevRuntimeServiceFromView({ reason: 'channel_unauthenticated' })
-          const runtime = entryProps.fixture
-            ? {
-                ...unavailable,
-                preferenceScope: () => ({
-                  accountId: '00000000-0000-4000-8000-000000000001',
-                  workspaceId: '00000000-0000-4000-8000-000000000002',
-                  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
-                }),
-              }
-            : unavailable
-          // #666 render-cost case: a DEV-only URL param scales the fixture
-          // workspace so the sidebar can be exercised at 1,000+ rows.
-          const fixtureScale =
-            import.meta.env.DEV && entryProps.fixture
-              ? Number(new URLSearchParams(window.location.search).get('devSidebarScale') ?? '0')
-              : 0
-          // A value, not a conditional prop: the Dev view reads it from event handlers (split,
-          // layout saves), where a ternary prop would create an unowned computation per read.
-          const projects =
-            import.meta.env.DEV && entryProps.fixture && fixtures
-              ? fixtureScale > 1
-                ? fixtures.scaleDevFixtureProjects(fixtures.devViewFixtureProjects, fixtureScale)
-                : fixtures.devViewFixtureProjects
-              : undefined
-          return (
-            <DevWorkspaceEntry
-              projects={projects}
-              storage={typeof window === 'undefined' ? undefined : window.localStorage}
-              runtime={runtime}
-              toolbarMount={entryProps.toolbarMount}
-              sidebarActionMount={entryProps.sidebarActionMount}
-              sidebarOpener={entryProps.sidebarOpener}
-              utilityOwner={entryProps.utilityOwner}
-              utilityHostOwnedByShell={entryProps.utilityHostOwnedByShell}
-              deepLinkSelection={entryProps.deepLinkSelection}
-              onSelectionChange={entryProps.onSelectionChange}
-              workspaceNav={entryProps.workspaceNav}
-              pickFolder={entryProps.pickFolder}
-              {...(entryProps.terminalAgentTools
-                ? { terminalAgentTools: entryProps.terminalAgentTools }
-                : {})}
-              openInEditor={entryProps.openInEditor}
-              openInTerminal={entryProps.openInTerminal}
-              externalOpen={entryProps.externalOpen}
-              openExternalUrl={entryProps.openExternalUrl}
-              renderSessionChat={entryProps.sessionChat?.renderSessionChat}
-              launchHarnessTerminal={entryProps.sessionChat?.launchHarnessTerminal}
-              prepareHarnessTerminal={entryProps.sessionChat?.prepareHarnessTerminal}
-              renderFirstRun={entryProps.sessionChat?.renderFirstRun}
-              renderOnboarding={entryProps.sessionChat?.renderOnboarding}
-              onProjectsListed={entryProps.sessionChat?.onProjectsListed}
-            />
-          )
-        }
-      }
-    ),
-  { loading: () => <WorkspaceEntryLoading /> }
-)
-
-const SharedDevUtilityHost = lazyComponent(
-  () => import('@adea-ai/dev-view/utility-host').then(({ SharedDevUtilityHost: Host }) => Host),
-  { loading: () => null }
-)
 
 // Agent and Virtual view's right sidebar: the open conversation's threads.
 const AgentThreads = lazyComponent(
@@ -536,15 +436,18 @@ function WorkspacePersistenceLoading() {
 }
 
 // Fetch a view's chunk on hover/focus so the switch feels instant. The
-// specifiers match the lazy boundaries above, so the module map deduplicates
-// a preload that races the mount itself.
+// specifiers match the lazy boundaries above (an SDK app's own loader), so the
+// module map deduplicates a preload that races the mount itself.
 function preloadView(nextView: WorkspaceView) {
   if (nextView === 'virtual') void import('./workspace-shell')
-  // Destructured, not a bare namespace import: a namespace use keeps every
-  // barrel export (the DEV-only fixtures among them) in the production chunk.
-  else if (nextView === 'dev')
-    void import('@adea-ai/dev-view').then(({ DevWorkspaceEntry }) => DevWorkspaceEntry)
-  else void import('./conventional-workspace-entry')
+  else if (nextView === 'agent') void import('./conventional-workspace-entry')
+  else preloadApp(nextView)
+}
+
+/** Starts loading an app the SDK draws (its main region); shell-drawn apps preload above. */
+function preloadApp(id: string) {
+  const definition = findWorkspaceApp(id)?.definition
+  if (definition && !definition.shellDrawn) void preloadAppRegion(definition)
 }
 
 // Same trick for the overlay panels: hovering the rail button or the account
@@ -1079,8 +982,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const activeApp = createMemo(() => resolveWorkspaceApp(railPreferences(), requestedAppId()))
   const activeAppId = (): WorkspaceAppId => activeApp()?.id ?? 'agent'
   const libraryOpen = () => currentSearch().app === 'library' || !activeApp()
-  // Apps drawn through the App SDK (`packages/apps`): the shell gives each one a host and mounts
-  // its main region; the shell-drawn surfaces (Agent, Dev, Virtual, Kanban) keep their branches.
+  // Apps drawn through the App SDK (`packages/apps`, Dev among them): the shell gives each one a
+  // host and mounts its regions; the shell-drawn surfaces (Agent, Virtual, Kanban) keep their
+  // branches.
   const sdkApp = createMemo(() => {
     const app = activeApp()
     return app && !app.definition.shellDrawn && app.definition.main ? app : undefined
@@ -1088,7 +992,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const setAppEnabled = (id: WorkspaceAppId, enabled: boolean) => {
     persistRailPreferences(setWorkspaceAppEnabled(railPreferences(), id, enabled))
     markRailApp(id, enabled)
-    if (!enabled) void findWorkspaceApp(id)?.definition.onDisabled?.({ devRuntime: utilityRuntime })
+    // With the services its host gives it: an installed app gets none of the built-in ones here
+    // either.
+    const app = enabled ? undefined : findWorkspaceApp(id)
+    if (app) void app.definition.onDisabled?.(appHostFor(app).services)
   }
   // Installed apps get the project open in Dev (its first repository's root bookmark and folder)
   // when they hold project-files; read only while an installed app is registered.
@@ -1141,9 +1048,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (existing) return existing
     const host = createAppHost({
       app: { id: app.id, name: app.name },
-      ...(app.origin === 'installed'
-        ? installedAppHostInput(app)
-        : { services: { devRuntime: utilityRuntime } }),
+      ...(app.origin === 'installed' ? installedAppHostInput(app) : { services: builtInServices }),
       active: () => activeAppId() === app.id && !libraryOpen(),
       openExternal,
       openApp: (id) => changeApp(id as WorkspaceAppId),
@@ -1295,7 +1200,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const views = new Set(enabledWorkspaceApps(railPreferences()).map((app) => app.view))
     if (views.has('agent')) void ConventionalWorkspace.preload()
     if (views.has('virtual')) void SpatialWorkspace.preload()
-    if (views.has('dev')) void DevWorkspace.preload()
+    if (views.has('dev')) preloadApp('dev')
   }
   onSettled(() => {
     const idle = globalThis.requestIdleCallback
@@ -1855,6 +1760,59 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       } as never,
       hash: '',
     })
+  }
+  // What built-in apps get from their host (`@adea-ai/apps/services`): the Dev Runtime, and the
+  // shell wiring the Dev app's workspace and utilities share with the frame. Getters for what the
+  // shell changes, so the app's view tracks it.
+  const builtInServices: Partial<AppServices> = {
+    devRuntime: utilityRuntime,
+    devWorkspace: {
+      get fixture() {
+        return import.meta.env.DEV && Reflect.get(currentSearch(), 'devE2e') === 'preserved'
+      },
+      entry: {
+        get sidebarActionMount() {
+          return sidebarActionMount()
+        },
+        sidebarOpener,
+        utilityOwner,
+        utilityHostOwnedByShell: true,
+        deepLinkSelection: devDeepLinkSelection,
+        onSelectionChange: applyDevSelection,
+        workspaceNav: devNavHost,
+        pickFolder,
+        get terminalAgentTools() {
+          return terminalAgentTools()
+        },
+        openInEditor,
+        openInTerminal,
+        externalOpen,
+        openExternalUrl: openExternal,
+        get renderSessionChat() {
+          return props.devSessionChat?.renderSessionChat
+        },
+        get launchHarnessTerminal() {
+          return props.devSessionChat?.launchHarnessTerminal
+        },
+        get prepareHarnessTerminal() {
+          return props.devSessionChat?.prepareHarnessTerminal
+        },
+        get renderFirstRun() {
+          return props.devSessionChat?.renderFirstRun
+        },
+        get renderOnboarding() {
+          return props.devSessionChat?.renderOnboarding
+        },
+        get onProjectsListed() {
+          return props.devSessionChat?.onProjectsListed
+        },
+      },
+      utilities: {
+        owner: utilityOwner,
+        restoreFocusRef: utilityOpener,
+        onOpenSession: openDevSession,
+      },
+    },
   }
   // A Project picked in search opens in Dev: the Project's own deep link, with no session named so
   // Dev View picks the Project's session. False when Dev is not in the rail.
@@ -3108,45 +3066,26 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                       when={view() !== 'dev'}
                       fallback={
                         <Show when={toolbarMount()} fallback={<WorkspaceEntryLoading />}>
-                          {(mount) => (
-                            <Show
-                              when={sdkApp()}
-                              keyed
-                              fallback={
-                                <Show
-                                  when={props.remoteDevActive?.()}
-                                  fallback={
-                                    <DevWorkspace
-                                      fixture={
-                                        import.meta.env.DEV &&
-                                        Reflect.get(currentSearch(), 'devE2e') === 'preserved'
-                                      }
-                                      runtime={utilityRuntime}
-                                      toolbarMount={mount()}
-                                      sidebarActionMount={sidebarActionMount()}
-                                      sidebarOpener={sidebarOpener}
-                                      utilityOwner={utilityOwner}
-                                      utilityHostOwnedByShell
-                                      deepLinkSelection={devDeepLinkSelection}
-                                      onSelectionChange={applyDevSelection}
-                                      workspaceNav={devNavHost}
-                                      pickFolder={pickFolder}
-                                      terminalAgentTools={terminalAgentTools()}
-                                      openInEditor={openInEditor}
-                                      openInTerminal={openInTerminal}
-                                      externalOpen={externalOpen}
-                                      openExternalUrl={openExternal}
-                                      sessionChat={props.devSessionChat}
-                                    />
-                                  }
-                                >
-                                  {props.remoteDevEntry?.()}
-                                </Show>
-                              }
-                            >
-                              {(app) => <AppRegion app={app.definition} host={appHostFor(app)} />}
-                            </Show>
-                          )}
+                          <Show
+                            when={activeAppId() === 'dev' && props.remoteDevActive?.()}
+                            fallback={
+                              <Show when={sdkApp()} keyed>
+                                {(app) => (
+                                  <AppRegion
+                                    app={app.definition}
+                                    host={appHostFor(app)}
+                                    loading={
+                                      // Dev opens into the empty workspace frame, as it did
+                                      // before it moved onto the SDK.
+                                      app.id === 'dev' ? () => <WorkspaceEntryLoading /> : undefined
+                                    }
+                                  />
+                                )}
+                              </Show>
+                            }
+                          >
+                            {props.remoteDevEntry?.()}
+                          </Show>
                         </Show>
                       }
                     >
@@ -3184,12 +3123,22 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   </Show>
                 </Loading>
               </div>
-              <Show when={devUtilitiesVisible() && utilityOwner.rightUtilityOpen()}>
-                <SharedDevUtilityHost
-                  owner={utilityOwner}
-                  restoreFocusRef={utilityOpener}
-                  onOpenSession={openDevSession}
-                />
+              <Show
+                when={
+                  devUtilitiesVisible() && utilityOwner.rightUtilityOpen() ? sdkApp() : undefined
+                }
+                keyed
+              >
+                {(app) => (
+                  <Show when={app.definition.utilities}>
+                    <AppRegion
+                      app={app.definition}
+                      region="utilities"
+                      host={appHostFor(app)}
+                      loading={() => null}
+                    />
+                  </Show>
+                )}
               </Show>
               <Show
                 when={
