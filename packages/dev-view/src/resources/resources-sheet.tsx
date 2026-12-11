@@ -79,7 +79,7 @@ function ResourcesSheetPending(props: {
   return (
     <SheetContent
       side="end"
-      class="w-150"
+      data-resources-sheet=""
       closeLabel="Close runtime resources"
       restoreFocusRef={() => props.restoreFocusTo}
     >

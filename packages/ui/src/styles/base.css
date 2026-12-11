@@ -258,6 +258,32 @@
   zoom: var(--font-ui-scale, 1);
 }
 
+/* The rail grows with its icons and their shortcut hints (Cmd +/-, Appearance UI size); the
+   sidebar's measured minimum (workspace-nav sidebar-minimum.ts) reads the resolved width. */
+:root[data-font-settings] {
+  --rail-width: calc(var(--spacing) * 14 * var(--font-ui-scale, 1));
+}
+
+/* Icon-only buttons grow with the icon they hold, keeping the room around it they have at the
+   default size (icon-2xs 12px in 20, icon-xs/sm 14px in 24/28), so a zoomed icon never spills
+   over its button or its neighbour. At the default size these resolve to the fixed targets. */
+:root[data-font-settings] :is(button, a, [role='button']).size-control-2xs {
+  width: max(var(--size-control-2xs), calc(var(--spacing) * (3 * var(--font-ui-scale, 1) + 2)));
+  height: max(var(--size-control-2xs), calc(var(--spacing) * (3 * var(--font-ui-scale, 1) + 2)));
+}
+:root[data-font-settings] :is(button, a, [role='button']).size-control-xs {
+  width: max(var(--size-control-xs), calc(var(--spacing) * (3.5 * var(--font-ui-scale, 1) + 2.5)));
+  height: max(var(--size-control-xs), calc(var(--spacing) * (3.5 * var(--font-ui-scale, 1) + 2.5)));
+}
+:root[data-font-settings] :is(button, a, [role='button']).size-control-sm {
+  width: max(var(--size-control-sm), calc(var(--spacing) * (3.5 * var(--font-ui-scale, 1) + 3.5)));
+  height: max(var(--size-control-sm), calc(var(--spacing) * (3.5 * var(--font-ui-scale, 1) + 3.5)));
+}
+:root[data-font-settings] :is(button, a, [role='button']).size-control-md {
+  width: max(var(--size-control-md), calc(var(--spacing) * (4 * var(--font-ui-scale, 1) + 4)));
+  height: max(var(--size-control-md), calc(var(--spacing) * (4 * var(--font-ui-scale, 1) + 4)));
+}
+
 :root[data-font-settings] [role='treeitem'].min-h-6 {
   min-height: calc(1.5rem * var(--font-ui-scale, 1));
   gap: calc(var(--spacing) * 1.5 * var(--font-ui-scale, 1));

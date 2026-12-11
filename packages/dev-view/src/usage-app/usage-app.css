@@ -271,6 +271,7 @@
 }
 /* Measured, never stretched: the svg is drawn at this box's pixel width and a fixed height. */
 .dev-usage__plot {
+  position: relative;
   width: 100%;
   min-width: 0;
   height: 240px;
@@ -288,6 +289,16 @@
   fill: var(--muted-foreground);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
+}
+/* Out of sight and out of layout: measures the widest value and period label in the tick font. */
+.dev-usage__probe {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  visibility: hidden;
+  white-space: nowrap;
+  line-height: 1;
+  pointer-events: none;
 }
 .dev-usage__legend {
   display: flex;

@@ -68,6 +68,7 @@ import {
   type TreeItemDescriptor,
 } from '@adea-ai/ui/components/composites/tree'
 import { VirtualWindow } from '@adea-ai/ui/components/layout/virtual-window'
+import { OverlayScrollbar } from './overlay-scrollbar'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -168,6 +169,8 @@ const PUSH_INVALIDATION_DEBOUNCE_MS = 150
 const RELIST_DEBOUNCE_MS = 250
 /** Open folders re-listed at once: each one is a `dev.files.list` round trip. */
 const RELIST_CONCURRENCY = 4
+/** How long a tab or project switch keeps the previous tree, dimmed, while the next one lists. */
+const SWITCH_HOLD_MS = 600
 
 const EMPTY_MARKERS: ReadonlyMap<string, ModificationMarker> = new Map()
 
@@ -236,6 +239,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   const [viewportHeight, setViewportHeight] = createSignal(0)
   const [activeRowId, setActiveRowId] = createSignal<string | null>(null)
   let treeElement: HTMLDivElement | undefined
+  // The same element as a signal, for the overlay scrollbar.
+  const [treeScroller, setTreeScroller] = createSignal<HTMLDivElement>()
   // Marker cache: the files pane follows the same watcher-lane honesty
   // contract as the source-control pane (#399 residue) — invalidation and
   // failed refreshes clear the markers (undefined is the honest state, never
@@ -286,6 +291,26 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     else for (const directory of directories) relistChanged.add(directory)
   }
 
+  /**
+   * A switch to another tab or project keeps the previous tree on screen, dimmed and inert, until
+   * the next one lists (or SWITCH_HOLD_MS passes), so the sidebar crossfades instead of blinking
+   * to an empty state and back. The held rows are never acted on.
+   */
+  const [switching, setSwitching] = createSignal(false)
+  let switchTimer: ReturnType<typeof setTimeout> | undefined
+  const endSwitch = (clear: boolean) => {
+    if (switchTimer !== undefined) clearTimeout(switchTimer)
+    switchTimer = undefined
+    if (clear && untrack(switching)) {
+      setNodes([])
+      setExpanded(new Set<string>())
+    }
+    setSwitching(false)
+  }
+  onCleanup(() => {
+    if (switchTimer !== undefined) clearTimeout(switchTimer)
+  })
+
   // The context whose tree is listed. Revealing waits for it: a reveal made while the first
   // listing is still out would be overwritten when that listing lands.
   const [shownContext, setShownContext] = createSignal<WorktreeContext | undefined>()
@@ -297,6 +322,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     strict: () => props.sessionScoped === true,
     reset: resetForWorktree,
     onMissing: () => {
+      endSwitch(false)
       setShownContext(undefined)
       setNodes([])
     },
@@ -306,6 +332,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       scheduleRelist()
     },
     onError: (reply, worktreeId) => {
+      endSwitch(false)
       setShownContext(undefined)
       setNodes([])
       if (worktreeId !== undefined) setNotice(describeError(reply))
@@ -327,6 +354,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       for (const folder of tree.expanded) listed.add(folder)
       setNodes(tree.nodes)
       setExpanded(tree.expanded)
+      endSwitch(false)
       setShownContext(context)
     },
   })
@@ -349,8 +377,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setShownContext(undefined)
     listed.clear()
     relistChanged = new Set()
-    setNodes([])
-    setExpanded(new Set<string>())
+    if (untrack(nodes).length > 0) {
+      setSwitching(true)
+      if (switchTimer !== undefined) clearTimeout(switchTimer)
+      switchTimer = setTimeout(() => endSwitch(true), SWITCH_HOLD_MS)
+    } else {
+      setNodes([])
+      setExpanded(new Set<string>())
+    }
     setMarkerCache(emptyStatusCache<ReadonlyMap<string, ModificationMarker>>(0))
     setStatusTruncated(false)
     setNotice(undefined)
@@ -1295,6 +1329,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
 
   function attachTree(element: HTMLDivElement): void {
     treeElement = element
+    setTreeScroller(element)
     measureTree()
     if (typeof ResizeObserver !== 'undefined') {
       viewportObserver?.disconnect()
@@ -1756,7 +1791,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         fallback={<p class="dev-empty-state">Waiting for Dev Runtime.</p>}
       >
         <Show
-          when={worktree()}
+          when={worktree() || (switching() && nodes().length > 0)}
           fallback={
             // A worktree that failed to resolve or list says why; with no failure the owner asked
             // for exactly this sentence in this state, no hint and no action, at the shared small
@@ -1817,6 +1852,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             <ContextMenu>
               <ContextMenuTrigger
                 data-files-tree-menu=""
+                data-stale={switching() ? '' : undefined}
+                inert={switching()}
                 onContextMenu={(event: MouseEvent) => {
                   const id = (event.target as Element | null)
                     ?.closest('[data-tree-id]')
@@ -1827,6 +1864,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                 <Tree
                   ref={attachTree}
                   data-files-tree=""
+                  data-overlay-scrollbar-host=""
                   guides
                   aria-label="Worktree files"
                   visibleItems={treeItems()}
@@ -2022,6 +2060,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                     </For>
                   </VirtualWindow>
                 </Tree>
+                <OverlayScrollbar
+                  scroller={treeScroller()}
+                  scrollTop={scrollTop()}
+                  viewportHeight={viewportHeight()}
+                  contentHeight={rowSlice().totalSize}
+                />
               </ContextMenuTrigger>
               <ContextMenuContent>
                 <Show

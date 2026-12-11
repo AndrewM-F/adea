@@ -162,13 +162,13 @@ function AgentRosterCard(props: {
           </p>
           <dl class="flex min-w-0 flex-col gap-1 text-xs">
             <div class="flex min-w-0 gap-3">
-              <dt class="w-14 shrink-0 text-muted-foreground">Project</dt>
+              <dt class="min-w-14 shrink-0 text-muted-foreground">Project</dt>
               <dd class="min-w-0 truncate" title={project()}>
                 {project()}
               </dd>
             </div>
             <div class="flex min-w-0 gap-3">
-              <dt class="w-14 shrink-0 text-muted-foreground">Profile</dt>
+              <dt class="min-w-14 shrink-0 text-muted-foreground">Profile</dt>
               <dd
                 class="min-w-0 truncate"
                 title={`${profile()} (${agentProfileIds(agent().profile)})`}

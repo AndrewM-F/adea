@@ -374,7 +374,7 @@ function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
         when={hasPercent()}
         fallback={
           <div
-            class="my-1.5 flex w-full min-w-0 flex-col items-center justify-center gap-0.5 py-1"
+            class="my-1.5 flex w-full min-w-0 flex-col items-center justify-center gap-0.5 py-1 *:max-w-full"
             title={tooltip()}
           >
             <span class="truncate text-sm font-semibold tabular-nums text-foreground">
@@ -1451,7 +1451,12 @@ export function HomeView(props: HomeViewProps) {
         </ActionButton>
       </div>
 
-      <div class="flex h-full max-w-3xl flex-col overflow-y-auto ps-14 pe-6 pt-6 pb-6 min-[900px]:overflow-hidden">
+      {/* Wider on wide windows and with a larger UI font, so the widgets get room instead of
+          truncating; the art keeps the rest. */}
+      <div
+        data-home-page
+        class="flex h-full flex-col overflow-y-auto ps-14 pe-6 pt-6 pb-6 min-[900px]:overflow-hidden"
+      >
         {/* On a scene the header sits on the widgets' frosted card, a little more opaque, so the
             clock, greeting and focus read over any art, light or dark. */}
         <header
@@ -1561,8 +1566,9 @@ export function HomeView(props: HomeViewProps) {
         >
           <div
             ref={setGrid}
+            data-home-grid
             class={cn(
-              'mt-5 grid shrink-0 grid-cols-1 gap-3.5 min-[900px]:max-h-160 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:shrink',
+              'mt-5 grid shrink-0 grid-cols-1 gap-3.5 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:shrink',
               {
                 'min-[900px]:grid-cols-2': columns().length > 1,
               }
