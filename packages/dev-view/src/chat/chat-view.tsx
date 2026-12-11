@@ -68,6 +68,7 @@ import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/av
 import { keepEqual } from '../source-control-app/model/keep-equal'
 import { tuiBridge } from '../terminal/tui-bridge'
 import { createTuiConversation } from './tui-conversation'
+import { LiveSessionModelControls, type LiveHarnessOffer } from './live-session-controls'
 import { TuiPromptPanel, TuiTranscript } from './tui-transcript'
 import { tuiScreenTail } from './model/tui-reply'
 import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
@@ -186,6 +187,11 @@ export type ChatViewProps = Readonly<{
   dictation?: ChatComposerProps['dictation']
   /** The host's Customize pins (harness, model, location); without it Customize pins nothing. */
   customization?: ChatComposerProps['customization']
+  /**
+   * What a harness installed on this machine offers, by installation id. Chat UI over a live TUI
+   * shows the session's model and reasoning level from it and changes them in that TUI.
+   */
+  harnessOffer?: (installationId: string) => LiveHarnessOffer | undefined
   onResolveApproval?: ChatTranscriptProps['onResolveApproval']
   onResolveQuestion?: ChatTranscriptProps['onResolveQuestion']
   onJumpToTerminal?: () => void
@@ -345,7 +351,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       equals: (left, right) =>
         left?.harnessRunId === right?.harnessRunId &&
         left?.terminalId === right?.terminalId &&
-        left?.transcript === right?.transcript,
+        left?.transcript === right?.transcript &&
+        left?.installationId === right?.installationId &&
+        left?.modelId === right?.modelId &&
+        left?.effort === right?.effort,
     }
   )
   const runsInTerminal = createMemo(() => terminalRun() !== undefined)
@@ -405,6 +414,34 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     }
   )
   const cliQuestion = () => (screenStill() && screenTail() !== '' ? screenTail() : undefined)
+  // The live session's model and reasoning pills: what the harness in the TUI runs, changed with
+  // its own command typed into that TUI (same process, same conversation).
+  const liveSession = createMemo(
+    () => {
+      const run = terminalRun()
+      const installationId = run?.installationId
+      const offer =
+        wrapsTerminal() && installationId !== undefined
+          ? props.harnessOffer?.(installationId)
+          : undefined
+      return run && offer ? { run, offer } : undefined
+    },
+    { equals: (left, right) => left?.run === right?.run && left?.offer === right?.offer }
+  )
+  const liveModelControls = () => (
+    <Show when={liveSession()} keyed>
+      {(live) => (
+        <LiveSessionModelControls
+          harnessRunId={live.run.harnessRunId}
+          {...(live.run.modelId !== undefined ? { launchedModelId: live.run.modelId } : {})}
+          {...(live.run.effort !== undefined ? { launchedEffort: live.run.effort } : {})}
+          offer={live.offer}
+          busy={followsLog() ? logTurnOpen() : tui.working()}
+          send={(text) => tui.send(text)}
+        />
+      )}
+    </Show>
+  )
   // Continue in chat: the terminal run stops and the same harness reopens its conversation here.
   const [handingOff, setHandingOff] = createSignal(false)
   const [handoffError, setHandoffError] = createSignal<string | undefined>()
@@ -1185,6 +1222,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   awaitingApproval={props.awaitingApproval}
                   runsInTerminal={runsInTerminal() && !wrapsTerminal()}
                   drivesTerminal={wrapsTerminal()}
+                  sessionControls={liveModelControls()}
                   restartsOnSend={restartLaunch() !== undefined}
                   busy={followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy()}
                   onSend={wrapsTerminal() || props.onSend || props.model ? send : undefined}

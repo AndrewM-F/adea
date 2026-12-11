@@ -76,6 +76,11 @@ export type ChatComposerProps = Readonly<{
   runsInTerminal?: boolean
   /** Chat types into the CLI in the session's terminal itself (Chat UI for any CLI). */
   drivesTerminal?: boolean
+  /**
+   * The live session's own controls (its model and reasoning level), drawn where a new session's
+   * launch pins sit. Chat UI over a running harness passes them; the launch pins do not show then.
+   */
+  sessionControls?: JSX.Element
   /** The session's harness ended and a message starts it again (see `chatComposerDisabledReason`). */
   restartsOnSend?: boolean
   busy?: boolean
@@ -651,6 +656,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               <ChatAttachButton binding={binding()} disabled={disabledReason() !== undefined} />
             )}
           </Show>
+          {props.sessionControls}
           <Show when={decisionReady()}>
             {/* The launch pins are the bar's pills, as Agent view's composer draws its machine,
                 model and reasoning pills: no agent-profile or Auto/Customize pill of their own. A

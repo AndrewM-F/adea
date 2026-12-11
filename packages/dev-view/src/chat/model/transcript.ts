@@ -292,9 +292,19 @@ export function acceptRuntimeEvent(
 }
 
 /**
+ * Sources the host records itself and serves on its own stream: an ACP harness's events (`acp`),
+ * and the events it reads from a harness's own session log while that harness runs in its TUI
+ * (`native`, Chat UI over a live session).
+ */
+const HOST_RELAYED_SOURCES: ReadonlySet<unknown> = new Set(['acp', 'native'])
+
+/**
  * The source an event is decoded under. The host serves its whole session log over one
- * authenticated stream and records each event's source: an event it relays from an ACP harness
- * keeps `acp`, and is accepted as such. Any other source must match the stream's own.
+ * authenticated stream and records each event's source: an event it relays (`HOST_RELAYED_SOURCES`)
+ * keeps that source, and is accepted as such. Any other source must match the stream's own.
+ * Refusing a relayed `native` event read it as a sequence gap: chat stopped at the first message
+ * of a followed session log ("Transcript needs a fresh runtime event window"), and Reconnect
+ * replayed the same event into the same refusal.
  */
 export function relayedEventSource(
   value: unknown,
@@ -302,7 +312,9 @@ export function relayedEventSource(
 ): RuntimeEvent['source'] {
   const claimed =
     value !== null && typeof value === 'object' ? (value as { source?: unknown }).source : undefined
-  return source === 'host' && claimed === 'acp' ? 'acp' : source
+  return source === 'host' && HOST_RELAYED_SOURCES.has(claimed)
+    ? (claimed as RuntimeEvent['source'])
+    : source
 }
 
 /** Whether the window holds this event (by the host log's dedupe key). */

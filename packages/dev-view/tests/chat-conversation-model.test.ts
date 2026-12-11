@@ -1399,7 +1399,7 @@ describe('runtime-events-v1 transcript projection', () => {
     expect(state.events.map((item) => item.seq)).toEqual(['1'])
   })
 
-  test('a host stream carries events the host relays from an ACP harness as source acp', () => {
+  test('a host stream carries events the host relays from an ACP harness or a followed log', () => {
     const acp = encodeCbor({ ...event({ seq: '1' }), source: 'acp' })
     let state = createTranscriptAccumulator({
       runtimeSessionId: session().id,
@@ -1414,9 +1414,24 @@ describe('runtime-events-v1 transcript projection', () => {
     state = acceptRuntimeStreamFrame(state, { type: 'data', sequence: '1', bytes: acp }, 'host')
     expect(state.availability).toEqual({ status: 'available' })
     expect(state.events.map((item) => item.source)).toEqual(['acp'])
+    // Chat UI over a live TUI: the host reads the harness's own session log and records its
+    // turns as `native`. They are the transcript, not a gap.
+    const native = encodeCbor({
+      ...event({ seq: '2' }),
+      source: 'native',
+      sourceEventId: 'native-2',
+    })
+    state = acceptRuntimeStreamFrame(state, { type: 'data', sequence: '2', bytes: native }, 'host')
+    expect(state.availability).toEqual({ status: 'available' })
+    expect(state.events.map((item) => item.source)).toEqual(['acp', 'native'])
     // Any other source still has to match the stream's own.
-    const other = encodeCbor({ ...event({ seq: '2' }), source: 'native' })
-    state = acceptRuntimeStreamFrame(state, { type: 'data', sequence: '2', bytes: other }, 'host')
+    const other = encodeCbor({
+      ...event({ seq: '3' }),
+      source: 'terminal_fallback',
+      confidence: 'bounded_projection',
+      sourceEventId: 'fallback-3',
+    })
+    state = acceptRuntimeStreamFrame(state, { type: 'data', sequence: '3', bytes: other }, 'host')
     expect(state.availability).toMatchObject({ status: 'resync_required' })
   })
 
