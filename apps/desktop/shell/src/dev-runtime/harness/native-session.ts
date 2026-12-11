@@ -1,0 +1,836 @@
+// Chat UI over a harness running in its own terminal, for harnesses whose TUI is a client of the
+// harness's OWN local server: Codex and OpenCode. Chat follows the session the TUI runs by asking
+// that server, as one more client of it, for the session's events; native-transcript.ts does the
+// same for the harnesses that keep an append-only log (Claude Code, Pi).
+//
+// - Codex 0.176: the TUI talks to Codex's app-server, a daemon Codex starts itself and shares
+//   between its TUIs, listening on `<CODEX_HOME or ~/.codex>/app-server-control/app-server-control.sock`
+//   (WebSocket over that socket, JSON-RPC). Every client is told `thread/started` for each new
+//   thread; a client that calls `thread/resume` on a thread then gets its `item/*` and `turn/*`
+//   notifications too. The TUI's thread is the first top-level, non-ephemeral thread started in
+//   the run's folder once the run starts. Checked against codex-cli 0.176.0 with its TUI.
+// - OpenCode 1.19: the TUI serves its own HTTP server, on the port `--port` names, behind HTTP
+//   basic auth when `OPENCODE_SERVER_PASSWORD` is set; `GET /event` streams every event
+//   (`session.created`, `message.updated`, `message.part.updated`, `message.part.delta`,
+//   `session.idle`, ...). The host picks the port and a fresh password for each launch and keeps
+//   both to itself. Checked against opencode 1.19.6.
+//
+// Only the person's own harness on their own machine is asked, over its local socket or loopback,
+// with no credential of the harness's: the server is the one the harness's own UI uses. Nothing is
+// sent anywhere else, and Adea only reads: it never starts, steers or answers a turn here (chat
+// types into the TUI). What the servers say becomes the same ACP-shaped updates the log readers
+// produce (native-transcript.ts), recorded as canonical events with `source: 'native'`.
+import { existsSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+import type { NativeTranscriptItem } from './native-transcript'
+import { connectLocalWebSocket, type LocalWebSocket } from './ws-unix'
+
+type Json = Record<string, unknown>
+
+const isRecord = (value: unknown): value is Json =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const text = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length > 0 ? value : undefined
+
+/** An id safe to key events by: no control characters or spaces, bounded. */
+const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/
+
+export type NativeSessionFollower = Readonly<{ stop(): Promise<void> }>
+
+type FollowCallbacks = Readonly<{
+  /** The session was found and is followed: chat may draw these events instead of the screen. */
+  onFound?: () => void
+  /** The harness's own id for the session the TUI runs, once known. */
+  onConversation?: (id: string) => void
+  onItem: (item: NativeTranscriptItem) => void
+}>
+
+const update = (value: Json): NativeTranscriptItem => ({ kind: 'update', update: value })
+
+/**
+ * Text streamed in pieces, then settled whole: each piece is emitted once, and the whole text
+ * only adds what the pieces did not already say (or all of it, when no piece was seen).
+ */
+function streamedText() {
+  const said = new Map<string, string>()
+  return {
+    piece(id: string, piece: string): string | undefined {
+      if (!piece) return undefined
+      said.set(id, (said.get(id) ?? '') + piece)
+      return piece
+    },
+    whole(id: string, whole: string): string | undefined {
+      const before = said.get(id) ?? ''
+      said.set(id, whole)
+      if (!whole) return undefined
+      if (!before) return whole
+      return whole.startsWith(before) && whole.length > before.length
+        ? whole.slice(before.length)
+        : undefined
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Codex app-server
+
+/** Where Codex's shared app-server listens for this person (the TUI's own daemon). */
+export function codexControlSocket(
+  env: Readonly<Record<string, string | undefined>>,
+  home: string = homedir()
+): string {
+  const codexHome = env['CODEX_HOME'] || join(home, '.codex')
+  return join(codexHome, 'app-server-control', 'app-server-control.sock')
+}
+
+/** Item types that are a tool the agent ran, drawn as a tool call. */
+const CODEX_TOOL_ITEMS = new Set([
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'dynamicToolCall',
+  'collabAgentToolCall',
+  'webSearch',
+  'imageView',
+  'imageGeneration',
+])
+
+function codexToolTitle(item: Json): string {
+  switch (item['type']) {
+    case 'commandExecution':
+      return 'Shell'
+    case 'fileChange':
+      return 'Edit'
+    case 'webSearch':
+      return 'WebSearch'
+    case 'imageView':
+      return 'ViewImage'
+    case 'mcpToolCall':
+    case 'dynamicToolCall':
+    case 'collabAgentToolCall':
+      return text(item['tool']) ?? String(item['type'])
+    default:
+      return String(item['type'])
+  }
+}
+
+function codexToolInput(item: Json): unknown {
+  switch (item['type']) {
+    case 'commandExecution':
+      return text(item['command']) ? { command: item['command'] } : undefined
+    case 'fileChange': {
+      const changes = Array.isArray(item['changes']) ? item['changes'] : []
+      const paths = changes.flatMap((change) =>
+        isRecord(change) && text(change['path']) ? [change['path'] as string] : []
+      )
+      return paths.length > 0 ? { paths } : undefined
+    }
+    case 'webSearch':
+      return text(item['query']) ? { query: item['query'] } : undefined
+    case 'mcpToolCall':
+    case 'dynamicToolCall':
+      return item['arguments'] ?? undefined
+    case 'collabAgentToolCall':
+      return text(item['prompt']) ? { prompt: item['prompt'] } : undefined
+    case 'imageView':
+      return text(item['path']) ? { path: item['path'] } : undefined
+    default:
+      return undefined
+  }
+}
+
+function codexToolOutput(item: Json): unknown {
+  switch (item['type']) {
+    case 'commandExecution':
+      return typeof item['aggregatedOutput'] === 'string' ? item['aggregatedOutput'] : undefined
+    case 'mcpToolCall':
+      return isRecord(item['error'])
+        ? (text(item['error']['message']) ?? item['error'])
+        : (item['result'] ?? undefined)
+    case 'dynamicToolCall':
+      return item['contentItems'] ?? undefined
+    default:
+      return undefined
+  }
+}
+
+/** The diffs of a file change, as ACP diff blocks (the producer records changed files). */
+function codexDiffs(item: Json): Json[] | undefined {
+  if (item['type'] !== 'fileChange' || !Array.isArray(item['changes'])) return undefined
+  const blocks = item['changes'].flatMap((change): Json[] => {
+    if (!isRecord(change) || !text(change['path'])) return []
+    const kind = isRecord(change['kind']) ? change['kind']['type'] : undefined
+    if (kind === 'delete') return []
+    return [
+      {
+        type: 'diff',
+        path: change['path'],
+        ...(kind === 'add' ? {} : { oldText: '' }),
+        newText: '',
+      },
+    ]
+  })
+  return blocks.length > 0 ? blocks : undefined
+}
+
+function codexUserText(item: Json): string | undefined {
+  const content = Array.isArray(item['content']) ? item['content'] : []
+  const said = content
+    .flatMap((part) =>
+      isRecord(part) && part['type'] === 'text' && typeof part['text'] === 'string'
+        ? [part['text']]
+        : []
+    )
+    .join('\n')
+    .trim()
+  return said || undefined
+}
+
+const CODEX_TURN_END: Readonly<Record<string, string>> = {
+  completed: 'end_turn',
+  interrupted: 'cancelled',
+  failed: 'error',
+}
+
+export type CodexThreadMapper = Readonly<{
+  /** One notification about the followed thread. */
+  notification(method: string, params: Json): NativeTranscriptItem[]
+  /** A thread as `thread/resume` returns it: what was already said, for catching up. */
+  history(thread: Json): NativeTranscriptItem[]
+}>
+
+export function createCodexThreadMapper(): CodexThreadMapper {
+  const streamed = streamedText()
+  const started = new Set<string>()
+  const ended = new Set<string>()
+
+  const itemStarted = (item: Json): NativeTranscriptItem[] => {
+    const id = item['id']
+    if (typeof id !== 'string' || !ID.test(id) || !CODEX_TOOL_ITEMS.has(String(item['type'])))
+      return []
+    if (started.has(id)) return []
+    started.add(id)
+    const input = codexToolInput(item)
+    return [
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: id,
+        title: codexToolTitle(item),
+        status: 'in_progress',
+        ...(input !== undefined ? { rawInput: input } : {}),
+      }),
+    ]
+  }
+
+  const itemCompleted = (item: Json): NativeTranscriptItem[] => {
+    const id = item['id']
+    if (typeof id !== 'string' || !ID.test(id)) return []
+    const type = item['type']
+    if (type === 'userMessage') {
+      const said = codexUserText(item)
+      return said !== undefined ? [{ kind: 'user', id, text: said }] : []
+    }
+    if (type === 'agentMessage') {
+      const rest = streamed.whole(id, typeof item['text'] === 'string' ? item['text'] : '')
+      return rest
+        ? [
+            update({
+              sessionUpdate: 'agent_message_chunk',
+              messageId: id,
+              content: { type: 'text', text: rest },
+            }),
+          ]
+        : []
+    }
+    if (!CODEX_TOOL_ITEMS.has(String(type)) || ended.has(id)) return []
+    ended.add(id)
+    const status = item['status']
+    const failed =
+      status === 'failed' ||
+      status === 'declined' ||
+      (type === 'dynamicToolCall' && item['success'] === false)
+    const output = codexToolOutput(item)
+    const diffs = codexDiffs(item)
+    const duration = item['durationMs']
+    return [
+      ...itemStarted(item),
+      update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: id,
+        status: failed ? 'failed' : 'completed',
+        ...(output !== undefined ? { rawOutput: output } : {}),
+        ...(diffs ? { content: diffs } : {}),
+        ...(typeof duration === 'number' ? { durationMs: duration } : {}),
+      }),
+    ]
+  }
+
+  const turnEnded = (turn: Json): NativeTranscriptItem[] => {
+    const stopReason = CODEX_TURN_END[String(turn['status'])]
+    if (!stopReason) return []
+    const error = isRecord(turn['error']) ? text(turn['error']['message']) : undefined
+    return [
+      update({
+        sessionUpdate: 'prompt_response',
+        stopReason,
+        ...(stopReason === 'error' && error ? { errorMessage: error } : {}),
+      }),
+    ]
+  }
+
+  return {
+    notification(method, params) {
+      switch (method) {
+        case 'item/started':
+          return isRecord(params['item']) ? itemStarted(params['item']) : []
+        case 'item/completed':
+          return isRecord(params['item']) ? itemCompleted(params['item']) : []
+        case 'item/agentMessage/delta': {
+          const id = params['itemId']
+          const delta = params['delta']
+          if (typeof id !== 'string' || !ID.test(id) || typeof delta !== 'string') return []
+          const piece = streamed.piece(id, delta)
+          return piece
+            ? [
+                update({
+                  sessionUpdate: 'agent_message_chunk',
+                  messageId: id,
+                  content: { type: 'text', text: piece },
+                }),
+              ]
+            : []
+        }
+        case 'turn/completed':
+          return isRecord(params['turn']) ? turnEnded(params['turn']) : []
+        default:
+          return []
+      }
+    },
+    history(thread) {
+      const turns = Array.isArray(thread['turns']) ? thread['turns'] : []
+      const items: NativeTranscriptItem[] = []
+      for (const turn of turns) {
+        if (!isRecord(turn)) continue
+        for (const item of Array.isArray(turn['items']) ? turn['items'] : [])
+          if (isRecord(item)) items.push(...itemCompleted(item))
+        items.push(...turnEnded(turn))
+      }
+      return items
+    },
+  }
+}
+
+const NO_ROLLOUT = /no rollout/i
+
+/**
+ * Follows the thread a Codex TUI runs, through Codex's shared app-server: finds the TUI's thread
+ * (or reopens the known one), subscribes to it, catches up on what it already said and then
+ * reports each item as it happens. Retries quietly while the server is not up (the TUI starts it).
+ */
+export function followCodexAppServer(
+  input: FollowCallbacks &
+    Readonly<{
+      socketPath: string
+      /** The run's folder, as given and resolved: the TUI's thread starts in one of them. */
+      cwds: readonly string[]
+      /** When the run started (ms): an older thread is another session's. */
+      since: number
+      /** A thread already known (a resumed run, or the app restarted). */
+      threadId?: string
+      clientVersion?: string
+      retryMs?: number
+    }>
+): NativeSessionFollower {
+  const retryMs = input.retryMs ?? 1_000
+  let stopped = false
+  let socket: LocalWebSocket | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let threadId = input.threadId
+  let subscribed = false
+  let found = false
+  let nextId = 0
+  const pending = new Map<number, (message: Json) => void>()
+  const mapper = createCodexThreadMapper()
+
+  const emit = (items: readonly NativeTranscriptItem[]) => {
+    for (const item of items) input.onItem(item)
+  }
+
+  const request = (method: string, params: Json, then: (message: Json) => void) => {
+    if (!socket) return
+    const id = ++nextId
+    pending.set(id, then)
+    socket.send(JSON.stringify({ id, method, params }))
+  }
+
+  const subscribe = () => {
+    if (!threadId || subscribed || !socket) return
+    const thread = threadId
+    request('thread/resume', { threadId: thread }, (message) => {
+      if (thread !== threadId || subscribed) return
+      const result = message['result']
+      if (!isRecord(result) || !isRecord(result['thread'])) {
+        const error = isRecord(message['error']) ? String(message['error']['message']) : ''
+        // A thread with no turn yet has nothing to reopen: try again once it starts one.
+        if (!NO_ROLLOUT.test(error)) retryLater()
+        return
+      }
+      subscribed = true
+      if (!found) {
+        found = true
+        input.onFound?.()
+      }
+      emit(mapper.history(result['thread']))
+    })
+  }
+
+  const isOurs = (thread: Json): boolean =>
+    thread['ephemeral'] !== true &&
+    !text(thread['parentThreadId']) &&
+    !text(thread['attachedToThreadId']) &&
+    typeof thread['cwd'] === 'string' &&
+    input.cwds.includes(thread['cwd']) &&
+    (typeof thread['createdAt'] !== 'number' || thread['createdAt'] * 1_000 >= input.since - 5_000)
+
+  const onMessage = (raw: string) => {
+    let message: unknown
+    try {
+      message = JSON.parse(raw)
+    } catch {
+      return
+    }
+    if (!isRecord(message)) return
+    const method = message['method']
+    if (typeof method !== 'string') {
+      const id = message['id']
+      const then = typeof id === 'number' ? pending.get(id) : undefined
+      if (then) {
+        pending.delete(id as number)
+        then(message)
+      }
+      return
+    }
+    // A request from the server is for the client that started the turn (the TUI): not ours.
+    if (message['id'] !== undefined) return
+    const params = isRecord(message['params']) ? message['params'] : {}
+    if (method === 'thread/started') {
+      const thread = params['thread']
+      if (!threadId && isRecord(thread) && typeof thread['id'] === 'string' && isOurs(thread)) {
+        if (!ID.test(thread['id'])) return
+        threadId = thread['id']
+        input.onConversation?.(thread['id'])
+        subscribe()
+      }
+      return
+    }
+    if (params['threadId'] !== threadId || !threadId) return
+    if (!subscribed) {
+      // The thread now has a turn: it can be reopened.
+      if (method === 'thread/status/changed' || method === 'turn/started') subscribe()
+      return
+    }
+    emit(mapper.notification(method, params))
+  }
+
+  function retryLater(delay = retryMs) {
+    if (stopped || timer !== undefined) return
+    timer = setTimeout(() => {
+      timer = undefined
+      if (!socket) connect()
+      else subscribe()
+    }, delay)
+  }
+
+  function connect() {
+    if (stopped) return
+    if (!existsSync(input.socketPath)) return retryLater()
+    subscribed = false
+    pending.clear()
+    socket = connectLocalWebSocket(input.socketPath, {
+      open: () => {
+        request(
+          'initialize',
+          { clientInfo: { name: 'adea', title: 'Adea', version: input.clientVersion ?? '0' } },
+          () => {
+            socket?.send(JSON.stringify({ method: 'initialized' }))
+            subscribe()
+          }
+        )
+      },
+      message: onMessage,
+      close: () => {
+        socket = undefined
+        subscribed = false
+        retryLater(Math.max(retryMs, 2_000))
+      },
+    })
+  }
+
+  connect()
+  return {
+    async stop() {
+      stopped = true
+      if (timer !== undefined) clearTimeout(timer)
+      const open = socket
+      socket = undefined
+      if (open && threadId && subscribed)
+        open.send(
+          JSON.stringify({ id: ++nextId, method: 'thread/unsubscribe', params: { threadId } })
+        )
+      open?.close()
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// OpenCode server
+
+export type OpenCodeSessionMapper = Readonly<{
+  /** One event from `GET /event` (its `type` and `properties`). */
+  event(type: string, properties: Json): NativeTranscriptItem[]
+  /** The messages of a session as `GET /session/:id/message` returns them, for catching up. */
+  history(messages: readonly unknown[]): NativeTranscriptItem[]
+}>
+
+export function createOpenCodeSessionMapper(
+  sessionId: () => string | undefined
+): OpenCodeSessionMapper {
+  const streamed = streamedText()
+  const roles = new Map<string, string>()
+  const textParts = new Set<string>()
+  const users = new Set<string>()
+  const started = new Set<string>()
+  const ended = new Set<string>()
+  const turnEnded = new Set<string>()
+
+  const part = (value: Json): NativeTranscriptItem[] => {
+    const id = value['id']
+    const messageId = value['messageID']
+    if (typeof id !== 'string' || !ID.test(id) || typeof messageId !== 'string') return []
+    const role = roles.get(messageId)
+    if (value['type'] === 'text') {
+      if (value['synthetic'] === true || value['ignored'] === true) return []
+      const whole = typeof value['text'] === 'string' ? value['text'] : ''
+      if (role === 'user') {
+        if (!whole.trim() || users.has(messageId) || !ID.test(messageId)) return []
+        users.add(messageId)
+        return [{ kind: 'user', id: messageId, text: whole.trim() }]
+      }
+      if (role !== 'assistant') return []
+      textParts.add(id)
+      const done = isRecord(value['time']) && value['time']['end'] !== undefined
+      if (!done) return []
+      const rest = streamed.whole(id, whole)
+      return rest
+        ? [
+            update({
+              sessionUpdate: 'agent_message_chunk',
+              messageId: id,
+              content: { type: 'text', text: rest },
+            }),
+          ]
+        : []
+    }
+    if (value['type'] !== 'tool' || !isRecord(value['state'])) return []
+    const callId = text(value['callID']) ?? id
+    if (!ID.test(callId)) return []
+    const state = value['state']
+    const status = state['status']
+    const items: NativeTranscriptItem[] = []
+    if (
+      !started.has(callId) &&
+      (status === 'running' || status === 'completed' || status === 'error')
+    ) {
+      started.add(callId)
+      items.push(
+        update({
+          sessionUpdate: 'tool_call',
+          toolCallId: callId,
+          ...(text(value['tool']) ? { title: value['tool'] } : {}),
+          status: 'in_progress',
+          ...(state['input'] !== undefined ? { rawInput: state['input'] } : {}),
+        })
+      )
+    }
+    if ((status === 'completed' || status === 'error') && !ended.has(callId)) {
+      ended.add(callId)
+      const output = status === 'error' ? state['error'] : state['output']
+      const time = isRecord(state['time']) ? state['time'] : undefined
+      const duration =
+        time && typeof time['start'] === 'number' && typeof time['end'] === 'number'
+          ? time['end'] - time['start']
+          : undefined
+      items.push(
+        update({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: callId,
+          status: status === 'error' ? 'failed' : 'completed',
+          ...(output !== undefined ? { rawOutput: output } : {}),
+          ...(duration !== undefined && duration >= 0 ? { durationMs: duration } : {}),
+        })
+      )
+    }
+    return items
+  }
+
+  /** An assistant message that ended: the turn's end when it stopped, failed or was cancelled. */
+  const messageEnded = (info: Json): NativeTranscriptItem[] => {
+    const id = info['id']
+    if (typeof id !== 'string' || turnEnded.has(id)) return []
+    const error = isRecord(info['error']) ? info['error'] : undefined
+    const time = isRecord(info['time']) ? info['time'] : undefined
+    if (error) {
+      turnEnded.add(id)
+      if (error['name'] === 'MessageAbortedError')
+        return [update({ sessionUpdate: 'prompt_response', stopReason: 'cancelled' })]
+      const data = isRecord(error['data']) ? error['data'] : undefined
+      const said = text(data?.['message']) ?? text(error['name'])
+      return [
+        update({
+          sessionUpdate: 'prompt_response',
+          stopReason: 'error',
+          ...(said ? { errorMessage: said } : {}),
+        }),
+      ]
+    }
+    // A step that called tools goes on in the next message; only a finished answer ends the turn.
+    const finish = info['finish']
+    if (time?.['completed'] === undefined || finish === 'tool-calls' || finish === undefined)
+      return []
+    turnEnded.add(id)
+    return [
+      update({
+        sessionUpdate: 'prompt_response',
+        stopReason: finish === 'length' ? 'max_tokens' : 'end_turn',
+      }),
+    ]
+  }
+
+  return {
+    event(type, properties) {
+      const current = sessionId()
+      if (!current) return []
+      if (type === 'message.updated') {
+        const info = properties['info']
+        if (!isRecord(info) || info['sessionID'] !== current || typeof info['id'] !== 'string')
+          return []
+        if (typeof info['role'] === 'string') roles.set(info['id'], info['role'])
+        return info['role'] === 'assistant' ? messageEnded(info) : []
+      }
+      if (type === 'message.part.updated') {
+        const value = properties['part']
+        return isRecord(value) && value['sessionID'] === current ? part(value) : []
+      }
+      if (type === 'message.part.delta') {
+        if (properties['sessionID'] !== current || properties['field'] !== 'text') return []
+        const id = properties['partID']
+        const delta = properties['delta']
+        if (typeof id !== 'string' || !textParts.has(id) || typeof delta !== 'string') return []
+        const piece = streamed.piece(id, delta)
+        return piece
+          ? [
+              update({
+                sessionUpdate: 'agent_message_chunk',
+                messageId: id,
+                content: { type: 'text', text: piece },
+              }),
+            ]
+          : []
+      }
+      return []
+    },
+    history(messages) {
+      const items: NativeTranscriptItem[] = []
+      for (const message of messages) {
+        if (!isRecord(message) || !isRecord(message['info'])) continue
+        const info = message['info']
+        if (info['sessionID'] !== sessionId() || typeof info['id'] !== 'string') continue
+        if (typeof info['role'] === 'string') roles.set(info['id'], info['role'])
+        for (const value of Array.isArray(message['parts']) ? message['parts'] : [])
+          if (isRecord(value)) items.push(...part(value))
+        if (info['role'] === 'assistant') items.push(...messageEnded(info))
+      }
+      return items
+    },
+  }
+}
+
+/** A free loopback port, for a harness server the host names before the harness starts. */
+export function loopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address ? address.port : 0
+      server.close(() => (port > 0 ? resolve(port) : reject(new Error('no loopback port'))))
+    })
+  })
+}
+
+/** OpenCode 1.x TUIs serve on the port `--port` names (checked against 1.19); later ones are unknown. */
+export function openCodeServesOnPort(version: string | undefined): boolean {
+  return version !== undefined && /^(?:opencode )?v?1\.\d+\.\d+/i.test(version.trim())
+}
+
+/** The `Authorization` header for an OpenCode server behind `OPENCODE_SERVER_PASSWORD`. */
+export function openCodeAuthorization(password: string, username = 'opencode'): string {
+  return `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
+}
+
+/**
+ * Follows the session an OpenCode TUI runs through the server it serves on `port`: waits for the
+ * server, finds the session (the one the run reopened, or the first top-level session created in
+ * the run's folder), catches up on it and then reports each event as it happens.
+ */
+export function followOpenCodeServer(
+  input: FollowCallbacks &
+    Readonly<{
+      port: number
+      password: string
+      cwds: readonly string[]
+      sessionId?: string
+      /** When the run started (ms): an older session in the folder is another one's. */
+      since?: number
+      retryMs?: number
+      fetch?: typeof fetch
+    }>
+): NativeSessionFollower {
+  const retryMs = input.retryMs ?? 1_000
+  const doFetch = input.fetch ?? fetch
+  const base = `http://127.0.0.1:${input.port}`
+  const headers = { authorization: openCodeAuthorization(input.password) }
+  let sessionId = input.sessionId
+  let found = false
+  let stopped = false
+  let abort: AbortController | undefined
+  const mapper = createOpenCodeSessionMapper(() => sessionId)
+
+  const emit = (items: readonly NativeTranscriptItem[]) => {
+    for (const item of items) input.onItem(item)
+  }
+
+  const isOurs = (info: unknown): info is Json =>
+    isRecord(info) &&
+    typeof info['id'] === 'string' &&
+    ID.test(info['id']) &&
+    !text(info['parentID']) &&
+    typeof info['directory'] === 'string' &&
+    input.cwds.includes(info['directory'])
+
+  const adopt = (id: string, signal: AbortSignal) => {
+    sessionId = id
+    input.onConversation?.(id)
+    void catchUp(signal)
+  }
+
+  /** The TUI's session when it was made before the stream opened: the newest one since the run. */
+  const findSession = async (signal: AbortSignal) => {
+    try {
+      const response = await doFetch(`${base}/session`, { headers, signal })
+      if (!response.ok) return
+      const sessions: unknown = await response.json()
+      if (!Array.isArray(sessions) || sessionId) return
+      const since = input.since ?? 0
+      const ours = sessions
+        .filter(isOurs)
+        .map((info) => ({
+          id: info['id'] as string,
+          created: isRecord(info['time']) ? Number(info['time']['created']) : Number.NaN,
+        }))
+        .filter((info) => Number.isFinite(info.created) && info.created >= since - 5_000)
+        .toSorted((left, right) => left.created - right.created)
+      const first = ours[0]
+      if (first && !sessionId) adopt(first.id, signal)
+    } catch {
+      // The live events still name it.
+    }
+  }
+
+  const catchUp = async (signal: AbortSignal) => {
+    if (!sessionId) return findSession(signal)
+    if (!found) {
+      found = true
+      input.onFound?.()
+    }
+    try {
+      const response = await doFetch(`${base}/session/${encodeURIComponent(sessionId)}/message`, {
+        headers,
+        signal,
+      })
+      if (!response.ok) return
+      const messages: unknown = await response.json()
+      if (Array.isArray(messages)) emit(mapper.history(messages))
+    } catch {
+      // The live events still follow.
+    }
+  }
+
+  const onEvent = (raw: string, signal: AbortSignal) => {
+    let event: unknown
+    try {
+      event = JSON.parse(raw)
+    } catch {
+      return
+    }
+    if (!isRecord(event) || typeof event['type'] !== 'string') return
+    const properties = isRecord(event['properties']) ? event['properties'] : {}
+    if (event['type'] === 'session.created' && !sessionId) {
+      const info = properties['info']
+      if (isOurs(info)) adopt(info['id'] as string, signal)
+      return
+    }
+    emit(mapper.event(event['type'], properties))
+  }
+
+  const run = async () => {
+    let delay = retryMs
+    for (;;) {
+      if (stopped) return
+      abort = new AbortController()
+      const signal = abort.signal
+      try {
+        const response = await doFetch(`${base}/event`, { headers, signal })
+        if (response.ok && response.body) {
+          delay = retryMs
+          // Events missed while away (or before the stream opened) come from the session itself.
+          await catchUp(signal)
+          const decoder = new TextDecoder()
+          let buffer = ''
+          for await (const chunk of response.body) {
+            buffer += decoder.decode(chunk, { stream: true })
+            let at: number
+            while ((at = buffer.indexOf('\n\n')) >= 0) {
+              const block = buffer.slice(0, at)
+              buffer = buffer.slice(at + 2)
+              const data = block
+                .split('\n')
+                .filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).trimStart())
+                .join('\n')
+              if (data) onEvent(data, signal)
+            }
+            if (buffer.length > 8 * 1024 * 1024) break
+          }
+        }
+      } catch {
+        // Not up yet, or gone for now.
+      }
+      if (stopped) return
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      delay = Math.min(delay * 2, 4_000)
+    }
+  }
+
+  void run()
+  return {
+    async stop() {
+      stopped = true
+      abort?.abort()
+    },
+  }
+}

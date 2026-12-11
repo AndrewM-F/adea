@@ -83,12 +83,32 @@ export function harnessLaunchArgs(
 //   terminal OpenCode run records none. Its ACP `session/new` reports the id.
 // - Codex: `codex resume <id>`, but a new session's id cannot be chosen or read back, and Codex has
 //   no structured lane here, so it has no handoff.
+// - Gemini CLI 0.73: `--session-id <uuid>` starts a new session with that id (older CLIs have no
+//   such flag, so only 0.73 and later are given one), `--resume <id>` reopens one.
 const CONVERSATION_FLAGS: Readonly<Record<string, Readonly<{ assign?: string; resume: string }>>> =
   {
     'claude-code': { assign: '--session-id', resume: '--resume' },
     pi: { assign: '--session-id', resume: '--session-id' },
     opencode: { resume: '--session' },
+    gemini: { assign: '--session-id', resume: '--resume' },
   }
+
+/** The first version of a CLI that takes `assign`, where earlier ones refuse the flag. */
+const ASSIGN_SINCE: Readonly<Record<string, readonly [number, number, number]>> = {
+  gemini: [0, 73, 0],
+}
+
+function atLeast(version: string | undefined, floor: readonly [number, number, number]): boolean {
+  const match = version?.match(/(\d+)\.(\d+)\.(\d+)/)
+  if (!match) return false
+  const parts = [Number(match[1]), Number(match[2]), Number(match[3])]
+  for (let index = 0; index < 3; index++) {
+    const part = parts[index] ?? 0
+    const least = floor[index] ?? 0
+    if (part !== least) return part > least
+  }
+  return true
+}
 
 /** A conversation id safe to hand a CLI as one argument: no leading dash, no spaces. */
 const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/
@@ -97,9 +117,14 @@ export function isHarnessConversationId(value: string): boolean {
   return CONVERSATION_ID.test(value)
 }
 
-/** Whether this family's terminal CLI takes the id of a NEW conversation from the host. */
-export function assignsHarnessConversationId(family: string | undefined): boolean {
-  return family !== undefined && CONVERSATION_FLAGS[family]?.assign !== undefined
+/** Whether this family's terminal CLI (at this version) takes the id of a NEW conversation from the host. */
+export function assignsHarnessConversationId(
+  family: string | undefined,
+  version?: string
+): boolean {
+  if (family === undefined || CONVERSATION_FLAGS[family]?.assign === undefined) return false
+  const since = ASSIGN_SINCE[family]
+  return since === undefined || atLeast(version, since)
 }
 
 /** Whether this family's terminal CLI reopens a conversation by its id. */

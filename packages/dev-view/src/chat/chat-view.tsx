@@ -370,8 +370,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       followsLog() && run !== undefined && nativeTurnOpen(transcript().events, run.harnessRunId)
     )
   })
-  // The CLI holding a tool call with its screen still is most likely asking the person (Claude
-  // Code's permission menu): its screen's bottom shows in chat with the keys that answer it.
+  // A CLI whose turn is open (or that holds a tool call) with its screen still is most likely
+  // asking the person (Claude Code's or Codex's permission menu): while it works its spinner keeps
+  // the screen moving. The screen's bottom shows in chat with the keys that answer it.
   const [screenStill, setScreenStill] = createSignal(false)
   const [screenTail, setScreenTail] = createSignal('')
   createEffect(
@@ -379,7 +380,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       const run = terminalRun()
       return followsLog() &&
         run !== undefined &&
-        nativeCallOpen(transcript().events, run.harnessRunId)
+        (logTurnOpen() || nativeCallOpen(transcript().events, run.harnessRunId))
         ? terminalBridge()
         : undefined
     },

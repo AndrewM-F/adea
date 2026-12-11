@@ -22,8 +22,9 @@
 // rewriting, no compaction, no tool interception; status transitions are
 // applied only from OBSERVED facts carried by the gate or by this register's
 // own launch/resume/cancel decisions.
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { AuthorityAudit } from '../audit'
 import {
@@ -70,6 +71,7 @@ import {
   type ResolvedHarnessInstallation,
 } from './acp-lane'
 import { createAcpEventProducer, providerQualifiedModel } from './acp-event-producer'
+import { createDurableJsonStore } from '../host-store'
 import { createHarnessApprovals } from './acp-approvals'
 import type { MemoryPreamble } from '../../memory/preamble'
 import type { MemoryAgentTrace } from '../../memory/provenance'
@@ -96,12 +98,19 @@ import {
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import {
   createNativeTranscriptMapper,
+  isNativeLogFormat,
   nativeTranscriptFormat,
   nativeTranscriptLocator,
   tailNativeTranscript,
   type NativeTranscriptItem,
-  type NativeTranscriptTail,
 } from './native-transcript'
+import {
+  codexControlSocket,
+  followCodexAppServer,
+  followOpenCodeServer,
+  loopbackPort,
+  openCodeServesOnPort,
+} from './native-session'
 import { createHarnessInstaller, type HarnessInstaller, type HarnessInstallRunner } from './install'
 import { createHarnessDeviceDefaultAuthority } from './device-default'
 import { createHarnessPreferenceAuthority, type HarnessPreferenceAuthority } from './preferences'
@@ -1403,16 +1412,61 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
   }
 
-  /** The native-log readers of terminal runs, by run id (native-transcript.ts). */
-  const nativeTranscripts = new Map<string, NativeTranscriptTail>()
+  /** What follows each terminal run's native session, by run id (native-transcript.ts, native-session.ts). */
+  const nativeTranscripts = new Map<string, Readonly<{ stop(): Promise<void> }>>()
 
   /**
-   * Chat UI over a harness running in its terminal: follows the harness's own session log and
-   * records what it says as the run's transcript (`source: 'native'`), so chat draws the session
-   * the TUI runs, live, without a second process. Only for a family whose log is known and a run
-   * whose conversation id the host knows. Once the log is found a `terminal.transcript_reference`
-   * fact says so (never the path), which tells chat to draw these events rather than read the
-   * screen. A resumed conversation is read from the log's end: its earlier turns are history.
+   * The host's own notes on a terminal run's native session, kept across app restarts: the port and
+   * password of the OpenCode server the host named, and the session's id once the harness made one.
+   * Owner-only on disk; never in an event or the renderer.
+   */
+  type NativeSessionRecord = Readonly<{
+    runId: string
+    port?: number
+    password?: string
+    conversationId?: string
+  }>
+  const nativeSessionStore = createDurableJsonStore<NativeSessionRecord>({
+    file: join(input.dataDir, 'dev-runtime', 'harness', 'native-sessions.json'),
+    schemaVersion: 1,
+    label: 'native sessions',
+  })
+  const nativeSessionRecords = (): readonly NativeSessionRecord[] => {
+    try {
+      return nativeSessionStore.load().records
+    } catch {
+      return []
+    }
+  }
+  const nativeSessionRecord = (runId: string) =>
+    nativeSessionRecords().find((record) => record.runId === runId)
+  const saveNativeSession = (record: NativeSessionRecord) => {
+    try {
+      nativeSessionStore.save([
+        ...nativeSessionRecords().filter((other) => other.runId !== record.runId),
+        record,
+      ])
+    } catch {
+      // Without the note a restart falls back to reading the screen; nothing else depends on it.
+    }
+  }
+  const forgetNativeSession = (runId: string) => {
+    const records = nativeSessionRecords()
+    if (!records.some((record) => record.runId === runId)) return
+    try {
+      nativeSessionStore.save(records.filter((record) => record.runId !== runId))
+    } catch {
+      /* kept until the next save */
+    }
+  }
+
+  /**
+   * Chat UI over a harness running in its terminal: follows the harness's own session (its log, or
+   * the local server its TUI is a client of) and records what it says as the run's transcript
+   * (`source: 'native'`), so chat draws the session the TUI runs, live, without a second process.
+   * Only for a family chat can follow. Once the session is found a `terminal.transcript_reference`
+   * fact says so (never a path, port or password), which tells chat to draw these events rather
+   * than read the screen. A resumed log is read from its end: its earlier turns are history.
    */
   function observeNativeTranscript(
     run: HarnessRun,
@@ -1420,26 +1474,25 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     options: Readonly<{
       fromEnd?: boolean
       env?: Readonly<Record<string, string | undefined>>
+      /** When the run started (ms): an older Codex thread in the folder is another session's. */
+      since?: number
     }> = {}
   ): void {
-    if (run.terminalId === undefined || run.nativeConversationId === undefined) return
+    if (run.terminalId === undefined) return
     if (nativeTranscripts.has(run.id)) return
     const family = resolveInstallation(run.installationId)?.installation.family
     const format = nativeTranscriptFormat(family)
     const cwd = input.resolveWorktreeRoot?.(session.worktreeId)
     if (!format || !cwd) return
+    if (isNativeLogFormat(format) && run.nativeConversationId === undefined) return
     const cwds = [cwd]
     try {
-      cwds.push(realpathSync(cwd))
+      const real = realpathSync(cwd)
+      if (real !== cwd) cwds.push(real)
     } catch {
       /* the folder as given is the only candidate */
     }
-    const locate = nativeTranscriptLocator(format, {
-      cwds,
-      conversationId: run.nativeConversationId,
-      env: { ...process.env, ...options.env },
-    })
-    const mapper = createNativeTranscriptMapper(format)
+    const env = { ...process.env, ...options.env }
     const producer = createAcpEventProducer({
       events,
       session,
@@ -1453,11 +1506,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (!current || current.state === to || RUN_TERMINAL_STATES.includes(current.state)) return
       if (!canTransitionRun(current.state, to)) return
       try {
-        applyRunTransition(live(), current, to, 'native', 'from the harness session log')
+        applyRunTransition(live(), current, to, 'native', 'from the harness session')
       } catch {
         // The run moved on meanwhile; its state stands.
       }
     }
+    // Ids a harness gives its messages are its own and unique, so a later run that reopens the
+    // same session and catches up records nothing twice.
+    const userKey = run.nativeConversationId ?? format
     const record = (item: NativeTranscriptItem) => {
       recordItem(item)
       input.onNativeTranscriptItem?.({
@@ -1482,7 +1538,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
             ...transcriptPromptText(item.text),
             transport: 'native_log',
           },
-          sourceEventId: `native:user:${run.nativeConversationId}:${item.id}`,
+          sourceEventId: `native:user:${userKey}:${item.id}`,
         })
         moveRun('working')
         return
@@ -1490,36 +1546,85 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       producer.observe(item.update)
       if (item.update['sessionUpdate'] === 'prompt_response') moveRun('awaiting_input')
     }
-    const tail = tailNativeTranscript({
-      locate,
-      ...(options.fromEnd ? { fromEnd: true } : {}),
-      onFound: () =>
-        appendEventFact({
-          session: live(),
+    const onFound = () =>
+      appendEventFact({
+        session: live(),
+        harnessRunId: run.id,
+        kind: 'terminal.transcript_reference',
+        payload: {
           harnessRunId: run.id,
-          kind: 'terminal.transcript_reference',
-          payload: {
-            harnessRunId: run.id,
-            terminalId: run.terminalId,
-            format,
+          terminalId: run.terminalId,
+          format,
+        },
+        sourceEventId: `host:native-transcript:${run.id}`,
+      })
+    const onConversation = (id: string) =>
+      saveNativeSession({
+        ...(nativeSessionRecord(run.id) ?? { runId: run.id }),
+        conversationId: id,
+      })
+    if (isNativeLogFormat(format)) {
+      const mapper = createNativeTranscriptMapper(format)
+      nativeTranscripts.set(
+        run.id,
+        tailNativeTranscript({
+          locate: nativeTranscriptLocator(format, {
+            cwds,
+            conversationId: run.nativeConversationId as string,
+            env,
+          }),
+          ...(options.fromEnd ? { fromEnd: true } : {}),
+          onFound,
+          onLine: (line) => {
+            for (const item of mapper.line(line)) record(item)
           },
-          sourceEventId: `host:native-transcript:${run.id}`,
-        }),
-      onLine: (line) => {
-        for (const item of mapper.line(line)) record(item)
-      },
-      onQuiet: () => {
-        for (const item of mapper.settle()) record(item)
-      },
-    })
-    nativeTranscripts.set(run.id, tail)
+          onQuiet: () => {
+            for (const item of mapper.settle()) record(item)
+          },
+        })
+      )
+      return
+    }
+    const saved = nativeSessionRecord(run.id)
+    const known = run.nativeConversationId ?? saved?.conversationId
+    const since = options.since ?? (Date.parse(run.startedAt ?? '') || 0)
+    if (format === 'codex-app-server') {
+      nativeTranscripts.set(
+        run.id,
+        followCodexAppServer({
+          socketPath: codexControlSocket(env),
+          cwds,
+          since,
+          ...(known !== undefined ? { threadId: known } : {}),
+          onFound,
+          onConversation,
+          onItem: record,
+        })
+      )
+      return
+    }
+    if (saved?.port === undefined || saved.password === undefined) return
+    nativeTranscripts.set(
+      run.id,
+      followOpenCodeServer({
+        port: saved.port,
+        password: saved.password,
+        cwds,
+        since,
+        ...(known !== undefined ? { sessionId: known } : {}),
+        onFound,
+        onConversation,
+        onItem: record,
+      })
+    )
   }
 
   function stopNativeTranscript(runId: string): void {
-    const tail = nativeTranscripts.get(runId)
-    if (!tail) return
+    forgetNativeSession(runId)
+    const follower = nativeTranscripts.get(runId)
+    if (!follower) return
     nativeTranscripts.delete(runId)
-    void tail.stop()
+    void follower.stop()
   }
 
   /**
@@ -2076,6 +2181,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     // never renderer input. The terminal runtime owns the process: this
     // register only binds the terminal identity and OBSERVES its exit.
     let spawned: { terminalId: string; terminalGeneration: number } | undefined
+    const launchedAt = Date.now()
     // The conversation a terminal harness holds: the one it reopens, or a new one under an id the
     // host assigns, for a CLI that takes one. Without either the run records no conversation.
     const terminalConversation =
@@ -2083,11 +2189,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ? undefined
         : resume
           ? { kind: 'resume' as const, id: resume.conversationId }
-          : assignsHarnessConversationId(installation.family)
+          : assignsHarnessConversationId(installation.family, installation.version)
             ? { kind: 'assign' as const, id: randomUUID() }
             : undefined
     // The terminal's own environment on top of the app's, for finding the harness's session log.
     let spawnedEnv: Readonly<Record<string, string>> | undefined
+    // An OpenCode TUI serves its session on a port the host names, behind a password only the host
+    // and that TUI know, so chat can follow the session (native-session.ts).
+    let openCodeServer: Readonly<{ port: number; password: string }> | undefined
     if (attachTerminal) {
       if (!input.spawnHarnessTerminal) {
         throw devError(
@@ -2108,7 +2217,21 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (!isolation.ok)
         throw devError('spawn_failed', `the harness did not start: ${isolation.message}`)
       const fullscreen = harnessTerminalFullscreenDefaults(installation.family)
-      const terminalEnv = { ...fullscreen.env, ...isolation.env }
+      if (installation.family === 'opencode' && openCodeServesOnPort(installation.version)) {
+        try {
+          openCodeServer = {
+            port: await loopbackPort(),
+            password: randomBytes(24).toString('base64url'),
+          }
+        } catch {
+          // No port: the TUI starts as it would, and chat reads its screen.
+        }
+      }
+      const terminalEnv: Record<string, string> = {
+        ...fullscreen.env,
+        ...isolation.env,
+        ...(openCodeServer ? { OPENCODE_SERVER_PASSWORD: openCodeServer.password } : {}),
+      }
       spawnedEnv = terminalEnv
       const spawn = await input.spawnHarnessTerminal({
         runtimeSessionId: params.session.id,
@@ -2118,6 +2241,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...isolation.args,
           ...fullscreen.args,
           ...harnessLaunchArgs(installation.family, options),
+          ...(openCodeServer ? ['--port', String(openCodeServer.port)] : []),
           ...(terminalConversation
             ? harnessConversationArgs(installation.family, terminalConversation)
             : []),
@@ -2218,11 +2342,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       },
       sourceEventId: `host:run-created:${run.id}`,
     })
-    if (spawned)
+    if (spawned) {
+      if (openCodeServer) saveNativeSession({ runId: run.id, ...openCodeServer })
       observeNativeTranscript(run, nextSession, {
         ...(resume ? { fromEnd: true } : {}),
         ...(spawnedEnv ? { env: spawnedEnv } : {}),
+        since: launchedAt,
       })
+    }
     appendEventFact({
       session: nextSession,
       harnessRunId: run.id,

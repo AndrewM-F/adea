@@ -28,9 +28,12 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-type Family = 'claude-code' | 'pi' | 'opencode' | 'codex'
+type Family = 'claude-code' | 'pi' | 'opencode' | 'codex' | 'gemini'
 
-function fixture(family: Family, options: { acp?: boolean; env?: Record<string, string> } = {}) {
+function fixture(
+  family: Family,
+  options: { acp?: boolean; env?: Record<string, string>; version?: string } = {}
+) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-native-log-'))
   dirs.push(dataDir)
   const scope: Scope = {
@@ -75,7 +78,7 @@ function fixture(family: Family, options: { acp?: boolean; env?: Record<string, 
             protocol: 'native',
             acpAvailability: acp ? 'available' : 'unavailable',
             ...(acp ? { acpVersion: '1' } : {}),
-            version: '1',
+            version: options.version ?? '1',
             auth: 'ready',
             health: 'healthy',
             compatibility: 'compatible',
@@ -92,7 +95,11 @@ function fixture(family: Family, options: { acp?: boolean; env?: Record<string, 
       ],
     })
   )
-  const terminals: Array<{ args: readonly string[]; terminalId: string }> = []
+  const terminals: Array<{
+    args: readonly string[]
+    env?: Readonly<Record<string, string>>
+    terminalId: string
+  }> = []
   const structured: Array<{ connectionId: string; resumeConversationId?: string }> = []
   const exitObservers = new Set<
     (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
@@ -148,7 +155,11 @@ function fixture(family: Family, options: { acp?: boolean; env?: Record<string, 
     },
     spawnHarnessTerminal: async (request) => {
       const terminalId = randomUUID()
-      terminals.push({ args: request.args ?? [], terminalId })
+      terminals.push({
+        args: request.args ?? [],
+        ...(request.env ? { env: request.env } : {}),
+        terminalId,
+      })
       running.add(terminalId)
       return { ok: true, terminalId, terminalGeneration: 1 }
     },
@@ -352,8 +363,117 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
     harness.quit(run)
   })
 
-  test('a harness with no known log keeps reading its screen: no reference is recorded', async () => {
-    const harness = fixture('codex', { acp: false })
+  test('Gemini CLI: the host names the session, and its session file is followed', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adea-gemini-home-'))
+    dirs.push(home)
+    const harness = fixture('gemini', { version: '0.73.0', env: { GEMINI_CLI_HOME: home } })
+    const run = await harness.launch({ attachTerminal: true })
+    const id = run.nativeConversationId as string
+    expect(id).toBeDefined()
+    expect(harness.terminals[0]?.args).toEqual(expect.arrayContaining(['--session-id', id]))
+    const chats = join(home, '.gemini', 'tmp', 'project', 'chats')
+    mkdirSync(chats, { recursive: true })
+    writeFileSync(
+      join(chats, `session-2026-12-10T00-00-${id.slice(0, 8)}.jsonl`),
+      line({ sessionId: id }) +
+        line({ id: 'g1', type: 'user', content: [{ text: 'hello' }] }) +
+        line({ id: 'g2', type: 'gemini', content: 'Hi.' })
+    )
+    await until(async () => kinds(await harness.history(), run.id).includes('turn.result'), 6_000)
+    const events = await harness.history()
+    expect(
+      events.find((event) => event.kind === 'terminal.transcript_reference')?.payload
+    ).toMatchObject({ format: 'gemini-jsonl' })
+    expect(events.filter((event) => event.source === 'native').map((event) => event.kind)).toEqual([
+      'turn.user_input',
+      'turn.assistant_delta',
+      'turn.assistant_message',
+      'turn.result',
+    ])
+    harness.quit(run)
+  })
+
+  test('older Gemini CLIs refuse --session-id: none is passed, the screen is read', async () => {
+    const harness = fixture('gemini', { version: '0.40.0' })
+    const run = await harness.launch({ attachTerminal: true })
+    expect(run.nativeConversationId).toBeUndefined()
+    expect(harness.terminals[0]?.args).not.toContain('--session-id')
+    harness.quit(run)
+  })
+
+  test('OpenCode: the TUI serves on a host-named port behind a host-made password', async () => {
+    const harness = fixture('opencode', { version: '1.19.6' })
+    const run = await harness.launch({ attachTerminal: true })
+    const args = harness.terminals[0]!.args
+    const port = Number(args[args.indexOf('--port') + 1])
+    expect(port).toBeGreaterThan(0)
+    const password = harness.terminals[0]!.env?.['OPENCODE_SERVER_PASSWORD'] as string
+    expect(password.length).toBeGreaterThanOrEqual(24)
+    const encoder = new TextEncoder()
+    const server = Bun.serve({
+      port,
+      hostname: '127.0.0.1',
+      fetch(request) {
+        if (request.headers.get('authorization') !== `Basic ${btoa(`opencode:${password}`)}`)
+          return new Response('', { status: 401 })
+        const path = new URL(request.url).pathname
+        if (path === '/event')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) =>
+                controller.enqueue(encoder.encode('data: {"type":"server.connected"}\n\n')),
+            }),
+            { headers: { 'content-type': 'text/event-stream' } }
+          )
+        if (path === '/session')
+          return Response.json([
+            { id: 'ses_1', directory: harness.dataDir, time: { created: Date.now() } },
+          ])
+        if (path === '/session/ses_1/message')
+          return Response.json([
+            {
+              info: { id: 'm1', role: 'user', sessionID: 'ses_1' },
+              parts: [{ id: 'p1', messageID: 'm1', type: 'text', text: 'hello' }],
+            },
+            {
+              info: {
+                id: 'm2',
+                role: 'assistant',
+                sessionID: 'ses_1',
+                finish: 'stop',
+                time: { completed: 1 },
+              },
+              parts: [{ id: 'p2', messageID: 'm2', type: 'text', text: 'Hi.', time: { end: 1 } }],
+            },
+          ])
+        return new Response('', { status: 404 })
+      },
+    })
+    try {
+      await until(async () => kinds(await harness.history(), run.id).includes('turn.result'), 8_000)
+      const events = await harness.history()
+      const reference = events.find((event) => event.kind === 'terminal.transcript_reference')
+      expect(reference?.payload).toMatchObject({ format: 'opencode-server' })
+      // The password is never recorded.
+      expect(JSON.stringify(events)).not.toContain(password)
+      expect(
+        events.filter((event) => event.source === 'native').map((event) => event.kind)
+      ).toEqual([
+        'turn.user_input',
+        'turn.assistant_delta',
+        'turn.assistant_message',
+        'turn.result',
+      ])
+    } finally {
+      harness.quit(run)
+      server.stop(true)
+    }
+  })
+
+  test('Codex with no app-server up keeps reading its screen: no reference is recorded', async () => {
+    const codexHome = mkdtempSync(join(tmpdir(), 'adea-codex-home-'))
+    dirs.push(codexHome)
+    const harness = fixture('codex', { acp: false, env: { CODEX_HOME: codexHome } })
     const run = await harness.launch({ attachTerminal: true })
     await Bun.sleep(300)
     expect(kinds(await harness.history(), run.id)).not.toContain('terminal.transcript_reference')
