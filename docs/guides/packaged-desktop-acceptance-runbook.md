@@ -349,6 +349,41 @@ removed afterwards with Keychain Access (`com.adea.desktop*.<profile>`).
   (`~/Adea/Synced`, `~/Adea/Artifacts`), when those features are turned on;
 - the CLI's `com.adea.cli` credential service, which the desktop app does not use.
 
+### A past release beside your own Adea (macOS)
+
+Some rows need an older build first (Q02, "existing profile": the last Daily makes a profile,
+then the build under test opens it). Every release of `Adea.app` has the bundle id
+`dev.adea.desktop`, so a second copy can't get its own bundle id: re-signing it to change one
+would break the notarized signature. Install it into its own folder and run it on a profile
+instead (adea#345).
+
+Working directory: **any**.
+
+```sh
+curl -fsSL https://adea.dev/install.sh | ADEA_VERSION=v0.144.1 ADEA_PROFILE=q02 sh
+```
+
+With `ADEA_PROFILE` the installer copies `Adea.app` into `~/Applications/Adea-<profile>` (or
+`ADEA_INSTALL_DIR`), leaves `/Applications/Adea.app` alone and does not open the copy: macOS would
+open it on the default install's data. It prints the command that runs it on its own data
+directory, Herdr Core session, keychain entries and port.
+
+Working directory: **any**.
+
+```sh
+ADEA_PROFILE=q02 ADEA_DATA_DIR="$HOME/Library/Application Support/Adea-q02" ADEA_SHELL_PORT=4790 \
+  "$HOME/Applications/Adea-q02/Adea.app/Contents/MacOS/launcher"
+```
+
+Quit it, then start the build under test with the same three variables, so it opens the profile
+the past release made. What the profile leaves shared is listed above; webview storage and the
+`adea://` callback are keyed by the bundle id. For a row that must not touch the person's own
+install at all, run both builds in a separate macOS user account instead.
+
+While the release feed has no channel pointer (`channels/<channel>.json` answers 404 until a build
+passes that channel's gate), the installer names the newest published build to pass as
+`ADEA_VERSION`; it never installs an ungated build by itself.
+
 ## The credential-store account
 
 Two things must not be conflated, and one hypothesis must not be promoted to a

@@ -30,6 +30,8 @@ let releases: Record<string, unknown>[] = []
 let latest = 'v0.111.0'
 let daily = 'v0.112.0'
 let pretty = true
+// The ledger (index.json) the release scripts keep; undefined answers 404.
+let ledger: unknown
 const requests: string[] = []
 // One CLI archive per tag, each holding adea-cli-<tag>-linux-x64/bin/adea.
 const cliTags = ['v0.111.0', 'v0.112.0', 'v0.113.0']
@@ -97,6 +99,9 @@ beforeAll(async () => {
     const pointer = url.pathname.match(/^\/releases\/channels\/(stable|daily)\.json$/)
     const byTag = url.pathname.match(/^\/releases\/([^/]+)\/release\.json$/)
     const download = url.pathname.match(/^\/releases\/([^/]+)\/(.+)$/)
+    if (url.pathname === '/releases/index.json' && ledger !== undefined) return send(ledger)
+    if (download && download[2] === `Adea-${download[1]}-macos-arm64.dmg`)
+      return response.end(archive)
     if (pointer) {
       const found = find(pointer[1] === 'daily' ? daily : latest)
       if (found) return send(found)
@@ -123,15 +128,15 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function install(env: Record<string, string>, machine = 'x86_64', path = '') {
+function install(env: Record<string, string>, machine = 'x86_64', path = '', system = 'Linux') {
   rmSync(marker, { force: true })
   requests.length = 0
   // A fake uname picks the platform, so the test is the same on every host.
-  const bin = join(root, `bin-${machine}`)
+  const bin = join(root, `bin-${system}-${machine}`)
   mkdirSync(bin, { recursive: true })
   writeFileSync(
     join(bin, 'uname'),
-    `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo ${machine} ;; esac\n`
+    `#!/bin/sh\ncase "$1" in -s) echo ${system} ;; -m) echo ${machine} ;; esac\n`
   )
   chmodSync(join(bin, 'uname'), 0o755)
   return new Promise<{ code: number | null; output: string }>((done, reject) => {
@@ -184,6 +189,116 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     const { code, output } = await install({})
     expect(code).toBe(1)
     expect(output).toContain('there is no Stable release yet; set ADEA_VERSION')
+  })
+
+  // adea#345: builds were published but no channel pointer was (a build is the channel's only once
+  // it passes that channel's gate). The ledger names the newest build; nothing is installed from it.
+  test('names the newest published build when a channel has no pointer', async () => {
+    releases = [release('v0.144.1')]
+    ledger = {
+      schema: 1,
+      app: 'adea',
+      releases: [
+        {
+          tag: 'v0.143.0',
+          kind: 'daily',
+          publishedAt: '2026-11-20T10:00:00.000Z',
+        },
+        {
+          tag: 'v0.144.1',
+          kind: 'daily',
+          publishedAt: '2026-11-29T17:17:55.603Z',
+        },
+        {
+          tag: 'v0.144.0',
+          kind: 'daily',
+          publishedAt: '2026-11-28T09:00:00.000Z',
+        },
+      ],
+    }
+    latest = 'v0.0.0'
+    daily = 'v0.0.0'
+    try {
+      for (const format of [true, false]) {
+        pretty = format
+        const { code, output } = await install({ ADEA_CHANNEL: 'daily' })
+        expect(code).toBe(1)
+        expect(output).toContain(
+          'there is no Daily release yet; the newest published build is v0.144.1: set ADEA_VERSION=v0.144.1'
+        )
+        expect(requests).not.toContain(`/releases/v0.144.1/Adea-v0.144.1-${build}`)
+      }
+      // A ledger that names nothing usable leaves the plain message.
+      ledger = {
+        schema: 1,
+        app: 'adea',
+        releases: [{ tag: '../x', publishedAt: '2026-12-01' }],
+      }
+      const { output } = await install({})
+      expect(output).toContain('there is no Stable release yet; set ADEA_VERSION\n')
+    } finally {
+      pretty = true
+      ledger = undefined
+      latest = 'v0.111.0'
+      daily = 'v0.112.0'
+    }
+  })
+
+  // adea#345: a past release beside the person's own Adea on macOS shares its bundle id, so it is
+  // installed in its own folder, never opened, and run on its own data with ADEA_PROFILE.
+  test('a profile installs a second macOS copy in its own folder and does not open it', async () => {
+    const tools = join(root, 'mac-tools')
+    const opened = join(root, 'opened')
+    mkdirSync(tools, { recursive: true })
+    writeFileSync(
+      join(tools, 'hdiutil'),
+      `#!/bin/sh\nif [ "$1" = attach ]; then while [ "$1" != -mountpoint ]; do shift; done; mkdir -p "$2/Adea.app/Contents/MacOS"; fi\n`
+    )
+    writeFileSync(join(tools, 'ditto'), '#!/bin/sh\ncp -R "$1" "$2"\n')
+    writeFileSync(join(tools, 'open'), `#!/bin/sh\nprintf '%s' "$1" > "${opened}"\n`)
+    for (const tool of ['hdiutil', 'ditto', 'open']) chmodSync(join(tools, tool), 0o755)
+    releases = [
+      {
+        ...release('v0.144.1'),
+        assets: [
+          {
+            name: 'Adea-v0.144.1-macos-arm64.dmg',
+            size: archive.length,
+            sha256: digest,
+          },
+        ],
+      },
+    ]
+    const { code, output } = await install(
+      { ADEA_VERSION: 'v0.144.1', ADEA_PROFILE: 'q02' },
+      'arm64',
+      `${tools}:`,
+      'Darwin'
+    )
+    expect(code, output).toBe(0)
+    const target = join(root, 'Applications', 'Adea-q02')
+    expect(readdirSync(join(target, 'Adea.app', 'Contents'))).toEqual(['MacOS'])
+    expect(output).toContain(
+      `ADEA_PROFILE=q02 ADEA_DATA_DIR="$HOME/Library/Application Support/Adea-q02" ADEA_SHELL_PORT=4790 "${target}/Adea.app/Contents/MacOS/launcher"`
+    )
+    expect(() => readFileSync(opened)).toThrow()
+  })
+
+  test('refuses a profile the app would refuse, or off macOS', async () => {
+    releases = [release('v0.111.0')]
+    for (const [profile, message] of [
+      ['Bad_Name', 'ADEA_PROFILE must be 1-32 lowercase letters'],
+      ['adea', 'ADEA_PROFILE=adea is reserved'],
+      ['d0123456789ab', 'ADEA_PROFILE=d0123456789ab is reserved'],
+    ] as const) {
+      const { code, output } = await install({ ADEA_PROFILE: profile }, 'arm64', '', 'Darwin')
+      expect(code).toBe(1)
+      expect(output).toContain(message)
+    }
+    const linux = await install({ ADEA_PROFILE: 'q02' })
+    expect(linux.code).toBe(1)
+    expect(linux.output).toContain('ADEA_PROFILE is for macOS only')
+    expect(() => readFileSync(marker)).toThrow()
   })
 
   test('refuses a pointer whose tag could leave the release folder', async () => {
@@ -322,6 +437,9 @@ describe('install.ps1', () => {
     expect(source).toContain('.installer\\Adea-Setup.tar.zst')
     expect(source).toContain('"$releaseUrl/channels/$channel.json"')
     expect(source).toContain('"$releaseUrl/$version/release.json"')
+    // A missing channel pointer names the ledger's newest build, as install.sh does (adea#345).
+    expect(source).toContain('"$releaseUrl/index.json"')
+    expect(source).toContain('the newest published build is $($newest.tag)')
     expect(source).toContain("'^[0-9a-f]{64}$'")
     expect(source).not.toContain('api.github.com')
     expect(source).not.toContain('/releases/download')
