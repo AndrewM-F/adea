@@ -26,6 +26,12 @@ export const PEER_DEV_REQUEST_PATH = '/v1/dev/peer'
  * 404, which the asking app reads as "update Adea there".
  */
 export const PEER_DEV_RELAY_SCHEMA_VERSION = 2
+/**
+ * The `payloadSchemaVersion` of a Dev request Octy sends through the account relay. The envelope is
+ * sealed by the machine that runs Octy, and its plaintext carries Octy's own signed assertion
+ * (`PeerDevOctyAssertion`): the machine checks Octy's grant, never the sending machine's.
+ */
+export const PEER_DEV_OCTY_RELAY_SCHEMA_VERSION = 3
 /** The most bytes one sealed Dev envelope may have on the wire. */
 export const PEER_DEV_MAX_ENVELOPE = 256 * 1024
 /** The most bytes one request's JSON body may have once opened. */
@@ -90,6 +96,8 @@ export const PEER_DEV_OPERATIONS = {
   'dev.prerequisites.install': 'operate',
   'dev.prerequisites.cancel': 'operate',
   'dev.prerequisites.defer': 'operate',
+  // Octy's access on that machine (Settings › Octy › Machines), kept and changed only there.
+  'dev.machine.octyGet': 'read',
 } as const satisfies Record<string, PeerAccessTier>
 
 export type PeerDevOperation = keyof typeof PEER_DEV_OPERATIONS
@@ -183,6 +191,36 @@ export function parseAdeaInstall(value: unknown): AdeaInstall | undefined {
   if (value.kind !== 'desktop' && value.kind !== 'server') return undefined
   if (typeof value.version !== 'string' || !INSTALL_VERSION.test(value.version)) return undefined
   return { kind: value.kind, version: value.version }
+}
+
+/**
+ * Octy's proof inside a Dev request (PEER_DEV_OCTY_RELAY_SCHEMA_VERSION): Octy's public signing key,
+ * the certificate the sending machine's device key signed for it, and Octy's signature over this
+ * one request. Built and checked by the desktop's octy-identity.ts, with the relay protocol's keys.
+ */
+export type PeerDevOctyAssertion = Readonly<{
+  v: 1
+  /** Octy's Ed25519 public key, raw, base64url. */
+  key: string
+  /** The sending machine's signature binding `key` to the workspace and to itself. */
+  cert: string
+  /** Octy's signature over the workspace, the envelope's command id and the request. */
+  sig: string
+}>
+
+const RAW_KEY = /^[A-Za-z0-9_-]{43}$/
+const SIGNATURE = /^[A-Za-z0-9_-]{86}$/
+
+export function parsePeerDevOctyAssertion(value: unknown): PeerDevOctyAssertion | undefined {
+  if (!isRecord(value)) return undefined
+  const keys = Object.keys(value)
+  if (keys.length !== 4 || !['v', 'key', 'cert', 'sig'].every((key) => keys.includes(key)))
+    return undefined
+  const { key, cert, sig } = value
+  if (value.v !== 1 || typeof key !== 'string' || !RAW_KEY.test(key)) return undefined
+  if (typeof cert !== 'string' || !SIGNATURE.test(cert)) return undefined
+  if (typeof sig !== 'string' || !SIGNATURE.test(sig)) return undefined
+  return { v: 1, key, cert, sig }
 }
 
 /** Who answered `peer.hello`: its own Dev scope (what its records carry) and its label. */

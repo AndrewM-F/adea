@@ -2040,8 +2040,11 @@ export type MachineControlGrant = Readonly<{
   peerLabel: string
   /** The peer key's code, as the peer showed it when it paired. */
   peerCode?: string
-  /** Another machine, or a browser, phone or app session; absent while the machine cannot say. */
-  peerKind?: 'machine' | 'session'
+  /**
+   * Another machine, a browser, phone or app session, or the workspace's Octy; absent while the
+   * machine cannot say.
+   */
+  peerKind?: 'machine' | 'session' | 'octy'
   access: 'full' | 'view'
   direction: 'it-controls-this' | 'both'
   via: 'direct' | 'account' | 'ssh'
@@ -2056,6 +2059,16 @@ export type MachineControlGrant = Readonly<{
   /** The grant came from the first run with grants, not from an approval on this machine. */
   migrated?: true
   revokedAt?: string
+}>
+
+/**
+ * Octy's access to this machine (Settings › Octy › Machines): the grant this machine keeps for the
+ * workspace's Octy, whichever machine runs it. `off` when it has none or it was revoked.
+ */
+export type OctyMachineAccess = Readonly<{
+  access: 'off' | 'view' | 'full'
+  /** The live grant, so a grant on an SSH machine can be made from it (`dev.machine.grantSet`). */
+  grantId?: string
 }>
 
 /** One machine this app controls, and which way the link goes. */
@@ -5421,8 +5434,11 @@ function namedType(name: string, value: unknown, path: string): unknown {
     stringValue(item.id, `${path}.id`, 1, 64)
     stringValue(item.peerLabel, `${path}.peerLabel`, 1, 128)
     if (item.peerCode !== undefined) stringValue(item.peerCode, `${path}.peerCode`, 1, 128)
-    if (item.peerKind !== undefined && !['machine', 'session'].includes(item.peerKind as string))
-      fail(`${path}.peerKind`, 'expected machine or session')
+    if (
+      item.peerKind !== undefined &&
+      !['machine', 'session', 'octy'].includes(item.peerKind as string)
+    )
+      fail(`${path}.peerKind`, 'expected machine, session or octy')
     if (!['full', 'view'].includes(item.access as string))
       fail(`${path}.access`, 'expected full or view')
     if (!['it-controls-this', 'both'].includes(item.direction as string))
@@ -5436,6 +5452,14 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.migrated !== undefined && item.migrated !== true)
       fail(`${path}.migrated`, 'expected true when present')
     if (item.revokedAt !== undefined) stringValue(item.revokedAt, `${path}.revokedAt`, 1, 64)
+    return value
+  }
+  if (name === 'OctyMachineAccess') {
+    const item = record(value, path)
+    exactKeys(item, ['access'], ['grantId'], path)
+    if (!['off', 'view', 'full'].includes(item.access as string))
+      fail(`${path}.access`, 'expected off, view or full')
+    if (item.grantId !== undefined) stringValue(item.grantId, `${path}.grantId`, 1, 64)
     return value
   }
   if (name === 'PeerOperationBody') {
@@ -5757,6 +5781,11 @@ export function decodeMachineControlGrant(value: unknown): MachineControlGrant {
 export function decodePeerMachine(value: unknown): PeerMachine {
   namedType('PeerMachine', value, 'peerMachine')
   return value as PeerMachine
+}
+
+export function decodeOctyMachineAccess(value: unknown): OctyMachineAccess {
+  namedType('OctyMachineAccess', value, 'octyMachineAccess')
+  return value as OctyMachineAccess
 }
 
 export function decodeMachineControlLink(value: unknown): MachineControlLink {
@@ -6383,6 +6412,8 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.grantList': (value) => decodeDevRuntimePage(decodeMachineControlGrant, value),
   'dev.machine.grantRevoke': (value) => decodeMachineControlGrant(value),
   'dev.machine.grantSet': (value) => decodeMachineControlGrant(value),
+  'dev.machine.octyGet': (value) => decodeOctyMachineAccess(value),
+  'dev.machine.octySet': (value) => decodeOctyMachineAccess(value),
   'dev.machine.nearby': (value) => decodeNearbyMachines(value),
   'dev.machine.linkList': (value) => decodeDevRuntimePage(decodeMachineControlLink, value),
   'dev.peer.list': (value) => decodeDevRuntimePage(decodePeerMachine, value),

@@ -51,6 +51,8 @@ import {
   verifyPiRelayDeviceDenial,
   piRelayEncryptionKeySigningInput,
   piRelayKeyFingerprint,
+  parsePiDeviceOctyHost,
+  type PiDeviceOctyHost,
   type PiRelayApprover,
   type PiRelaySessionApproval,
 } from '../../../../../packages/types/src/pi-device-relay'
@@ -894,6 +896,23 @@ export async function relayDeviceName(
     (candidate) => candidate?.controlPlaneRuntimeNodeRefId === deviceId
   )
   return typeof node?.displayName === 'string' ? node.displayName : undefined
+}
+
+/**
+ * The workspace's Octy host choice as Adea keeps it (Settings › Octy › Runs on); undefined when it
+ * cannot be read. A null host means the workspace's first machine, the keyring's genesis device.
+ */
+export async function relayOctyHost(input: KeyringInput): Promise<PiDeviceOctyHost | undefined> {
+  try {
+    const response = await cloudFetch(input.fetchImpl)(
+      `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/octy-host`,
+      { method: 'GET', headers: desktopHeaders(input) }
+    )
+    if (!response.ok) return undefined
+    return parsePiDeviceOctyHost(await response.json().catch(() => null)) ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**

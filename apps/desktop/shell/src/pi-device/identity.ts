@@ -90,6 +90,14 @@ export function deriveMachineProviderKeysKey(seed: Buffer): Buffer {
   return derive(seed, 'machine-provider-keys-v1')
 }
 
+/**
+ * The AES-256-GCM key that seals the signing keys Octy uses while this machine runs it
+ * (octy-identity.ts).
+ */
+export function deriveOctyIdentityKey(seed: Buffer): Buffer {
+  return derive(seed, 'octy-identity-v1')
+}
+
 function rawPublic(key: KeyObject): string {
   const x = key.export({ format: 'jwk' }).x
   if (!x) throw new Error('PI_DEVICE_KEY_INVALID')

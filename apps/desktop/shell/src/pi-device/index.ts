@@ -21,6 +21,7 @@ import {
 } from '../../../../../packages/types/src/pi-device-relay'
 
 import {
+  keyringGenesis,
   relaySigningKeyPairFromSeed,
   type AuthorizedSenderKey,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
@@ -29,7 +30,11 @@ import { accountControlPeerId, createAccountControlGate } from './account-contro
 import { nameControlGrants } from './control-grant-names'
 import { controlGrantsPath, createControlGrantStore } from './control-grants'
 import { createDirectDevHandler, type PeerDevHost } from './direct-dev'
-import { PEER_DEV_RELAY_SCHEMA_VERSION } from '../../../../../packages/types/src/peer-dev'
+import {
+  PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
+  PEER_DEV_RELAY_SCHEMA_VERSION,
+} from '../../../../../packages/types/src/peer-dev'
+import { createOctyGate, type OctyAccessPrompt, type OctyHost } from './octy-gate'
 import { createRelayApprovalPoll } from './relay-approval-poll'
 
 import type {
@@ -62,6 +67,7 @@ import {
   chooseRelayManagers,
   publishManagedRelayKeyring,
   relayDeviceName,
+  relayOctyHost,
   relayManagerChoice,
   relayApprovers,
   relayDeviceEnrolled,
@@ -190,6 +196,8 @@ export const PAIRING_RECHECK_MS = 60 * 60_000
  * most this often, so a revoke is seen at once and a network outage does not hammer Adea.
  */
 export const PAIRING_REFUSED_RECHECK_MS = 60_000
+/** How long the workspace's Octy host choice is trusted before Adea is asked again. */
+export const OCTY_HOST_TTL_MS = 30_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -698,6 +706,39 @@ export function createPiDeviceManager(
     // One store for the gate and for Dev requests, so a grant answered at the prompt counts for both.
     const controlGrants = createControlGrantStore({ path: controlGrantsPath(options.dataDir) })
     const peerDevHost = options.peerDevHost
+    // Octy is a controller of its own (adea#313): its Dev requests carry its key, and its grant
+    // here decides them. Only the machine the workspace names as Octy's now may send them; the
+    // choice is read again after a short while, so a move is followed within a minute.
+    let octyHostRead: { at: number; host: Promise<OctyHost> } | undefined
+    const octyHost = (): Promise<OctyHost> => {
+      if (octyHostRead && now() - octyHostRead.at < OCTY_HOST_TTL_MS) return octyHostRead.host
+      const chosen = (async (): Promise<OctyHost> => {
+        const choice = await relayOctyHost(keyringInput)
+        if (!choice) return undefined
+        if (choice.host === 'off') return 'off'
+        if (choice.host !== null) return { deviceId: choice.host }
+        const keyring = await storedRelayKeyring(keyringStatePath, pairing)
+        return keyring ? { deviceId: keyringGenesis(keyring).deviceId } : undefined
+      })()
+      octyHostRead = { at: now(), host: chosen }
+      // An answer that could not be read is asked again next time.
+      void chosen.then((read) => {
+        if (read === undefined && octyHostRead?.host === chosen) octyHostRead = undefined
+      })
+      return chosen
+    }
+    const octyGate = createOctyGate({
+      store: controlGrants,
+      workspaceId,
+      relayWorkspaceId: pairing.controlPlaneWorkspaceId,
+      host: octyHost,
+      ...(options.confirmRelaySession
+        ? {
+            ask: async (prompt: OctyAccessPrompt) =>
+              options.confirmRelaySession!(await octyControlPrompt(keyringInput, prompt)),
+          }
+        : {}),
+    })
     const peerDev = peerDevHost
       ? createDirectDevHandler({
           keyring: async () => {
@@ -712,6 +753,7 @@ export function createPiDeviceManager(
           grants: controlGrants,
           peerId: accountControlPeerId,
           payloadSchemaVersion: PEER_DEV_RELAY_SCHEMA_VERSION,
+          octy: { payloadSchemaVersion: PEER_DEV_OCTY_RELAY_SCHEMA_VERSION, gate: octyGate },
           host: (request, caller) => {
             const runtime = peerDevHost()
             if (!runtime)
@@ -1258,6 +1300,28 @@ export function resolvePiHostBundle(
  * The question this machine's person answers before a key the keyring lists first controls it: the
  * device by the name it was given (or a browser or phone session), whose it is, and its access.
  */
+/**
+ * The prompt when Octy first sends this machine work (octy-gate.ts): the same control prompt any
+ * other controller raises, named Octy, with Octy's key's code to compare.
+ */
+async function octyControlPrompt(
+  input: KeyringInput,
+  prompt: OctyAccessPrompt
+): Promise<RelaySessionApprovalPrompt> {
+  return {
+    workspaceId: input.workspaceId,
+    requestId: `control:octy:${input.workspaceId}`,
+    kind: 'control',
+    memberName: 'Octy',
+    isSelf: true,
+    access: prompt.access === 'full' ? 'commands' : 'content',
+    label: 'Octy',
+    sessionFingerprint: prompt.code,
+    deviceFingerprint: await piRelayKeyFingerprint(input.pairing.relay.primarySigningPublicKey),
+    requestedAt: (input.now?.() ?? new Date()).toISOString(),
+  }
+}
+
 async function controlPrompt(
   input: KeyringInput,
   entry: AuthorizedSenderKey

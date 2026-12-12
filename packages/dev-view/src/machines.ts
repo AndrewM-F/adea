@@ -4,6 +4,14 @@ export {
   SshMachineGrantsSettings,
   type MachinesSettingsParts,
 } from './machines/machines-settings'
+// Settings › Octy › Machines: Octy's access on each machine (adea#313).
+export {
+  OctyMachinesPane,
+  OctyMachinesSettings,
+  createOctyMachinesController,
+  peerStatus as octyPeerStatus,
+  sshRow as octySshRow,
+} from './machines/octy-machines'
 // Settings › Machines › Agents: the harnesses on one machine, by its stable host id (#332).
 export { MachineHarnessesPanel } from './machines/machine-harnesses-panel'
 export {

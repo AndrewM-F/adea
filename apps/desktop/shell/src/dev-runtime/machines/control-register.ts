@@ -1,5 +1,6 @@
-// dev.machine.grantList, grantRevoke, grantSet and linkList (adea#313): who can control this
-// machine, who can use each of its SSH machines through it, and the machines this app controls.
+// dev.machine.grantList, grantRevoke, grantSet, octyGet, octySet and linkList (adea#313): who can
+// control this machine, who can use each of its SSH machines through it, Octy's access here, and
+// the machines this app controls.
 //
 // Grants come from two stores on this machine: the desktop app's own (account grants, recorded by
 // the relay keyring work) and, when one runs here, `adea serve`'s (its direct pairings). Each
@@ -26,11 +27,13 @@ import {
   ControlGrantStoreError,
   createControlGrantStore,
   isSshTarget,
+  octyPeerId,
   type ControlGrant,
   type ControlGrantStore,
   type SshTarget,
 } from '../../pi-device/control-grants'
 import type { DirectMachines } from '../../pi-device/direct-machines'
+import { octyAccess, setOctyAccess } from '../../pi-device/octy-gate'
 import type { ChannelAuthority } from '../channel/authority'
 
 /** One store of grants and how a grant in it is revoked. */
@@ -175,6 +178,17 @@ export function registerControlLinksRuntime(input: {
     }
   }
 
+  /** A store call, its unreadable file reported as the window reads it. */
+  const storeCall = <T>(run: () => T): T => {
+    try {
+      return run()
+    } catch (error) {
+      if (error instanceof ControlGrantStoreError)
+        throw devError('corrupt_state', 'the control grants file cannot be read')
+      throw error
+    }
+  }
+
   const targetOf = (value: string): SshTarget => {
     if (!isSshTarget(value)) throw devError('not_found', 'no SSH machine has that id')
     return value
@@ -247,6 +261,44 @@ export function registerControlLinksRuntime(input: {
         throw error
       }
       return summary(granted, controller.id)
+    },
+    // Octy's own grant here (adea#313), kept under the workspace whatever machine runs Octy.
+    // Peers may read it (Settings › Octy › Machines on their side); only this machine changes it.
+    'dev.machine.octyGet': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.octyGet'].request(command.body)
+      return storeCall(() => octyAccess(input.grants[0]!.store, body.workspaceId as string))
+    },
+    'dev.machine.octySet': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.octySet'].request(command.body)
+      const workspaceId = body.workspaceId as string
+      const access = body.access as 'off' | ControlGrant['access']
+      const own = input.grants[0]!.store
+      return storeCall(() => {
+        const before = octyAccess(own, workspaceId)
+        const carried = before.grantId
+          ? own
+              .list()
+              .filter(
+                (grant) =>
+                  grant.target !== undefined &&
+                  grant.revokedAt === undefined &&
+                  grant.peerId === octyPeerId(workspaceId)
+              )
+          : []
+        const after = setOctyAccess(own, workspaceId, access)
+        if (after.grantId === before.grantId) return after
+        // A grant made again here would leave Octy's SSH machines behind: carry them onto it, never
+        // wider than it. Off revokes them with it.
+        const controller = after.grantId
+          ? own.list().find((grant) => grant.id === after.grantId)
+          : undefined
+        for (const grant of carried)
+          if (controller) own.grantOn(controller, grant.target!, grant.access)
+          else own.revoke(grant.id)
+        return after
+      })
     },
     'dev.machine.linkList': async (command) => {
       requireScope(command)

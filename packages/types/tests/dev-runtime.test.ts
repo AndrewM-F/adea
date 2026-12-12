@@ -157,7 +157,8 @@ describe('Dev Runtime operation registry', () => {
     // LAN discovery (adea#331) adds dev.machine.nearby.
     // Sandbox sessions (adea#329) add dev.sandbox.status, restart and guest.
     // Grants on SSH machines add dev.machine.grantSet.
-    expect(devOperations).toHaveLength(324)
+    // Octy's access per machine adds dev.machine.octyGet and octySet.
+    expect(devOperations).toHaveLength(326)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

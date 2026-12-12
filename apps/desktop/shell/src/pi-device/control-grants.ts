@@ -37,20 +37,38 @@ export type ControlAccess = 'full' | 'view'
  * that controls the peer (a second grant, approved over there).
  */
 export type ControlDirection = 'it-controls-this' | 'both'
-/** What the peer is: another machine, or a browser, phone or app session. */
-export type ControlPeerKind = 'machine' | 'session'
-const PEER_KIND: ReadonlySet<string> = new Set(['machine', 'session'])
+/**
+ * What the peer is: another machine, a browser, phone or app session, or the workspace's Octy
+ * (octy-identity.ts), which acts with a key of its own rather than its host machine's.
+ */
+export type ControlPeerKind = 'machine' | 'session' | 'octy'
+const PEER_KIND: ReadonlySet<string> = new Set(['machine', 'session', 'octy'])
+
+/**
+ * The peer id a workspace's Octy is granted under. It names the workspace, not a key: the machine
+ * that runs Octy can change (Settings › Octy › Runs on) and each one signs with a key of its own,
+ * so a grant made once keeps counting for Octy wherever it runs.
+ */
+export function octyPeerId(workspaceId: string): string {
+  return `octy:${workspaceId}`
+}
+
+/** What Octy's grants are listed as. */
+export const OCTY_PEER_LABEL = 'Octy'
 /** How the peer reaches this machine. */
 export type ControlVia = 'direct' | 'account' | 'ssh'
 
 export type ControlGrant = Readonly<{
   id: string
-  /** `key:<senderKeyId>` for a session key, `device:<deviceId>` for another machine's own key. */
+  /**
+   * `key:<senderKeyId>` for a session key, `device:<deviceId>` for another machine's own key,
+   * `octy:<workspaceId>` for the workspace's Octy (`octyPeerId`).
+   */
   peerId: string
   peerLabel: string
   /** The code the person compares (the peer key's fingerprint), when the peer has one. */
   peerCode?: string
-  /** Whether the peer is another machine or a browser, phone or app session; unknown on old grants. */
+  /** Whether the peer is another machine, a session or Octy; unknown on old grants. */
   peerKind?: ControlPeerKind
   /** The workspace the peer's keyring entry belongs to (direct pairings have their own). */
   workspaceId: string

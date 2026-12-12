@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   PEER_DEV_MAX_BODY_BYTES,
+  parsePeerDevOctyAssertion,
   parsePeerDevRequest,
   parsePeerHello,
   parsePeerTerminalChunk,
@@ -24,6 +25,27 @@ describe('peer Dev requests', () => {
       expect(peerAccessAllows('view', peerDevTier(operation)!)).toBe(false)
       expect(peerAccessAllows('full', peerDevTier(operation)!)).toBe(true)
     }
+  })
+
+  test('Octy’s access on a machine is read there; only that machine changes it', () => {
+    expect(peerDevTier('dev.machine.octyGet')).toBe('read')
+    expect(peerDevTier('dev.machine.octySet')).toBeUndefined()
+    expect(peerDevTier('dev.machine.grantSet')).toBeUndefined()
+  })
+
+  test('an Octy assertion is exactly a key, a certificate and a signature', () => {
+    const key = 'A'.repeat(43)
+    const sig = 'B'.repeat(86)
+    expect(parsePeerDevOctyAssertion({ v: 1, key, cert: sig, sig })).toEqual({
+      v: 1,
+      key,
+      cert: sig,
+      sig,
+    })
+    expect(parsePeerDevOctyAssertion({ v: 2, key, cert: sig, sig })).toBeUndefined()
+    expect(parsePeerDevOctyAssertion({ v: 1, key, cert: sig, sig, extra: 1 })).toBeUndefined()
+    expect(parsePeerDevOctyAssertion({ v: 1, key: 'short', cert: sig, sig })).toBeUndefined()
+    expect(parsePeerDevOctyAssertion({ v: 1, key, cert: 'x', sig })).toBeUndefined()
   })
 
   test('a machine’s harnesses are read with a view grant and installed only with a full one', () => {
