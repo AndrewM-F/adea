@@ -1152,6 +1152,23 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       ),
     toolbarMount,
   }
+  // An installed app's stylesheet is scoped to `[data-adea-app="<id>"]` (app-sdk
+  // app-stylesheet.ts), so what it portals into the top bar goes into an element of its own there.
+  const installedToolbarMounts = new Map<string, { mount: HTMLElement; scoped: HTMLElement }>()
+  const installedToolbarMount = (id: string) => () => {
+    const mount = toolbarMount()
+    if (!mount) return undefined
+    let entry = installedToolbarMounts.get(id)
+    if (!entry || entry.mount !== mount || !entry.scoped.isConnected) {
+      const scoped = document.createElement('div')
+      scoped.className = 'contents'
+      scoped.setAttribute('data-adea-app', id)
+      mount.appendChild(scoped)
+      entry = { mount, scoped }
+      installedToolbarMounts.set(id, entry)
+    }
+    return entry.scoped
+  }
   const appHostFor = (app: WorkspaceApp): AppHost =>
     hostOf(app.id, () =>
       createAppHost({
@@ -1160,6 +1177,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           ? installedAppHostInput(app)
           : { services: builtInServices }),
         ...shellHostInput,
+        ...(app.origin === 'installed' ? { toolbarMount: installedToolbarMount(app.id) } : {}),
         active: () => shownAppId() === app.id,
         mode: () => appMode(app.id),
         turnOff: () => {

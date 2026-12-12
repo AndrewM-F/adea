@@ -54,7 +54,7 @@ async function load(): Promise<readonly string[]> {
     try {
       // The app's own stylesheet goes in first so its first paint is styled; like the module, its
       // URL carries the version, so an update links the new file.
-      if (app.css) attachAppStylesheet(app.id, app.css)
+      if (app.css) await attachAppStylesheet(app.id, app.css)
       else detachAppStylesheet(app.id)
       // A module URL carries its version, so an update imports the new files rather than the
       // cached ones.
@@ -71,7 +71,7 @@ async function load(): Promise<readonly string[]> {
       loaded.set(app.id, app)
     } catch (error) {
       // The version still registered keeps its own stylesheet.
-      if (current?.css) attachAppStylesheet(app.id, current.css)
+      if (current?.css) await attachAppStylesheet(app.id, current.css).catch(() => undefined)
       else detachAppStylesheet(app.id)
       // One app that fails to load never keeps the others (or the window) from starting.
       console.warn(`[app-packages] ${app.id} did not load`, error)

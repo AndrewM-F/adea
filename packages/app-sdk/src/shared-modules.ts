@@ -7,6 +7,7 @@
  * Only what is listed here is shared. Anything else an app imports (icons, its own helpers, the
  * `@adea-ai/ui` components not listed) is bundled into the app, still running on the shared Solid.
  */
+import { scopeAppStylesheet } from './app-stylesheet'
 import { defineApp, type AppDefinition } from './define'
 
 /** The modules an app must not bundle. Keep in step with the SDK major (`sdk` in adea-app.json). */
@@ -173,24 +174,35 @@ export async function loadAppModule(
   return definition
 }
 
-/** Marks the `<link>` the host adds for an installed app's stylesheet (`app/main.css`). */
+/** Marks the `<style>` the host adds for an installed app's stylesheet (`app/main.css`). */
 const APP_STYLESHEET_ATTRIBUTE = 'data-adea-app-stylesheet'
 
 /**
- * Links an installed app's stylesheet (served by the desktop host beside its module), replacing
- * the one an earlier version linked. Call before the module loads so its first paint is styled.
+ * Adds an installed app's stylesheet (served by the desktop host beside its module), replacing the
+ * one an earlier version added. Its rules are scoped to the app's own views (`scopeAppStylesheet`),
+ * so an app's utilities never restyle Adea's chrome. Await it before the module loads so the
+ * app's first paint is styled.
  */
-export function attachAppStylesheet(id: string, url: string, doc: Document = document): void {
+export async function attachAppStylesheet(
+  id: string,
+  url: string,
+  doc: Document = document,
+  fetchText: (url: string) => Promise<string> = (target) =>
+    fetch(target).then((response) => {
+      if (!response.ok) throw new Error(`${target} answered ${response.status}`)
+      return response.text()
+    })
+): Promise<void> {
+  const css = scopeAppStylesheet(await fetchText(url), id, url)
   detachAppStylesheet(id, doc)
-  const link = doc.createElement('link')
-  link.rel = 'stylesheet'
-  link.href = url
-  link.setAttribute(APP_STYLESHEET_ATTRIBUTE, id)
-  doc.head.append(link)
+  const style = doc.createElement('style')
+  style.textContent = css
+  style.setAttribute(APP_STYLESHEET_ATTRIBUTE, id)
+  doc.head.append(style)
 }
 
-/** Removes an installed app's stylesheet (on uninstall, or before linking a new version's). */
+/** Removes an installed app's stylesheet (on uninstall, or before adding a new version's). */
 export function detachAppStylesheet(id: string, doc: Document = document): void {
-  for (const link of doc.head.querySelectorAll(`link[${APP_STYLESHEET_ATTRIBUTE}]`))
-    if (link.getAttribute(APP_STYLESHEET_ATTRIBUTE) === id) link.remove()
+  for (const element of doc.head.querySelectorAll(`[${APP_STYLESHEET_ATTRIBUTE}]`))
+    if (element.getAttribute(APP_STYLESHEET_ATTRIBUTE) === id) element.remove()
 }

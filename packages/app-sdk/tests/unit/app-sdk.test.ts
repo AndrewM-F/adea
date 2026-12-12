@@ -23,6 +23,7 @@ import {
   loadAppModule,
   SHARED_MODULE_SPECIFIERS,
 } from '../../src/shared-modules'
+import { scopeAppStylesheet } from '../../src/app-stylesheet'
 import { appSecretEnvName, readAppSecret, sidecarContext } from '../../src/sidecar'
 
 const Icon = () => null
@@ -353,45 +354,101 @@ function mode(target: string) {
 
 /** Just enough of a document for a `<head>` of links. */
 function fakeDocument() {
-  const links: { rel: string; href: string; attrs: Map<string, string>; remove(): void }[] = []
+  type Element = { textContent: string; attrs: Map<string, string>; remove(): void }
+  const styles: Element[] = []
   const head = {
-    append(link: (typeof links)[number]) {
-      links.push(link)
+    append(element: Element) {
+      styles.push(element)
     },
     querySelectorAll: () =>
-      [...links].map((link) => ({
-        getAttribute: (name: string) => link.attrs.get(name) ?? null,
-        remove: () => link.remove(),
+      [...styles].map((element) => ({
+        getAttribute: (name: string) => element.attrs.get(name) ?? null,
+        remove: () => element.remove(),
       })),
   }
   const doc = {
     head,
     createElement() {
-      const link = {
-        rel: '',
-        href: '',
+      const element = {
+        textContent: '',
         attrs: new Map<string, string>(),
-        setAttribute: (name: string, value: string) => link.attrs.set(name, value),
-        remove: () => links.splice(links.indexOf(link), 1),
+        setAttribute: (name: string, value: string) => element.attrs.set(name, value),
+        remove: () => styles.splice(styles.indexOf(element), 1),
       }
-      return link
+      return element
     },
   }
-  return { doc: doc as unknown as Document, links }
+  return { doc: doc as unknown as Document, styles }
 }
 
+const fetchText = async (url: string) => `.from-${url.split('/')[3]}{color:red}`
+
 describe('installed app stylesheets', () => {
-  test('one link per app: a new version replaces it, unloading removes it', () => {
-    const { doc, links } = fakeDocument()
-    attachAppStylesheet('dev.example.a', '/__apps/dev.example.a/1.0.0/app/main.css', doc)
-    attachAppStylesheet('dev.example.b', '/__apps/dev.example.b/1.0.0/app/main.css', doc)
-    attachAppStylesheet('dev.example.a', '/__apps/dev.example.a/1.1.0/app/main.css', doc)
-    expect(links.map((link) => [link.rel, link.href])).toEqual([
-      ['stylesheet', '/__apps/dev.example.b/1.0.0/app/main.css'],
-      ['stylesheet', '/__apps/dev.example.a/1.1.0/app/main.css'],
+  test('one stylesheet per app: a new version replaces it, unloading removes it', async () => {
+    const { doc, styles } = fakeDocument()
+    await attachAppStylesheet('a', '/__apps/a/1.0.0/app/main.css', doc, fetchText)
+    await attachAppStylesheet('b', '/__apps/b/1.0.0/app/main.css', doc, fetchText)
+    await attachAppStylesheet('a', '/__apps/a/1.1.0/app/main.css', doc, fetchText)
+    expect(
+      styles.map((style) => [style.attrs.get('data-adea-app-stylesheet'), style.textContent])
+    ).toEqual([
+      ['b', '@scope ([data-adea-app="b"]){.from-1.0.0{color:red}}'],
+      ['a', '@scope ([data-adea-app="a"]){.from-1.1.0{color:red}}'],
     ])
-    detachAppStylesheet('dev.example.a', doc)
-    expect(links.map((link) => link.href)).toEqual(['/__apps/dev.example.b/1.0.0/app/main.css'])
+    detachAppStylesheet('a', doc)
+    expect(styles.map((style) => style.attrs.get('data-adea-app-stylesheet'))).toEqual(['b'])
+  })
+
+  test('a stylesheet that does not load leaves the current one in place', async () => {
+    const { doc, styles } = fakeDocument()
+    await attachAppStylesheet('a', '/__apps/a/1.0.0/app/main.css', doc, async () => '.x{}')
+    await expect(
+      attachAppStylesheet('a', '/__apps/a/1.1.0/app/main.css', doc, async () => {
+        throw new Error('404')
+      })
+    ).rejects.toThrow('404')
+    expect(styles).toHaveLength(1)
+  })
+})
+
+describe('scoping an installed app stylesheet', () => {
+  const tailwind = `/*! tailwindcss v4 */
+@layer properties;
+@layer utilities {
+  .justify-start { justify-content: flex-start; }
+  .px-2 { padding-inline: calc(var(--spacing) * 2); }
+  @media (width >= 48rem) { .md\\:px-4 { padding-inline: 1rem; } }
+  .content-\\[\\'a\\{b\\'\\] { --tw-content: 'a{b'; content: var(--tw-content); }
+}
+@property --tw-content { syntax: "*"; inherits: false; initial-value: ""; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.logo { background: url(../assets/logo.svg) no-repeat, url("data:image/png;base64,AA"); }
+`
+
+  test('every style rule matches only inside the app; global at-rules stay global', () => {
+    const scoped = scopeAppStylesheet(
+      tailwind,
+      'community.search-npm',
+      '/__apps/community.search-npm/1.0.0/app/main.css'
+    )
+    const scope = '@scope ([data-adea-app="community.search-npm"])'
+    expect(scoped).toContain('@layer properties;')
+    expect(scoped).toContain(
+      `@layer utilities{${scope}{.justify-start{ justify-content: flex-start; }.px-2{`
+    )
+    expect(scoped).toContain(`@media (width >= 48rem){${scope}{.md\\:px-4{`)
+    // A brace inside a string doesn't end the rule.
+    expect(scoped).toContain(".content-\\[\\'a\\{b\\'\\]{ --tw-content: 'a{b';")
+    expect(scoped).toContain('@property --tw-content{ syntax: "*";')
+    expect(scoped).toContain('@keyframes spin{ to { transform: rotate(360deg); } }')
+    expect(scoped).not.toContain(`${scope}{@`)
+    expect(scoped).not.toContain('tailwindcss v4')
+  })
+
+  test('relative url()s resolve against the stylesheet, not the page', () => {
+    const scoped = scopeAppStylesheet(tailwind, 'a', '/__apps/a/1.0.0/app/main.css')
+    expect(scoped).toContain('url("/__apps/a/1.0.0/assets/logo.svg")')
+    expect(scoped).toContain('url("data:image/png;base64,AA")')
   })
 })
 

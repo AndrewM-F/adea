@@ -45,3 +45,92 @@ test('the App Library footer keeps the reorder hint and plugins note in one row'
   expect(footer.querySelector('[role="status"]')).toBeNull()
   expect(document.querySelector('.workspace-app-library > [role="status"]')).not.toBeNull()
 })
+
+test('an installed community app carries a Community badge and uninstalls from its tile', async () => {
+  const { registerApps, unregisterApp } = await import('@adea-ai/app-sdk/registry')
+  const { defineApp, fullWidth, view } = await import('@adea-ai/app-sdk/define')
+  const { Package } = await import('@lucide/solid')
+  registerApps(
+    [
+      defineApp({
+        id: 'community.base64',
+        name: 'Base64',
+        description: 'Encode or decode Base64 text',
+        icon: Package,
+        surface: 'dev',
+        layout: fullWidth,
+        main: view(async () => ({ MainView: () => null }), 'MainView'),
+      }),
+    ],
+    'installed'
+  )
+  const calls: unknown[][] = []
+  const installed = {
+    id: 'community.base64',
+    name: 'Base64',
+    publisher: 'Example',
+    description: 'Encode or decode Base64 text',
+    kind: 'module' as const,
+    source: 'community',
+    verified: false,
+    permissions: [],
+    available: { version: '0.1.0', bytes: 1, unpackedBytes: 1 },
+    installed: { version: '0.1.0', grants: [] },
+    updateAvailable: false,
+  }
+  const state = {
+    sources: [
+      {
+        id: 'community',
+        name: 'Community',
+        kind: 'community',
+        status: 'ready' as const,
+        needsToken: false,
+      },
+    ],
+    apps: [installed],
+    revoked: [],
+  }
+  const service = {
+    state: async () => state,
+    refresh: async () => state,
+    uninstall: async (id: string, keepData: boolean) => {
+      calls.push(['uninstall', id, keepData])
+      return state
+    },
+    unload: () => {},
+  } as unknown as import('../../src/app-packages').AppPackagesLibraryService
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AppLibraryPage
+        focusSearchRequest={0}
+        focusSearchRequestHandled={0}
+        onFocusSearchRequestHandled={() => {}}
+        preferences={defaultRailPreferences}
+        onReorder={() => ''}
+        onSetEnabled={() => {}}
+        onOpen={() => {}}
+        onReset={() => {}}
+        appPackages={service}
+      />
+    ),
+    root
+  )
+  for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+  const tile = document.querySelector('[data-app-id="community.base64"]')!
+  expect(tile.querySelector('[data-app-badge]')?.textContent).toBe('Community')
+  // Installed, it is a tile in the grid and no longer listed under Community.
+  expect(document.querySelector('[data-app-package="community.base64"]')).toBeNull()
+  // Built-in apps carry no badge.
+  expect(document.querySelectorAll('[data-app-badge]')).toHaveLength(1)
+  tile.querySelector<HTMLButtonElement>('button[aria-label="Uninstall Base64"]')!.click()
+  for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+  ;[...document.querySelectorAll<HTMLButtonElement>('button')]
+    .find((button) => button.textContent?.trim() === 'Uninstall, keep data')!
+    .click()
+  for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(calls).toEqual([['uninstall', 'community.base64', true]])
+  unregisterApp('community.base64')
+})

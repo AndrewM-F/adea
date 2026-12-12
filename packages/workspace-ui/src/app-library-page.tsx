@@ -4,11 +4,13 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ArrowLeft, ArrowRight, Check, GripVertical, Plus, Search } from '@lucide/solid'
 import { createEffect, createSignal, For, lazy, Loading, Show } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
-import type { AppPackagesLibraryService } from './app-packages'
+import type { AppPackage, AppPackagesLibraryService, AppPackagesState } from './app-packages'
+import type { AppPackagesControls } from './app-packages-section'
 import type { CortanaAddOnLibraryService } from './cortana-add-on'
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
   enabledWorkspaceApps,
+  findWorkspaceApp,
   orderedWorkspaceApps,
   type WorkspaceApp,
   type WorkspaceAppId,
@@ -20,6 +22,13 @@ type RailDropPosition = 'after' | 'before'
 // when the Add-ons section renders, and the route budget measures only static imports.
 const AppPackagesSection = lazy(() =>
   import('./app-packages-section').then((module) => ({ default: module.AppPackagesSection }))
+)
+// An installed app's badge and tile actions come with the section's chunk, which is loaded
+// whenever there are installed apps to show them for.
+const InstalledAppTileExtras = lazy(() =>
+  import('./app-packages-section').then((module) => ({
+    default: module.InstalledAppTileExtras,
+  }))
 )
 const CortanaAddOnCard = lazy(() =>
   import('./cortana-add-on-card').then((module) => ({ default: module.CortanaAddOnCard }))
@@ -46,6 +55,12 @@ function AppLibraryTile(props: {
   onMove(direction: 'left' | 'right', control: HTMLButtonElement): void
   onOpen(id: WorkspaceAppId): void
   onSetEnabled(id: WorkspaceAppId, enabled: boolean): void
+  /** The installed package behind the tile, for an app from an app source. */
+  installed?: Readonly<{
+    app: AppPackage
+    sources: AppPackagesState['sources']
+    controls: AppPackagesControls
+  }>
 }) {
   return (
     <div
@@ -103,6 +118,13 @@ function AppLibraryTile(props: {
       <span class="workspace-app-library__tile-caption">
         {props.enabled ? 'In sidebar' : 'Not in sidebar'}
       </span>
+      <Show when={props.installed}>
+        {(installed) => (
+          <Loading fallback={null}>
+            <InstalledAppTileExtras part="badge" {...installed()} />
+          </Loading>
+        )}
+      </Show>
       <div class="workspace-app-library__reorder-actions flex items-center justify-center gap-1">
         <ActionButton
           variant="ghost"
@@ -136,6 +158,13 @@ function AppLibraryTile(props: {
         >
           <ArrowRight aria-hidden="true" />
         </ActionButton>
+        <Show when={props.installed}>
+          {(installed) => (
+            <Loading fallback={null}>
+              <InstalledAppTileExtras part="actions" {...installed()} />
+            </Loading>
+          )}
+        </Show>
       </div>
     </div>
   )
@@ -198,6 +227,13 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
   const [dropTargetId, setDropTargetId] = createSignal<WorkspaceAppId>()
   const [dropPosition, setDropPosition] = createSignal<RailDropPosition>()
   const [announcement, setAnnouncement] = createSignal('')
+  const [packages, setPackages] = createSignal<AppPackagesState>()
+  const [packageControls, setPackageControls] = createSignal<AppPackagesControls>()
+  /** The installed package behind a tile, when the app came from an app source. */
+  const installedPackage = (app: WorkspaceApp) =>
+    app.origin === 'installed'
+      ? packages()?.apps.find((candidate) => candidate.id === app.id && candidate.installed)
+      : undefined
   const enabledIds = () => new Set(enabledWorkspaceApps(props.preferences).map((app) => app.id))
   const matchesText = (text: string) => text.toLowerCase().includes(search().trim().toLowerCase())
   const matches = (app: WorkspaceApp) => matchesText(`${app.name} ${app.description}`)
@@ -313,17 +349,29 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
                   onMove={(direction, control) => move(app.id, direction, control)}
                   onOpen={props.onOpen}
                   onSetEnabled={props.onSetEnabled}
+                  installed={(() => {
+                    const installed = installedPackage(app)
+                    const controls = packageControls()
+                    return installed && controls
+                      ? { app: installed, sources: packages()?.sources ?? [], controls }
+                      : undefined
+                  })()}
                 />
               )}
             </For>
           </div>
         </Show>
-        <Show when={!enabledOnly() && props.appPackages}>
+        {/* Rendered under "Show enabled only" too: it owns the installed tiles' dialogs. */}
+        <Show when={props.appPackages}>
           {(service) => (
             <Loading fallback={null}>
               <AppPackagesSection
                 service={service()}
                 search={search()}
+                listed={!enabledOnly()}
+                isLoaded={(id) => findWorkspaceApp(id) !== undefined}
+                onState={setPackages}
+                controls={setPackageControls}
                 onInstalled={(id) => props.onAppInstalled?.(id)}
                 onUninstalled={(id) => props.onAppUninstalled?.(id)}
               />

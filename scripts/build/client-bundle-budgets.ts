@@ -596,7 +596,7 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // projections, optimistic state and the DOM runtime the Solid compiler emits) even where the shell
 // itself doesn't call it. Startup grew 49,267 raw / 18,900 gzip, 42,030 raw of it in the chunk
 // that holds Solid (app-sdk host-modules.ts lists exactly what is shared; server and hydration
-// APIs stay out). The rest is the app registry and the App Library's Get more apps section.
+// APIs stay out). The rest is the app registry and the App Library's installable apps section.
 //
 // Re-measured Dec 11 2026 with every view on the App SDK (Agent, Kanban and Virtual as kept
 // regions; Home, Settings and the App Library as SDK apps), on main 52931ae, which measures
@@ -621,13 +621,20 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // total also counts 221 more brand logos in the on-demand app icon chunk, which loads only when a
 // tile draws one; logos over about 1.8 KB gzip, and dark-on-dark or empty ones, became Lucide glyph
 // tiles instead. Each cap grows by exactly those deltas, so the headroom stays what it was.
+//
+// Re-measured Dec 12 2026 for the App Library's installed-app tiles (Community badge, Update and
+// Uninstall on the grid; the section reports its state up and owns their dialogs), on main
+// 52e971f: App Library 16,402 raw / 6,059 gzip (+1,488 / +512 over the 14,914 / 5,547 last
+// measured). The badge, buttons and dialogs load with the lazy section's chunk; what stays in the
+// route is the page's state, the lazy wrapper and the section's new props. The cap grows by that
+// delta.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   total: { rawBytes: 8_312_000, gzipBytes: 2_806_000, fileCount: 692 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
-    appLibrary: { rawBytes: 15_040, gzipBytes: 5_600 },
+    appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
     devShell: { rawBytes: 509_200, gzipBytes: 186_200 },
     devUtilityPanes: { rawBytes: 512_800, gzipBytes: 180_900 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
