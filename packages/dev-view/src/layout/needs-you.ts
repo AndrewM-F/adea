@@ -30,6 +30,14 @@ export function markNeedsYouSeen(sessionId: string | undefined): void {
   setSeen(new Set(seen()).add(sessionId))
 }
 
+/**
+ * Whether the person already looked at this session's wait (focused one of its agent panes).
+ * Reactive: Needs you and the notifications drop a wait seen in Dev view, as its dots do.
+ */
+export function needsYouSeen(sessionId: string): boolean {
+  return waiting().has(sessionId) && seen().has(sessionId)
+}
+
 /** Whether any of these sessions waits for the person and the person has not looked yet. */
 export function needsYouUnseen(sessionIds: readonly string[]): boolean {
   const waits = waiting()

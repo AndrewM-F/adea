@@ -23,7 +23,7 @@ import { AdeaSetupDialog } from './adea-setup-dialog'
 import { adeaSetupFailure } from './adea-setup'
 
 const HELP =
-  'Adea on this machine, managed over SSH: start, stop, restart, update and read its logs from here.'
+  'Adea on this computer, managed over SSH: start, stop, restart, update and read its logs from here.'
 
 /** The state line under the row's label. */
 export function adeaServiceLine(service: MachineAdeaService | undefined): string {

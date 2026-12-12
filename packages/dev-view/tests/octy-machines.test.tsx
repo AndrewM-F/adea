@@ -157,6 +157,8 @@ test('sets Octy here and on an SSH machine; other machines show what they hold',
   const select = (name: string) =>
     section!.querySelector(`select[aria-label="Octy’s access to ${name}"]`) as HTMLSelectElement
   expect(select('This computer').value).toBe('off')
+  // What Off, View and Full mean sits behind an info button beside this computer's select.
+  expect(section!.querySelector('[aria-label="About Octy’s access"]')).not.toBeNull()
   // No access here, so none through here either.
   expect(select('devbox').disabled).toBe(true)
   expect(section!.textContent).toContain('Needs access to this computer first')

@@ -57,11 +57,11 @@ export const relayApprovalRequest = (request: RelayApprovalRequest): ApprovalReq
 
 const requestLine = (request: ApprovalRequest) =>
   request.kind === 'control'
-    ? `${request.name} wants to control this machine.`
+    ? `${request.name} wants to control this computer.`
     : request.kind === 'machine'
-      ? `Another of your machines, ${request.name}, wants to join this machine's keyring.`
+      ? `Another of your machines, ${request.name}, wants to join this computer's keyring.`
       : request.kind === 'session'
-        ? `${request.name} wants to use Octy on this machine.`
+        ? `${request.name} wants to use Octy on this computer.`
         : request.conversation
           ? `${request.name} wants to read ${request.conversation}.`
           : `${request.name} wants to read this conversation.`
@@ -112,7 +112,7 @@ export function ApprovalRequests(props: {
                     </Show>
                     <Show when={row.item().kind === 'control' && row.item().access === 'commands'}>
                       <p class="text-muted-foreground text-xs">
-                        Full access: it can run work on this machine.
+                        Full access: it can run work on this computer.
                       </p>
                     </Show>
                     <p class="text-muted-foreground text-xs">
@@ -185,7 +185,7 @@ export function MachineApprovalPrompt(props: Parameters<typeof ApprovalRequests>
 }
 
 const ACCESS_COPY: Record<Exclude<RelayAccessState, 'approved'>, string> = {
-  pending: "History opens here once one of the owner's devices approves this browser.",
+  pending: "History opens here once one of the owner's machines approves this browser.",
   confirm_primary: 'Approved. Confirm the code in Settings.',
   revoked: 'This browser was removed. Ask again in Settings.',
 }
@@ -220,7 +220,7 @@ const dollars = (microunits: number) =>
 
 /** What the person reads when this machine's spend reaches the alert line. */
 export function spendAlertMessage(notice: SpendAlertNotice): string {
-  const spent = `Pi has spent ${dollars(notice.spentMicrounits)} on this machine.`
+  const spent = `Pi has spent ${dollars(notice.spentMicrounits)} on this computer.`
   const limit = dollars(notice.capMicrounits)
   return notice.heldMicrounits > 0
     ? `${spent} Another ${dollars(notice.heldMicrounits)} is set aside for turns still running or not yet settled. New turns stop when spending and set-aside amounts reach the ${limit} limit.`

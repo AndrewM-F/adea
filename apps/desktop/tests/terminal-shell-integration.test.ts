@@ -570,6 +570,28 @@ test('bash draws the login files with autowrap off when asked, and only then', a
   expect(plain.output).not.toContain('\x1b[?7l')
 })
 
+// Dec 12 feedback: `ls` in a sandbox pane was plain white. The guest's image sets up no colour
+// for ls and grep; the wrapper does, when a sandbox pane asks, and never over the person's own.
+test('bash colours ls and grep when asked, keeping the aliases the person set', async () => {
+  const bash = shells.find(([kind]) => kind === 'bash')
+  if (!bash) return
+  const home = tempRoot()
+  const colours = await runShell('bash', bash[1], home, ['alias ls grep', 'exit'], {
+    ADEA_SHELL_COLORS: '1',
+  })
+  expect(colours.output).toContain("alias ls='ls --color=auto'")
+  expect(colours.output).toContain("alias grep='grep --color=auto'")
+  const plain = await runShell('bash', bash[1], tempRoot(), ['alias ls', 'exit'])
+  expect(plain.output).not.toContain("alias ls='ls --color=auto'")
+  const own = tempRoot()
+  writeFileSync(join(own, '.bash_profile'), "alias ls='ls -F'\n")
+  const kept = await runShell('bash', bash[1], own, ['alias ls', 'exit'], {
+    ADEA_SHELL_COLORS: '1',
+  })
+  expect(kept.output).toContain("alias ls='ls -F'")
+  expect(kept.output).not.toContain("alias ls='ls --color=auto'")
+})
+
 describe.each(shells)('%s wrapper prompt context', (kind, path) => {
   test('reports environments, cluster, git status and other version control as X events', async () => {
     const home = tempRoot()

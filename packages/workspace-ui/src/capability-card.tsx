@@ -38,7 +38,7 @@ function CapabilityCard(props: { status: CapabilityStatus }) {
         {capability().title}
       </ItemTitle>
       <ItemDescription>
-        {capability().hint ?? 'This capability is ready on this device.'}
+        {capability().hint ?? 'This capability is ready on this computer.'}
       </ItemDescription>
     </Item>
   )

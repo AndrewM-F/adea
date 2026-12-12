@@ -263,20 +263,29 @@ export function homeData(sources: {
   /** The subscriptions' plan usage (desktop); undefined where the host cannot read it. */
   limits?: readonly UsageLimitAccount[]
   now?: number
+  /**
+   * Whether the person already saw a session's wait in Dev view (focused its agent pane). Such a
+   * wait leaves Needs you as it leaves the session's dots, until the session waits again; a
+   * permission request answerable here stays until it is answered.
+   */
+  seen?: (runtimeSessionId: string) => boolean
 }): HomeData {
   const cap = spendCapUsage(sources.spend)
   const usage = [...limitUsage(sources.limits, sources.now), ...(cap ? [cap] : [])]
   const dev = sources.dev
   // A harness permission request is answered in place; other sessions open where they wait.
-  const attention: HomeApproval[] = (dev?.attention ?? []).map((item) => ({
-    id: item.id,
-    who: item.who,
-    title: item.title,
-    detail: item.detail,
-    ...(item.need ? { need: item.need } : {}),
-    ...(item.since ? { since: item.since } : {}),
-    choices: item.approval ? [...APPROVE_DENY] : [],
-  }))
+  const attention: HomeApproval[] = (dev?.attention ?? [])
+    .filter((item) => item.approval !== undefined || sources.seen?.(item.runtimeSessionId) !== true)
+    .map((item) => ({
+      id: item.id,
+      who: item.who,
+      title: item.title,
+      detail: item.detail,
+      ...(item.need ? { need: item.need } : {}),
+      ...(item.since ? { since: item.since } : {}),
+      ...(item.harnessId ? { harnessId: item.harnessId } : {}),
+      choices: item.approval ? [...APPROVE_DENY] : [],
+    }))
   return {
     approvals: [
       ...leadApprovalItems(sources.lead ?? []),

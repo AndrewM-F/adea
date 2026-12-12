@@ -29,7 +29,7 @@ export function dispatchReadiness(
   if (choice === undefined || choice === null)
     return {
       canSend: false,
-      note: 'No machine connected. Approve this browser on another of your devices.',
+      note: 'No machine connected. Approve this browser on another of your machines.',
     }
   if (!choice.machine) return { canSend: false, note: machineChoiceCopy(choice) }
   return { canSend: true, note: machineChoiceCopy(choice) }

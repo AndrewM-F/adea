@@ -317,7 +317,7 @@ export function createMachineHarnessesController(input: {
       if (!current()) return
       patch(machineId, {
         loading: false,
-        readError: messageOf(error, 'Couldn’t read the agents on this machine.'),
+        readError: messageOf(error, 'Couldn’t read the agents on this computer.'),
       })
     }
   }

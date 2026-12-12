@@ -9,6 +9,7 @@ import type { DevCommand, PaneLeaf } from '@adea-ai/types/dev-runtime'
 import {
   afterTerminalEnded,
   harnessAgentOfTerminal,
+  liveAlongsideTerminals,
   liveRunTerminalId,
   paneToShowRunTerminal,
   readSessionRunTerminal,
@@ -227,4 +228,23 @@ describe('harnessAgentOfTerminal', () => {
 test('an exited terminal gets a shell in its place whenever the pane can start one', () => {
   expect(afterTerminalEnded({ canStartShell: true })).toBe('shell')
   expect(afterTerminalEnded({ canStartShell: false })).toBe('ended')
+})
+
+// Dec 12: after a restart, a second agent's pane (Pi beside the session's own) showed its TUI with
+// Chat UI on: Dev view knew it only from its launch's reply. The host's records name it again.
+describe('liveAlongsideTerminals', () => {
+  test("names the live runs started beside the session's own, by terminal", () => {
+    expect(
+      liveAlongsideTerminals(
+        [
+          { runtimeSessionId: 's1', state: 'awaiting_input', terminalId: 't-own' },
+          { runtimeSessionId: 's1', state: 'working', terminalId: 't-pi', alongside: true },
+          { runtimeSessionId: 's1', state: 'completed', terminalId: 't-old', alongside: true },
+          { runtimeSessionId: 's2', state: 'working', terminalId: 't-other', alongside: true },
+          { runtimeSessionId: 's1', state: 'working', alongside: true },
+        ],
+        's1'
+      )
+    ).toEqual(['t-pi'])
+  })
 })

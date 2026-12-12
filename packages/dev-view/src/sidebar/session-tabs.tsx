@@ -12,8 +12,8 @@
 // project with more than one folder, and opens Execution settings. Each tab leads with its session's
 // execution mode, then its harness tiles, then its title: [mode][harness][title].
 // Closing a Worktree session's tab ends the session and keeps its worktree: the tab stays, muted,
-// and a click starts a new session there. Its close button becomes a trash can that deletes the
-// worktree, and its menu gets Delete worktree. Right-clicking a tab opens its menu and keeps the
+// and a click starts a new session there. Its close button becomes a trash can, shown at all
+// times, that deletes the worktree, and its menu gets Delete worktree. Right-clicking a tab opens its menu and keeps the
 // hover card shut until the pointer leaves the tab.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
@@ -261,7 +261,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                           </Show>
                           <span data-dev-session-tab-label="">{tab().label}</span>
                           <Show when={tab().closed}>
-                            <span class="sr-only">Session ended</span>
+                            <span class="sr-only">Worktree kept</span>
                           </Show>
                           <Show when={tab().status === 'needs_you' && !tab().closed}>
                             <span class="sr-only">
@@ -423,7 +423,7 @@ function SessionTabPanes(props: { tab: DevSessionTab }): JSX.Element {
 }
 
 function leafStatusText(tab: DevSessionTab): string {
-  if (tab.closed) return 'Session ended. Click to start a new session.'
+  if (tab.closed) return 'Worktree kept. Click to start a session.'
   if (tab.status === 'needs_you') return tab.detail ? `Needs you: ${tab.detail}` : 'Needs you'
   if (tab.status === 'running') return 'Running'
   if (tab.status === 'in_review') return 'In review'

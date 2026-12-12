@@ -322,6 +322,8 @@ type HarnessPtySpawnSeam = (request: {
   worktreeId: string
   /** Host-resolved harness executable identity; never renderer-supplied. */
   shell: string
+  /** The harness's discovery family (`claude-code`): names its command inside a sandbox. */
+  family?: string
   /** Flags the host built from a validated model and reasoning level; never renderer argv. */
   args?: readonly string[]
   /** Non-secret environment the host built for the harness (its config isolation, A37). */
@@ -2418,6 +2420,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         runtimeSessionId: params.session.id,
         worktreeId: params.session.worktreeId,
         shell: installation.executableIdentity,
+        ...(installation.family ? { family: installation.family } : {}),
         args: mergeCodexMcpOverrides([
           ...isolation.args,
           ...fullscreen.args,

@@ -33,7 +33,7 @@ describe('lead placement from the host-supplied execution target only', () => {
       lead,
       connections: available(target),
     })
-    expect(placement).toEqual({ state: 'bound', label: 'This device · Pi durable' })
+    expect(placement).toEqual({ state: 'bound', label: 'This computer · Pi durable' })
   })
 
   test('no target is unknown, never inferred from a selected model or a lead default', () => {
@@ -42,7 +42,7 @@ describe('lead placement from the host-supplied execution target only', () => {
       connections: available(null),
     })
     expect(placement.state).toBe('unknown')
-    expect(placement.label).toContain('no device is set to run')
+    expect(placement.label).toContain('no machine is set to run')
   })
 
   test('an unavailable inventory is unknown placement', () => {
@@ -87,7 +87,7 @@ describe('lead audience from the membership-gated record', () => {
 
 describe('execution target label', () => {
   test('names the bound location, harness and version', () => {
-    expect(executionTargetLabel(target)).toBe('This device · Pi durable 1.0.0')
+    expect(executionTargetLabel(target)).toBe('This computer · Pi durable 1.0.0')
   })
   test('an unbound or unrecognized target has no label', () => {
     expect(executionTargetLabel(null)).toBeNull()

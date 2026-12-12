@@ -183,7 +183,7 @@ export function PromptTemplatesSettings() {
     <>
       <SettingsSection
         title="Templates"
-        help="Shown beside the suggested prompts in a new conversation. Saved on this device."
+        help="Shown beside the suggested prompts in a new conversation. Saved on this computer."
         action={
           <Button
             type="button"

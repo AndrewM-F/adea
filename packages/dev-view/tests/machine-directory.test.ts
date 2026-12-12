@@ -211,3 +211,11 @@ describe('connection and install chips', () => {
     expect(connectionLabels(seen!)).toEqual([])
   })
 })
+
+test('This computer carries the install of Adea it runs, for its Adea Desktop chip', () => {
+  const [local] = buildMachineDirectory({
+    thisComputer: { os: 'macOS', install: { kind: 'desktop', version: '0.170.1' } },
+  })
+  expect(local).toMatchObject({ id: 'local', install: { kind: 'desktop', version: '0.170.1' } })
+  expect(installLabel(local!.install)).toBe('Adea Desktop v0.170.1')
+})

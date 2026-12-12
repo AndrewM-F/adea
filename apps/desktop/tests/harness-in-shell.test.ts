@@ -21,6 +21,7 @@ import {
   guestHarnessCommand,
   guestHarnessLine,
   harnessCommandLine,
+  sandboxHarnessLine,
   shellWord,
 } from '../shell/src/dev-runtime/terminal/harness-in-shell'
 
@@ -157,6 +158,48 @@ test('a harness runs in a sandbox by its command name, or not at all', () => {
   expect(guestHarnessCommand('/usr/local/bin/pi')).toBe('pi')
   expect(guestHarnessCommand('/opt/bin/rm -rf')).toBeUndefined()
   expect(guestHarnessCommand('/opt/bin/')).toBeUndefined()
+})
+
+// Dec 12 feedback: a new Sandbox session printed "env: '2.1.346': No such file or directory" and
+// Claude Code never started. Discovery resolves the host's `claude` through its links, and Claude
+// Code's installer links it to `~/.local/share/claude/versions/2.1.346`: the file's name is its
+// version. The family names the command in the guest; a bare version is never one.
+test('a harness in a sandbox is named by its family, never by a versioned file name', () => {
+  const versioned = '/home/me/.local/share/claude/versions/2.1.346'
+  expect(guestHarnessCommand(versioned, 'claude-code')).toBe('claude')
+  expect(guestHarnessCommand(versioned)).toBeUndefined()
+  expect(guestHarnessCommand('/opt/kiro/bin/kiro-cli-2', 'kiro')).toBe('kiro-cli')
+  expect(guestHarnessCommand('/usr/local/bin/codex', 'codex')).toBe('codex')
+  // A family discovery does not know falls back to the executable's own name.
+  expect(guestHarnessCommand('/usr/local/bin/codex', 'unknown-family')).toBe('codex')
+})
+
+test('the line typed in a sandbox for Claude Code is exactly its fullscreen switch and command', () => {
+  const line = sandboxHarnessLine({
+    executable: '/home/me/.local/share/claude/versions/2.1.346',
+    family: 'claude-code',
+    args: ['--session-id', '6f1c2a40-0000-4000-8000-000000000001'],
+    env: { CLAUDE_CODE_NO_FLICKER: '1', CLAUDE_CONFIG_DIR: '/home/me/.adea/claude' },
+    guestEnvKeys: GUEST_HARNESS_ENV_KEYS,
+  })
+  expect(line).toBe(
+    'env CLAUDE_CODE_NO_FLICKER=1 claude --session-id 6f1c2a40-0000-4000-8000-000000000001'
+  )
+  // What the guest's shell runs: `env` gets the assignment, then the command and its flags.
+  const words = spawnSync('bash', ['-c', 'printf "%s\\n" ' + line!], { encoding: 'utf8' })
+  expect(words.stdout.split('\n').filter(Boolean)).toEqual([
+    'env',
+    'CLAUDE_CODE_NO_FLICKER=1',
+    'claude',
+    '--session-id',
+    '6f1c2a40-0000-4000-8000-000000000001',
+  ])
+  expect(
+    sandboxHarnessLine({
+      executable: '/home/me/.local/share/claude/versions/2.1.346',
+      guestEnvKeys: GUEST_HARNESS_ENV_KEYS,
+    })
+  ).toBeUndefined()
 })
 
 test("a sandbox harness keeps only the fullscreen switches of the host's environment", () => {

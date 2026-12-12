@@ -112,7 +112,20 @@ describe('desktop shell command surface', () => {
         relayApprovals: {
           ...relayApprovals,
           pendingEnrollment: (workspaceId) => (workspaceId === 'w1' ? pending : undefined),
+          thisDevice: (workspaceId) =>
+            workspaceId === 'w1'
+              ? { runtimeNodeId: 'node-1', deviceId: 'rnr_01J0000000000000000000000A' }
+              : undefined,
         },
+      })
+      // Settings › Machines finds this computer among the account's machines by these ids.
+      expect(await wired('relay_this_device', { workspaceId: 'w1' })).toEqual({
+        ok: true,
+        value: { runtimeNodeId: 'node-1', deviceId: 'rnr_01J0000000000000000000000A' },
+      })
+      expect(await wired('relay_this_device', { workspaceId: 'w2' })).toEqual({
+        ok: true,
+        value: null,
       })
       expect(await wired('relay_device_pending_enrollment', { workspaceId: 'w1' })).toEqual({
         ok: true,

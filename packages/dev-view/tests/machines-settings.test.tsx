@@ -166,7 +166,7 @@ test('without the local runtime it says so instead of an empty list', async () =
   dispose()
 })
 
-test('lists who can control this machine, revokes one, and shows the machines it controls', async () => {
+test('lists who can control this computer, revokes one, and shows the machines it controls', async () => {
   const commands: DevCommand[] = []
   let revoked = false
   const grant = {
@@ -227,7 +227,7 @@ test('lists who can control this machine, revokes one, and shows the machines it
   } as unknown as DevRuntimeService
   const { container, dispose } = mount(runtime)
   await settle()
-  const section = container.querySelector('[aria-label="Who can control this machine"]')
+  const section = container.querySelector('[aria-label="Who can control this computer"]')
   expect(section).not.toBeNull()
   expect(section!.textContent).toContain('Laptop')
   // One row per grant, like Your machines: the peer, its access chip, then kind · route · direction.
@@ -236,7 +236,7 @@ test('lists who can control this machine, revokes one, and shows the machines it
   )
   expect(section!.textContent).toContain('PhoneCan read historyMachine · Through your account')
   expect(section!.querySelectorAll('[data-slot="host-row"]').length).toBe(2)
-  const controls = container.querySelector('[aria-label="This machine controls"]')
+  const controls = container.querySelector('[aria-label="This computer controls"]')
   expect(controls!.textContent).toContain('nas')
   expect(controls!.textContent).toContain('Run adea serve --listen here')
   const revoke = container.querySelector('button[aria-label="Revoke Laptop"]') as HTMLButtonElement
@@ -376,7 +376,7 @@ test('an SSH machine nothing else controls says only you can use it', async () =
     container
   )
   await settle()
-  expect(container.textContent).toContain('Only you can use this machine.')
+  expect(container.textContent).toContain('Only you can use this computer.')
   dispose()
   container.remove()
 })

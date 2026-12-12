@@ -114,3 +114,40 @@ test('leaving the page stops reading this computer’s models', async () => {
   dispose = undefined
   await expect(client.listModelConnections('w-octy')).rejects.toThrow()
 })
+
+test('a page mounted again still reads this computer’s models after the old page is gone', async () => {
+  // Settings re-keys the Octy page when its machine list reloads: the new page registers this
+  // computer's models before the old one is cleaned up, and Refresh models must still find them.
+  const { createSignal, Show } = await import('solid-js')
+  const client = new AgentHqApiClient({
+    baseUrl: 'https://adea.test/api',
+    fetchImpl: async () => Response.json({ code: 'unavailable' }, { status: 503 }),
+  })
+  const [page, setPage] = createSignal({ suffix: '' })
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <Show when={page()} keyed>
+          {(current) => (
+            <WorkspaceMachineLink
+              client={client}
+              workspaceId={`w-octy${current.suffix}`}
+              thisMachineModels={thisComputer}
+            />
+          )}
+        </Show>
+      </QueryClientProvider>
+    ),
+    root
+  )
+  await settle()
+  setPage({ suffix: '' })
+  await settle()
+  await expect(client.listModelConnections('w-octy')).resolves.toMatchObject({
+    availability: 'available',
+  })
+})

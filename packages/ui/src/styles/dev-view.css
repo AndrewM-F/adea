@@ -332,7 +332,8 @@
   color: var(--muted-foreground);
   pointer-events: none;
 }
-[data-dev-session-tab-wrap]:not(:hover) > [data-dev-session-tab-close]:not(:focus-visible) {
+[data-dev-session-tab-wrap]:not(:hover, [data-dev-session-tab-closed])
+  > [data-dev-session-tab-close]:not(:focus-visible) {
   opacity: 0;
 }
 [data-dev-session-tab-wrap]:is(:hover, :has(> [data-dev-session-tab-close]:focus-visible))
@@ -341,7 +342,8 @@
 }
 
 /* A closed Worktree session's tab (its worktree kept): muted, and still a tab to click, which
-   starts a new session in the worktree. Its trash can sits where the X does. */
+   starts a new session in the worktree. Its trash can sits where the X does and always shows, so
+   the tab reads as a kept worktree rather than a session. */
 [data-dev-session-tab-closed] [data-slot='tabs-trigger'] {
   color: var(--muted-foreground);
 }

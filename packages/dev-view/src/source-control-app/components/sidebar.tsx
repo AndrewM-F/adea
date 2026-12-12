@@ -173,7 +173,7 @@ function ProjectRow(props: {
           when={!props.row.remote}
           fallback={
             props.row.local ? (
-              <FolderGit2 class="dev-scm-remote-mark" aria-label="On this device" />
+              <FolderGit2 class="dev-scm-remote-mark" aria-label="On this computer" />
             ) : (
               <CloudDownload class="dev-scm-remote-mark" aria-label="Not cloned yet" />
             )

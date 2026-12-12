@@ -21,7 +21,7 @@ export type WorkspaceLeadPresentation = Readonly<{
 }>
 
 const LOCATIONS: Readonly<Record<string, string>> = {
-  local_device: 'This device',
+  local_device: 'This computer',
 }
 const HARNESSES: Readonly<Record<string, string>> = {
   pi: 'Pi',
@@ -31,7 +31,7 @@ const HARNESSES: Readonly<Record<string, string>> = {
 
 const UNKNOWN_PLACEMENT: WorkspaceLeadPlacement = {
   state: 'unknown',
-  label: 'Not chosen yet: no device is set to run this workspace’s lead.',
+  label: 'Not chosen yet: no machine is set to run this workspace’s lead.',
 }
 
 /** Where lead work runs, from the inventory's bound target only: "This device · Pi durable 1.1". */

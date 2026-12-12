@@ -22,9 +22,14 @@ import {
   parseWorkStatus,
   sandboxCapability,
   sandboxCapabilityState,
+  sandboxHasHarness,
   sandboxName,
   type DockerSandboxesStatus,
 } from '../shell/src/dev-runtime/execution/sandbox/provider'
+import {
+  resetTerminalAppearance,
+  setTerminalAppearance,
+} from '../shell/src/dev-runtime/terminal/terminal-appearance'
 import { createSbxRunner, sbxChildEnv } from '../shell/src/dev-runtime/execution/sandbox/sbx'
 import {
   fileSandboxStore,
@@ -574,6 +579,8 @@ describe('panes, survival and a Docker Sandboxes restart', () => {
       'TERM=xterm-256color',
       '-e',
       'COLORTERM=truecolor',
+      '-e',
+      'TERM_PROGRAM=Adea',
       '-w',
       base,
       name,
@@ -602,6 +609,42 @@ describe('panes, survival and a Docker Sandboxes restart', () => {
     expect(restarted.state).toBe('ready')
     expect(restarted.generation).toBeGreaterThan(context.generation)
     expect(await made.status(restarted)).toEqual({ state: 'running', lostPanes: [] })
+  })
+
+  // Dec 12 feedback: `ls` in a sandbox pane was plain white. The guest learns what a host shell
+  // learns of its terminal: colour depth, the terminal's name, and whether it is dark or light.
+  test("a pane's guest gets the terminal's colour signals, the appearance once it is known", async () => {
+    const { made, base } = provider()
+    const context = await made.prepare(request(base))
+    const passed = (args: readonly string[]) =>
+      args.filter((_, index) => args[index - 1] === '-e' && index < args.indexOf('-w'))
+    resetTerminalAppearance()
+    expect(passed(made.paneLaunch(context, 'pane-1').args)).toEqual([
+      'TERM=xterm-256color',
+      'COLORTERM=truecolor',
+      'TERM_PROGRAM=Adea',
+    ])
+    setTerminalAppearance('dark')
+    expect(passed(made.paneLaunch(context, 'pane-2').args)).toContain('COLORFGBG=15;0')
+    setTerminalAppearance('light')
+    expect(passed(made.paneLaunch(context, 'pane-3').args)).toContain('COLORFGBG=0;15')
+    resetTerminalAppearance()
+  })
+
+  // A new session's default harness launches in its sandbox only when the sandbox has it.
+  test('a sandbox has the harnesses of its kits, and Pi, which the guest fetches', async () => {
+    const { made, base } = provider()
+    const kits = ['docker.io/sbx/claude-mixin:latest']
+    await made.prepare(request(base, { kits }))
+    expect(made.hasHarness('session-1', 'claude-code')).toBe(true)
+    expect(made.hasHarness('session-1', 'codex')).toBe(false)
+    expect(made.hasHarness('session-1', 'pi')).toBe(true)
+    expect(made.hasHarness('session-1', undefined)).toBe(false)
+    expect(made.hasHarness('session-unknown', 'claude-code')).toBeUndefined()
+    expect(sandboxHasHarness(['docker.io/sbx/codex-mixin@sha256:' + 'a'.repeat(64)], 'codex')).toBe(
+      true
+    )
+    expect(sandboxHasHarness([], 'gemini')).toBe(false)
   })
 
   // #336 Ubuntu run: right after `sbx run -d` the host's `sandbox-<name>` remote is not ready
@@ -1044,6 +1087,8 @@ describe('device answers (sbx 0.55.0) and the Dev view seams', () => {
       'TERM=xterm-256color',
       '-e',
       'COLORTERM=truecolor',
+      '-e',
+      'TERM_PROGRAM=Adea',
       '-w',
       base,
       '-e',
@@ -1058,6 +1103,8 @@ describe('device answers (sbx 0.55.0) and the Dev view seams', () => {
       'ADEA_SHELL_LOGIN=1',
       '-e',
       'ADEA_SHELL_BANNER_NOWRAP=1',
+      '-e',
+      'ADEA_SHELL_COLORS=1',
       name,
       'bash',
       '--init-file',

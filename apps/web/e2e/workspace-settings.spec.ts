@@ -283,12 +283,12 @@ test('Device sync on the web is a read-only note that sync runs in the desktop a
 }) => {
   await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
-  const tab = dialog.getByRole('tab', { name: 'Device sync', exact: true })
+  const tab = dialog.getByRole('tab', { name: 'Sync', exact: true })
   await tab.click()
-  await expectTabControlsPanel(page, tab, 'Device sync')
-  const panel = settingsPanel(page, 'Device sync')
+  await expectTabControlsPanel(page, tab, 'Sync')
+  const panel = settingsPanel(page, 'Sync')
   await expect(panel).toContainText('Runs in Adea Desktop')
-  await expect(panel).toContainText('Encrypted on your devices')
+  await expect(panel).toContainText('Encrypted on your machines')
   await expect(panel.getByRole('switch')).toHaveCount(0)
   // Only the help icons are buttons here.
   await expect(
@@ -301,10 +301,8 @@ test('Device sync without a reachable desktop shell says its status is unavailab
 }) => {
   await openSettingsHarness(page, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
-  await dialog.getByRole('tab', { name: 'Device sync', exact: true }).click()
-  await expect(settingsPanel(page, 'Device sync')).toContainText(
-    "Sync status isn't available right now."
-  )
+  await dialog.getByRole('tab', { name: 'Sync', exact: true }).click()
+  await expect(settingsPanel(page, 'Sync')).toContainText("Sync status isn't available right now.")
 })
 
 test('the Input & notifications section renders without the app sound providers', async ({
@@ -373,7 +371,7 @@ test('an uncertain native settings write can be checked before another save', as
   const mentions = dialog.getByRole('switch', { name: 'Approval needed' })
   await mentions.press('Space')
   const outcomeCheck = dialog.locator('[data-slot="settings-save-outcome-check"]')
-  await expect(outcomeCheck).toContainText('The save may or may not have reached this device.')
+  await expect(outcomeCheck).toContainText('The save may or may not have reached this computer.')
   await expect(outcomeCheck.getByRole('button', { name: 'Check saved settings' })).toBeVisible()
   await expect(dialog).toBeVisible()
   await expect(mentions).toBeEnabled()
@@ -400,7 +398,7 @@ test('missing desktop bridge degrades private health and offers no System Settin
   await expect(dialog).toBeVisible()
   await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
   await expect(settingsPanel(page, 'Privacy & data')).toContainText(
-    'Unavailable in this app or on this device.'
+    'Unavailable in this app or on this computer.'
   )
   await dialog.getByRole('tab', { name: 'Permissions', exact: true }).click()
   const pane = dialog.getByRole('region', { name: 'macOS permissions' })
@@ -1282,5 +1280,5 @@ test('a harness row names no account: keys are picked under Providers', async ({
   const panel = settingsPanel(page, 'Harnesses')
   await expect(panel.locator('[data-harness-id="claude-code"]')).toBeVisible()
   await expect(panel.getByRole('combobox', { name: /^Account for / })).toHaveCount(0)
-  await expect(panel.getByText('Use device default')).toHaveCount(0)
+  await expect(panel.getByText('Use computer default')).toHaveCount(0)
 })

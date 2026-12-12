@@ -362,6 +362,11 @@ type DevNavSourceControl = Readonly<{
   worktrees: boolean
   /** The GitButler branch the runtime created for each live session. */
   sessionBranches: readonly GitButlerSessionBranch[]
+  /**
+   * Worktrees whose session tab was closed with the worktree kept. With Worktrees OFF a worktree
+   * has no row of its own, so each of these is listed while no live session works in it.
+   */
+  keptWorktrees?: readonly string[]
 }>
 
 const SESSION_LEAF_PREFIX = 'session:'
@@ -690,6 +695,32 @@ function checkoutSessionLeaves(
       ...localHostOf(input),
     })
   })
+
+  // A Worktree session's own worktree whose tab was closed with the worktree kept: a row of its
+  // own while no live session works there, so its tab stays and a click starts a session in it.
+  const kept = new Set(sourceControl.keptWorktrees ?? [])
+  listed
+    .filter(
+      (record) =>
+        kept.has(record.id) &&
+        record.kind === 'managed' &&
+        !liveSessions.some((session) => session.worktreeId === record.id)
+    )
+    .forEach((record, index) => {
+      targets.set(record.id, { leafId: record.id, projectId, worktree: record, sessions: [] })
+      const branchRef = record.branchRef ?? record.headRef
+      leaves.push({
+        id: record.id,
+        kind: 'worktree',
+        projectId: rowId,
+        worktreeId: record.id,
+        ...(record.title ? { title: record.title } : {}),
+        ...(branchRef ? { branchRef: displayBranch(branchRef) } : {}),
+        status: 'idle',
+        lastActivityAt: orderTimestamp(liveSessions.length + index),
+        ...localHostOf(input),
+      })
+    })
 
   if (primary) {
     targets.set(primary.id, {

@@ -145,3 +145,45 @@ test('a harness permission request answers in place, and leaves once the host dr
   expect(button('Approve: Edit src/app.ts')).toBeUndefined()
   expect(document.body.textContent ?? '').toContain('All clear')
 })
+
+const asker = (id: string, who: string, extra: object = {}) => ({
+  id,
+  who,
+  title: `${who} asks`,
+  choices: [],
+  ...extra,
+})
+const entry = (id: string) => document.querySelector(`[data-notification="${id}"]`)
+
+test('each item shows who asks: its harness logo, Octy for the lead, else an initial', async () => {
+  dispose = render(
+    () => (
+      <NotificationsSheet
+        open
+        onOpenChange={() => undefined}
+        now={NOW}
+        items={[
+          asker('session:s1', 'Pi', { harnessId: 'pi' }),
+          asker('harness-approval:r1:q1', 'Claude Code', { harnessId: 'claude-code' }),
+          asker('lead:d1:a1', 'Lead', { lead: true }),
+          asker('relay:r1', 'Sam'),
+        ]}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(
+    entry('session:s1')?.querySelector('[data-harness-tile]')?.getAttribute('data-harness-tile')
+  ).toBe('pi')
+  expect(
+    entry('harness-approval:r1:q1')
+      ?.querySelector('[data-harness-tile]')
+      ?.getAttribute('data-harness-tile')
+  ).toBe('claude-code')
+  expect(entry('lead:d1:a1')?.querySelector('[data-notification-octy]')).not.toBeNull()
+  expect(entry('lead:d1:a1')?.querySelector('[data-harness-tile]')).toBeNull()
+  const relay = entry('relay:r1')
+  expect(relay?.querySelector('[data-harness-tile], [data-notification-octy]')).toBeNull()
+  expect(relay?.querySelector('[aria-hidden="true"]')?.textContent).toBe('S')
+})

@@ -88,6 +88,11 @@ export type SandboxSessions = Readonly<{
   /** One guest read, answered as the read it stands for. */
   guest(sessionId: string, request: SandboxGuestRequest): Promise<unknown>
   isSandboxSession(sessionId: string): boolean
+  /**
+   * Whether the session's sandbox has the harness of `family`, once the sandbox is made; undefined
+   * when not known.
+   */
+  hasHarness(sessionId: string, family: string | undefined): Promise<boolean | undefined>
 }>
 
 function devError(code: DevError['code'], message: string, retryable = false): DevError {
@@ -338,6 +343,13 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
 
     isSandboxSession(sessionId) {
       return input.session(sessionId)?.executionMode === 'sandbox'
+    },
+
+    async hasHarness(sessionId, family) {
+      if (input.session(sessionId)?.executionMode !== 'sandbox') return undefined
+      // Its kits are known once the sandbox is made.
+      await pending.get(sessionId)
+      return input.provider.hasHarness(sessionId, family)
     },
   }
 }

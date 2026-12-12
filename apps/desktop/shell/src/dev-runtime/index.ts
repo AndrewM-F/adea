@@ -1316,6 +1316,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           // A Sandbox session's terminals are panes in its guest (adea#329), never host shells.
           sandbox: {
             isSandboxSession: (id) => sandboxSessions?.isSandboxSession(id) === true,
+            hasHarness: async (id, family) => sandboxSessions?.hasHarness(id, family),
             launch: (id, terminalId, live, wrapper) => {
               if (!sandboxSessions)
                 return Promise.reject({

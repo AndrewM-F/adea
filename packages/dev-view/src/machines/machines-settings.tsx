@@ -9,6 +9,7 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import type { AdeaInstall } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '../platform'
 import type { DevUtilityContext } from '../utility-context'
 import { ControlLinksSection, SshMachineGrantsSection } from './control-links'
@@ -44,6 +45,8 @@ export function MachinesSettings(props: {
   frame?: ((parts: MachinesSettingsParts) => JSX.Element) | undefined
   /** Rows the frame draws itself, left out of the directory's. */
   hideEntry?: ((entry: DirectoryEntry) => boolean) | undefined
+  /** The install of Adea this computer runs (this app and its version), for its row's chip. */
+  thisInstall?: AdeaInstall | undefined
 }) {
   const unavailable = () =>
     props.frame ? (
@@ -60,6 +63,7 @@ export function MachinesSettings(props: {
             onOpenMachinePage={props.onOpenMachinePage}
             frame={props.frame}
             hideEntry={props.hideEntry}
+            thisInstall={props.thisInstall}
           />
         </Show>
       )}
@@ -127,6 +131,7 @@ function MachinesSettingsBody(props: {
   onOpenMachinePage?: ((machineId: string, page: MachinePage) => void) | undefined
   frame?: ((parts: MachinesSettingsParts) => JSX.Element) | undefined
   hideEntry?: ((entry: DirectoryEntry) => boolean) | undefined
+  thisInstall?: AdeaInstall | undefined
 }) {
   const after = () => <ControlLinksSection context={() => settingsContext(props.runtime)} />
   return (
@@ -142,6 +147,7 @@ function MachinesSettingsBody(props: {
             }
           : {})}
         {...(props.hideEntry ? { hideEntry: props.hideEntry } : {})}
+        thisInstall={props.thisInstall}
       />
       <Show when={!props.frame}>{after()}</Show>
     </>

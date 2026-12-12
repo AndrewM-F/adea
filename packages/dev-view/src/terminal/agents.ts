@@ -24,6 +24,8 @@ const AGENTS: Readonly<Record<string, CliAgent>> = {
   kilocode: { id: 'kilo', name: 'Kilo Code' },
   kimi: { id: 'kimi', name: 'Kimi CLI' },
   'kiro-cli': { id: 'kiro', name: 'Kiro' },
+  // The chat process `kiro-cli` starts in the headless bundle: what the terminal's foreground names.
+  'kiro-cli-chat': { id: 'kiro', name: 'Kiro' },
   // Kiro Crew's CLI (`kirocrew chat`), an inline REPL under Kiro's mark.
   kirocrew: { id: 'kiro', name: 'Kiro Crew' },
   'kiro-crew': { id: 'kiro', name: 'Kiro Crew' },
@@ -45,6 +47,13 @@ export function cliAgentForHarness(family: string, displayName?: string): CliAge
       name: displayName ?? family,
     }
   )
+}
+
+/** The agent a harness's person-facing name stands for (`Pi`, `Claude Code`); undefined if none. */
+export function cliAgentNamed(name: string | undefined): CliAgent | undefined {
+  const wanted = name?.trim().toLowerCase()
+  if (!wanted) return undefined
+  return Object.values(AGENTS).find((agent) => agent.name.toLowerCase() === wanted)
 }
 
 /**
@@ -178,6 +187,22 @@ export function commandProgramName(line: string): string | undefined {
     return name || undefined
   }
   return undefined
+}
+
+/**
+ * The agent a process is, by the name the terminal's foreground reports for it (a bare executable
+ * name, at most a path): `kiro-cli-chat`, `devin`, `claude`. Undefined for any other process,
+ * including the interpreters and shells that only host one.
+ */
+export function cliAgentOfProcess(name: string | undefined): CliAgent | undefined {
+  const bare = name
+    ?.trim()
+    .split(/[\\/]/)
+    .pop()
+    ?.toLowerCase()
+    .replace(/\.exe$/, '')
+  if (!bare) return undefined
+  return Object.hasOwn(AGENTS, bare) ? AGENTS[bare] : undefined
 }
 
 /** The agent a command line starts; undefined for any other command. */
@@ -320,9 +345,21 @@ export function runningCliAgent(input: {
   /** The shell wrapper reports commands (prompt, start, finish) in this terminal. */
   shellReports: boolean
   program?: CliAgent
+  /**
+   * The process in the terminal's foreground (Herdr Core's report), which names an agent the
+   * command line does not: an alias or function (`k` for `kiro-cli`), a launcher that hands over
+   * to another process (`kiro-cli` to `kiro-cli-chat`), or a shell that reports no commands.
+   */
+  foreground?: string
 }): CliAgent | undefined {
   const running = input.block?.state === 'running'
-  const detected = running && input.block?.command ? detectCliAgent(input.block.command) : undefined
+  const fromForeground =
+    input.foreground && (running || !input.shellReports)
+      ? cliAgentOfProcess(input.foreground)
+      : undefined
+  const detected =
+    (running && input.block?.command ? detectCliAgent(input.block.command) : undefined) ??
+    fromForeground
   if (!input.program) return detected
   if (!input.shellReports || input.block === undefined) return input.program
   return running ? (detected ?? input.program) : undefined

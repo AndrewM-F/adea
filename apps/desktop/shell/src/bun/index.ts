@@ -994,6 +994,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
     list: relayApprovals.list,
     answer: relayApprovals.answer,
     pendingEnrollment: (workspaceId) => piDevice.pendingEnrollment(workspaceId),
+    thisDevice: (workspaceId) => piDevice.thisDevice(workspaceId),
     retryEnrollment: (workspaceId) => piDevice.retryEnrollment(workspaceId),
     setDeviceManager: async (workspaceId, deviceId, manage) => {
       const result = await piDevice.setDeviceManager(workspaceId, deviceId, manage)

@@ -40,6 +40,7 @@ import type {
   RelayApprovalService,
   RelayManagerChoice,
   RelayPendingEnrollment,
+  RelayThisDevice,
 } from './platform'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
@@ -53,6 +54,36 @@ const HELP = 'Machines paired with this workspace: Adea Desktop and Adea Server.
 /** The Add machine sheet's "Adea Connect" way in scrolls here (dev-view machines-pane.tsx). */
 const PAIRED_SECTION_ID = 'machines-paired'
 const ENROLLMENT_RENEWAL_NOTICE_MS = 10_000
+
+/** Adea Desktop or Adea Server, and its version. */
+export type RuntimeNodeInstall = Readonly<{ kind: 'desktop' | 'server'; version: string }>
+
+/** The install chip's words: `Adea Desktop v0.170.0`. */
+export function runtimeNodeInstallLabel(
+  install: RuntimeNodeInstall | undefined
+): string | undefined {
+  if (!install?.version) return undefined
+  const version = install.version.startsWith('v') ? install.version : `v${install.version}`
+  return `${install.kind === 'server' ? 'Adea Server' : 'Adea Desktop'} ${version}`
+}
+
+/**
+ * Whether a node is this computer: its Dev scope's node, or the node its own pairing names (by
+ * runtime node id or relay device id). Ids only; a host name never decides it.
+ */
+export function isThisComputerNode(
+  node: Pick<ApiRuntimeNode, 'id' | 'controlPlaneRuntimeNodeRefId'>,
+  ids: Readonly<{ thisNodeId?: string | undefined; device?: RelayThisDevice | null | undefined }>
+): boolean {
+  if (ids.thisNodeId !== undefined && node.id === ids.thisNodeId) return true
+  const device = ids.device
+  if (!device) return false
+  return (
+    node.id === device.runtimeNodeId ||
+    (node.controlPlaneRuntimeNodeRefId !== null &&
+      node.controlPlaneRuntimeNodeRefId === device.deviceId)
+  )
+}
 
 /** The workspace's machines as rows of the Your machines table (see `frame`). */
 export type RuntimeNodeRows = Readonly<{
@@ -103,8 +134,18 @@ export default function RuntimeNodesPane(props: {
   frame?: (parts: RuntimeNodeRows) => JSX.Element
   /** This computer's runtime node id (its Dev scope's), drawn as This computer. */
   thisNodeId?: string
-  /** Whether this computer's node is listed, so the directory leaves out its own This computer row. */
-  onSelfNode?: (listed: boolean) => void
+  /**
+   * Desktop-only: this computer's own pairing ids, so its node is drawn as This computer even when
+   * the Dev scope is not bound to it (a signed-in desktop pairs through its Pi host).
+   */
+  thisDevice?: RelayApprovalService['thisDevice']
+  /** The install of Adea this computer runs, for its row's install chip. */
+  thisInstall?: RuntimeNodeInstall
+  /**
+   * This computer's node id once it is listed (undefined while not), so the directory leaves out
+   * its own This computer row and any other row for the same machine.
+   */
+  onSelfNode?: (nodeId: string | undefined) => void
   /** A machine's Execution and Agents links, by its machine page id (`local`, `device:<node>`). */
   pageLinks?: (machineId: string, title: string) => JSX.Element
   workspaceId: string
@@ -152,6 +193,8 @@ export default function RuntimeNodesPane(props: {
             selfApprovesRelaySession={props.selfApprovesRelaySession === true}
             frame={props.frame}
             thisNodeId={props.thisNodeId}
+            thisDevice={props.thisDevice}
+            thisInstall={props.thisInstall}
             onSelfNode={props.onSelfNode}
             pageLinks={props.pageLinks}
             workspaceId={current.workspaceId}
@@ -165,8 +208,8 @@ export default function RuntimeNodesPane(props: {
 /** Shown before revoking the workspace's first machine, whose key every machine pins. */
 export const GENESIS_REVOKE_WARNING =
   'This is the first machine of this workspace, and every machine trusts its key. Machines that ' +
-  'already have the device list stop trusting it once it is revoked, but a machine paired later ' +
-  'trusts it until it gets the list. If this machine was lost or stolen, set the workspace up ' +
+  'already have the machine list stop trusting it once it is revoked, but a machine paired later ' +
+  'trusts it until it gets the list. If that machine was lost or stolen, set the workspace up ' +
   'again from another machine.'
 
 /** What the manager choice shows about one of the person's machines. */
@@ -216,8 +259,8 @@ function ManagerChoiceSection(props: {
     if (blocked()) return 'Update ADEA on the marked machines, or uncheck them.'
     const count = chosen().size
     const total = props.choice.candidates.length
-    if (count === 0) return 'Only this machine will manage devices.'
-    return `${count} of ${total} will manage devices with this one.`
+    if (count === 0) return 'Only this computer will manage machines.'
+    return `${count} of ${total} will manage machines with this one.`
   }
   async function confirm() {
     if (saving() || blocked()) return
@@ -233,7 +276,7 @@ function ManagerChoiceSection(props: {
   }
   return (
     <SettingsSection
-      title="Who manages devices"
+      title="Who manages machines"
       help="Managers approve and remove machines and sessions. Choose which of your machines can do this besides this one."
       bodyLayout="content"
       data-manager-choice
@@ -299,8 +342,18 @@ function RuntimeNodesContent(props: {
   frame?: (parts: RuntimeNodeRows) => JSX.Element
   /** This computer's runtime node id (its Dev scope's), drawn as This computer. */
   thisNodeId?: string
-  /** Whether this computer's node is listed, so the directory leaves out its own This computer row. */
-  onSelfNode?: (listed: boolean) => void
+  /**
+   * Desktop-only: this computer's own pairing ids, so its node is drawn as This computer even when
+   * the Dev scope is not bound to it (a signed-in desktop pairs through its Pi host).
+   */
+  thisDevice?: RelayApprovalService['thisDevice']
+  /** The install of Adea this computer runs, for its row's install chip. */
+  thisInstall?: RuntimeNodeInstall
+  /**
+   * This computer's node id once it is listed (undefined while not), so the directory leaves out
+   * its own This computer row and any other row for the same machine.
+   */
+  onSelfNode?: (nodeId: string | undefined) => void
   /** A machine's Execution and Agents links, by its machine page id (`local`, `device:<node>`). */
   pageLinks?: (machineId: string, title: string) => JSX.Element
   workspaceId: string
@@ -489,17 +542,32 @@ function RuntimeNodesContent(props: {
       Refresh
     </Button>
   )
-  /** This computer's own node: the runtime node the window's Dev scope is bound to. */
+  // This computer's own pairing, read once: the node it names is This computer's row.
+  const [thisDevice, setThisDevice] = createSignal<RelayThisDevice | null>(null)
+  onSettled(() => {
+    const read = props.thisDevice
+    if (!read) return
+    let mounted = true
+    void read(props.workspaceId)
+      .then((device) => {
+        if (mounted) setThisDevice(device)
+      })
+      .catch(() => undefined)
+    return () => {
+      mounted = false
+    }
+  })
+  /** This computer's own node: the Dev scope's, or the one this computer paired as. */
   const isSelf = (node: ApiRuntimeNode) =>
-    props.thisNodeId !== undefined && node.id === props.thisNodeId
+    isThisComputerNode(node, { thisNodeId: props.thisNodeId, device: thisDevice() })
   const selfNode = () => inventory()?.nodes.find(isSelf)
   const otherNodes = () => (inventory()?.nodes ?? []).filter((node) => !isSelf(node))
   createEffect(
-    () => selfNode() !== undefined,
+    () => selfNode()?.id,
     // Braced: an effect's return value is its cleanup, and the setter behind onSelfNode returns
     // the value it stored.
-    (found) => {
-      props.onSelfNode?.(found)
+    (nodeId) => {
+      props.onSelfNode?.(nodeId)
     }
   )
   const inventoryNotices = () => (
@@ -533,11 +601,20 @@ function RuntimeNodesContent(props: {
         ? undefined
         : lastSeenCopy(machine()?.lastSeenAt ?? node.lastSeenAt ?? null, new Date(now()))
     const proof = () => nodeProofState(node, now())
+    // This computer knows its own install and version; another machine's are what it paired with.
+    const install = () =>
+      runtimeNodeInstallLabel(
+        self && props.thisInstall
+          ? props.thisInstall
+          : node.install
+            ? { kind: node.install, version: node.softwareVersion }
+            : undefined
+      )
     const detail = () =>
       [
         self ? node.displayName : undefined,
         platformName(node.platform),
-        `v${node.softwareVersion}`,
+        install() ? undefined : `v${node.softwareVersion}`,
         seen(),
         proof() === 'Recent proof' ? undefined : proof(),
       ]
@@ -561,6 +638,9 @@ function RuntimeNodesContent(props: {
                 {role()!.label}
               </Badge>
             </Show>
+            {/* The same chips as the directory's rows: how it is connected, and its install. */}
+            <Badge variant="outline">Adea Connect</Badge>
+            <Show when={install()}>{(label) => <Badge variant="outline">{label()}</Badge>}</Show>
           </>
         }
         actions={
@@ -757,11 +837,11 @@ function RuntimeNodesContent(props: {
       </Show>
       <Show when={enrollment()}>
         {(pending) => (
-          <SettingsSection title="This machine">
+          <SettingsSection title="This computer">
             <SettingsRow
               label={
                 pending().denied
-                  ? 'Denied on another of your devices'
+                  ? 'Denied on another of your machines'
                   : enrollmentExpired()
                     ? 'Code expired, asking again'
                     : 'Waiting for approval'

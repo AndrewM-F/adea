@@ -438,7 +438,7 @@ describe('where New session starts', () => {
     expect(modeItem('local')?.textContent).not.toContain('(default)')
     const sandbox = modeItem('sandbox')!
     expect(sandbox.getAttribute('aria-disabled')).toBe('true')
-    expect(sandbox.textContent).toContain('Sandboxes are not available on this machine yet.')
+    expect(sandbox.textContent).toContain('Sandboxes are not available on this computer yet.')
     // Local for this session only: the session starts on the project's own checkout.
     await press(modeItem('local'))
     expect(created(bodies)).toEqual([])
@@ -688,7 +688,7 @@ describe('project rows on their machines (adea#326)', () => {
     await mountRowActions(PROJECT)
     await press(inRow(PROJECT, '[data-dev-new-session-menu]'))
     expect(modeItem('sandbox')?.textContent).toContain(
-      'Sandboxes are not available on this machine yet.'
+      'Sandboxes are not available on this computer yet.'
     )
     await press(document.querySelector('[data-dev-new-session-settings]'))
     expect(machineSettingsTarget()).toBe('local')

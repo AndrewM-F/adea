@@ -18,6 +18,7 @@ const { createSignal } = await import('solid-js')
 const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
 const { setDevSessionLayout } = await import('../src/layout/session-layout')
 const { DEV_NAV_MARKS_STORAGE_KEY } = await import('../src/sidebar/nav-marks')
+const { sessionLeafId } = await import('../src/sidebar/dev-nav-model')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -35,7 +36,14 @@ const settleLong = async () => {
   for (let tick = 0; tick < 30; tick += 1) await settle()
 }
 
-type RuntimeOptions = { worktreeArchived?: boolean; dirty?: boolean }
+type RuntimeOptions = {
+  worktreeArchived?: boolean
+  dirty?: boolean
+  /** GitButler with Worktrees OFF: each session is a row of its own, over the main checkout. */
+  worktreesOff?: boolean
+  /** A session made before execution modes: the host records no mode, and no agent was prompted. */
+  legacy?: boolean
+}
 
 /**
  * A runtime listing the checkout and the session's own worktree. Archiving the session archives
@@ -49,6 +57,7 @@ function fakeRuntime(options: RuntimeOptions = {}) {
     sessionArchived: false,
     sessionGeneration: 1,
     worktreeDeleted: false,
+    sessionCount: 1,
   }
   const worktree = () => ({
     id: 'wt-1',
@@ -67,6 +76,20 @@ function fakeRuntime(options: RuntimeOptions = {}) {
     const ok = (value: unknown) => ({ ...base, ok: true, value }) as DevReply
     const body = command.body as Record<string, unknown>
     switch (command.operation) {
+      case 'dev.gitbutler.status':
+        return ok({
+          gitbutler: { state: 'missing' },
+          testedVersion: '0.23.2',
+          downloadMb: 60,
+          install: { state: 'idle' },
+          worktrees: options.worktreesOff !== true,
+          worktreesLocked: false,
+          consent: 'accepted',
+          sessionBranches: [],
+        })
+      case 'dev.session.create':
+        state.sessionCount += 1
+        return ok({ id: `ses-${state.sessionCount}`, generation: 1 })
       case 'dev.worktree.list': {
         const items: unknown[] = [
           {
@@ -103,7 +126,7 @@ function fakeRuntime(options: RuntimeOptions = {}) {
         return ok({
           id: 'ses-1',
           generation: state.sessionGeneration,
-          executionMode: 'worktree',
+          ...(options.legacy ? {} : { executionMode: 'worktree' }),
           hasActivity: false,
         })
       case 'dev.session.archive':
@@ -162,7 +185,7 @@ async function mountSidebar(options: RuntimeOptions = {}) {
     worktreeId: 'wt-1',
     state: 'active' as const,
     generation: 1,
-    executionMode: 'worktree' as const,
+    ...(options.legacy ? {} : { executionMode: 'worktree' as const }),
   }
   // The projection: the session leaves the live list once it is archived.
   const [sessions, setSessions] = createSignal([session])
@@ -304,6 +327,48 @@ describe('closing a Worktree session tab keeps its worktree', () => {
     await settleLong()
     expect(view.names()).toContain('dev.session.archive')
     expect(view.errors).toEqual([])
+    view.dispose()
+  })
+
+  test('a session made before execution modes is archived, never deleted with its worktree', async () => {
+    const view = await mountSidebar({ legacy: true })
+    view.tabs()?.closeSelected()
+    await settleLong()
+    // Deleting the session would remove its worktree's folder from disk.
+    expect(view.names()).not.toContain('dev.session.delete')
+    expect(view.state.worktreeDeleted).toBe(false)
+    expect(view.tabsMount.querySelector('[data-dev-session-tab-closed]')).not.toBeNull()
+    view.dispose()
+  })
+})
+
+describe('with Worktrees OFF (GitButler), a Worktree session tab closes the same way', () => {
+  // Andrew, Dec 12: closing a worktree tab still looked like it cleaned the worktree up. With
+  // Worktrees OFF each session is a row of its own (`session:<id>`), and those were archived with
+  // their worktree: the tab went and no row was left to start a session in again.
+  test('the tab stays muted as the worktree, and a click starts a session there', async () => {
+    const view = await mountSidebar({ worktreesOff: true })
+    const tabIds = [...view.tabsMount.querySelectorAll('[data-dev-session-tab]')].map((tab) =>
+      tab.getAttribute('data-dev-session-tab')
+    )
+    expect(tabIds).toEqual([sessionLeafId('ses-1')])
+    expect(view.tabs()?.closeSelected()).toBe(true)
+    await settleLong()
+    expect(view.names()).toContain('dev.session.archive')
+    expect(view.names()).toContain('dev.worktree.unarchive')
+    expect(view.names()).not.toContain('dev.session.delete')
+    expect(view.state.worktreeArchived).toBe(false)
+    expect(view.errors).toEqual([])
+    const wrap = view.tabsMount.querySelector('[data-dev-session-tab-closed]')
+    expect(wrap?.querySelector('[data-dev-session-tab="wt-1"]')).not.toBeNull()
+    expect(wrap?.querySelector('[data-dev-session-tab-delete-worktree="wt-1"]')).not.toBeNull()
+    const trigger = wrap!.querySelector<HTMLElement>('[data-dev-session-tab="wt-1"]')!
+    trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    trigger.click()
+    await settleLong()
+    const create = view.operations.find((command) => command.operation === 'dev.session.create')
+    expect((create?.body as { worktreeId?: string } | undefined)?.worktreeId).toBe('wt-1')
     view.dispose()
   })
 })

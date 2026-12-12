@@ -53,8 +53,8 @@ describe('searching settings', () => {
 
   test('a section name counts only when it contains the query', () => {
     const entry = settingsSearchEntries.find(({ id }) => id === 'device-sync.storage')!
-    expect(scoreSetting('device sync', entry)).toBe(20)
-    expect(scoreSetting('dvsync', entry)).toBe(0)
+    expect(scoreSetting('sync', entry)).toBe(20)
+    expect(scoreSetting('snyc', entry)).toBe(0)
   })
 
   test('nothing matches gibberish or an empty query', () => {

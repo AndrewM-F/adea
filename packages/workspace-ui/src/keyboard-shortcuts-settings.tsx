@@ -108,7 +108,7 @@ export function KeyboardShortcutsSettings() {
           return (
             <SettingsSection
               title={shortcutScopeLabels[section().scope]}
-              help="Saved on this device only. Press Escape to cancel a change."
+              help="Saved on this computer only. Press Escape to cancel a change."
               action={
                 section().scope === sections()[0]?.scope && anyChanged() ? (
                   <Button

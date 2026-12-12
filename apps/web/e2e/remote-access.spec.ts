@@ -201,7 +201,7 @@ test.describe('approvals', () => {
     await expect(page.getByRole('heading', { name: 'Approvals', level: 1 })).toBeVisible()
     await expect(page.getByText('Personal', { exact: true })).toBeVisible()
     await expect(page.getByRole('status').filter({ hasText: 'Not approved' })).toBeVisible()
-    await page.getByRole('button', { name: 'Ask my devices' }).click()
+    await page.getByRole('button', { name: 'Ask my machines' }).click()
     await expect(page.getByRole('button', { name: 'Ask again' })).toBeVisible()
     expect(asked).toHaveLength(1)
     // Nothing waits to be decided from a browser that cannot open the machine's requests.

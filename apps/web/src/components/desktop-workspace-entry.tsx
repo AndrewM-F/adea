@@ -127,6 +127,8 @@ declare const __ADEA_DEVELOPER_APP__: boolean | undefined
 const developerApp = typeof __ADEA_DEVELOPER_APP__ !== 'undefined' && __ADEA_DEVELOPER_APP__
 /** How often Adea (Dev) looks for new commits on origin/main for the updates badge. */
 const DEV_MAIN_CHECK_MS = 10 * 60_000
+// One reader of this computer's models for the window: `services()` is rebuilt on every read.
+const desktopThisMachineModels = createDesktopThisMachineModels()
 /** Adea (Dev)'s updates badge: on while origin/main has commits the checkout lacks. */
 const checkMainForUpdates = () =>
   void devPullStatus()
@@ -1105,7 +1107,7 @@ function DesktopWorkspace(props: {
     // Signed in, the window drives the workspace's other machines (a VPS) over the relay.
     selfRelaySession: desktopSelfRelaySession,
     // Settings › Machines › Octy reads this computer's models when no machine is connected.
-    thisMachineModels: createDesktopThisMachineModels(),
+    thisMachineModels: desktopThisMachineModels,
     spendAlert: desktopSpendAlert,
     cortanaMemoryProposals: cortanaMemoryProposals(),
     cortanaAddOn: desktopCortanaAddOn,

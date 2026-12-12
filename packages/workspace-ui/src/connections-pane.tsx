@@ -123,7 +123,7 @@ export function ConnectionsPane(props: {
           expectedVersion: version(),
         }),
       value === DEVICE_DEFAULT_VALUE
-        ? `${host} now uses the device default.`
+        ? `${host} now uses the computer default.`
         : `${host} now uses the selected credential in this workspace.`
     )
 
@@ -171,6 +171,11 @@ export function ConnectionsPane(props: {
     },
     { onReady: () => void load() }
   )
+  const installErrors = () =>
+    preferredHarnesses().flatMap((entry) => {
+      const error = installer.view(entry.id)?.error
+      return error ? [error] : []
+    })
   return (
     <Show
       when={
@@ -185,7 +190,7 @@ export function ConnectionsPane(props: {
               ? 'Harnesses'
               : props.part === 'git'
                 ? 'Git hosting'
-                : 'Device connections'
+                : 'Connections on this computer'
           }
         >
           <Show
@@ -207,6 +212,26 @@ export function ConnectionsPane(props: {
     >
       {(ready) => (
         <>
+          {/* Above the sections, where an update's outcome or an install failure is seen. */}
+          <Show when={notice()}>
+            {(current) => (
+              <Alert
+                variant={current().tone === 'alert' ? 'destructive' : 'default'}
+                role={current().tone === 'alert' ? 'alert' : 'status'}
+              >
+                <AlertDescription>{current().text}</AlertDescription>
+              </Alert>
+            )}
+          </Show>
+          <Show when={showHarnesses() && props.service?.installHarness}>
+            <For each={installErrors()}>
+              {(error) => (
+                <Alert variant="destructive" role="alert" data-slot="harness-install-error">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              )}
+            </For>
+          </Show>
           <Show when={showGit()}>
             <SettingsSection title="Git hosting" help="Used for clone, push and pull requests.">
               <For each={gitHostingRows(ready().snapshot)}>
@@ -227,7 +252,7 @@ export function ConnectionsPane(props: {
           <Show when={showHarnesses()}>
             <SettingsSection
               title="Harnesses"
-              help="Found on this machine. The top one starts new sessions."
+              help="Found on this computer. The top one starts new sessions."
             >
               <Show
                 when={harnessAccountRows(ready().snapshot).length > 0}
@@ -272,18 +297,6 @@ export function ConnectionsPane(props: {
                   )}
                 </For>
                 <div class="flex flex-col gap-2 p-4">
-                  <For
-                    each={preferredHarnesses().flatMap((entry) => {
-                      const error = installer.view(entry.id)?.error
-                      return error ? [error] : []
-                    })}
-                  >
-                    {(error) => (
-                      <p class="text-sm text-destructive" role="alert">
-                        {error}
-                      </p>
-                    )}
-                  </For>
                   <Button
                     type="button"
                     variant="ghost"
@@ -302,16 +315,6 @@ export function ConnectionsPane(props: {
                 />
               </Show>
             </SettingsSection>
-          </Show>
-          <Show when={notice()}>
-            {(current) => (
-              <Alert
-                variant={current().tone === 'alert' ? 'destructive' : 'default'}
-                role={current().tone === 'alert' ? 'alert' : 'status'}
-              >
-                <AlertDescription>{current().text}</AlertDescription>
-              </Alert>
-            )}
           </Show>
         </>
       )}

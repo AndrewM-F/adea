@@ -8,7 +8,7 @@
 // past aliases, shell functions and scripts: `lg` is lazygit, `git commit` opens Vim). Nothing is
 // read from the screen.
 
-import { commandWords, detectCliAgent, type CliAgent } from './agents'
+import { cliAgentOfProcess, commandWords, detectCliAgent, type CliAgent } from './agents'
 
 const app = (id: string, name: string): CliAgent => ({ id, name })
 
@@ -1635,9 +1635,10 @@ export function terminalProgram(input: {
   // A host with no command line of its own (a Sandbox pane at its guest prompt) shows as itself.
   if (HOSTS.has(foreground))
     return fromCommand ?? (input.command ? undefined : programByName(foreground))
-  const fromForeground = programByName(foreground)
-  if (!fromForeground) return fromCommand
   // An agent the command line named stays named for its toolbar's sake.
-  if (fromCommand && detectCliAgent(input.command ?? '')) return fromCommand
-  return fromForeground
+  const commandAgent = input.command ? detectCliAgent(input.command) : undefined
+  if (commandAgent) return commandAgent
+  // An agent in the foreground the command line did not name (an alias, a launcher's own process).
+  const fromForeground = programByName(foreground) ?? cliAgentOfProcess(foreground)
+  return fromForeground ?? fromCommand
 }

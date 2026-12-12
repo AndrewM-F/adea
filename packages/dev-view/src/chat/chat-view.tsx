@@ -63,6 +63,7 @@ import {
   sessionRunRelaunchInput,
   sessionTerminalRun,
   type SessionEndedRun,
+  type SessionRunRecord,
 } from './model/terminal-run'
 import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from './model/usage'
 import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
@@ -155,6 +156,7 @@ export type ChatViewProps = Readonly<{
         | 'createPasteBlockId'
         | 'followUps'
         | 'runState'
+        | 'runs'
         | 'checkpointRestore'
         | 'attachments'
         | 'launch'
@@ -341,9 +343,46 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     generation: generation(),
     ...(props.terminalId !== undefined ? { terminalId: props.terminalId } : {}),
   })
+  // The host's records of the session's runs, read only while the event window has lost the
+  // runs' own facts: the host replays a session's newest 500 events to a stream that opens, so a
+  // long conversation opened again after an app restart no longer holds its run's `run.created`.
+  // Without them chat could not tell the session runs in its terminal: it lost the TUI it drives
+  // (the composer's model controls went, a message went through the host instead) and its log.
+  const [runRecords, setRunRecords] = createSignal<readonly SessionRunRecord[]>([])
+  const windowLostRuns = createMemo(() => {
+    const window = sessionTranscript()
+    return (
+      !window.retention.complete &&
+      !window.events.some(
+        (event) => event.kind === 'run.created' && event.runtimeSessionId === sessionId()
+      )
+    )
+  })
+  createEffect(
+    () => ({
+      lost: windowLostRuns(),
+      model: props.model,
+      runtimeSessionId: sessionId(),
+      generation: generation(),
+    }),
+    ({ lost, model, runtimeSessionId }) => {
+      setRunRecords([])
+      if (!lost || !model?.runs) return
+      let current = true
+      model
+        .runs(runtimeSessionId)
+        .then((records) => {
+          if (current) setRunRecords(records)
+        })
+        .catch(() => undefined)
+      return () => {
+        current = false
+      }
+    }
+  )
   const transcript = createMemo(() => {
     const window = sessionTranscript()
-    const events = sessionRunEvents(window.events, runIdentity())
+    const events = sessionRunEvents(window.events, runIdentity(), runRecords())
     return events === window.events ? window : { ...window, events }
   })
   const paneChat = () => props.terminalId !== undefined
@@ -362,17 +401,20 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   }
   // A harness launched into a terminal has no structured driver: chat says so and points at the
   // terminal, rather than "preparing" for as long as the CLI runs.
-  const terminalRun = createMemo(() => sessionTerminalRun(transcript().events, runIdentity()), {
-    equals: (left, right) =>
-      left?.harnessRunId === right?.harnessRunId &&
-      left?.terminalId === right?.terminalId &&
-      left?.transcript === right?.transcript &&
-      left?.installationId === right?.installationId &&
-      left?.modelId === right?.modelId &&
-      left?.effort === right?.effort &&
-      left?.observedModelId === right?.observedModelId &&
-      left?.observedEffort === right?.observedEffort,
-  })
+  const terminalRun = createMemo(
+    () => sessionTerminalRun(transcript().events, runIdentity(), runRecords()),
+    {
+      equals: (left, right) =>
+        left?.harnessRunId === right?.harnessRunId &&
+        left?.terminalId === right?.terminalId &&
+        left?.transcript === right?.transcript &&
+        left?.installationId === right?.installationId &&
+        left?.modelId === right?.modelId &&
+        left?.effort === right?.effort &&
+        left?.observedModelId === right?.observedModelId &&
+        left?.observedEffort === right?.observedEffort,
+    }
+  )
   const runsInTerminal = createMemo(() => terminalRun() !== undefined)
   // Chat UI for any CLI: the terminal the run lives in stays mounted under this chat, so chat types
   // into it and reads the replies off its screen, whether or not the harness has a structured

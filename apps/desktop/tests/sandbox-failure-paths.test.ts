@@ -253,7 +253,7 @@ describe("a pane's host launch carries nothing from the host", () => {
       expect(launch.argv).toContain(sandboxName('session-1'))
       // Only the terminal's colour settings go in, never anything from the host's environment.
       const passed = launch.argv.filter((_, index) => launch.argv[index - 1] === '-e')
-      expect(passed).toEqual(['TERM=xterm-256color', 'COLORTERM=truecolor'])
+      expect(passed).toEqual(['TERM=xterm-256color', 'COLORTERM=truecolor', 'TERM_PROGRAM=Adea'])
       // The launch adds the telemetry opt-outs and nothing else: no token, key or agent socket.
       expect(launch.env).toEqual(withTelemetryOptOut({}))
       expect(launch.env.SBX_NO_TELEMETRY).toBe('1')

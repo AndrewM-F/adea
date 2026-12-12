@@ -76,9 +76,9 @@ test('an item is from this browser, a named machine, or an honest other device',
   )
   // A key the keyring does not name, or a machine this list no longer has, is never given a name.
   expect(syncedAuthorLabel(item('x', 'files', 'k-unknown'), snapshot, machines)).toBe(
-    'Another device'
+    'Another machine'
   )
-  expect(syncedAuthorLabel(item('x', 'files', 'k-mac'), snapshot, [])).toBe('Another device')
+  expect(syncedAuthorLabel(item('x', 'files', 'k-mac'), snapshot, [])).toBe('Another machine')
 })
 
 test('indexed author labels keep first-match and unknown-device behavior', () => {
@@ -89,7 +89,7 @@ test('indexed author labels keep first-match and unknown-device behavior', () =>
   expect(resolve(item('a', 'files', 'k-mac'))).toBe('First')
   expect(resolve(item('b', 'files', 'k-me'))).toBe('This browser')
   expect(resolve(item('c', 'files', 'k-other'))).toBe('Another browser')
-  expect(resolve(item('d', 'files', 'k-mini'))).toBe('Another device')
+  expect(resolve(item('d', 'files', 'k-mini'))).toBe('Another machine')
 })
 
 test('the Devices card lists machines in order with their role, drops revoked ones and ends with this browser', () => {

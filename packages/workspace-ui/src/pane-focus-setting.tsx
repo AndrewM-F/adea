@@ -15,7 +15,7 @@ export function PaneFocusSetting() {
   return (
     <SettingsRow
       label="Focus panes on"
-      help="Hover makes the pane under the pointer active, so typing goes there. Applies to every pane. Saved on this device."
+      help="Hover makes the pane under the pointer active, so typing goes there. Applies to every pane. Saved on this computer."
     >
       <ChoiceGroup<PaneFocusMode>
         aria-label="Focus panes on"

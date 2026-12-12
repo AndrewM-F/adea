@@ -78,7 +78,7 @@ test('Settings stays in reach when no workspace could open', async ({ page }) =>
 
   // Only the sections that need no workspace, opening on Keyboard shortcuts.
   const nav = dialog.getByRole('tablist', { name: 'Settings sections' })
-  for (const label of ['Keyboard shortcuts', 'Device sync', 'Permissions'])
+  for (const label of ['Keyboard shortcuts', 'Sync', 'Permissions'])
     await expect(nav.getByRole('tab', { name: label })).toBeVisible()
   for (const label of ['Account & app', 'Workspaces', 'Agents', 'Archived sessions'])
     await expect(nav.getByRole('tab', { name: label })).toHaveCount(0)
@@ -89,7 +89,7 @@ test('Settings stays in reach when no workspace could open', async ({ page }) =>
   await expect(dialog.getByRole('searchbox', { name: 'Search shortcuts' })).toBeVisible()
 
   // Each section shows the panel the full dialog shows.
-  await nav.getByRole('tab', { name: 'Device sync' }).click()
+  await nav.getByRole('tab', { name: 'Sync', exact: true }).click()
   await expect(dialog.getByText('~/ADEA Sync')).toBeVisible()
   await nav.getByRole('tab', { name: 'Permissions' }).click()
   await expect(dialog.getByText(/Cannot check/).first()).toBeVisible()
@@ -107,6 +107,6 @@ test('Settings leaves Permissions out when the host has no permissions service',
   await page.locator('.auth-actions').getByRole('button', { name: 'Settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   const nav = dialog.getByRole('tablist', { name: 'Settings sections' })
-  await expect(nav.getByRole('tab', { name: 'Device sync' })).toBeVisible()
+  await expect(nav.getByRole('tab', { name: 'Sync', exact: true })).toBeVisible()
   await expect(nav.getByRole('tab', { name: 'Permissions' })).toHaveCount(0)
 })

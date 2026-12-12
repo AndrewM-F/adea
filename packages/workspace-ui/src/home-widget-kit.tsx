@@ -35,6 +35,10 @@ export type HomeApproval = Readonly<{
   need?: string
   /** When it started waiting (ISO), when known; the notifications panel shows how long ago. */
   since?: string
+  /** The harness that asks (`claude-code`, `pi`), when known; notifications show its logo. */
+  harnessId?: string
+  /** The workspace lead (Octy) asks; the notifications panel shows Octy. */
+  lead?: true
   choices: readonly Readonly<{ id: string; label: string; primary?: boolean }>[]
 }>
 

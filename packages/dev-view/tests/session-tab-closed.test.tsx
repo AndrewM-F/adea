@@ -53,7 +53,7 @@ test('a closed worktree tab is muted, picks on click, and deletes its worktree f
   ))
   const wrap = host.querySelector('[data-dev-session-tab-closed]')!
   expect(wrap.querySelector('[data-dev-session-tab="wt-b"]')).not.toBeNull()
-  expect(wrap.textContent).toContain('Session ended')
+  expect(wrap.textContent).toContain('Worktree kept')
   // The live tab keeps its X; the closed one has a trash can that deletes, never closes.
   expect(host.querySelector('[data-dev-session-tab-delete-worktree="leaf-a"]')).toBeNull()
   const trash = wrap.querySelector<HTMLElement>('[data-dev-session-tab-delete-worktree="wt-b"]')!

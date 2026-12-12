@@ -47,10 +47,10 @@ test('a browser asks its devices, compares codes, and then runs Octy end to end'
     () => <RelaySessionPanel client={{} as never} workspaceId="w" session={async () => session} />,
     root
   )
-  await until(() => button('Ask my devices') !== undefined, 'the ask button')
+  await until(() => button('Ask my machines') !== undefined, 'the ask button')
   expect(root.textContent).toContain('ABCD-EFGH-JKMN-PQRS')
-  expect(root.textContent).toContain('Approve this browser on another of your devices')
-  button('Ask my devices')!.click()
+  expect(root.textContent).toContain('Approve this browser on another of your machines')
+  button('Ask my machines')!.click()
   await until(
     () => root.textContent!.includes('Approve only if the codes match'),
     'the request sent'
@@ -109,5 +109,5 @@ test('the desktop app hides the section once it approved itself, and keeps it un
   state = 'pending'
   const waiting = mount()
   await until(() => waiting.textContent!.includes('This app'), 'the section kept')
-  expect(button('Ask my devices')).toBeDefined()
+  expect(button('Ask my machines')).toBeDefined()
 })

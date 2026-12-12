@@ -75,7 +75,7 @@ export function HarnessStatusPane(props: {
     const preference = globalDefault()
     if (props.defaultSummary) {
       if (props.defaultSummary.workspaceOverrideUnavailable && !props.defaultSummary.name) {
-        return 'Not installed on this device'
+        return 'Not installed on this computer'
       }
       return props.defaultSummary.name ?? 'No default set'
     }
@@ -126,13 +126,13 @@ export function HarnessStatusPane(props: {
       <p>
         Default harness: {defaultLabel()}
         <Show when={props.defaultSummary?.source === 'device'}>
-          <span class="text-muted-foreground"> (device default)</span>
+          <span class="text-muted-foreground"> (computer default)</span>
         </Show>
         <Show when={props.defaultSummary?.source === 'workspace'}>
           <span class="text-muted-foreground"> (this workspace)</span>
         </Show>
         <Show when={props.defaultSummary?.source === 'fallback'}>
-          <span class="text-muted-foreground"> (until you choose a device default)</span>
+          <span class="text-muted-foreground"> (until you choose a computer default)</span>
         </Show>
       </p>
       <Show when={props.defaultSummary?.source === 'workspace' && props.onUseDeviceDefault}>
@@ -145,11 +145,11 @@ export function HarnessStatusPane(props: {
                   when={props.defaultSummary?.overriddenDeviceName}
                   fallback="This workspace has its own default."
                 >
-                  {(name) => <>Workspace default overrides this device ({name()}).</>}
+                  {(name) => <>Workspace default overrides this computer ({name()}).</>}
                 </Show>
               }
             >
-              Workspace default isn't installed on this device.
+              Workspace default isn't installed on this computer.
             </Show>
           </span>
           <Button
@@ -159,13 +159,13 @@ export function HarnessStatusPane(props: {
             disabled={props.busy}
             onClick={() => props.onUseDeviceDefault?.()}
           >
-            Use device default
+            Use computer default
           </Button>
         </p>
       </Show>
       <Show when={props.defaultSummary?.deviceDefaultMissing}>
         <p role="status" class="text-xs">
-          Device default isn't installed. Rescan or pick another.
+          Computer default isn't installed. Rescan or pick another.
         </p>
       </Show>
       <Show when={status().terminalFallback}>
@@ -228,7 +228,7 @@ export function HarnessStatusPane(props: {
                       )}
                     </For>
                     <Show when={row.isDeviceDefault}>
-                      <Badge variant="secondary">Device default</Badge>
+                      <Badge variant="secondary">Computer default</Badge>
                     </Show>
                     <Show when={row.isWorkspaceDefault}>
                       <Badge variant="secondary">This workspace</Badge>
@@ -239,10 +239,10 @@ export function HarnessStatusPane(props: {
                         variant="outline"
                         size="sm"
                         disabled={props.busy}
-                        aria-label={`Make ${row.name} the device default harness`}
+                        aria-label={`Make ${row.name} the computer default harness`}
                         onClick={() => props.onMakeDeviceDefault?.(row)}
                       >
-                        Make device default
+                        Make computer default
                       </Button>
                     </Show>
                     <Show when={props.onUseInWorkspace && row.canUseInWorkspace}>
@@ -300,9 +300,9 @@ export function HarnessStatusPane(props: {
             disabled={props.busy}
             onClick={() => props.onRescan?.()}
           >
-            Rescan this device
+            Rescan this computer
           </Button>
-          <span class="text-muted-foreground text-xs">Detected on this device only.</span>
+          <span class="text-muted-foreground text-xs">Detected on this computer only.</span>
         </p>
       </Show>
       <Show when={(props.readErrors?.length ?? 0) > 0}>

@@ -338,7 +338,7 @@ describe('Synced section', () => {
     mount(fakeLibrary(async () => snapshot({ waitingForKey: true })).library, [])
     await waitFor(() => text().includes('Waiting for the newest key'), 'the note')
     expect(text()).toContain(
-      'Paused until a device that manages this workspace shares the newest key.'
+      'Paused until a machine that manages this workspace shares the newest key.'
     )
     expect(text()).toContain('plan.md')
   })
@@ -346,7 +346,7 @@ describe('Synced section', () => {
   test('a browser that is not approved has nothing to read and says how to get access', () => {
     mount(undefined)
     expect(text()).toContain('Browser not approved yet')
-    expect(text()).toContain('Approve this browser on another of your devices')
+    expect(text()).toContain('Approve this browser on another of your machines')
     expect(button('Refresh')).toBeUndefined()
   })
 
@@ -368,15 +368,15 @@ describe('Synced section', () => {
     await waitFor(() => !text().includes('Could not read the log'), 'the recovery')
   })
 
-  test('a machine with Device sync off says how to turn it on, and starting says to try again', async () => {
+  test('a machine with Sync off says how to turn it on, and starting says to try again', async () => {
     let reason: 'off' | 'starting' = 'off'
     mount(
       fakeLibrary(async () => {
         throw new SyncedUnavailableError(reason)
       }).library
     )
-    await waitFor(() => text().includes('Device sync is off'), 'the off note')
-    expect(text()).toContain('Turn on Device sync in Settings')
+    await waitFor(() => text().includes('Sync is off'), 'the off note')
+    expect(text()).toContain('Turn on Sync in Settings')
     expect(text()).not.toContain('Could not read the log')
     // One compact row: the reason sits inline and truncates, with its full text in the tooltip,
     // and Try again is part of the same row.
@@ -387,13 +387,13 @@ describe('Synced section', () => {
     expect(row.className).toContain('items-center')
     const detail = row.querySelector<HTMLElement>('[data-synced-reason]')!
     expect(detail.className).toContain('truncate')
-    expect(detail.title).toBe('Turn on Device sync in Settings.')
+    expect(detail.title).toBe('Turn on Sync in Settings.')
     expect(row.querySelector('button')?.textContent).toBe('Try again')
     // The surface fills the pane; its rows pack at the top so the note keeps its own height.
     expect(note.closest('section')!.className).toContain('content-start')
     reason = 'starting'
     button('Try again')!.click()
-    await waitFor(() => text().includes('Device sync is starting'), 'the starting note')
+    await waitFor(() => text().includes('Sync is starting'), 'the starting note')
   })
 
   test('an empty tab says what will appear there', async () => {

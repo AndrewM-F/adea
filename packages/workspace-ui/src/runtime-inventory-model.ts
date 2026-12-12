@@ -78,7 +78,7 @@ export function runtimeNodeRole(
 ): Readonly<{ label: string; manager: boolean }> | null {
   if (!machine || machine.state === 'revoked' || machine.state === 'not_approved') return null
   return machine.manager
-    ? { label: 'Manages devices', manager: true }
+    ? { label: 'Manages machines', manager: true }
     : { label: 'Member', manager: false }
 }
 
@@ -88,17 +88,17 @@ export function deviceChangeNotice(result: string): string | null {
     case 'done':
       return null
     case 'last_manager':
-      return 'One machine must keep managing devices. Make another machine a manager first.'
+      return 'One machine must keep managing. Make another machine a manager first.'
     case 'not_manager':
-      return 'Only a machine that manages devices can change this. Open ADEA on one of them.'
+      return 'Only a managing machine can change this. Open ADEA on one of them.'
     case 'not_owner':
-      return 'Only your own machines with full access can manage devices.'
+      return 'Only your own machines with full access can manage machines.'
     case 'unknown_device':
       return 'That machine is not approved yet.'
     case 'outdated':
       return 'Update ADEA on every machine first: an older version cannot follow a second manager.'
     case 'not_running':
-      return 'This machine is not connected to the workspace right now.'
+      return 'This computer is not connected to the workspace right now.'
     default:
       return 'That did not work. Try again.'
   }

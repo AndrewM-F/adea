@@ -72,7 +72,7 @@ export function controlPlaneActionNotice(action: string, error: unknown): string
     case 'CREDENTIAL_EXISTS':
       return 'Already connected. Replace its key instead.'
     case 'provider_not_supported_on_device':
-      return "This machine's Pi host cannot use keys for that provider, and ADEA never stores provider keys in the cloud."
+      return "This computer's Pi host cannot use keys for that provider, and ADEA never stores provider keys in the cloud."
     case 'pi_device_unavailable':
       return piHostReason(error)!.text
     default:

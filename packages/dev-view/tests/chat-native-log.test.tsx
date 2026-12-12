@@ -243,3 +243,78 @@ test('a CLI holding a tool call with a still screen shows its question and takes
     .click()
   expect(cli.written.at(-1)).toBe('\r')
 })
+
+// After an app restart the stream replays only the session's newest events: in a long conversation
+// the run's `run.created`, `run.starting` and transcript reference are gone from the window. The
+// host's own run records name the run and its terminal again (Andrew, Dec 12: "I restarted Adea
+// and the chat view broke ... when I sent a message nothing was sent in the Chat UI").
+const restartedRecords = [
+  {
+    id: 'run-a',
+    runtimeSessionId: 'session-a',
+    state: 'awaiting_input' as const,
+    installationId: 'install-pi',
+    terminalId: 'terminal-a',
+    startedAt: '2026-12-04T00:00:00Z',
+  },
+]
+
+test('a window that lost the run facts finds the terminal run in the host records', () => {
+  const window = terminalLaunch.slice(4)
+  expect(sessionTerminalRun(window, identity)).toBeUndefined()
+  expect(sessionTerminalRun(window, identity, restartedRecords)).toEqual({
+    harnessRunId: 'run-a',
+    terminalId: 'terminal-a',
+    transcript: 'native',
+    installationId: 'install-pi',
+  })
+  // A run the window says ended, or one the host holds as over, names none.
+  expect(
+    sessionTerminalRun([...window, event(9, 'run.disconnected')], identity, restartedRecords)
+  ).toBeUndefined()
+  expect(
+    sessionTerminalRun(window, identity, [{ ...restartedRecords[0]!, state: 'completed' }])
+  ).toBeUndefined()
+  // A run started beside the session's own belongs to its pane's chat, not the session's.
+  expect(
+    sessionTerminalRun(window, identity, [{ ...restartedRecords[0]!, alongside: true }])
+  ).toBeUndefined()
+  expect(
+    sessionTerminalRun(window, { ...identity, terminalId: 'terminal-a' }, [
+      { ...restartedRecords[0]!, alongside: true },
+    ])?.harnessRunId
+  ).toBe('run-a')
+})
+
+test('after a restart chat still follows the log and types into the TUI', async () => {
+  const before = terminalLaunch
+  terminalLaunch = before.slice(4)
+  const originalOpen = model.openTranscript
+  // The host's replay starts past the run's facts: the window is not the whole conversation.
+  model.openTranscript = async () => ({
+    ...(await originalOpen()),
+    state: () => transcriptWindow(terminalLaunch, { ...identity, fromSequence: '1', limit: 1_000 }),
+  })
+  const runs = (model as { runs?: unknown }).runs
+  Object.assign(model, { runs: async () => restartedRecords })
+  cleanup.push(() => {
+    terminalLaunch = before
+    model.openTranscript = originalOpen
+    Object.assign(model, { runs })
+  })
+  const cli = fakeCli(() => 'ok')
+  cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
+  const host = mount()
+  await until(() => (host.textContent ?? '').includes('It printed hi.'))
+  expect(host.querySelector('[data-chat-tui]')).toBeNull()
+  const textarea = host.querySelector('textarea')!
+  await until(() => !textarea.disabled)
+  textarea.value = 'still here'
+  textarea.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  textarea.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  )
+  // Typed into the TUI, not sent through the runtime (the model's send throws).
+  await until(() => cli.written.includes('\r'))
+  expect(cli.written).toEqual(['still here', '\r'])
+})

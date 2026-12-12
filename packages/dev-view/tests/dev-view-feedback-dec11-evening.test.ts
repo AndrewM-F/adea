@@ -50,6 +50,15 @@ describe('session tab order', () => {
     expect(reloaded.arrange('p', ['b', 'c', 'a'])).toEqual(['a', 'b', 'c'])
     expect(reloaded.arrange('other', ['z', 'y'])).toEqual(['z', 'y'])
   })
+
+  test("a tab that changes id (a closed session's kept worktree) keeps its place", () => {
+    const order = createTabOrder(memoryStorage())
+    order.arrange('p', ['a', 'session:s1', 'c'])
+    order.replace('p', 'session:s1', 'wt-1')
+    expect(order.arrange('p', ['c', 'wt-1', 'a'])).toEqual(['a', 'wt-1', 'c'])
+    order.replace('p', 'wt-1', 'session:s2')
+    expect(order.arrange('p', ['session:s2', 'c', 'a'])).toEqual(['a', 'session:s2', 'c'])
+  })
 })
 
 describe('launch menu', () => {

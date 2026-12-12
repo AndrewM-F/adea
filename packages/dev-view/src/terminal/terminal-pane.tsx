@@ -102,6 +102,8 @@ import {
   terminalThemeFromStyles,
 } from './theme-binding'
 import { installColorSchemeReports } from './color-scheme'
+import { createGuestStartWait } from './guest-start-wait'
+import { SandboxWait } from './terminal-attaching'
 import { withTerminalSelectionPreserved } from './selection-preserver'
 import './terminal-pane.css'
 import { AGENT_PATH_DRAG_TYPE, listenInsertText } from '../insert-text'
@@ -189,6 +191,11 @@ export type TerminalPaneProps = {
    */
   onNewAgentTerminal?: (command: string, harness?: string) => void
   /**
+   * An agent picked from the launch menu at this terminal's idle shell, before it is typed there:
+   * true when the owner started it another way (through the host, in this pane's place).
+   */
+  onLaunchAgentHere?: (command: string, harness?: string) => boolean
+  /**
    * Told whenever the CLI agent the toolbar shows changes (undefined: a plain shell again). Not
    * told on unmount: the terminal keeps running.
    */
@@ -258,6 +265,12 @@ export type TerminalPaneProps = {
    * line, clears them away as the harness's command starts, and fades the harness in.
    */
   launchingHarness?: boolean
+  /**
+   * A new Sandbox pane: the sandbox's start animation stays over the terminal until the guest's
+   * shell is ready (guest-start-wait.ts), and a harness launched in it is not hidden: the guest's
+   * banner and prompt show, then the harness takes over. Read once.
+   */
+  guestStarting?: boolean
   /**
    * False while the owner cannot yet tell this is a plain new terminal (it is still asking the
    * host whether a harness runs here): the "New terminal session" card waits. Absent = ready.
@@ -402,7 +415,13 @@ export function TerminalPane(props: TerminalPaneProps) {
   const readKeyModes = () => setKeyModes(programReadsKeys(terminal.modes))
   // A harness typed at the first prompt shows from its own first frame, never the prompt and the
   // command line before it: a raw prompt with a folder and a session id flashed in and out.
-  const [launching, setLaunching] = createSignal(untrack(() => props.launchingHarness === true))
+  const [launching, setLaunching] = createSignal(
+    untrack(() => props.launchingHarness === true && props.guestStarting !== true)
+  )
+  const [guestWaiting, setGuestWaiting] = createSignal(untrack(() => props.guestStarting === true))
+  const guestWait = untrack(guestWaiting)
+    ? createGuestStartWait({ onDone: () => setGuestWaiting(false) })
+    : undefined
   const launchCover = untrack(launching)
     ? setTimeout(() => setLaunching(false), HARNESS_LAUNCH_COVER_MAX_MS)
     : undefined
@@ -417,10 +436,18 @@ export function TerminalPane(props: TerminalPaneProps) {
   onCleanup(() => {
     clearTimeout(launchCover)
     clearTimeout(launchProgramCheck)
+    guestWait?.dispose()
   })
   // A full-screen harness takes the alternate screen: the prompt is not on it.
   createEffect(altScreen, (on) => {
-    if (on) setLaunching(false)
+    if (on) {
+      setLaunching(false)
+      guestWait?.done()
+    }
+  })
+  // An ended terminal has no shell to wait for.
+  createEffect(ended, (over) => {
+    if (over) guestWait?.done()
   })
   const [localHistory, setLocalHistory] = createSignal<readonly string[]>(
     untrack(() => props.commandHistory ?? [])
@@ -496,11 +523,14 @@ export function TerminalPane(props: TerminalPaneProps) {
    * first prompt): from then on the shell's own reports name what runs, not `agentProgram`.
    */
   const [programQuit, setProgramQuit] = createSignal(false)
+  // The process in the terminal's foreground, as Herdr Core reports it (undefined: the shell).
+  const [foregroundProgram, setForegroundProgram] = createSignal<string>()
   const runningAgent = createMemo(() =>
     runningCliAgent({
       block: currentBlock(),
       shellReports: gridBlocks(),
       ...(props.agentProgram && !programQuit() ? { program: props.agentProgram } : {}),
+      ...(foregroundProgram() ? { foreground: foregroundProgram() } : {}),
     })
   )
   /**
@@ -648,7 +678,10 @@ export function TerminalPane(props: TerminalPaneProps) {
   const transport = createTerminalTransport({
     connect: untrack(() => props.connect),
     heartbeatMode: untrack(() => props.heartbeatMode),
-    onOutput: (_sequence, bytes, parsed) => terminal.write(bytes, parsed),
+    onOutput: (_sequence, bytes, parsed) => {
+      guestWait?.output()
+      terminal.write(bytes, parsed)
+    },
     onConnectionState: (state) => {
       setConnection(state)
       if (state === 'open') setConnectionError(null)
@@ -713,6 +746,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (!event) return true
     const sequence = transport.snapshot().nextOutputSeq
     shellEventSeen = true
+    guestWait?.shellEvent(event.kind)
     if (event.kind === 'C' && untrack(launching)) {
       // The harness's command starts: the shell's start and the typed line go before it draws.
       terminal.clear()
@@ -756,7 +790,9 @@ export function TerminalPane(props: TerminalPaneProps) {
       return true
     }
     if (event.kind === 'F') {
-      props.onForeground?.(event.program === '' ? undefined : event.program)
+      const program = event.program === '' ? undefined : event.program
+      setForegroundProgram(program)
+      props.onForeground?.(program)
       return true
     }
     if (blockTracker.apply(event) || event.kind === 'S') {
@@ -971,6 +1007,7 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   /** Starts an agent in this terminal: its command typed at the prompt, as the person would. */
   function launchHarness(harness: LaunchableHarness): void {
+    if (props.onLaunchAgentHere?.(harness.command, harness.id)) return
     // A closed stream takes no input: attach again and type the command once it opens, rather
     // than queue it behind a stream that never reopens.
     if (connection() === 'closed' && props.onReattach) {
@@ -1753,7 +1790,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       onKeyDown={onSectionKeyDown}
       data-terminal-view={view()}
       data-launching={launching() ? '' : undefined}
-      aria-busy={launching() ? 'true' : undefined}
+      data-guest-starting={guestWaiting() ? '' : undefined}
+      aria-busy={launching() || guestWaiting() ? 'true' : undefined}
       data-block-density={appearance().blockDensity}
       data-alt-screen={altScreen() ? 'true' : undefined}
       data-program-owns={programOwnsPane() ? 'true' : undefined}
@@ -1994,6 +2032,11 @@ export function TerminalPane(props: TerminalPaneProps) {
       <span class="dev-terminal-sr" aria-live="polite">
         {connectionError()?.message || announcement() || clipboardPresent().hint}
       </span>
+      <Show when={guestWaiting()}>
+        <div class="dev-terminal-guest-starting" data-terminal-guest-starting="">
+          <SandboxWait detail="Starting shell" />
+        </div>
+      </Show>
     </section>
   )
 }

@@ -8,6 +8,7 @@ import type {
   RelayPendingEnrollment,
   RelayRecoveryKeyCreation,
   RelayRecoveryKeyStatus,
+  RelayThisDevice,
   SelfRelaySessionService,
   SpendAlertNotice,
   SpendAlertService,
@@ -18,6 +19,8 @@ export const desktopRelayApprovals: RelayApprovalService = Object.freeze({
   list: () => invoke<readonly RelayApprovalRequest[]>('relay_approvals_list'),
   pendingEnrollment: (workspaceId: string) =>
     invoke<RelayPendingEnrollment | null>('relay_device_pending_enrollment', { workspaceId }),
+  thisDevice: (workspaceId: string) =>
+    invoke<RelayThisDevice | null>('relay_this_device', { workspaceId }),
   retryEnrollment: (workspaceId: string) =>
     invoke<boolean>('relay_device_retry_enrollment', { workspaceId }),
   answer: async (requestId: string, approve: boolean) => {

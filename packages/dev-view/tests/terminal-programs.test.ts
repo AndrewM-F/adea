@@ -14,6 +14,7 @@ import {
   harnessTileUrl,
   logoNeedsTile,
 } from '../src/harness-tile'
+import { cliAgentOfProcess, runningCliAgent } from '../src/terminal/agents'
 import { parseShellEvent } from '../src/terminal/command-blocks'
 import { detectTerminalProgram, programByName, terminalProgram } from '../src/terminal/programs'
 
@@ -189,6 +190,44 @@ describe('terminalProgram', () => {
 
   test('an unknown foreground leaves the command line to say', () => {
     expect(terminalProgram({ command: 'htop', foreground: '2.1.334' })?.id).toBe('htop')
+  })
+
+  // Dec 12: "Both Kiro-cli and Devin agent sessions are not recognized. They are still displayed as
+  // terminal sessions." Started from an alias or a launcher, only the foreground process says so:
+  // `kiro-cli` runs its chat as `kiro-cli-chat`, Devin's `~/.local/bin/devin` links to
+  // `…/devin/cli/_versions/<version>/bin/devin`.
+  test('an agent in the foreground names it where the command line does not', () => {
+    expect(terminalProgram({ command: 'k', foreground: 'kiro-cli-chat' })?.id).toBe('kiro')
+    expect(terminalProgram({ command: 'kiro-cli', foreground: 'kiro-cli-chat' })?.id).toBe('kiro')
+    expect(terminalProgram({ command: 'dv', foreground: 'devin' })?.id).toBe('devin')
+    expect(terminalProgram({ foreground: 'devin' })?.id).toBe('devin')
+    expect(
+      detectTerminalProgram('/home/me/.local/share/devin/cli/_versions/2026.3.5-1/bin/devin')?.id
+    ).toBe('devin')
+  })
+})
+
+const running = (command: string) => ({ state: 'running', command })
+
+describe('runningCliAgent', () => {
+  test('the foreground names the agent a command line hides', () => {
+    expect(
+      runningCliAgent({ block: running('k'), shellReports: true, foreground: 'kiro-cli-chat' })
+        ?.name
+    ).toBe('Kiro')
+    expect(
+      runningCliAgent({ block: running('dv'), shellReports: true, foreground: 'devin' })?.id
+    ).toBe('devin')
+    // A shell that reports nothing: the foreground alone.
+    expect(
+      runningCliAgent({ block: undefined, shellReports: false, foreground: 'devin' })?.id
+    ).toBe('devin')
+    // Back at the prompt, a stale foreground report names nothing.
+    expect(
+      runningCliAgent({ block: { state: 'prompt' }, shellReports: true, foreground: 'devin' })
+    ).toBeUndefined()
+    expect(cliAgentOfProcess('/opt/homebrew/bin/kiro-cli')?.id).toBe('kiro')
+    expect(cliAgentOfProcess('zsh')).toBeUndefined()
   })
 })
 

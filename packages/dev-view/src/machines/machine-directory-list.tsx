@@ -51,7 +51,7 @@ const STATUS_TONE: Readonly<Record<DirectoryStatus, StatusTone>> = {
 
 const DIRECTION_LABEL = {
   'this-controls-it': undefined,
-  'it-controls-this': 'It controls this machine',
+  'it-controls-this': 'It controls this computer',
   both: 'Both ways',
 } as const
 

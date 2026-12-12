@@ -57,11 +57,13 @@ import {
   type SessionExecutionContext,
 } from '../../../../../../../packages/types/src/execution-mode'
 import type { PrerequisiteStatus } from '../../../../../../../packages/types/src/dev-runtime-prerequisites'
+import { SANDBOX_HARNESSES } from '../../../../../../../packages/types/src/sandbox-preferences'
 import type { SandboxSource } from '../../../../../../../packages/types/src/sandbox-session'
 import type { SessionWorkState } from '../../../../../../../packages/types/src/session-execution-routing'
 import type { DevScope } from '../../authority'
 import type { WorktreeService } from '../../worktrees/service'
 import { assertOwnHost, ownHostId, ProviderExecutionError, repoForBase } from '../common'
+import { terminalAppearanceEnv } from '../../terminal/terminal-appearance'
 import { porcelainPaths } from '../worktree-session-environment'
 import { ensureBinding, signInServices } from './credential-binding'
 import { KEYRING_LOCKED_MESSAGE, SBX_KEYRING_LOCKED, type SbxResult, type SbxRun } from './sbx'
@@ -379,6 +381,27 @@ function safeKit(value: string): string {
   return value
 }
 
+/** A kit reference without its tag or digest (`docker.io/sbx/claude-mixin`). */
+function kitRepository(kit: string): string {
+  return kit.replace(/@sha256:[0-9a-f]{64}$/, '').replace(/:[A-Za-z0-9._-]{1,128}$/, '')
+}
+
+/** Harnesses ADEA installs in the guest itself when one first runs there (harness-in-shell.ts). */
+const GUEST_INSTALLED_HARNESSES: ReadonlySet<string> = new Set(['pi'])
+
+/**
+ * Whether a sandbox made with `kits` has the harness of `family`: Docker's kit for it is among
+ * them (Settings › Machines › Execution › Sandbox agents), or ADEA fetches it into the guest.
+ */
+export function sandboxHasHarness(kits: readonly string[], family: string | undefined): boolean {
+  if (family === undefined) return false
+  if (GUEST_INSTALLED_HARNESSES.has(family)) return true
+  const harness = SANDBOX_HARNESSES.find((entry) => entry.id === family)
+  if (!harness) return false
+  const wanted = kitRepository(harness.kit)
+  return kits.some((kit) => kitRepository(kit) === wanted)
+}
+
 /** A pane's name, as the record keeps it. */
 function safePane(value: string): string {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(value))
@@ -529,6 +552,12 @@ export type SandboxExecutionProvider = ExecutionProvider &
      * until the guest named its folder.
      */
     harnessView(sessionId: string): Readonly<{ guestPath: string; claudeHome?: string }> | undefined
+    /**
+     * Whether the session's sandbox has the harness of `family`: its Docker kit was among the
+     * sandbox's kits, or it is one ADEA fetches into the guest (Pi). Undefined for a sandbox made
+     * before its kits were recorded.
+     */
+    hasHarness(sessionId: string, family: string | undefined): boolean | undefined
     status(context: SessionExecutionContext): Promise<SandboxSessionStatus>
     /** Starts a stopped sandbox again; its panes start fresh. */
     restart(context: SessionExecutionContext): Promise<SessionExecutionContext>
@@ -1095,8 +1124,10 @@ export function createSandboxExecutionProvider(
         throw failure('sbx_failed', "the project's git folder could not be read")
       mounts = [record.worktreePath!, gitDir]
     }
-    // The chosen harnesses: Docker's agent kits, layered on the shell sandbox.
+    // The chosen harnesses: Docker's agent kits, layered on the shell sandbox. Recorded, so a
+    // harness launch knows whether the sandbox has it.
     const kitArgs = kits.flatMap((kit) => ['--kit', safeKit(kit)])
+    record = save(record, { kits: [...kits] })
     // One Claude Code sign-in for every sandbox on this computer: an extra `host:guest` mount
     // after the workspace (sbx 0.55 takes `--mount` only for a path a kit declares). A `forge`
     // sandbox has no workspace mount to put it after, so it keeps its own sign-in.
@@ -1396,6 +1427,19 @@ export function createSandboxExecutionProvider(
   }
 
   /**
+   * What a pane's guest learns about its terminal, as a host terminal's shell does (core-terminals.ts):
+   * `sbx exec` passes none of it on its own, so each goes as `-e KEY=value`.
+   */
+  function guestTerminalEnv(): readonly (readonly [string, string])[] {
+    return [
+      ['TERM', 'xterm-256color'],
+      ['COLORTERM', 'truecolor'],
+      ['TERM_PROGRAM', 'Adea'],
+      ...Object.entries(terminalAppearanceEnv()),
+    ]
+  }
+
+  /**
    * The `sbx exec -it` a pane runs: the guest's login shell in the session's guest folder, with a
    * colour terminal (the guest's banner and prompt use 24-bit colour, and `sbx exec` passes no
    * `TERM` or `COLORTERM` of its own), and ADEA's wrapper when `wrapped` names where it is.
@@ -1404,7 +1448,7 @@ export function createSandboxExecutionProvider(
     record: SandboxRecord,
     wrapped?: Readonly<{ dir: string; keyFile: string; cache: string; promptMode: string }>
   ): string[] {
-    const env = ['-e', 'TERM=xterm-256color', '-e', 'COLORTERM=truecolor']
+    const env = guestTerminalEnv().flatMap(([key, value]) => ['-e', `${key}=${value}`])
     const head = ['exec', '-it', ...env, '-w', record.guestPath!]
     if (wrapped)
       return [
@@ -1424,6 +1468,10 @@ export function createSandboxExecutionProvider(
         // wrapped into a split whale.
         '-e',
         'ADEA_SHELL_BANNER_NOWRAP=1',
+        // `ls` and `grep` in colour, as a desktop's own bash sets them up: the guest's image
+        // leaves them plain. The person's own aliases and LS_COLORS win.
+        '-e',
+        'ADEA_SHELL_COLORS=1',
         record.name,
         'bash',
         '--init-file',
@@ -1604,6 +1652,12 @@ export function createSandboxExecutionProvider(
         guestPath: record.guestPath,
         ...(record.claudeHome ? { claudeHome: record.claudeHome } : {}),
       }
+    },
+
+    hasHarness(sessionId, family) {
+      const record = input.store.get(sessionId)
+      if (!record || record.state === 'removed' || record.kits === undefined) return undefined
+      return sandboxHasHarness(record.kits, family)
     },
 
     storedBranch(sessionId) {

@@ -452,7 +452,9 @@ export function archiveSession(
 export async function closeSession(
   runtime: Execute,
   scope: Scope,
-  session: SessionRef
+  session: SessionRef,
+  /** Archive only, never delete: a delete removes what the session ran in (its own worktree). */
+  options: Readonly<{ keepEnvironment?: boolean }> = {}
 ): Promise<DevNavActionResult<'archived' | 'deleted'>> {
   const read = await run<{
     generation?: unknown
@@ -470,7 +472,11 @@ export async function closeSession(
       ? { id: session.id, generation: read.value.generation }
       : session
   // Only a host that tracks prompts says `false`; a session it cannot vouch for is kept.
-  const unused = read.ok && !worthArchiving(read.value) && read.value?.archived !== true
+  const unused =
+    options.keepEnvironment !== true &&
+    read.ok &&
+    !worthArchiving(read.value) &&
+    read.value?.archived !== true
   if (unused) await endSessionTerminals(runtime, scope, session.id)
   const archived = await archiveSession(runtime, scope, current)
   if (!archived.ok) return archived

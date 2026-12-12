@@ -8,6 +8,7 @@
 // say when the shell is ready (A), when the typed command started (C) and how it finished (D, with
 // its exit status), so the host observes the harness's exit the way Core observes a program's.
 // Nothing here is inferred from output text: an event a program prints cannot pass the key.
+import { harnessFamilySpec } from '../discovery/families'
 import { createShellEventFilter, type VerifiedShellEvent } from './shell-integration'
 
 /** How long the shell may take to draw its first prompt before the command is typed anyway. */
@@ -39,13 +40,19 @@ export function harnessCommandLine(input: {
 }
 
 /**
- * The command name a harness runs by inside a sandbox, from its host executable (`claude` for
- * `/home/me/.local/bin/claude`, `codex` for `codex.exe`): the sandbox has its own install.
- * Undefined for a name that is not one plain word.
+ * The command name a harness runs by inside a sandbox: the sandbox has its own install, so never
+ * the host's executable path. The harness's family names it first (`claude` for `claude-code`):
+ * the host's executable is discovered through links to its real file, and Claude Code's own
+ * installer links `claude` to `versions/2.1.346`, a file named for its version (Andrew, Dec 12:
+ * the guest ran `env CLAUDE_CODE_NO_FLICKER=1 2.1.346`). Without a family the executable's name
+ * (`codex` for `codex.exe`) is used when it is a command's name: one plain word that starts with
+ * a letter, never a version. Undefined otherwise.
  */
-export function guestHarnessCommand(executable: string): string | undefined {
+export function guestHarnessCommand(executable: string, family?: string): string | undefined {
+  const named = family !== undefined ? harnessFamilySpec(family)?.executableNames[0] : undefined
+  if (named) return named
   const name = (executable.split(/[\\/]/).at(-1) ?? '').replace(/\.(?:exe|cmd|bat|ps1)$/i, '')
-  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) ? name : undefined
+  return /^[A-Za-z][A-Za-z0-9._-]{0,63}$/.test(name) ? name : undefined
 }
 
 /**
@@ -83,6 +90,36 @@ export function guestHarnessLine(name: string, command: string): string {
   ].join(' && ')
   // Keep existing installs on PATH. The subshell clears staging without changing shell traps.
   return `export PATH="${bin}:${dir}/${install.bin}:$PATH"; { command -v ${name} >/dev/null || (${fetch}); } && ${command}`
+}
+
+/**
+ * The whole line typed at a sandbox pane's prompt for a harness: its command name in the guest
+ * (`guestHarnessCommand`), the host's flags, and only the fullscreen switches of the host's
+ * environment (`guestEnvKeys`), through `env` ahead of the command. Undefined when the harness has
+ * no command name.
+ */
+export function sandboxHarnessLine(input: {
+  executable: string
+  family?: string
+  args?: readonly string[]
+  env?: Readonly<Record<string, string>>
+  guestEnvKeys: ReadonlySet<string>
+}): string | undefined {
+  const name = guestHarnessCommand(input.executable, input.family)
+  if (!name) return undefined
+  const env = Object.fromEntries(
+    Object.entries(input.env ?? {}).filter(([key]) => input.guestEnvKeys.has(key))
+  )
+  // Pi has no Docker kit that can share a sandbox with Claude Code: its standalone release is
+  // fetched into the guest the first time it runs there.
+  return guestHarnessLine(
+    name,
+    harnessCommandLine({
+      executable: name,
+      ...(input.args ? { args: input.args } : {}),
+      ...(Object.keys(env).length > 0 ? { env } : {}),
+    })
+  )
 }
 
 export type HarnessShellWatcher = Readonly<{

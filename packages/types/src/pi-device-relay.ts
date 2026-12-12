@@ -400,7 +400,7 @@ export function piRelayApproversLine(
   approvers: readonly PiRelayApprover[],
   options: Readonly<{ now?: number; recovery?: string | false }> = {}
 ): string {
-  if (approvers.length === 0) return 'Approve it on another of your devices.'
+  if (approvers.length === 0) return 'Approve it on another of your machines.'
   const online = approvers.filter((approver) => approver.online !== false)
   if (online.length === 0) {
     const recovery =
