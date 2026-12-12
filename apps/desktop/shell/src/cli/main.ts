@@ -52,6 +52,8 @@ export const USAGE = `adea ${CLI_VERSION}: Adea Server, which runs Adea on a hea
 
 Usage:
   adea login                  sign in by pasting the return link from a browser
+                              (--begin prints the link as JSON; --finish reads the return
+                              link on stdin: for signing in from another computer over SSH)
   adea logout                 sign out of this machine
   adea workspace list         list the workspaces this account belongs to
   adea workspace use [<id>]   serve this workspace from this machine (default: your personal one)
@@ -81,8 +83,12 @@ Usage:
   adea provider rotate <id> | setup <id> | revoke <id>
   adea model list             show the models this machine's Pi agent can run Octy on
   adea model use <model>      run Octy on <model> (provider/model when two providers share it)
-  adea service install [--port <n>] [--name <label>]
+  adea service install [--port <n>] [--name <label>] [--listen[=lan|all]]
                               keep adea serve running in the background
+  adea service start | stop | restart
+                              control the installed background service
+  adea service logs [--lines <n>]
+                              print the service's last lines of output (default 200)
   adea service uninstall      stop and remove the background service
   adea update [--check] [--channel stable|daily]
                               install the newest signed release of Adea Server
@@ -125,7 +131,7 @@ export type CliIo = Readonly<{
 
 type Parsed = { positionals: string[]; flags: Map<string, string | true> }
 
-const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel', 'model'])
+const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel', 'model', 'lines'])
 /** Flags that take a value only inline (`--listen=lan`); alone they are on. */
 const OPTIONAL_VALUE_FLAGS = new Set(['listen'])
 
@@ -137,7 +143,7 @@ const OPTIONAL_VALUE_FLAGS = new Set(['listen'])
 const COMMAND_SHAPES: Readonly<
   Record<string, Readonly<{ flags?: readonly string[]; words: number }>>
 > = {
-  login: { words: 0 },
+  login: { flags: ['begin', 'finish'], words: 0 },
   logout: { words: 0 },
   workspace: { words: 2 },
   sync: { words: 2 },
@@ -147,7 +153,7 @@ const COMMAND_SHAPES: Readonly<
   sessions: { words: 2 },
   provider: { words: 2 },
   run: { flags: ['model'], words: Number.POSITIVE_INFINITY },
-  service: { flags: ['port', 'name'], words: 1 },
+  service: { flags: ['port', 'name', 'listen', 'lines'], words: 1 },
   update: { flags: ['check', 'channel'], words: 0 },
 }
 
@@ -337,9 +343,49 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 
     switch (command) {
       case 'login': {
-        const { beginCliSignIn, createCliSessionBroker } = await import('./sign-in')
+        const {
+          beginCliSignIn,
+          createCliSessionBroker,
+          resumeCliSignIn,
+          saveSignInAttempt,
+          takeSignInAttempt,
+        } = await import('./sign-in')
         const store = openStore()
         const { cloudOrigin } = origin()
+        if (flags.has('begin') && flags.has('finish'))
+          throw new UsageError('adea login takes --begin or --finish, not both')
+        // In two steps, for Adea on another computer that signs this one in over SSH: --begin
+        // prints the link as JSON and keeps the attempt; --finish reads the return link on stdin.
+        if (flags.has('begin')) {
+          const signIn = await beginCliSignIn({ cloudOrigin, store })
+          saveSignInAttempt(dataDir, signIn.attempt)
+          io.out(JSON.stringify({ authorizeUrl: signIn.authorizeUrl }))
+          return 0
+        }
+        if (flags.has('finish')) {
+          const attempt = takeSignInAttempt(dataDir)
+          if (!attempt) {
+            io.err('no sign-in is waiting: run adea login --begin first')
+            return 1
+          }
+          const pasted = await io.readLine('')
+          if (!pasted) {
+            io.err('sign-in cancelled')
+            return 1
+          }
+          try {
+            await resumeCliSignIn(attempt, {
+              cloudOrigin,
+              store,
+              broker: createCliSessionBroker(cloudOrigin, io.fetchImpl),
+            }).complete(pasted)
+          } catch (error) {
+            io.err(`sign-in failed: ${(error as Error).message}`)
+            return 1
+          }
+          io.out(`Signed in. Store: ${storeKind}.`)
+          return 0
+        }
         const signIn = await beginCliSignIn({
           cloudOrigin,
           store,
@@ -796,12 +842,24 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       }
       case 'service': {
         const [action] = rest
-        if (action !== 'install' && action !== 'uninstall')
-          throw new UsageError('adea service install|uninstall')
+        const actions = ['install', 'uninstall', 'start', 'stop', 'restart', 'logs'] as const
+        if (!actions.includes(action as (typeof actions)[number]))
+          throw new UsageError('adea service install|uninstall|start|stop|restart|logs')
         const port = portOption(flags)
         const name = flags.get('name')
-        const { installService, selfCommand, servicePlan, uninstallService } =
-          await import('./service')
+        const listen = listenOption(flags)
+        if (action !== 'install' && (port !== undefined || name !== undefined || listen))
+          throw new UsageError('--port, --name and --listen go with adea service install')
+        if (action !== 'logs' && flags.has('lines'))
+          throw new UsageError('--lines goes with adea service logs')
+        const {
+          controlService,
+          installService,
+          selfCommand,
+          serviceLogs,
+          servicePlan,
+          uninstallService,
+        } = await import('./service')
         const plan = servicePlan({
           platform: io.platform ?? process.platform,
           command: [
@@ -809,6 +867,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             'serve',
             ...(port === undefined ? [] : ['--port', String(port)]),
             ...(typeof name === 'string' ? ['--name', name] : []),
+            // A directly paired machine: the service accepts pairing as `adea serve --listen` does.
+            ...(listen === undefined
+              ? []
+              : [listen === 'tailscale' ? '--listen' : `--listen=${listen}`]),
           ],
           dataDir,
           home: io.home,
@@ -823,6 +885,20 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             : {}),
           ...(io.environment.SystemRoot ? { systemRoot: io.environment.SystemRoot } : {}),
         })
+        if (action === 'logs') {
+          const linesFlag = flags.get('lines')
+          const count = linesFlag === undefined ? 200 : Number(linesFlag)
+          if (!Number.isInteger(count) || count < 1 || count > 5000)
+            throw new UsageError('--lines must be a number from 1 to 5000')
+          const result = serviceLogs(plan, count)
+          for (const line of result.lines) (result.ok ? io.out : io.err)(line)
+          return result.ok ? 0 : 1
+        }
+        if (action === 'start' || action === 'stop' || action === 'restart') {
+          const result = await controlService(plan, action, io.serviceRunner)
+          for (const line of result.lines) (result.ok ? io.out : io.err)(line)
+          return result.ok ? 0 : 1
+        }
         if (action === 'install') {
           // The service runs without a terminal: it must find a store that answers on its own.
           openStore()

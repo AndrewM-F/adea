@@ -83,7 +83,7 @@ export type DesktopAuthCallbackRejection =
 
 export type DesktopAuthCallbackReceipt =
   | Readonly<{ status: 'delivered'; callback: string }>
-  | Readonly<{ status: 'ignored'; reason: 'foreign-target' }>
+  | Readonly<{ status: 'ignored'; reason: 'foreign-target' | 'other-attempt' }>
   | Readonly<{ status: 'rejected'; reason: DesktopAuthCallbackRejection; detail?: string }>
 
 /**
@@ -317,6 +317,14 @@ export function createDesktopAuthCallbackReceiver({
       // the same binding can be delivered once the attempt exists.
       release()
       return { reason: 'no-pending-attempt', status: 'rejected' }
+    }
+
+    // A callback for some other sign-in (one an SSH machine's `adea login --begin` started, say,
+    // opened in this computer's browser) is not this app's: ignore it, so a sign-in waiting here
+    // is not abandoned and nothing is announced.
+    if (new URL(parsed.callback).searchParams.get('state') !== attempt.state) {
+      release()
+      return { reason: 'other-attempt', status: 'ignored' }
     }
 
     try {

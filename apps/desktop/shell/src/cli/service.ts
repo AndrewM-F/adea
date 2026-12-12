@@ -16,7 +16,7 @@
 // installed CLI is started through its stable launcher link (`ADEA_BIN_DIR/adea`, or
 // `bin\adea.cmd` on Windows), never a versioned release directory, so the unit keeps working after
 // `adea update` switches the link and removes older releases.
-import { appendFileSync, existsSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, posix, win32 } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
@@ -73,7 +73,14 @@ export type ServicePlan = Readonly<{
    * Install creates it owner-only before the first start and never truncates it.
    */
   log?: string
+  /** `adea service start|stop|restart` on an installed unit; a tolerated step may fail. */
+  control: Readonly<Record<ServiceControl, ReadonlyArray<ServiceStep>>>
+  /** Where `adea service logs` reads serve's output: a journal command, or the file it is in. */
+  logs: Readonly<{ command: readonly string[] }> | Readonly<{ file: string }>
 }>
+
+export type ServiceControl = 'start' | 'stop' | 'restart'
+type ServiceStep = Readonly<{ argv: readonly string[]; tolerate?: true }>
 
 function systemdQuote(argument: string): string {
   // `%` is a systemd specifier (`%h`, `%u`, …), so an argument holding one is always quoted, which
@@ -200,6 +207,14 @@ export function servicePlan(
         `To keep it running after you log out and start it at boot: loginctl enable-linger ${input.user ?? '$USER'}`,
         `Logs: journalctl --user -u ${SYSTEMD_UNIT} -f`,
       ],
+      control: {
+        start: [{ argv: ['systemctl', '--user', 'start', SYSTEMD_UNIT] }],
+        stop: [{ argv: ['systemctl', '--user', 'stop', SYSTEMD_UNIT] }],
+        restart: [{ argv: ['systemctl', '--user', 'restart', SYSTEMD_UNIT] }],
+      },
+      logs: {
+        command: ['journalctl', '--user', '-u', SYSTEMD_UNIT, '--no-pager', '-o', 'cat', '-n'],
+      },
     }
   }
   if (input.platform === 'darwin') {
@@ -233,6 +248,22 @@ export function servicePlan(
       restart: [],
       stop: [['launchctl', 'bootout', `${domain}/${LAUNCHD_LABEL}`]],
       notes: [`Logs: ${logPath}`],
+      // KeepAlive restarts a killed agent, so stopping boots it out and starting bootstraps it
+      // again (refused while it is still loaded, which is then only a kickstart).
+      control: {
+        start: [
+          { argv: ['launchctl', 'bootstrap', domain, path], tolerate: true },
+          { argv: ['launchctl', 'kickstart', `${domain}/${LAUNCHD_LABEL}`] },
+        ],
+        stop: [{ argv: ['launchctl', 'bootout', `${domain}/${LAUNCHD_LABEL}`] }],
+        restart: [
+          { argv: ['launchctl', 'bootstrap', domain, path], tolerate: true },
+          {
+            argv: ['launchctl', 'kickstart', '-k', `${domain}/${LAUNCHD_LABEL}`],
+          },
+        ],
+      },
+      logs: { file: logPath },
     }
   }
   if (input.platform === 'win32') {
@@ -270,6 +301,16 @@ export function servicePlan(
       notes: [`Logs: ${logPath}`],
       log: logPath,
       serveProcess: { dataDir: input.dataDir, taskkill: win32.join(system32, 'taskkill.exe') },
+      // Ending the task leaves its serve running; controlService ends that too (see stop).
+      control: {
+        start: [{ argv: [schtasks, '/Run', '/TN', WINDOWS_TASK] }],
+        stop: [{ argv: [schtasks, '/End', '/TN', WINDOWS_TASK], tolerate: true }],
+        restart: [
+          { argv: [schtasks, '/End', '/TN', WINDOWS_TASK], tolerate: true },
+          { argv: [schtasks, '/Run', '/TN', WINDOWS_TASK] },
+        ],
+      },
+      logs: { file: logPath },
     }
   }
   throw new Error(`adea service is not supported on ${input.platform}`)
@@ -407,6 +448,82 @@ export async function uninstallService(
       lines: [`Removed ${plan.path}`, 'The service is uninstalled.', stillRunning(stopped.running)],
     }
   return { ok: true, lines: [`Removed ${plan.path}`, 'The service is stopped and uninstalled.'] }
+}
+
+/**
+ * `adea service start|stop|restart` on the installed unit. Adea on another computer runs these over
+ * SSH to start the machine's Adea again without opening a terminal there. A unit that is not
+ * installed is refused: there is nothing to start.
+ */
+export async function controlService(
+  plan: ServicePlan,
+  action: ServiceControl,
+  run: ServiceRunner = runCommand,
+  options: ServeStopOptions = {}
+): Promise<ServiceResult> {
+  if (!existsSync(plan.path))
+    return {
+      ok: false,
+      lines: ['The service is not installed: run adea service install'],
+    }
+  const lines: string[] = []
+  for (const step of plan.control[action]) {
+    // A Windows task's serve outlives /End, so it is ended before /Run starts another.
+    if (action !== 'start' && step.argv.includes('/Run')) {
+      const stopped = await stopServeProcess(plan, run, 'install', options)
+      if (typeof stopped === 'object') return { ok: false, lines: [stillRunning(stopped.running)] }
+    }
+    const result = run(step.argv)
+    if (result.status !== 0 && !step.tolerate) {
+      lines.push(`${step.argv.join(' ')} failed${result.stderr ? `: ${result.stderr}` : ''}`)
+      return { ok: false, lines }
+    }
+  }
+  if (action === 'stop') {
+    const stopped = await stopServeProcess(plan, run, 'uninstall', options)
+    if (typeof stopped === 'object') return { ok: false, lines: [stillRunning(stopped.running)] }
+  }
+  const done: Record<ServiceControl, string> = {
+    start: 'The service is started.',
+    stop: 'The service is stopped.',
+    restart: 'The service is restarted.',
+  }
+  lines.push(done[action])
+  return { ok: true, lines }
+}
+
+/** The last `count` lines serve wrote, from the journal or the service's log file. */
+export function serviceLogs(
+  plan: ServicePlan,
+  count: number,
+  read: (argv: readonly string[]) => Readonly<{ status: number | null; stdout: string }> = (
+    argv
+  ) => {
+    try {
+      const result = Bun.spawnSync([...argv], {
+        stdout: 'pipe',
+        stderr: 'ignore',
+        timeout: 30_000,
+      })
+      return { status: result.exitCode, stdout: result.stdout.toString() }
+    } catch {
+      return { status: null, stdout: '' }
+    }
+  }
+): ServiceResult {
+  if ('command' in plan.logs) {
+    const result = read([...plan.logs.command, String(count)])
+    if (result.status !== 0) return { ok: false, lines: [`${plan.logs.command[0]} failed`] }
+    return { ok: true, lines: tail(result.stdout, count) }
+  }
+  if (!existsSync(plan.logs.file)) return { ok: true, lines: [] }
+  return { ok: true, lines: tail(readFileSync(plan.logs.file, 'utf8'), count) }
+}
+
+function tail(text: string, count: number): string[] {
+  const lines = text.split(/\r?\n/)
+  if (lines.at(-1) === '') lines.pop()
+  return lines.slice(-count)
 }
 
 /**

@@ -2082,6 +2082,62 @@ export type MachineControlLink = Readonly<{
   reverse?: 'offered' | 'not_listening' | 'refused'
 }>
 
+/** What Adea installs on an SSH machine it sets up: headless Adea Server, or Adea Desktop. */
+export const MACHINE_ADEA_INSTALLS = ['server', 'desktop'] as const
+export type MachineAdeaInstall = (typeof MACHINE_ADEA_INSTALLS)[number]
+/** How the set-up machine connects: Adea Connect (the account relay), or Direct pair. */
+export const MACHINE_ADEA_CONNECTS = ['account', 'direct'] as const
+export type MachineAdeaConnect = (typeof MACHINE_ADEA_CONNECTS)[number]
+/** The steps of setting Adea up on an SSH machine, each run over its SSH connection. */
+export const MACHINE_ADEA_STEPS = [
+  'check',
+  'install',
+  'signIn',
+  'signInFinish',
+  'service',
+  'pair',
+] as const
+export type MachineAdeaStepName = (typeof MACHINE_ADEA_STEPS)[number]
+/** What can be done to Adea on a machine over its SSH connection. */
+export const MACHINE_ADEA_ACTIONS = [
+  'status',
+  'start',
+  'stop',
+  'restart',
+  'update',
+  'logs',
+] as const
+export type MachineAdeaAction = (typeof MACHINE_ADEA_ACTIONS)[number]
+
+/** One finished step of setting Adea up on an SSH machine (`dev.machine.adeaSetup`). */
+export type MachineAdeaStep = Readonly<{
+  machine: string
+  step: MachineAdeaStepName
+  /** The machine's OS, from `check`; Adea is set up only on Linux and macOS over SSH. */
+  os?: 'linux' | 'macos' | 'other'
+  /** The `adea` version there, once it is installed. */
+  version?: string
+  /** `signIn`: the page the person opens on this computer to approve the machine's sign-in. */
+  authorizeUrl?: string
+  /** `pair`: the directly paired machine's id, a route of the same machine row. */
+  directId?: string
+  /** Something the person may still need to do there, in one line. */
+  note?: string
+}>
+
+/** Adea's service on an SSH machine, after `dev.machine.adeaService`. */
+export type MachineAdeaService = Readonly<{
+  machine: string
+  action: MachineAdeaAction
+  /** Whether `adea` is installed there. */
+  installed: boolean
+  /** Whether its `adea serve` is running. */
+  running: boolean
+  version?: string
+  /** `logs`: the service's last lines. */
+  lines?: readonly string[]
+}>
+
 /**
  * A machine this one controls through a direct pairing, as the Dev view lists it (adea#315): its
  * state here, what its grant there allows, and the Dev scope its records carry. `grant` is
@@ -5372,6 +5428,45 @@ function namedType(name: string, value: unknown, path: string): unknown {
     timestamp(item.seenAt, `${path}.seenAt`)
     return value
   }
+  if (name === 'MachineAdeaStep') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      ['machine', 'step'],
+      ['os', 'version', 'authorizeUrl', 'directId', 'note'],
+      path
+    )
+    stringValue(item.machine, `${path}.machine`, 1, 32)
+    if (!(MACHINE_ADEA_STEPS as readonly unknown[]).includes(item.step))
+      fail(`${path}.step`, 'expected a set-up step')
+    if (item.os !== undefined && !['linux', 'macos', 'other'].includes(item.os as string))
+      fail(`${path}.os`, 'expected linux, macos or other')
+    if (item.version !== undefined) stringValue(item.version, `${path}.version`, 1, 64)
+    if (item.authorizeUrl !== undefined) {
+      stringValue(item.authorizeUrl, `${path}.authorizeUrl`, 1, 4096)
+      if (!/^https?:\/\//.test(item.authorizeUrl as string))
+        fail(`${path}.authorizeUrl`, 'expected an http(s) URL')
+    }
+    if (item.directId !== undefined) stringValue(item.directId, `${path}.directId`, 1, 128)
+    if (item.note !== undefined) stringValue(item.note, `${path}.note`, 1, 512)
+    return value
+  }
+  if (name === 'MachineAdeaService') {
+    const item = record(value, path)
+    exactKeys(item, ['machine', 'action', 'installed', 'running'], ['version', 'lines'], path)
+    stringValue(item.machine, `${path}.machine`, 1, 32)
+    if (!(MACHINE_ADEA_ACTIONS as readonly unknown[]).includes(item.action))
+      fail(`${path}.action`, 'expected a service action')
+    if (typeof item.installed !== 'boolean') fail(`${path}.installed`, 'expected a boolean')
+    if (typeof item.running !== 'boolean') fail(`${path}.running`, 'expected a boolean')
+    if (item.version !== undefined) stringValue(item.version, `${path}.version`, 1, 64)
+    if (item.lines !== undefined) {
+      if (!Array.isArray(item.lines) || item.lines.length > 5000)
+        fail(`${path}.lines`, 'expected at most 5000 lines')
+      item.lines.forEach((line, index) => stringValue(line, `${path}.lines[${index}]`, 0, 4096))
+    }
+    return value
+  }
   if (name === 'NearbyMachines') {
     const item = record(value, path)
     exactKeys(item, ['status', 'items', 'observedAt'], ['reason'], path)
@@ -5771,6 +5866,16 @@ export function decodeMachineDescription(value: unknown): MachineDescription {
 export function decodeProjectFolder(value: unknown): ProjectFolder {
   namedType('ProjectFolder', value, 'projectFolder')
   return value as ProjectFolder
+}
+
+export function decodeMachineAdeaStep(value: unknown): MachineAdeaStep {
+  namedType('MachineAdeaStep', value, 'machineAdeaStep')
+  return value as MachineAdeaStep
+}
+
+export function decodeMachineAdeaService(value: unknown): MachineAdeaService {
+  namedType('MachineAdeaService', value, 'machineAdeaService')
+  return value as MachineAdeaService
 }
 
 export function decodeMachineControlGrant(value: unknown): MachineControlGrant {
@@ -6414,6 +6519,8 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.grantSet': (value) => decodeMachineControlGrant(value),
   'dev.machine.octyGet': (value) => decodeOctyMachineAccess(value),
   'dev.machine.octySet': (value) => decodeOctyMachineAccess(value),
+  'dev.machine.adeaSetup': (value) => decodeMachineAdeaStep(value),
+  'dev.machine.adeaService': (value) => decodeMachineAdeaService(value),
   'dev.machine.nearby': (value) => decodeNearbyMachines(value),
   'dev.machine.linkList': (value) => decodeDevRuntimePage(decodeMachineControlLink, value),
   'dev.peer.list': (value) => decodeDevRuntimePage(decodePeerMachine, value),

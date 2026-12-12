@@ -19,7 +19,11 @@ import {
   type DesktopSessionBroker,
 } from '@adea-ai/auth/desktop'
 
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+
 import type { VaultKeyStore } from '../dev-runtime/vault'
+import { writeFileDurably } from '../durable-file'
 
 /** The origin the cloud's desktop lane trusts; the CLI presents it exactly as the desktop shell does. */
 export const CLI_SHELL_ORIGIN = 'http://127.0.0.1:4789'
@@ -89,7 +93,19 @@ export async function beginCliSignIn(
     now?: () => number
   }>
 ): Promise<CliSignIn> {
-  const attempt = await createDesktopAuthorizationAttempt()
+  return resumeCliSignIn(await createDesktopAuthorizationAttempt(), input)
+}
+
+/** The sign-in for an attempt made earlier (`adea login --begin`, then `--finish`). */
+export function resumeCliSignIn(
+  attempt: DesktopAuthorizationAttempt,
+  input: Readonly<{
+    cloudOrigin: string
+    store: VaultKeyStore
+    broker?: DesktopSessionBroker
+    now?: () => number
+  }>
+): CliSignIn {
   const broker = input.broker ?? createCliSessionBroker(input.cloudOrigin)
   return {
     attempt,
@@ -162,4 +178,40 @@ export class CliSessionNotSavedError extends Error {
     this.name = 'CliSessionNotSavedError'
     this.session = session
   }
+}
+
+/**
+ * `adea login --begin` keeps its attempt here (owner-only) so `adea login --finish` can complete it
+ * from another process: how Adea on another computer signs this one in over SSH, where no process
+ * stays to read the pasted link. The attempt expires as it would in memory (five minutes), and
+ * `--finish` removes it before exchanging, so it is used once.
+ */
+function signInAttemptPath(dataDir: string): string {
+  return join(dataDir, 'cli', 'sign-in-attempt.json')
+}
+
+export function saveSignInAttempt(dataDir: string, attempt: DesktopAuthorizationAttempt): void {
+  writeFileDurably(signInAttemptPath(dataDir), JSON.stringify(attempt), {
+    mode: 0o600,
+  })
+}
+
+/** The attempt `--begin` kept, removed as it is read; undefined when none is kept or it is bad. */
+export function takeSignInAttempt(dataDir: string): DesktopAuthorizationAttempt | undefined {
+  const path = signInAttemptPath(dataDir)
+  if (!existsSync(path)) return undefined
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    raw = undefined
+  } finally {
+    rmSync(path, { force: true })
+  }
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const attempt = raw as Record<string, unknown>
+  const strings = ['codeChallenge', 'codeVerifier', 'nonce', 'redirectUri', 'state'] as const
+  if (strings.some((key) => typeof attempt[key] !== 'string')) return undefined
+  if (typeof attempt.expiresAt !== 'number' || attempt.used !== false) return undefined
+  return attempt as unknown as DesktopAuthorizationAttempt
 }

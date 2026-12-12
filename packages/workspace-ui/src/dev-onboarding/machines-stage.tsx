@@ -1,21 +1,19 @@
 /*
  * Where do you want to work? (adea#333). This computer is in by default; other machines join
  * from the one machine directory (#331), added with the shared Add machine picker that Settings ›
- * Machines uses. Each machine shows its nickname, how it is reached and whether it answers. No
- * account is needed (SSH and nearby machines work without one), and This computer can be left
- * out to only control other machines.
+ * Machines uses (SSH, Direct pair or Adea Connect). Each machine shows its nickname, how it is
+ * reached and whether it answers. Only Add machine and its steps are drawn below the list; how the
+ * ways differ is behind its info button. This computer can be left out to only control others.
  */
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { MachineTarget } from '@adea-ai/dev-view/machine-execution'
 import { LOCAL_FOLDER_HOST_ID, type FolderHostId } from '@adea-ai/types/machine-host'
-import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
-import { Plus } from '@lucide/solid'
-import { createSignal, For, lazy, Loading, Show } from 'solid-js'
+import { For, lazy, Loading, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { toggleSetupMachine } from './model'
@@ -23,6 +21,15 @@ import { toggleSetupMachine } from './model'
 const MachinesSettings = lazy(() =>
   import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachinesSettings }))
 )
+const InfoHint = lazy(() =>
+  import('@adea-ai/dev-view/machines').then((module) => ({
+    default: module.InfoHint,
+  }))
+)
+
+/** The three ways in, behind the info button beside Add machine. */
+const ADD_HELP =
+  'SSH is an optional quick start: nothing to install there. Direct pair and Adea Connect run Adea on the other machine, for more access. No account is needed except for Adea Connect.'
 
 const REACH: Readonly<Record<MachineTarget['reach'], { label: string; tone: StatusTone }>> = {
   here: { label: 'Ready', tone: 'success' },
@@ -39,7 +46,6 @@ export function MachinesStage(props: {
   runtime?: DevRuntimeService
   onChange: (machines: readonly FolderHostId[]) => void
 }): JSX.Element {
-  const [adding, setAdding] = createSignal(false)
   const remoteOnly = () => !props.selected.includes(LOCAL_FOLDER_HOST_ID)
   return (
     <div class="flex flex-col gap-4" data-onboarding-machines>
@@ -80,39 +86,33 @@ export function MachinesStage(props: {
         </Text>
       </Show>
       <Show
-        when={adding()}
+        when={props.runtime}
         fallback={
-          <div class="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!props.runtime}
-              onClick={() => setAdding(true)}
-            >
-              <Plus aria-hidden="true" />
-              Add a machine
-            </Button>
-            <Text variant="caption" tone="muted">
-              {props.runtime ? 'No account needed.' : 'Other machines need Adea Desktop.'}
-            </Text>
-          </div>
+          <Text variant="caption" tone="muted">
+            Other machines need Adea Desktop.
+          </Text>
         }
       >
-        <div class="flex flex-col gap-3" data-onboarding-add-machine>
-          <Loading fallback={<Spinner size="inline" label="Loading machines" />}>
-            <MachinesSettings runtime={props.runtime} />
-          </Loading>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            class="self-start"
-            onClick={() => setAdding(false)}
-          >
-            Done adding
-          </Button>
-        </div>
+        {(runtime) => (
+          <div class="flex flex-col gap-3" data-onboarding-add-machine>
+            <Loading fallback={<Spinner size="inline" label="Loading machines" />}>
+              {/* Only Add machine and its steps: the machines are listed above, to pick from. */}
+              <MachinesSettings
+                runtime={runtime()}
+                hideEntry={() => true}
+                frame={(parts) => (
+                  <div class="flex flex-col gap-3">
+                    <span class="flex items-center gap-1">
+                      {parts.action}
+                      <InfoHint label="Add machine" help={ADD_HELP} />
+                    </span>
+                    {parts.rows}
+                  </div>
+                )}
+              />
+            </Loading>
+          </div>
+        )}
       </Show>
     </div>
   )

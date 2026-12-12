@@ -12,6 +12,9 @@ import type {
   DirectMachine,
   HostKeyOffer,
   Machine,
+  MachineAdeaAction,
+  MachineAdeaService,
+  MachineAdeaStep,
   MachineDescription,
   MachineDirection,
   MachineKind,
@@ -38,6 +41,7 @@ import { type JSX } from '@solidjs/web'
 
 import type { PathBrowse } from '../path-picker/path-browser'
 
+import { AdeaSetupDialog } from './adea-setup-dialog'
 import { KindField, type AddMethod } from './add-machine-picker'
 import { AddMachineSheet } from './add-machine-sheet'
 import {
@@ -50,6 +54,7 @@ import { MachineDirectoryList } from './machine-directory-list'
 import { localOsName } from './host-display'
 import { KindIcon } from './machine-kind'
 import { type AddStep, type MachineDraft, type MachineRef } from './machines-controller'
+import { SshAdeaMenu } from './ssh-adea-menu'
 
 const STATE_LABEL: Record<Machine['state'], string> = {
   connecting: 'Connecting',
@@ -230,6 +235,10 @@ const directOf = (entry: DirectoryEntry) =>
     (route): route is Extract<DirectoryRoute, { via: 'direct' }> => route.via === 'direct'
   )?.machine
 
+/** Adea is connected on a row's machine: it is paired directly or on the account. */
+const hasAdea = (entry: DirectoryEntry) =>
+  entry.routes.some((route) => route.via === 'direct' || route.via === 'account')
+
 /** What Settings › Machines › Your machines is drawn from: its Add machine button and its rows. */
 export type MachinesSectionParts = Readonly<{ action: JSX.Element; rows: JSX.Element }>
 
@@ -324,10 +333,17 @@ export function MachinesPane(props: {
   frame?: (parts: MachinesSectionParts) => JSX.Element
   /** Settings only: rows to leave out, because the frame draws that machine itself. */
   hideEntry?: (entry: DirectoryEntry) => boolean
+  /** Runs one step of setting Adea up on an SSH machine (dev.machine.adeaSetup). */
+  adeaSetup?: (body: Record<string, unknown>) => Promise<MachineAdeaStep>
+  /** Starts, stops, restarts, updates or reads the logs of Adea on an SSH machine. */
+  adeaService?: (machine: string, action: MachineAdeaAction) => Promise<MachineAdeaService>
+  /** Called after Adea was set up on a machine, so its new route is read. */
+  onAdeaChanged?: () => void
 }) {
   createNoticeToast(() => props.actionError, { key: 'machines-action' })
   const [sheetOpen, setSheetOpen] = createSignal(false)
   const [sheetMethod, setSheetMethod] = createSignal<AddMethod | undefined>()
+  const [setUpFor, setSetUpFor] = createSignal<{ machine: string; title: string } | undefined>()
   const directory = createMemo(() =>
     buildMachineDirectory({
       thisComputer: thisComputerOs() ? { os: thisComputerOs()! } : {},
@@ -338,6 +354,9 @@ export function MachinesPane(props: {
     })
   )
   const [rootFor, setRootFor] = createSignal<string | undefined>()
+  /** What the person calls an SSH machine: its row's title, else its name. */
+  const titleOf = (name: string) =>
+    directory().find((entry) => sshOf(entry)?.name === name)?.title ?? name
   const [editing, setEditing] = createSignal<string | undefined>()
   const rootsOf = (machine: string) => props.roots.filter((root) => root.machine === machine)
   const taken = () => [
@@ -591,6 +610,18 @@ export function MachinesPane(props: {
         const direct = directOf(entry)
         return (
           <>
+            <Show when={ssh && props.adeaSetup && props.adeaService ? ssh : undefined}>
+              {(machine) => (
+                <SshAdeaMenu
+                  machine={machine().name}
+                  title={entry.title}
+                  connected={hasAdea(entry)}
+                  disabled={props.busy}
+                  onSetUp={() => setSetUpFor({ machine: machine().name, title: entry.title })}
+                  service={props.adeaService!}
+                />
+              )}
+            </Show>
             <Show
               when={direct && props.onUseDirect && direct.state !== 'revoked' ? direct : undefined}
             >
@@ -693,6 +724,14 @@ export function MachinesPane(props: {
               }
             : {})}
           {...(props.browse ? { browse: props.browse } : {})}
+          {...(props.adeaSetup
+            ? {
+                onSetUpAdea: (machine: string) => {
+                  setSheetOpen(false)
+                  setSetUpFor({ machine, title: titleOf(machine) })
+                },
+              }
+            : {})}
           onStartAdd={(draft) => props.onStartAdd(draft)}
           onAddAll={(drafts) =>
             props.onAddAll ? props.onAddAll(drafts) : drafts[0] && props.onStartAdd(drafts[0])
@@ -704,6 +743,20 @@ export function MachinesPane(props: {
           }}
           onClose={() => setSheetOpen(false)}
         />
+      </Show>
+
+      <Show when={props.adeaSetup ? setUpFor() : undefined}>
+        {(target) => (
+          <AdeaSetupDialog
+            machine={target().machine}
+            title={target().title}
+            run={props.adeaSetup!}
+            onClose={(finished) => {
+              setSetUpFor(undefined)
+              if (finished) props.onAdeaChanged?.()
+            }}
+          />
+        )}
       </Show>
 
       <Show when={props.variant !== 'settings'} fallback={directoryView()}>

@@ -71,6 +71,9 @@ export function MachinesSection(props: MachinesSectionProps) {
         onPairNearby={(machine, code, name, options) =>
           void machines.pairNearby(machine, code, name, options)
         }
+        adeaSetup={machines.adeaSetup}
+        adeaService={machines.adeaService}
+        onAdeaChanged={machines.reload}
         {...(props.onOpenMachinePage ? { onOpenMachinePage: props.onOpenMachinePage } : {})}
         {...(props.frame ? { frame: props.frame } : {})}
         {...(props.hideEntry ? { hideEntry: props.hideEntry } : {})}

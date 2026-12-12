@@ -349,7 +349,10 @@ single-instance handoff in `main.rs`.
 > authoritative single-use step. A validated callback is queued once into
 > `desktop-state/auth-callback.json` (what `desktop_auth_take_callback` reads)
 > and announced with the `desktop-auth-callback-ready` event; a re-delivered,
-> wrong-instance, consumed, or expired callback is refused. A delivery reserves
+> wrong-instance, consumed, or expired callback is refused. A callback whose `state` is not the
+> pending attempt's belongs to another sign-in (for example one `adea login --begin` started on an
+> SSH machine and finished in this computer's browser): it is ignored, so a sign-in waiting here is
+> not abandoned and no refusal is announced. A delivery reserves
 > the attempt's state/nonce binding synchronously, before any await, so two
 > concurrent deliveries cannot both claim the one pending attempt; the claim is
 > released only for a proven no-write, and a possibly-written handoff is never

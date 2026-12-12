@@ -5161,6 +5161,36 @@ then every peer but this machine's own keys is refused.
 - `dev.machine.linkList` lists the machines this app controls, with which way
   each link goes and where the reverse half of a two-way link stands.
 
+#### Setting Adea up on an SSH machine
+
+An SSH machine can be given Adea over the SSH connection this computer already has
+(`herdr-core/machine-adea.ts`, `dev-runtime/machines/adea-register.ts`); nothing else runs there
+for it. The SSH machine is kept: once Adea runs there, it is the same machine's management link,
+and the directory joins the routes on one row.
+
+- `dev.machine.adeaSetup` (`{ machine, step, install?, connect?, listen?, returnLink? }`) runs one
+  step on an SSH machine this computer added and answers `MachineAdeaStep`. Each step is one
+  `machine.exec` with a fixed argv; the install kind and listen scope come from fixed lists, and
+  `adea` is run with its arguments as separate words after a constant script, never parsed by a
+  shell. `check` reads the OS (`uname -s`) and any installed `adea`; only Linux and macOS are set
+  up (`capability_unavailable` otherwise). `install` downloads the official installer to a temporary
+  file and runs it with `ADEA_INSTALL=server|desktop` (`ADEA_NO_LAUNCH=1`). `signIn` runs
+  `adea login --begin` and answers its authorize URL (only an `https` `/api/auth/desktop/authorize`
+  URL is passed on), which the window opens on this computer; `signInFinish` sends the pasted
+  `adea://auth/callback?…` link to `adea login --finish` on stdin, then `adea workspace use` with
+  this scope's workspace. `service` runs `adea service install` (`--listen` or `--listen=lan` for
+  Direct pair), and on Linux tries `loginctl enable-linger` (a refusal only adds a note). `pair`
+  runs `adea pair` there (asking again for up to half a minute while the listener starts) and
+  completes the direct pairing from this computer with the code it printed; the code never reaches
+  the window, and the paired machine takes the SSH machine's nickname and kind. On Linux every
+  `adea` call names `--secret-store file`. A failed step is `invalid_state` and retryable; an `adea`
+  too old for a subcommand is `incompatible` ("Update Adea on <machine> first").
+- `dev.machine.adeaService` (`{ machine, action }`) runs `adea service start|stop|restart`,
+  `adea update` (then `adea service restart`), or `adea service logs --lines 200` there, then
+  `adea status --json`, and answers `MachineAdeaService` (`installed`, `running`, `version`,
+  `lines` for logs). `status` only reads.
+- Only one setup runs per machine at a time.
+
 #### Dev work on machines this app controls
 
 A machine this app paired directly (above) runs Dev work for it when its grant allows (adea#315,

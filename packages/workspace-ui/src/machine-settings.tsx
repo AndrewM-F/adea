@@ -93,6 +93,12 @@ const MachinesSettings = lazy(() =>
 const MachineHarnessesPanel = lazy(() =>
   import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachineHarnessesPanel }))
 )
+// Adea on an SSH machine, set up and managed over that SSH connection, on its Permissions page.
+const SshMachineAdeaSettings = lazy(() =>
+  import('@adea-ai/dev-view/machines').then((module) => ({
+    default: module.SshMachineAdeaSettings,
+  }))
+)
 // Who can use an SSH machine through this computer (adea#313), on its Permissions page.
 const SshMachineGrantsSettings = lazy(() =>
   import('@adea-ai/dev-view/machines').then((module) => ({
@@ -346,6 +352,7 @@ export function MachineSettings(props: MachineSettingsProps) {
             runtime={props.runtime}
             fleet={fleet()}
             local={props.localPermissions}
+            onMachinesChanged={() => void reload()}
           />
         )}
       </Show>
@@ -896,12 +903,22 @@ export function remoteHarnessFix(
   return { label: harness.path ? 'Copy repair command' : 'Copy install command', command }
 }
 
+/** Adea runs on the machine and is connected: it is paired directly or on the account too. */
+export function hasAdeaRoute(target: MachineTarget): boolean {
+  return (
+    target.directId !== undefined ||
+    target.aliases.some((alias) => alias.startsWith('direct:') || alias.startsWith('device:'))
+  )
+}
+
 /** Permissions & capabilities on the selected machine. */
 function MachinePermissions(props: {
   target: MachineTarget
   runtime?: DevRuntimeService
   fleet: PrerequisiteFleet
   local?: () => JSX.Element
+  /** After Adea is set up on an SSH machine: it now has another route. */
+  onMachinesChanged?: () => void
 }) {
   // Sandbox reads the machine's Docker Sandboxes check, as Execution and New session do (adea#336).
   onSettled(() => {
@@ -947,6 +964,15 @@ function MachinePermissions(props: {
         <Show when={props.target.ssh}>
           {(machine) => (
             <>
+              <Loading fallback={<SectionLoading label="Reading Adea" />}>
+                <SshMachineAdeaSettings
+                  runtime={props.runtime}
+                  machine={machine()}
+                  title={props.target.title}
+                  connected={hasAdeaRoute(props.target)}
+                  {...(props.onMachinesChanged ? { onSetUp: props.onMachinesChanged } : {})}
+                />
+              </Loading>
               <ApprovedFolders machine={machine()} target={props.target} runtime={props.runtime} />
               <Loading fallback={<SectionLoading label="Reading who can use it" />}>
                 <SshMachineGrantsSettings

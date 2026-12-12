@@ -508,16 +508,23 @@ describe('desktop auth callback routing', () => {
       now: () => 10_000_000,
     },
     {
-      detail: 'state mismatch',
-      label: 'a state mismatch',
-      attempt: (attempt) => ({ state: 'x'.repeat(attempt.state.length) }),
-    },
-    {
       detail: 'nonce mismatch',
       label: 'a nonce mismatch',
       attempt: (attempt) => ({ nonce: 'x'.repeat(attempt.nonce.length) }),
     },
   ]
+
+  test('ignores a callback for another sign-in, and still takes its own', async () => {
+    const base = await pendingAttempt()
+    const other = await pendingAttempt()
+    const { delivered, receiver } = createReceiver(base)
+    expect(await receive(receiver, callbackFor(other))).toEqual({
+      reason: 'other-attempt',
+      status: 'ignored',
+    })
+    expect(delivered).toHaveLength(0)
+    expect((await receive(receiver, callbackFor(base))).status).toBe('delivered')
+  })
 
   for (const { attempt: mutate, detail, label, now } of bindingFailures) {
     test(`refuses ${label}`, async () => {
@@ -622,7 +629,7 @@ describe('bound desktop authorization denial', () => {
     expect((await receive(receiver, callbackFor(attempt))).status).toBe('rejected')
   })
 
-  test('refuses unbound, malformed, expired, foreign-instance and mismatched denials', async () => {
+  test('refuses unbound, malformed, expired, foreign-instance and nonce-mismatched denials', async () => {
     const attempt = await pendingAttempt()
     const valid = denialFor(attempt)
     for (const url of [
@@ -631,13 +638,20 @@ describe('bound desktop authorization denial', () => {
       `${valid}&code=valid-code`,
       `${valid}&state=duplicate`,
       `${valid}#fragment`,
-      valid.replace(attempt.state, 'wrong-state-value-12345'),
       valid.replace(attempt.nonce, 'wrong-nonce-value-12345'),
     ]) {
       const { receiver, delivered } = createReceiver(attempt)
       expect((await receive(receiver, url)).status).toBe('rejected')
       expect(delivered).toEqual([])
     }
+    expect(
+      (
+        await receive(
+          createReceiver(attempt).receiver,
+          valid.replace(attempt.state, 'wrong-state-value-12345')
+        )
+      ).status
+    ).toBe('ignored')
     expect(
       (await receive(createReceiver({ ...attempt, expiresAt: 1500 }).receiver, valid)).status
     ).toBe('rejected')

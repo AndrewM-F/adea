@@ -13,6 +13,7 @@ import type { DevRuntimeService } from '../platform'
 import type { DevUtilityContext } from '../utility-context'
 import { ControlLinksSection, SshMachineGrantsSection } from './control-links'
 import { MachinesSection as MachinesSectionBody } from './machines-section'
+import { SshAdeaSection } from './ssh-adea-section'
 import { MachinesSection, type MachinesSectionParts } from './machines-pane'
 import type { DirectoryEntry, MachinePage } from './machine-directory'
 
@@ -83,6 +84,37 @@ export function SshMachineGrantsSettings(props: {
           context={() => settingsContext(runtime())}
           target={props.target}
           machine={props.machine}
+        />
+      )}
+    </Show>
+  )
+}
+
+/**
+ * Settings › Machines › Permissions on an SSH machine: Adea there, set up and managed over that SSH
+ * connection. Only this computer's runtime holds the connection, so it needs it ready.
+ */
+export function SshMachineAdeaSettings(props: {
+  runtime?: DevRuntimeService | undefined
+  /** The SSH machine's Core name. */
+  machine: string
+  /** What the person calls it. */
+  title: string
+  /** Whether Adea there is already connected: the same machine is paired or on the account. */
+  connected: boolean
+  onSetUp?: () => void
+  openLink?: (url: string) => void
+}) {
+  return (
+    <Show when={props.runtime?.state().status === 'ready' && props.runtime}>
+      {(runtime) => (
+        <SshAdeaSection
+          context={() => settingsContext(runtime())}
+          machine={props.machine}
+          title={props.title}
+          connected={props.connected}
+          {...(props.onSetUp ? { onSetUp: props.onSetUp } : {})}
+          {...(props.openLink ? { openLink: props.openLink } : {})}
         />
       )}
     </Show>

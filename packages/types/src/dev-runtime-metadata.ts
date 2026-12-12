@@ -256,6 +256,8 @@ export const devOperationMetadata = {
   'dev.machine.directUse': { capabilities: capabilities23, resource: null },
   'dev.machine.grantList': { capabilities: capabilities24, resource: null },
   'dev.machine.grantRevoke': { capabilities: capabilities23, resource: null },
+  'dev.machine.adeaSetup': { capabilities: capabilities23, resource: null },
+  'dev.machine.adeaService': { capabilities: capabilities23, resource: null },
   'dev.machine.grantSet': { capabilities: capabilities23, resource: null },
   'dev.machine.octyGet': { capabilities: capabilities24, resource: null },
   'dev.machine.octySet': { capabilities: capabilities23, resource: null },
