@@ -8,9 +8,10 @@
  */
 export const DEVICE_LEAD_PROFILE_PIN = /* @__PURE__ */ Object.freeze({
   profileId: 'prf_01K8Z0CTYEAD0000000000000A',
+  // Version 4 grants the lead the Octy machines tool (list machines, run a Dev request on one).
   // Version 3 sends the lead its role instructions and teaches it rich output (tables, charts,
   // alerts). Version 2 held one full-context request of a 1M or 2M context model; version 1 did not.
-  profileVersion: 'pfv_01K8Z0CTYEAD0000000000000C',
+  profileVersion: 'pfv_01K8Z0CTYEAD0000000000000D',
 } as const)
 
 /**
@@ -21,6 +22,7 @@ export const DEVICE_LEAD_PREVIOUS_PROFILE_VERSIONS: readonly string[] =
   /* @__PURE__ */ Object.freeze([
     'pfv_01K8Z0CTYEAD0000000000000A',
     'pfv_01K8Z0CTYEAD0000000000000B',
+    'pfv_01K8Z0CTYEAD0000000000000C',
   ])
 
 /**

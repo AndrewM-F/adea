@@ -1,5 +1,6 @@
 {
-  "release": "workspace-v10.4.13",
-  "sha256": "5c362c22635f3df06310c81263be9f2f191fc24bde3f6b081dfca424a8b05941",
-  "storeOwnershipProtocol": 1
+  "release": "workspace-v10.5.1",
+  "sha256": "54111d60d9c294a33efd1878de752a358580864e27a37f89c0ee6036506a0551",
+  "storeOwnershipProtocol": 1,
+  "octyMachines": 1
 }
