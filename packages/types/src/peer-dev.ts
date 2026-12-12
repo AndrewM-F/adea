@@ -58,6 +58,14 @@ export const PEER_DEV_OPERATIONS = {
   'dev.project.list': 'read',
   'dev.project.get': 'read',
   'dev.project.folderList': 'read',
+  // A new project on that machine from another one's Add project palette: the folders it already
+  // approved are listed with `view`; browsing its disk, approving a folder and binding it to a
+  // project change what the machine holds, so they need `full`. The folder is opened and its path
+  // checked there, as when its own window picks one.
+  'dev.project.bookmarks': 'read',
+  'dev.project.browse': 'operate',
+  'dev.project.authorizeRoot': 'operate',
+  'dev.project.import': 'operate',
   'dev.worktree.list': 'read',
   'dev.session.list': 'read',
   'dev.session.get': 'read',

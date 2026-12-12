@@ -90,6 +90,7 @@ import {
   leafIdForSession,
   machineFolderLeaf,
   machineProjectId,
+  peerProjectId,
   peerSessionLeafId,
   sessionForLeaf,
   visibleDiffWorktreeIds,
@@ -231,6 +232,12 @@ function newWorktreeAriaKeys(): string | undefined {
 
 /** Leaf status follows harness runs; the poll stops while the window is hidden. */
 const DEV_NAV_POLL_MS = 30_000
+/** The Add project palette names an account or paired machine's source with this prefix. */
+const PEER_SOURCE_PREFIX = 'peer:'
+
+/** What an account or paired machine is called: the person's nickname for it, else its name. */
+const peerTitle = (peer: Readonly<{ name: string; nickname?: string }>) =>
+  peer.nickname?.trim() || peer.name
 const DIFF_INVALIDATION_DEBOUNCE_MS = 500
 /** How long a project's first session start blocks a second one before its session lists. */
 const FIRST_SESSION_GUARD_MS = 10_000
@@ -483,6 +490,8 @@ type DialogState =
   | Readonly<{ kind: 'add-folder'; projectId: string; name: string }>
   /** A new project on another machine, from the Add project palette's machine sources. */
   | Readonly<{ kind: 'add-project-machine'; machine: string }>
+  /** A new project in a folder on one of the person's account or paired machines. */
+  | Readonly<{ kind: 'add-project-peer'; machineId: string }>
 
 /** What a session action needs from a session row: its id, generation and current title. */
 type DevNavSessionRef = Readonly<{
@@ -1592,6 +1601,39 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         .filter((root) => !attached.has(root.id))
         .map((root) => ({ id: root.id, label: root.label, path: root.path })),
     }))
+  }
+
+  /** The account and paired machines this computer may start work on (a `full` grant there). */
+  const controllablePeers = () =>
+    usedPeers().flatMap((peer) =>
+      peer.waiting === undefined && peer.access === 'full' ? [peer] : []
+    )
+
+  /** The Add project palette's sources for those machines; their folders are browsed there. */
+  const peerProjectSources = () =>
+    controllablePeers().map((peer) => ({
+      machine: `${PEER_SOURCE_PREFIX}${peer.machineId}`,
+      title: peerTitle(peer),
+      connected: peer.state === 'reachable',
+    }))
+
+  /**
+   * A folder on another machine became a project there: list it, then start its first session on
+   * that machine, as a new project here starts one here.
+   */
+  const onPeerProjectImported = async (
+    peer: Readonly<{ machineId: string }>,
+    title: string,
+    projectId: string | undefined
+  ) => {
+    await refresh()
+    props.announce(`Project added on ${title}.`)
+    if (!projectId) return
+    const navId = peerProjectId(peer.machineId, projectId)
+    const project = source()
+      .tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
+      .find((candidate) => candidate.id === navId)
+    if (project) createPeerLeaf(project)
   }
 
   /** Add folder: a failure message, or undefined once the folder is in the project. */
@@ -3612,6 +3654,28 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 />
               )
             }
+            if (state.kind === 'add-project-peer') {
+              const peer = controllablePeers().find((entry) => entry.machineId === state.machineId)
+              if (!peer) return null
+              const title = peerTitle(peer)
+              // The same workspace on both machines: the project is the workspace's, listed on
+              // every machine, and bound there. Otherwise it stays that machine's own.
+              const shared =
+                props.scope !== undefined && peer.scope.workspaceId === props.scope.workspaceId
+              return (
+                <ProjectPicker
+                  scope={peer.scope}
+                  execute={(command) => props.runtime.execute(command)}
+                  announce={props.announce}
+                  remoteTitle={title}
+                  {...(shared && props.host?.onCreateProject
+                    ? { onCreateProject: props.host.onCreateProject }
+                    : {})}
+                  onImported={(projectId) => void onPeerProjectImported(peer, title, projectId)}
+                  onClose={close}
+                />
+              )
+            }
             if (state.kind === 'add-project-machine')
               return (
                 <AddFolderDialog
@@ -3907,13 +3971,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 releaseBoundRoot={releaseBoundRoot}
                 {...(state.kind !== 'add-repository' && production() && props.host?.onCreateProject
                   ? {
-                      machines: addFolderMachines().map(({ machine, title, connected }) => ({
-                        machine,
-                        title,
-                        connected,
-                      })),
+                      machines: [
+                        ...addFolderMachines().map(({ machine, title, connected }) => ({
+                          machine,
+                          title,
+                          connected,
+                        })),
+                        ...peerProjectSources(),
+                      ],
                       onPickMachine: (machine: string) =>
-                        setDialog({ kind: 'add-project-machine', machine }),
+                        machine.startsWith(PEER_SOURCE_PREFIX)
+                          ? setDialog({
+                              kind: 'add-project-peer',
+                              machineId: machine.slice(PEER_SOURCE_PREFIX.length),
+                            })
+                          : setDialog({ kind: 'add-project-machine', machine }),
                     }
                   : {})}
                 onImported={(projectId) => void onRepositoryImported(projectId)}

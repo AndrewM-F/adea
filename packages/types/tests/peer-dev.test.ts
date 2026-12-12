@@ -42,6 +42,22 @@ describe('peer Dev requests', () => {
     expect(peerDevTier('dev.harness.signIn')).toBeUndefined()
   })
 
+  test('a project on that machine: approved folders read with view, browse and bind need full', () => {
+    expect(peerDevTier('dev.project.bookmarks')).toBe('read')
+    for (const operation of [
+      'dev.project.browse',
+      'dev.project.authorizeRoot',
+      'dev.project.import',
+    ]) {
+      expect(peerDevTier(operation)).toBe('operate')
+      expect(peerAccessAllows('view', peerDevTier(operation)!)).toBe(false)
+      expect(peerAccessAllows('full', peerDevTier(operation)!)).toBe(true)
+    }
+    // Cloning and new repositories run with the machine's own forge sign-ins, from its own window.
+    for (const operation of ['dev.project.clone', 'dev.project.createNew', 'dev.project.unbind'])
+      expect(peerDevTier(operation)).toBeUndefined()
+  })
+
   test('operations that act on the asking machine, or are not listed, are never proxied', () => {
     for (const operation of [
       'dev.files.openExternal',
