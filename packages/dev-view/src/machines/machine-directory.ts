@@ -17,6 +17,7 @@
  * Pure: no Solid, no DOM.
  */
 import type {
+  AdeaInstall,
   DirectMachine,
   Machine,
   MachineDirection,
@@ -61,13 +62,18 @@ export type DirectoryEntry = Readonly<{
   routes: readonly DirectoryRoute[]
   direction?: MachineDirection
   machineCode?: string
+  /** The install of Adea the machine runs and its version, when a route reported them. */
+  install?: AdeaInstall
 }>
 
 export type DirectoryInput = Readonly<{
   thisComputer?: Readonly<{ title?: string; os?: string }>
   ssh?: readonly Machine[]
   direct?: readonly DirectMachine[]
-  /** `dev.peer.list`; only account machines are taken from it, direct ones come from `direct`. */
+  /**
+   * `dev.peer.list`; only account machines are taken from it, direct ones come from `direct` (their
+   * entry here only adds the install the machine reported).
+   */
   peers?: readonly PeerMachine[]
   nearby?: readonly NearbyMachine[]
 }>
@@ -137,6 +143,7 @@ type Node = {
   nickname?: string
   direction?: MachineDirection
   os?: string
+  install?: AdeaInstall
 }
 
 function nodesOf(input: DirectoryInput): Node[] {
@@ -152,7 +159,13 @@ function nodesOf(input: DirectoryInput): Node[] {
       ...(machine.nickname ? { nickname: machine.nickname } : {}),
       ...(machine.direction ? { direction: machine.direction } : {}),
     })
-  for (const machine of input.direct ?? [])
+  const directInstall = new Map(
+    (input.peers ?? []).flatMap((peer) =>
+      peer.via === 'direct' && peer.install ? [[peer.machineId, peer.install] as const] : []
+    )
+  )
+  for (const machine of input.direct ?? []) {
+    const install = directInstall.get(machine.id)
     nodes.push({
       route: { via: 'direct', id: `direct:${machine.id}`, machine },
       id: `direct:${machine.id}`,
@@ -163,7 +176,9 @@ function nodesOf(input: DirectoryInput): Node[] {
       ...(machine.kind ? { kind: machine.kind } : {}),
       ...(machine.nickname ? { nickname: machine.nickname } : {}),
       ...(machine.direction ? { direction: machine.direction } : {}),
+      ...(install ? { install } : {}),
     })
+  }
   for (const peer of input.peers ?? []) {
     if (peer.via !== 'account') continue
     const node = peer.machineId.startsWith('account:')
@@ -178,6 +193,7 @@ function nodesOf(input: DirectoryInput): Node[] {
       ...(peer.kind ? { kind: peer.kind } : {}),
       ...(peer.nickname ? { nickname: peer.nickname } : {}),
       ...(peer.direction ? { direction: peer.direction } : {}),
+      ...(peer.install ? { install: peer.install } : {}),
     })
   }
   for (const nearby of input.nearby ?? [])
@@ -257,6 +273,7 @@ export function buildMachineDirectory(input: DirectoryInput): DirectoryEntry[] {
     const direction = ordered.find((node) => node.direction)?.direction
     const os = ordered.find((node) => node.os)?.os
     const code = ordered.find((node) => node.code)?.code
+    const install = ordered.find((node) => node.install)?.install
     entries.push({
       id: lead.id,
       aliases: ordered.map((node) => node.id),
@@ -267,6 +284,7 @@ export function buildMachineDirectory(input: DirectoryInput): DirectoryEntry[] {
       routes: ordered.map((node) => node.route),
       ...(direction ? { direction } : {}),
       ...(code ? { machineCode: code } : {}),
+      ...(install ? { install } : {}),
     })
   }
   entries.sort(
@@ -318,8 +336,8 @@ export function reconnectRoute(entry: DirectoryEntry): DirectoryRoute | undefine
 const ROUTE_LABEL: Readonly<Record<DirectoryRoute['via'], string>> = {
   local: 'This computer',
   ssh: 'SSH',
-  direct: 'Paired directly',
-  account: 'Your account',
+  direct: 'Direct pair',
+  account: 'Adea Connect',
   nearby: 'Nearby',
 }
 
@@ -329,4 +347,28 @@ export function routeSummary(entry: DirectoryEntry): string {
     .filter((route) => route.via !== 'local')
     .map((route) => ROUTE_LABEL[route.via])
   return [entry.os, ...new Set(ways)].filter(Boolean).join(' · ')
+}
+
+const CONNECTION_LABEL: Readonly<Partial<Record<DirectoryRoute['via'], string>>> = {
+  ssh: 'SSH',
+  direct: 'Direct pair',
+  account: 'Adea Connect',
+}
+
+/** A chip for each way a machine is connected (SSH, Direct pair, Adea Connect), strongest first. */
+export function connectionLabels(entry: DirectoryEntry): readonly string[] {
+  const labels = entry.routes.flatMap((route) => CONNECTION_LABEL[route.via] ?? [])
+  return [...new Set(labels)]
+}
+
+const INSTALL_LABEL: Readonly<Record<AdeaInstall['kind'], string>> = {
+  desktop: 'Adea Desktop',
+  server: 'Adea Server',
+}
+
+/** The install of Adea a machine runs, with its version: `Adea Server v0.158.0`. */
+export function installLabel(install: AdeaInstall | undefined): string | undefined {
+  if (!install) return undefined
+  const version = install.version.startsWith('v') ? install.version : `v${install.version}`
+  return `${INSTALL_LABEL[install.kind]} ${version}`
 }

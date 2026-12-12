@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   decodeCredentialRef,
+  decodePeerMachine,
   decodeRepo,
   decodeRepoInspection,
   decodeWorktree,
@@ -2439,5 +2440,25 @@ describe('cleanup policy expiry request contract', () => {
         predicates: [...body.predicates],
       })
     ).toThrow()
+  })
+})
+
+describe('dev.peer.list', () => {
+  const machine = {
+    machineId: 'd1',
+    name: 'studio',
+    via: 'direct',
+    state: 'reachable',
+    grant: 'live',
+  }
+
+  test('a machine may say which install of Adea it runs, and nothing else there', () => {
+    expect(() => decodePeerMachine(machine)).not.toThrow()
+    expect(() =>
+      decodePeerMachine({ ...machine, install: { kind: 'server', version: '0.158.0' } })
+    ).not.toThrow()
+    expect(() =>
+      decodePeerMachine({ ...machine, install: { kind: 'cli', version: '0.158.0' } })
+    ).toThrow(/install/)
   })
 })

@@ -392,8 +392,8 @@ export async function updateCli(
   if (options.check) return { status: 'available', version: descriptor.version, channel }
   if (!install)
     throw new Error(
-      'adea update replaces an installed CLI; this one runs from a checkout. Install it with ' +
-        'install.sh (ADEA_INSTALL=cli) to update it.'
+      'adea update replaces an installed Adea Server; this one runs from a checkout. Install it ' +
+        'with install.sh (ADEA_INSTALL=server) to update it.'
     )
 
   const root = `adea-cli-${descriptor.tag}-${platform}`

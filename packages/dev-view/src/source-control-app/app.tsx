@@ -280,8 +280,8 @@ export function SourceControlApp(props: SourceControlAppProps): JSX.Element {
             fallback={<LoadingIndicator class="h-full" label="Connecting to the runtime" />}
           >
             <StateMessage
-              title="Source control needs the ADEA desktop runtime"
-              description="Open ADEA Desktop to review pull and merge requests."
+              title="Source control needs Adea Desktop"
+              description="Open Adea Desktop to review pull and merge requests."
             />
           </Show>
         </main>

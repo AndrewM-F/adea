@@ -88,6 +88,10 @@ test('lists the runtime’s machines under its preference scope, with Add machin
   expect(rows[0]?.textContent).toContain('This computer')
   expect(rows[1]?.getAttribute('data-machine-id')).toBe('ssh:devbox')
   expect(rows[1]?.textContent).toContain('Online')
+  // An SSH machine shows how it is connected and nothing about Adea it did not report.
+  expect(
+    [...rows[1]!.querySelectorAll('[data-slot="badge"]')].map((badge) => badge.textContent)
+  ).toEqual(['SSH'])
   expect(
     [...section!.querySelectorAll('button')].some((button) => button.textContent === 'Add machine')
   ).toBe(true)
@@ -95,6 +99,63 @@ test('lists the runtime’s machines under its preference scope, with Add machin
   expect(section!.textContent).not.toContain('Manage')
   const list = commands.find((command) => command.operation === 'dev.machine.list')
   expect(list?.scope).toEqual(SCOPE)
+  dispose()
+})
+
+test('a paired machine shows Direct pair and the Adea install it reported', async () => {
+  const runtime = {
+    ready: Promise.resolve(),
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => SCOPE,
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      const value =
+        command.operation === 'dev.machine.directList'
+          ? {
+              items: [
+                {
+                  id: 'd1',
+                  name: 'studio',
+                  addresses: ['192.168.1.20:3290'],
+                  machineCode: '7K2M-9QXA-3HPT-W4DE',
+                  sessionCode: 'IJKL-MNOP-QRST-VWXY',
+                  pairedAt: '2026-12-01T00:00:00.000Z',
+                  state: 'reachable',
+                },
+              ],
+            }
+          : command.operation === 'dev.peer.list'
+            ? {
+                items: [
+                  {
+                    machineId: 'd1',
+                    name: 'studio',
+                    via: 'direct',
+                    state: 'reachable',
+                    grant: 'live',
+                    install: { kind: 'server', version: '0.158.0' },
+                  },
+                ],
+                observedAt: '2026-12-01T00:00:00.000Z',
+              }
+            : { items: [] }
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: true,
+        value,
+      } as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const { container, dispose } = mount(runtime)
+  await settle()
+  const row = container.querySelector(
+    'ul[aria-label="Your machines"] > li[data-machine-id="direct:d1"]'
+  )
+  expect(row).not.toBeNull()
+  expect(
+    [...row!.querySelectorAll('[data-slot="badge"]')].map((badge) => badge.textContent)
+  ).toEqual(['Direct pair', 'Adea Server v0.158.0'])
   dispose()
 })
 

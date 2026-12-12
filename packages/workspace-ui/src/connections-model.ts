@@ -208,4 +208,4 @@ export function connectionsNotice(action: string, error: unknown): string {
   }
 }
 
-export const CONNECTIONS_UNAVAILABLE_TEXT = 'Connections are managed in ADEA Desktop.'
+export const CONNECTIONS_UNAVAILABLE_TEXT = 'Connections are managed in Adea Desktop.'

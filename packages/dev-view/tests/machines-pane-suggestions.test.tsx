@@ -106,7 +106,7 @@ test('the picker lists this computer first, then the ways in; SSH and Tailscale 
   expect([...methods.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
     'SSHA host your SSH config knows.',
     'SSH hostType a host or user@host.',
-    'Your accountSign in on the other machine.',
+    'Adea ConnectSign in on the other machine.',
     'TailscaleA machine on your tailnet.',
     'Pairing codeThe line adea pair prints.',
   ])
@@ -273,7 +273,7 @@ test('a pairing code pairs with the chosen direction, and paired machines list w
   done()
 })
 
-test('Your account explains where to approve and shows the paired list', async () => {
+test('Adea Connect explains where to approve and shows the paired list', async () => {
   const paired = document.createElement('section')
   paired.id = 'machines-paired'
   let scrolled = false
@@ -282,7 +282,7 @@ test('Your account explains where to approve and shows the paired list', async (
   }
   document.body.append(paired)
   const { done } = renderPane()
-  await openMethod('Your account')
+  await openMethod('Adea Connect')
   expect(document.body.textContent).toContain(
     'Sign in to ADEA on the other machine with this account, then approve it there.'
   )

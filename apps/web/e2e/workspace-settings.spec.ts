@@ -287,7 +287,7 @@ test('Device sync on the web is a read-only note that sync runs in the desktop a
   await tab.click()
   await expectTabControlsPanel(page, tab, 'Device sync')
   const panel = settingsPanel(page, 'Device sync')
-  await expect(panel).toContainText('Runs in the desktop app')
+  await expect(panel).toContainText('Runs in Adea Desktop')
   await expect(panel).toContainText('Encrypted on your devices')
   await expect(panel.getByRole('switch')).toHaveCount(0)
   // Only the help icons are buttons here.
@@ -1147,7 +1147,7 @@ test('settings notes keep the shared palette and sized marks', async ({ page }) 
   // page's `alert` count.
   const panelLocator = settingsPanel(page, 'Input & notifications')
   const noteLocator = panelLocator.getByRole('note').filter({
-    hasText: 'Applies to ADEA Desktop',
+    hasText: 'Applies to Adea Desktop',
   })
   await expect(noteLocator).toBeVisible()
   await expect(noteLocator).toHaveAttribute('data-slot', 'alert')

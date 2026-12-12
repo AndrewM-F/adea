@@ -485,6 +485,7 @@ export async function createAccountPeerLink(input: {
           machineId: `${ACCOUNT_PEER_PREFIX}${machine.runtimeNodeId}`,
           name: machine.name,
           state: machine.state as 'online' | 'offline',
+          ...(machine.install ? { install: machine.install } : {}),
         }))
     },
     async send(machineId, request) {

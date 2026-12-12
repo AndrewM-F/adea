@@ -114,6 +114,8 @@ export type DirectServiceOptions = Readonly<{
    * its loopback bridge (peer-dev-bridge.ts) unless a test names another.
    */
   peerDev?: PeerDevHost
+  /** This release's version, which `peer.hello` answers carry as the Adea Server install. */
+  softwareVersion?: string
   /** Seams for tests. */
   start?: typeof startDirectListener
   setTimer?: (callback: () => void, ms: number) => unknown
@@ -199,6 +201,16 @@ export function startDirectService(options: DirectServiceOptions): DirectService
 
   // Dev requests (adea#315): opened and checked against this machine's grants, then run by the app.
   const peerDev = options.peerDev ?? createPeerDevBridgeClient({ serveDataDir: options.dataDir })
+  // The paired machine reached this one through serve, so it is told it runs Adea Server.
+  const withServerInstall = (answer: Awaited<ReturnType<PeerDevHost>>) => {
+    const body = answer.body
+    if (answer.status !== 200 || !options.softwareVersion) return answer
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return answer
+    return {
+      ...answer,
+      body: { ...body, install: { kind: 'server', version: options.softwareVersion } },
+    }
+  }
   // Envelopes from before this serve started are refused, and the ones seen since stay on disk,
   // so a restart neither reopens the replay window nor forgets what it already ran.
   const devStartedAt = new Date()
@@ -221,7 +233,8 @@ export function startDirectService(options: DirectServiceOptions): DirectService
           startedAt: devStartedAt,
           host: async (request, caller) => {
             const answer = await peerDev(request, caller)
-            if (request.operation !== 'peer.hello' && request.operation !== 'peer.terminal.read')
+            if (request.operation === 'peer.hello') return withServerInstall(answer)
+            if (request.operation !== 'peer.terminal.read')
               options.log(`"${caller.peerLabel}" ran ${request.operation} here (${answer.status})`)
             return answer
           },

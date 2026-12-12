@@ -173,7 +173,7 @@ export function createFileSecretStore(
         closeSync(fd)
       }
       if (!BASE64.test(encoded) || encoded.length % 4 !== 0)
-        throw new CliSecretStoreError('corrupt', `${path} is not a secret this CLI wrote`)
+        throw new CliSecretStoreError('corrupt', `${path} is not a secret Adea Server wrote`)
       return Buffer.from(encoded, 'base64')
     },
     set(service, account, key) {

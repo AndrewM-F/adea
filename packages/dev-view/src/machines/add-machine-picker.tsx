@@ -9,7 +9,7 @@
  *   - SSH: the hosts the person's SSH config and known_hosts name (Add, or Add all), as `ssh -G`
  *     resolves them, jump hosts included.
  *   - SSH host: a host typed as SSH would take it.
- *   - Your account: the other machine signs in and is approved there.
+ *   - Adea Connect: the other machine signs in and is approved there.
  *   - Tailscale: the machines on their tailnet.
  *   - Pairing code: the line `adea pair` prints on the other machine.
  *
@@ -102,7 +102,7 @@ const METHODS: readonly {
   },
   {
     method: 'account',
-    title: 'Your account',
+    title: 'Adea Connect',
     description: 'Sign in on the other machine.',
     icon: () => <UserRound aria-hidden="true" />,
   },

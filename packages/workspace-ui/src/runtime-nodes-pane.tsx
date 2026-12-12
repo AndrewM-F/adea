@@ -49,8 +49,8 @@ declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 const nativeDiagnosticsEnabled =
   typeof __ADEA_DESKTOP_COMPONENTS__ === 'undefined' || __ADEA_DESKTOP_COMPONENTS__
 
-const HELP = 'Machines paired with this workspace: desktops and servers running adea serve.'
-/** The Add machine sheet's "Your account" way in scrolls here (dev-view machines-pane.tsx). */
+const HELP = 'Machines paired with this workspace: Adea Desktop and Adea Server.'
+/** The Add machine sheet's "Adea Connect" way in scrolls here (dev-view machines-pane.tsx). */
 const PAIRED_SECTION_ID = 'machines-paired'
 const ENROLLMENT_RENEWAL_NOTICE_MS = 10_000
 

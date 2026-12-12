@@ -30,7 +30,16 @@ export type ApiRuntimeNode = ApiRuntimeNodeConnectionsResponse['node'] &
     platform: string
     softwareVersion: string
     lastSeenAt: string | null
+    /** Adea Desktop or Adea Server, from the node's trust metadata; older nodes leave it out. */
+    install?: 'desktop' | 'server'
   }>
+
+/** The install kind a node put in its trust metadata at pairing, and nothing else from it. */
+export function runtimeNodeInstall(metadata: unknown): ApiRuntimeNode['install'] {
+  if (!metadata || typeof metadata !== 'object') return undefined
+  const install = (metadata as { install?: unknown }).install
+  return install === 'desktop' || install === 'server' ? install : undefined
+}
 
 export type ApiRuntimeNodesResponse = Readonly<{ nodes: readonly ApiRuntimeNode[] }>
 

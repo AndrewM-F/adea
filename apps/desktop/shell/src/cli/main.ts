@@ -48,7 +48,7 @@ const SERVE_LOCK_TOUCH_MS = 30_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-export const USAGE = `adea ${CLI_VERSION}: run Adea on a headless or remote machine
+export const USAGE = `adea ${CLI_VERSION}: Adea Server, which runs Adea on a headless or remote machine
 
 Usage:
   adea login                  sign in by pasting the return link from a browser
@@ -85,7 +85,7 @@ Usage:
                               keep adea serve running in the background
   adea service uninstall      stop and remove the background service
   adea update [--check] [--channel stable|daily]
-                              install the newest signed release of this CLI
+                              install the newest signed release of Adea Server
   adea dev <subcommand>       control a running Adea (Dev) desktop instance (status, pull,
                               restart, logs, focus, screenshot, runtime, ui, mcp)
   adea --version
@@ -857,7 +857,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           chosenChannel ?? readCliConfig(dataDir).updateChannel ?? defaultUpdateChannel(CLI_VERSION)
         const platform = cliPlatform(io.platform ?? process.platform, io.arch ?? process.arch)
         if (!platform) {
-          io.err('no adea CLI release is published for this platform')
+          io.err('no Adea Server release is published for this platform')
           return 1
         }
         const install = locateCliInstall(io.entryDir, {

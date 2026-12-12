@@ -128,7 +128,7 @@ authorize transport, mint entitlements, or move work.
   this freshness and availability admission again against the current read
   model; a prior `available` result is never reused as authority.
 - Every location is one of the member's machines (`local_device`, by runtime
-  node id), a desktop or a headless server. There is no cloud location, and
+  node id), running Adea Desktop or Adea Server. There is no cloud location, and
   every recorded attempt names the machine that ran it.
 - Retries retain the prior attempt's selected location. A changed location is
   accepted only with a non-empty opaque `authorizationProof` bound to the
@@ -5160,7 +5160,10 @@ own scope, `channel_unauthorized` otherwise).
   and its label; `revoked` once it refused this app's key or grant; `unknown` until it answers. An
   answer is reused for 30 seconds (`refresh` asks again). A machine that answers with this app's
   runtime node id, or with one another machine also claims, is listed `unknown` with no scope, so
-  nothing is routed to it.
+  nothing is routed to it. When the answer names the install it came through (`install`: `kind`
+  `desktop` for Adea Desktop or `server` for Adea Server, and its `version`; serve adds its own),
+  the machine carries it, kept while the machine is out of reach; an answer without one leaves it
+  out.
 - `dev.peer.projects`, `dev.peer.sessions` and `dev.peer.worktrees` read that machine's
   `dev.project.list`, `dev.session.list` and `dev.worktree.list`. `dev.peer.exec` sends one listed
   operation (`peerOperation`, its `body` and an optional resource `binding`); an operation off the
@@ -5210,7 +5213,11 @@ own scope, `channel_unauthorized` otherwise).
   relay instead of a direct pairing. The window publishes its relay route per workspace while it
   drives the workspace's machines over the relay (`workspace-ui/src/account-peer-link.ts`), and its
   peer router adds those machines to `dev.peer.list` after the shell's, as `via: 'account'` with id
-  `account:{runtime node id}`, `state` `reachable` (online) or `unreachable` (offline). Each online
+  `account:{runtime node id}`, `state` `reachable` (online) or `unreachable` (offline), and the
+  `install` its runtime node registered (trust metadata `install` with its `softwareVersion`), when
+  it registered one. Settings › Machines › Your machines shows a chip for each way a machine is
+  reached (`SSH`, `Direct pair`, `Adea Connect`) and one for its install (`Adea Server v0.158.0`).
+  Each online
   one is asked `peer.hello` (reused 30 seconds); one that answers with this app's own scope, or with
   the scope of a machine already listed through its direct pairing, is left out, and two that claim
   one scope are listed `unknown`. `dev.peer.projects`, `sessions`, `worktrees` and `exec` for an

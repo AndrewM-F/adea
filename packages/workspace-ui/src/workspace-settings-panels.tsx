@@ -291,7 +291,7 @@ export function MachineConnectionsBody(props: { services?: WorkspacePlatformServ
           <SettingsSection title="Command-line tools">
             <SettingsRow label="Status">
               <span role="status" class="text-sm text-muted-foreground">
-                Command-line tools need the ADEA desktop app on this computer.
+                Command-line tools need Adea Desktop on this computer.
               </span>
             </SettingsRow>
           </SettingsSection>

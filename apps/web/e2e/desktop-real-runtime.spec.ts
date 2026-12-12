@@ -753,7 +753,7 @@ for (const window of SETTINGS_WINDOWS) {
       // The desktop app is already installed: dictation copy must not tell people to install it.
       await open()
       await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
-      await expect(dialog.getByRole('tabpanel')).not.toContainText('Install ADEA Desktop')
+      await expect(dialog.getByRole('tabpanel')).not.toContainText('Install Adea Desktop')
     })
   })
 }
@@ -779,7 +779,7 @@ test.describe('voice in Settings', () => {
     const panel = await openVoiceSettings(page)
     await expect(panel).toContainText('Send after dictating')
     await expect(panel).toContainText('Read aloud')
-    await expect(panel).not.toContainText('available in ADEA Desktop')
+    await expect(panel).not.toContainText('available in Adea Desktop')
     const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
     await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
     await expect(dialog.getByRole('tabpanel')).not.toContainText('Dictation language')

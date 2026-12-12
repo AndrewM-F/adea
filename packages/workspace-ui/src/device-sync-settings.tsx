@@ -101,8 +101,8 @@ export function DeviceSyncSettings(props: { service?: DeviceSyncService }) {
       fallback={
         <div class="flex flex-col gap-4" data-slot="device-sync-web">
           <SettingsSection title="Sync">
-            <SettingsRow label="Sync this device" help="Turn on Device sync in ADEA Desktop.">
-              <span class="text-sm text-muted-foreground">Runs in the desktop app</span>
+            <SettingsRow label="Sync this device" help="Turn on Device sync in Adea Desktop.">
+              <span class="text-sm text-muted-foreground">Runs in Adea Desktop</span>
             </SettingsRow>
             <SettingsRow label="Privacy" help={privacyNote}>
               <span class="text-sm text-muted-foreground">Encrypted on your devices</span>

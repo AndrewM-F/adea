@@ -47,6 +47,8 @@ export type RelayMachine = Readonly<{
   state: RelayMachineState
   /** When the relay last saw the machine connect or disconnect; null when never. */
   lastSeenAt: string | null
+  /** Adea Desktop or Adea Server and the version it last paired with, when the node said which. */
+  install?: Readonly<{ kind: 'desktop' | 'server'; version: string }>
 }>
 
 /** The parts of a runtime node this needs. */
@@ -55,6 +57,8 @@ type RuntimeNodeInput = Readonly<{
   controlPlaneRuntimeNodeRefId: string | null
   displayName: string
   pairingState: string
+  softwareVersion?: string
+  install?: 'desktop' | 'server'
 }>
 
 /** The trusted keyring; the session has already verified it. */
@@ -99,6 +103,9 @@ export function relayMachines(
       ...(deviceId === genesis ? { genesis: true as const } : {}),
       state: revoked ? 'revoked' : !entry ? 'not_approved' : seen?.online ? 'online' : 'offline',
       lastSeenAt: seen?.lastSeenAt ?? null,
+      ...(node.install && node.softwareVersion
+        ? { install: { kind: node.install, version: node.softwareVersion } }
+        : {}),
     })
   }
   return machines.toSorted((left, right) => left.name.localeCompare(right.name))

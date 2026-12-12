@@ -240,6 +240,7 @@ export function createPeerRouter(input: {
             ? { access: seen.hello.access, scope: seen.hello.scope, label: seen.hello.label }
             : {}),
           ...(seen && seen.at > 0 ? { checkedAt: new Date(seen.at).toISOString() } : {}),
+          ...(machine.install ? { install: machine.install } : {}),
         },
       ]
     })

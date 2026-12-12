@@ -105,6 +105,7 @@ async function machine(fill: number, host?: PeerDevHost) {
       recheck: () => undefined,
     }),
     log: (line) => log.push(line),
+    softwareVersion: '0.158.0',
     peerDev: async (request, caller) => {
       seen.push({ request, caller })
       if (host) return host(request, caller)
@@ -184,9 +185,15 @@ describe('Dev work on a directly paired machine', () => {
     const paired = await b.pairApp()
     const session = await openDirectMachineSession(paired.record)
     const hello = await session.dev(ask('peer.hello'))
+    // Serve holds the pairing, so the machine says it runs Adea Server, at serve's version.
     expect(hello).toMatchObject({
       status: 200,
-      body: { scope: SCOPE_B, label: 'Server B', access: 'full' },
+      body: {
+        scope: SCOPE_B,
+        label: 'Server B',
+        access: 'full',
+        install: { kind: 'server', version: '0.158.0' },
+      },
     })
     const created = await session.dev(
       ask('dev.session.create', { projectId: 'p', repoId: 'r', worktreeId: 'w' })
@@ -1236,7 +1243,12 @@ describe('this app’s view of the machines it controls', () => {
 
     const listed = (await run('dev.peer.list', {})) as { items: Array<Record<string, unknown>> }
     const byId = new Map(listed.items.map((item) => [item.machineId, item]))
-    expect(byId.get(toB.id)).toMatchObject({ grant: 'live', access: 'full', scope: SCOPE_B })
+    expect(byId.get(toB.id)).toMatchObject({
+      grant: 'live',
+      access: 'full',
+      scope: SCOPE_B,
+      install: { kind: 'server', version: '0.158.0' },
+    })
     // C answered with this app's own scope: never routed to.
     expect(byId.get(toC.id)).toMatchObject({ grant: 'unknown' })
     expect(byId.get(toC.id)?.scope).toBeUndefined()

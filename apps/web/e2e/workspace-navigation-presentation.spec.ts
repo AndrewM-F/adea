@@ -301,7 +301,7 @@ test('the embedded source-control app sends its notices to the frame stack, not 
   await page.evaluate(() => window.workspaceNavigationPresentationHarness.showSourceControl())
   // The fixture's runtime is ready, so the embedded app is connected: its stack would mount here if it
   // had one of its own. The frame's default stack is the only notification region on the page.
-  await expect(page.getByText('Source control needs the ADEA desktop runtime')).toHaveCount(0)
+  await expect(page.getByText('Source control needs Adea Desktop')).toHaveCount(0)
   await expect(page.locator('.dev-scm').first()).toBeVisible()
   // Every stack is in the page from mount; it is named (and a landmark) only while it holds a toast.
   await expect(page.locator('[data-slot="toast-region"]')).toHaveCount(1)

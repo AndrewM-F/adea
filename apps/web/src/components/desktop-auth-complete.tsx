@@ -75,7 +75,7 @@ export function DesktopAuthComplete() {
   return (
     <Switch>
       <Match when={status() === 'early_access'}>
-        <p class="auth-eyebrow">ADEA desktop</p>
+        <p class="auth-eyebrow">Adea Desktop</p>
         <Heading as="h1" size="display" data-auth-title id="desktop-auth-complete-title">
           ADEA is in early access
         </Heading>
@@ -102,12 +102,12 @@ export function DesktopAuthComplete() {
         </TextLink>
       </Match>
       <Match when={status() === 'invalid'}>
-        <p class="auth-eyebrow">ADEA desktop</p>
+        <p class="auth-eyebrow">Adea Desktop</p>
         <Heading as="h1" size="display" data-auth-title id="desktop-auth-complete-title">
           Return link expired
         </Heading>
         <p class="auth-introduction" role="alert">
-          Start sign-in again from the desktop app.
+          Start sign-in again from Adea Desktop.
         </p>
       </Match>
       <Match when={status() === 'ready' || status() === 'opened'}>

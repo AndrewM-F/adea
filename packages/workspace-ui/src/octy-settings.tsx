@@ -114,7 +114,7 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
             when={!unavailable()}
             fallback={
               <span role="status" class="text-sm text-muted-foreground">
-                Needs the ADEA desktop app on this machine.
+                Needs Adea Desktop on this machine.
               </span>
             }
           >

@@ -1,13 +1,14 @@
 #!/bin/sh
-# Installs the Adea desktop app, or the headless `adea` CLI, from an Adea
+# Installs Adea Desktop, or Adea Server (the headless `adea` command), from an Adea
 # release on adea.dev on macOS or Linux. Needs only sh, tar, sha256sum or shasum, and curl
 # or wget. Ported from T3 Code's installer (MIT, https://github.com/pingdotgg/t3code).
 #
 #   curl -fsSL https://adea.dev/install.sh | sh
-#   curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=cli sh
+#   curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=server sh
 #
 # Environment:
-#   ADEA_INSTALL            what to install: desktop or cli (default: desktop)
+#   ADEA_INSTALL            what to install: desktop (Adea Desktop) or server (Adea Server)
+#                           (default: desktop; cli, the old name for server, still works)
 #   ADEA_CHANNEL            release to follow: stable or daily (default: stable)
 #   ADEA_VERSION            exact release, such as v0.112.0 (overrides ADEA_CHANNEL)
 #   ADEA_INSTALL_DIR        macOS only: where Adea.app goes
@@ -18,14 +19,14 @@
 #                           says otherwise. It is never opened; the installer prints the command
 #                           that runs it on its own data, Herdr Core session and keychain entries.
 #   ADEA_RELEASE_URL        where releases are published (default: https://adea.dev/releases/adea)
-#   ADEA_CLI_HOME           cli only: where CLI releases are unpacked
+#   ADEA_CLI_HOME           server only: where Adea Server releases are unpacked
 #                           (default: ${XDG_DATA_HOME:-~/.local/share}/adea-cli-releases)
-#   ADEA_BIN_DIR            cli only: the PATH directory that gets the adea link
+#   ADEA_BIN_DIR            server only: the PATH directory that gets the adea link
 #                           (default: ~/.local/bin)
 #
-# Each release publishes one desktop build per platform: macOS Apple silicon
+# Each release publishes one Adea Desktop build per platform: macOS Apple silicon
 # (the DMG's Adea.app) and Linux x64 (the Setup tar.gz installer), plus the
-# qualified `adea` CLI archive (adea-cli-<tag>-<platform>.tar.gz). Each release
+# qualified Adea Server archive (adea-cli-<tag>-<platform>.tar.gz). Each release
 # folder <tag>/ holds its files and a release.json that lists their SHA-256
 # digests; channels/<channel>.json is a copy of the newest release.json on that
 # channel. The download is checked against the digest the release lists.
@@ -53,9 +54,9 @@ step() {
 }
 product="${ADEA_INSTALL:-desktop}"
 case "$product" in
-  desktop) title="desktop installer"; label="Adea" ;;
-  cli) title="CLI installer"; label="the Adea CLI" ;;
-  *) fail "ADEA_INSTALL must be desktop or cli" ;;
+  desktop) title="Desktop installer"; label="Adea Desktop" ;;
+  server | cli) product=server; title="Server installer"; label="Adea Server" ;;
+  *) fail "ADEA_INSTALL must be desktop or server" ;;
 esac
 if "$interactive"; then
   printf '\n  %sAdea%s  %s%s%s\n\n' "$bold" "$reset" "$muted" "$title" "$reset" >&2
@@ -157,7 +158,7 @@ esac
 # same name rules, so a name the app would refuse is refused here before anything is installed.
 profile="${ADEA_PROFILE:-}"
 if [ -n "$profile" ]; then
-  [ "$product" = desktop ] || fail "ADEA_PROFILE installs the desktop app only"
+  [ "$product" = desktop ] || fail "ADEA_PROFILE installs Adea Desktop only"
   [ "$os" = Darwin ] || fail "ADEA_PROFILE is for macOS only"
   case "$profile" in
     -* | *[!a-z0-9-]*) fail "ADEA_PROFILE must be 1-32 lowercase letters, digits or hyphens, starting with a letter or digit" ;;
@@ -236,9 +237,9 @@ case "$tag" in
   *) fail "the release lookup returned no tag" ;;
 esac
 case "$tag" in */* | *..*) fail "the release lookup returned no tag" ;; esac
-if [ "$product" = cli ]; then
-  # The CLI archive holds one directory named after it: <root>/bin/adea runs it.
-  build="${platform} CLI"
+if [ "$product" = server ]; then
+  # The Adea Server archive holds one directory named after it: <root>/bin/adea runs it.
+  build="${platform} Adea Server"
   root="adea-cli-${tag}-${platform}"
   asset="${root}.tar.gz"
 else
@@ -264,12 +265,12 @@ actual="$(checksum "${staging}/${asset}")"
 [ "$actual" = "$expected" ] || fail "checksum mismatch for ${asset}"
 
 case "$build" in
-  *CLI)
-    step "Unpacking the CLI..."
+  *Server)
+    step "Unpacking Adea Server..."
     tar -xzf "${staging}/${asset}" -C "$staging"
     [ -x "${staging}/${root}/bin/adea" ] || fail "${asset} has no adea launcher"
     reported="$("${staging}/${root}/bin/adea" --version 2>/dev/null)" || reported=
-    [ "$reported" = "${tag#v}" ] || fail "the ${asset} CLI does not run on this machine"
+    [ "$reported" = "${tag#v}" ] || fail "the Adea Server in ${asset} does not run on this machine"
     releases="${ADEA_CLI_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/adea-cli-releases}"
     bin_dir="${ADEA_BIN_DIR:-$HOME/.local/bin}"
     mkdir -p "$releases" "$bin_dir"
@@ -295,7 +296,7 @@ case "$build" in
       rm -rf "$old"
     done
     if "$interactive"; then printf '\r\033[2K' >&2; fi
-    printf '  %sInstalled the Adea CLI %s%s at %s\n\n' "$green" "$tag" "$reset" "${bin_dir}/adea" >&2
+    printf '  %sInstalled Adea Server %s%s at %s\n\n' "$green" "$tag" "$reset" "${bin_dir}/adea" >&2
     case ":${PATH}:" in
       *":${bin_dir}:"*) printf '  Next: %sadea login%s, then %sadea serve%s.\n\n' "$bold" "$reset" "$bold" "$reset" ;;
       *) printf '  %s is not on your PATH yet. Add it, for example:\n\n    export PATH="%s:$PATH"\n\n  then run %sadea login%s.\n\n' "$bin_dir" "$bin_dir" "$bold" "$reset" ;;
@@ -315,7 +316,7 @@ case "$build" in
     hdiutil detach -quiet "$mount" || true
     mount=
     if "$interactive"; then printf '\r\033[2K' >&2; fi
-    printf '  %sInstalled Adea %s%s in %s\n\n' "$green" "$tag" "$reset" "$target" >&2
+    printf '  %sInstalled Adea Desktop %s%s in %s\n\n' "$green" "$tag" "$reset" "$target" >&2
     # The app finishes unpacking itself on its first launch.
     if [ -n "$profile" ]; then
       # Opening it would share the default install's data: it shares its bundle id, so only the
@@ -335,6 +336,6 @@ case "$build" in
     if "$interactive"; then printf '\r\033[2K' >&2; fi
     # The installer places Adea under ${XDG_DATA_HOME:-~/.local/share}/dev.adea.desktop and opens it.
     (cd "$staging" && ./installer) || fail "the Adea installer did not finish"
-    printf '  %sInstalled Adea %s%s\n\n' "$green" "$tag" "$reset" >&2
+    printf '  %sInstalled Adea Desktop %s%s\n\n' "$green" "$tag" "$reset" >&2
     ;;
 esac

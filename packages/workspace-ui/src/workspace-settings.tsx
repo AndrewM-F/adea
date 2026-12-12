@@ -594,7 +594,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <FilesEditorSettings />
         <Section
           title="Notifications"
-          help="The desktop app sends these when ADEA is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this device."
+          help="Adea Desktop sends these when it is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this device."
         >
           <Show when={props.services?.notifications}>
             {(notifications) => <NotificationPermissionSetting service={notifications()} />}
@@ -631,7 +631,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
         <Show when={props.services?.app?.platform !== 'desktop'}>
           <Alert role="note" icon={<Bell aria-hidden="true" />}>
-            <AlertDescription>Applies to ADEA Desktop.</AlertDescription>
+            <AlertDescription>Applies to Adea Desktop.</AlertDescription>
           </Alert>
         </Show>
         <Section title="Sound">

@@ -45,6 +45,8 @@ import type {
 
 import {
   runtimeNodeDeviceOnline,
+  runtimeNodeInstall,
+  type ApiRuntimeNode,
   type ApiRuntimeNodeConnectionsResponse,
   type ApiRuntimeNodesResponse,
 } from '../runtime-connections'
@@ -480,19 +482,24 @@ export class AgentHqApiClient {
           lastSeenAt,
           platform,
           softwareVersion,
-        }) => ({
-          id,
-          controlPlaneRuntimeNodeRefId,
-          kind,
-          deviceOnline: runtimeNodeDeviceOnline(),
-          displayName,
-          health,
-          pairingState,
-          lastProofAt,
-          lastSeenAt,
-          platform,
-          softwareVersion,
-        })
+          trustMetadata,
+        }: ApiRuntimeNode & { trustMetadata?: unknown }) => {
+          const install = runtimeNodeInstall(trustMetadata)
+          return {
+            id,
+            controlPlaneRuntimeNodeRefId,
+            kind,
+            deviceOnline: runtimeNodeDeviceOnline(),
+            displayName,
+            health,
+            pairingState,
+            lastProofAt,
+            lastSeenAt,
+            platform,
+            softwareVersion,
+            ...(install ? { install } : {}),
+          }
+        }
       ),
     }
   }

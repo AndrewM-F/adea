@@ -53,7 +53,7 @@ describe('dictationUnavailableReason', () => {
     expect(dictationUnavailableReason(view('desktop', available))).toBeUndefined()
   })
 
-  test('sends a web platform gap to ADEA Desktop and keeps the engine’s own words otherwise', () => {
+  test('sends a web platform gap to Adea Desktop and keeps the engine’s own words otherwise', () => {
     expect(
       dictationUnavailableReason(view('web', unavailable('unsupportedPlatform', 'No engine')))
     ).toBe(DICTATION_DESKTOP_ONLY)

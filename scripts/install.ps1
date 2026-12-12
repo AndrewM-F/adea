@@ -1,26 +1,27 @@
-# Installs the Adea desktop app, or the headless `adea` CLI, from an Adea
-# release on adea.dev on Windows. Needs only PowerShell 5.1+ (and, for the CLI, the tar.exe
+# Installs Adea Desktop, or Adea Server (the headless `adea` command), from an Adea
+# release on adea.dev on Windows. Needs only PowerShell 5.1+ (and, for Adea Server, the tar.exe
 # Windows 10 1803+ ships). Ported from T3 Code's installer (MIT,
 # https://github.com/pingdotgg/t3code).
 #
 #   irm https://adea.dev/install.ps1 | iex
-#   $env:ADEA_INSTALL = "cli"; irm https://adea.dev/install.ps1 | iex
+#   $env:ADEA_INSTALL = "server"; irm https://adea.dev/install.ps1 | iex
 #
 # Environment:
-#   ADEA_INSTALL            what to install: desktop or cli (default: desktop)
+#   ADEA_INSTALL            what to install: desktop (Adea Desktop) or server (Adea Server)
+#                           (default: desktop; cli, the old name for server, still works)
 #   ADEA_CHANNEL            release to follow: stable or daily (default: stable)
 #   ADEA_VERSION            exact release, such as v0.112.0 (overrides ADEA_CHANNEL)
 #   ADEA_RELEASE_URL        where releases are published (default: https://adea.dev/releases/adea)
-#   ADEA_CLI_HOME           cli only: where CLI releases are unpacked and the
+#   ADEA_CLI_HOME           server only: where Adea Server releases are unpacked and the
 #                           adea.cmd shim lives (default: %LOCALAPPDATA%\Programs\adea-cli)
 #
-# Each release publishes one Windows x64 desktop build, the Setup ZIP, plus the
-# qualified `adea` CLI archive (adea-cli-<tag>-windows-x64.tar.gz). Each release
+# Each release publishes one Windows x64 Adea Desktop build, the Setup ZIP, plus the
+# qualified Adea Server archive (adea-cli-<tag>-windows-x64.tar.gz). Each release
 # folder <tag>/ holds its files and a release.json that lists their SHA-256
 # digests; channels/<channel>.json is a copy of the newest release.json on that
 # channel. The download is checked against the digest the release lists.
-# The desktop's Adea-Setup.exe installs Adea under %LOCALAPPDATA%\dev.adea.desktop
-# and opens it; the CLI is unpacked under ADEA_CLI_HOME and its bin directory's
+# Adea Desktop's Adea-Setup.exe installs it under %LOCALAPPDATA%\dev.adea.desktop
+# and opens it; Adea Server is unpacked under ADEA_CLI_HOME and its bin directory's
 # adea.cmd shim is added to the user PATH.
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -115,9 +116,9 @@ function Get-Release([string] $uri, [string] $missing) {
 }
 $product = if ($env:ADEA_INSTALL) { $env:ADEA_INSTALL } else { "desktop" }
 switch ($product) {
-  "desktop" { $title = "desktop installer"; $label = "Adea" }
-  "cli" { $title = "CLI installer"; $label = "the Adea CLI" }
-  default { Fail "ADEA_INSTALL must be desktop or cli" }
+  "desktop" { $title = "Desktop installer"; $label = "Adea Desktop" }
+  { $_ -in "server", "cli" } { $product = "server"; $title = "Server installer"; $label = "Adea Server" }
+  default { Fail "ADEA_INSTALL must be desktop or server" }
 }
 if ($interactive) {
   [Console]::Error.WriteLine("`n  ${bold}Adea$reset  $muted$title$reset`n")
@@ -160,9 +161,9 @@ if ($version) {
 }
 $tag = $release.tag
 if (-not ($tag -is [string]) -or $tag -notmatch '^v\d+\.\d+\.\d+(-dev\.\d+)?$') { Fail "the release lookup returned no tag" }
-if ($product -eq "cli") {
-  # The CLI archive holds one directory named after it: <root>\bin\adea.cmd runs it.
-  $build = "windows-x64 CLI"
+if ($product -eq "server") {
+  # The Adea Server archive holds one directory named after it: <root>\bin\adea.cmd runs it.
+  $build = "windows-x64 Adea Server"
   $root = "adea-cli-$tag-windows-x64"
   $asset = "$root.tar.gz"
 } else {
@@ -184,8 +185,8 @@ try {
   $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
   if ($actual -ne $expected) { Fail "checksum mismatch for $asset" }
 
-  if ($product -eq "cli") {
-    Step "Unpacking the CLI..."
+  if ($product -eq "server") {
+    Step "Unpacking Adea Server..."
     $tar = Join-Path $env:SystemRoot "System32\tar.exe"
     if (-not (Test-Path $tar)) { Fail "tar.exe is required (Windows 10 1803 or later)" }
     & $tar -xzf $zip -C $staging
@@ -193,7 +194,7 @@ try {
     $launcher = Join-Path $staging "$root\bin\adea.cmd"
     if (-not (Test-Path $launcher)) { Fail "$asset has no adea launcher" }
     $reported = & $launcher --version
-    if ($LASTEXITCODE -ne 0 -or "$reported".Trim() -ne $tag.Substring(1)) { Fail "the $asset CLI does not run on this machine" }
+    if ($LASTEXITCODE -ne 0 -or "$reported".Trim() -ne $tag.Substring(1)) { Fail "the Adea Server in $asset does not run on this machine" }
     $cliHome = if ($env:ADEA_CLI_HOME) { $env:ADEA_CLI_HOME } else { Join-Path $env:LOCALAPPDATA "Programs\adea-cli" }
     $bin = Join-Path $cliHome "bin"
     New-Item -ItemType Directory -Force -Path $cliHome, $bin | Out-Null
@@ -222,7 +223,7 @@ try {
     }
     if (($env:Path.Split(";")) -notcontains $bin) { $env:Path = "$env:Path;$bin" }
     if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
-    [Console]::Error.WriteLine("  ${green}Installed the Adea CLI $tag$reset at $shim`n")
+    [Console]::Error.WriteLine("  ${green}Installed Adea Server $tag$reset at $shim`n")
     Write-Output "  Next: ${bold}adea login$reset, then ${bold}adea serve$reset. New terminals find adea on PATH."
     return
   }
@@ -252,7 +253,7 @@ try {
   } finally { $env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE = $savedAutoclose }
   $process.WaitForExit()
   if ($process.ExitCode -ne 0) { Fail "the Adea installer did not finish (exit $($process.ExitCode))" }
-  [Console]::Error.WriteLine("  ${green}Installed Adea $tag$reset`n")
+  [Console]::Error.WriteLine("  ${green}Installed Adea Desktop $tag$reset`n")
 } finally {
   if (Test-Path $staging) { Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue }
 }

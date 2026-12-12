@@ -5157,7 +5157,7 @@ test('optional apps open actual task and source control views without hiding the
   // instead of rendering an empty inbox.
   const sourceControl = page.getByRole('main', { name: 'Source control' })
   await expect(sourceControl).toBeVisible()
-  await expect(sourceControl).toContainText('Source control needs the ADEA desktop runtime')
+  await expect(sourceControl).toContainText('Source control needs Adea Desktop')
   await expect(rail.getByRole('button', { name: 'Source control', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'

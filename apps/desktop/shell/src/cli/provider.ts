@@ -354,6 +354,7 @@ async function workspaceTarget(
       displayName: displayName ?? hostname(),
       platform: `${process.platform}-${process.arch}`,
       softwareVersion: input.softwareVersion,
+      install: 'server',
       fetchImpl: input.fetchImpl,
     })
   } catch (error) {

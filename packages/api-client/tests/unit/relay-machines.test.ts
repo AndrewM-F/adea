@@ -24,9 +24,18 @@ const nodes = [
     controlPlaneRuntimeNodeRefId: laptop,
     displayName: 'Laptop',
     pairingState: 'paired',
+    softwareVersion: '0.158.0',
+    install: 'desktop' as const,
   },
   { id: 'n-desk', controlPlaneRuntimeNodeRefId: desk, displayName: 'Desk', pairingState: 'paired' },
-  { id: 'n-vps', controlPlaneRuntimeNodeRefId: vps, displayName: 'VPS', pairingState: 'paired' },
+  {
+    id: 'n-vps',
+    controlPlaneRuntimeNodeRefId: vps,
+    displayName: 'VPS',
+    pairingState: 'paired',
+    softwareVersion: '0.157.2',
+    install: 'server' as const,
+  },
   { id: 'n-old', controlPlaneRuntimeNodeRefId: old, displayName: 'Old', pairingState: 'revoked' },
   {
     id: 'n-none',
@@ -77,6 +86,15 @@ test('machines list by name, with their role and presence, and mark revoked mach
     now,
   })
   expect(unapproved.find((machine) => machine.deviceId === laptop)?.state).toBe('not_approved')
+})
+
+test('a machine that said which install it runs carries it with its version', () => {
+  expect(machines.map(({ name, install }) => ({ name, install }))).toEqual([
+    { name: 'Desk', install: undefined },
+    { name: 'Laptop', install: { kind: 'desktop', version: '0.158.0' } },
+    { name: 'Old', install: undefined },
+    { name: 'VPS', install: { kind: 'server', version: '0.157.2' } },
+  ])
 })
 
 test('with no choice, the workspace’s first machine runs Octy, even while it is offline', () => {

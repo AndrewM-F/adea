@@ -1,10 +1,12 @@
 /*
  * Settings › Machines › Your machines (adea#331): the directory, this computer first. Each row
- * (HostRow) is one machine however many ways it is reached: its name, status and controls on the
- * first line (Reconnect while it is not online, links to its Execution and Agents pages, and
- * Remove or Revoke for the way it was added), and how it is reached on the second, muted. Pure
- * rendering over machine-directory.ts; every action is the caller's.
+ * (HostRow) is one machine however many ways it is reached: its name, status, a chip for each way
+ * it is connected and one for the install of Adea it runs, and its controls on the first line
+ * (Reconnect while it is not online, links to its Execution and Agents pages, and Remove or Revoke
+ * for the way it was added), and its OS on the second, muted. Pure rendering over
+ * machine-directory.ts; every action is the caller's.
  */
+import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { HostRow } from '@adea-ai/workspace-nav/host-mark'
@@ -12,9 +14,10 @@ import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
+  connectionLabels,
   hasMachinePages,
+  installLabel,
   reconnectRoute,
-  routeSummary,
   type DirectoryEntry,
   type DirectoryRoute,
   type DirectoryStatus,
@@ -104,7 +107,7 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
                 icon={<KindIcon kind={entry.kind} />}
                 title={entry.title}
                 muted={entry.status === 'offline' || entry.status === 'revoked'}
-                detail={routeSummary(entry) || undefined}
+                detail={entry.os}
                 badges={
                   <>
                     <StatusChip
@@ -113,6 +116,12 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
                     />
                     <Show when={entry.direction ? DIRECTION_LABEL[entry.direction] : undefined}>
                       {(label) => <StatusChip label={label()} tone="info" />}
+                    </Show>
+                    <For each={connectionLabels(entry)}>
+                      {(label) => <Badge variant="outline">{label}</Badge>}
+                    </For>
+                    <Show when={installLabel(entry.install)}>
+                      {(label) => <Badge variant="outline">{label()}</Badge>}
                     </Show>
                     {props.badges?.(entry)}
                   </>
