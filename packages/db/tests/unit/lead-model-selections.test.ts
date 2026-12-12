@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  parseRequestedPayer,
   parseRequestedRoleModelSelections,
   sameRequestedRoleModelSelections,
 } from '../../src/lead-model-selections'
@@ -50,5 +51,24 @@ describe('canonical requested role model choices', () => {
       expect(() => parseRequestedRoleModelSelections(input)).toThrow(
         'Invalid requested model selections'
       )
+  })
+})
+
+describe('requested payer constraints', () => {
+  test('keeps an omitted payer absent and canonicalizes each funding choice', () => {
+    expect(parseRequestedPayer(undefined)).toBeUndefined()
+    for (const fundingSource of ['byo_api', 'external_subscription', 'hq_managed'] as const) {
+      const input = { fundingSource }
+      const payer = parseRequestedPayer(input)
+      expect(payer).toEqual(input)
+      expect(payer).not.toBe(input)
+      expect(Object.isFrozen(payer)).toBe(true)
+    }
+  })
+
+  test('rejects unrecognized funding choices instead of defaulting to another payer', () => {
+    for (const input of [null, {}, { fundingSource: 'unsupported' }]) {
+      expect(() => parseRequestedPayer(input)).toThrow('Invalid requested payer')
+    }
   })
 })
