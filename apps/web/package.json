@@ -55,7 +55,7 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.180.6",
+    "@adea-ai/ui": "0.180.7",
     "@adea-ai/voice": "0.8.28",
     "@adea-ai/workspace-nav": "workspace:*",
     "@adea-ai/workspace-ui": "workspace:*",
