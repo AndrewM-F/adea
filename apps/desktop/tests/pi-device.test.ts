@@ -2126,6 +2126,8 @@ describe('Pi device manager', () => {
             ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1
               ? { storeOwnershipProtocol: 1 }
               : {}),
+            // A pinned host that takes the Octy machines bridge gets it too.
+            ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
           }
         : undefined
     )
