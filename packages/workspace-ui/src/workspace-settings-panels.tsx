@@ -38,6 +38,12 @@ const RuntimeNodesPane = lazy(() =>
 const OctySettings = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.OctySettings }))
 )
+// Octy's access on each machine (adea#313), over this computer's runtime.
+const OctyMachinesSettings = lazy(() =>
+  import('@adea-ai/dev-view/machines').then((module) => ({
+    default: module.OctyMachinesSettings,
+  }))
+)
 const DesignToolsSettings = lazy(() =>
   import('@adea-ai/dev-view/design-app').then((module) => ({
     default: module.DesignToolsSettings,
@@ -237,8 +243,8 @@ export function MachineProvidersBody(props: {
 }
 
 /**
- * Settings › Machines › Octy on This computer: Octy's Pi host (on or off), the models each kind of
- * chat uses, and who pays by default. The workspace's machine is connected here, so a signed-in
+ * Settings › Machines › Octy on This computer: Octy's access on each machine, its Pi host (on or
+ * off), the models each kind of chat uses, and who pays by default. The workspace's machine is connected here, so a signed-in
  * workspace reads its models without the Agent view open, and on the desktop this computer's own
  * models answer while no machine is connected.
  */
@@ -262,7 +268,18 @@ export function MachineOctyBody(props: {
               ? { thisMachineModels: props.services.thisMachineModels }
               : {})}
           />
-          <OctySettings client={current} workspaceId={props.workspace.id} />
+          <OctySettings
+            client={current}
+            workspaceId={props.workspace.id}
+            machines={() => (
+              <Loading fallback={<LoadingIndicator label="Loading Octy’s machines" />}>
+                <OctyMachinesSettings
+                  runtime={props.services?.devRuntime}
+                  workspaceId={props.workspace.id}
+                />
+              </Loading>
+            )}
+          />
         </Loading>
       )}
     </Show>

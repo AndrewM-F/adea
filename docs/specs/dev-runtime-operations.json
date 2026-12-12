@@ -1203,6 +1203,18 @@
       "body": "{ grantId: string(1..64); target: string(1..300); access: 'full'|'view' }",
       "reply": "MachineControlGrant"
     },
+    "dev.machine.octyGet": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ workspaceId: string(1..128) }",
+      "reply": "OctyMachineAccess"
+    },
+    "dev.machine.octySet": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ workspaceId: string(1..128); access: 'off'|'view'|'full' }",
+      "reply": "OctyMachineAccess"
+    },
     "dev.machine.linkList": {
       "capabilities": ["dev.machine.read"],
       "resource": null,

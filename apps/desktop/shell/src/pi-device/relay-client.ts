@@ -27,7 +27,10 @@ import {
   type PiDeviceRelayFrame,
   type PiDeviceRelayResponse,
 } from '../../../../../packages/types/src/pi-device-relay'
-import { PEER_DEV_RELAY_SCHEMA_VERSION } from '../../../../../packages/types/src/peer-dev'
+import {
+  PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
+  PEER_DEV_RELAY_SCHEMA_VERSION,
+} from '../../../../../packages/types/src/peer-dev'
 import { signPiDeviceAssertion } from './assertion'
 import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
@@ -94,23 +97,40 @@ export type RelayClientOptions = Readonly<{
   peerDev?: (envelope: string) => Promise<Readonly<{ status: number; body: unknown }>>
 }>
 
+/** A Dev request's schema version from an envelope's public header; undefined for anything else. */
+function peerDevSchemaVersion(envelope: string): number | undefined {
+  try {
+    const header = JSON.parse(envelope) as Record<string, unknown> | null
+    if (
+      header === null ||
+      typeof header !== 'object' ||
+      header.direction !== 'command' ||
+      header.payloadType !== 'device_request'
+    )
+      return undefined
+    return header.payloadSchemaVersion === PEER_DEV_RELAY_SCHEMA_VERSION ||
+      header.payloadSchemaVersion === PEER_DEV_OCTY_RELAY_SCHEMA_VERSION
+      ? header.payloadSchemaVersion
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Whether an envelope is a Dev request for this app rather than a command for the Pi host. Only the
  * public header is read; its signature covers the field, and the handler checks it again.
  */
 export function isPeerDevEnvelope(envelope: string): boolean {
-  try {
-    const header = JSON.parse(envelope) as Record<string, unknown> | null
-    return (
-      header !== null &&
-      typeof header === 'object' &&
-      header.direction === 'command' &&
-      header.payloadType === 'device_request' &&
-      header.payloadSchemaVersion === PEER_DEV_RELAY_SCHEMA_VERSION
-    )
-  } catch {
-    return false
-  }
+  return peerDevSchemaVersion(envelope) !== undefined
+}
+
+/**
+ * Whether an envelope is a Dev request from Octy (adea#313). The gate is not run for it: the
+ * sending machine's grant says nothing of Octy's, which the handler checks (octy-gate.ts).
+ */
+export function isOctyDevEnvelope(envelope: string): boolean {
+  return peerDevSchemaVersion(envelope) === PEER_DEV_OCTY_RELAY_SCHEMA_VERSION
 }
 
 /** Answers one Dev request frame from this app's Dev Runtime. Never throws. */
@@ -259,7 +279,11 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
       }
       inFlight += 1
       const answering = keyringBarrier.then(async () => {
-        if (frame.type !== 'keyring' && options.gate) {
+        if (
+          frame.type !== 'keyring' &&
+          options.gate &&
+          !(peerDev && isOctyDevEnvelope(frame.envelope))
+        ) {
           const refused = await options.gate(frame.envelope).catch(() => ({
             status: 503,
             code: 'CONTROL_GRANTS_UNAVAILABLE',

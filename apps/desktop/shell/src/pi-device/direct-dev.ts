@@ -9,6 +9,10 @@
 // (`host`), which runs it in its own scope. The answer goes back sealed to the sender's return key
 // and signed by this machine's device key, so the sender knows which machine answered.
 //
+// A request Octy sends (PEER_DEV_OCTY_RELAY_SCHEMA_VERSION) is sealed by the machine that runs
+// Octy and carries Octy's own assertion; Octy's grant here decides it (octy-gate.ts), so the
+// sending machine's grant is never read for it.
+//
 // The protocol's helper refuses content-only (`view`) senders outright, which is right for the Pi
 // host's commands. Here the grant decides per operation, so the helper is handed the keyring with
 // that one coarse rule lifted for the sender; the keyring itself, its signature check and its
@@ -37,6 +41,7 @@ import {
 } from '../../../../../packages/types/src/peer-dev'
 import { controlPeerId } from './control-gate'
 import { ControlGrantStoreError, type ControlGrantStore } from './control-grants'
+import type { OctyGate } from './octy-gate'
 import { PersistentReplayFullError } from './persistent-replay'
 
 /** Who asked, as this machine's grant names them; handed to the Dev Runtime for its audit log. */
@@ -116,6 +121,11 @@ export function createDirectDevHandler(
      * only PEER_DEV_RELAY_SCHEMA_VERSION envelopes here and checks it again once opened.
      */
     payloadSchemaVersion?: number
+    /**
+     * Octy's requests (adea#313): an envelope naming this `payloadSchemaVersion` carries Octy's
+     * assertion, and Octy's grant here decides it (octy-gate.ts), never the sending machine's.
+     */
+    octy?: Readonly<{ payloadSchemaVersion: number; gate: OctyGate }>
     now?: () => Date
   }>
 ): DirectDevHandler {
@@ -172,49 +182,70 @@ export function createDirectDevHandler(
     // A Dev request lives two minutes at most, so a recorded one is useful for no longer.
     if (!(Date.parse(opened.header.expiresAt) - issuedAt <= PEER_DEV_COMMAND_LIFETIME_MS))
       return refused(400, 'PEER_DEV_LIFETIME')
+    const fromOcty = opened.header.payloadSchemaVersion === input.octy?.payloadSchemaVersion
     if (
       opened.header.payloadType !== 'device_request' ||
-      (input.payloadSchemaVersion !== undefined &&
+      (!fromOcty &&
+        input.payloadSchemaVersion !== undefined &&
         opened.header.payloadSchemaVersion !== input.payloadSchemaVersion)
     )
       return refused(400, 'PEER_DEV_INVALID')
 
     let request: PeerDevRequest | undefined
+    let sealed: { body?: unknown; octy?: unknown } | null = null
     try {
       const value = JSON.parse(new TextDecoder().decode(opened.plaintext)) as {
         method?: unknown
         path?: unknown
         body?: unknown
+        octy?: unknown
       } | null
-      if (value?.method === 'POST' && value.path === PEER_DEV_REQUEST_PATH)
+      if (value?.method === 'POST' && value.path === PEER_DEV_REQUEST_PATH) {
         request = parsePeerDevRequest(value.body)
+        sealed = value
+      }
     } catch {
       request = undefined
     }
-    if (!request) return refused(400, 'PEER_DEV_INVALID')
+    if (!request || !sealed) return refused(400, 'PEER_DEV_INVALID')
 
-    // This machine's own keys hold no grant, so they are refused like any key without one.
-    const peerId = (input.peerId ?? controlPeerId)(opened.sender)
+    // Octy is a controller of its own: its grant here decides, never the sending machine's.
+    let peerId: string
     let caller: PeerDevCaller
-    try {
-      const grant = input.grants.find(peerId, input.workspaceId)
-      if (!grant) return refused(403, 'CONTROL_GRANT_REQUIRED')
-      if (grant.revokedAt !== undefined) return refused(403, 'CONTROL_GRANT_REVOKED')
-      // The narrower of the grant and the keyring entry: pairing can only narrow access.
-      const access: PeerAccess =
-        grant.access === 'full' && opened.sender.scope !== 'content' ? 'full' : 'view'
-      if (!peerAccessAllows(access, peerDevTier(request.operation)!))
-        return refused(403, 'CONTROL_GRANT_VIEW_ONLY')
-      caller = {
-        peerId,
-        peerLabel: grant.peerLabel,
-        ...(grant.peerCode ? { peerCode: grant.peerCode } : {}),
-        access,
+    if (fromOcty && input.octy) {
+      const admission = await input.octy.gate({
+        assertion: sealed.octy,
+        commandId: opened.header.commandId,
+        request: sealed.body,
+        tier: peerDevTier(request.operation)!,
+        sender: opened.sender,
+      })
+      if (admission.refusal) return refused(admission.refusal.status, admission.refusal.code)
+      caller = admission.caller
+      peerId = caller.peerId
+    } else
+      try {
+        // This machine's own keys hold no grant, so they are refused like any key without one.
+        peerId = (input.peerId ?? controlPeerId)(opened.sender)
+        const grant = input.grants.find(peerId, input.workspaceId)
+        if (!grant) return refused(403, 'CONTROL_GRANT_REQUIRED')
+        if (grant.revokedAt !== undefined) return refused(403, 'CONTROL_GRANT_REVOKED')
+        // The narrower of the grant and the keyring entry: pairing can only narrow access.
+        const access: PeerAccess =
+          grant.access === 'full' && opened.sender.scope !== 'content' ? 'full' : 'view'
+        if (!peerAccessAllows(access, peerDevTier(request.operation)!))
+          return refused(403, 'CONTROL_GRANT_VIEW_ONLY')
+        caller = {
+          peerId,
+          peerLabel: grant.peerLabel,
+          ...(grant.peerCode ? { peerCode: grant.peerCode } : {}),
+          access,
+        }
+      } catch (error) {
+        if (error instanceof ControlGrantStoreError)
+          return refused(503, 'CONTROL_GRANTS_UNAVAILABLE')
+        throw error
       }
-    } catch (error) {
-      if (error instanceof ControlGrantStoreError) return refused(503, 'CONTROL_GRANTS_UNAVAILABLE')
-      throw error
-    }
 
     const held = inFlight.get(peerId) ?? 0
     if (held >= PEER_DEV_IN_FLIGHT_PER_PEER) return refused(429, 'RATE_LIMITED')

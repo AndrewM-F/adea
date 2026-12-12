@@ -15,7 +15,7 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { HostKindIcon, HostRow } from '@adea-ai/workspace-nav/host-mark'
-import { AppWindow } from '@lucide/solid'
+import { AppWindow, Bot } from '@lucide/solid'
 import { For, Show, createSignal, onCleanup } from 'solid-js'
 
 import { createCurrentSignal } from '../current-signal'
@@ -45,7 +45,10 @@ const REVERSE_LABEL: Record<NonNullable<MachineControlLink['reverse']>, string> 
  * it too. Its key's code is left to the end, where the person compares it only if they need to.
  */
 export function grantDescription(grant: MachineControlGrant): string {
-  const parts = [grant.peerKind === 'session' ? 'Session' : 'Machine', VIA_LABEL[grant.via]]
+  const parts =
+    grant.peerKind === 'octy'
+      ? ['Workspace agent']
+      : [grant.peerKind === 'session' ? 'Session' : 'Machine', VIA_LABEL[grant.via]]
   if (grant.direction === 'both') parts.push('Both ways')
   if (grant.peerCode && !grant.peerLabel.includes(grant.peerCode)) parts.push(grant.peerCode)
   return parts.join(' · ')
@@ -119,14 +122,16 @@ export function createControlLinksController(readContext: DevUtilityContextReade
 const GRANTS_HELP =
   'Machines and sessions listed here can send this machine work: run agents and terminals, or only read history. Revoke one to stop it, however it connected.'
 
-/** A grant's mark: a machine's kind, or a window for a browser, phone or app session. */
+/** A grant's mark: a machine's kind, a window for a browser, phone or app session, or Octy's. */
 function GrantIcon(props: { grant: MachineControlGrant }) {
   return (
-    <Show
-      when={props.grant.peerKind === 'session'}
-      fallback={<HostKindIcon kind={props.grant.via === 'ssh' ? 'server' : 'desktop'} />}
-    >
-      <AppWindow aria-hidden="true" />
+    <Show when={props.grant.peerKind !== 'octy'} fallback={<Bot aria-hidden="true" />}>
+      <Show
+        when={props.grant.peerKind === 'session'}
+        fallback={<HostKindIcon kind={props.grant.via === 'ssh' ? 'server' : 'desktop'} />}
+      >
+        <AppWindow aria-hidden="true" />
+      </Show>
     </Show>
   )
 }

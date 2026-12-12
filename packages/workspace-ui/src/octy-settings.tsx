@@ -19,6 +19,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { useQueryClient } from '@tanstack/solid-query'
 import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { projectRoleModel, projectSelectableModels } from './lead-model-state'
 import { octyDefaultPayer, setOctyDefaultPayer } from './octy-payer'
@@ -347,15 +348,21 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
 }
 
 /**
- * Settings › Machines › Octy: the machine that runs Octy (account workspaces), the Pi host, the
- * agent models and who pays.
+ * Settings › Machines › Octy: the machine that runs Octy (account workspaces), Octy's access on
+ * each machine (`machines`, drawn by the host that has a runtime), the Pi host, the agent models
+ * and who pays.
  */
-export function OctySettings(props: { client: AgentHqApiClient; workspaceId: string }) {
+export function OctySettings(props: {
+  client: AgentHqApiClient
+  workspaceId: string
+  machines?: () => JSX.Element
+}) {
   return (
     <>
       <Show when={!props.client.hasLocalAgent(props.workspaceId)}>
         <OctyRunsOnSection client={props.client} workspaceId={props.workspaceId} />
       </Show>
+      {props.machines?.()}
       <OctyHostSection client={props.client} workspaceId={props.workspaceId} />
       <LeadModelPane client={props.client} workspaceId={props.workspaceId} />
       <OctyPayerSection client={props.client} workspaceId={props.workspaceId} />

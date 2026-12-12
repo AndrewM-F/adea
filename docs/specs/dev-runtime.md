@@ -5144,6 +5144,20 @@ then every peer but this machine's own keys is refused.
   machine's controllers `view` or `full` on an SSH machine this computer added, or changes it;
   `dev.machine.grantRevoke` with a target grant's id turns it off, and revoking a controller here
   revokes its grants on SSH machines too.
+- Octy as a controller (Settings › Octy › Machines): the workspace's Octy holds a grant of its own
+  on each machine, kept under `octy:<workspace>` (`peerKind: 'octy'`, label `Octy`) whichever
+  machine runs it. The machine that runs Octy signs with an Octy key of its own per workspace
+  (`pi-device/octy-identity.ts`, sealed under the device seed, never copied), which its device key
+  certifies; a move of Runs on makes a new key there and keeps every grant. Octy's Dev requests go
+  through the account relay as `payloadSchemaVersion` 3 (`PEER_DEV_OCTY_RELAY_SCHEMA_VERSION`) with
+  an `octy` assertion beside the request; the machine skips the sender's own grant, checks the
+  assertion, that the sender is the workspace's Octy host now, and Octy's grant
+  (`pi-device/octy-gate.ts`): none asks its person (`Octy wants to control this machine.`),
+  `view` refuses work. `dev.machine.octyGet` (`{ workspaceId }`, also a peer read) answers Octy's
+  access here as `off`, `view` or `full` with the grant id; `dev.machine.octySet` (`{ workspaceId,
+  access }`) sets it here, carrying Octy's grants on SSH machines onto the new grant (never wider)
+  and revoking them with `off`. Octy reaches an SSH machine only through a target grant made from
+  its grant here (`dev.machine.grantSet`).
 - `dev.machine.linkList` lists the machines this app controls, with which way
   each link goes and where the reverse half of a two-way link stands.
 

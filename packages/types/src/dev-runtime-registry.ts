@@ -1359,6 +1359,20 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.machine.octyGet': {
+    body: '{ workspaceId: string(1..128) }',
+    capabilities: ['dev.machine.read'],
+    reply: 'OctyMachineAccess',
+    resource: null,
+    stream: null,
+  },
+  'dev.machine.octySet': {
+    body: "{ workspaceId: string(1..128); access: 'off'|'view'|'full' }",
+    capabilities: ['dev.machine.manage'],
+    reply: 'OctyMachineAccess',
+    resource: null,
+    stream: null,
+  },
   'dev.machine.linkList': {
     body: '{}',
     capabilities: ['dev.machine.read'],
