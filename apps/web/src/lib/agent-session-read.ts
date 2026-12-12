@@ -1,7 +1,7 @@
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
-import { executeChatCommand, readRuntimeEventHistory } from '@adea-ai/dev-view/chat/model'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
-import { isPiRuntimeSessionId, type RuntimeEvent, type Scope } from '@adea-ai/types/dev-runtime'
+import type { RuntimeEvent, Scope } from '@adea-ai/types/dev-runtime'
+import { isPiRuntimeSessionId } from '@adea-ai/types/dev-runtime-session-id'
 
 /** A session Octy's durable agent runs on this machine: it belongs to the workspace, not a project. */
 export type AgentSession = Readonly<{
@@ -37,6 +37,7 @@ export async function readAgentSessionRecord(
   scope: Scope,
   runtimeSessionId: string
 ): Promise<AgentSession> {
+  const { executeChatCommand } = await import('@adea-ai/dev-view/chat/model')
   const page = await executeChatCommand<
     Readonly<{ items?: readonly (AgentSession & Readonly<{ scope?: Scope }>)[] }>
   >(
@@ -71,6 +72,7 @@ export async function readAgentSession(
   runtimeSessionId: string
 ): Promise<AgentSessionRead> {
   const session = await readAgentSessionRecord(runtime, scope, runtimeSessionId)
+  const { readRuntimeEventHistory } = await import('@adea-ai/dev-view/chat/model')
   const page = await readRuntimeEventHistory({
     service: runtime as DevRuntimeService,
     scope,

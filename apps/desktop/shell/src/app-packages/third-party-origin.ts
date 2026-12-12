@@ -5,13 +5,14 @@ export function thirdPartyReleaseRepository(input: string | undefined): string |
   if (!input || !URL.canParse(input)) return undefined
   const url = new URL(input)
   if (url.username || url.password || url.hash || url.search) return undefined
-  if (url.origin === 'https://github.com') {
+  if (url.protocol !== 'https:') return undefined
+  if (url.host === 'github.com') {
     const owner = /^\/(?<repo>[a-z0-9_.-]+\/[a-z0-9_.-]+)\/releases\/download\/[^/]+\/[^/]+$/i.exec(
       url.pathname
     )?.groups?.repo
     return owner && `github.com/${owner.toLowerCase()}`
   }
-  if (url.origin === 'https://gitlab.com') {
+  if (url.host === 'gitlab.com') {
     const id = /^\/api\/v4\/projects\/(?<id>\d+)\/packages\/generic\/[^/]+\/[^/]+\/[^/]+$/.exec(
       url.pathname
     )?.groups?.id

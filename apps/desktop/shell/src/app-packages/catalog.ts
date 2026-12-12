@@ -142,7 +142,7 @@ function isUrlOrPath(value: unknown): value is string {
   // Resolve relative paths only below the catalog directory, including URL-escaped segments.
   if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return false
   try {
-    const base = new URL('https://catalog.invalid/apps/catalog.json')
+    const base = new URL('http://127.0.0.1/apps/catalog.json')
     const resolved = new URL(value, base)
     const path = decodeURIComponent(value.split('?')[0] ?? '')
     return (

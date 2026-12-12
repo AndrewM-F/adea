@@ -36,6 +36,11 @@
       "development": "./src/dev-runtime.ts",
       "import": "./dist/dev-runtime.js"
     },
+    "./dev-runtime-session-id": {
+      "types": "./dist/dev-runtime-session-id.d.ts",
+      "development": "./src/dev-runtime-session-id.ts",
+      "import": "./dist/dev-runtime-session-id.js"
+    },
     "./machine-harness": {
       "types": "./dist/machine-harness.d.ts",
       "development": "./src/machine-harness.ts",
