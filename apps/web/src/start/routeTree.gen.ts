@@ -79,6 +79,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdMessagesMessageIdRouteImport } from 
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/$projectId'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsReorderRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/reorder'
 import { Route as ApiV1WorkspacesWorkspaceIdRelayKeyringRouteImport } from './routes/api/v1/workspaces/$workspaceId/relay/keyring'
+import { Route as ApiV1WorkspacesWorkspaceIdRelayOctyHostRouteImport } from './routes/api/v1/workspaces/$workspaceId/relay/octy-host'
 import { Route as ApiV1WorkspacesWorkspaceIdRelayPresenceRouteImport } from './routes/api/v1/workspaces/$workspaceId/relay/presence'
 import { Route as ApiV1WorkspacesWorkspaceIdRetentionStatusRouteImport } from './routes/api/v1/workspaces/$workspaceId/retention/status'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/index'
@@ -521,6 +522,12 @@ const ApiV1WorkspacesWorkspaceIdRelayKeyringRoute =
     path: '/api/v1/workspaces/$workspaceId/relay/keyring',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute =
+  ApiV1WorkspacesWorkspaceIdRelayOctyHostRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/relay/octy-host',
+    path: '/api/v1/workspaces/$workspaceId/relay/octy-host',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdRelayPresenceRoute =
   ApiV1WorkspacesWorkspaceIdRelayPresenceRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/relay/presence',
@@ -928,6 +935,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/projects/$projectId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/reorder': typeof ApiV1WorkspacesWorkspaceIdProjectsReorderRoute
   '/api/v1/workspaces/$workspaceId/relay/keyring': typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRoute
+  '/api/v1/workspaces/$workspaceId/relay/octy-host': typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
@@ -1053,6 +1061,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/projects/$projectId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/reorder': typeof ApiV1WorkspacesWorkspaceIdProjectsReorderRoute
   '/api/v1/workspaces/$workspaceId/relay/keyring': typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRoute
+  '/api/v1/workspaces/$workspaceId/relay/octy-host': typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
@@ -1180,6 +1189,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/projects/$projectId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/reorder': typeof ApiV1WorkspacesWorkspaceIdProjectsReorderRoute
   '/api/v1/workspaces/$workspaceId/relay/keyring': typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRoute
+  '/api/v1/workspaces/$workspaceId/relay/octy-host': typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
@@ -1307,6 +1317,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/projects/$projectId'
     | '/api/v1/workspaces/$workspaceId/projects/reorder'
     | '/api/v1/workspaces/$workspaceId/relay/keyring'
+    | '/api/v1/workspaces/$workspaceId/relay/octy-host'
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
@@ -1432,6 +1443,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/projects/$projectId'
     | '/api/v1/workspaces/$workspaceId/projects/reorder'
     | '/api/v1/workspaces/$workspaceId/relay/keyring'
+    | '/api/v1/workspaces/$workspaceId/relay/octy-host'
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
@@ -1558,6 +1570,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/projects/$projectId'
     | '/api/v1/workspaces/$workspaceId/projects/reorder'
     | '/api/v1/workspaces/$workspaceId/relay/keyring'
+    | '/api/v1/workspaces/$workspaceId/relay/octy-host'
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
@@ -1661,6 +1674,7 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdTasksRoute: typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
   ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute: typeof ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute
   ApiV1WorkspacesWorkspaceIdRelayKeyringRoute: typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRoute
+  ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute: typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute
   ApiV1WorkspacesWorkspaceIdRelayPresenceRoute: typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   ApiV1WorkspacesWorkspaceIdRetentionStatusRoute: typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
@@ -2171,6 +2185,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/v1/workspaces/$workspaceId/relay/keyring'
       fullPath: '/api/v1/workspaces/$workspaceId/relay/keyring'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/workspaces/$workspaceId/relay/octy-host': {
+      id: '/api/v1/workspaces/$workspaceId/relay/octy-host'
+      path: '/api/v1/workspaces/$workspaceId/relay/octy-host'
+      fullPath: '/api/v1/workspaces/$workspaceId/relay/octy-host'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRelayOctyHostRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/workspaces/$workspaceId/relay/presence': {
@@ -3026,6 +3047,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute,
   ApiV1WorkspacesWorkspaceIdRelayKeyringRoute:
     ApiV1WorkspacesWorkspaceIdRelayKeyringRoute,
+  ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute:
+    ApiV1WorkspacesWorkspaceIdRelayOctyHostRoute,
   ApiV1WorkspacesWorkspaceIdRelayPresenceRoute:
     ApiV1WorkspacesWorkspaceIdRelayPresenceRoute,
   ApiV1WorkspacesWorkspaceIdRetentionStatusRoute:

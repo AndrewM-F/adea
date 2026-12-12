@@ -4,15 +4,20 @@ import {
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import {
+  parsePiDeviceOctyHost,
   parsePiDeviceRelayPresence,
+  type PiDeviceOctyHost,
   type PiDeviceRelayPresence,
 } from '@adea-ai/types/pi-device-relay'
 
 /**
- * The person's machines that can run Octy, and which one runs the next turn. Each machine runs its
- * own Octy with its own keys; nothing is pooled. The machine the person chose runs a workspace's
- * turns; with no choice, the one they used last, else this machine. A machine that is offline stays
- * the choice and says so: Adea never moves a turn to another machine by itself.
+ * The person's machines, and the one that runs Octy. One machine runs every durable agent of a
+ * workspace (Settings › Octy, "Runs on"), so there is one Octy, one history and one spend cap; the
+ * workspace keeps that choice on Adea, the same for every member and every device. With no choice,
+ * the workspace's first machine runs Octy. A machine that is offline stays the choice and says so:
+ * Adea never moves a turn to another machine by itself. Other machines are places to start work,
+ * through the person's control grants (Dev view), not other Octys.
+ */
 
 /** How one machine stands for running a turn now. */
 export type RelayMachineState =
@@ -104,27 +109,32 @@ export type RelayMachineChoice =
   | Readonly<{
       machine: RelayMachine
       /**
-       * `chosen`: the person picked it. Otherwise the default: `last_used`, the machine that ran
-       * the last turn from here; `this_machine`, the computer this app runs on; `available`, the
-       * one that can run turns (the most recently seen, when several can).
+       * `chosen`: picked in Settings › Octy. Otherwise the default: `first_machine`, the
+       * workspace's first machine (the keyring's genesis device); `last_used`, the machine that
+       * ran the last turn from here; `this_machine`, the computer this app runs on; `available`,
+       * the one that can run turns (the most recently seen, when several can).
        */
-      reason: 'chosen' | 'last_used' | 'this_machine' | 'available'
+      reason: 'chosen' | 'first_machine' | 'last_used' | 'this_machine' | 'available'
     }>
+  /** Octy is turned off for the workspace: no machine runs it until someone turns it on. */
+  | Readonly<{ machine: null; reason: 'off' }>
   /** The person chose a machine that cannot run turns now (revoked, unapproved or gone). */
   | Readonly<{ machine: null; reason: 'chosen_unavailable'; chosenDeviceId: string }>
   /** No machine is enrolled and approved yet. */
   | Readonly<{ machine: null; reason: 'no_machine' }>
 
 /**
- * The machine the person chose; with no choice, the one they used last, else this machine, else
- * the one that can run turns. An offline choice stays the choice. A choice that can no longer run
- * turns is reported, not replaced: the person picks again.
+ * The machine chosen to run Octy; `off` runs it nowhere. With no choice, the workspace's first
+ * machine, else the one used last, else this machine, else the one that can run turns. An offline
+ * choice stays the choice. A choice that can no longer run turns is reported, not replaced: the
+ * person picks again.
  */
 export function chooseRelayMachine(
   machines: readonly RelayMachine[],
-  chosenDeviceId: string | null,
+  chosenDeviceId: string | 'off' | null,
   defaults: Readonly<{ lastUsedDeviceId?: string | null; thisDeviceId?: string | null }> = {}
 ): RelayMachineChoice {
+  if (chosenDeviceId === 'off') return { machine: null, reason: 'off' }
   if (chosenDeviceId !== null) {
     const chosen = machines.find((machine) => machine.deviceId === chosenDeviceId)
     return chosen && relayMachineSelectable(chosen)
@@ -135,6 +145,8 @@ export function chooseRelayMachine(
     deviceId
       ? machines.find((machine) => machine.deviceId === deviceId && relayMachineSelectable(machine))
       : undefined
+  const first = machines.find((machine) => machine.genesis && relayMachineSelectable(machine))
+  if (first) return { machine: first, reason: 'first_machine' }
   const lastUsed = selectable(defaults.lastUsedDeviceId)
   if (lastUsed) return { machine: lastUsed, reason: 'last_used' }
   const self = selectable(defaults.thisDeviceId)
@@ -161,4 +173,39 @@ export async function readRelayPresence(
     { method: 'GET' }
   )
   return parsePiDeviceRelayPresence(listed) ?? []
+}
+
+/**
+ * The workspace's Octy host choice as Adea keeps it, or undefined when it cannot be read (an older
+ * server, or offline): the caller then keeps what it knew.
+ */
+export async function readOctyHost(
+  request: <T>(path: string, init: RequestInit) => Promise<T>,
+  workspaceId: string
+): Promise<PiDeviceOctyHost | undefined> {
+  const read = await request<unknown>(
+    `/v1/workspaces/${encodeURIComponent(workspaceId)}/relay/octy-host`,
+    { method: 'GET' }
+  )
+  return parsePiDeviceOctyHost(read) ?? undefined
+}
+
+/**
+ * Chooses the machine that runs Octy for the workspace: a paired machine's relay id, `off`, or null
+ * for the workspace's first machine. Only a member who manages the workspace may.
+ */
+export async function writeOctyHost(
+  request: <T>(path: string, init: RequestInit) => Promise<T>,
+  workspaceId: string,
+  host: string | 'off' | null
+): Promise<PiDeviceOctyHost> {
+  const saved = parsePiDeviceOctyHost(
+    await request<unknown>(`/v1/workspaces/${encodeURIComponent(workspaceId)}/relay/octy-host`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host }),
+    })
+  )
+  if (!saved) throw new Error('The Octy host answer was not understood.')
+  return saved
 }

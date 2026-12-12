@@ -1,7 +1,6 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SelfRelaySessionService } from './platform'
 import { ACCOUNT_PEER_PREFIX, type AccountPeerLink } from './account-peer-link'
-import { lastUsedMachine, rememberMachineUsed } from './machine-selection'
 import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
 import type {
@@ -110,6 +109,23 @@ async function loadMachines(input: {
     ),
   ])
   return relayMachines({ nodes, keyring: input.keyring, presence })
+}
+
+/**
+ * The workspace's Octy host as Adea keeps it (Settings › Octy). When it cannot be read, the choice
+ * this page last made stands, else the default.
+ */
+async function octyHost(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  fallback: string | 'off' | null
+}): Promise<string | 'off' | null> {
+  const { readOctyHost } = await import('@adea-ai/api-client/relay-machines')
+  const read = await readOctyHost(
+    (path, init) => input.client.relayJson(path, init),
+    input.workspaceId
+  ).catch(() => undefined)
+  return read ? read.host : input.fallback
 }
 
 /**
@@ -222,26 +238,22 @@ export type MachineConnection = Readonly<{
 export async function readMachineSelection(input: {
   client: AgentHqApiClient
   workspaceId: string
-  chosenDeviceId: string | null
+  chosenDeviceId: string | 'off' | null
   session?: MachineRelaySession
 }): Promise<Omit<MachineConnection, 'historyOpens' | 'synced'> | null> {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   const approval = (await session.pinned()) ? await session.approval() : null
   if (approval?.state !== 'approved') return null
-  const [machines, { chooseRelayMachine }] = await Promise.all([
+  const [machines, host, { chooseRelayMachine }] = await Promise.all([
     loadMachines({
       client: input.client,
       workspaceId: input.workspaceId,
       keyring: approval.keyring,
     }),
+    octyHost({ ...input, fallback: input.chosenDeviceId }),
     import('@adea-ai/api-client/relay-machines'),
   ])
-  return {
-    machines,
-    choice: chooseRelayMachine(machines, input.chosenDeviceId, {
-      lastUsedDeviceId: lastUsedMachine(input.workspaceId),
-    }),
-  }
+  return { machines, choice: chooseRelayMachine(machines, host) }
 }
 
 /** A fresh abandoned result per call; a superseded connection must not share mutable state. */
@@ -255,7 +267,7 @@ const abandonedConnection = (): MachineConnection => ({
 /**
  * Once this browser's relay is approved, opens the workspace's sealed history with the content key
  * a manager device wrapped to this session, and runs the workspace on one of the person's
- * machines: the machine the person chose, else the one they used last, else one that can. Lead turns and their children are
+ * machines: the one chosen in Settings › Octy, else the workspace's first machine. Lead turns and their children are
  * driven there and recorded on Adea, Octy's prompts and answers cross Adea sealed, and model
  * connections are read and changed there, where that machine's provider keys live. History opens
  * from the key alone, so it does not wait for, or depend on, any machine being reachable. A chosen
@@ -269,8 +281,11 @@ export async function connectMachine(input: {
   canManage: () => Promise<boolean>
   /** A superseded connection must not publish drivers into a shared client. */
   current?: () => boolean
-  /** The machine the person chose for this workspace, or null for the default. */
-  chosenDeviceId?: string | null
+  /**
+   * The Octy host this page last chose, used only when Adea's choice cannot be read: a machine's
+   * relay id, `off`, or null for the default.
+   */
+  chosenDeviceId?: string | 'off' | null
   session?: MachineRelaySession
 }): Promise<MachineConnection> {
   const current = input.current ?? (() => true)
@@ -308,18 +323,17 @@ export async function connectMachine(input: {
     onAdea()
     return { historyOpens: true, machines: [], choice: null, synced }
   }
-  const [machines, { chooseRelayMachine }] = await Promise.all([
+  const [machines, host, { chooseRelayMachine }] = await Promise.all([
     loadMachines({
       client: input.client,
       workspaceId: input.workspaceId,
       keyring: approval.keyring,
     }).catch(() => []),
+    octyHost({ ...input, fallback: input.chosenDeviceId ?? null }),
     import('@adea-ai/api-client/relay-machines'),
   ])
   if (!current()) return abandonedConnection()
-  const choice = chooseRelayMachine(machines, input.chosenDeviceId ?? null, {
-    lastUsedDeviceId: lastUsedMachine(input.workspaceId),
-  })
+  const choice = chooseRelayMachine(machines, host)
   if (!choice.machine) {
     onAdea()
     return { historyOpens: true, machines, choice, synced }
@@ -367,9 +381,6 @@ export async function connectMachine(input: {
   )
   // The same client reads a turn's events and answers its questions, sealed here.
   input.client.useMachineLeadEvents(input.workspaceId, lead)
-  // A machine that is online and now takes this browser's turns is the default next time.
-  if (choice.machine.state === 'online')
-    rememberMachineUsed(input.workspaceId, choice.machine.deviceId)
   return { historyOpens: true, machines, choice, synced }
 }
 

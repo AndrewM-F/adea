@@ -1,5 +1,7 @@
 import { createSyncRateLimiter } from './device-sync-rate-limit'
 import {
+  isPiDeviceOctyHostChoice,
+  parsePiDeviceOctyHost,
   parsePiDeviceRelayFrame,
   parsePiDeviceRelayResponse,
   PI_DEVICE_RELAY_TIMEOUT_MS,
@@ -15,6 +17,7 @@ import {
   PI_DEVICE_RELAY_QUEUE_LIMIT,
   PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS,
   PI_DEVICE_RELAY_RESULT_TTL_MS,
+  type PiDeviceOctyHost,
   type PiDeviceRelayEnvelopeFrame,
   type PiDeviceRelayFrame,
   type PiDeviceRelayPresence,
@@ -94,6 +97,8 @@ function keyringPathFrom(answer: { status: number; body: string } | null | undef
 const APPROVALS_KEY = 'session-approvals'
 const CONTENT_KEYS_KEY = 'content-key-wraps'
 const PRESENCE_KEY = 'machine-presence'
+/** The workspace's Octy host choice (Settings › Octy, "Runs on"): {@link PiDeviceOctyHost}. */
+const OCTY_HOST_KEY = 'octy-host'
 const QUEUE_PREFIX = 'queue:'
 const RESULT_PREFIX = 'result:'
 /** A queued command that is out to its machine now, by command id, until its answer is kept. */
@@ -496,6 +501,23 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return Object.entries(seen)
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([deviceId, lastSeenAt]) => ({ deviceId, online: online.has(deviceId), lastSeenAt }))
+  }
+
+  /** Which machine runs Octy for the workspace; null host before anyone chose. */
+  async octyHost(): Promise<PiDeviceOctyHost> {
+    return (
+      parsePiDeviceOctyHost(await this.state.storage?.get(OCTY_HOST_KEY)) ?? {
+        host: null,
+        updatedAt: null,
+      }
+    )
+  }
+
+  /** Keeps the workspace's Octy host choice. The worker has checked the machine and the member. */
+  async setOctyHost(host: string | 'off' | null): Promise<PiDeviceOctyHost> {
+    const chosen: PiDeviceOctyHost = { host, updatedAt: new Date(this.now()).toISOString() }
+    await this.state.storage?.put(OCTY_HOST_KEY, chosen)
+    return chosen
   }
 
   async #presence(): Promise<Record<string, string>> {
@@ -929,6 +951,22 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
   }
   if (url.pathname === '/presence' && request.method === 'GET')
     return Response.json({ machines: await hub.presence() })
+  if (url.pathname === '/octy-host' && request.method === 'GET')
+    return Response.json(await hub.octyHost())
+  if (url.pathname === '/octy-host' && request.method === 'PUT') {
+    let asked: unknown
+    try {
+      asked = JSON.parse(await request.text())
+    } catch {
+      return new Response(null, { status: 400 })
+    }
+    const host =
+      asked !== null && typeof asked === 'object' && !Array.isArray(asked)
+        ? (asked as { host?: unknown }).host
+        : undefined
+    if (!isPiDeviceOctyHostChoice(host)) return new Response(null, { status: 400 })
+    return Response.json(await hub.setOctyHost(host))
+  }
   if (url.pathname === '/queued') {
     const principalId = url.searchParams.get('principal') ?? ''
     const commandId = url.searchParams.get('command') ?? ''

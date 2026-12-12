@@ -11,7 +11,7 @@ import { ComposerMenuPill, ComposerStaticPill } from '@adea-ai/dev-view/chat/com
 import { Monitor } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import {
-  chooseMachine,
+  chooseOctyHost,
   lastSeenCopy,
   LOCAL_MACHINE_ID,
   machineChoiceCopy,
@@ -49,11 +49,12 @@ export function machineNickname(machine: RelayMachine): string {
 }
 
 /**
- * Chooses which of the person's machines runs Octy, as the composer's machine pill: a machine icon
- * and the chosen machine's one-word name, left of the model pill. The default (the machine
- * last used, else this one) is preselected. Every enrolled machine is listed with whether it is online; one that was removed or
- * is not approved yet is shown but cannot be chosen. When the chosen machine is offline it says so,
- * and work never moves to another machine unless the person picks it here.
+ * Which of the workspace's machines runs Octy, as the composer's machine pill: a machine icon and
+ * the machine's one-word name, left of the model pill. It is the workspace's one choice (Settings ›
+ * Octy, "Runs on"), so picking another machine here moves Octy for everyone; with none, the
+ * workspace's first machine is shown. Every enrolled machine is listed with whether it is online;
+ * one that was removed or is not approved yet is shown but cannot be chosen. When the machine is
+ * offline it says so, and work never moves to another machine unless someone picks it.
  */
 export function MachinePicker(props: {
   machines: readonly RelayMachine[]
@@ -93,7 +94,7 @@ export function MachinePicker(props: {
           disabled={props.disabled || props.machines.length === 0}
         >
           <DropdownMenuGroup>
-            <DropdownMenuLabel>Machine that runs Octy</DropdownMenuLabel>
+            <DropdownMenuLabel>Machine that runs Octy for this workspace</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={selected()?.value ?? ''}
               onChange={(value: unknown) => typeof value === 'string' && choose(value)}
@@ -168,7 +169,7 @@ export function WorkspaceMachinePicker(props: { workspaceId: string }) {
           machines={current().machines}
           choice={current().choice}
           notice={false}
-          onChoose={(deviceId) => chooseMachine(props.workspaceId, deviceId)}
+          onChoose={(deviceId) => void chooseOctyHost(props.workspaceId, deviceId)}
         />
       )}
     </Show>

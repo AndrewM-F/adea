@@ -3,15 +3,12 @@ import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import { createSignal } from 'solid-js'
 
 /**
- * Which of the person's machines runs Octy for a workspace in this browser. With no choice, the
- * machine that last ran Octy from here is the default, else this computer, else the one that can
- * (relay-machines.ts `chooseRelayMachine`). A choice is kept per workspace only once the person
- * makes one, in this browser's storage. Both are a convenience: losing them falls back to that
- * default, which the person sees preselected, never a silent move of work already started.
+ * Which of the person's machines runs Octy for a workspace. The workspace keeps one choice on Adea
+ * (Settings › Octy, "Runs on"), the same in every browser and on every device; with none, its first
+ * machine runs Octy (relay-machines.ts `chooseRelayMachine`). Each connection reads that choice
+ * again; this module holds the last one this page wrote, so routing is fenced the moment it
+ * changes, before the next read.
  */
-
-const STORAGE_PREFIX = 'adea.machine-choice.'
-const LAST_USED_PREFIX = 'adea.machine-last-used.'
 
 /** The id this computer goes by in a local workspace's machine list. */
 export const LOCAL_MACHINE_ID = 'local'
@@ -25,7 +22,8 @@ export type MachineSelection = Readonly<{
   choice: RelayMachineChoice | null
 }>
 
-const [chosen, setChosen] = createSignal<Readonly<Record<string, string | null>>>({})
+const [chosen, setChosen] = createSignal<Readonly<Record<string, string | 'off' | null>>>({})
+const chosenNow = new Map<string, string | 'off' | null>()
 const [libraries, setLibraries] = createSignal<Readonly<Record<string, SyncedLibrary>>>({})
 const [selections, setSelections] = createSignal<Readonly<Record<string, MachineSelection>>>({})
 const choiceListeners = new Set<(workspaceId: string) => void>()
@@ -36,50 +34,54 @@ export function subscribeMachineChoice(listener: (workspaceId: string) => void):
   return () => choiceListeners.delete(listener)
 }
 
-function stored(workspaceId: string): string | null {
-  try {
-    return globalThis.localStorage?.getItem(`${STORAGE_PREFIX}${workspaceId}`) ?? null
-  } catch {
-    return null
-  }
+/**
+ * The Octy host this page last chose for the workspace: a machine's relay id, `off`, or null for
+ * the workspace's default. Connections read Adea's choice, which wins; this is what they fall back
+ * to when it cannot be read.
+ */
+export function chosenMachine(workspaceId: string): string | 'off' | null {
+  // The signal tracks; the map answers at once, before the signal's write is flushed.
+  chosen()
+  return chosenNow.get(workspaceId) ?? null
 }
 
-/** The machine the person chose for the workspace, or null for the default. */
-export function chosenMachine(workspaceId: string): string | null {
-  const current = chosen()
-  return workspaceId in current ? (current[workspaceId] ?? null) : stored(workspaceId)
-}
-
-/** Records the person's choice; null goes back to the default. */
-export function chooseMachine(workspaceId: string, deviceId: string | null): void {
-  if (chosenMachine(workspaceId) !== deviceId) {
+/**
+ * Records a new Octy host for the workspace once Adea kept it (Settings › Octy): routing is fenced
+ * at once and the workspace connects again to the machine now chosen.
+ */
+export function chooseMachine(workspaceId: string, host: string | 'off' | null): void {
+  if (chosenMachine(workspaceId) !== host) {
     for (const listener of choiceListeners) listener(workspaceId)
   }
-  try {
-    if (deviceId === null) globalThis.localStorage?.removeItem(`${STORAGE_PREFIX}${workspaceId}`)
-    else globalThis.localStorage?.setItem(`${STORAGE_PREFIX}${workspaceId}`, deviceId)
-  } catch {
-    // Storage is unavailable; the choice still holds for this page.
-  }
-  setChosen((current) => ({ ...current, [workspaceId]: deviceId }))
+  chosenNow.set(workspaceId, host)
+  setChosen((current) => ({ ...current, [workspaceId]: host }))
 }
 
-/** The machine that last ran Octy for the workspace from this browser, or null. */
-export function lastUsedMachine(workspaceId: string): string | null {
-  try {
-    return globalThis.localStorage?.getItem(`${LAST_USED_PREFIX}${workspaceId}`) ?? null
-  } catch {
-    return null
-  }
+type OctyHostWriter = (host: string | 'off' | null) => Promise<string | 'off' | null>
+const hostWriters = new Map<string, OctyHostWriter>()
+
+/** The connection's way to keep a new Octy host on Adea for the workspace; null removes it. */
+export function publishOctyHostWriter(workspaceId: string, writer: OctyHostWriter | null): void {
+  if (writer) hostWriters.set(workspaceId, writer)
+  else hostWriters.delete(workspaceId)
 }
 
-/** Remembers the machine Octy ran on, the default next time when nothing was chosen. */
-export function rememberMachineUsed(workspaceId: string, deviceId: string): void {
+/**
+ * Moves Octy to another machine for the whole workspace from a surface without its own client (the
+ * composer's machine pill): Adea keeps the choice, then routing follows it. Resolves false, with
+ * nothing changed, when it could not be kept (no connection, or the member may not change it).
+ */
+export async function chooseOctyHost(
+  workspaceId: string,
+  host: string | 'off' | null
+): Promise<boolean> {
+  const write = hostWriters.get(workspaceId)
+  if (!write) return false
   try {
-    if (deviceId === LOCAL_MACHINE_ID) return
-    globalThis.localStorage?.setItem(`${LAST_USED_PREFIX}${workspaceId}`, deviceId)
+    chooseMachine(workspaceId, await write(host))
+    return true
   } catch {
-    // Storage is unavailable; the default is worked out again next time.
+    return false
   }
 }
 
@@ -158,11 +160,13 @@ export function lastSeenCopy(lastSeenAt: string | null, now: Date = new Date()):
 export function machineChoiceCopy(choice: RelayMachineChoice | null): string | null {
   if (!choice) return null
   if (choice.reason === 'no_machine') return 'No machine can run Octy yet.'
-  if (choice.reason === 'chosen_unavailable') return 'That machine can’t run Octy. Pick another.'
+  if (choice.reason === 'off') return 'Octy is off. Choose a machine for it in Settings › Octy.'
+  if (choice.reason === 'chosen_unavailable')
+    return 'That machine can’t run Octy. Choose another in Settings › Octy.'
   if (choice.machine.state === 'offline' && choice.machine.deviceId === LOCAL_MACHINE_ID)
     return LOCAL_HOST_UNREACHABLE_COPY
   if (choice.machine.state === 'offline')
-    return `Octy on ${choice.machine.name} is offline. Start ADEA there, or pick another machine. Nothing moves to another machine on its own.`
+    return `Octy on ${choice.machine.name} is offline. Start ADEA there, or choose another machine in Settings › Octy. Nothing moves to another machine on its own.`
   return null
 }
 

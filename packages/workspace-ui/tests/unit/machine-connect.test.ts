@@ -11,7 +11,8 @@ const laptopDeviceId = `rnr_${'2'.repeat(26)}`
 
 function client(
   nodes: readonly Record<string, unknown>[],
-  presence: readonly Record<string, unknown>[] = []
+  presence: readonly Record<string, unknown>[] = [],
+  octyHost?: string | null
 ) {
   const routed: string[] = []
   return {
@@ -19,6 +20,9 @@ function client(
     client: {
       listRuntimeNodes: async () => ({ nodes }),
       relayJson: async (path: string) => {
+        // An older server has no Octy host route: the page's own choice stands.
+        if (path.endsWith('/relay/octy-host') && octyHost !== undefined)
+          return { host: octyHost, updatedAt: null }
         if (!path.endsWith('/relay/presence')) throw new Error(`unexpected ${path}`)
         return { machines: presence }
       },
@@ -93,7 +97,7 @@ test('an approved browser runs lead turns and model connections on a machine tha
   // Synced items open from the sync log with this session's own key, whichever machine serves.
   expect(typeof connected.synced?.refresh).toBe('function')
   expect(connected.choice).toMatchObject({
-    reason: 'available',
+    reason: 'first_machine',
     machine: { deviceId: primaryDeviceId },
   })
   expect(host.routed).toEqual([
@@ -175,6 +179,33 @@ test('a chosen second machine serves the workspace, offline or not, and is never
   expect(chosen.machines.map((machine) => machine.name)).toEqual(['Desk', 'Laptop'])
 })
 
+test("the workspace's Octy host on Adea wins over this page's last choice, for every member", async () => {
+  const host = client([paired, laptop], [], laptopDeviceId)
+  const connected = await connectMachine({
+    client: host.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    chosenDeviceId: null,
+    session: session('approved'),
+  })
+  expect(connected.choice).toMatchObject({
+    reason: 'chosen',
+    machine: { deviceId: laptopDeviceId },
+  })
+  // Off on Adea: no machine runs Octy, and history still opens.
+  const off = client([paired, laptop], [], 'off')
+  expect(
+    await connectMachine({
+      client: off.client,
+      workspaceId: 'workspace',
+      canManage: async () => true,
+      chosenDeviceId: laptopDeviceId,
+      session: session('approved'),
+    })
+  ).toMatchObject({ historyOpens: true, choice: { machine: null, reason: 'off' } })
+  expect(off.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
+})
+
 test('a removed chosen machine runs no turns, and no other machine stands in', async () => {
   const host = client([paired, { ...laptop, pairingState: 'revoked' }])
   const chosen = await connectMachine({
@@ -248,7 +279,7 @@ test('the signed-in desktop on a managing machine drives its own machine over th
     laptopDeviceId,
   ])
   expect(connected.choice).toMatchObject({
-    reason: 'available',
+    reason: 'first_machine',
     machine: { deviceId: primaryDeviceId },
   })
   expect(own.routed).toEqual([
@@ -275,7 +306,10 @@ test('the signed-in desktop on a managing machine drives its own machine over th
     chosenDeviceId: null,
     session: session('approved'),
   })
-  expect(back.choice).toMatchObject({ reason: 'available', machine: { deviceId: primaryDeviceId } })
+  expect(back.choice).toMatchObject({
+    reason: 'first_machine',
+    machine: { deviceId: primaryDeviceId },
+  })
   expect(other.routed.filter((route) => route.endsWith(':adea'))).toEqual([])
 })
 

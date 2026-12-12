@@ -370,6 +370,7 @@ const load = async (path: string) => (await import(path)).Route.options.server.h
 
 const base = '../src/start/routes/api/v1/workspaces/$workspaceId'
 const presenceRoute = await load(`${base}/relay/presence`)
+const octyHostRoute = await load(`${base}/relay/octy-host`)
 const queuedRoute = await load(`${base}/relay/queued/$commandId`)
 const keyringRoute = await load(`${base}/relay/keyring`)
 const contentKeysRoute = await load(`${base}/relay/content-keys/index`)
@@ -447,6 +448,82 @@ beforeAll(() => {
 })
 afterAll(() => {
   pinning = false
+})
+
+const keptOctyHost = (host: string | null) => ({ host, updatedAt: '2031-01-02T00:00:00.000Z' })
+
+describe('relay Octy host', () => {
+  const DEVICE = NODE.controlPlaneRuntimeNodeRefId
+
+  test('every member reads the one choice, with private no-store caching', async () => {
+    objectReply = () => json(200, { host: null, updatedAt: null })
+    const shot = await snapshot(
+      await octyHostRoute.GET!({ request: send('GET', `${relayPath}/octy-host`), params })
+    )
+    expect(shot).toMatchObject({
+      body: { host: null, updatedAt: null },
+      cacheControl: 'private, no-store',
+      status: 200,
+    })
+    expect(callsNamed('authorizeWorkspace').map(({ args }) => args[0])).toEqual(['workspace.read'])
+    expect(callsNamed('relayObject')[0]!.args).toEqual([CP_WORKSPACE, '/octy-host', 'GET'])
+  })
+
+  test('a relay answer outside the surface is 503, never passed on', async () => {
+    objectReply = () => json(200, { host: 'desk', updatedAt: null })
+    const response = await octyHostRoute.GET!({
+      request: send('GET', `${relayPath}/octy-host`),
+      params,
+    })
+    expect(response.status).toBe(503)
+  })
+
+  test('a manager moves Octy to a paired machine, turns it off, or back to the default', async () => {
+    for (const host of [DEVICE, 'off', null]) {
+      calls.length = 0
+      objectReply = (_path, init) => json(200, keptOctyHost(JSON.parse(String(init?.body)).host))
+      const shot = await snapshot(
+        await octyHostRoute.PUT!({
+          request: send('PUT', `${relayPath}/octy-host`, { body: { host } }),
+          params,
+        })
+      )
+      expect(shot).toMatchObject({ body: keptOctyHost(host), status: 200 })
+      expect(callsNamed('authorizeWorkspace').map(({ args }) => args[0])).toEqual([
+        'workspace.read',
+        'workspace.update',
+      ])
+      expect(callsNamed('relayObject')[0]!.args).toEqual([CP_WORKSPACE, '/octy-host', 'PUT'])
+    }
+  })
+
+  test('a member who does not manage the workspace cannot move Octy', async () => {
+    failures.set('denyUpdate', true)
+    const response = await octyHostRoute.PUT!({
+      request: send('PUT', `${relayPath}/octy-host`, { body: { host: DEVICE } }),
+      params,
+    })
+    expect(await snapshot(response)).toMatchObject({ body: unavailable, status: 404 })
+    expect(names()).not.toContain('relayObject')
+  })
+
+  test('only a machine the workspace paired, off or null is kept', async () => {
+    for (const body of [
+      { host: `rnr_${'Z'.repeat(26)}` },
+      { host: 'desk' },
+      { host: 7 },
+      {},
+      'not json',
+    ]) {
+      calls.length = 0
+      const response = await octyHostRoute.PUT!({
+        request: send('PUT', `${relayPath}/octy-host`, { body }),
+        params,
+      })
+      expect(await snapshot(response)).toMatchObject({ body: invalid, status: 400 })
+      expect(names()).not.toContain('relayObject')
+    }
+  })
 })
 
 describe('relay presence', () => {

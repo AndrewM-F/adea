@@ -103,10 +103,10 @@ row(
   async (harness) => {
     const web = await harness.approveClient('Laptop browser')
     const phone = await harness.approveClient('Phone')
-    // With no choice made and none used before, the first online machine runs the turn.
+    // With no choice made, the workspace’s first machine (the desktop) runs Octy.
     const first = await web.choose(null)
     expect(first).toMatchObject({
-      reason: 'available',
+      reason: 'first_machine',
       machine: { name: 'Desktop', state: 'online' },
     })
     const onDesktop = await web.call(harness.desktop)(turn('plan the release'))

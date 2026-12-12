@@ -22,10 +22,13 @@ import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { projectRoleModel, projectSelectableModels } from './lead-model-state'
 import { octyDefaultPayer, setOctyDefaultPayer } from './octy-payer'
+import { chooseMachine } from './machine-selection'
 import LeadModelPane from './lead-model-pane'
 
 const HOST_HELP =
   'Octy runs on this machine’s Pi host, which holds its provider keys and runs its turns. Off stops the host and keeps it from starting until you turn it back on.'
+const RUNS_ON_HELP =
+  'One machine runs Octy for the whole workspace: its agents, history and spend. Pick one that stays on. Your other machines stay reachable for projects and sessions.'
 const PAYER_HELP =
   'Who pays for Octy’s turns unless a turn asks otherwise. ADEA holds each turn to it, and you still review the exact payer before Octy starts.'
 
@@ -135,6 +138,127 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
   )
 }
 
+type HostChoice = Readonly<{ value: string; label: string; detail?: string }>
+const FIRST_MACHINE = 'first'
+const OFF = 'off'
+
+/**
+ * Settings › Octy, "Runs on": which of the workspace's machines runs Octy, for every member and
+ * every device. With no choice, the workspace's first machine runs it. A workspace this computer
+ * serves itself has one machine, so it shows only the Pi host switch.
+ */
+export function OctyRunsOnSection(props: { client: AgentHqApiClient; workspaceId: string }) {
+  const [host, setHost] = createSignal<string | 'off' | null>()
+  const [machines, setMachines] = createSignal<readonly HostChoice[]>([])
+  const [busy, setBusy] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
+  const request = <T,>(path: string, init: RequestInit) => props.client.relayJson<T>(path, init)
+  createEffect(
+    () => props.workspaceId,
+    (workspaceId) => {
+      setHost(undefined)
+      setFailed(false)
+      void (async () => {
+        const { readOctyHost } = await import('@adea-ai/api-client/relay-machines')
+        const [read, nodes] = await Promise.all([
+          readOctyHost(request, workspaceId).catch(() => undefined),
+          props.client.listRuntimeNodes(workspaceId).catch(() => ({ nodes: [] })),
+        ])
+        if (workspaceId !== props.workspaceId) return
+        setHost(read?.host ?? null)
+        setMachines(
+          nodes.nodes
+            .filter((node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId)
+            .map((node) => ({ value: node.controlPlaneRuntimeNodeRefId!, label: node.displayName }))
+            .toSorted((left, right) => left.label.localeCompare(right.label))
+        )
+      })()
+    }
+  )
+  const options = createMemo<HostChoice[]>(() => [
+    {
+      value: FIRST_MACHINE,
+      label: 'First machine',
+      detail: 'The machine this workspace started on',
+    },
+    ...machines(),
+    { value: OFF, label: 'Off', detail: 'Octy runs nowhere until you pick a machine' },
+  ])
+  const selected = () => {
+    const current = host()
+    if (current === undefined) return undefined
+    const value = current === null ? FIRST_MACHINE : current
+    return (
+      options().find((option) => option.value === value) ?? {
+        value,
+        label: 'A removed machine',
+      }
+    )
+  }
+  const choose = async (option: HostChoice) => {
+    const next = option.value === FIRST_MACHINE ? null : option.value
+    if (next === host()) return
+    setBusy(true)
+    setFailed(false)
+    try {
+      const { writeOctyHost } = await import('@adea-ai/api-client/relay-machines')
+      const saved = await writeOctyHost(request, props.workspaceId, next)
+      setHost(saved.host)
+      chooseMachine(props.workspaceId, saved.host)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <SettingsSection title="Runs on" help={RUNS_ON_HELP}>
+      <SettingsRow label="Octy machine" help="Every member’s Octy turns run here.">
+        <div class="flex items-center gap-2">
+          <Show when={failed()}>
+            <span role="status" class="text-xs text-destructive">
+              Couldn’t change it. Only workspace admins can.
+            </span>
+          </Show>
+          <Select<HostChoice>
+            options={options()}
+            value={selected()}
+            disabled={busy() || host() === undefined}
+            onChange={(option) => {
+              if (option) void choose(option)
+            }}
+            optionValue="value"
+            optionTextValue="label"
+            itemComponent={(item) => (
+              <SelectItem item={item.item}>
+                <span class="flex min-w-0 flex-col">
+                  <span class="truncate">{item.item.rawValue.label}</span>
+                  <Show when={item.item.rawValue.detail}>
+                    {(detail) => (
+                      <span class="truncate text-xs text-muted-foreground">{detail()}</span>
+                    )}
+                  </Show>
+                </span>
+              </SelectItem>
+            )}
+          >
+            <SelectTrigger class="w-58 max-w-full" aria-label="Octy machine">
+              <SelectValue>
+                {(state) => (
+                  <span class="truncate font-medium">
+                    {(state.selectedOption() as HostChoice | undefined)?.label}
+                  </span>
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent />
+          </Select>
+        </div>
+      </SettingsRow>
+    </SettingsSection>
+  )
+}
+
 type PayerChoice = Readonly<{ value: string; label: string; detail: string }>
 const ANY = 'any'
 
@@ -222,10 +346,16 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
   )
 }
 
-/** Settings › Machines › Octy: the Pi host, the agent models and who pays. */
+/**
+ * Settings › Machines › Octy: the machine that runs Octy (account workspaces), the Pi host, the
+ * agent models and who pays.
+ */
 export function OctySettings(props: { client: AgentHqApiClient; workspaceId: string }) {
   return (
     <>
+      <Show when={!props.client.hasLocalAgent(props.workspaceId)}>
+        <OctyRunsOnSection client={props.client} workspaceId={props.workspaceId} />
+      </Show>
       <OctyHostSection client={props.client} workspaceId={props.workspaceId} />
       <LeadModelPane client={props.client} workspaceId={props.workspaceId} />
       <OctyPayerSection client={props.client} workspaceId={props.workspaceId} />

@@ -165,6 +165,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ],
   ],
   'machine-octy': [
+    ['Runs on', ['octy machine', 'host machine', 'always on', 'which machine', 'durable agents']],
     ['Agent models', ['lead model', 'default model', 'model', 'llm', 'threads model']],
     ['Who pays', ['payer', 'billing', 'credits', 'subscription', 'api key', 'funding']],
     ['Pi host', ['pi durable', 'turn off octy', 'disable', 'stop', 'background', 'agent host']],
