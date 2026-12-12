@@ -3,11 +3,16 @@
  * this machine holds for the peers that send it work, with Revoke, and the
  * machines this app controls. Control is a grant the controlled machine keeps,
  * so revoking here is what stops a peer, whichever way it connected.
+ *
+ * An SSH machine's Permissions page lists the same peers under "Who can use it": control of this
+ * machine reaches its SSH machines only through a grant naming each one (adea#313), which this
+ * machine keeps and checks before it dials.
  */
 import type { MachineControlGrant, MachineControlLink } from '@adea-ai/types/dev-runtime'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { HostKindIcon, HostRow } from '@adea-ai/workspace-nav/host-mark'
 import { AppWindow } from '@lucide/solid'
@@ -216,6 +221,187 @@ export function ControlLinksPane(props: {
         </SettingsSection>
       </Show>
     </>
+  )
+}
+
+/** What a controller may do on one SSH machine through this one. */
+export type SshMachineAccess = 'off' | 'view' | 'full'
+
+const ACCESS_OPTIONS: readonly { value: SshMachineAccess; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'view', label: 'View' },
+  { value: 'full', label: 'Full' },
+]
+
+/**
+ * Each of this machine's controllers with its access to one SSH machine: Off, View or Full. The
+ * grant there is kept by this machine, so changing it here takes effect on the next request.
+ */
+export function createSshMachineGrantsController(
+  readContext: DevUtilityContextReader,
+  target: () => string
+) {
+  const fences = createDevUtilityFenceSource(() => readContext())
+  onCleanup(() => fences.dispose())
+  const [tick, setTick] = createSignal(0)
+  const [busy, setBusy] = createCurrentSignal(false)
+  const [error, setError] = createSignal<string | undefined>()
+  const key = () => {
+    const current = readContext()
+    return current.runtime.state().status === 'ready' && current.scope
+      ? { key: `${devUtilityContextKey(current)}\0${target()}`, tick: tick() }
+      : undefined
+  }
+  const [lists] = createShownResource(
+    key,
+    async ({ key: wanted }) => {
+      const fence = fences.capture('scope')
+      if (!fence || `${devUtilityContextKey(fence.context)}\0${target()}` !== wanted)
+        return { contextKey: undefined, controllers: [], there: [] }
+      try {
+        const [here, there] = await Promise.all([
+          readDevUtilityCommand<{ items: readonly MachineControlGrant[] }>(
+            fence,
+            'dev.machine.grantList',
+            {}
+          ),
+          readDevUtilityCommand<{ items: readonly MachineControlGrant[] }>(
+            fence,
+            'dev.machine.grantList',
+            { target: target() }
+          ),
+        ])
+        return {
+          contextKey: wanted,
+          controllers: (here?.items ?? []).filter((grant) => grant.revokedAt === undefined),
+          there: (there?.items ?? []).filter((grant) => grant.revokedAt === undefined),
+        }
+      } catch {
+        // A host without grants on SSH machines lists none.
+        return { contextKey: wanted, controllers: [], there: [] }
+      }
+    },
+    sameKey
+  )
+  const current = () => {
+    const value = lists()
+    return value?.contextKey !== undefined && value.contextKey === key()?.key ? value : undefined
+  }
+  /** A controller's access there, from the grant made from its grant here. */
+  const accessOf = (controller: MachineControlGrant): SshMachineAccess =>
+    current()?.there.find((grant) => grant.controllerGrantId === controller.id)?.access ?? 'off'
+
+  const setAccess = async (controller: MachineControlGrant, access: SshMachineAccess) => {
+    const fence = fences.capture('scope')
+    if (!fence || busy() || accessOf(controller) === access) return
+    const existing = current()?.there.find((grant) => grant.controllerGrantId === controller.id)
+    setBusy(true)
+    setError(undefined)
+    try {
+      if (access === 'off') {
+        if (existing)
+          await executeDevUtilityCommand(fence, 'dev.machine.grantRevoke', { id: existing.id })
+      } else
+        await executeDevUtilityCommand(fence, 'dev.machine.grantSet', {
+          grantId: controller.id,
+          target: target(),
+          access,
+        })
+      setTick((value) => value + 1)
+    } catch (failure) {
+      if (!isDevUtilityContextChanged(failure)) setError("Couldn't change that access.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return {
+    controllers: () => current()?.controllers ?? [],
+    accessOf,
+    busy,
+    error,
+    setAccess,
+  }
+}
+
+/** Why the section matters, behind its help icon. */
+const SSH_GRANTS_HELP =
+  'Machines and sessions that control this computer can use this SSH machine only with access here. View reads its sessions; Full runs work on it.'
+
+export function SshMachineGrantsPane(props: {
+  /** The SSH machine's name, as Settings shows it. */
+  machine: string
+  controllers: readonly MachineControlGrant[]
+  accessOf: (controller: MachineControlGrant) => SshMachineAccess
+  busy: boolean
+  error?: string | undefined
+  onSetAccess: (controller: MachineControlGrant, access: SshMachineAccess) => void
+}) {
+  return (
+    <SettingsSection title="Who can use it" help={SSH_GRANTS_HELP} aria-label="Who can use it">
+      <Show
+        when={props.controllers.length > 0}
+        fallback={<EmptyDescription role="status">Only you can use this machine.</EmptyDescription>}
+      >
+        <ul
+          aria-label={`Who can use ${props.machine}`}
+          class="flex flex-col divide-y divide-border"
+        >
+          <For each={props.controllers}>
+            {(grant) => (
+              <li>
+                <HostRow
+                  icon={<GrantIcon grant={grant} />}
+                  title={grant.peerLabel}
+                  detail={grantDescription(grant)}
+                  actions={
+                    <NativeSelect
+                      size="sm"
+                      aria-label={`Access for ${grant.peerLabel}`}
+                      disabled={props.busy}
+                      value={props.accessOf(grant)}
+                      // Never wider than its access to this computer.
+                      options={ACCESS_OPTIONS.map((option) => ({
+                        ...option,
+                        disabled: option.value === 'full' && grant.access !== 'full',
+                      }))}
+                      onChange={(event) =>
+                        props.onSetAccess(grant, event.currentTarget.value as SshMachineAccess)
+                      }
+                    />
+                  }
+                />
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show when={props.error}>
+        {(message) => <EmptyDescription role="alert">{message()}</EmptyDescription>}
+      </Show>
+    </SettingsSection>
+  )
+}
+
+export function SshMachineGrantsSection(props: {
+  context: DevUtilityContextReader
+  /** The SSH machine's host id (`ssh:<name>`). */
+  target: string
+  machine: string
+}) {
+  const grants = createSshMachineGrantsController(
+    () => props.context(),
+    () => props.target
+  )
+  return (
+    <SshMachineGrantsPane
+      machine={props.machine}
+      controllers={grants.controllers()}
+      accessOf={grants.accessOf}
+      busy={grants.busy()}
+      error={grants.error()}
+      onSetAccess={(controller, access) => void grants.setAccess(controller, access)}
+    />
   )
 }
 

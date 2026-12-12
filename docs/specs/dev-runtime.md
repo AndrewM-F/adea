@@ -5129,6 +5129,21 @@ then every peer but this machine's own keys is refused.
   machine. `dev.machine.grantRevoke` revokes one by id; a grant held by
   `adea serve` is revoked by serve on its next round, through the same request
   file `adea sessions revoke` writes.
+- Grants on SSH machines: control of this machine reaches its SSH machines (folders on `ssh:<name>`)
+  only through a grant naming each one (`target`), kept in the app's own grants file and checked by
+  the peer Dev host (`dev-runtime/peer/peer-host.ts`) before a request that names a session,
+  project, worktree or terminal there runs: `view` there for reads, `full` for work, never wider
+  than the grant on this machine. Without one the answer is `unauthorized` (`No access to
+  <machine> from this machine.`), and session, project, folder and terminal lists leave those items
+  out. A target grant counts only while the grant on this machine it was made from is the live
+  one. The first run with target grants carries every live `full` controller onto each SSH machine
+  already added (`migrated`, recorded once as `ssh-targets`); later controllers and machines start
+  with none. `dev.machine.grantList` with `target` lists the live grants on that SSH machine, each
+  with `controllerGrantId`, the grant on this machine it extends; without `target` it lists this
+  machine's grants only. `dev.machine.grantSet` (`{ grantId, target, access }`) gives one of this
+  machine's controllers `view` or `full` on an SSH machine this computer added, or changes it;
+  `dev.machine.grantRevoke` with a target grant's id turns it off, and revoking a controller here
+  revokes its grants on SSH machines too.
 - `dev.machine.linkList` lists the machines this app controls, with which way
   each link goes and where the reverse half of a two-way link stands.
 

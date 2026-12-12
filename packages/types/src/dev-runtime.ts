@@ -2039,6 +2039,13 @@ export type MachineControlGrant = Readonly<{
   direction: 'it-controls-this' | 'both'
   via: 'direct' | 'account' | 'ssh'
   grantedAt: string
+  /**
+   * The SSH machine (`ssh:<name>`) the grant covers, when it is not this machine: Dev work the peer
+   * sends here reaches that machine's folders only with it.
+   */
+  target?: FolderHostId
+  /** On an SSH machine's grant: the grant on this machine it extends (that peer's row). */
+  controllerGrantId?: string
   /** The grant came from the first run with grants, not from an approval on this machine. */
   migrated?: true
   revokedAt?: string
@@ -5399,7 +5406,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['id', 'peerLabel', 'access', 'direction', 'via', 'grantedAt'],
-      ['peerCode', 'peerKind', 'migrated', 'revokedAt'],
+      ['peerCode', 'peerKind', 'target', 'controllerGrantId', 'migrated', 'revokedAt'],
       path
     )
     stringValue(item.id, `${path}.id`, 1, 64)
@@ -5414,6 +5421,9 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (!['direct', 'account', 'ssh'].includes(item.via as string))
       fail(`${path}.via`, 'expected direct, account or ssh')
     stringValue(item.grantedAt, `${path}.grantedAt`, 1, 64)
+    if (item.target !== undefined) folderHostIdValue(item.target, `${path}.target`)
+    if (item.controllerGrantId !== undefined)
+      stringValue(item.controllerGrantId, `${path}.controllerGrantId`, 1, 64)
     if (item.migrated !== undefined && item.migrated !== true)
       fail(`${path}.migrated`, 'expected true when present')
     if (item.revokedAt !== undefined) stringValue(item.revokedAt, `${path}.revokedAt`, 1, 64)
@@ -6361,6 +6371,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.project.folderRemove': (value) => decodeProjectFolder(value),
   'dev.machine.grantList': (value) => decodeDevRuntimePage(decodeMachineControlGrant, value),
   'dev.machine.grantRevoke': (value) => decodeMachineControlGrant(value),
+  'dev.machine.grantSet': (value) => decodeMachineControlGrant(value),
   'dev.machine.nearby': (value) => decodeNearbyMachines(value),
   'dev.machine.linkList': (value) => decodeDevRuntimePage(decodeMachineControlLink, value),
   'dev.peer.list': (value) => decodeDevRuntimePage(decodePeerMachine, value),

@@ -174,6 +174,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   'machine-permissions': [
     ['Sandboxes', ['isolation', 'sandbox', 'capabilities']],
     ['Approved folders', ['roots', 'allowed folders', 'access', 'permissions']],
+    ['Who can use it', ['ssh access', 'grant', 'controllers', 'who can control', 'revoke']],
   ],
   'workspace-machines': [
     ['Machines in this workspace', ['enable machine', 'disable machine', 'hide machine', 'ssh']],

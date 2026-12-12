@@ -10,7 +10,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
-const { MachinesSettings } = await import('../src/machines')
+const { MachinesSettings, SshMachineGrantsSettings } = await import('../src/machines')
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 
 afterAll(async () => {
@@ -187,6 +187,137 @@ test('lists who can control this machine, revokes one, and shows the machines it
   expect(section!.textContent).not.toContain('Laptop')
   expect(section!.textContent).toContain('Phone')
   dispose()
+})
+
+test('an SSH machine lists who can use it, Off, View or Full each (adea#313)', async () => {
+  const commands: DevCommand[] = []
+  const controller = {
+    id: 'g1',
+    peerLabel: 'Laptop',
+    access: 'full',
+    direction: 'it-controls-this',
+    via: 'account',
+    peerKind: 'machine',
+    grantedAt: '2026-12-02T10:00:00.000Z',
+  }
+  const viewer = {
+    ...controller,
+    id: 'g2',
+    peerLabel: 'Phone',
+    access: 'view',
+    peerKind: 'session',
+  }
+  let there: Record<string, unknown>[] = [
+    {
+      ...controller,
+      id: 't1',
+      target: 'ssh:devbox',
+      controllerGrantId: 'g1',
+      migrated: true,
+    },
+  ]
+  const runtime = {
+    ready: Promise.resolve(),
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => SCOPE,
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      commands.push(command)
+      const body = command.body as Record<string, unknown>
+      if (command.operation === 'dev.machine.grantRevoke')
+        there = there.filter((grant) => grant.id !== body.id)
+      if (command.operation === 'dev.machine.grantSet')
+        there = [
+          ...there.filter((grant) => grant.controllerGrantId !== body.grantId),
+          {
+            ...viewer,
+            id: 't2',
+            access: body.access,
+            target: body.target,
+            controllerGrantId: body.grantId,
+          },
+        ]
+      const value =
+        command.operation === 'dev.machine.grantList'
+          ? { items: body.target === 'ssh:devbox' ? there : [controller, viewer] }
+          : (there.at(-1) ?? {})
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: true,
+        value,
+      } as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <Loading fallback={<p>Loading</p>}>
+        <SshMachineGrantsSettings runtime={runtime} target="ssh:devbox" machine="devbox" />
+      </Loading>
+    ),
+    container
+  )
+  await settle()
+  const section = container.querySelector('[aria-label="Who can use it"]')
+  expect(section).not.toBeNull()
+  expect(section!.querySelectorAll('[data-slot="host-row"]').length).toBe(2)
+  expect(section!.textContent).toContain('LaptopMachine · Through your account')
+  const select = (label: string) =>
+    section!.querySelector(`select[aria-label="Access for ${label}"]`) as HTMLSelectElement
+  expect(select('Laptop').value).toBe('full')
+  expect(select('Phone').value).toBe('off')
+  // A controller that only views this computer cannot be given more there.
+  expect(
+    (select('Phone').querySelector('option[value="full"]') as HTMLOptionElement).disabled
+  ).toBe(true)
+  select('Phone').value = 'view'
+  select('Phone').dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+  expect(commands.find((command) => command.operation === 'dev.machine.grantSet')?.body).toEqual({
+    grantId: 'g2',
+    target: 'ssh:devbox',
+    access: 'view',
+  })
+  expect(select('Phone').value).toBe('view')
+  // Off revokes the grant there; the grant on this computer stays.
+  select('Laptop').value = 'off'
+  select('Laptop').dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+  expect(commands.find((command) => command.operation === 'dev.machine.grantRevoke')?.body).toEqual(
+    { id: 't1' }
+  )
+  expect(select('Laptop').value).toBe('off')
+  expect(section!.querySelectorAll('[data-slot="host-row"]').length).toBe(2)
+  dispose()
+  container.remove()
+})
+
+test('an SSH machine nothing else controls says only you can use it', async () => {
+  const runtime = {
+    ready: Promise.resolve(),
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => SCOPE,
+    execute: async (command: DevCommand): Promise<DevReply> =>
+      ({
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: true,
+        value: { items: [] },
+      }) as DevReply,
+  } as unknown as DevRuntimeService
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => <SshMachineGrantsSettings runtime={runtime} target="ssh:devbox" machine="devbox" />,
+    container
+  )
+  await settle()
+  expect(container.textContent).toContain('Only you can use this machine.')
+  dispose()
+  container.remove()
 })
 
 test('Your machines: status, reconnect, revoke and links to a machine’s pages (adea#331)', async () => {

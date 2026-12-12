@@ -1339,7 +1339,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.machine.grantList': {
-    body: '{}',
+    body: '{ target?: string(1..300) }',
     capabilities: ['dev.machine.read'],
     reply: 'Page<MachineControlGrant>',
     resource: null,
@@ -1347,6 +1347,13 @@ export const devOperationDefinitions = {
   },
   'dev.machine.grantRevoke': {
     body: '{ id: string(1..64) }',
+    capabilities: ['dev.machine.manage'],
+    reply: 'MachineControlGrant',
+    resource: null,
+    stream: null,
+  },
+  'dev.machine.grantSet': {
+    body: "{ grantId: string(1..64); target: string(1..300); access: 'full'|'view' }",
     capabilities: ['dev.machine.manage'],
     reply: 'MachineControlGrant',
     resource: null,

@@ -20,6 +20,8 @@ import {
   deviceFolderHostId,
   parseFolderHostId,
   parseGitRemoteConfig,
+  sshFolderHostId,
+  type FolderHostId,
   type DevError,
   type DevOperation,
   type RuntimeSession,
@@ -84,7 +86,11 @@ import {
 import { ADEA_CORE_SESSION } from '../herdr-core/transport'
 import { registerMachineMetaRuntime } from './machines/meta-register'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
-import { controlGrantSources, registerControlLinksRuntime } from './machines/control-register'
+import {
+  controlGrantSources,
+  registerControlLinksRuntime,
+  sshTargetAccess,
+} from './machines/control-register'
 import { registerDirectMachinesRuntime } from './machines/direct-register'
 import { createLanBrowser, type LanBrowser } from '../lan/lan-discovery'
 import { registerPeerRuntime } from './machines/peer-register'
@@ -92,7 +98,13 @@ import { createPeerDevRuntimeHost } from './peer/peer-host'
 import type { PeerDevHost } from '../pi-device/direct-dev'
 import { startPeerDevBridge, type PeerDevBridge } from '../pi-device/peer-dev-bridge'
 import { directPairLabel } from '../pi-device/direct-machines'
-import { controlGrantsPath, createControlGrantStore } from '../pi-device/control-grants'
+import {
+  controlGrantsPath,
+  createControlGrantStore,
+  isSshTarget,
+  SSH_TARGETS_MIGRATION,
+} from '../pi-device/control-grants'
+import type { PeerRef } from './peer/peer-host'
 import { projectFoldersContext, registerProjectFoldersRuntime } from './projects/folders-register'
 import { createProjectFolderStore, projectFoldersPath } from './projects/project-folders'
 import { createProjectInstanceStore, projectInstancesPath } from './projects/project-instances'
@@ -1034,17 +1046,49 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         ? { directIds: () => directMachines.list().map((machine) => machine.id) }
         : {}),
     })
-  // Who can control this machine, and the machines this app controls (adea#313).
+  // Who can control this machine, who can use each of its SSH machines through it, and the
+  // machines this app controls (adea#313). The app's own store comes first: it keeps the grants on
+  // SSH machines, since this app holds their keys.
+  const grantSources = controlGrantSources({
+    dataDir: input.dataDir,
+    ...(input.serveDataDir ? { serveDataDir: input.serveDataDir } : {}),
+  })
+  const sshMachineNames = machineRoots
+    ? async () => (await machineRoots.machines.list()).map((machine) => machine.name)
+    : undefined
   if (input.scope)
     registerControlLinksRuntime({
       authority: input.authority,
       scope: input.scope,
-      grants: controlGrantSources({
-        dataDir: input.dataDir,
-        ...(input.serveDataDir ? { serveDataDir: input.serveDataDir } : {}),
-      }),
+      grants: grantSources,
       ...(directMachines ? { direct: directMachines } : {}),
+      ...(sshMachineNames ? { sshMachines: sshMachineNames } : {}),
     })
+  // Before SSH machines had grants, anything with full control here reached them all. The first
+  // run with them carries every live full controller onto each SSH machine already added, so
+  // nothing that worked stops working; later controllers and machines start with no reach. Until
+  // it has run (Core may not be up yet) no peer reaches an SSH machine; it is tried again on the
+  // next request that needs it.
+  let sshTargetsMigration: Promise<void> | undefined
+  const migrateSshTargets = (): Promise<void> => {
+    const own = grantSources[0]!.store
+    if (!sshMachineNames) return Promise.resolve()
+    sshTargetsMigration ??= (async () => {
+      if (own.migrated(SSH_TARGETS_MIGRATION)) return
+      const names = await sshMachineNames()
+      const controllers = grantSources.slice(1).flatMap((source) => source.store.list())
+      const carried = own.migrateTargets(
+        controllers,
+        names.map((name) => sshFolderHostId(name)).filter(isSshTarget)
+      )
+      if (carried > 0) console.info(`[peer-dev] carried ${carried} grants onto SSH machines`)
+    })().catch((error: unknown) => {
+      sshTargetsMigration = undefined
+      console.warn('[peer-dev] SSH machine grants were not carried in yet', error)
+    })
+    return sshTargetsMigration
+  }
+  if (input.scope) void migrateSshTargets()
 
   // A project's folders on this computer and on SSH machines (adea#316).
   const projectFolders =
@@ -1252,9 +1296,48 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         })
       : undefined
 
+  /**
+   * The machines what a peer request names lives on (adea#313): a session's recorded host, an SSH
+   * folder's location session, a terminal's session, a project's folders. Unknown ids name none;
+   * the request then fails as it would have anyway.
+   */
+  const sessionHost = (runtimeSessionId: string): FolderHostId | undefined =>
+    projectSession?.getSession(runtimeSessionId)?.hostId ??
+    machineRoots?.roots.roots().find((root) => root.runtimeSessionId === runtimeSessionId)?.hostId
+  const peerRefHosts = (refs: readonly PeerRef[]): readonly FolderHostId[] =>
+    refs
+      .flatMap((ref): readonly (FolderHostId | undefined)[] => {
+        if (ref.kind === 'session') return [sessionHost(ref.id)]
+        if (ref.kind === 'terminal') {
+          const entry = terminal?.terminals().find((candidate) => candidate.terminalId === ref.id)
+          return entry ? [sessionHost(entry.runtimeSessionId)] : []
+        }
+        if (ref.kind === 'worktree')
+          // A checkout recorded here is on this machine; an SSH folder's root id names its machine.
+          return lookupWorktree(ref.id)
+            ? []
+            : [machineRoots?.roots.roots().find((root) => root.id === ref.id)?.hostId]
+        return (projectFolders?.folders(ref.id) ?? []).map((folder) => folder.hostId)
+      })
+      .filter((host): host is FolderHostId => host !== undefined)
+  const peerReach = {
+    hostsOf: peerRefHosts,
+    access: async (peerId: string, host: FolderHostId) => {
+      if (!isSshTarget(host)) return undefined
+      await migrateSshTargets()
+      return sshTargetAccess(grantSources, peerId, host)
+    },
+    name: (host: FolderHostId) => {
+      const parsed = parseFolderHostId(host)
+      if (parsed?.kind !== 'ssh') return host
+      return machineMeta.describe({ ssh: parsed.id }).nickname ?? parsed.id
+    },
+  }
+
   // Dev work another machine asks of this one (adea#315) runs here, in this machine's own scope.
   // Each route has its own host, bound to the grant store that admits its requests: one revoked
-  // there loses its terminal viewers here within a second (round-2 N8).
+  // there loses its terminal viewers here within a second (round-2 N8). Both check SSH machines
+  // against this app's own grants (peerReach), since this app holds their keys.
   const peerDevHostFor = (scope: Scope, grantsDir: string) => {
     const store = createControlGrantStore({ path: controlGrantsPath(grantsDir) })
     return createPeerDevRuntimeHost({
@@ -1270,8 +1353,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             },
           }
         : {}),
+      // A grant on an SSH machine alone never keeps a viewer of this machine's terminals.
       granted: (peerId) =>
-        store.list().some((grant) => grant.peerId === peerId && grant.revokedAt === undefined),
+        store
+          .list()
+          .some(
+            (grant) =>
+              grant.peerId === peerId && grant.target === undefined && grant.revokedAt === undefined
+          ),
+      reach: peerReach,
       audit: (line) => console.info(`[peer-dev] ${line}`),
     })
   }

@@ -1188,13 +1188,19 @@
     "dev.machine.grantList": {
       "capabilities": ["dev.machine.read"],
       "resource": null,
-      "body": "{}",
+      "body": "{ target?: string(1..300) }",
       "reply": "Page<MachineControlGrant>"
     },
     "dev.machine.grantRevoke": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
       "body": "{ id: string(1..64) }",
+      "reply": "MachineControlGrant"
+    },
+    "dev.machine.grantSet": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ grantId: string(1..64); target: string(1..300); access: 'full'|'view' }",
       "reply": "MachineControlGrant"
     },
     "dev.machine.linkList": {

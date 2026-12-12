@@ -51,7 +51,7 @@ import {
   type ExecutionModeCapability,
 } from '@adea-ai/types/execution-mode'
 import { harnessInstallCommand } from '@adea-ai/types/harness-catalog'
-import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
+import { LOCAL_FOLDER_HOST_ID, sshFolderHostId } from '@adea-ai/types/machine-host'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
@@ -92,6 +92,12 @@ const MachinesSettings = lazy(() =>
 )
 const MachineHarnessesPanel = lazy(() =>
   import('@adea-ai/dev-view/machines').then((module) => ({ default: module.MachineHarnessesPanel }))
+)
+// Who can use an SSH machine through this computer (adea#313), on its Permissions page.
+const SshMachineGrantsSettings = lazy(() =>
+  import('@adea-ai/dev-view/machines').then((module) => ({
+    default: module.SshMachineGrantsSettings,
+  }))
 )
 
 export type MachineSettingsProps = {
@@ -940,7 +946,16 @@ function MachinePermissions(props: {
         </SettingsSection>
         <Show when={props.target.ssh}>
           {(machine) => (
-            <ApprovedFolders machine={machine()} target={props.target} runtime={props.runtime} />
+            <>
+              <ApprovedFolders machine={machine()} target={props.target} runtime={props.runtime} />
+              <Loading fallback={<SectionLoading label="Reading who can use it" />}>
+                <SshMachineGrantsSettings
+                  runtime={props.runtime}
+                  target={sshFolderHostId(machine())}
+                  machine={props.target.title}
+                />
+              </Loading>
+            </>
           )}
         </Show>
       </Show>

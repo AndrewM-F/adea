@@ -14,6 +14,15 @@
 //
 // The shape follows T3 Code's peer links (one-way links, a checkbox for the reverse link, the
 // target approving and owning revocation), rebuilt here without its code.
+//
+// A grant may name a `target`: an SSH machine this computer dials (`ssh:<name>`). Dev work a peer
+// sends here can reach that machine's folders, so it needs a grant naming it as well as one on
+// this machine; this machine's person always has full reach there, since the SSH key is theirs.
+// A grant without a target is about this machine, as every grant was before targets.
+import {
+  parseFolderHostId,
+  type FolderHostId,
+} from '../../../../../packages/types/src/machine-host'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -49,10 +58,26 @@ export type ControlGrant = Readonly<{
   direction: ControlDirection
   via: ControlVia
   grantedAt: string
+  /**
+   * The SSH machine (`ssh:<name>`) the grant covers; absent for this machine. A target grant only
+   * counts while the peer also holds a live grant on this machine.
+   */
+  target?: SshTarget
   /** Set when the grant came from the first run with grants, not from an approval here. */
   migrated?: true
   revokedAt?: string
 }>
+
+/** A grant target: an SSH machine this computer reaches. */
+export type SshTarget = FolderHostId & `ssh:${string}`
+
+/** Whether a value is an SSH machine's host id, in its one canonical spelling. */
+export function isSshTarget(value: unknown): value is SshTarget {
+  return parseFolderHostId(value)?.kind === 'ssh'
+}
+
+/** The `migrated` scope recorded once this machine's controllers were carried onto its SSH machines. */
+export const SSH_TARGETS_MIGRATION = 'ssh-targets'
 
 /** The keyring scope an access maps to (`@adea-ai/runtime-gateway-protocol` keyring entries). */
 export function controlAccessScope(access: ControlAccess): 'commands' | 'content' {
@@ -111,6 +136,7 @@ function parseGrant(value: unknown): ControlGrant | undefined {
     !str(item.grantedAt, 64) ||
     (item.peerCode !== undefined && !str(item.peerCode, 128)) ||
     (item.peerKind !== undefined && !PEER_KIND.has(item.peerKind as string)) ||
+    (item.target !== undefined && !isSshTarget(item.target)) ||
     (item.migrated !== undefined && item.migrated !== true) ||
     (item.revokedAt !== undefined && !str(item.revokedAt, 64))
   )
@@ -126,6 +152,7 @@ function parseGrant(value: unknown): ControlGrant | undefined {
     direction: item.direction as ControlDirection,
     via: item.via as ControlVia,
     grantedAt: item.grantedAt,
+    ...(item.target === undefined ? {} : { target: item.target as SshTarget }),
     ...(item.migrated ? { migrated: true as const } : {}),
     ...(item.revokedAt === undefined ? {} : { revokedAt: item.revokedAt as string }),
   }
@@ -170,6 +197,8 @@ function parseFile(text: string): StoreFile {
 }
 
 const live = (grant: ControlGrant) => grant.revokedAt === undefined
+/** Whether a grant is about this machine (no target) or the named one. */
+const on = (grant: ControlGrant, target: SshTarget | undefined) => grant.target === target
 
 /** A grant to add: the store gives it its id and time. */
 export type ControlGrantInput = Omit<ControlGrant, 'id' | 'grantedAt' | 'revokedAt' | 'migrated'>
@@ -199,7 +228,10 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
       directoryMode: 0o700,
     })
 
-  /** Adds or renews a live grant for the peer, replacing any live one it had in that workspace. */
+  /**
+   * Adds or renews a live grant for the peer, replacing any live one it had in that workspace on
+   * the same machine.
+   */
   const put = (file: StoreFile, input: ControlGrantInput, migrated: boolean): ControlGrant => {
     const grant: ControlGrant = {
       id: randomUUID(),
@@ -209,7 +241,12 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
     }
     const kept = file.grants.filter(
       (entry) =>
-        !(entry.peerId === input.peerId && entry.workspaceId === input.workspaceId && live(entry))
+        !(
+          entry.peerId === input.peerId &&
+          entry.workspaceId === input.workspaceId &&
+          on(entry, input.target) &&
+          live(entry)
+        )
     )
     write({ ...file, grants: [...kept, grant] })
     return grant
@@ -222,14 +259,22 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
       return read().grants
     },
     /**
-     * The newest grant for a peer in a workspace, live or revoked; undefined when none was ever
-     * made. A live grant wins over an older revoked one.
+     * The newest grant on this machine for a peer in a workspace, live or revoked; undefined when
+     * none was ever made. A live grant wins over an older revoked one. Grants on SSH machines are
+     * never this machine's.
      */
     find(peerId: string, workspaceId: string): ControlGrant | undefined {
       const matching = read().grants.filter(
-        (grant) => grant.peerId === peerId && grant.workspaceId === workspaceId
+        (grant) =>
+          grant.peerId === peerId && grant.workspaceId === workspaceId && on(grant, undefined)
       )
       return matching.find(live) ?? matching.at(-1)
+    },
+    /** The peer's live grant on an SSH machine, in any workspace; undefined when it has none. */
+    findOn(peerId: string, target: SshTarget): ControlGrant | undefined {
+      return read()
+        .grants.filter((grant) => grant.peerId === peerId && on(grant, target) && live(grant))
+        .at(-1)
     },
     /** Records a grant approved on this machine. */
     grant(input: ControlGrantInput): ControlGrant {
@@ -312,7 +357,11 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
       const file = read()
       if (file.migrated.includes(scope)) return 0
       const at = now().toISOString()
-      const known = new Set(file.grants.map((grant) => `${grant.workspaceId}\0${grant.peerId}`))
+      const known = new Set(
+        file.grants
+          .filter((grant) => on(grant, undefined))
+          .map((grant) => `${grant.workspaceId}\0${grant.peerId}`)
+      )
       const added: ControlGrant[] = []
       for (const peer of peers) {
         const key = `${peer.workspaceId}\0${peer.peerId}`
@@ -323,5 +372,81 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
       write({ ...file, grants: [...file.grants, ...added], migrated: [...file.migrated, scope] })
       return added.length
     },
+    /**
+     * The first run with SSH machine grants: every live `full` controller of this machine (from
+     * this store and any other passed in, such as `adea serve`'s) keeps reaching each SSH machine
+     * already added, as a grant marked migrated, so nothing that worked stops working. Runs once;
+     * a peer that already has a grant on a machine (live or revoked) is left as it is. Controllers
+     * approved later get no SSH reach until it is granted here.
+     */
+    migrateTargets(controllers: readonly ControlGrant[], targets: readonly SshTarget[]): number {
+      const file = read()
+      if (file.migrated.includes(SSH_TARGETS_MIGRATION)) return 0
+      const at = now().toISOString()
+      const known = new Set(
+        file.grants.flatMap((grant) => (grant.target ? [`${grant.target}\0${grant.peerId}`] : []))
+      )
+      const added: ControlGrant[] = []
+      for (const controller of [...file.grants, ...controllers]) {
+        if (!live(controller) || controller.target || controller.access !== 'full') continue
+        for (const target of targets) {
+          const key = `${target}\0${controller.peerId}`
+          if (known.has(key)) continue
+          known.add(key)
+          added.push(targetGrant(controller, target, 'full', at, true))
+        }
+      }
+      write({
+        ...file,
+        grants: [...file.grants, ...added],
+        migrated: [...file.migrated, SSH_TARGETS_MIGRATION],
+      })
+      return added.length
+    },
+    /**
+     * Gives one of this machine's controllers access to an SSH machine, or changes it; the grant
+     * renews any live one the peer had there. Never wider than the controller has here.
+     */
+    grantOn(controller: ControlGrant, target: SshTarget, access: ControlAccess): ControlGrant {
+      if (controller.target || !live(controller))
+        throw new ControlGrantStoreError('CONTROL_GRANT_UNKNOWN')
+      const file = read()
+      const grant = targetGrant(
+        controller,
+        target,
+        controller.access === 'view' ? 'view' : access,
+        now().toISOString(),
+        false
+      )
+      const kept = file.grants.filter(
+        (entry) => !(entry.peerId === controller.peerId && on(entry, target) && live(entry))
+      )
+      write({ ...file, grants: [...kept, grant] })
+      return grant
+    },
+  }
+}
+
+/** A controller's grant carried onto an SSH machine: the same peer, named the same way. */
+function targetGrant(
+  controller: ControlGrant,
+  target: SshTarget,
+  access: ControlAccess,
+  grantedAt: string,
+  migrated: boolean
+): ControlGrant {
+  return {
+    id: randomUUID(),
+    peerId: controller.peerId,
+    peerLabel: controller.peerLabel,
+    ...(controller.peerCode ? { peerCode: controller.peerCode } : {}),
+    ...(controller.peerKind ? { peerKind: controller.peerKind } : {}),
+    workspaceId: controller.workspaceId,
+    access,
+    direction: 'it-controls-this',
+    via: controller.via,
+    grantedAt,
+    target,
+    ...(migrated ? { migrated: true as const } : {}),
   }
 }
