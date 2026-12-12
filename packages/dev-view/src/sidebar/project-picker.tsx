@@ -126,6 +126,12 @@ export type ProjectPickerProps = Readonly<{
    */
   machines?: readonly Readonly<{ machine: string; title: string; connected: boolean }>[]
   onPickMachine?: (machine: string) => void
+  /**
+   * The picker runs on another of the person's machines (`scope` is that machine's): it offers
+   * only that machine's folders, browsed and approved there. Cloning and New project stay with
+   * the machine's own window, which holds its forge sign-ins.
+   */
+  remoteTitle?: string
   /** Code was bound to the project; its id when the picker knows it. */
   onImported(projectId: string | undefined): void
   /** A project was created without code. */
@@ -619,7 +625,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
   }
 
   const typedRemote = createMemo(() =>
-    view() === 'sources' && isBrowsing()
+    (view() === 'sources' && isBrowsing()) || props.remoteTitle !== undefined
       ? undefined
       : parseGitRemote(normalizePastedCloneUrl(query()))
   )
@@ -649,12 +655,43 @@ export function ProjectPicker(props: ProjectPickerProps) {
   })
 
   const canCreateNamed = () => !props.project
+  /** On another machine only its folders are offered (`remoteTitle`). */
+  const onOtherMachine = () => props.remoteTitle !== undefined
+
+  /** Cloning runs where the forge sign-ins are, so only this computer offers it. */
+  const hostedSources = () => [
+    {
+      value: 'source:github',
+      terms: 'github repository repo clone remote git',
+      icon: <GitHubMark class={MARK_ICON} />,
+      title: 'GitHub repository',
+      description: 'Clone owner/repo from GitHub',
+      run: () => open('github'),
+    },
+    {
+      value: 'source:gitlab',
+      terms: 'gitlab repository repo project group clone remote git',
+      icon: <GitLabMark class={MARK_ICON} />,
+      title: 'GitLab repository',
+      description: 'Clone group/project from GitLab',
+      run: () => open('gitlab'),
+    },
+    {
+      value: 'source:url',
+      terms:
+        'git url clone remote repository repo any forge host bitbucket gitea codeberg ssh https',
+      icon: <Globe class={ITEM_ICON} aria-hidden="true" />,
+      title: 'Git URL',
+      description: 'Clone from any Git host',
+      run: () => open('url'),
+    },
+  ]
 
   const sources = createMemo(() => {
     if (isBrowsing() || typedRemote()) return []
     const needle = query().trim().toLowerCase()
     const all = [
-      ...(canCreateNamed()
+      ...(canCreateNamed() && !onOtherMachine()
         ? [
             {
               value: 'source:new',
@@ -670,8 +707,8 @@ export function ProjectPicker(props: ProjectPickerProps) {
         value: 'source:local',
         terms: 'local folder directory browse',
         icon: <FolderPlus class={FOLDER_ICON} aria-hidden="true" />,
-        title: 'Local folder',
-        description: 'Browse a folder on disk',
+        title: onOtherMachine() ? `Folder on ${props.remoteTitle}` : 'Local folder',
+        description: onOtherMachine() ? 'Browse a folder there' : 'Browse a folder on disk',
         run: () => {
           setError('')
           setHighlighted('')
@@ -680,7 +717,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
         },
       },
       // Each other machine is a source: the project is bound to that machine and a folder there.
-      ...(canCreateNamed() && props.onPickMachine
+      ...(canCreateNamed() && props.onPickMachine && !onOtherMachine()
         ? (props.machines ?? []).map((entry) => ({
             value: `source:machine:${entry.machine}`,
             terms: `machine remote ssh server ${entry.title.toLowerCase()} ${entry.machine.toLowerCase()}`,
@@ -690,31 +727,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
             run: () => props.onPickMachine?.(entry.machine),
           }))
         : []),
-      {
-        value: 'source:github',
-        terms: 'github repository repo clone remote git',
-        icon: <GitHubMark class={MARK_ICON} />,
-        title: 'GitHub repository',
-        description: 'Clone owner/repo from GitHub',
-        run: () => open('github'),
-      },
-      {
-        value: 'source:gitlab',
-        terms: 'gitlab repository repo project group clone remote git',
-        icon: <GitLabMark class={MARK_ICON} />,
-        title: 'GitLab repository',
-        description: 'Clone group/project from GitLab',
-        run: () => open('gitlab'),
-      },
-      {
-        value: 'source:url',
-        terms:
-          'git url clone remote repository repo any forge host bitbucket gitea codeberg ssh https',
-        icon: <Globe class={ITEM_ICON} aria-hidden="true" />,
-        title: 'Git URL',
-        description: 'Clone from any Git host',
-        run: () => open('url'),
-      },
+      ...(onOtherMachine() ? [] : hostedSources()),
     ]
     if (needle === '') return all
     return all.filter(
