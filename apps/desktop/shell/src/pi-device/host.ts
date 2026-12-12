@@ -78,7 +78,15 @@ export type PiHostBundle = Readonly<{
   release?: string
   /** The pinned bundle publishes ownership only after acquiring its store lock. */
   storeOwnershipProtocol?: 1
+  /**
+   * The pinned bundle takes Octy's machines bridge (octy-machines.ts): its URL in the environment
+   * and its token on stdin. A bundle without it refuses an unknown stdin secret, so it is sent none.
+   */
+  octyMachines?: 1
 }>
+
+/** Where Octy's machines tool reaches this app, and the token it presents (octy-machines.ts). */
+export type PiHostOctyMachines = Readonly<{ url: string; token: string }>
 
 /**
  * Preloaded into the host: once the shell that started it is gone (the host is reparented), it
@@ -396,6 +404,8 @@ export function piHostEnvironment(
      * researcher children may read. A host without that feature ignores it.
      */
     workspaceFoldersFile?: string
+    /** Octy's machines bridge, for a bundle that takes it (`PiHostBundle.octyMachines`). */
+    octyMachines?: PiHostOctyMachines
     inherited?: Record<string, string | undefined>
     /** Where an ignored or applied test spend override is reported. */
     log?: (line: string) => void
@@ -430,6 +440,10 @@ export function piHostEnvironment(
     ...(input.workspaceFoldersFile
       ? { PI_HOST_WORKSPACE_FOLDERS_FILE: input.workspaceFoldersFile }
       : {}),
+    // Octy's machines tool: the bridge's loopback URL; its token goes over stdin.
+    ...(input.octyMachines && input.bundle?.octyMachines === 1
+      ? { PI_HOST_OCTY_MACHINES_URL: input.octyMachines.url }
+      : {}),
     // Provenance on /health: the Control Plane release and the exact bundle digest that runs.
     ...(input.bundle
       ? {
@@ -461,7 +475,9 @@ export function piHostEnvironment(
 export function piHostSecrets(
   identity: PiDeviceIdentity,
   pairing: PiDevicePairing,
-  cortana?: CortanaWorkspaceAccess
+  cortana?: CortanaWorkspaceAccess,
+  /** Only for a bundle that takes it (`PiHostBundle.octyMachines`). */
+  octyMachines?: PiHostOctyMachines
 ): string {
   return JSON.stringify({
     CONTROL_PLANE_SECRET_ENCRYPTION_KEY: identity.hostSecret,
@@ -479,6 +495,8 @@ export function piHostSecrets(
     // While the Cortana add-on runs: the workspace agent's raw bearer token for its loopback
     // context lane. Absent otherwise.
     ...(cortana ? { CORTANA_CONTEXT_TOKEN: cortana.agentToken } : {}),
+    // While Octy's machines bridge runs: the token the host's machines tool presents to it.
+    ...(octyMachines ? { PI_HOST_OCTY_MACHINES_TOKEN: octyMachines.token } : {}),
   })
 }
 
@@ -771,6 +789,8 @@ export function startPiHost(
     workspaceFoldersFile?: string
     /** The Cortana add-on's lane for this workspace, while the add-on runs. */
     cortana?: CortanaWorkspaceAccess
+    /** Octy's machines bridge; sent only to a bundle that takes it (`PiHostBundle.octyMachines`). */
+    octyMachines?: PiHostOctyMachines
     /** The executable that runs the bundle; the shell's own Bun by default. */
     runtime?: string
     spawn?: PiHostSpawn
@@ -1117,7 +1137,12 @@ export function startPiHost(
             ? { PI_HOST_STORE_OWNERSHIP_PROTOCOL: '1' }
             : {}),
         },
-        piHostSecrets(input.identity, input.pairing, input.cortana),
+        piHostSecrets(
+          input.identity,
+          input.pairing,
+          input.cortana,
+          input.bundle.octyMachines === 1 ? input.octyMachines : undefined
+        ),
         onLine,
         hostErrorLine
       )

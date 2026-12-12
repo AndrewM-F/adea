@@ -218,6 +218,7 @@ export function createDirectDevHandler(
         commandId: opened.header.commandId,
         request: sealed.body,
         tier: peerDevTier(request.operation)!,
+        operation: request.operation,
         sender: opened.sender,
       })
       if (admission.refusal) return refused(admission.refusal.status, admission.refusal.code)

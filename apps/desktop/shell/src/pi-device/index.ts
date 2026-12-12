@@ -34,7 +34,15 @@ import {
   PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
   PEER_DEV_RELAY_SCHEMA_VERSION,
 } from '../../../../../packages/types/src/peer-dev'
-import { createOctyGate, type OctyAccessPrompt, type OctyHost } from './octy-gate'
+import { createOctyGate, octyAccess, type OctyAccessPrompt, type OctyHost } from './octy-gate'
+import { createOctyIdentityStore, octyIdentityPath } from './octy-identity'
+import {
+  createOctyMachines,
+  startOctyMachinesBridge,
+  type OctyMachineAccess,
+  type OctyMachines,
+} from './octy-machines'
+import { cloudFetch } from '../cloud-fetch'
 import { createRelayApprovalPoll } from './relay-approval-poll'
 
 import type {
@@ -55,7 +63,7 @@ import {
 } from './host'
 import { hostContentKeyWrapsPath, keepHostContentKeyWraps } from './host-content-keys'
 import { reapStalePiHost } from './stale-host'
-import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
+import { deriveOctyIdentityKey, derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
 import { deriveLocalPiDevicePairing } from './local-pairing'
 import { pairPiDevice, PiDevicePairingError, type PiDevicePairing } from './pairing'
@@ -73,6 +81,8 @@ import {
   relayDeviceEnrolled,
   relayKeyringMembers,
   requestRelayDeviceApproval,
+  desktopHeaders,
+  workspaceRuntimeNodes,
   revokeRelaySessionKey,
   setRelayDeviceManager,
   storedRelayKeyring,
@@ -115,26 +125,32 @@ import {
 export const PI_HOST_BUNDLE_PIN = readPiHostBundlePin(piHostPin)
 
 /** The pin, only when it names a workspace release and a sha256; anything else pins nothing. */
-export function readPiHostBundlePin(
-  value: unknown
-): Readonly<{ release: string; sha256: string; storeOwnershipProtocol?: 1 }> | null {
-  const { release, sha256, storeOwnershipProtocol } = (value ?? {}) as {
+export function readPiHostBundlePin(value: unknown): Readonly<{
+  release: string
+  sha256: string
+  storeOwnershipProtocol?: 1
+  octyMachines?: 1
+}> | null {
+  const { release, sha256, storeOwnershipProtocol, octyMachines } = (value ?? {}) as {
     release?: unknown
     sha256?: unknown
     storeOwnershipProtocol?: unknown
+    octyMachines?: unknown
   }
   if (
     typeof release !== 'string' ||
     !/^workspace-v\d+\.\d+\.\d+$/.test(release) ||
     typeof sha256 !== 'string' ||
     !/^[0-9a-f]{64}$/.test(sha256) ||
-    (storeOwnershipProtocol !== undefined && storeOwnershipProtocol !== 1)
+    (storeOwnershipProtocol !== undefined && storeOwnershipProtocol !== 1) ||
+    (octyMachines !== undefined && octyMachines !== 1)
   )
     return null
   return Object.freeze({
     release,
     sha256,
     ...(storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 as const } : {}),
+    ...(octyMachines === 1 ? { octyMachines: 1 as const } : {}),
   })
 }
 
@@ -198,6 +214,8 @@ export const PAIRING_RECHECK_MS = 60 * 60_000
 export const PAIRING_REFUSED_RECHECK_MS = 60_000
 /** How long the workspace's Octy host choice is trusted before Adea is asked again. */
 export const OCTY_HOST_TTL_MS = 30_000
+/** How long one of Octy's Dev requests waits for its machine's answer through Adea. */
+const OCTY_MACHINES_RELAY_TIMEOUT_MS = 30_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -675,8 +693,16 @@ export function createPiDeviceManager(
     } catch {
       // Not written: the host still refuses a keyring older than one it or this desktop accepted.
     }
+    // Octy's machines tool (octy-machines.ts): the bridge listens before the host starts, so the
+    // host is launched with its address; it answers 503 until the sender below is set.
+    let octyMachines: OctyMachines | undefined
+    const octyBridge =
+      options.bundle.octyMachines === 1
+        ? startOctyMachinesBridge({ machines: () => octyMachines })
+        : undefined
     const host = startHost({
       bundle: options.bundle,
+      ...(octyBridge ? { octyMachines: { url: octyBridge.url, token: octyBridge.token } } : {}),
       dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
       port,
       pidFile: join(options.dataDir, 'pi-host.pid'),
@@ -804,6 +830,38 @@ export function createPiDeviceManager(
       statePath: keyringStatePath,
       fetchImpl: options.fetchImpl,
     }
+    if (octyBridge)
+      octyMachines = createOctyMachines({
+        workspaceId,
+        relayWorkspaceId: pairing.controlPlaneWorkspaceId,
+        deviceId: pairing.runtimeNodeRefId,
+        relaySecrets: identity.relaySecrets,
+        octyKeys: createOctyIdentityStore({
+          path: octyIdentityPath(options.dataDir),
+          key: () => deriveOctyIdentityKey(loadPiDeviceSeed(options.credentialStore)),
+        }),
+        octyHost,
+        keyring: () => storedRelayKeyring(keyringStatePath, pairing),
+        nodes: () => workspaceRuntimeNodes(keyringInput),
+        post: (runtimeNodeId, envelope) =>
+          cloudFetch(options.fetchImpl)(
+            `${options.cloudOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/runtime-nodes/${encodeURIComponent(runtimeNodeId)}/relay`,
+            {
+              method: 'POST',
+              headers: desktopHeaders(keyringInput),
+              body: envelope,
+              redirect: 'manual',
+              signal: AbortSignal.timeout(OCTY_MACHINES_RELAY_TIMEOUT_MS),
+            }
+          ),
+        octyHere: (): OctyMachineAccess => {
+          try {
+            return octyAccess(controlGrants, workspaceId).access
+          } catch {
+            return 'unknown'
+          }
+        },
+      })
     // Every machine keeps the content key wraps the managers made for it where its host reads
     // them, now and every membership round, so a rotation reaches the host without a restart.
     // The keyring is read first, so wraps from a manager added since are accepted.
@@ -967,6 +1025,8 @@ export function createPiDeviceManager(
           if (approvals) clearInterval(approvals)
           clearInterval(departures)
           clearInterval(wrapsKeeper)
+          octyMachines = undefined
+          octyBridge?.stop()
           try {
             this.sync?.handle.stop()
           } catch {
@@ -1285,13 +1345,20 @@ export function resolvePiHostBundle(
 ): PiHostBundle | undefined {
   const path = environment.ADEA_PI_HOST_BUNDLE
   const sha256 = environment.ADEA_PI_HOST_BUNDLE_SHA256
-  if (!releaseBuild && path && sha256) return { path, sha256 }
+  // A development bundle built from a Control Plane that takes Octy's machines bridge says so.
+  if (!releaseBuild && path && sha256)
+    return {
+      path,
+      sha256,
+      ...(environment.ADEA_PI_HOST_BUNDLE_OCTY_MACHINES === '1' ? { octyMachines: 1 } : {}),
+    }
   if (packagedPath && PI_HOST_BUNDLE_PIN)
     return {
       path: packagedPath,
       sha256: PI_HOST_BUNDLE_PIN.sha256,
       release: PI_HOST_BUNDLE_PIN.release,
       ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 } : {}),
+      ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
     }
   return undefined
 }
