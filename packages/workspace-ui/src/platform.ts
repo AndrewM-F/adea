@@ -91,6 +91,9 @@ export type RelayPendingEnrollment = Readonly<{
   }>[]
 }>
 
+/** This computer as the workspace's machine list names it. */
+export type RelayThisDevice = Readonly<{ runtimeNodeId: string; deviceId: string }>
+
 /** Whether the workspace has a recovery key, and whether this machine can make (or replace) it. */
 export type RelayRecoveryKeyStatus = Readonly<{
   present: boolean
@@ -132,6 +135,11 @@ export type RelayApprovalService = Readonly<{
   /** Approves or denies one request. */
   answer(requestId: string, approve: boolean): Promise<void>
   pendingEnrollment?(workspaceId: string): Promise<RelayPendingEnrollment | null>
+  /**
+   * This computer among the workspace's machines: its runtime node id and relay device id, from its
+   * pairing. Null while it is not paired for the workspace.
+   */
+  thisDevice?(workspaceId: string): Promise<RelayThisDevice | null>
   retryEnrollment?(workspaceId: string): Promise<boolean>
   /** On a machine that manages the workspace: makes another machine a manager, or stops one. */
   setDeviceManager?(

@@ -259,7 +259,7 @@ export type SessionToolUnavailableReason =
 export const SESSION_TOOL_UNAVAILABLE_LABELS: Readonly<
   Record<SessionToolUnavailableReason, string>
 > = {
-  unsupported: 'Not available on this machine',
+  unsupported: 'Not available on this computer',
   sandbox_unavailable: SANDBOX_UNAVAILABLE_LABEL,
   offline: 'Machine offline',
   starting: 'Session starting',
@@ -723,13 +723,13 @@ export function planSessionLifecycle(
 export const CLIENT_LOCAL_OPERATIONS = [
   {
     id: 'render',
-    label: 'Rendered on this device',
+    label: 'Rendered on this computer',
     what: 'Drawing panes, syntax highlighting and diff layout from what the session host sent.',
   },
   {
     id: 'clipboard',
-    label: 'Copied on this device',
-    what: 'Copy and paste in terminals, editors and Files use this device clipboard.',
+    label: 'Copied on this computer',
+    what: 'Copy and paste in terminals, editors and Files use this computer’s clipboard.',
   },
   {
     id: 'copy_path',
@@ -743,13 +743,13 @@ export const CLIENT_LOCAL_OPERATIONS = [
   },
   {
     id: 'preview_view',
-    label: 'Shown on this device',
+    label: 'Shown on this computer',
     what: 'A preview frame is drawn here; the page and its server run on the session machine.',
   },
   {
     id: 'layout',
-    label: 'Saved on this device',
-    what: 'Pane layout, sizes and the selected session are per device preferences.',
+    label: 'Saved on this computer',
+    what: 'Pane layout, sizes and the selected session are per-computer preferences.',
   },
 ] as const satisfies readonly Readonly<{ id: string; label: string; what: string }>[]
 

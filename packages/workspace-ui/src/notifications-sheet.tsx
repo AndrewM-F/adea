@@ -21,8 +21,10 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@adea-ai/ui/components/ui/sheet'
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import { CircleCheck } from '@lucide/solid'
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Match, Show, Switch } from 'solid-js'
+import { HarnessTile } from './harness-mark'
 import type { HomeApproval } from './home-view'
 
 /** How long ago, in one short unit: `now`, `4m`, `3h`, `2d`. Undefined when not known. */
@@ -50,6 +52,43 @@ export type NotificationsSheetProps = {
   onOpenItem?(itemId: string): void
   /** Where focus goes when the sheet closes; see `SheetContent`'s `restoreFocusRef`. */
   restoreFocusTo?: HTMLElement | undefined
+}
+
+/**
+ * Who asks, as its picture: a harness session's app logo (the tile its Dev view tab shows), Octy
+ * for the lead, else the asker's initial.
+ */
+function NotificationAvatar(props: { item: HomeApproval }) {
+  return (
+    <Switch
+      fallback={
+        <span
+          aria-hidden="true"
+          class="flex size-7 items-center justify-center rounded-md bg-primary/15 text-xs font-semibold text-primary"
+        >
+          {props.item.who.slice(0, 1).toUpperCase()}
+        </span>
+      }
+    >
+      <Match when={props.item.harnessId}>
+        {(harnessId) => (
+          <span aria-hidden="true" class="relative block size-7 shrink-0">
+            <HarnessTile harnessId={harnessId()} name={props.item.who} />
+          </span>
+        )}
+      </Match>
+      <Match when={props.item.lead}>
+        <img
+          src={OCTY_FACE_SRC}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          class="size-7 shrink-0 object-contain"
+          data-notification-octy=""
+        />
+      </Match>
+    </Switch>
+  )
 }
 
 export function NotificationsSheet(props: NotificationsSheetProps) {
@@ -94,14 +133,7 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
                   <ItemGroupEntry
                     variant="outline"
                     data-notification={item.id}
-                    media={
-                      <span
-                        aria-hidden="true"
-                        class="flex size-7 items-center justify-center rounded-md bg-primary/15 text-xs font-semibold text-primary"
-                      >
-                        {item.who.slice(0, 1).toUpperCase()}
-                      </span>
-                    }
+                    media={<NotificationAvatar item={item} />}
                   >
                     <div class="flex min-w-0 items-center gap-2">
                       <ItemTitle class="min-w-0 flex-1">{item.title}</ItemTitle>

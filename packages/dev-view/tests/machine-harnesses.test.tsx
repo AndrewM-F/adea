@@ -386,6 +386,24 @@ describe('MachineHarnessesPanel', () => {
     dispose()
   })
 
+  test('an install failure is shown above the Harnesses title, not under the list', async () => {
+    const { runtime } = fakeRuntime({
+      'dev.harness.install': () => {
+        throw new Error('installer exited')
+      },
+    })
+    const { container, dispose } = mount(runtime, 'direct:box')
+    await settle()
+    container.querySelector<HTMLButtonElement>('[aria-label="Install Claude Code"]')!.click()
+    await settle()
+    const notice = container.querySelector('[data-machine-harnesses-notice="install"]')
+    expect(notice?.getAttribute('role')).toBe('alert')
+    expect(notice?.textContent).toContain('Claude Code could not be installed.')
+    const section = container.querySelector('[aria-label="Harnesses on this computer"]')!
+    expect(notice!.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    dispose()
+  })
+
   test('a machine with no harness still works as a plain shell', async () => {
     const { runtime } = fakeRuntime({
       'dev.harness.inventory': (command) => snapshot(command.scope, []),

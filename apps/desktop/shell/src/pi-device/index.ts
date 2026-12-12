@@ -350,6 +350,11 @@ export function createPiDeviceManager(
   deviceSync(): Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
   /** The active hosted workspace’s unconfirmed device enrollment request. */
   pendingEnrollment(workspaceId: string): PiDevicePendingEnrollment | undefined
+  /**
+   * This machine as the workspace's machine list names it: its runtime node id and relay device
+   * id, from its pairing. Undefined while it is not paired for that workspace.
+   */
+  thisDevice(workspaceId: string): Readonly<{ runtimeNodeId: string; deviceId: string }> | undefined
   retryEnrollment(workspaceId: string): Promise<boolean>
   /**
    * On a machine that manages the workspace: makes another of the owner's machines a manager, or
@@ -1212,6 +1217,11 @@ export function createPiDeviceManager(
     localHost: () => running?.local,
     hostPort: () => port,
     deviceSync: () => running?.sync,
+    thisDevice(workspaceId) {
+      if (running?.local.workspaceId !== workspaceId) return undefined
+      const { runtimeNodeId, runtimeNodeRefId } = running.local.pairing
+      return { runtimeNodeId, deviceId: runtimeNodeRefId }
+    },
     pendingEnrollment(workspaceId) {
       if (
         running?.local.workspaceId !== workspaceId ||

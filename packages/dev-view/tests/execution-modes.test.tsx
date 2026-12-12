@@ -237,7 +237,7 @@ describe("a machine's default", () => {
     ])
     await expect(
       writeMachineDefault(local!, 'sandbox', snapshot, prefs, { writable: true })
-    ).rejects.toThrow('Sandboxes are not available on this machine yet.')
+    ).rejects.toThrow('Sandboxes are not available on this computer yet.')
     expect(prefs.writes.length).toBe(2)
   })
 

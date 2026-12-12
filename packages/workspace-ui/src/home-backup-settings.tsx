@@ -15,7 +15,7 @@ const failures: Readonly<Record<string, string>> = {
   passphrase: 'Use a passphrase of at least 12 characters and at most 256 bytes.',
   too_large: 'This backup exceeds the supported size.',
   not_empty: 'Restore is available in a fresh Home profile.',
-  unavailable: 'Home backup is unavailable. Open the Home on this device and try again.',
+  unavailable: 'Home backup is unavailable. Open the Home on this computer and try again.',
 }
 
 export function HomeBackupSettings(props: {
@@ -103,7 +103,7 @@ export function HomeBackupSettings(props: {
           onInput={(event) => setPassphrase(event.currentTarget.value)}
         />
       </SettingsRow>
-      <SettingsRow label="Export Home" help="Downloads one encrypted file from this device.">
+      <SettingsRow label="Export Home" help="Downloads one encrypted file from this computer.">
         <Button disabled={busy() || passphrase().length < 12} onClick={() => void run('export')}>
           Download backup
         </Button>

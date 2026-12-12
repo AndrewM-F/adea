@@ -23,6 +23,7 @@ import { HostKindIcon, HostRow } from '@adea-ai/workspace-nav/host-mark'
 import { For, Show, createSignal, onCleanup } from 'solid-js'
 
 import { buildDevCommand } from '../browser/command'
+import { InfoHint } from './add-machine-picker'
 import { createCurrentSignal } from '../current-signal'
 import type { DevRuntimeService } from '../platform'
 import { createShownResource, sameKey } from '../shown-resource'
@@ -209,6 +210,10 @@ export function createOctyMachinesController(
 export const OCTY_MACHINES_HELP =
   'Octy acts with its own key, and each machine decides what Octy may do there. Set it here for this computer and its SSH machines. Any other machine asks its person the first time Octy reaches it; change it later in Settings › Octy on that machine.'
 
+/** What Off, View and Full let Octy do, behind the info button beside this computer's select. */
+export const OCTY_ACCESS_HELP =
+  'Off: Octy can’t use this computer. View: it only reads history here. Full: it also runs agents and terminals here.'
+
 const ACCESS_OPTIONS: readonly { value: OctyAccessChoice; label: string }[] = [
   { value: 'off', label: 'Off' },
   { value: 'view', label: 'View' },
@@ -262,12 +267,15 @@ export function OctyMachinesPane(props: {
             icon={<HostKindIcon kind="desktop" />}
             title="This computer"
             actions={
-              <AccessSelect
-                name="This computer"
-                value={props.view.here.access}
-                disabled={props.busy}
-                onChange={props.onSetHere}
-              />
+              <>
+                <InfoHint label="Octy’s access" help={OCTY_ACCESS_HELP} />
+                <AccessSelect
+                  name="This computer"
+                  value={props.view.here.access}
+                  disabled={props.busy}
+                  onChange={props.onSetHere}
+                />
+              </>
             }
           />
         </li>

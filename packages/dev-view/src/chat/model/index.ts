@@ -342,6 +342,12 @@ export type ChatConversationModel = Readonly<{
    * The session's lifecycle stays `active` while a run waits for the next message; this says which.
    */
   runState(runtimeSessionId: string): Promise<HarnessRunState | undefined>
+  /**
+   * The host's records of the session's newest runs (`dev.harness.runs`): which terminal each runs
+   * in, what it was launched with, and its state, for a chat whose event window no longer holds the
+   * run's own facts (a long conversation opened again after an app restart).
+   */
+  runs(runtimeSessionId: string): Promise<readonly HarnessRun[]>
   /** The authorized host follow-up queue (#1393). Reads and changes only what the host answers. */
   followUps: FollowUpQueuePort
   /** The host's checkpoint restore (`dev.session.restoreCheckpoint`); the host decides and answers. */
@@ -910,6 +916,18 @@ export function createChatConversationModel(
     return page.items.find((run) => run.id === active)?.state
   }
 
+  const runs = async (runtimeSessionId: string): Promise<readonly HarnessRun[]> => {
+    const page = await executeChatCommand<{ items: readonly HarnessRun[] }>(
+      service,
+      buildDevCommand({
+        operation: 'dev.harness.runs',
+        scope,
+        body: { runtimeSessionId, limit: 20 },
+      })
+    )
+    return page.items.filter((run) => run.runtimeSessionId === runtimeSessionId)
+  }
+
   const relaunch = (
     runtimeSessionId: string,
     input: ConversationLaunchInput,
@@ -938,6 +956,7 @@ export function createChatConversationModel(
     handoffToTerminal,
     attach,
     runState,
+    runs,
     async list(listOptions = {}) {
       const sessionPage = await executeChatCommand<DevRuntimePage<RuntimeSession>>(
         service,

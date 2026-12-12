@@ -23,11 +23,12 @@ import { type JSX } from '@solidjs/web'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { projectRoleModel, projectSelectableModels } from './lead-model-state'
 import { octyDefaultPayer, setOctyDefaultPayer } from './octy-payer'
-import { chooseMachine } from './machine-selection'
+import { chooseMachine, machineSelection } from './machine-selection'
+import type { RelayApprovalService } from './platform'
 import LeadModelPane from './lead-model-pane'
 
 const HOST_HELP =
-  'Octy runs on this machine’s Pi host, which holds its provider keys and runs its turns. Off stops the host and keeps it from starting until you turn it back on.'
+  'Octy runs on this computer’s Pi host, which holds its provider keys and runs its turns. Off stops the host and keeps it from starting until you turn it back on.'
 const RUNS_ON_HELP =
   'One machine runs Octy for the whole workspace: its agents, history and spend. Pick one that stays on. Your other machines stay reachable for projects and sessions.'
 const PAYER_HELP =
@@ -107,15 +108,15 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
   return (
     <SettingsSection title="Pi host" help={HOST_HELP}>
       <SettingsRow
-        label="Run Octy on this machine"
-        help="Turn off to stop Octy’s Pi host here. Octy can’t run turns on this machine while it is off."
+        label="Run Octy on this computer"
+        help="Turn off to stop Octy’s Pi host here. Octy can’t run turns on this computer while it is off."
       >
         <div class="flex items-center gap-2">
           <Show
             when={!unavailable()}
             fallback={
               <span role="status" class="text-sm text-muted-foreground">
-                Needs Adea Desktop on this machine.
+                Needs Adea Desktop on this computer.
               </span>
             }
           >
@@ -129,7 +130,7 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
               checked={state()?.enabled ?? true}
               disabled={busy() || !state()}
               onChange={(checked: boolean) => void toggle(checked)}
-              aria-label="Run Octy on this machine"
+              aria-label="Run Octy on this computer"
               children={false}
             />
           </Show>
@@ -140,17 +141,66 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
 }
 
 type HostChoice = Readonly<{ value: string; label: string; detail?: string }>
-const FIRST_MACHINE = 'first'
+const ADD_MACHINE = '\u0000add-machine'
 const OFF = 'off'
+
+/** One paired machine Octy can run on, as the Runs on menu lists it. */
+export type OctyHostMachine = Readonly<{ deviceId: string; name: string }>
+
+/**
+ * The Runs on menu: every machine by name (this computer as "This computer", with its name under
+ * it), then Add machine, then Off. Add machine changes nothing; it opens Your machines.
+ */
+export function octyHostChoices(
+  machines: readonly OctyHostMachine[],
+  thisDeviceId: string | undefined
+): HostChoice[] {
+  return [
+    ...machines
+      .map((machine) =>
+        machine.deviceId === thisDeviceId
+          ? { value: machine.deviceId, label: 'This computer', detail: machine.name }
+          : { value: machine.deviceId, label: machine.name }
+      )
+      .toSorted(
+        (left, right) =>
+          Number(right.value === thisDeviceId) - Number(left.value === thisDeviceId) ||
+          left.label.localeCompare(right.label)
+      ),
+    { value: ADD_MACHINE, label: 'Add machine' },
+    { value: OFF, label: 'Off', detail: 'Octy runs nowhere until you pick a machine' },
+  ]
+}
+
+/**
+ * The machine that runs Octy while none is chosen: the one the workspace's connection resolved
+ * (its first machine), else the only machine there is.
+ */
+export function defaultOctyHost(
+  machines: readonly OctyHostMachine[],
+  resolved: string | undefined
+): string | undefined {
+  if (resolved && machines.some((machine) => machine.deviceId === resolved)) return resolved
+  return machines.length === 1 ? machines[0]!.deviceId : undefined
+}
 
 /**
  * Settings › Octy, "Runs on": which of the workspace's machines runs Octy, for every member and
- * every device. With no choice, the workspace's first machine runs it. A workspace this computer
- * serves itself has one machine, so it shows only the Pi host switch.
+ * every machine. With no choice, the workspace's first machine runs it, and the menu names that
+ * machine. A workspace this computer serves itself has one machine, so it shows only the Pi host
+ * switch.
  */
-export function OctyRunsOnSection(props: { client: AgentHqApiClient; workspaceId: string }) {
+export function OctyRunsOnSection(props: {
+  client: AgentHqApiClient
+  workspaceId: string
+  /** This computer's pairing ids, so its machine reads "This computer". */
+  thisDevice?: RelayApprovalService['thisDevice']
+  /** Opens Settings › Machines › Your machines, where Add machine is. */
+  onAddMachine?: () => void
+}) {
   const [host, setHost] = createSignal<string | 'off' | null>()
-  const [machines, setMachines] = createSignal<readonly HostChoice[]>([])
+  const [machines, setMachines] = createSignal<readonly OctyHostMachine[]>([])
+  const [thisDeviceId, setThisDeviceId] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   const request = <T,>(path: string, init: RequestInit) => props.client.relayJson<T>(path, init)
@@ -161,34 +211,36 @@ export function OctyRunsOnSection(props: { client: AgentHqApiClient; workspaceId
       setFailed(false)
       void (async () => {
         const { readOctyHost } = await import('@adea-ai/api-client/relay-machines')
-        const [read, nodes] = await Promise.all([
+        const [read, nodes, device] = await Promise.all([
           readOctyHost(request, workspaceId).catch(() => undefined),
           props.client.listRuntimeNodes(workspaceId).catch(() => ({ nodes: [] })),
+          props.thisDevice?.(workspaceId).catch(() => null) ?? null,
         ])
         if (workspaceId !== props.workspaceId) return
         setHost(read?.host ?? null)
+        setThisDeviceId(device?.deviceId)
         setMachines(
-          nodes.nodes
-            .filter((node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId)
-            .map((node) => ({ value: node.controlPlaneRuntimeNodeRefId!, label: node.displayName }))
-            .toSorted((left, right) => left.label.localeCompare(right.label))
+          nodes.nodes.flatMap((node) =>
+            node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId
+              ? [{ deviceId: node.controlPlaneRuntimeNodeRefId, name: node.displayName }]
+              : []
+          )
         )
       })()
     }
   )
-  const options = createMemo<HostChoice[]>(() => [
-    {
-      value: FIRST_MACHINE,
-      label: 'First machine',
-      detail: 'The machine this workspace started on',
-    },
-    ...machines(),
-    { value: OFF, label: 'Off', detail: 'Octy runs nowhere until you pick a machine' },
-  ])
+  const options = createMemo(() => octyHostChoices(machines(), thisDeviceId()))
+  /** The machine that answers while none is chosen, from the workspace's connection. */
+  const fallback = () =>
+    defaultOctyHost(
+      machines(),
+      machineSelection(props.workspaceId)?.choice?.machine?.deviceId ?? undefined
+    )
   const selected = () => {
     const current = host()
     if (current === undefined) return undefined
-    const value = current === null ? FIRST_MACHINE : current
+    const value = current ?? fallback()
+    if (value === undefined) return undefined
     return (
       options().find((option) => option.value === value) ?? {
         value,
@@ -197,7 +249,13 @@ export function OctyRunsOnSection(props: { client: AgentHqApiClient; workspaceId
     )
   }
   const choose = async (option: HostChoice) => {
-    const next = option.value === FIRST_MACHINE ? null : option.value
+    if (option.value === ADD_MACHINE) {
+      props.onAddMachine?.()
+      return
+    }
+    // The machine that already answers by default stays the default: nothing to keep.
+    if (host() === null && option.value === fallback()) return
+    const next = option.value
     if (next === host()) return
     setBusy(true)
     setFailed(false)
@@ -225,6 +283,7 @@ export function OctyRunsOnSection(props: { client: AgentHqApiClient; workspaceId
             options={options()}
             value={selected()}
             disabled={busy() || host() === undefined}
+            placeholder="Choose a machine"
             onChange={(option) => {
               if (option) void choose(option)
             }}
@@ -284,7 +343,7 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
       })),
       // A saved payer this machine no longer offers stays shown, so the pick is never hidden.
       ...(picked && !offered.some((option) => option.fundingSource === picked)
-        ? [{ value: picked, label: payerLabel(picked), detail: 'Not ready on this machine' }]
+        ? [{ value: picked, label: payerLabel(picked), detail: 'Not ready on this computer' }]
         : []),
     ]
   })
@@ -356,11 +415,18 @@ export function OctySettings(props: {
   client: AgentHqApiClient
   workspaceId: string
   machines?: () => JSX.Element
+  thisDevice?: RelayApprovalService['thisDevice']
+  onAddMachine?: () => void
 }) {
   return (
     <>
       <Show when={!props.client.hasLocalAgent(props.workspaceId)}>
-        <OctyRunsOnSection client={props.client} workspaceId={props.workspaceId} />
+        <OctyRunsOnSection
+          client={props.client}
+          workspaceId={props.workspaceId}
+          {...(props.thisDevice ? { thisDevice: props.thisDevice } : {})}
+          {...(props.onAddMachine ? { onAddMachine: props.onAddMachine } : {})}
+        />
       </Show>
       {props.machines?.()}
       <OctyHostSection client={props.client} workspaceId={props.workspaceId} />

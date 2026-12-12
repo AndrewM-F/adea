@@ -82,7 +82,7 @@ function authorLabel(
   const author = snapshot.authors[item.authorKeyId]
   if (author?.kind === 'session') return 'Another browser'
   const machine = author?.deviceId === undefined ? undefined : machineById(author.deviceId)
-  return machine?.name ?? 'Another device'
+  return machine?.name ?? 'Another machine'
 }
 
 /** Build once for a table so each row does not scan the machine list. */
@@ -152,7 +152,7 @@ export function syncedNotice(
     return {
       tone: 'warning',
       title: 'Waiting for the newest key',
-      body: 'Paused until a device that manages this workspace shares the newest key.',
+      body: 'Paused until a machine that manages this workspace shares the newest key.',
     }
   const live = machines.filter(({ state }) => state !== 'revoked')
   if (live.length > 0 && live.every(({ state }) => state === 'offline'))
@@ -210,12 +210,12 @@ export function syncedUnavailableCopy(reason: 'off' | 'starting'): SyncedNotice 
   return reason === 'off'
     ? {
         tone: 'info',
-        title: 'Device sync is off',
-        body: 'Turn on Device sync in Settings.',
+        title: 'Sync is off',
+        body: 'Turn on Sync in Settings.',
       }
     : {
         tone: 'info',
-        title: 'Device sync is starting',
+        title: 'Sync is starting',
         body: 'Sync is starting. Try again in a moment.',
       }
 }
@@ -286,7 +286,7 @@ export function syncedFailureCopy(
         return {
           tone: 'warning',
           title: 'Not approved yet',
-          body: 'Approve this device on another of your devices.',
+          body: 'Approve this computer on another of your machines.',
         }
       if (failure.why === 'signin')
         return {
@@ -297,7 +297,7 @@ export function syncedFailureCopy(
       return {
         tone: 'warning',
         title: 'Access removed',
-        body: 'Access removed. Approve this device again on another of your devices.',
+        body: 'Access removed. Approve this computer again on another of your machines.',
       }
     case 'error':
       return {

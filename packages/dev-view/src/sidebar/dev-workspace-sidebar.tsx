@@ -93,6 +93,7 @@ import {
   peerProjectId,
   peerSessionLeafId,
   sessionForLeaf,
+  sessionLeafId,
   visibleDiffWorktreeIds,
   type DevNavBinding,
   type DevNavCloudProject,
@@ -836,6 +837,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       workspaceMachines.uses(activeWorkspaceId(), sidebarMachineIds({ peer: peer.machineId }))
     )
 
+  // Pins and manual unread marks are this device's own arrangement of the list, per workspace.
+  const [marks, setMarks] = createSignal<DevNavMarks>(
+    readDevNavMarks(activeWorkspaceId(), marksStorage())
+  )
+  createEffect(
+    activeWorkspaceId,
+    (id) => {
+      // Marks reload when the workspace changes (main's `on`), from the storage in use now.
+      setMarks(readDevNavMarks(id, untrack(marksStorage)))
+    },
+    { defer: true }
+  )
+  const updateMarks = (change: (current: DevNavMarks) => DevNavMarks) => {
+    const next = change(marks())
+    if (next === marks()) return
+    setMarks(next)
+    writeDevNavMarks(activeWorkspaceId(), next, marksStorage())
+  }
   const built = createMemo(() => {
     const control = gitButler()
     return buildDevNavSource({
@@ -863,29 +882,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             sourceControl: {
               worktrees: control.worktrees,
               sessionBranches: control.sessionBranches,
+              keptWorktrees: marks().closedWorktreeTabs,
             },
           }
         : {}),
     })
   })
-  // Pins and manual unread marks are this device's own arrangement of the list, per workspace.
-  const [marks, setMarks] = createSignal<DevNavMarks>(
-    readDevNavMarks(activeWorkspaceId(), marksStorage())
-  )
-  createEffect(
-    activeWorkspaceId,
-    (id) => {
-      // Marks reload when the workspace changes (main's `on`), from the storage in use now.
-      setMarks(readDevNavMarks(id, untrack(marksStorage)))
-    },
-    { defer: true }
-  )
-  const updateMarks = (change: (current: DevNavMarks) => DevNavMarks) => {
-    const next = change(marks())
-    if (next === marks()) return
-    setMarks(next)
-    writeDevNavMarks(activeWorkspaceId(), next, marksStorage())
-  }
   // Rebuilds that change nothing keep the rendered rows (and their focus).
   const source = createMemo<ReturnType<typeof buildDevNavSource>>((previous) => {
     const next = built()
@@ -2616,6 +2618,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           failStart(project.id, `A session could not start on ${label}: ${created.message}`)
           return
         }
+        // With Worktrees OFF the new session is a row of its own: its tab takes the closed one's place.
+        if (worktreesOff() && !isSessionLeafId(leaf.id))
+          tabOrder.replace(project.id, leaf.id, sessionLeafId(created.value.id))
         if (pendingLeafId() === leaf.id) {
           setPendingLeafId(undefined)
           openCreatedSession(project.id, created.value)
@@ -3262,7 +3267,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       target !== undefined &&
       record?.kind === 'managed' &&
       !record.archived &&
-      !isSessionLeafId(leaf.id) &&
       target.sessions.length > 0 &&
       target.sessions.every((session) => (session.executionMode ?? 'worktree') === 'worktree')
     // Closing the tab on show moves to its neighbour now, not after the runtime answers. A closed
@@ -3285,7 +3289,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   /**
    * Closes a Worktree session's tab: its sessions end (archived, as any close) and its worktree is
    * kept, listed, with every file. The tab stays, muted: a click starts a new session in the
-   * worktree, and its trash can deletes the worktree.
+   * worktree, and its trash can deletes the worktree. The mark names the worktree: with Worktrees
+   * OFF the tab was the session's own row, and the worktree's row takes its place in the strip.
    */
   const closeWorktreeTab = (
     leaf: NavLeaf,
@@ -3296,14 +3301,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const scope = props.scope
     if (!scope) return
     const label = leafLabel(leaf, project)
-    updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', leaf.id, true))
+    const tabId = record.id
+    if (leaf.id !== tabId) tabOrder.replace(project.id, leaf.id, tabId)
+    updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', tabId, true))
     const ids = sessions.map((session) => session.id)
     setClosingSessionIds((current) => new Set([...current, ...ids]))
     void (async () => {
       const actions = await loadActions()
       let failure: string | undefined
       for (const session of sessions) {
-        const result = await actions.closeSession(props.runtime, scope, session)
+        // Archived, never deleted: deleting a Worktree session removes its worktree's folder.
+        const result = await actions.closeSession(props.runtime, scope, session, {
+          keepEnvironment: true,
+        })
         if (!result.ok) failure ??= result.message
       }
       // The host archives a Worktree session's own worktree with it; the closed tab keeps it.
@@ -3318,14 +3328,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         return next
       })
       if (failure) {
-        updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', leaf.id, false))
+        updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', tabId, false))
         fail(`${label} could not be closed: ${failure}`)
         return
       }
       updateMarks((current) => clearDevNavUnread(current, [leaf.id]))
       if (kept && !kept.ok) {
         // The session closed and its worktree went to the archive with it, as before.
-        updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', leaf.id, false))
+        updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', tabId, false))
         props.announce(`${label} archived.`)
         return
       }

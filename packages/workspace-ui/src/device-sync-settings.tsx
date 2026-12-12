@@ -68,7 +68,7 @@ function deviceSyncBadge(
 const syncKinds = [
   {
     label: 'Files in the synced folder',
-    description: 'On whenever this device syncs.',
+    description: 'On whenever this computer syncs.',
     available: true,
   },
   {
@@ -101,11 +101,11 @@ export function DeviceSyncSettings(props: { service?: DeviceSyncService }) {
       fallback={
         <div class="flex flex-col gap-4" data-slot="device-sync-web">
           <SettingsSection title="Sync">
-            <SettingsRow label="Sync this device" help="Turn on Device sync in Adea Desktop.">
+            <SettingsRow label="Sync this computer" help="Turn on Sync in Adea Desktop.">
               <span class="text-sm text-muted-foreground">Runs in Adea Desktop</span>
             </SettingsRow>
             <SettingsRow label="Privacy" help={privacyNote}>
-              <span class="text-sm text-muted-foreground">Encrypted on your devices</span>
+              <span class="text-sm text-muted-foreground">Encrypted on your machines</span>
             </SettingsRow>
           </SettingsSection>
         </div>
@@ -195,7 +195,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
       fallback={
         <Show
           when={loadFailed()}
-          fallback={<LoadingIndicator label="Checking sync on this device" />}
+          fallback={<LoadingIndicator label="Checking sync on this computer" />}
         >
           <Alert variant="destructive">
             <AlertDescription>Sync status isn't available right now.</AlertDescription>
@@ -210,8 +210,8 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
           <div class="flex flex-col gap-4" data-slot="device-sync" data-state={current().state}>
             <SettingsSection title="Sync">
               <SettingsRow
-                label="Sync this device"
-                help="Encrypted before it leaves. Only your devices can read it."
+                label="Sync this computer"
+                help="Encrypted before it leaves. Only your machines can read it."
               >
                 <div class="flex items-center gap-2">
                   <Badge variant={badge().variant} data-slot="device-sync-badge">
@@ -224,7 +224,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                     checked={on()}
                     disabled={busy()}
                     onChange={(checked: boolean) => void setEnabled(checked)}
-                    aria-label="Sync this device"
+                    aria-label="Sync this computer"
                     children={false}
                   />
                 </div>
@@ -348,14 +348,14 @@ function DeviceSyncStateAlert(props: {
       <Show when={props.status.state === 'waiting_for_key'}>
         <Alert role="note" variant="warning">
           <AlertDescription>
-            Waiting for the newest key. Open ADEA on a device that manages this workspace.
+            Waiting for the newest key. Open ADEA on a machine that manages this workspace.
           </AlertDescription>
         </Alert>
       </Show>
       <Show when={props.status.state === 'waiting_for_approval'}>
         <Alert role="note" variant="warning">
           <AlertDescription>
-            Approve this device on another of your devices to start syncing. Open ADEA there and
+            Approve this computer on another of your machines to start syncing. Open ADEA there and
             check that the request shows <strong>{props.status.approval?.fingerprint}</strong>.
           </AlertDescription>
         </Alert>

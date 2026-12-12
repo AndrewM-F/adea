@@ -104,7 +104,7 @@ describe('lead approvals across the workspace', () => {
       effectDigest: digest,
     }
     const [item] = leadApprovalItems([approval])
-    expect(item).toMatchObject({ who: 'Lead', title: 'Push a1?', detail: 'Chat c1' })
+    expect(item).toMatchObject({ who: 'Lead', lead: true, title: 'Push a1?', detail: 'Chat c1' })
     expect(homeData({ lead: [approval] }).approvals![0]!.id).toBe(item!.id)
     expect(homeAnswer(item!.id, 'deny', [approval])).toEqual({
       kind: 'lead',

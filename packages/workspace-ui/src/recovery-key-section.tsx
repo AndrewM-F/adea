@@ -28,7 +28,7 @@ export function recoveryKeyNotice(result: string): string | null {
     case 'unavailable':
       return 'Can’t reach ADEA right now. Try again.'
     case 'too_many_managers':
-      return 'Too many machines manage devices. Stop one managing first.'
+      return 'Too many machines are managers. Stop one managing first.'
     default:
       return deviceChangeNotice(result)
   }
@@ -222,7 +222,7 @@ export function UseRecoveryKey(props: {
           onInput={(event) => setDraft(event.currentTarget.value)}
         />
         <Button type="submit" size="sm" disabled={working() || !draft().trim()}>
-          Approve this machine
+          Approve this computer
         </Button>
       </form>
       <Show when={notice()}>

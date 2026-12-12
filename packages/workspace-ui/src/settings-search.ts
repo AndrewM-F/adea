@@ -109,7 +109,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'runtimes',
         'devices',
         'computers',
-        'this device',
+        'this computer',
         'pair',
         'who can control',
         'control grants',
@@ -142,7 +142,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'harness order',
         'default',
       ],
-      { title: 'Harnesses on this machine' },
+      { title: 'Harnesses on this computer' },
     ],
   ],
   'machine-providers': [
@@ -322,12 +322,12 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Highlight current line', ['active line', 'caret line'], { flash: false }],
   ],
   'privacy-data': [
-    ['On this device', ['private', 'local']],
+    ['On this computer', ['private', 'local']],
     ['Local/private content', ['encryption', 'private messages', 'local content']],
     ['Private notification previews', ['preview', 'message text', 'notification privacy']],
   ],
   'device-sync': [
-    ['Sync this device', ['sync', 'cloud', 'backup']],
+    ['Sync this computer', ['sync', 'cloud', 'backup']],
     ['Synced folder', ['sync folder', 'location', 'directory']],
     ['What syncs', ['sync', 'include']],
     ['Storage', ['space', 'disk', 'used']],

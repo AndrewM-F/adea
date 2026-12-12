@@ -466,7 +466,7 @@ export function sandboxCapabilityOf(
       mode: 'sandbox',
       state: 'unsupported',
       reason: 'platform',
-      hint: item.detail ?? 'Docker Sandboxes cannot run on this machine.',
+      hint: item.detail ?? 'Docker Sandboxes cannot run on this computer.',
     }
   const hint =
     item.state === 'installing'

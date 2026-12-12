@@ -43,7 +43,7 @@ const expectedSettingsLabels: Readonly<Record<SettingsSection, string>> = {
   prompts: 'Prompt templates',
   keyboard: 'Keyboard shortcuts',
   'privacy-data': 'Privacy & data',
-  'device-sync': 'Device sync',
+  'device-sync': 'Sync',
   permissions: 'Permissions',
   'archived-sessions': 'Archived sessions',
 }

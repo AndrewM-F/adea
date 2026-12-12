@@ -94,7 +94,7 @@ test('Machines hides a denied code and waits for a scoped retry', async () => {
   try {
     const text = () => root.textContent ?? ''
     await until(
-      () => text().includes('Denied on another of your devices'),
+      () => text().includes('Denied on another of your machines'),
       'explicit denial',
       3_000
     )
@@ -106,14 +106,14 @@ test('Machines hides a denied code and waits for a scoped retry', async () => {
     retry?.click()
     await until(() => text().includes('CCCC-DDDD'), 'fresh pending code', 3_000)
     expect(retries).toEqual(['workspace-denied'])
-    expect(text()).not.toContain('Denied on another of your devices')
+    expect(text()).not.toContain('Denied on another of your machines')
   } finally {
     dispose()
     root.remove()
   }
 })
 
-test('the first machine asks once who manages devices, every machine checked, one Confirm', async () => {
+test('the first machine asks once who manages machines, every machine checked, one Confirm', async () => {
   const client = {
     listRuntimeNodes: async () => ({
       nodes: [
@@ -170,7 +170,7 @@ test('the first machine asks once who manages devices, every machine checked, on
     )
   let dispose = mountPane()
   try {
-    await until(() => text().includes('Who manages devices'), 'manager choice', 3_000)
+    await until(() => text().includes('Who manages machines'), 'manager choice', 3_000)
     await until(() => text().includes('Laptop'), 'machine names', 3_000)
     // A machine on an older version carries its badge, and the choice waits for it.
     const oldTile = () => root.querySelector('[data-manager-candidate="rnr_old"]')
@@ -184,11 +184,11 @@ test('the first machine asks once who manages devices, every machine checked, on
     // Unchecking it lets the rest go ahead.
     oldTile()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
     await until(() => confirm()!.disabled === false, 'outdated machine unchecked', 3_000)
-    expect(text()).toContain('1 of 2 will manage devices with this one.')
+    expect(text()).toContain('1 of 2 will manage machines with this one.')
     dispose()
     outdated = []
     dispose = mountPane()
-    await until(() => text().includes('Who manages devices'), 'manager choice again', 3_000)
+    await until(() => text().includes('Who manages machines'), 'manager choice again', 3_000)
     const boxes = [...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
     expect(boxes.map((box) => box.checked)).toEqual([true, true])
     boxes[1]!.click()
@@ -197,7 +197,7 @@ test('the first machine asks once who manages devices, every machine checked, on
     confirm()!.click()
     await until(() => chosen.length === 1, 'choice sent', 3_000)
     expect(chosen).toEqual([['rnr_laptop']])
-    await until(() => !text().includes('Who manages devices'), 'card closes', 3_000)
+    await until(() => !text().includes('Who manages machines'), 'card closes', 3_000)
   } finally {
     dispose()
     root.remove()

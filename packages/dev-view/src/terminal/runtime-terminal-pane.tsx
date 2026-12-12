@@ -28,6 +28,7 @@ import { afterTerminalEnded, readTerminalHarnessAgent } from './session-run-term
 import { runtimeHarnessInstallPort } from '../harness-install'
 import type { TerminalAgentTools } from './adea-view'
 import { cachedShellProfiles } from './shell-profiles'
+import { SandboxWait } from './terminal-attaching'
 import {
   rememberedTerminalAgent,
   reportTerminalAgent,
@@ -104,6 +105,8 @@ export type RuntimeTerminalPaneProps = Readonly<{
   onNewTerminal?: () => void
   /** See `TerminalPaneProps.onNewAgentTerminal`. */
   onNewAgentTerminal?: (command: string, harness?: string) => void
+  /** See `TerminalPaneProps.onLaunchAgentHere`. */
+  onLaunchAgentHere?: (command: string, harness?: string) => boolean
   /** Told when this pane's terminal turns out to have exited, so a new one can take the pane. */
   onEnded?: (terminalId: string) => void
   /**
@@ -574,9 +577,15 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
         <Show
           when={state().status !== 'loading'}
           fallback={
-            // No caption: the terminal on its way is a spinner in the middle of the pane.
+            // No caption: the terminal on its way is a spinner in the middle of the pane. A
+            // Sandbox pane keeps the sandbox's start animation running instead.
             <div class="h-full" data-state="loading">
-              <LoadingIndicator class="h-full" label="Connecting to the terminal" />
+              <Show
+                when={props.guest}
+                fallback={<LoadingIndicator class="h-full" label="Connecting to the terminal" />}
+              >
+                <SandboxWait detail="Starting shell" />
+              </Show>
             </div>
           }
         >
@@ -611,12 +620,26 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
               return own
             }
             const cover = takeLaunchCover()
+            // A Sandbox pane whose guest shell has drawn nothing yet keeps the sandbox's start
+            // animation until that shell is ready, instead of an empty terminal.
+            const guestStarting =
+              untrack(() => props.guest) !== undefined &&
+              (cover || untrack(ready).terminal.lastSeq === '0')
             // What this terminal last ran: a pane attaching again sees none of the shell's reports.
             const remembered = untrack(() => rememberedTerminalAgent(terminalId))
             return (
-              <Loading fallback={<LoadingIndicator class="h-full" label="Loading terminal" />}>
+              <Loading
+                fallback={
+                  guestStarting ? (
+                    <SandboxWait detail="Starting shell" />
+                  ) : (
+                    <LoadingIndicator class="h-full" label="Loading terminal" />
+                  )
+                }
+              >
                 <TerminalPane
                   launchingHarness={cover}
+                  guestStarting={guestStarting}
                   connect={shown().connect}
                   fromSequence="0"
                   heartbeatMode="server_only"
@@ -677,6 +700,9 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                   onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
                   {...(props.canManage === true && props.onNewAgentTerminal
                     ? { onNewAgentTerminal: props.onNewAgentTerminal }
+                    : {})}
+                  {...(props.canManage === true && props.onLaunchAgentHere
+                    ? { onLaunchAgentHere: props.onLaunchAgentHere }
                     : {})}
                   // The connection also closes while this pane is torn down, after the terminal it showed
                   // is gone or another took its place: there is nothing left to check then.

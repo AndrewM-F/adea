@@ -2361,10 +2361,25 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       }
     }
   )
+  // Dev view's record of the waits the person already looked at (its agent pane focused), once the
+  // Dev sources are loaded: such a wait leaves Needs you and the notifications as it leaves the
+  // session's dots.
+  const [devWaitSeen, setDevWaitSeen] = createSignal<(runtimeSessionId: string) => boolean>()
+  createEffect(
+    () => homeDev() !== undefined,
+    (loaded) => {
+      if (!loaded || devWaitSeen()) return
+      void import('@adea-ai/dev-view/home-sources').then(({ needsYouSeen }) =>
+        setDevWaitSeen(() => needsYouSeen)
+      )
+    }
+  )
   // When each Needs you item was first seen here, for the notifications' "how long ago".
   const needsYouFirstSeen = new Map<string, string>()
   const homeLiveData = createMemo(() => {
+    const seen = devWaitSeen()
     const data = homeData({
+      ...(seen ? { seen } : {}),
       limits: homeLimits(),
       dev: homeDev(),
       relay: relayApprovals.approvals(),

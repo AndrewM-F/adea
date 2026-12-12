@@ -6,6 +6,7 @@
 import '@adea-ai/app-ui/dev-view.css'
 import { Show } from 'solid-js'
 
+import type { AdeaInstall } from '@adea-ai/types/dev-runtime'
 import type { DevUtilityContextReader } from '../utility-context'
 import { createMachinesController } from './machines-controller'
 import { MachinesPane, type MachinesSectionParts } from './machines-pane'
@@ -23,6 +24,8 @@ export type MachinesSectionProps = {
   frame?: (parts: MachinesSectionParts) => JSX.Element
   /** Settings: rows the frame draws itself. */
   hideEntry?: (entry: DirectoryEntry) => boolean
+  /** The install of Adea this computer runs, for This computer's chip. */
+  thisInstall?: AdeaInstall | undefined
 }
 
 export function MachinesSection(props: MachinesSectionProps) {
@@ -77,6 +80,7 @@ export function MachinesSection(props: MachinesSectionProps) {
         {...(props.onOpenMachinePage ? { onOpenMachinePage: props.onOpenMachinePage } : {})}
         {...(props.frame ? { frame: props.frame } : {})}
         {...(props.hideEntry ? { hideEntry: props.hideEntry } : {})}
+        thisInstall={props.thisInstall}
       />
     </Show>
   )

@@ -52,7 +52,7 @@ test('each request names who asks, shows the code to compare, and decides once',
     onDeny: async (id) => decided.push(`deny:${id}`),
   })
   const text = document.body.textContent ?? ''
-  expect(text).toContain('Pixel 9 wants to use Octy on this machine.')
+  expect(text).toContain('Pixel 9 wants to use Octy on this computer.')
   expect(text).toContain('Dana wants to read Launch group.')
   expect(text).toContain('ABCD-EFGH')
   expect(text).toContain('WXYZ-0123')
@@ -117,7 +117,7 @@ test("a relay request reads as another of the person's machines, their own sessi
   })
 })
 
-test('a device or session the keyring lists asks before it first controls this machine', () => {
+test('a device or session the keyring lists asks before it first controls this computer', () => {
   const base = {
     workspaceId: 'workspace-1',
     requestId: 'control:spk_1',
@@ -138,8 +138,8 @@ test('a device or session the keyring lists asks before it first controls this m
   expect(row).toMatchObject({ kind: 'control', name: "Dana's Studio Mac", code: 'CTRL-0001' })
   mount({ requests: [row], onApprove: async () => undefined, onDeny: async () => undefined })
   const text = document.body.textContent ?? ''
-  expect(text).toContain("Dana's Studio Mac wants to control this machine.")
-  expect(text).toContain('Full access: it can run work on this machine.')
+  expect(text).toContain("Dana's Studio Mac wants to control this computer.")
+  expect(text).toContain('Full access: it can run work on this computer.')
   expect(text).toContain('CTRL-0001')
 })
 
@@ -150,7 +150,7 @@ test("another of the person's machines asks to join the keyring", () => {
     onDeny: async () => undefined,
   })
   expect(document.body.textContent).toContain(
-    "Another of your machines, Studio Mac, wants to join this machine's keyring."
+    "Another of your machines, Studio Mac, wants to join this computer's keyring."
   )
 })
 
@@ -160,7 +160,7 @@ test('a browser waiting on approval says history opens once one of the owner’s
   document.body.append(root)
   dispose = render(() => <ApprovalPending state="pending" onReview={() => (reviewed += 1)} />, root)
   expect(document.querySelector('[aria-label="History access"]')?.textContent).toContain(
-    "History opens here once one of the owner's devices approves this browser."
+    "History opens here once one of the owner's machines approves this browser."
   )
   document.querySelector<HTMLButtonElement>('button')?.click()
   expect(reviewed).toBe(1)
@@ -183,10 +183,10 @@ const spend = {
 
 test('the spend alert names what was spent apart from what is only set aside, and the limit', () => {
   expect(spendAlertMessage(spend)).toBe(
-    'Pi has spent $10.50 on this machine. Another $5.00 is set aside for turns still running or not yet settled. New turns stop when spending and set-aside amounts reach the $25.00 limit.'
+    'Pi has spent $10.50 on this computer. Another $5.00 is set aside for turns still running or not yet settled. New turns stop when spending and set-aside amounts reach the $25.00 limit.'
   )
   expect(spendAlertMessage({ ...spend, heldMicrounits: 0 })).toBe(
-    'Pi has spent $10.50 on this machine. New turns stop at the $25.00 limit.'
+    'Pi has spent $10.50 on this computer. New turns stop at the $25.00 limit.'
   )
 })
 

@@ -347,7 +347,7 @@ function DevicesCard(props: {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Devices</CardTitle>
+        <CardTitle>Machines</CardTitle>
       </CardHeader>
       <CardContent>
         <div class="grid gap-3">
@@ -359,7 +359,7 @@ function DevicesCard(props: {
                     <span class="font-medium">
                       {row.name}
                       <Show when={row.manager}>
-                        <span class="text-muted-foreground font-normal"> · manages devices</span>
+                        <span class="text-muted-foreground font-normal"> · manager</span>
                       </Show>
                     </span>
                     <span class="text-muted-foreground text-xs">
@@ -563,7 +563,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
           <Heading as="h1" size="title" id="synced-title">
             Synced
           </Heading>
-          <Text tone="muted">Files and history from all your devices.</Text>
+          <Text tone="muted">Files and history from all your machines.</Text>
         </div>
         <Show when={props.library}>
           <div class="flex items-center gap-2">
@@ -597,7 +597,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
         fallback={
           <Alert role="note" icon={<LockKeyhole aria-hidden="true" />}>
             <AlertTitle>Browser not approved yet</AlertTitle>
-            <AlertDescription>Approve this browser on another of your devices.</AlertDescription>
+            <AlertDescription>Approve this browser on another of your machines.</AlertDescription>
           </Alert>
         }
       >

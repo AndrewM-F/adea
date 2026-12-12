@@ -708,6 +708,22 @@
   transition: none;
 }
 
+/*
+ * A new Sandbox pane: the sandbox's start animation stays over the terminal until the guest's
+ * shell is ready. The terminal under it is laid out and sized, only not shown.
+ */
+.dev-terminal-pane[data-guest-starting] > :not(.dev-terminal-guest-starting) {
+  opacity: 0;
+  transition: none;
+}
+
+.dev-terminal-guest-starting {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: var(--pane-fill, var(--background));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dev-terminal-pane > * {
     transition: none;

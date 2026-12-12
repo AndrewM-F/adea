@@ -124,6 +124,7 @@ describe('Needs you', () => {
       since: '2026-11-13T11:58:00Z',
       runtimeSessionId: 's1',
       projectId: 'p1',
+      harnessId: 'claude-code',
       approval: {
         harnessRunId: 'run-1',
         generation: 2,
@@ -140,6 +141,7 @@ describe('Needs you', () => {
         detail: 'Usage store refactor · adea',
         need: 'Approval',
         since: '2026-11-13T11:58:00Z',
+        harnessId: 'claude-code',
         choices: [
           { id: 'approve', label: 'Approve', primary: true },
           { id: 'deny', label: 'Deny' },
@@ -180,6 +182,30 @@ describe('Needs you', () => {
       runtimeSessionId: 's3',
       terminalId: 'term-pi',
     })
+  })
+})
+
+describe('Needs you after the person looked', () => {
+  // Dec 12: after a restart one notification stayed on the Pi session Andrew was looking at. A
+  // session's dots go once one of its agent panes is focused; its Needs you item goes with them.
+  test('a wait the person saw in Dev view leaves the list until the session waits again', () => {
+    const approval = {
+      id: 'harness-approval:run-1:req-1',
+      who: 'Claude Code',
+      title: 'Claude Code needs your permission to use Bash',
+      runtimeSessionId: 's2',
+      approval: { harnessRunId: 'run-1', generation: 1, requestId: 'req-1', effectDigest: 'd' },
+    }
+    const both: HomeDevSnapshot = { ...dev, attention: [...(dev.attention ?? []), approval] }
+    expect(homeData({ dev: both }).approvals?.map((item) => item.id)).toEqual([
+      'session:s2',
+      approval.id,
+    ])
+    // Seen: the reply wait goes; a permission it can answer here stays until it is answered.
+    expect(
+      homeData({ dev: both, seen: (id) => id === 's2' }).approvals?.map((item) => item.id)
+    ).toEqual([approval.id])
+    expect(homeData({ dev: both, seen: () => false }).approvals).toHaveLength(2)
   })
 })
 

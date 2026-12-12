@@ -120,7 +120,7 @@ function LeadTurnModelChoicesForClient(props: {
             name: model.providerModel,
             reason:
               projectModelReadiness(model.readiness).remedy?.message ??
-              'Not ready on this machine.',
+              'Not ready on this computer.',
           }))
       )
   )

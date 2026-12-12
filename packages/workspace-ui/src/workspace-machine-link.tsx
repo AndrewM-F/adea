@@ -30,8 +30,8 @@ export function WorkspaceMachineLink(props: {
     const workspaceId = props.workspaceId
     const models = props.thisMachineModels
     if (!models) return
-    props.client.useThisMachineModelConnections(workspaceId, models)
-    onCleanup(() => props.client.useThisMachineModelConnections(workspaceId, null))
+    // The release removes only this registration: a remounted page registers its own first.
+    onCleanup(props.client.useThisMachineModelConnections(workspaceId, models))
   })
   createMachineConnection({
     client: props.client,

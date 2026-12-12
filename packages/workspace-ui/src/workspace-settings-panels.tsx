@@ -119,7 +119,7 @@ export function WorkspaceSettingsSectionBody(props: {
             ? {
                 description: hosted()
                   ? 'Home can’t be archived or deleted.'
-                  : 'Home can’t be archived or deleted. It lives on this device.',
+                  : 'Home can’t be archived or deleted. It lives on this computer.',
               }
             : {})}
         >
@@ -252,6 +252,8 @@ export function MachineOctyBody(props: {
   client?: AgentHqApiClient
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
+  /** Opens Settings › Machines › Your machines (Runs on › Add machine). */
+  onAddMachine?: () => void
 }) {
   const client = () => props.client ?? props.services?.client
   return (
@@ -271,6 +273,10 @@ export function MachineOctyBody(props: {
           <OctySettings
             client={current}
             workspaceId={props.workspace.id}
+            {...(props.services?.relayApprovals?.thisDevice
+              ? { thisDevice: props.services.relayApprovals.thisDevice }
+              : {})}
+            {...(props.onAddMachine ? { onAddMachine: props.onAddMachine } : {})}
             machines={() => (
               <Loading fallback={<LoadingIndicator label="Loading Octy’s machines" />}>
                 <OctyMachinesSettings
@@ -327,6 +333,16 @@ export function MachineConnectionsBody(props: { services?: WorkspacePlatformServ
   )
 }
 
+/** The install of Adea this window runs in: Adea Desktop and its version, on the desktop only. */
+export function thisInstall(
+  services: WorkspacePlatformServices | undefined
+): Readonly<{ kind: 'desktop'; version: string }> | undefined {
+  const app = services?.app
+  return app?.platform === 'desktop' && app.version
+    ? { kind: 'desktop', version: app.version }
+    : undefined
+}
+
 /**
  * Settings › Machines › Your machines, after SSH and direct: the machines paired through the
  * person's account (desktops and servers running `adea serve`), the devices that approve new ones,
@@ -339,7 +355,7 @@ export function PairedMachinesBody(props: {
   /** Draws these machines in the Your machines table (runtime-nodes-pane.tsx `frame`). */
   frame?: (parts: RuntimeNodeRows) => JSX.Element
   thisNodeId?: string
-  onSelfNode?: (listed: boolean) => void
+  onSelfNode?: (nodeId: string | undefined) => void
   pageLinks?: (machineId: string, title: string) => JSX.Element
 }) {
   const relay = () => props.services?.relayApprovals
@@ -373,6 +389,8 @@ export function PairedMachinesBody(props: {
         selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
         frame={props.frame}
         thisNodeId={props.thisNodeId}
+        thisDevice={relay()?.thisDevice}
+        thisInstall={thisInstall(props.services)}
         onSelfNode={props.onSelfNode}
         pageLinks={props.pageLinks}
         workspaceId={props.workspace.id}

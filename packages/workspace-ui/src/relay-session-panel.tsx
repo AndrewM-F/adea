@@ -11,7 +11,7 @@ import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from
 
 const POLL_MS = 5_000
 const HELP =
-  'Octy runs on your machines. Any device that manages this workspace approves each browser or phone once, so ADEA only ever carries encrypted messages.'
+  'Octy runs on your machines. Any machine that manages this workspace approves each browser or phone once, so ADEA only ever carries encrypted messages.'
 
 /** This browser's relay approval: ask your devices, compare codes, and see where it stands. */
 export function RelaySessionPanel(props: {
@@ -58,7 +58,7 @@ export function RelaySessionPanel(props: {
       setUnreachable(!(error instanceof Error && error.message === 'RELAY_PRIMARY_CHANGED'))
       setNotice(
         error instanceof Error && error.message === 'RELAY_PRIMARY_CHANGED'
-          ? 'The workspace key changed, or someone is trying to impersonate your devices. This browser stopped trusting it. Ask for help before you continue.'
+          ? 'The workspace key changed, or someone is trying to impersonate your machines. This browser stopped trusting it. Ask for help before you continue.'
           : 'The relay is unavailable right now.'
       )
     }
@@ -133,7 +133,7 @@ export function RelaySessionPanel(props: {
           {(code) => (
             <SettingsRow
               label="This browser's code"
-              help="The device that approves shows the same code when it asks you."
+              help="The machine that approves shows the same code when it asks you."
             >
               <Badge variant="outline">
                 <span class="font-mono">{code()}</span>
@@ -160,7 +160,7 @@ export function RelaySessionPanel(props: {
                 })
               }
             >
-              {asked() ? 'Ask again' : 'Ask my devices'}
+              {asked() ? 'Ask again' : 'Ask my machines'}
             </Button>
           </SettingsRow>
         </Show>
@@ -173,7 +173,7 @@ export function RelaySessionPanel(props: {
           {(current) => (
             <SettingsRow
               label="Workspace code"
-              help="Confirm only if this matches the workspace code on the device that approved you."
+              help="Confirm only if this matches the workspace code on the machine that approved you."
             >
               <div class="flex flex-wrap items-center gap-2">
                 <Badge variant="outline">

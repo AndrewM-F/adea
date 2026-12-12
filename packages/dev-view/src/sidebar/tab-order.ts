@@ -25,6 +25,8 @@ export type TabOrder = Readonly<{
    * new ones follow at the end in the order given.
    */
   arrange(projectId: string, ids: readonly string[]): readonly string[]
+  /** `to` takes `from`'s place: the same tab under a new id (a closed tab's worktree row). */
+  replace(projectId: string, from: string, to: string): void
 }>
 
 export function createTabOrder(storage: OrderStorage | undefined = defaultStorage()): TabOrder {
@@ -42,7 +44,24 @@ export function createTabOrder(storage: OrderStorage | undefined = defaultStorag
     }
     return orders
   }
+  const save = (projectId: string, next: readonly string[]) => {
+    load()[projectId] = next
+    try {
+      storage?.setItem(ORDER_KEY, JSON.stringify(load()))
+    } catch {
+      // Storage can be blocked; the order still holds for this run.
+    }
+  }
   return {
+    replace(projectId, from, to) {
+      const kept = load()[projectId] ?? []
+      const at = kept.indexOf(from)
+      if (at < 0 || from === to) return
+      save(
+        projectId,
+        kept.flatMap((id, index) => (index === at ? [to] : id === to ? [] : [id]))
+      )
+    },
     arrange(projectId, ids) {
       const kept = load()[projectId] ?? []
       const known = new Set(kept)
@@ -57,14 +76,8 @@ export function createTabOrder(storage: OrderStorage | undefined = defaultStorag
         next = next.toSpliced(stale, 1)
       }
       const arranged = next.filter((id) => present.has(id))
-      if (next.length !== kept.length || next.some((id, index) => id !== kept[index])) {
-        load()[projectId] = next
-        try {
-          storage?.setItem(ORDER_KEY, JSON.stringify(load()))
-        } catch {
-          // Storage can be blocked; the order still holds for this run.
-        }
-      }
+      if (next.length !== kept.length || next.some((id, index) => id !== kept[index]))
+        save(projectId, next)
       return arranged
     },
   }

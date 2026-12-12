@@ -6,6 +6,8 @@
 // machine's stable id (its folder host id), an answer for a machine that is no longer selected is
 // dropped, and a machine that cannot be reached is shown read-only with the reason instead of
 // accepting a write that would not land.
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { projectQueryOptions, useQueries } from '@adea-ai/data'
 import { ExecutionModeIcon } from '@adea-ai/dev-view/execution-mode'
 import {
   createMachineFence,
@@ -42,6 +44,7 @@ import {
   type PrerequisiteFleet,
 } from '@adea-ai/dev-view/prerequisites'
 import type { MachineHarness, MachineRoot, Project } from '@adea-ai/types/dev-runtime'
+import type { ProjectSummary } from '@adea-ai/types'
 import {
   executionCapabilities,
   EXECUTION_MODE_DESCRIPTIONS,
@@ -115,6 +118,10 @@ export type MachineSettingsProps = {
   localExecutionMode: ExecutionMode | null
   /** Project names by id, for the project overrides. */
   projectNames?: ReadonlyMap<string, string>
+  /** Lists each workspace's projects: the project overrides show only projects one of them has. */
+  client?: AgentHqApiClient
+  /** The workspaces the member belongs to, whose projects the overrides may list. */
+  workspaceIds?: readonly string[]
   /** The prerequisite fleet (#330); by default one over the runtime, each machine in its scope. */
   prerequisites?: PrerequisiteFleet
   /** This computer's rows on the Execution page: default shell and worktree folder. */
@@ -127,6 +134,8 @@ export type MachineSettingsProps = {
   localProviders?: () => JSX.Element
   /** Octy on this computer: its Pi host, agent models and who pays. */
   localOcty?: () => JSX.Element
+  /** The install of Adea this computer runs (this app and its version), for its row's chip. */
+  thisInstall?: Readonly<{ kind: 'desktop' | 'server'; version: string }> | undefined
   /** This computer's command-line tools. */
   localConnections?: () => JSX.Element
   /**
@@ -144,7 +153,7 @@ export type MachineSettingsProps = {
 export type YourMachinesParts = MachinesSettingsParts &
   Readonly<{
     thisNodeId: string | undefined
-    onSelfNode: (listed: boolean) => void
+    onSelfNode: (nodeId: string | undefined) => void
     pageLinks: (machineId: string, title: string) => JSX.Element
   }>
 
@@ -219,7 +228,7 @@ export function MachineSettings(props: MachineSettingsProps) {
     props.onSelectSection(page === 'execution' ? 'machine-execution' : 'machine-agents')
   }
   // This computer's row comes from the account inventory once it lists this machine's node.
-  const [selfListed, setSelfListed] = createSignal(false)
+  const [selfNodeId, setSelfNodeId] = createSignal<string>()
   /** A machine row's Execution and Agents links, when Settings has pages for that machine. */
   const pageLinks = (machineId: string, title: string) => (
     <Show when={findMachineTarget(targets(), machineId)}>
@@ -266,24 +275,34 @@ export function MachineSettings(props: MachineSettingsProps) {
           <Show
             when={props.pairedMachines}
             fallback={
-              <MachinesSettings runtime={props.runtime} onOpenMachinePage={openMachinePage} />
+              <MachinesSettings
+                runtime={props.runtime}
+                onOpenMachinePage={openMachinePage}
+                thisInstall={props.thisInstall}
+              />
             }
           >
             {(paired) => (
               <MachinesSettings
                 runtime={props.runtime}
                 onOpenMachinePage={openMachinePage}
+                thisInstall={props.thisInstall}
                 // The account's machines are listed from its inventory, This computer first, so the
                 // directory leaves out the rows that inventory draws.
                 hideEntry={(entry) =>
-                  (entry.id === 'local' && selfListed()) ||
+                  (entry.id === 'local' && selfNodeId() !== undefined) ||
+                  // Another row for this computer (its account route, merged with a nearby advert).
+                  (selfNodeId() !== undefined &&
+                    entry.aliases.includes(`device:${selfNodeId()}`)) ||
                   entry.routes.every((route) => route.via === 'account')
                 }
                 frame={(parts) =>
                   paired()({
                     ...parts,
                     thisNodeId: props.runtime?.preferenceScope?.()?.runtimeNodeId,
-                    onSelfNode: setSelfListed,
+                    onSelfNode: (nodeId) => {
+                      setSelfNodeId(nodeId)
+                    },
                     pageLinks,
                   })
                 }
@@ -301,6 +320,8 @@ export function MachineSettings(props: MachineSettingsProps) {
             local={props.local}
             localExecutionMode={props.localExecutionMode}
             projectNames={props.projectNames}
+            client={props.client}
+            workspaceIds={props.workspaceIds}
             fleet={fleet()}
             localRows={props.localExecutionRows}
             onSaved={() => void reload()}
@@ -308,47 +329,47 @@ export function MachineSettings(props: MachineSettingsProps) {
           />
         )}
       </Show>
-      <Show when={props.section === 'machine-agents' && selected()} keyed>
-        {(target) => (
+      <Show when={props.section === 'machine-agents' && selectedId()} keyed>
+        {(id) => (
           <Show
-            when={target.id === LOCAL_FOLDER_HOST_ID && props.localHarnesses}
-            fallback={<MachineHarnesses target={target} runtime={props.runtime} />}
+            when={id === LOCAL_FOLDER_HOST_ID && props.localHarnesses}
+            fallback={<MachineHarnesses target={selected()!} runtime={props.runtime} />}
           >
             {(render) => render()()}
           </Show>
         )}
       </Show>
-      <Show when={props.section === 'machine-providers' && selected()} keyed>
-        {(target) => (
+      <Show when={props.section === 'machine-providers' && selectedId()} keyed>
+        {(_id) => (
           <OnThisComputer
-            target={target}
+            target={selected()!}
             render={props.localProviders}
-            elsewhere={`Provider keys never leave the machine that holds them. Add them in ADEA on ${target.title}.`}
+            elsewhere={`Provider keys never leave the machine that holds them. Add them in ADEA on ${selected()!.title}.`}
           />
         )}
       </Show>
-      <Show when={props.section === 'machine-octy' && selected()} keyed>
-        {(target) => (
+      <Show when={props.section === 'machine-octy' && selectedId()} keyed>
+        {(_id) => (
           <OnThisComputer
-            target={target}
+            target={selected()!}
             render={props.localOcty}
-            elsewhere={`Octy on ${target.title} is set up in ADEA there: its Pi host, models and who pays.`}
+            elsewhere={`Octy on ${selected()!.title} is set up in ADEA there: its Pi host, models and who pays.`}
           />
         )}
       </Show>
-      <Show when={props.section === 'machine-connections' && selected()} keyed>
-        {(target) => (
+      <Show when={props.section === 'machine-connections' && selectedId()} keyed>
+        {(_id) => (
           <OnThisComputer
-            target={target}
+            target={selected()!}
             render={props.localConnections}
-            elsewhere={`Command-line tools on ${target.title} are listed in ADEA there.`}
+            elsewhere={`Command-line tools on ${selected()!.title} are listed in ADEA there.`}
           />
         )}
       </Show>
-      <Show when={props.section === 'machine-permissions' && selected()} keyed>
-        {(target) => (
+      <Show when={props.section === 'machine-permissions' && selectedId()} keyed>
+        {(_id) => (
           <MachinePermissions
-            target={target}
+            target={selected()!}
             runtime={props.runtime}
             fleet={fleet()}
             local={props.localPermissions}
@@ -476,6 +497,8 @@ function MachineExecution(props: {
   local: LocalExecutionPreferences
   localExecutionMode: ExecutionMode | null
   projectNames?: ReadonlyMap<string, string>
+  client?: AgentHqApiClient
+  workspaceIds?: readonly string[]
   fleet: PrerequisiteFleet
   localRows?: () => JSX.Element
   onSaved: () => void
@@ -584,7 +607,7 @@ function MachineExecution(props: {
               fallback={<Spinner size="inline" label="Reading execution settings" />}
             >
               <EmptyDescription role="status">
-                This machine's execution settings aren't available right now.
+                This computer's execution settings aren't available right now.
               </EmptyDescription>
             </Show>
           }
@@ -634,6 +657,8 @@ function MachineExecution(props: {
         <ProjectOverrides
           runtime={props.runtime}
           projectNames={props.projectNames}
+          client={props.client}
+          workspaceIds={props.workspaceIds}
           machineDefault={snapshot()?.defaultMode}
           capabilities={projectCapabilities()}
         />
@@ -655,14 +680,74 @@ function MachineExecution(props: {
   )
 }
 
+/** A project override row: the binding and the name its workspace gives the project. */
+export type ProjectOverrideRow = Readonly<{ project: Project; name: string }>
+
+/**
+ * The Projects rows. This computer's runtime keeps a binding for every project ever opened here,
+ * in any workspace, including projects deleted since (a delete leaves the binding while a session
+ * is live) and throwaway ones; the sidebar shows only the bindings a workspace lists. So does
+ * this: a binding no workspace names is not a row, and a row is labelled with its name, never
+ * its id.
+ */
+export function projectOverrideRows(
+  projects: readonly Project[],
+  names: ReadonlyMap<string, string>
+): readonly ProjectOverrideRow[] {
+  return projects
+    .flatMap((project) => {
+      const name = names.get(project.id)?.trim()
+      return name ? [{ project, name }] : []
+    })
+    .toSorted((left, right) => left.name.localeCompare(right.name))
+}
+
+/**
+ * The names of the active projects in the member's workspaces, undefined while a list is still
+ * loading. A list that fails adds nothing: its projects stay hidden rather than shown by id.
+ */
+export function workspaceProjectNames(
+  lists: readonly Readonly<{
+    isLoading: boolean
+    isSuccess: boolean
+    data: readonly ProjectSummary[] | undefined
+  }>[],
+  extra?: ReadonlyMap<string, string>
+): ReadonlyMap<string, string> | undefined {
+  if (lists.some((list) => list.isLoading)) return undefined
+  const names = new Map<string, string>()
+  for (const list of lists) {
+    if (!list.isSuccess) continue
+    for (const project of list.data ?? [])
+      if (project.lifecycleState === 'active' && project.name.trim())
+        names.set(project.id, project.name)
+  }
+  for (const [id, name] of extra ?? []) if (!names.has(id) && name.trim()) names.set(id, name)
+  return names
+}
+
 /** Each project on this computer: Use machine default, or its own mode. */
 function ProjectOverrides(props: {
   runtime?: DevRuntimeService
   projectNames?: ReadonlyMap<string, string>
+  client?: AgentHqApiClient
+  workspaceIds?: readonly string[]
   machineDefault?: ExecutionMode
   capabilities?: MachineExecutionSnapshot['capabilities']
 }) {
+  const client = props.client
+  const lists = client
+    ? useQueries<readonly ProjectSummary[]>(() => ({
+        queries: (props.workspaceIds ?? []).map((id) => projectQueryOptions.list(client, id)),
+      }))
+    : []
+  const names = createMemo(() => workspaceProjectNames(lists, props.projectNames))
   const [projects, setProjects] = createSignal<readonly Project[]>()
+  const rows = createMemo(() => {
+    const listed = projects()
+    const known = names()
+    return listed && known ? projectOverrideRows(listed, known) : undefined
+  })
   const [error, setError] = createSignal<string>()
   const [saving, setSaving] = createSignal<string>()
   let disposed = false
@@ -682,8 +767,6 @@ function ProjectOverrides(props: {
     }
   }
   onSettled(() => void read())
-  const nameOf = (project: Project) =>
-    props.projectNames?.get(project.id)?.trim() || project.id.split('-')[0] || project.id
   const choose = async (project: Project, choice: ProjectOverrideChoice) => {
     if (saving()) return
     setSaving(project.id)
@@ -729,27 +812,27 @@ function ProjectOverrides(props: {
   return (
     <SettingsSection title="Projects" help="A project can use its own mode on this computer.">
       <Show
-        when={(projects()?.length ?? 0) > 0}
+        when={(rows()?.length ?? 0) > 0}
         fallback={
-          <Show when={projects()} fallback={<SectionLoading label="Reading projects" />}>
+          <Show when={rows()} fallback={<SectionLoading label="Reading projects" />}>
             <EmptyDescription>No projects on this computer yet.</EmptyDescription>
           </Show>
         }
       >
-        <For each={projects() ?? []} keyed={(project) => project.id}>
-          {(project) => (
+        <For each={rows() ?? []} keyed={(row) => row.project.id}>
+          {(row) => (
             <SettingsRow
-              label={nameOf(project())}
-              data-project-override={project().id}
-              description={project().executionMode ? 'Own mode' : 'Uses the machine default'}
+              label={row().name}
+              data-project-override={row().project.id}
+              description={row().project.executionMode ? 'Own mode' : 'Uses the machine default'}
             >
               <ChoiceGroup
-                aria-label={`Execution mode for ${nameOf(project())}`}
+                aria-label={`Execution mode for ${row().name}`}
                 size="xs"
-                value={project().executionMode ?? 'default'}
+                value={row().project.executionMode ?? 'default'}
                 options={options()}
                 disabled={saving() !== undefined}
-                onChange={(choice) => void choose(project(), choice)}
+                onChange={(choice) => void choose(row().project, choice)}
               />
             </SettingsRow>
           )}

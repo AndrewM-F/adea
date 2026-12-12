@@ -36,9 +36,8 @@ import { createInputAuthority, fencedWrite, type InputFence } from './input-auth
 import { prepareCredentialLaunch } from './launch-credential'
 import {
   createHarnessShellWatcher,
-  guestHarnessCommand,
-  guestHarnessLine,
   harnessCommandLine,
+  sandboxHarnessLine,
   type HarnessShellWatcher,
 } from './harness-in-shell'
 import { TERMINAL_LIMITS } from './limits'
@@ -107,6 +106,11 @@ export type RegisterTerminalRuntimeInput = {
    */
   sandbox?: Readonly<{
     isSandboxSession(runtimeSessionId: string): boolean
+    /**
+     * Whether the session's sandbox has the harness of `family` (its agent kit, or a guest install
+     * ADEA fetches): false when it was made without it. Absent or undefined when unknown.
+     */
+    hasHarness?(runtimeSessionId: string, family: string | undefined): Promise<boolean | undefined>
     launch(
       runtimeSessionId: string,
       terminalId: string,
@@ -209,6 +213,8 @@ export type TerminalRuntimeRegistration = {
     worktreeId: string
     /** The host-resolved harness executable identity (absolute argv[0]). */
     shell: string
+    /** The harness's discovery family (`claude-code`): names its command inside a sandbox. */
+    family?: string
     /** Flags the host built from a validated model and reasoning level; never renderer argv. */
     args?: readonly string[]
     /** Non-secret environment the host built for the harness (its config isolation, A37). */
@@ -1701,6 +1707,7 @@ export function registerTerminalRuntime(
     runtimeSessionId: string
     worktreeId: string
     shell: string
+    family?: string
     args?: readonly string[]
     env?: Readonly<Record<string, string>>
     cols?: number
@@ -1867,9 +1874,24 @@ export function registerTerminalRuntime(
         code: 'not_found',
         message: 'worktree root is not authorized on this runtime node',
       }
-    const name = guestHarnessCommand(request.shell)
-    if (!name)
+    // The guest's own install, by its command name, with only the host's fullscreen switches.
+    const command = sandboxHarnessLine({
+      executable: request.shell,
+      ...(request.family !== undefined ? { family: request.family } : {}),
+      ...(request.args ? { args: request.args } : {}),
+      ...(request.env ? { env: request.env } : {}),
+      guestEnvKeys: GUEST_HARNESS_ENV_KEYS,
+    })
+    if (!command)
       return { ok: false, code: 'spawn_failed', message: 'the harness has no command name' }
+    // A sandbox made without this harness's kit has no such command: a shell opens instead.
+    const has = await input.sandbox?.hasHarness?.(request.runtimeSessionId, request.family)
+    if (has === false)
+      return {
+        ok: false,
+        code: 'capability_unavailable',
+        message: 'this sandbox was made without that agent',
+      }
     const terminalId = randomUUID()
     let record: TerminalRecord
     try {
@@ -1884,20 +1906,6 @@ export function registerTerminalRuntime(
       if (isDevError(error)) return { ok: false, code: error.code, message: error.message }
       return { ok: false, code: 'spawn_failed', message: (error as Error).message }
     }
-    // Fullscreen switches (Claude Code's alternate screen) reach the guest; nothing else does.
-    const guestEnv = Object.fromEntries(
-      Object.entries(request.env ?? {}).filter(([key]) => GUEST_HARNESS_ENV_KEYS.has(key))
-    )
-    // Pi has no Docker kit that can share a sandbox with Claude Code: its standalone release is
-    // fetched into the guest the first time it runs there.
-    const command = guestHarnessLine(
-      name,
-      harnessCommandLine({
-        executable: name,
-        ...(request.args ? { args: request.args } : {}),
-        ...(Object.keys(guestEnv).length > 0 ? { env: guestEnv } : {}),
-      })
-    )
     const integrated = integration()
     if (integrated?.launched?.(terminalId))
       watchHarnessShell(terminalId, record.generation, integrated.keyFor(terminalId), command)

@@ -67,7 +67,8 @@ export type DirectoryEntry = Readonly<{
 }>
 
 export type DirectoryInput = Readonly<{
-  thisComputer?: Readonly<{ title?: string; os?: string }>
+  /** This computer's name, OS, and the install of Adea it runs (this app and its version). */
+  thisComputer?: Readonly<{ title?: string; os?: string; install?: AdeaInstall }>
   ssh?: readonly Machine[]
   direct?: readonly DirectMachine[]
   /**
@@ -300,6 +301,7 @@ export function buildMachineDirectory(input: DirectoryInput): DirectoryEntry[] {
     ...(input.thisComputer?.os ? { os: input.thisComputer.os } : {}),
     status: 'here',
     routes: [{ via: 'local' }],
+    ...(input.thisComputer?.install ? { install: input.thisComputer.install } : {}),
   }
   return [local, ...entries]
 }

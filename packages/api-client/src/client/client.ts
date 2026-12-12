@@ -238,7 +238,10 @@ export class AgentHqApiClient {
   private readonly getTemporaryCredential?: () => string | undefined
   private readonly localAgents = new Map<string, LocalAgentPort>()
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
-  private readonly thisMachineModels = new Map<string, AgentHqModelConnectionsClient>()
+  private readonly thisMachineModels = new Map<
+    string,
+    Readonly<{ models: AgentHqModelConnectionsClient }>
+  >()
   private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
   private readonly machineContent = new Map<string, RelayContent>()
   private readonly machineLeadEvents = new Map<string, MachineLeadEvents>()
@@ -587,9 +590,20 @@ export class AgentHqApiClient {
   useThisMachineModelConnections(
     workspaceId: string,
     models: AgentHqModelConnectionsClient | null
-  ) {
-    if (models) this.thisMachineModels.set(workspaceId, models)
-    else this.thisMachineModels.delete(workspaceId)
+  ): () => void {
+    if (!models) {
+      this.thisMachineModels.delete(workspaceId)
+      return () => undefined
+    }
+    // Each registration is its own entry, so its release removes only itself: a page that mounts
+    // again registers before the page it replaces is cleaned up, and that cleanup must not take the
+    // newer registration with it (Settings › Octy › Refresh models then found no machine).
+    const entry = { models }
+    this.thisMachineModels.set(workspaceId, entry)
+    return () => {
+      if (this.thisMachineModels.get(workspaceId) === entry)
+        this.thisMachineModels.delete(workspaceId)
+    }
   }
 
   /**
@@ -744,7 +758,8 @@ export class AgentHqApiClient {
 
   /** Model connections live on the workspace's machine, beside its provider keys. */
   private models(workspaceId: string): AgentHqModelConnectionsClient {
-    const models = this.machineModels.get(workspaceId) ?? this.thisMachineModels.get(workspaceId)
+    const models =
+      this.machineModels.get(workspaceId) ?? this.thisMachineModels.get(workspaceId)?.models
     if (!models) throw new MachineNotConnectedError()
     return models
   }

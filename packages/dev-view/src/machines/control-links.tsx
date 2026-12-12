@@ -35,9 +35,9 @@ const VIA_LABEL: Record<MachineControlGrant['via'], string> = {
 }
 
 const REVERSE_LABEL: Record<NonNullable<MachineControlLink['reverse']>, string> = {
-  offered: 'Waiting for it to accept control of this machine',
-  not_listening: 'Run adea serve --listen here so it can control this machine',
-  refused: 'It did not take the offer to control this machine',
+  offered: 'Waiting for it to accept control of this computer',
+  not_listening: 'Run adea serve --listen here so it can control this computer',
+  refused: 'It did not take the offer to control this computer',
 }
 
 /**
@@ -120,7 +120,7 @@ export function createControlLinksController(readContext: DevUtilityContextReade
 
 /** Why the section matters, behind its help icon. */
 const GRANTS_HELP =
-  'Machines and sessions listed here can send this machine work: run agents and terminals, or only read history. Revoke one to stop it, however it connected.'
+  'Machines and sessions listed here can send this computer work: run agents and terminals, or only read history. Revoke one to stop it, however it connected.'
 
 /** A grant's mark: a machine's kind, a window for a browser, phone or app session, or Octy's. */
 function GrantIcon(props: { grant: MachineControlGrant }) {
@@ -147,9 +147,9 @@ export function ControlLinksPane(props: {
   return (
     <>
       <SettingsSection
-        title="Who can control this machine"
+        title="Who can control this computer?"
         help={GRANTS_HELP}
-        aria-label="Who can control this machine"
+        aria-label="Who can control this computer"
       >
         <Show
           when={live().length > 0}
@@ -199,7 +199,7 @@ export function ControlLinksPane(props: {
         </Show>
       </SettingsSection>
       <Show when={props.links.length > 0}>
-        <SettingsSection title="This machine controls" aria-label="This machine controls">
+        <SettingsSection title="This computer controls" aria-label="This computer controls">
           <ul aria-label="Machines this one controls" class="flex flex-col divide-y divide-border">
             <For each={props.links}>
               {(link) => (
@@ -213,7 +213,7 @@ export function ControlLinksPane(props: {
                           <StatusChip label="Both ways" tone="info" />
                         </Show>
                         <Show when={link.direction === 'it-controls-this'}>
-                          <StatusChip label="It controls this machine" tone="info" />
+                          <StatusChip label="It controls this computer" tone="info" />
                         </Show>
                       </>
                     }
@@ -346,7 +346,9 @@ export function SshMachineGrantsPane(props: {
     <SettingsSection title="Who can use it" help={SSH_GRANTS_HELP} aria-label="Who can use it">
       <Show
         when={props.controllers.length > 0}
-        fallback={<EmptyDescription role="status">Only you can use this machine.</EmptyDescription>}
+        fallback={
+          <EmptyDescription role="status">Only you can use this computer.</EmptyDescription>
+        }
       >
         <ul
           aria-label={`Who can use ${props.machine}`}

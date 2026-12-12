@@ -977,7 +977,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
             </CommandGroup>
           </Show>
           <Show when={matchingDiscovered().length > 0}>
-            <CommandGroup heading="On this device">
+            <CommandGroup heading="On this computer">
               <For each={matchingDiscovered()}>
                 {(folder) => (
                   <PickerItem

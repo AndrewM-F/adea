@@ -53,6 +53,7 @@ import {
   MachineOctyBody,
   MachineProvidersBody,
   PairedMachinesBody,
+  thisInstall,
   WorkspaceSettingsSectionBody,
 } from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
@@ -594,7 +595,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <FilesEditorSettings />
         <Section
           title="Notifications"
-          help="Adea Desktop sends these when it is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this device."
+          help="Adea Desktop sends these when it is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this computer."
         >
           <Show when={props.services?.notifications}>
             {(notifications) => <NotificationPermissionSetting service={notifications()} />}
@@ -650,19 +651,19 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <KeyboardShortcutsSettings />
       </Show>
       <Show when={props.section === 'privacy-data'}>
-        <Section title="On this device" help="Private messages never leave your devices.">
+        <Section title="On this computer" help="Private messages never leave your machines.">
           <SettingsRow
             label="Local/private content"
             description={
               privateHealth() === 'checking'
                 ? undefined
                 : privateHealth() === 'available'
-                  ? 'Available on this authorized desktop device.'
-                  : 'Unavailable in this app or on this device.'
+                  ? 'Available on this authorized computer.'
+                  : 'Unavailable in this app or on this computer.'
             }
           >
             <Show when={privateHealth() === 'checking'}>
-              <Spinner size="inline" label="Checking this device" />
+              <Spinner size="inline" label="Checking this computer" />
             </Show>
           </SettingsRow>
           <SettingsRow
@@ -702,9 +703,12 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             <MachineSettings
               section={section}
               runtime={props.services?.devRuntime}
+              thisInstall={thisInstall(props.services)}
               local={localExecution}
               localExecutionMode={preferences().executionMode}
               projectNames={props.projectNames}
+              client={props.client}
+              workspaceIds={(props.workspaces ?? [props.workspace]).map(({ id }) => id)}
               localExecutionRows={() => (
                 <>
                   <HostShellSetting runtime={props.services?.devRuntime} />
@@ -752,6 +756,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   client={props.client}
                   services={props.services}
                   workspace={props.workspace}
+                  onAddMachine={() => props.onSelectSection('machines')}
                 />
               )}
               localConnections={() => <MachineConnectionsBody services={props.services} />}
@@ -837,7 +842,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           <p class="text-sm text-muted-foreground">
             {savedSettingsCheckFailed()
               ? 'Couldn’t check saved settings. Reload.'
-              : 'The save may or may not have reached this device.'}
+              : 'The save may or may not have reached this computer.'}
           </p>
           <Button
             type="button"

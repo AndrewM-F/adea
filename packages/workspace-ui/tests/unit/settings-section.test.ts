@@ -76,9 +76,9 @@ describe('Adea settings sections', () => {
     expect(groupOf('account')).toBe('Account')
   })
 
-  test('Device sync sits in Data & access, after Privacy & data', () => {
+  test('Sync sits in Data & access, after Privacy & data', () => {
     expect(groupOf('device-sync')).toBe('Data & access')
-    expect(labelOf('device-sync')).toBe('Device sync')
+    expect(labelOf('device-sync')).toBe('Sync')
     expect(settingsSections.indexOf('device-sync')).toBe(
       settingsSections.indexOf('privacy-data') + 1
     )

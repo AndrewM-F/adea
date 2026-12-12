@@ -94,7 +94,7 @@ const text = (container: HTMLElement) => container.textContent ?? ''
 const badge = (container: HTMLElement) =>
   container.querySelector('[data-slot="device-sync-badge"]')?.textContent
 const syncSwitch = (container: HTMLElement) =>
-  container.querySelector<HTMLInputElement>('input[aria-label="Sync this device"]')
+  container.querySelector<HTMLInputElement>('input[aria-label="Sync this computer"]')
 const soundSwitch = (container: HTMLElement) =>
   container.querySelector<HTMLInputElement>('input[aria-label="Play a sound"]')
 const approvalSwitch = (container: HTMLElement) =>
@@ -158,7 +158,7 @@ describe('device sync settings', () => {
       'waiting_for_approval',
       { approval: { fingerprint: 'ab12-cd34', expiresAt: '2026-10-31T00:10:00.000Z' } },
       'Needs approval',
-      'Approve this device on another of your devices to start syncing. Open ADEA there and check that the request shows ab12-cd34.',
+      'Approve this computer on another of your machines to start syncing. Open ADEA there and check that the request shows ab12-cd34.',
     ],
     ['synced', { conflicts: 2 }, '2 conflicts', 'Both copies kept (“conflict”)'],
     [
@@ -220,7 +220,7 @@ describe('device sync settings', () => {
   test('on the web it shows a read-only note and no controls', () => {
     const container = mount(() => <DeviceSyncSettings />)
     expect(text(container)).toContain('Runs in Adea Desktop')
-    expect(text(container)).toContain('Encrypted on your devices')
+    expect(text(container)).toContain('Encrypted on your machines')
     expect(container.querySelector('input')).toBeNull()
     // The only buttons are the help icons, which read the note aloud.
     const names = [...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))

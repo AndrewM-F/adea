@@ -234,7 +234,7 @@ export function executionCapabilities(
     mode,
     state: 'unsupported',
     reason: 'host_offline',
-    hint: 'This machine is offline.',
+    hint: 'This computer is offline.',
   })
   // With no provider registered, This computer has none yet; any other machine has none at all,
   // since the Sandbox provider only runs sandboxes on the computer it runs on (adea#347).
@@ -245,7 +245,7 @@ export function executionCapabilities(
           mode: 'sandbox',
           state: 'unsupported',
           reason: 'provider_unavailable',
-          hint: 'Sandboxes are not available on this machine yet.',
+          hint: 'Sandboxes are not available on this computer yet.',
         }
       : {
           mode: 'sandbox',
@@ -407,7 +407,7 @@ export function createExecutionProviderRegistry() {
     get(mode: ExecutionMode): ExecutionProvider {
       const provider = providers.get(mode)
       if (!provider)
-        throw new ExecutionError('unsupported_mode', `no ${mode} provider on this machine`)
+        throw new ExecutionError('unsupported_mode', `no ${mode} provider on this computer`)
       return provider
     },
   })

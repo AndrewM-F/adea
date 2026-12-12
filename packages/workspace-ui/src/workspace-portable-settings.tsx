@@ -42,8 +42,8 @@ const INCLUDED = [
 const NOT_INCLUDED = [
   'Workspace members and roles',
   'Sign-in sessions, keys and other credentials',
-  'Device-only file and message bodies',
-  'Device, runtime and execution state',
+  'File and message bodies kept on one computer',
+  'Machine, runtime and execution state',
   'Agents’ private context and memory',
   'Archived conversations and projects',
   'Private items you’re not part of',
@@ -58,7 +58,7 @@ const RESTORE_EFFECTS = [
 
 const NOT_RESTORED = [
   'Members and roles: invite people to the new workspace',
-  'Artifact files and device-only bodies',
+  'Artifact files and bodies kept on one computer',
   'Runtime state and agents’ private context',
 ] as const
 

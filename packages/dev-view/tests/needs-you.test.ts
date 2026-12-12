@@ -4,6 +4,7 @@ import { beforeEach, expect, test } from 'bun:test'
 
 import {
   markNeedsYouSeen,
+  needsYouSeen,
   needsYouUnseen,
   reportNeedsYou,
   resetNeedsYou,
@@ -36,4 +37,16 @@ test('looking at a session that does not wait marks nothing', () => {
   expect(needsYouUnseen(['s1'])).toBe(true)
   markNeedsYouSeen(undefined)
   expect(needsYouUnseen([])).toBe(false)
+})
+
+test('the notifications read the same seen waits, and a new wait is unseen again', () => {
+  reportNeedsYou(['s1'])
+  expect(needsYouSeen('s1')).toBe(false)
+  markNeedsYouSeen('s1')
+  expect(needsYouSeen('s1')).toBe(true)
+  // The wait ended and came back: the person has not seen this one.
+  reportNeedsYou([])
+  expect(needsYouSeen('s1')).toBe(false)
+  reportNeedsYou(['s1'])
+  expect(needsYouSeen('s1')).toBe(false)
 })

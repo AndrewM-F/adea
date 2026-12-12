@@ -205,7 +205,7 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
       if (!fence) return undefined
       return guarded(
         key!,
-        'the device default',
+        'the computer default',
         async () => ({
           value: await readDevUtilityCommand<HarnessDeviceDefault>(
             fence,

@@ -12,6 +12,7 @@ import { harnessInstallable } from '@adea-ai/types/harness-catalog'
 import type { MachineHarnessEntry } from '@adea-ai/types/machine-harness'
 import type { FolderHostId } from '@adea-ai/types/machine-host'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -241,11 +242,47 @@ function MachineHarnessesBody(
 
   return (
     <div class="flex flex-col gap-6" data-machine-harnesses={props.machineId}>
+      {/* Above the sections, where an update or install outcome is seen without scrolling. */}
+      <Show when={ready()}>
+        <Show when={view().readError}>
+          {(error) => (
+            <Alert variant="destructive" role="alert" data-machine-harnesses-notice="read">
+              <AlertDescription>{error()}</AlertDescription>
+              <AlertAction>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void controller.refresh()}
+                >
+                  Try again
+                </Button>
+              </AlertAction>
+            </Alert>
+          )}
+        </Show>
+        <Show when={view().actionError}>
+          {(error) => (
+            <Alert variant="destructive" role="alert" data-machine-harnesses-notice="action">
+              <AlertDescription>{error()}</AlertDescription>
+            </Alert>
+          )}
+        </Show>
+        <Show when={host()}>
+          <For each={installErrors()}>
+            {(error) => (
+              <Alert variant="destructive" role="alert" data-machine-harnesses-notice="install">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+          </For>
+        </Show>
+      </Show>
       <SettingsSection
         title="Harnesses"
         action={rescanButton}
         bodyLayout="content"
-        aria-label="Harnesses on this machine"
+        aria-label="Harnesses on this computer"
         aria-busy={view().loading ? 'true' : undefined}
       >
         <Show
@@ -263,23 +300,6 @@ function MachineHarnessesBody(
         >
           {(target) => (
             <>
-              <Show when={view().readError}>
-                {(error) => (
-                  <div class="flex items-center justify-between gap-3 p-3">
-                    <p class="text-sm text-destructive" role="alert">
-                      {error()}
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void controller.refresh()}
-                    >
-                      Try again
-                    </Button>
-                  </div>
-                )}
-              </Show>
               <Show
                 when={host()?.scanned}
                 fallback={
@@ -311,13 +331,6 @@ function MachineHarnessesBody(
                   </ul>
                 </Show>
               </Show>
-              <Show when={view().actionError}>
-                {(error) => (
-                  <p class="p-3 text-sm text-destructive" role="alert">
-                    {error()}
-                  </p>
-                )}
-              </Show>
             </>
           )}
         </Show>
@@ -339,15 +352,8 @@ function MachineHarnessesBody(
                 )}
               </For>
             </ul>
-            <div class="flex flex-col gap-2 p-3">
-              <For each={installErrors()}>
-                {(error) => (
-                  <p class="text-sm text-destructive" role="alert">
-                    {error}
-                  </p>
-                )}
-              </For>
-              <Show when={more().length > 0}>
+            <Show when={more().length > 0}>
+              <div class="flex flex-col gap-2 p-3">
                 <Button
                   type="button"
                   variant="ghost"
@@ -358,8 +364,8 @@ function MachineHarnessesBody(
                 >
                   {showMore() ? 'Show fewer' : 'Discover more'}
                 </Button>
-              </Show>
-            </div>
+              </div>
+            </Show>
           </SettingsSection>
         )}
       </Show>

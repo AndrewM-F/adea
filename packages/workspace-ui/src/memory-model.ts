@@ -40,7 +40,7 @@ const errorCopy: Readonly<Record<MemoryErrorCode, string>> = {
   memory_stale_revision: 'That note changed. List refreshed.',
   memory_limit_exceeded: 'Memory is full.',
   memory_invalid_state: 'Already handled. List refreshed.',
-  memory_unavailable: 'Memory could not be read on this device.',
+  memory_unavailable: 'Memory could not be read on this computer.',
   workspace_cleanup_pending: 'Memory paused while this workspace is removed.',
 }
 

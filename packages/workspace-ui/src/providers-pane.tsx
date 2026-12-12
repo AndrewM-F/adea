@@ -152,7 +152,7 @@ function refusalText(name: string, reason: ModelSetupError['reason']): string | 
     case 'INCOMPATIBLE_HARNESS':
     case 'INCOMPATIBLE_LOCATION':
     case 'AUTH_MODE_UNSUPPORTED':
-      return `None of ${name}'s models can run Octy on this machine.`
+      return `None of ${name}'s models can run Octy on this computer.`
     default:
       return undefined
   }
@@ -380,7 +380,7 @@ function ProvidersContent(props: {
         markUnset(key.credentialId, true)
         setNotice({
           tone: 'alert',
-          text: `The ${name} key is saved, but this machine's models can't be set up right now. Use Set up models on its row to try again.`,
+          text: `The ${name} key is saved, but this computer's models can't be set up right now. Use Set up models on its row to try again.`,
         })
         return false
       }

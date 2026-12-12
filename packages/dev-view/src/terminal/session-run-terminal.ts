@@ -24,7 +24,10 @@ const LIVE_RUN_STATES: ReadonlySet<string> = new Set([
 ])
 
 type RunRow = Partial<
-  Pick<HarnessRun, 'runtimeSessionId' | 'state' | 'terminalId' | 'startedAt' | 'installationId'>
+  Pick<
+    HarnessRun,
+    'runtimeSessionId' | 'state' | 'terminalId' | 'startedAt' | 'installationId' | 'alongside'
+  >
 >
 
 /**
@@ -69,6 +72,51 @@ export async function readSessionRunTerminal(options: {
       : undefined
   } catch {
     return undefined
+  }
+}
+
+/**
+ * The terminals of the live runs started beside the session's own (`alongside`: the launch menu's
+ * agent for a new pane). Dev view kept them in memory only, so after an app restart a pane still
+ * running one showed its TUI whatever Agent view said: the host's records name them again.
+ */
+export function liveAlongsideTerminals(
+  runs: readonly RunRow[],
+  runtimeSessionId: string
+): string[] {
+  return runs
+    .filter(
+      (run) =>
+        run.runtimeSessionId === runtimeSessionId &&
+        run.alongside === true &&
+        typeof run.state === 'string' &&
+        LIVE_RUN_STATES.has(run.state) &&
+        typeof run.terminalId === 'string' &&
+        run.terminalId !== ''
+    )
+    .map((run) => run.terminalId as string)
+}
+
+/** Reads the session's live runs started beside its own; a refused or failed read names none. */
+export async function readSessionAlongsideTerminals(options: {
+  execute: (command: DevCommand) => Promise<DevReply>
+  scope: Scope
+  runtimeSessionId: string
+}): Promise<string[]> {
+  try {
+    const reply = await options.execute(
+      buildDevCommandFromMetadata(devOperationMetadataFor_dev_harness_runs, {
+        scope: options.scope,
+        body: { runtimeSessionId: options.runtimeSessionId, limit: 20 },
+      })
+    )
+    if (!reply.ok) return []
+    const items = (reply.value as { items?: unknown }).items
+    return Array.isArray(items)
+      ? liveAlongsideTerminals(items as RunRow[], options.runtimeSessionId)
+      : []
+  } catch {
+    return []
   }
 }
 

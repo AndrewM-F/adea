@@ -182,6 +182,13 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
   [[ -r "$HOME/.bashrc" ]] && builtin source "$HOME/.bashrc"
  fi
  builtin unset ADEA_SHELL_LOGIN ADEA_SHELL_BANNER_NOWRAP
+ # A sandbox's guest image sets up no colour for ls and grep: a desktop's own bashrc does.
+ if [[ "$ADEA_SHELL_COLORS" == 1 ]]; then
+  if [[ -z "\${LS_COLORS-}" ]] && builtin type -P dircolors >/dev/null 2>&1; then builtin eval "$(command dircolors -b 2>/dev/null)"; fi
+  if ! builtin alias ls >/dev/null 2>&1 && command ls --color=auto -d / >/dev/null 2>&1; then builtin alias ls='ls --color=auto'; fi
+  if ! builtin alias grep >/dev/null 2>&1 && builtin printf 'x\n' | command grep --color=auto -q x 2>/dev/null; then builtin alias grep='grep --color=auto'; fi
+ fi
+ builtin unset ADEA_SHELL_COLORS
  _adea_key="$(< "$ADEA_SHELL_KEY_FILE")" 2>/dev/null
  _adea_helpers="$ADEA_SHELL_HELPERS"; _adea_cache="$ADEA_SHELL_CACHE"
  builtin unset ADEA_SHELL_KEY_FILE ADEA_SHELL_HELPERS ADEA_SHELL_CACHE

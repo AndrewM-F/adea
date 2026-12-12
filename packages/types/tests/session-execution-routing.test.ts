@@ -155,7 +155,7 @@ describe('routing by mode and host', () => {
     expect(matrix.git_write).toMatchObject({
       state: 'unavailable',
       reason: 'unsupported',
-      label: 'Not available on this machine',
+      label: 'Not available on this computer',
     })
     expect(matrix.port_forward).toMatchObject({ state: 'unavailable', reason: 'unsupported' })
     // A worktree on an SSH machine is not offered: refused, never routed to its checkout.

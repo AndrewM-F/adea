@@ -131,8 +131,8 @@ export function InfoHint(props: { label: string; help: string }) {
 }
 
 const DIRECTIONS: readonly { direction: MachineDirection; label: string }[] = [
-  { direction: 'this-controls-it', label: 'This machine controls it' },
-  { direction: 'it-controls-this', label: 'It controls this machine' },
+  { direction: 'this-controls-it', label: 'This computer controls it' },
+  { direction: 'it-controls-this', label: 'It controls this computer' },
   { direction: 'both', label: 'Both ways' },
 ]
 

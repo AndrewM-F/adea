@@ -1,4 +1,4 @@
-import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import type { HarnessRun, RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 import type { ConversationLaunchInput } from './types'
 
@@ -62,6 +62,27 @@ export type SessionRunIdentity = Readonly<{
   terminalId?: string
 }>
 
+/**
+ * The host's own records of the session's runs (`dev.harness.runs`). The host replays only the
+ * newest events of a session to a stream that opens (500), so in a long conversation a run's
+ * `run.created` and `run.starting` are no longer in the window a chat opened after an app restart
+ * reads: the records name the run, its terminal and its launch where the window cannot.
+ */
+export type SessionRunRecord = Pick<
+  HarnessRun,
+  'id' | 'runtimeSessionId' | 'state' | 'installationId'
+> &
+  Partial<Pick<HarnessRun, 'terminalId' | 'modelId' | 'effort' | 'alongside' | 'startedAt'>>
+
+/** Run states whose harness still runs. */
+const LIVE_RUN_STATES: ReadonlySet<string> = new Set([
+  'resolving',
+  'starting',
+  'working',
+  'awaiting_input',
+  'awaiting_approval',
+])
+
 function runIdOf(event: RuntimeEvent): string | undefined {
   const payload = payloadOf(event)
   return typeof payload?.harnessRunId === 'string' ? payload.harnessRunId : event.harnessRunId
@@ -75,10 +96,18 @@ function runIdOf(event: RuntimeEvent): string | undefined {
  */
 export function sessionRunScope(
   events: readonly RuntimeEvent[],
-  identity: SessionRunIdentity
+  identity: SessionRunIdentity,
+  records: readonly SessionRunRecord[] = []
 ): (harnessRunId: string) => boolean {
   const bound = new Set<string>()
   const alongside = new Set<string>()
+  // The host's records say the same for a run whose facts left the window.
+  for (const record of records) {
+    if (record.runtimeSessionId !== identity.runtimeSessionId) continue
+    if (identity.terminalId !== undefined && record.terminalId === identity.terminalId)
+      bound.add(record.id)
+    if (record.alongside === true) alongside.add(record.id)
+  }
   for (const event of events) {
     if (
       event.runtimeSessionId !== identity.runtimeSessionId ||
@@ -105,9 +134,10 @@ export function sessionRunScope(
  */
 export function sessionRunEvents(
   events: readonly RuntimeEvent[],
-  identity: SessionRunIdentity
+  identity: SessionRunIdentity,
+  records: readonly SessionRunRecord[] = []
 ): readonly RuntimeEvent[] {
-  const shows = sessionRunScope(events, identity)
+  const shows = sessionRunScope(events, identity, records)
   const kept = events.filter((event) => {
     const harnessRunId = runIdOf(event)
     return harnessRunId === undefined || shows(harnessRunId)
@@ -130,14 +160,17 @@ function sequenceOf(event: RuntimeEvent): bigint {
  */
 export function sessionTerminalRun(
   events: readonly RuntimeEvent[],
-  identity: SessionRunIdentity
+  identity: SessionRunIdentity,
+  records: readonly SessionRunRecord[] = []
 ): SessionTerminalRun | undefined {
   let newest: { harnessRunId: string; seq: bigint; payload?: Record<string, unknown> } | undefined
   const terminals = new Map<string, string | undefined>()
   const ended = new Set<string>()
   const transcripts = new Map<string, string>()
+  // Runs whose events include ones read from the harness's own log (`source: 'native'`).
+  const native = new Set<string>()
   const observed = new Map<string, { seq: bigint; modelId?: string; effort?: string }>()
-  const shows = sessionRunScope(events, identity)
+  const shows = sessionRunScope(events, identity, records)
   for (const event of events) {
     if (
       event.runtimeSessionId !== identity.runtimeSessionId ||
@@ -160,6 +193,7 @@ export function sessionTerminalRun(
     }
     if (event.kind === 'terminal.transcript_reference' && typeof payload?.format === 'string')
       transcripts.set(harnessRunId, payload.format)
+    if (event.source === 'native') native.add(harnessRunId)
     if (event.kind === 'run.settings_observed') {
       const seq = sequenceOf(event)
       const previous = observed.get(harnessRunId)
@@ -173,8 +207,25 @@ export function sessionTerminalRun(
     if (RUN_ENDED_KINDS.has(event.kind) || SESSION_ENDED_KINDS.has(event.kind))
       ended.add(harnessRunId)
   }
-  if (!newest || !terminals.has(newest.harnessRunId) || ended.has(newest.harnessRunId))
-    return undefined
+  if (!newest) {
+    const record = newestLiveRecord(records, identity, shows)
+    if (!record?.terminalId || ended.has(record.id)) return undefined
+    const now = observed.get(record.id)
+    // The reference fact is recorded once per run; events the host read from the harness's own
+    // log say the same once it has left the window.
+    const transcript = transcripts.get(record.id) ?? (native.has(record.id) ? 'native' : undefined)
+    return {
+      harnessRunId: record.id,
+      terminalId: record.terminalId,
+      ...(transcript ? { transcript } : {}),
+      installationId: record.installationId,
+      ...(record.modelId !== undefined ? { modelId: record.modelId } : {}),
+      ...(record.effort !== undefined ? { effort: record.effort } : {}),
+      ...(now?.modelId !== undefined ? { observedModelId: now.modelId } : {}),
+      ...(now?.effort !== undefined ? { observedEffort: now.effort } : {}),
+    }
+  }
+  if (!terminals.has(newest.harnessRunId) || ended.has(newest.harnessRunId)) return undefined
   const terminalId = terminals.get(newest.harnessRunId)
   const transcript = transcripts.get(newest.harnessRunId)
   const facts = newest.payload
@@ -189,6 +240,21 @@ export function sessionTerminalRun(
     ...(now?.modelId !== undefined ? { observedModelId: now.modelId } : {}),
     ...(now?.effort !== undefined ? { observedEffort: now.effort } : {}),
   }
+}
+
+/** The newest record of a live run this chat shows, by when it started. */
+function newestLiveRecord(
+  records: readonly SessionRunRecord[],
+  identity: SessionRunIdentity,
+  shows: (harnessRunId: string) => boolean
+): SessionRunRecord | undefined {
+  let newest: SessionRunRecord | undefined
+  for (const record of records) {
+    if (record.runtimeSessionId !== identity.runtimeSessionId || !shows(record.id)) continue
+    if (!LIVE_RUN_STATES.has(record.state)) continue
+    if (!newest || (record.startedAt ?? '') > (newest.startedAt ?? '')) newest = record
+  }
+  return newest
 }
 
 /**

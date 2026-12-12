@@ -462,6 +462,10 @@ export function createCommandSurface(
           }>
         | undefined
       retryEnrollment?(workspaceId: string): Promise<boolean>
+      /** This machine's runtime node and relay device ids for the workspace (`relay_this_device`). */
+      thisDevice?(
+        workspaceId: string
+      ): Readonly<{ runtimeNodeId: string; deviceId: string }> | undefined
       /** On a manager machine: who manages the workspace's devices (`relay_device_set_manager`). */
       setDeviceManager?(workspaceId: string, deviceId: string, manage: boolean): Promise<string>
       /** On a manager machine: revokes another machine's key (`relay_device_revoke`). */
@@ -1360,6 +1364,12 @@ export function createCommandSurface(
       const workspaceId = args?.workspaceId
       if (typeof workspaceId !== 'string') throw new Error('relay_enrollment_invalid')
       return options?.relayApprovals?.pendingEnrollment?.(workspaceId) ?? null
+    },
+    // Settings › Machines and Octy: which of the workspace's machines is this one, by id.
+    relay_this_device: (args) => {
+      const workspaceId = args?.workspaceId
+      if (typeof workspaceId !== 'string') throw new Error('relay_enrollment_invalid')
+      return options?.relayApprovals?.thisDevice?.(workspaceId) ?? null
     },
     relay_device_retry_enrollment: (args) => {
       const workspaceId = args?.workspaceId

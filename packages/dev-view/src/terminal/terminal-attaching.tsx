@@ -30,6 +30,26 @@ export const SANDBOX_WHALE = [
   '⠀⠈⠛⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠟⠋⠀⠀⠀⠀⠀⠀⠀⠀',
 ].join('\n')
 
+/**
+ * What a sandbox's wait shows: the whale with its wave, and the line saying what it waits on. A
+ * new Sandbox pane keeps it over its terminal until the guest's shell is ready (terminal-pane.tsx),
+ * so the wait reads as one animation from the sandbox being made to its prompt.
+ */
+export function SandboxWait(props: { detail: string; whale?: boolean }) {
+  return (
+    <div class="flex h-full flex-col items-center justify-center gap-4">
+      <Show when={props.whale !== false}>
+        <pre class="dev-sandbox-whale" aria-hidden="true" data-sandbox-whale="">
+          {SANDBOX_WHALE}
+        </pre>
+      </Show>
+      <p class="text-sm text-muted-foreground" role="status">
+        {props.detail}
+      </p>
+    </div>
+  )
+}
+
 export function TerminalAttaching(props: {
   label?: string
   detail?: string
@@ -51,18 +71,7 @@ export function TerminalAttaching(props: {
           </p>
         }
       >
-        {(detail) => (
-          <div class="flex h-full flex-col items-center justify-center gap-4">
-            <Show when={props.sandbox}>
-              <pre class="dev-sandbox-whale" aria-hidden="true" data-sandbox-whale="">
-                {SANDBOX_WHALE}
-              </pre>
-            </Show>
-            <p class="text-sm text-muted-foreground" role="status">
-              {detail()}
-            </p>
-          </div>
-        )}
+        {(detail) => <SandboxWait detail={detail()} whale={props.sandbox === true} />}
       </Show>
     </section>
   )

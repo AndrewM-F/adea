@@ -1006,6 +1006,31 @@ describe('Dev NavTree builder: Worktrees switch (GitButler)', () => {
     expect(isSessionLeafId('wt-main')).toBe(false)
   })
 
+  test('worktrees OFF lists a kept worktree (its tab closed) while no live session works in it', () => {
+    const kept = buildDevNavSource({
+      ...base(),
+      sourceControl: { worktrees: false, sessionBranches: [], keptWorktrees: ['wt-feature'] },
+    })
+    const leaf = activeProjects(kept)[0]!.leaves.find((entry) => entry.id === 'wt-feature')
+    expect(leaf?.kind).toBe('worktree')
+    expect(leaf?.branchRef).toBe('feature/a')
+    expect(kept.targets.get('wt-feature')?.sessions).toEqual([])
+    // A session started in it again is its row: the kept one goes.
+    const reopened = buildDevNavSource({
+      ...base(),
+      bindings: [
+        binding('p', [
+          ...sessions,
+          { id: 's-3', title: 'Again', worktreeId: 'wt-feature', state: 'active' },
+        ]),
+      ],
+      sourceControl: { worktrees: false, sessionBranches: [], keptWorktrees: ['wt-feature'] },
+    })
+    const ids = activeProjects(reopened)[0]!.leaves.map((entry) => entry.id)
+    expect(ids).toContain(sessionLeafId('s-3'))
+    expect(ids).not.toContain('wt-feature')
+  })
+
   test('worktrees OFF: a session selects its own row, and the checkout stays a target', () => {
     const source = buildDevNavSource({
       ...base(),

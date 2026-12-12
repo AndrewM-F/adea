@@ -235,6 +235,45 @@ describe('running and recent sessions', () => {
     reportTerminalAgent('t9', undefined)
   })
 
+  test('Needs you names the harness that waits, so its logo can stand for it', () => {
+    const piRun = {
+      ...run('s1', 'awaiting_input'),
+      installationId: 'inst-pi',
+      agentProfile: { id: 'prf_1', displayName: 'My Pi' },
+    } as unknown as HarnessRun
+    // The installation's family, from the harness inventory.
+    const families = new Map([['inst-pi', 'pi']])
+    expect(
+      homeAttentionItems([piRun], { ...catalog, harnessFamily: (id) => families.get(id) })[0]
+    ).toMatchObject({ who: 'My Pi', harnessId: 'pi' })
+    // Without the inventory: the harness its name stands for, or none when it names none.
+    expect(homeAttentionItems([run('s1', 'awaiting_input')], catalog)[0]?.harnessId).toBe(
+      'claude-code'
+    )
+    expect(homeAttentionItems([piRun], catalog)[0]?.harnessId).toBeUndefined()
+    // A terminal program blocked on the person: the agent it runs.
+    const terminals = [
+      {
+        id: 't1',
+        runtimeSessionId: 's2',
+        state: 'running',
+        agentStatus: { state: 'blocked', kind: 'permission', app: 'codex' },
+      },
+      {
+        id: 't2',
+        runtimeSessionId: 's1',
+        state: 'running',
+        agentStatus: { state: 'blocked', kind: 'permission' },
+      },
+    ]
+    expect(
+      homeAttentionItems([], catalog, terminals).map((item) => [item.who, item.harnessId])
+    ).toEqual([
+      ['Codex', 'codex'],
+      ['Terminal', undefined],
+    ])
+  })
+
   test('approval headlines read as a sentence', () => {
     expect(homeApprovalHeadline('Codex', 'Edit src/app.ts')).toBe('Codex wants to edit src/app.ts')
     expect(homeApprovalHeadline('Pi', 'Merge !81 into main?')).toBe('Pi: Merge !81 into main?')
@@ -290,6 +329,7 @@ describe('running and recent sessions', () => {
         since: '2026-11-13T11:58:00Z',
         runtimeSessionId: 's1',
         projectId: 'p1',
+        harnessId: 'claude-code',
         approval: {
           harnessRunId: 'run-s1-awaiting_approval',
           generation: 2,

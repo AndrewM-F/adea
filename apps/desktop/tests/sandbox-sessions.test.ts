@@ -69,7 +69,13 @@ function guestReads(script: string): SbxResult | undefined {
   return undefined
 }
 
-function setup(options: FakeOptions & { status?: DockerSandboxesStatus; session?: 'local' } = {}) {
+function setup(
+  options: FakeOptions & {
+    status?: DockerSandboxesStatus
+    session?: 'local'
+    kits?: readonly string[]
+  } = {}
+) {
   const { base } = repo()
   const sbx = fakeSbx({ guestTop: base, guest: guestReads, ...options })
   const provider = createSandboxExecutionProvider({
@@ -97,6 +103,7 @@ function setup(options: FakeOptions & { status?: DockerSandboxesStatus; session?
     basePath: (worktreeId) => (worktreeId === WORKTREE ? base : undefined),
     sbxExecutable: () => '/opt/sbx/bin/sbx',
     platform: 'linux',
+    ...(options.kits ? { kits: () => options.kits! } : {}),
   })
   return { sbx, provider, sessions, session, base }
 }
@@ -160,6 +167,19 @@ describe('create and start', () => {
 // #336 Q15: "Waiting for Docker Sandboxes" showed a few seconds in with nothing restarting. A
 // report still preparing names Docker Sandboxes as the wait only past 15 s, and only while `sbx`
 // does not answer.
+// Dec 12 feedback: a new Sandbox session launches its default harness at the guest's first prompt,
+// only when the sandbox was made with it; a question asked while it is made waits for its kits.
+test("a sandbox's harnesses are its kits, known once it is made", async () => {
+  const made = setup({ kits: ['docker.io/sbx/claude-mixin:latest'] })
+  made.sessions.start(made.session)
+  const asked = made.sessions.hasHarness('session-1', 'claude-code')
+  expect(await asked).toBe(true)
+  expect(await made.sessions.hasHarness('session-1', 'codex')).toBe(false)
+  expect(await made.sessions.hasHarness('session-1', 'pi')).toBe(true)
+  const local = setup({ session: 'local' })
+  expect(await local.sessions.hasHarness('session-1', 'claude-code')).toBeUndefined()
+})
+
 describe('a slow sandbox start names Docker Sandboxes only when it does not answer', () => {
   test('past 15 s, waitingOn is set while sbx ls fails and absent while it answers', async () => {
     const { base } = repo()
@@ -250,6 +270,8 @@ describe('terminals', () => {
       'TERM=xterm-256color',
       '-e',
       'COLORTERM=truecolor',
+      '-e',
+      'TERM_PROGRAM=Adea',
       '-w',
       base,
       sandboxName('session-1'),

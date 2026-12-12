@@ -18,9 +18,12 @@ import { buildDevCommand } from './browser/command'
 import type { DevRuntimeService } from './platform'
 import { ACTIVITY_STATE_LABELS } from './resources/activity-model'
 import { createScmClient } from './source-control-app/client'
-import { detectCliAgent } from './terminal/agents'
+import { cliAgentNamed, detectCliAgent, type CliAgent } from './terminal/agents'
 import { rememberedTerminalAgent } from './terminal/running-agents'
 import { providerOf, type ScmProvider } from './source-control-app/model/types'
+
+/** For Needs you and the notifications: a wait the person already saw in Dev view. */
+export { needsYouSeen } from './layout/needs-you'
 
 /** What a row's status dot says (structurally the Home view's `HomeTone`). */
 export type HomeDevTone = 'accent' | 'success' | 'warning' | 'danger' | 'info' | 'neutral'
@@ -65,6 +68,8 @@ export type HomeDevAttention = Readonly<{
   projectId?: string
   /** The terminal the waiting program runs in, when it is a terminal program (OSC 7501). */
   terminalId?: string
+  /** The harness that waits (`claude-code`, `pi`), when known: its logo stands for it. */
+  harnessId?: string
   /**
    * A structured harness's permission request the host holds for the person: answerable in place
    * with `answerHomeHarnessApproval`, which sends these host facts back unchanged.
@@ -97,6 +102,8 @@ type Catalog = Readonly<{
   sessions: readonly RuntimeSession[]
   worktrees: readonly Worktree[]
   projectName: (projectId: string) => string | undefined
+  /** A harness installation's family (`claude-code`, `pi`), by installation id, when read. */
+  harnessFamily?: (installationId: string) => string | undefined
 }>
 
 /**
@@ -194,9 +201,27 @@ const terminalWorking = (terminal: HomeDevTerminal | undefined) =>
   terminal?.agentStatus?.state === 'working'
 
 /** Who a terminal's agent is: the program's own name, else the agent its pane last showed. */
-function terminalAgentName(terminal: HomeDevTerminal): string | undefined {
+function terminalAgent(terminal: HomeDevTerminal): CliAgent | undefined {
   const app = terminal.agentStatus?.app
-  return (app ? detectCliAgent(app)?.name : undefined) ?? rememberedTerminalAgent(terminal.id)?.name
+  return (app ? detectCliAgent(app) : undefined) ?? rememberedTerminalAgent(terminal.id)
+}
+
+const terminalAgentName = (terminal: HomeDevTerminal) => terminalAgent(terminal)?.name
+
+/**
+ * Which harness a run is: its installation's family, else the agent of the terminal it runs in,
+ * else the harness its name stands for (an inventory that could not be read).
+ */
+function runHarnessId(
+  run: HarnessRun,
+  catalog: Catalog,
+  terminal: HomeDevTerminal | undefined
+): string | undefined {
+  return (
+    catalog.harnessFamily?.(run.installationId) ??
+    (terminal ? terminalAgent(terminal)?.id : undefined) ??
+    cliAgentNamed(runName(run))?.id
+  )
 }
 
 /**
@@ -355,6 +380,7 @@ export function homeAttentionItems(
     const approvals = run.pendingApprovals ?? []
     if (!ATTENTION.has(run.state) && approvals.length === 0) continue
     const context = sessionContext(run.runtimeSessionId, catalog)
+    const harnessId = runHarnessId(run, catalog, boundTerminal(run, terminals))
     if (approvals.length > 0) {
       seen.add(run.runtimeSessionId)
       for (const approval of approvals)
@@ -367,6 +393,7 @@ export function homeAttentionItems(
           since: approval.requestedAt,
           runtimeSessionId: run.runtimeSessionId,
           projectId: context.session?.projectId,
+          ...(harnessId ? { harnessId } : {}),
           approval: {
             harnessRunId: run.id,
             generation: approval.generation,
@@ -398,6 +425,7 @@ export function homeAttentionItems(
       runtimeSessionId: run.runtimeSessionId,
       projectId: context.session?.projectId,
       ...(run.terminalId ? { terminalId: run.terminalId } : {}),
+      ...(harnessId ? { harnessId } : {}),
     })
   }
   for (const terminal of terminals) {
@@ -407,7 +435,8 @@ export function homeAttentionItems(
     if (!context.session) continue
     seen.add(terminal.runtimeSessionId)
     const need = TERMINAL_NEEDS[terminal.agentStatus.kind ?? ''] ?? 'Input'
-    const who = terminalAgentName(terminal) ?? 'Terminal'
+    const agent = terminalAgent(terminal)
+    const who = agent?.name ?? 'Terminal'
     items.push({
       id: `session:${terminal.runtimeSessionId}`,
       who,
@@ -417,6 +446,7 @@ export function homeAttentionItems(
       runtimeSessionId: terminal.runtimeSessionId,
       projectId: context.session.projectId,
       terminalId: terminal.id,
+      ...(agent ? { harnessId: agent.id } : {}),
     })
   }
   return items
@@ -571,6 +601,23 @@ async function harnessRuns(runtime: DevRuntimeService, scope: Scope): Promise<Ha
   return items
 }
 
+/** Each harness installation's family (`claude-code`, `pi`), by installation id. */
+async function harnessFamilies(
+  runtime: DevRuntimeService,
+  scope: Scope
+): Promise<Map<string, string>> {
+  const reply = await runtime.execute(
+    buildDevCommand({ operation: 'dev.harness.inventory', scope, body: {} })
+  )
+  if (!reply.ok) throw new Error(reply.error.message)
+  const families = new Map<string, string>()
+  for (const item of (reply.value as { items?: unknown[] }).items ?? []) {
+    const { id, family } = (item ?? {}) as { id?: unknown; family?: unknown }
+    if (typeof id === 'string' && typeof family === 'string') families.set(id, family)
+  }
+  return families
+}
+
 async function liveTerminals(runtime: DevRuntimeService, scope: Scope): Promise<HomeDevTerminal[]> {
   const reply = await runtime.execute(
     buildDevCommand({ operation: 'dev.terminal.list', scope, body: { limit: 500 } })
@@ -622,19 +669,21 @@ export async function readHomeDevSources(
   const now = options.now ?? Date.now()
   const scm = createScmClient(runtime, scope)
 
-  const [runs, sessions, worktrees, projects, repos, terminals] = await Promise.all([
+  const [runs, sessions, worktrees, projects, repos, terminals, families] = await Promise.all([
     settle(harnessRuns(runtime, scope)),
     settle(scm.sessions()),
     settle(scm.worktrees()),
     settle(scm.projects()),
     settle(scm.repos()),
     settle(liveTerminals(runtime, scope)),
+    settle(harnessFamilies(runtime, scope)),
   ])
   const folderNames = homeProjectNames(projects ?? [], repos ?? [])
   const catalog: Catalog = {
     sessions: sessions ?? [],
     worktrees: worktrees ?? [],
     projectName: (id) => options.projectName?.(id) ?? folderNames.get(id),
+    harnessFamily: (installationId) => families?.get(installationId),
   }
   for (const session of catalog.sessions)
     targets.set(session.id, {

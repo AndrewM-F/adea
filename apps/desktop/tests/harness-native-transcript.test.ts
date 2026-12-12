@@ -38,16 +38,28 @@ function fixture(
     version?: string
     /** A Sandbox session's guest, as the sandbox provider names it. */
     sandbox?: Readonly<{ guestPath: string; claudeHome?: string }> | null
+    /**
+     * The app restarted: the same data folder, session and installation as an earlier fixture,
+     * whose terminals outlived it in Core (`terminalCensus`).
+     */
+    restartOf?: Readonly<{
+      dataDir: string
+      scope: Scope
+      session: () => RuntimeSession
+      installationId: string
+      running: ReadonlySet<string>
+    }>
   } = {}
 ) {
-  const dataDir = mkdtempSync(join(tmpdir(), 'adea-native-log-'))
-  dirs.push(dataDir)
-  const scope: Scope = {
+  const earlier = options.restartOf
+  const dataDir = earlier?.dataDir ?? mkdtempSync(join(tmpdir(), 'adea-native-log-'))
+  if (!earlier) dirs.push(dataDir)
+  const scope: Scope = earlier?.scope ?? {
     accountId: randomUUID(),
     workspaceId: randomUUID(),
     runtimeNodeId: randomUUID(),
   }
-  let session: RuntimeSession = {
+  let session: RuntimeSession = earlier?.session() ?? {
     id: randomUUID(),
     scope,
     projectId: randomUUID(),
@@ -59,7 +71,7 @@ function fixture(
     generation: 1,
     version: 1,
   }
-  const installationId = randomUUID()
+  const installationId = earlier?.installationId ?? randomUUID()
   const acp = options.acp ?? family !== 'codex'
   const inventoryDir = join(dataDir, 'dev-runtime', 'discovery')
   mkdirSync(inventoryDir, { recursive: true })
@@ -110,7 +122,7 @@ function fixture(
   const exitObservers = new Set<
     (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
   >()
-  const running = new Set<string>()
+  const running = new Set<string>(earlier?.running ?? [])
   const providers = new Map<DevOperation, (command: DevCommand) => unknown>()
   const nativeItems: Array<{
     runtimeSessionId: string
@@ -177,6 +189,12 @@ function fixture(
       return () => exitObservers.delete(observer)
     },
     terminalAlive: (terminalId) => running.has(terminalId),
+    ...(earlier
+      ? {
+          terminalCensus: async () =>
+            [...running].map((terminalId) => ({ terminalId, generation: 1 })),
+        }
+      : {}),
   })
   const execute = (operation: DevOperation, body: Record<string, unknown> = {}) =>
     Promise.resolve().then(() =>
@@ -233,6 +251,9 @@ function fixture(
     history,
     dataDir,
     nativeItems,
+    scope,
+    installationId,
+    session: () => session,
     sessionId: () => session.id,
   }
 }
@@ -550,5 +571,60 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
     await Bun.sleep(300)
     expect(kinds(await harness.history(), run.id)).not.toContain('terminal.transcript_reference')
     harness.quit(run)
+  })
+})
+
+// Dec 12: "I restarted Adea and the chat view broke". The host side holds: a run whose terminal
+// outlived the app (Herdr Core keeps it) is reconciled on start and its log followed again, so what
+// the harness says after the restart is recorded. (The chat's own window is the renderer's part.)
+describe('after an app restart', () => {
+  test('Pi: a run whose terminal outlived the app is followed again', async () => {
+    const before = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))
+    const after = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))
+    dirs.push(before, after)
+    const first = fixture('pi', { env: { PI_CODING_AGENT_DIR: before } })
+    const run = await first.launch({ attachTerminal: true })
+    const previous = process.env['PI_CODING_AGENT_DIR']
+    process.env['PI_CODING_AGENT_DIR'] = after
+    try {
+      const restarted = fixture('pi', {
+        restartOf: {
+          dataDir: first.dataDir,
+          scope: first.scope,
+          session: first.session,
+          installationId: first.installationId,
+          running: first.running,
+        },
+      })
+      const folder = join(after, 'sessions', piSessionFolder(first.dataDir))
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(
+        join(folder, `2026-12-10T00-00-00-000Z_${run.nativeConversationId}.jsonl`),
+        line({ type: 'session', id: run.nativeConversationId, cwd: first.dataDir }) +
+          line({ type: 'message', id: 'e1', message: { role: 'user', content: 'hello' } }) +
+          line({
+            type: 'message',
+            id: 'e2',
+            message: {
+              role: 'assistant',
+              content: [{ type: 'text', text: 'Hi.' }],
+              stopReason: 'stop',
+            },
+          })
+      )
+      await until(async () => kinds(await restarted.history(), run.id).includes('turn.result'))
+      const events = (await restarted.history()).filter((event) => event.harnessRunId === run.id)
+      expect(
+        events.filter((event) => event.source === 'native').map((event) => event.kind)
+      ).toEqual([
+        'turn.user_input',
+        'turn.assistant_delta',
+        'turn.assistant_message',
+        'turn.result',
+      ])
+    } finally {
+      if (previous === undefined) delete process.env['PI_CODING_AGENT_DIR']
+      else process.env['PI_CODING_AGENT_DIR'] = previous
+    }
   })
 })

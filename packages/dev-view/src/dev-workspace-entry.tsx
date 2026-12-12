@@ -731,6 +731,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const newTerminalWith = createExclusiveRunner()
   /** Sessions whose harness launch passed its deadline after dispatch and has not answered yet. */
   const harnessLaunchInFlight = new Set<string>()
+  /** The same sessions, read reactively: a Sandbox pane keeps its start animation meanwhile. */
+  const [launchesInFlight, setLaunchesInFlight] = createCurrentSignal<ReadonlySet<string>>(
+    new Set()
+  )
   /**
    * The selected session's execution context (adea#338), read from its host. Every tool of the
    * session routes through it: `routedRuntime` refuses a session command the context does not
@@ -1346,6 +1350,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const [paneSurfaces, setPaneSurfaces] = createCurrentSignal<ReadonlyMap<string, SessionSurface>>(
     new Map()
   )
+  // Changing Agent view brings every pane back to it, as it does every session
+  // (`withDefaultSessionSurface`): a pane's own earlier move does not outlive the new setting.
+  let agentViewSeen: SessionSurface | undefined
+  createEffect(
+    () => sessionSurfacePreferences().defaultSurface,
+    (surface) => {
+      const previous = agentViewSeen
+      agentViewSeen = surface
+      if (previous !== undefined && previous !== surface && paneSurfaces().size > 0)
+        setPaneSurfaces(new Map())
+    }
+  )
   // A restored layout keeps its saved pane ids; new ids are numbered above them.
   nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(layout()))
   const updateLayout = (update: (state: DevLayoutState) => DevLayoutState) => {
@@ -1707,9 +1723,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             // Already sent: no shell in its place and no second launch. Its answer, when it
             // comes, is shown here rather than dropped.
             harnessLaunchInFlight.add(target.runtimeSessionId)
+            setLaunchesInFlight(new Set(harnessLaunchInFlight))
             setAnnouncement('The default harness is still starting.')
             void outcome.late.catch(launchFailure).then((late) => {
               harnessLaunchInFlight.delete(target.runtimeSessionId)
+              setLaunchesInFlight(new Set(harnessLaunchInFlight))
               if (!late.ok)
                 reportTerminalFailure(`The default harness did not start (${late.message}).`)
               else if (stillHere()) showHarnessTerminal(late.terminalId)
@@ -1841,6 +1859,47 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
   )
   /**
+   * Agents started beside the session's own in other panes (`paneAgents`) are known from their
+   * launch's reply, which an app restart forgets: those panes then showed their TUI whatever Agent
+   * view said, with no Chat UI to switch to. The host's records of the session's live runs name
+   * them again when a session is shown.
+   */
+  createEffect(
+    () => {
+      const runtimeSessionId = selectedSession()
+      const scope = activeScope()
+      if (!props.renderSessionChat || !runtimeSessionId || !scope || fixtureMode()) return undefined
+      return { runtimeSessionId, scope }
+    },
+    (wanted) => {
+      if (!wanted) return
+      let current = true
+      void loadSessionRunTerminal()
+        .then(({ readSessionAlongsideTerminals }) =>
+          readSessionAlongsideTerminals({
+            execute: (command) => props.runtime.execute(command),
+            scope: wanted.scope,
+            runtimeSessionId: wanted.runtimeSessionId,
+          })
+        )
+        .then((terminalIds) => {
+          if (!current) return
+          const known = paneAgents()
+          const missing = terminalIds.filter(
+            (terminalId) => known.get(terminalId) !== wanted.runtimeSessionId
+          )
+          if (missing.length === 0) return
+          const next = new Map(known)
+          for (const terminalId of missing) next.set(terminalId, wanted.runtimeSessionId)
+          setPaneAgents(next)
+        })
+        .catch(() => undefined)
+      return () => {
+        current = false
+      }
+    }
+  )
+  /**
    * The test fixture renders its own terminal in every terminal leaf (see `renderTerminalLeaf`), so
    * under it no terminal pane is empty: each keeps its header and pane actions, and Split Right
    * splits it instead of filling it.
@@ -1911,6 +1970,41 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       harness,
       command,
     })
+  }
+  /**
+   * The launch menu's agent picked at an idle shell in a pane beside the session's agent pane (a
+   * split). Typed into that shell, it ran with no run of its own, so no Chat UI could follow it and
+   * Agent view did not reach it: the pane showed its TUI. An agent Chat UI can follow starts
+   * through the host instead, as the menu's pick for a new pane does, in this pane's place (the
+   * idle shell it replaces ends with it). True when it was taken; otherwise the shell types it.
+   */
+  const launchAgentInPane = (
+    leafId: string,
+    command: string,
+    harness: string | undefined
+  ): boolean => {
+    const scope = activeScope()
+    const projectId = selectedProject()
+    const runtimeSessionId = selectedSession()
+    if (
+      harness === undefined ||
+      !chatUiShowsAgent(harness) ||
+      !props.renderSessionChat ||
+      !props.launchHarnessTerminal ||
+      !scope ||
+      !projectId ||
+      !runtimeSessionId ||
+      fixtureMode() ||
+      !canManageTerminal() ||
+      // A Sandbox session's menu types the harness into the guest's shell, which runs its install.
+      sandboxGuestFor(runtimeSessionId)
+    )
+      return false
+    // The session's own agent pane: its agent is the session's, and its own launch says which.
+    if (leafId === agentLeafId()) return false
+    if (!listLeaves(layout().center).some((leaf) => leaf.id === leafId)) return false
+    void openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId, { harness, command })
+    return true
   }
   /**
    * The center shows its "no terminal" state: one terminal pane with nothing in it. Its pane
@@ -2412,7 +2506,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             case 'placeholder':
               return (
                 <Show
-                  when={!firstTerminalStarting(selectedSession() ?? '') && !sandboxPreparing()}
+                  when={
+                    !firstTerminalStarting(selectedSession() ?? '') &&
+                    !sandboxPreparing() &&
+                    !sandboxShellStarting()
+                  }
                   fallback={terminalAttaching()}
                 >
                   <DevEmptyView
@@ -2432,7 +2530,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             case 'unbound':
               return (
                 <Show
-                  when={!firstTerminalStarting(selectedSession() ?? '') && !sandboxPreparing()}
+                  when={
+                    !firstTerminalStarting(selectedSession() ?? '') &&
+                    !sandboxPreparing() &&
+                    !sandboxShellStarting()
+                  }
                   fallback={terminalAttaching()}
                 >
                   <DevEmptyView
@@ -2492,6 +2594,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       onNewTerminal={() => newTerminalFromShortcut()}
                       // An agent picked while this terminal is busy runs in a new one beside it.
                       onNewAgentTerminal={(command, harness) => newAgentTerminal(command, harness)}
+                      // An agent picked at this pane's idle shell, beside the session's agent pane.
+                      onLaunchAgentHere={(command, harness) =>
+                        shown() && launchAgentInPane(leaf.id, command, harness)
+                      }
                       onEnded={noteTerminalEnded}
                       onReplace={() => replaceEndedTerminal(leaf.id, current.runtimeSessionId)}
                       onWorktreeCwd={(relativePath) =>
@@ -2539,16 +2645,38 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     // Its first read is on its way: a Sandbox session the sidebar is starting here waits too.
     return selectedSessionRecord()?.executionMode === 'sandbox' && sessionStartingHere()
   }
+  /**
+   * The selected Sandbox session's sandbox is made and its first terminal (the default harness's
+   * guest shell) is on its way: the start animation keeps running until that pane takes over
+   * (Andrew, Dec 12: it stopped as the sandbox was made, leaving an empty pane for seconds).
+   */
+  const sandboxShellStarting = () => {
+    const sessionId = selectedSession()
+    if (!sessionId) return false
+    if (!firstTerminalStarting(sessionId) && !launchesInFlight().has(sessionId)) return false
+    const context = sessionExecution()
+    return context?.sessionId === sessionId
+      ? context.mode === 'sandbox'
+      : selectedSessionRecord()?.executionMode === 'sandbox'
+  }
   /** A terminal on its way; a slow start (a sandbox being made) says what it waits on. */
   const terminalAttaching = (): JSX.Element => (
     <TerminalAttaching
       label={selectedProjectLabel()}
       detail={
         pendingStarts.progress().get(selectedProject() ?? '') ??
-        (sandboxPreparing() ? 'Preparing sandbox' : undefined)
+        (sandboxPreparing()
+          ? 'Preparing sandbox'
+          : sandboxShellStarting()
+            ? 'Starting shell'
+            : undefined)
       }
       // Only a sandbox's start reports progress, so a line on show is a sandbox being made.
-      sandbox={pendingStarts.progress().has(selectedProject() ?? '') || sandboxPreparing()}
+      sandbox={
+        pendingStarts.progress().has(selectedProject() ?? '') ||
+        sandboxPreparing() ||
+        sandboxShellStarting()
+      }
     />
   )
   // A project whose session is being started shows its terminal coming, not a "no session" page.

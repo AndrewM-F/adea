@@ -85,7 +85,7 @@ export function relayApprovalCopy(
     case 'revoked':
       return 'This browser was removed. Ask again.'
     case 'pending':
-      return 'Approve this browser on another of your devices.'
+      return 'Approve this browser on another of your machines.'
     default:
       return undefined
   }

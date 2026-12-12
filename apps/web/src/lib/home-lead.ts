@@ -82,6 +82,7 @@ export function leadApprovalItems(approvals: readonly HomeLeadApproval[]): HomeA
   return approvals.map((approval) => ({
     id: leadApprovalId(approval),
     who: 'Lead',
+    lead: true,
     title: approval.prompt,
     detail: approval.channelTitle,
     need: 'Approval',

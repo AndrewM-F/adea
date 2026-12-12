@@ -197,7 +197,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                 <div class="flex min-w-0 flex-col gap-3">
                   <FormField
                     label="New note"
-                    hint={`Plain text, up to ${String(MEMORY_ENTRY_MAX_CHARS)} characters. Stored encrypted on this device.`}
+                    hint={`Plain text, up to ${String(MEMORY_ENTRY_MAX_CHARS)} characters. Stored encrypted on this computer.`}
                     error={draftError()}
                   >
                     <Textarea
@@ -224,7 +224,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
               <Show when={view().unreadable > 0}>
                 <Alert role="status">
                   <AlertDescription>
-                    {`${String(view().unreadable)} memory ${view().unreadable === 1 ? 'note' : 'notes'} could not be read on this device and ${view().unreadable === 1 ? 'is' : 'are'} not used.`}
+                    {`${String(view().unreadable)} memory ${view().unreadable === 1 ? 'note' : 'notes'} could not be read on this computer and ${view().unreadable === 1 ? 'is' : 'are'} not used.`}
                   </AlertDescription>
                 </Alert>
               </Show>

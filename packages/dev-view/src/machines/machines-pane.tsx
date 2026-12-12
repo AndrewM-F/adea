@@ -8,6 +8,7 @@
  * rendering: all authority lives behind the controller's typed operations.
  */
 import type {
+  AdeaInstall,
   AskpassPrompt,
   DirectMachine,
   HostKeyOffer,
@@ -309,6 +310,8 @@ export function MachinesPane(props: {
   browse?: PathBrowse
   /** The person's account machines (`dev.peer.list`), for the directory. */
   peers?: readonly PeerMachine[]
+  /** The install of Adea this computer runs (this app and its version), for its row's chip. */
+  thisInstall?: AdeaInstall | undefined
   /** Re-reads the account machines (Reconnect on one). */
   onRefreshPeers?: () => void
   /** What local discovery sees, and how to keep reading it while Nearby is open. */
@@ -346,7 +349,10 @@ export function MachinesPane(props: {
   const [setUpFor, setSetUpFor] = createSignal<{ machine: string; title: string } | undefined>()
   const directory = createMemo(() =>
     buildMachineDirectory({
-      thisComputer: thisComputerOs() ? { os: thisComputerOs()! } : {},
+      thisComputer: {
+        ...(thisComputerOs() ? { os: thisComputerOs()! } : {}),
+        ...(props.thisInstall ? { install: props.thisInstall } : {}),
+      },
       ssh: props.machines,
       direct: props.direct ?? [],
       peers: props.peers ?? [],
