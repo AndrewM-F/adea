@@ -4,15 +4,30 @@
 // one the asking machine named, through the authority's in-process lane: scope admission,
 // capability derivation, resource and generation checks run exactly as for this machine's own
 // window. Terminal output and input go through the peer pump (terminal-pump.ts).
+//
+// This machine's own scope reaches its SSH machines too: a project or session whose folder is on
+// `ssh:<name>` runs there over this computer's SSH key. So control of this machine is not control
+// of those: before a request that names a session, project, worktree or terminal runs, each SSH
+// machine it touches needs its own grant for the peer (control-grants.ts `target`, adea#313), and
+// lists leave out what the peer cannot reach there.
 import {
   devOperationDefinitions,
   type DevCommand,
+  type DevErrorCode,
   type DevOperation,
   type DevReply,
   type Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import {
+  parseFolderHostId,
+  type FolderHostId,
+} from '../../../../../../packages/types/src/machine-host'
+import {
   PEER_TERMINAL_MAX_WRITE_BYTES,
+  peerAccessAllows,
+  peerDevTier,
+  type PeerAccess,
+  type PeerAccessTier,
   type PeerDevRequest,
 } from '../../../../../../packages/types/src/peer-dev'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -31,7 +46,7 @@ const refused = (status: number, code: string, message?: string): Answer => ({
 })
 
 /** A refusal as the machine's Dev Runtime would reply it, so the asking machine reads a DevError. */
-function devRefusal(request: PeerDevRequest, code: 'not_found', message: string): Answer {
+function devRefusal(request: PeerDevRequest, code: DevErrorCode, message: string): Answer {
   return {
     status: 200,
     body: {
@@ -50,6 +65,85 @@ function terminalAnswer(error: unknown): Answer {
   const code = (error as { code?: unknown } | null)?.code
   if (typeof code === 'string' && /^[a-z_]{1,48}$/.test(code)) return refused(409, code)
   return refused(503, 'unavailable')
+}
+
+/** Something a request names that lives on one or more machines. */
+export type PeerRef = Readonly<{
+  kind: 'session' | 'project' | 'worktree' | 'terminal'
+  id: string
+}>
+
+const RESOURCE_REF: Readonly<Record<string, PeerRef['kind']>> = {
+  runtime_session: 'session',
+  project: 'project',
+  worktree: 'worktree',
+  workspace_root: 'worktree',
+  workspace_path: 'worktree',
+  terminal: 'terminal',
+}
+
+const BODY_REF: readonly (readonly [string, PeerRef['kind']])[] = [
+  ['runtimeSessionId', 'session'],
+  ['sessionId', 'session'],
+  ['terminalId', 'terminal'],
+  ['worktreeId', 'worktree'],
+  ['projectId', 'project'],
+]
+
+/**
+ * What a request names, from its resource binding and its body. A project spans every machine its
+ * folders are on, so it counts only when nothing inside it (a session, worktree or terminal) is
+ * named: a session in one folder of a project never needs the project's other machines.
+ */
+function peerRequestRefs(request: PeerDevRequest): readonly PeerRef[] {
+  const refs: PeerRef[] = []
+  const kind = request.resource ? RESOURCE_REF[request.resource.kind] : undefined
+  if (kind && request.resource) refs.push({ kind, id: request.resource.id })
+  for (const [key, refKind] of BODY_REF) {
+    const id = request.body[key]
+    if (typeof id === 'string' && id.length > 0) refs.push({ kind: refKind, id })
+  }
+  const specific = refs.filter((ref) => ref.kind !== 'project')
+  return specific.length > 0 ? specific : refs
+}
+
+/**
+ * Lists whose items are filtered to what the peer may reach rather than refused as a whole: their
+ * body ids only narrow the list, and what comes back is checked item by item.
+ */
+const FILTERED_LISTS: ReadonlySet<string> = new Set([
+  'dev.session.list',
+  'dev.project.list',
+  'dev.project.folderList',
+  'dev.terminal.list',
+  // Worktrees are records of checkouts on this machine; a project filter never reaches an SSH one.
+  'dev.worktree.list',
+])
+
+/** What each listed item names, for the lists filtered by machine. */
+function itemRefs(
+  operation: string,
+  item: Record<string, unknown>
+): readonly PeerRef[] | FolderHostId {
+  const id = typeof item.id === 'string' ? item.id : undefined
+  if (operation === 'dev.project.folderList')
+    return typeof item.hostId === 'string' ? (item.hostId as FolderHostId) : []
+  if (!id) return []
+  if (operation === 'dev.session.list') return [{ kind: 'session', id }]
+  if (operation === 'dev.project.list') return [{ kind: 'project', id }]
+  if (operation === 'dev.terminal.list')
+    return typeof item.runtimeSessionId === 'string'
+      ? [
+          { kind: 'terminal', id },
+          { kind: 'session', id: item.runtimeSessionId },
+        ]
+      : [{ kind: 'terminal', id }]
+  return []
+}
+
+/** The SSH machines among some hosts, each once. */
+function sshHosts(hosts: readonly FolderHostId[]): readonly FolderHostId[] {
+  return [...new Set(hosts)].filter((host) => parseFolderHostId(host)?.kind === 'ssh')
 }
 
 /** One Dev command in this machine's scope, built here: nothing but the body and resource came from the peer. */
@@ -92,6 +186,18 @@ export function createPeerDevRuntimeHost(input: {
    */
   granted?: (peerId: string) => boolean
   grantCheckMs?: number
+  /**
+   * The SSH machines a request reaches through this one, and the peer's grants there. Absent, no
+   * request is checked for them (a host with no SSH machines).
+   */
+  reach?: Readonly<{
+    /** The machines the named sessions, projects, worktrees and terminals live on. */
+    hostsOf(refs: readonly PeerRef[]): readonly FolderHostId[]
+    /** What the peer may do on one SSH machine through this one; undefined for nothing. */
+    access(peerId: string, host: FolderHostId): Promise<PeerAccess | undefined>
+    /** What the person calls the machine, for the refusal. */
+    name?(host: FolderHostId): string
+  }>
   audit?: (line: string) => void
   now?: () => Date
 }): PeerDevHost & Readonly<{ detach(peerId?: string): void; checkGrants(): void }> {
@@ -121,6 +227,80 @@ export function createPeerDevRuntimeHost(input: {
     ;(grantTimer as { unref?: () => void }).unref?.()
   }
 
+  const reach = input.reach
+  /**
+   * The first SSH machine among `hosts` the caller may not use at `tier`, or undefined when it may
+   * use them all. Answers are kept in `seen` for the rest of one request.
+   */
+  const unreachable = async (
+    caller: PeerDevCaller,
+    hosts: readonly FolderHostId[],
+    tier: PeerAccessTier,
+    seen = new Map<FolderHostId, PeerAccess | undefined>()
+  ): Promise<FolderHostId | undefined> => {
+    if (!reach) return undefined
+    for (const host of sshHosts(hosts)) {
+      if (!seen.has(host)) {
+        let there: PeerAccess | undefined
+        try {
+          there = await reach.access(caller.peerId, host)
+        } catch {
+          there = undefined
+        }
+        // Never wider than the grant on this machine the request came in with.
+        seen.set(host, there && (caller.access === 'full' ? there : 'view'))
+      }
+      const access = seen.get(host)
+      if (!access || !peerAccessAllows(access, tier)) return host
+    }
+    return undefined
+  }
+  /** The machines some refs live on; undefined when that cannot be read, which never passes. */
+  const hostsOf = (refs: readonly PeerRef[]): readonly FolderHostId[] | undefined => {
+    if (!reach || refs.length === 0) return []
+    try {
+      return reach.hostsOf(refs)
+    } catch {
+      return undefined
+    }
+  }
+  const unknownHost = 'the machine it is on cannot be read here'
+  const noAccess = (host: FolderHostId) => {
+    const parsed = parseFolderHostId(host)
+    const name = reach?.name?.(host) ?? (parsed && 'id' in parsed ? parsed.id : host)
+    return `No access to ${name} from this machine.`
+  }
+  /** Refuses a request that names something on an SSH machine the caller may not use. */
+  const reachBounds = async (
+    request: PeerDevRequest,
+    caller: PeerDevCaller
+  ): Promise<Answer | undefined> => {
+    if (!reach || FILTERED_LISTS.has(request.operation)) return undefined
+    const hosts = hostsOf(peerRequestRefs(request))
+    if (!hosts) return devRefusal(request, 'unavailable', unknownHost)
+    const host = await unreachable(caller, hosts, peerDevTier(request.operation) ?? 'operate')
+    return host ? devRefusal(request, 'unauthorized', noAccess(host)) : undefined
+  }
+  /** Leaves out of a list what lives on an SSH machine the caller may not use. */
+  const reachFilter = async (
+    request: PeerDevRequest,
+    caller: PeerDevCaller,
+    reply: DevReply
+  ): Promise<DevReply> => {
+    if (!reach || !reply.ok || !FILTERED_LISTS.has(request.operation)) return reply
+    const page = reply.value as { items?: unknown } | null
+    if (!page || !Array.isArray(page.items)) return reply
+    const seen = new Map<FolderHostId, PeerAccess | undefined>()
+    const items: unknown[] = []
+    for (const item of page.items as unknown[]) {
+      if (typeof item !== 'object' || item === null) continue
+      const named = itemRefs(request.operation, item as Record<string, unknown>)
+      const hosts = typeof named === 'string' ? [named] : hostsOf(named)
+      if (hosts && !(await unreachable(caller, hosts, 'read', seen))) items.push(item)
+    }
+    return { ...reply, value: { ...page, items } }
+  }
+
   const terminal = async (request: PeerDevRequest, caller: PeerDevCaller): Promise<Answer> => {
     if (!pump || !terminalsSeam)
       return refused(503, 'unavailable', 'terminals are not running on this machine')
@@ -138,6 +318,10 @@ export function createPeerDevRuntimeHost(input: {
       return refused(400, 'PEER_DEV_INVALID')
     // Only a Dev session's terminal, never a shell of this machine's own person (round-2 N2).
     if (!terminalsSeam.peerMaySee(terminalId)) return refused(404, 'not_found')
+    const hosts = hostsOf([{ kind: 'terminal', id: terminalId }])
+    if (!hosts) return refused(503, 'unavailable', unknownHost)
+    const away = await unreachable(caller, hosts, peerDevTier(request.operation) ?? 'operate')
+    if (away) return refused(403, 'unauthorized', noAccess(away))
     watchGrants()
     try {
       if (request.operation === 'peer.terminal.read') {
@@ -209,9 +393,13 @@ export function createPeerDevRuntimeHost(input: {
       }
     if (request.operation === 'peer.terminal.read' || request.operation === 'peer.terminal.write')
       return terminal(request, caller)
-    const outOfBounds = terminalBounds(request)
+    const outOfBounds = terminalBounds(request) ?? (await reachBounds(request, caller))
     if (outOfBounds) return outOfBounds
-    let reply = await input.dispatch(peerCommand(input.scope, request, now()))
+    let reply = await reachFilter(
+      request,
+      caller,
+      await input.dispatch(peerCommand(input.scope, request, now()))
+    )
     // A terminal list shows only the terminals of Dev sessions.
     if (request.operation === 'dev.terminal.list' && reply.ok && terminalsSeam) {
       const page = reply.value as { items?: unknown } | null

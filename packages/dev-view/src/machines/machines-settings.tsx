@@ -11,7 +11,7 @@ import { type JSX } from '@solidjs/web'
 
 import type { DevRuntimeService } from '../platform'
 import type { DevUtilityContext } from '../utility-context'
-import { ControlLinksSection } from './control-links'
+import { ControlLinksSection, SshMachineGrantsSection } from './control-links'
 import { MachinesSection as MachinesSectionBody } from './machines-section'
 import { MachinesSection, type MachinesSectionParts } from './machines-pane'
 import type { DirectoryEntry, MachinePage } from './machine-directory'
@@ -61,6 +61,29 @@ export function MachinesSettings(props: {
             hideEntry={props.hideEntry}
           />
         </Show>
+      )}
+    </Show>
+  )
+}
+
+/**
+ * Settings › Machines › Permissions on an SSH machine: who can use it through this computer
+ * (adea#313). Only this computer's runtime keeps those grants, so it needs it ready.
+ */
+export function SshMachineGrantsSettings(props: {
+  runtime?: DevRuntimeService | undefined
+  /** The SSH machine's host id (`ssh:<name>`). */
+  target: string
+  machine: string
+}) {
+  return (
+    <Show when={props.runtime?.state().status === 'ready' && props.runtime}>
+      {(runtime) => (
+        <SshMachineGrantsSection
+          context={() => settingsContext(runtime())}
+          target={props.target}
+          machine={props.machine}
+        />
       )}
     </Show>
   )

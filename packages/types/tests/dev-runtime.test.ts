@@ -155,7 +155,8 @@ describe('Dev Runtime operation registry', () => {
     // Execution prerequisites (adea#330) add dev.prerequisites.status, install, cancel and defer.
     // LAN discovery (adea#331) adds dev.machine.nearby.
     // Sandbox sessions (adea#329) add dev.sandbox.status, restart and guest.
-    expect(devOperations).toHaveLength(323)
+    // Grants on SSH machines add dev.machine.grantSet.
+    expect(devOperations).toHaveLength(324)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

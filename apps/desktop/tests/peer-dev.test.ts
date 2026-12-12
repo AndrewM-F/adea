@@ -23,9 +23,15 @@ import {
   PEER_DEV_MAX_ENVELOPE,
   PEER_DEV_PATH,
   PEER_DEV_REQUEST_PATH,
+  type PeerAccess,
   type PeerDevRequest,
 } from '../../../packages/types/src/peer-dev'
-import type { DevCommand, DevReply, Scope } from '../../../packages/types/src/dev-runtime'
+import type {
+  DevCommand,
+  DevReply,
+  FolderHostId,
+  Scope,
+} from '../../../packages/types/src/dev-runtime'
 import { startDirectService } from '../shell/src/cli/direct'
 import { requestDirectPairCode, takeDirectPairCode } from '../shell/src/cli/state'
 import { createDirectListenerHandler } from '../shell/src/pi-device/direct-listener'
@@ -924,6 +930,170 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     })
     expect(opened).toBe(1)
     host.detach()
+  })
+
+  test('a machine reaches an SSH machine of this one only with a grant naming it (adea#313)', async () => {
+    const commands: DevCommand[] = []
+    // `rs_ssh` and project `p_ssh` are on the SSH machine `build`; `rs_local` is on this machine;
+    // project `p_both` has a folder on each.
+    const hosts: Record<string, FolderHostId[]> = {
+      'session:rs_ssh': ['ssh:build'],
+      'session:rs_local': ['local'],
+      'terminal:ssh-t': ['ssh:build'],
+      'project:p_ssh': ['ssh:build'],
+      'project:p_local': ['local'],
+      'project:p_both': ['local', 'ssh:build'],
+    }
+    const grants = new Map<string, PeerAccess>([['key:view-there', 'view']])
+    const items: Record<string, unknown[]> = {
+      'dev.session.list': [{ id: 'rs_ssh' }, { id: 'rs_local' }],
+      'dev.project.list': [{ id: 'p_ssh' }, { id: 'p_local' }, { id: 'p_both' }],
+      'dev.terminal.list': [{ id: 'ssh-t', runtimeSessionId: 'rs_ssh' }],
+      'dev.project.folderList': [
+        { id: 'f1', hostId: 'ssh:build' },
+        { id: 'f2', hostId: 'local' },
+      ],
+    }
+    let opened = 0
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'B',
+      terminals: { peerMaySee: () => true, isDevSession: () => true },
+      openViewer: async () => {
+        opened += 1
+        return { write: async () => undefined, detach: () => {} }
+      },
+      reach: {
+        hostsOf: (refs) => refs.flatMap((ref) => hosts[`${ref.kind}:${ref.id}`] ?? []),
+        access: async (peerId, hostId) => (hostId === 'ssh:build' ? grants.get(peerId) : undefined),
+        name: () => 'Build box',
+      },
+      dispatch: async (command) => {
+        commands.push(command)
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value: { items: items[command.operation] ?? [] },
+          observedAt: new Date().toISOString(),
+        } as DevReply
+      },
+    })
+    const as = (peerId: string, access: PeerAccess = 'full'): PeerDevCaller => ({
+      peerId,
+      peerLabel: 'Laptop',
+      access,
+    })
+    const run = (
+      who: PeerDevCaller,
+      operation: PeerDevRequest['operation'],
+      body: Record<string, unknown>,
+      resource?: PeerDevRequest['resource']
+    ) => host({ v: 1, operation, body, ...(resource ? { resource } : {}) }, who)
+    const refused = {
+      status: 200,
+      body: {
+        ok: false,
+        error: { code: 'unauthorized', message: 'No access to Build box from this machine.' },
+      },
+    }
+    const session = (id: string) => ({ kind: 'runtime_session', id, generation: 1 })
+    const none = as('key:none')
+    // Full control here, no grant there: nothing on the SSH machine runs or reads.
+    expect(
+      await run(none, 'dev.session.get', { runtimeSessionId: 'rs_ssh' }, session('rs_ssh'))
+    ).toMatchObject(refused)
+    expect(await run(none, 'dev.project.get', { projectId: 'p_both' })).toMatchObject(refused)
+    expect(
+      await run(none, 'dev.terminal.create', { runtimeSessionId: 'rs_ssh', worktreeId: 'w' })
+    ).toMatchObject(refused)
+    expect(
+      await run(none, 'peer.terminal.read', {
+        terminalId: 'ssh-t',
+        generation: 1,
+        fromSequence: '0',
+      })
+    ).toMatchObject({ status: 403, body: { code: 'unauthorized' } })
+    expect(opened).toBe(0)
+    expect(commands).toEqual([])
+    // This machine's own work is untouched; a session in a mixed project needs only its own machine.
+    expect(
+      await run(none, 'dev.session.get', { runtimeSessionId: 'rs_local' }, session('rs_local'))
+    ).toMatchObject({ status: 200, body: { ok: true } })
+    expect(
+      await run(none, 'dev.session.create', { projectId: 'p_both', repoId: 'r', worktreeId: 'w' })
+    ).toMatchObject({ status: 200, body: { ok: true } })
+    // Lists leave out what is there.
+    const listed = async (who: PeerDevCaller, operation: PeerDevRequest['operation']) =>
+      (
+        (await run(who, operation, {})).body as { value: { items: { id: string }[] } }
+      ).value.items.map((item) => item.id)
+    expect(await listed(none, 'dev.session.list')).toEqual(['rs_local'])
+    expect(await listed(none, 'dev.project.list')).toEqual(['p_local'])
+    expect(await listed(none, 'dev.terminal.list')).toEqual([])
+    expect(await listed(none, 'dev.project.folderList')).toEqual(['f2'])
+    // A view grant there reads but never runs work there.
+    const viewer = as('key:view-there')
+    expect(await listed(viewer, 'dev.session.list')).toEqual(['rs_ssh', 'rs_local'])
+    expect(
+      await run(viewer, 'dev.session.get', { runtimeSessionId: 'rs_ssh' }, session('rs_ssh'))
+    ).toMatchObject({ status: 200, body: { ok: true } })
+    expect(
+      await run(viewer, 'dev.session.rename', { runtimeSessionId: 'rs_ssh' }, session('rs_ssh'))
+    ).toMatchObject(refused)
+    expect(
+      await run(viewer, 'peer.terminal.write', { terminalId: 'ssh-t', generation: 1, data: 'bHM=' })
+    ).toMatchObject({ status: 403 })
+    // A full grant there is narrowed by a view grant here.
+    grants.set('key:full-there', 'full')
+    expect(
+      await run(
+        as('key:full-there', 'view'),
+        'dev.session.launchDefault',
+        { runtimeSessionId: 'rs_ssh' },
+        session('rs_ssh')
+      )
+    ).toMatchObject(refused)
+    expect(
+      await run(
+        as('key:full-there'),
+        'dev.session.launchDefault',
+        { runtimeSessionId: 'rs_ssh' },
+        session('rs_ssh')
+      )
+    ).toMatchObject({ status: 200, body: { ok: true } })
+    host.detach()
+    // A machine that cannot be read never passes.
+    const blind = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'B',
+      reach: {
+        hostsOf: () => {
+          throw new Error('corrupt')
+        },
+        access: async () => 'full',
+      },
+      dispatch: async (command) =>
+        ({
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value: { items: [{ id: 'rs_ssh' }] },
+          observedAt: new Date().toISOString(),
+        }) as DevReply,
+    })
+    const full = as('key:full-there')
+    expect(
+      await blind(
+        { v: 1, operation: 'dev.session.get', body: { runtimeSessionId: 'rs_ssh' } },
+        full
+      )
+    ).toMatchObject({ status: 200, body: { ok: false, error: { code: 'unavailable' } } })
+    expect(await blind({ v: 1, operation: 'dev.session.list', body: {} }, full)).toMatchObject({
+      body: { ok: true, value: { items: [] } },
+    })
   })
 
   test('a machine whose grant ends loses its viewers and their buffered output at once (round-2 N8)', async () => {

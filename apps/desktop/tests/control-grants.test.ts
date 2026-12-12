@@ -12,6 +12,11 @@ import {
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import { decodeMachineControlGrant, type DevCommand } from '../../../packages/types/src/dev-runtime'
+import {
+  registerControlLinksRuntime,
+  sshTargetAccess,
+} from '../shell/src/dev-runtime/machines/control-register'
 import {
   ASK_AGAIN_AFTER_MS,
   createAccountControlGate,
@@ -23,6 +28,8 @@ import {
   controlGrantsPath,
   ControlGrantStoreError,
   createControlGrantStore,
+  SSH_TARGETS_MIGRATION,
+  type ControlGrant,
 } from '../shell/src/pi-device/control-grants'
 
 const cleanups: Array<() => void> = []
@@ -94,6 +101,73 @@ describe('control grant store', () => {
     // A second run carries nothing in, even a peer it never saw.
     expect(grants.migrate('direct:ws', [{ ...peer, peerId: 'key:spk_new' }])).toBe(0)
     expect(grants.find('key:spk_new', 'ws')).toBeUndefined()
+  })
+
+  test('a grant on an SSH machine is its own: find keeps meaning this machine', () => {
+    const grants = store()
+    const here = grants.grant(peer)
+    const there = grants.grantOn(here, 'ssh:build', 'full')
+    expect(there).toMatchObject({ peerId: 'key:spk_1', target: 'ssh:build', access: 'full' })
+    // Granting on a machine never replaces the grant here, and find never answers with it.
+    expect(grants.find('key:spk_1', 'ws')?.id).toBe(here.id)
+    expect(grants.findOn('key:spk_1', 'ssh:build')?.id).toBe(there.id)
+    expect(grants.findOn('key:spk_1', 'ssh:other')).toBeUndefined()
+    // Narrowing renews the grant there; a view controller never gets more than view.
+    const narrowed = grants.grantOn(here, 'ssh:build', 'view')
+    expect(grants.findOn('key:spk_1', 'ssh:build')).toMatchObject({
+      id: narrowed.id,
+      access: 'view',
+    })
+    const viewer = grants.grant({ ...peer, peerId: 'key:spk_view', access: 'view' })
+    expect(grants.grantOn(viewer, 'ssh:build', 'full').access).toBe('view')
+    grants.revoke(narrowed.id)
+    expect(grants.findOn('key:spk_1', 'ssh:build')).toBeUndefined()
+    expect(grants.find('key:spk_1', 'ws')?.revokedAt).toBeUndefined()
+    // A file written before targets still reads, and a target that is not an SSH machine is refused.
+    writeFileSync(
+      grants.path,
+      JSON.stringify({
+        version: 1,
+        grants: [{ ...peer, id: 'old', grantedAt: '2026-12-01T00:00:00.000Z' }],
+        migrated: [],
+      })
+    )
+    expect(grants.find('key:spk_1', 'ws')?.target).toBeUndefined()
+    writeFileSync(
+      grants.path,
+      JSON.stringify({
+        version: 1,
+        grants: [{ ...peer, id: 'old', grantedAt: 'x', target: 'direct:abc' }],
+        migrated: [],
+      })
+    )
+    expect(() => grants.list()).toThrow(ControlGrantStoreError)
+  })
+
+  test('carries live full controllers onto the SSH machines already added, once', () => {
+    let at = '2026-12-02T10:00:00.000Z'
+    const grants = store(() => new Date(at))
+    const full = grants.grant(peer)
+    grants.grant({ ...peer, peerId: 'key:spk_view', access: 'view' })
+    grants.revoke(grants.grant({ ...peer, peerId: 'key:spk_gone' }).id)
+    // A controller kept by another store (adea serve's) is carried in too.
+    const served = { ...full, id: 'served', peerId: 'key:spk_serve', via: 'direct' as const }
+    at = '2026-12-02T11:00:00.000Z'
+    expect(grants.migrateTargets([served], ['ssh:build', 'ssh:gpu'])).toBe(4)
+    expect(grants.migrated(SSH_TARGETS_MIGRATION)).toBe(true)
+    expect(grants.findOn('key:spk_1', 'ssh:gpu')).toMatchObject({
+      migrated: true,
+      access: 'full',
+      grantedAt: at,
+    })
+    expect(grants.findOn('key:spk_serve', 'ssh:build')?.via).toBe('direct')
+    expect(grants.findOn('key:spk_view', 'ssh:build')).toBeUndefined()
+    expect(grants.findOn('key:spk_gone', 'ssh:build')).toBeUndefined()
+    // Never again: a machine or controller added later starts with no reach.
+    const later = grants.grant({ ...peer, peerId: 'key:spk_new' })
+    expect(grants.migrateTargets([later], ['ssh:new'])).toBe(0)
+    expect(grants.findOn('key:spk_1', 'ssh:new')).toBeUndefined()
+    expect(grants.findOn('key:spk_new', 'ssh:build')).toBeUndefined()
   })
 
   test('a file that does not parse is refused, never replaced', () => {
@@ -386,5 +460,95 @@ describe('control gate', () => {
       code: 'CONTROL_GRANTS_UNAVAILABLE',
     })
     expect(await gate(command(k.own.keyId))).toBeUndefined()
+  })
+})
+
+describe('grants on SSH machines, as the window manages them', () => {
+  const scope = {
+    accountId: 'local',
+    workspaceId: 'local',
+    runtimeNodeId: 'n',
+  } as unknown as DevCommand['scope']
+
+  function links() {
+    let at = Date.parse('2026-12-02T10:00:00.000Z')
+    const now = () => new Date((at += 1_000))
+    const dir = mkdtempSync(join(tmpdir(), 'adea-grants-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const own = createControlGrantStore({ path: controlGrantsPath(dir), now })
+    const sources = [{ store: own, revoke: async (grant: ControlGrant) => own.revoke(grant.id) }]
+    const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
+    registerControlLinksRuntime({
+      authority: {
+        registerCommandProvider: (operation, handler) => {
+          providers.set(operation, handler as (command: DevCommand) => Promise<unknown>)
+        },
+      },
+      scope,
+      grants: sources,
+      sshMachines: async () => ['build'],
+    })
+    const call = (operation: string, body: Record<string, unknown>) =>
+      providers.get(operation)!({ scope, body } as DevCommand) as Promise<any>
+    return { own, sources, call }
+  }
+
+  test('gives, narrows and revokes a controller’s access to one SSH machine', async () => {
+    const { own, sources, call } = links()
+    const mac = own.grant({ ...peer, peerId: 'device:mac', peerLabel: 'Mac', via: 'account' })
+    const set = await call('dev.machine.grantSet', {
+      grantId: mac.id,
+      target: 'ssh:build',
+      access: 'view',
+    })
+    expect(decodeMachineControlGrant(set)).toMatchObject({
+      target: 'ssh:build',
+      access: 'view',
+      controllerGrantId: mac.id,
+    })
+    // This machine's list is as it was; the SSH machine's lists its controllers' grants there.
+    expect((await call('dev.machine.grantList', {})).items.map((g: any) => g.id)).toEqual([mac.id])
+    const there = await call('dev.machine.grantList', { target: 'ssh:build' })
+    expect(there.items).toEqual([set])
+    expect(sshTargetAccess(sources, 'device:mac', 'ssh:build')).toBe('view')
+    await call('dev.machine.grantSet', { grantId: mac.id, target: 'ssh:build', access: 'full' })
+    expect(sshTargetAccess(sources, 'device:mac', 'ssh:build')).toBe('full')
+    // Only machines this computer added, and only grants on this machine, can be named.
+    await expect(
+      call('dev.machine.grantSet', { grantId: mac.id, target: 'ssh:gone', access: 'full' })
+    ).rejects.toMatchObject({ code: 'not_found' })
+    await expect(
+      call('dev.machine.grantSet', { grantId: set.id, target: 'ssh:build', access: 'full' })
+    ).rejects.toMatchObject({ code: 'not_found' })
+    // Off is a revoke of the grant there.
+    const current = (await call('dev.machine.grantList', { target: 'ssh:build' })).items[0]
+    await call('dev.machine.grantRevoke', { id: current.id })
+    expect((await call('dev.machine.grantList', { target: 'ssh:build' })).items).toEqual([])
+    expect(sshTargetAccess(sources, 'device:mac', 'ssh:build')).toBeUndefined()
+  })
+
+  test('a view controller cannot be given full there; a revoked one loses its machines', async () => {
+    const { own, sources, call } = links()
+    const viewer = own.grant({ ...peer, peerId: 'key:view', access: 'view' })
+    await expect(
+      call('dev.machine.grantSet', { grantId: viewer.id, target: 'ssh:build', access: 'full' })
+    ).rejects.toMatchObject({ code: 'invalid_state' })
+    const mac = own.grant({ ...peer, peerId: 'device:mac' })
+    await call('dev.machine.grantSet', { grantId: mac.id, target: 'ssh:build', access: 'full' })
+    await call('dev.machine.grantRevoke', { id: mac.id })
+    expect(own.findOn('device:mac', 'ssh:build')).toBeUndefined()
+    // Approved again later, it starts with no reach there.
+    own.grant({ ...peer, peerId: 'device:mac' })
+    expect(sshTargetAccess(sources, 'device:mac', 'ssh:build')).toBeUndefined()
+  })
+
+  test('a grant there counts only while the one here it was made from is the live one', () => {
+    const { own, sources } = links()
+    const mac = own.grant({ ...peer, peerId: 'device:mac' })
+    own.grantOn(mac, 'ssh:build', 'full')
+    expect(sshTargetAccess(sources, 'device:mac', 'ssh:build')).toBe('full')
+    // Approved again (a revocation another process made, then a new approval): no reach.
+    own.grant({ ...peer, peerId: 'device:mac' })
+    expect(sshTargetAccess(sources, 'device:mac', 'ssh:build')).toBeUndefined()
   })
 })

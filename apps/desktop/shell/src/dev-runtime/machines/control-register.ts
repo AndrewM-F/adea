@@ -1,11 +1,16 @@
-// dev.machine.grantList, grantRevoke and linkList (adea#313): who can control this machine, and
-// the machines this app controls.
+// dev.machine.grantList, grantRevoke, grantSet and linkList (adea#313): who can control this
+// machine, who can use each of its SSH machines through it, and the machines this app controls.
 //
 // Grants come from two stores on this machine: the desktop app's own (account grants, recorded by
 // the relay keyring work) and, when one runs here, `adea serve`'s (its direct pairings). Each
 // store has one writer: the desktop revokes its own grants directly, and asks serve to revoke one
 // of its grants through the same request file `adea sessions revoke` writes, so serve also takes
 // the key out of its signed keyring.
+//
+// Grants on SSH machines (`target`) are always the desktop app's own: this app holds the SSH key
+// and runs the work, so it is the one that checks them (peer-host.ts), whichever route the
+// controller came in by. A target grant counts only while its controller still holds the live
+// grant on this machine it was made from, and not one approved again since.
 import type {
   DevCommand,
   DevError,
@@ -14,13 +19,16 @@ import type {
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import { sshFolderHostId } from '../../../../../../packages/types/src/machine-host'
 import { requestRelayRevocation } from '../../cli/state'
 import {
   controlGrantsPath,
   ControlGrantStoreError,
   createControlGrantStore,
+  isSshTarget,
   type ControlGrant,
   type ControlGrantStore,
+  type SshTarget,
 } from '../../pi-device/control-grants'
 import type { DirectMachines } from '../../pi-device/direct-machines'
 import type { ChannelAuthority } from '../channel/authority'
@@ -80,8 +88,47 @@ function sameScope(left: Scope, right: Scope): boolean {
   )
 }
 
+/**
+ * The live grant on this machine a target grant extends: the same peer's, granted no later than
+ * it. A controller approved again after the target grant was made starts with no SSH reach.
+ */
+function controllerOf(
+  grants: readonly ControlGrant[],
+  target: ControlGrant
+): ControlGrant | undefined {
+  return grants
+    .filter(
+      (grant) =>
+        grant.peerId === target.peerId &&
+        grant.target === undefined &&
+        grant.revokedAt === undefined &&
+        grant.grantedAt <= target.grantedAt
+    )
+    .at(-1)
+}
+
+/**
+ * What a peer may do on one SSH machine through this one: the narrower of its grant there and its
+ * grant here; undefined when it holds no live grant there, or its grant here is gone or newer.
+ */
+export function sshTargetAccess(
+  sources: readonly ControlGrantSource[],
+  peerId: string,
+  target: SshTarget
+): ControlGrant['access'] | undefined {
+  const own = sources[0]?.store
+  const grant = own?.findOn(peerId, target)
+  if (!grant) return undefined
+  const controller = controllerOf(
+    sources.flatMap((source) => source.store.list()),
+    grant
+  )
+  if (!controller) return undefined
+  return controller.access === 'full' && grant.access === 'full' ? 'full' : 'view'
+}
+
 /** The window's view of a grant: no workspace or peer key ids. */
-function summary(grant: ControlGrant): MachineControlGrant {
+function summary(grant: ControlGrant, controllerGrantId?: string): MachineControlGrant {
   return {
     id: grant.id,
     peerLabel: grant.peerLabel,
@@ -94,6 +141,8 @@ function summary(grant: ControlGrant): MachineControlGrant {
     direction: grant.direction,
     via: grant.via,
     grantedAt: grant.grantedAt,
+    ...(grant.target ? { target: grant.target } : {}),
+    ...(controllerGrantId ? { controllerGrantId } : {}),
     ...(grant.migrated ? { migrated: true as const } : {}),
     ...(grant.revokedAt ? { revokedAt: grant.revokedAt } : {}),
   }
@@ -102,8 +151,11 @@ function summary(grant: ControlGrant): MachineControlGrant {
 export function registerControlLinksRuntime(input: {
   authority: Pick<ChannelAuthority, 'registerCommandProvider'>
   scope: Scope
+  /** The app's own store first: it holds every grant on an SSH machine. */
   grants: readonly ControlGrantSource[]
   direct?: DirectMachines
+  /** The SSH machines this computer has added, by name; absent, none can be granted. */
+  sshMachines?: () => Promise<readonly string[]>
   now?: () => number
 }): readonly DevOperation[] {
   const now = input.now ?? Date.now
@@ -123,14 +175,32 @@ export function registerControlLinksRuntime(input: {
     }
   }
 
+  const targetOf = (value: string): SshTarget => {
+    if (!isSshTarget(value)) throw devError('not_found', 'no SSH machine has that id')
+    return value
+  }
+  /** A target grant as the window sees it: with its controller's id, while it still counts. */
+  const targetSummary = (grants: readonly ControlGrant[], grant: ControlGrant) => {
+    const controller = controllerOf(grants, grant)
+    return summary(grant, controller?.id)
+  }
+
   const handlers: Partial<Record<DevOperation, (command: DevCommand) => Promise<unknown>>> = {
     'dev.machine.grantList': async (command) => {
       requireScope(command)
-      devOperationDecoders['dev.machine.grantList'].request(command.body)
+      const body = devOperationDecoders['dev.machine.grantList'].request(command.body)
+      const all = listAll().map(({ grant }) => grant)
+      // Without a target: who can control this machine, as before targets. With one: the live
+      // grants on that SSH machine whose controller still holds this machine's grant.
+      const target = body.target === undefined ? undefined : targetOf(body.target as string)
+      const items = target
+        ? all
+            .filter((grant) => grant.target === target && grant.revokedAt === undefined)
+            .map((grant) => targetSummary(all, grant))
+            .filter((grant) => grant.controllerGrantId !== undefined)
+        : all.filter((grant) => grant.target === undefined).map((grant) => summary(grant))
       return {
-        items: listAll()
-          .map(({ grant }) => summary(grant))
-          .toSorted((a, b) => a.grantedAt.localeCompare(b.grantedAt)),
+        items: items.toSorted((a, b) => a.grantedAt.localeCompare(b.grantedAt)),
         observedAt: new Date(now()).toISOString(),
       }
     },
@@ -140,7 +210,43 @@ export function registerControlLinksRuntime(input: {
       const found = listAll().find(({ grant }) => grant.id === body.id)
       if (!found) throw devError('not_found', 'no grant has that id')
       if (found.grant.revokedAt) return summary(found.grant)
-      return summary(await found.source.revoke(found.grant))
+      const revoked = await found.source.revoke(found.grant)
+      // A controller revoked here loses its SSH machines too, so approving it again later never
+      // brings back reach it was given before.
+      if (found.grant.target === undefined && revoked.revokedAt) {
+        const own = input.grants[0]!.store
+        for (const grant of own.list())
+          if (grant.target && grant.peerId === revoked.peerId && grant.revokedAt === undefined)
+            own.revoke(grant.id)
+      }
+      return summary(revoked)
+    },
+    'dev.machine.grantSet': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.grantSet'].request(command.body)
+      // The decoder checked both: a bounded string, and full or view.
+      const target = targetOf(body.target as string)
+      const access = body.access as ControlGrant['access']
+      const names = await input.sshMachines?.().catch(() => undefined)
+      if (!names)
+        throw devError('unavailable', 'SSH machines are not available on this computer', true)
+      if (!names.some((name) => sshFolderHostId(name) === target))
+        throw devError('not_found', 'no SSH machine has that id')
+      const controller = listAll().find(({ grant }) => grant.id === body.grantId)?.grant
+      if (!controller || controller.target !== undefined)
+        throw devError('not_found', 'no grant has that id')
+      if (controller.revokedAt) throw devError('invalid_state', 'that access was revoked')
+      if (controller.access === 'view' && access === 'full')
+        throw devError('invalid_state', 'it can only view this machine')
+      let granted: ControlGrant
+      try {
+        granted = input.grants[0]!.store.grantOn(controller, target, access)
+      } catch (error) {
+        if (error instanceof ControlGrantStoreError)
+          throw devError('corrupt_state', 'the control grants file cannot be read')
+        throw error
+      }
+      return summary(granted, controller.id)
     },
     'dev.machine.linkList': async (command) => {
       requireScope(command)
