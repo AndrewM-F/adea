@@ -30,8 +30,10 @@ import {
   type Component,
 } from 'solid-js'
 
+import { APP_VIEW_ATTRIBUTE } from './app-stylesheet'
 import type { AppDefinition, AppViewLoader } from './define'
 import { AppHostProvider, type AppHost } from './host'
+import type { RegisteredApp } from './registry'
 
 export type AppRegionName = 'main' | 'sidebar' | 'utilities'
 
@@ -95,6 +97,7 @@ export type AppViewProps = Readonly<{
  * frame down with it, so one broken app never breaks the shell.
  */
 export function AppView(props: AppViewProps) {
+  const installed = () => (props.app as Partial<RegisteredApp>).origin === 'installed'
   const state = (): Loaded =>
     props.load ? viewState(props.load)[0]() : { failure: `it has no ${props.view} view` }
   onSettled(() => {
@@ -111,7 +114,17 @@ export function AppView(props: AppViewProps) {
             keyed
             fallback={props.loading?.() ?? <LoadingBar label={`Loading ${props.app.name}`} />}
           >
-            {(component) => createComponent(component, {})}
+            {(component) =>
+              installed() ? (
+                // An installed app's stylesheet is scoped to this element (app-stylesheet.ts);
+                // `display: contents` keeps it out of the layout.
+                <div class="contents" {...{ [APP_VIEW_ATTRIBUTE]: props.app.id }}>
+                  {createComponent(component, {})}
+                </div>
+              ) : (
+                createComponent(component, {})
+              )
+            }
           </Show>
         }
       >

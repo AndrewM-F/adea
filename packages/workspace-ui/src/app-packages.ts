@@ -172,6 +172,27 @@ const PERMISSION_COPY: Readonly<Record<string, string>> = {
   'clipboard-read': 'Read the clipboard',
 }
 
+/**
+ * What full access means for an app Adea hasn't checked: its view runs inside Adea's own window
+ * and its sidecar runs as the user, so the permissions it lists limit only what Adea hands it.
+ */
+export const APP_PACKAGE_FULL_ACCESS_COPY =
+  'Each one runs inside Adea with your access: it can read your files, run commands and use the network.'
+
+/**
+ * The badge an installed app's App Library tile carries, from the source it came from: none for
+ * a verified app from an official source.
+ */
+export function appPackageBadge(
+  app: Pick<AppPackage, 'source' | 'verified'>,
+  sources: AppPackagesState['sources']
+): string | undefined {
+  const kind = sources.find((source) => source.id === app.source)?.kind
+  if (kind === 'community') return 'Community'
+  if (kind === 'third-party') return 'Third-party'
+  return app.verified ? undefined : 'Unverified'
+}
+
 /** Plain copy for one permission. */
 export function appPermissionCopy(permission: AppPackagePermission): string {
   if (permission.startsWith('network:')) return `Connect to ${permission.slice('network:'.length)}`

@@ -2,11 +2,16 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
-import { Download, Package } from '@lucide/solid'
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { ArrowDownToLine, Download, Info, Link, Package, Trash2 } from '@lucide/solid'
+import { type JSX } from '@solidjs/web'
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
 import {
+  APP_PACKAGE_FULL_ACCESS_COPY,
+  appPackageBadge,
   appPackageFailureCopy,
   appPermissionCopy,
   formatAppSize,
@@ -40,19 +45,95 @@ function caption(app: AppPackage): string {
   return app.available ? formatAppSize(app.available.bytes) : 'Not available'
 }
 
-/** What the consent step is about: a catalog app, or a staged link or folder package. */
+/** What the install dialog is about: a catalog app, or a staged link or folder package. */
 type Consent = Readonly<{ app: AppPackage; token?: string }>
 
+/** What the App Library grid can ask of this section for an installed app's tile. */
+export type AppPackagesControls = Readonly<{
+  uninstall(id: string): void
+  update(id: string): void
+}>
+
 /**
- * The App Library's installable apps: what the owner's app sources offer, with Install (after
- * reading what the app asks for), Update and Uninstall, and an entry to install from a link or a
- * local folder. There is no review: an app from a source that doesn't sign is labelled Unverified
- * and its consent step says it runs with full access. The catalogs are read when this section
- * first renders, never at startup.
+ * What an installed app's tile in the App Library grid adds: the badge for where it came from
+ * (none for an official app), or its Update and Uninstall buttons.
+ */
+export function InstalledAppTileExtras(props: {
+  part: 'badge' | 'actions'
+  app: AppPackage
+  sources: AppPackagesState['sources']
+  controls: AppPackagesControls
+}) {
+  const badge = () => appPackageBadge(props.app, props.sources)
+  return (
+    <Show
+      when={props.part === 'actions'}
+      fallback={
+        <Show when={badge()}>
+          {(label) => (
+            <Badge variant="outline" size="sm" data-app-badge="">
+              {label()}
+            </Badge>
+          )}
+        </Show>
+      }
+    >
+      <Show when={props.app.updateAvailable}>
+        <ActionButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`Update ${props.app.name}`}
+          tooltip={`Update ${props.app.name}`}
+          onClick={() => props.controls.update(props.app.id)}
+        >
+          <ArrowDownToLine aria-hidden="true" />
+        </ActionButton>
+      </Show>
+      <ActionButton
+        variant="ghost"
+        size="icon-xs"
+        aria-label={`Uninstall ${props.app.name}`}
+        tooltip={`Uninstall ${props.app.name}`}
+        onClick={() => props.controls.uninstall(props.app.id)}
+      >
+        <Trash2 aria-hidden="true" />
+      </ActionButton>
+    </Show>
+  )
+}
+
+const DISCOVERY_SECTIONS = [
+  {
+    kind: 'community',
+    title: 'Community',
+    about: "Ported from open-source plugins, under their authors' licenses. Nobody reviews them.",
+  },
+  {
+    kind: 'third-party',
+    title: 'Third-party',
+    about: "Published in their authors' repositories. Nobody reviews them.",
+  },
+] as const
+
+/**
+ * The App Library's installable apps: what the owner's app sources offer and nothing else. An app
+ * leaves these lists once it is installed and loaded, since it is then a tile in the Library's own
+ * grid, where it is updated and uninstalled (`controls`). Install opens a dialog with everything
+ * the app asks for; Install from link takes a catalog or package link, or a local folder. There is
+ * no review: an app from a source that doesn't sign is labelled Unverified and its dialog says what
+ * full access means. The catalogs are read when this section first renders, never at startup.
  */
 export function AppPackagesSection(props: {
   service: AppPackagesLibraryService
   search: string
+  /** False while the Library shows only enabled apps: dialogs and messages still work. */
+  listed?: boolean
+  /** The app is loaded in this window, so it is a tile in the Library's grid. */
+  isLoaded?(id: string): boolean
+  /** Every new state, for the grid's badges and actions. */
+  onState?(state: AppPackagesState): void
+  /** Hands the grid the actions for installed apps' tiles. */
+  controls?(controls: AppPackagesControls): void
   /** An app was installed or updated and is loaded in this window. */
   onInstalled?(id: string): void
   onUninstalled?(id: string): void
@@ -64,8 +145,6 @@ export function AppPackagesSection(props: {
   const [linkOpen, setLinkOpen] = createSignal(false)
   const [link, setLink] = createSignal('')
   const [removing, setRemoving] = createSignal<AppPackage>()
-  /** The app the last Install, Update or Uninstall was for: its messages show below its grid. */
-  const [lastActed, setLastActed] = createSignal<AppPackage>()
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
   let poll: ReturnType<typeof setInterval> | undefined
@@ -75,12 +154,28 @@ export function AppPackagesSection(props: {
   }
   onCleanup(stopPolling)
 
+  createEffect(state, (next) => {
+    if (next) props.onState?.(next)
+  })
+
   onSettled(() => {
     void props.service.refresh().then(
       (next) => setState(next),
       () => setUnreadable(true)
     )
+    props.controls?.({
+      uninstall: (id) => {
+        const app = findApp(id)
+        if (app?.installed) setRemoving(app)
+      },
+      update: (id) => {
+        const app = findApp(id)
+        if (app?.updateAvailable) void update(app)
+      },
+    })
   })
+
+  const findApp = (id: string) => state()?.apps.find((app) => app.id === id)
 
   async function run(
     id: string,
@@ -129,7 +224,7 @@ export function AppPackagesSection(props: {
     setConsent(undefined)
     if (token !== undefined) void props.service.discardStaged(token).catch(() => undefined)
   }
-  /** Reads a link or a picked folder; a package opens the consent step, a catalog is listed. */
+  /** Reads a link or a picked folder; a package opens the install dialog, a catalog is listed. */
   async function stage(action: () => Promise<AppPackagePreview | 'source' | undefined>) {
     if (busy()) return
     cancelConsent()
@@ -187,39 +282,75 @@ export function AppPackagesSection(props: {
     )
 
   const query = () => props.search.trim().toLowerCase()
+  /**
+   * What the lists show: apps to install, and installed ones that aren't in the grid (one that
+   * failed to load), so they can still be updated or removed.
+   */
   const apps = () =>
-    (state()?.apps ?? []).filter((app) =>
-      `${app.name} ${app.publisher} ${app.description}`.toLowerCase().includes(query())
+    (state()?.apps ?? []).filter(
+      (app) =>
+        !(app.installed && props.isLoaded?.(app.id)) &&
+        `${app.name} ${app.publisher} ${app.description}`.toLowerCase().includes(query())
     )
-  const discoverySections = [
-    {
-      kind: 'community',
-      title: 'Community',
-      description:
-        "Apps ported from open-source plugins, under their authors' licenses. Nobody reviews them, and each one runs with full access.",
-    },
-    {
-      kind: 'third-party',
-      title: 'Third-party',
-      description: "Apps published in their authors' repositories.",
-    },
-  ] as const
   const appSourceKind = (app: AppPackage) =>
     state()?.sources.find((source) => source.id === app.source)?.kind
   const official = () =>
     apps().filter(
-      (app) => !discoverySections.some((section) => section.kind === appSourceKind(app))
+      (app) => !DISCOVERY_SECTIONS.some((section) => section.kind === appSourceKind(app))
     )
   const unavailableSources = () =>
     (state()?.sources ?? []).filter((source) => source.status !== 'ready')
-  const stepSection = () => {
-    const target = consent()
-    if (target) return target.token === undefined ? appSourceKind(target.app) : undefined
-    const app = removing() ?? lastActed()
-    return app && appSourceKind(app)
-  }
+  const listed = () => props.listed !== false
+  const sectionShown = (kind: string) =>
+    listed() &&
+    (kind === 'official'
+      ? official().length > 0
+      : state()?.sources.some((source) => source.kind === kind && source.status === 'ready') ||
+        (kind === 'third-party' && apps().some((app) => appSourceKind(app) === kind)))
+  /**
+   * Install from link rides the Community heading (where outside apps are found), else the first
+   * section's, and stands alone when no section shows.
+   */
+  const linkHost = () =>
+    [...DISCOVERY_SECTIONS.map((section) => section.kind), 'official'].find(sectionShown)
 
-  const tile = (app: AppPackage, inCommunity: boolean) => (
+  const linkButton = () => (
+    <ActionButton
+      variant="outline"
+      size="sm"
+      class="ms-auto"
+      tooltip="Install an app or add a catalog from a link or a folder"
+      disabled={busy() !== undefined}
+      onClick={() => setLinkOpen(true)}
+    >
+      <Link aria-hidden="true" />
+      Install from link
+    </ActionButton>
+  )
+
+  const sectionHeading = (input: { id: string; title: string; about?: string; kind: string }) => (
+    <div class="flex items-center gap-1">
+      <Heading as="h2" size="section" id={input.id}>
+        {input.title}
+      </Heading>
+      <Show when={input.about}>
+        {(about) => (
+          <ActionButton
+            variant="ghost"
+            size="icon-xs"
+            aria-label={`About ${input.title} apps`}
+            tooltip={`${about()} ${APP_PACKAGE_FULL_ACCESS_COPY}`}
+            data-app-packages-about={input.kind}
+          >
+            <Info aria-hidden="true" />
+          </ActionButton>
+        )}
+      </Show>
+      <Show when={linkHost() === input.kind}>{linkButton()}</Show>
+    </div>
+  )
+
+  const tile = (app: AppPackage, inDiscovery: boolean) => (
     <div
       class="workspace-app-library__tile"
       data-app-package={app.id}
@@ -273,10 +404,7 @@ export function AppPackagesSection(props: {
             aria-label={`Install ${app.name}`}
             tooltip={app.description}
             disabled={busy() !== undefined}
-            onClick={() => {
-              setLastActed(app)
-              setConsent({ app })
-            }}
+            onClick={() => setConsent({ app })}
           >
             <Download aria-hidden="true" />
           </ActionButton>
@@ -284,8 +412,8 @@ export function AppPackagesSection(props: {
       </div>
       <span class="workspace-app-library__tile-name">{app.name}</span>
       <span class="workspace-app-library__tile-caption">{caption(app)}</span>
-      {/* The Community heading says once that its apps are unreviewed, not on every tile. */}
-      <Show when={!app.verified && !inCommunity}>
+      {/* A discovery heading says once that its apps are unreviewed, not on every tile. */}
+      <Show when={!app.verified && !inDiscovery}>
         <span class="workspace-app-library__tile-caption" data-unverified="">
           Unverified
         </span>
@@ -297,10 +425,7 @@ export function AppPackagesSection(props: {
               size="sm"
               variant="ghost"
               disabled={busy() !== undefined}
-              onClick={() => {
-                setLastActed(app)
-                void update(app)
-              }}
+              onClick={() => void update(app)}
             >
               Update
             </Button>
@@ -309,10 +434,7 @@ export function AppPackagesSection(props: {
             size="sm"
             variant="ghost"
             disabled={busy() !== undefined}
-            onClick={() => {
-              setLastActed(app)
-              setRemoving(app)
-            }}
+            onClick={() => setRemoving(app)}
           >
             Uninstall
           </Button>
@@ -321,235 +443,257 @@ export function AppPackagesSection(props: {
     </div>
   )
 
-  /** Messages, and the consent or uninstall step, shown below the grid they belong to. */
-  const steps = () => (
-    <>
-      <Show when={failure()}>
-        {(message) => (
-          <Text variant="caption" role="alert">
-            {message()}
-          </Text>
-        )}
-      </Show>
-      <Show when={notice()}>
-        {(message) => (
-          <Text variant="caption" role="status">
-            {message()}
-          </Text>
-        )}
-      </Show>
-
-      <Show when={consent()} keyed>
-        {({ app, token }) => (
-          <div class="flex max-w-4xl flex-col gap-2" data-step="consent">
-            <Text variant="label">
-              {app.name} {app.available?.version} by {app.publisher}
-              {app.available ? `, ${formatAppSize(app.available.bytes)}` : ''}
-            </Text>
-            <Text variant="caption">{app.description}</Text>
-            <Show when={app.origin}>
-              {(origin) => <Text variant="caption">From {origin()}</Text>}
-            </Show>
-            <Show when={!app.verified}>
-              <Alert variant="warning" role="alert" data-unverified-warning="">
-                <AlertTitle>Unverified app</AlertTitle>
-                <AlertDescription>
-                  It runs with full access to Adea and this computer. Adea has not checked it.
-                  Install it only if you trust where it came from.
-                </AlertDescription>
-              </Alert>
-            </Show>
-            <Show
-              when={app.permissions.length > 0}
-              fallback={<Text variant="caption">It asks for no permissions.</Text>}
-            >
-              <Text variant="caption">It will be able to:</Text>
-              <ul class="list-disc ps-5" aria-label={`${app.name} permissions`}>
-                <For each={app.permissions}>
-                  {(permission) => (
-                    <li>
-                      <Text variant="caption">{appPermissionCopy(permission)}</Text>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-            <div class="flex gap-2">
-              <Button
-                size="sm"
-                disabled={busy() !== undefined}
-                onClick={() => void install({ app, token })}
-              >
-                Install
-              </Button>
-              <Button size="sm" variant="ghost" onClick={cancelConsent}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-        )}
-      </Show>
-
-      <Show when={removing()} keyed>
-        {(app) => (
-          <div class="flex max-w-4xl flex-col gap-2" data-step="uninstall">
-            <Text variant="label">Uninstall {app.name}?</Text>
-            <div class="flex gap-2">
-              <Button
-                size="sm"
-                disabled={busy() !== undefined}
-                onClick={() => void uninstall(app, true)}
-              >
-                Uninstall, keep data
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={busy() !== undefined}
-                onClick={() => void uninstall(app, false)}
-              >
-                Uninstall and delete data
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setRemoving(undefined)}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-        )}
-      </Show>
-    </>
+  const grid = (list: readonly AppPackage[], inDiscovery: boolean): JSX.Element => (
+    <div class="workspace-app-library__grid">
+      <For each={list}>{(app) => tile(app, inDiscovery)}</For>
+    </div>
   )
 
   return (
     <div class="flex flex-col gap-8" data-app-packages="">
-      <section class="flex flex-col gap-3" aria-labelledby="workspace-app-library-get-more">
-        <Heading as="h2" size="section" id="workspace-app-library-get-more">
-          Get more apps
-        </Heading>
-        <Show when={unreadable()}>
-          <Text variant="caption" role="alert">
-            Couldn't read your app sources.
-          </Text>
-        </Show>
-        <Show when={state() && apps().length === 0 && !unreadable()}>
-          <Text variant="caption">
-            No apps to install{query() ? ' match this search' : ' yet'}.
-          </Text>
-        </Show>
-        <Show when={official().length > 0}>
-          <div class="workspace-app-library__grid">
-            <For each={official()}>{(app) => tile(app, false)}</For>
-          </div>
-        </Show>
-        <Show when={!discoverySections.some((section) => section.kind === stepSection())}>
-          {steps()}
-        </Show>
-        <Show when={!linkOpen()}>
-          <div>
-            <Button size="sm" variant="ghost" onClick={() => setLinkOpen(true)}>
-              Install from link or folder
-            </Button>
-          </div>
-        </Show>
-        <Show when={linkOpen()}>
-          <form
-            class="flex max-w-4xl flex-wrap items-center gap-2"
-            data-step="link"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void addLink()
-            }}
-          >
-            <Input
-              aria-label="App or catalog link"
-              class="min-w-0 flex-1"
-              type="url"
-              autocomplete="off"
-              spellcheck={false}
-              placeholder="https://"
-              value={link()}
-              disabled={busy() !== undefined}
-              onInput={(event) => setLink(event.currentTarget.value)}
-            />
-            <Button type="submit" size="sm" disabled={busy() !== undefined || !link().trim()}>
-              Add
-            </Button>
-            <Show when={props.service.stageFolder}>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy() !== undefined}
-                onClick={() => void pickFolder()}
-              >
-                Choose folder
-              </Button>
-            </Show>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setLinkOpen(false)}>
-              Cancel
-            </Button>
-          </form>
-        </Show>
+      <Show
+        when={
+          unreadable() ||
+          failure() ||
+          notice() ||
+          (state()?.revoked.length ?? 0) > 0 ||
+          unavailableSources().length > 0 ||
+          (listed() && state() && apps().length === 0 && query()) ||
+          (listed() && state() && !linkHost())
+        }
+      >
+        <div class="flex flex-col gap-1" data-app-packages-messages="">
+          <Show when={unreadable()}>
+            <Text variant="caption" role="alert">
+              Couldn't read your app sources.
+            </Text>
+          </Show>
+          <Show when={failure()}>
+            {(message) => (
+              <Text variant="caption" role="alert">
+                {message()}
+              </Text>
+            )}
+          </Show>
+          <Show when={notice()}>
+            {(message) => (
+              <Text variant="caption" role="status">
+                {message()}
+              </Text>
+            )}
+          </Show>
+          <For each={state()?.revoked ?? []}>
+            {(entry) => (
+              <Text variant="caption" role="status">
+                {entry.removedByAdea
+                  ? `Adea removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
+                  : `${entry.id} was removed by its publisher: ${entry.reason}. Its data was kept.`}
+              </Text>
+            )}
+          </For>
+          <For each={unavailableSources()}>
+            {(source) => (
+              <Text variant="caption">
+                {source.name} {SOURCE_COPY[source.status] ?? source.status}.
+              </Text>
+            )}
+          </For>
+          <Show when={listed() && state() && apps().length === 0 && query()}>
+            <Text variant="caption">No apps to install match this search.</Text>
+          </Show>
+          <Show when={listed() && state() && !linkHost()}>
+            <div class="flex">{linkButton()}</div>
+          </Show>
+        </div>
+      </Show>
 
-        <For each={state()?.revoked ?? []}>
-          {(entry) => (
-            <Text variant="caption" role="status">
-              {entry.removedByAdea
-                ? `Adea removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
-                : `${entry.id} was removed by its publisher: ${entry.reason}. Its data was kept.`}
-            </Text>
-          )}
-        </For>
-        <For each={unavailableSources()}>
-          {(source) => (
-            <Text variant="caption">
-              {source.name} {SOURCE_COPY[source.status] ?? source.status}.
-            </Text>
-          )}
-        </For>
-      </section>
-      <For each={discoverySections}>
+      <Show when={sectionShown('official')}>
+        <section class="flex flex-col gap-3" aria-labelledby="workspace-app-library-official">
+          {sectionHeading({
+            id: 'workspace-app-library-official',
+            title: 'From Adea',
+            kind: 'official',
+          })}
+          {grid(official(), false)}
+        </section>
+      </Show>
+
+      <For each={DISCOVERY_SECTIONS}>
         {(section) => {
           const listings = () => apps().filter((app) => appSourceKind(app) === section.kind)
           const headingId = `workspace-app-library-${section.kind}`
           return (
-            <Show
-              when={
-                state()?.sources.some(
-                  (source) => source.kind === section.kind && source.status === 'ready'
-                ) ||
-                (section.kind === 'third-party' && listings().length > 0)
-              }
-            >
+            <Show when={sectionShown(section.kind)}>
               <section
                 class="flex flex-col gap-3"
                 aria-labelledby={headingId}
                 data-app-packages-community={section.kind === 'community' ? '' : undefined}
               >
-                <div class="flex flex-col gap-1">
-                  <Heading as="h2" size="section" id={headingId}>
-                    {section.title}
-                  </Heading>
-                  <Text variant="caption">{section.description}</Text>
-                </div>
+                {sectionHeading({
+                  id: headingId,
+                  title: section.title,
+                  about: section.about,
+                  kind: section.kind,
+                })}
                 <Show
                   when={listings().length > 0}
                   fallback={
                     <Text variant="caption">
-                      No {section.kind} apps{query() ? ' match this search' : ' yet'}.
+                      No {section.kind} apps to install{query() ? ' match this search' : ''}.
                     </Text>
                   }
                 >
-                  <div class="workspace-app-library__grid">
-                    <For each={listings()}>{(app) => tile(app, section.kind === 'community')}</For>
-                  </div>
+                  {grid(listings(), true)}
                 </Show>
-                <Show when={stepSection() === section.kind}>{steps()}</Show>
               </section>
             </Show>
           )
         }}
       </For>
+
+      <Show when={consent()} keyed>
+        {({ app, token }) => (
+          <ModalDialog
+            open
+            onClose={cancelConsent}
+            title={`Install ${app.name}?`}
+            size="fit"
+            class="max-w-lg"
+            footer={
+              <>
+                <Button variant="ghost" onClick={cancelConsent}>
+                  Cancel
+                </Button>
+                <Button
+                  disabled={busy() !== undefined}
+                  onClick={() => void install({ app, token })}
+                >
+                  Install
+                </Button>
+              </>
+            }
+          >
+            <div class="flex flex-col gap-3" data-step="consent">
+              <div class="flex flex-col gap-1">
+                <Text variant="label">
+                  {app.name} {app.available?.version} by {app.publisher}
+                  {app.available ? `, ${formatAppSize(app.available.bytes)}` : ''}
+                </Text>
+                <Text variant="caption">{app.description}</Text>
+                <Show when={app.origin}>
+                  {(origin) => <Text variant="caption">From {origin()}</Text>}
+                </Show>
+              </div>
+              <Show when={!app.verified}>
+                <Alert variant="warning" role="alert" data-unverified-warning="">
+                  <AlertTitle>Unverified app</AlertTitle>
+                  <AlertDescription>
+                    It runs inside Adea with your access: it can read your files, run commands and
+                    use the network. What it lists below is what it says it needs, not a limit.
+                    Install it only if you trust where it came from.
+                  </AlertDescription>
+                </Alert>
+              </Show>
+              <Show
+                when={app.permissions.length > 0}
+                fallback={<Text variant="caption">It asks for no permissions.</Text>}
+              >
+                <div class="flex flex-col gap-1">
+                  <Text variant="caption">It will be able to:</Text>
+                  <ul class="list-disc ps-5" aria-label={`${app.name} permissions`}>
+                    <For each={app.permissions}>
+                      {(permission) => (
+                        <li>
+                          <Text variant="caption">{appPermissionCopy(permission)}</Text>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </div>
+              </Show>
+            </div>
+          </ModalDialog>
+        )}
+      </Show>
+
+      <Show when={removing()} keyed>
+        {(app) => (
+          <ModalDialog
+            open
+            onClose={() => setRemoving(undefined)}
+            title={`Uninstall ${app.name}?`}
+            size="fit"
+            class="max-w-lg"
+            footer={
+              <>
+                <Button variant="ghost" onClick={() => setRemoving(undefined)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy() !== undefined}
+                  onClick={() => void uninstall(app, true)}
+                >
+                  Uninstall, keep data
+                </Button>
+                <Button
+                  variant="destructive"
+                  disabled={busy() !== undefined}
+                  onClick={() => void uninstall(app, false)}
+                >
+                  Uninstall and delete data
+                </Button>
+              </>
+            }
+          >
+            <Text variant="caption" data-step="uninstall">
+              Keeping its data lets a reinstall pick up where it left off.
+            </Text>
+          </ModalDialog>
+        )}
+      </Show>
+
+      <ModalDialog
+        open={linkOpen()}
+        onClose={() => setLinkOpen(false)}
+        title="Install from link"
+        class="max-w-lg"
+      >
+        <form
+          class="flex flex-wrap items-center gap-2"
+          data-step="link"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void addLink()
+          }}
+        >
+          <Input
+            aria-label="App or catalog link"
+            class="min-w-0 flex-1"
+            type="url"
+            autocomplete="off"
+            spellcheck={false}
+            placeholder="https://"
+            value={link()}
+            disabled={busy() !== undefined}
+            onInput={(event) => setLink(event.currentTarget.value)}
+          />
+          <Button type="submit" size="sm" disabled={busy() !== undefined || !link().trim()}>
+            Add
+          </Button>
+          <Show when={props.service.stageFolder}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy() !== undefined}
+              onClick={() => void pickFolder()}
+            >
+              Choose folder
+            </Button>
+          </Show>
+        </form>
+      </ModalDialog>
     </div>
   )
 }

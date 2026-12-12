@@ -122,7 +122,7 @@ test('reads the catalogs when it renders, and lists apps with their size', async
   dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
   await settle()
   expect(calls).toEqual([['refresh']])
-  expect(text()).toContain('Get more apps')
+  expect(text()).toContain('From Adea')
   expect(text()).toContain('Notes')
   expect(text()).toContain('2.4 MB')
 })
@@ -223,8 +223,8 @@ test('an unverified app is labelled, and its consent step warns before the permi
   await settle()
   const consent = document.querySelector('[data-step="consent"]')!.textContent ?? ''
   expect(consent).toContain('Unverified app')
-  expect(consent).toContain('It runs with full access to Adea and this computer.')
-  expect(consent.indexOf('full access')).toBeLessThan(consent.indexOf('It will be able to'))
+  expect(consent).toContain('It runs inside Adea with your access')
+  expect(consent.indexOf('your access')).toBeLessThan(consent.indexOf('It will be able to'))
   button('Install')!.click()
   await settle()
   expect(calls).toContainEqual(['install', 'community', 'dev.example.notes', NOTES.permissions])
@@ -258,7 +258,9 @@ test('community apps get their own section, with catalog icons and one unreviewe
   await settle()
   const section = document.querySelector('[data-app-packages-community]')!
   expect(section.textContent).toContain('Community')
-  expect(section.textContent).toContain('Nobody reviews them')
+  // What Community means sits behind the heading's info button, with Install from link beside it.
+  expect(section.querySelector('[data-app-packages-about="community"]')).not.toBeNull()
+  expect(section.querySelector('h2')!.parentElement!.textContent).toContain('Install from link')
   expect(section.querySelector('[data-app-package="community.base64"]')).not.toBeNull()
   expect(section.querySelector('[data-app-package="dev.example.notes"]')).toBeNull()
   expect(section.querySelector('img')?.getAttribute('src')).toBe(
@@ -268,7 +270,7 @@ test('community apps get their own section, with catalog icons and one unreviewe
   expect(document.querySelector('[data-unverified]')).toBeNull()
   section.querySelector<HTMLButtonElement>('button[aria-label="Install Base64"]')!.click()
   await settle()
-  const consent = section.querySelector('[data-step="consent"]')!.textContent ?? ''
+  const consent = document.querySelector('[data-step="consent"]')!.textContent ?? ''
   expect(consent).toContain('Unverified app')
   button('Install')!.click()
   await settle()
@@ -336,7 +338,7 @@ test('a pasted package link is staged, warned about and installed with its grant
     document.body
   )
   await settle()
-  button('Install from link or folder')!.click()
+  button('Install from link')!.click()
   await settle()
   const input = document.querySelector<HTMLInputElement>('input[aria-label="App or catalog link"]')!
   input.value = 'https://example.dev/scratch.tar.gz'
@@ -359,7 +361,7 @@ test('a picked folder is staged, and Cancel drops what was staged', async () => 
   const { service, calls } = fakeService(READY)
   dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
   await settle()
-  button('Install from link or folder')!.click()
+  button('Install from link')!.click()
   await settle()
   button('Choose folder')!.click()
   await settle()
@@ -377,7 +379,7 @@ test('a catalog link is added as a source', async () => {
   })
   dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
   await settle()
-  button('Install from link or folder')!.click()
+  button('Install from link')!.click()
   await settle()
   const input = document.querySelector<HTMLInputElement>('input[aria-label="App or catalog link"]')!
   input.value = 'https://example.dev/catalog.json'
@@ -386,4 +388,67 @@ test('a catalog link is added as a source', async () => {
   button('Add')!.click()
   await settle()
   expect(text()).toContain('The catalog was added.')
+})
+
+test('an installed app that is loaded leaves the lists; the grid uninstalls it through controls', async () => {
+  const removed: string[] = []
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  const states: State[] = []
+  const { service, calls } = fakeService({
+    ...COMMUNITY_READY,
+    apps: COMMUNITY_READY.apps.map((app) =>
+      app.id === 'community.base64' ? { ...app, installed: { version: '0.1.0', grants: [] } } : app
+    ),
+  })
+  dispose = render(
+    () => (
+      <AppPackagesSection
+        service={service}
+        search=""
+        isLoaded={(id) => id === 'community.base64'}
+        onState={(state) => states.push(state)}
+        controls={(given) => (controls = given)}
+        onUninstalled={(id) => removed.push(id)}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(document.querySelector('[data-app-package="community.base64"]')).toBeNull()
+  expect(text()).toContain('No community apps to install.')
+  expect(states.at(-1)?.apps.find((app) => app.id === 'community.base64')?.installed).toBeDefined()
+  controls!.uninstall('community.base64')
+  await settle()
+  expect(document.querySelector('[data-step="uninstall"]')).not.toBeNull()
+  button('Uninstall and delete data')!.click()
+  await settle()
+  expect(calls).toContainEqual(['uninstall', 'community.base64', false])
+  expect(removed).toEqual(['community.base64'])
+  // Uninstalled, it is available again in Community.
+  expect(document.querySelector('[data-app-package="community.base64"]')).not.toBeNull()
+})
+
+test('with listed off the lists hide, but installed tiles can still uninstall', async () => {
+  let controls: import('../../src/app-packages-section').AppPackagesControls | undefined
+  const { service } = fakeService({
+    ...READY,
+    apps: [{ ...NOTES, installed: { version: '1.0.0', grants: [] } }],
+  })
+  dispose = render(
+    () => (
+      <AppPackagesSection
+        service={service}
+        search=""
+        listed={false}
+        controls={(given) => (controls = given)}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(document.querySelector('[data-app-package]')).toBeNull()
+  expect(text()).not.toContain('Install from link')
+  controls!.uninstall('dev.example.notes')
+  await settle()
+  expect(text()).toContain('Uninstall Notes?')
 })
