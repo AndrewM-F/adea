@@ -317,7 +317,7 @@ export function stateChangeAnnouncement(
 export function snapshotSummary(snapshot: MacPermissionsSnapshot): string {
   if (snapshot.hostPlatform !== 'macos') {
     return snapshot.hostPlatform === 'unknown'
-      ? 'Open ADEA Desktop to check permissions.'
+      ? 'Open Adea Desktop to check permissions.'
       : 'This host is not macOS; permissions do not apply here.'
   }
   const blocked = snapshot.permissions.filter(

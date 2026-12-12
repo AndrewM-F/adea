@@ -9,6 +9,7 @@ import { sign } from 'node:crypto'
 
 import { KeyringHeadSchema, type KeyringHead } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import type { AdeaInstallKind } from '../../../../../packages/types/src/peer-dev'
 import { cloudFetch } from '../cloud-fetch'
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { PiDeviceIdentity } from './identity'
@@ -61,6 +62,8 @@ export async function pairPiDevice(
     displayName: string
     platform: string
     softwareVersion: string
+    /** Which install pairs: Adea Desktop or Adea Server. Shown with the machine's version. */
+    install?: AdeaInstallKind
     fetchImpl?: typeof fetch
   }>
 ): Promise<PiDevicePairing> {
@@ -114,6 +117,7 @@ export async function pairPiDevice(
     displayName: input.displayName,
     platform: input.platform,
     softwareVersion: input.softwareVersion,
+    ...(input.install ? { trustMetadata: { install: input.install } } : {}),
     keys: [
       { role: 'signing', algorithm: 'ed25519', publicKey: input.identity.signingPublicKey },
       {

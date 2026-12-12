@@ -122,6 +122,6 @@ describe('Design tools settings', () => {
 
   test('without the desktop runtime it says what is needed', () => {
     const view = mount(undefined)
-    expect(view.text()).toContain('Design tools need the ADEA desktop app on this computer.')
+    expect(view.text()).toContain('Design tools need Adea Desktop on this computer.')
   })
 })

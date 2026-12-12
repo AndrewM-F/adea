@@ -227,7 +227,7 @@ function pairingCloud(
           : overrides.piHost,
     })
   }) as unknown as typeof fetch
-  const pair = () =>
+  const pair = (extra: Partial<Parameters<typeof pairPiDevice>[0]> = {}) =>
     pairPiDevice({
       cloudOrigin: 'https://octy.ink',
       shellOrigin: 'http://127.0.0.1:4789',
@@ -238,6 +238,7 @@ function pairingCloud(
       platform: 'darwin-arm64',
       softwareVersion: '0.111.0',
       fetchImpl,
+      ...extra,
     })
   return { calls, pair }
 }
@@ -283,6 +284,18 @@ describe('Pi device pairing', () => {
     expect(sent).not.toContain(seed.toString('base64'))
     expect(sent).not.toContain(identity.relaySecrets.signingSeed)
     expect(sent).not.toContain(identity.relaySecrets.encryptionPrivateKey)
+  })
+
+  test('says which install pairs (Adea Desktop or Adea Server) in its trust metadata', async () => {
+    const plain = pairingCloud()
+    await plain.pair()
+    expect(plain.calls[1]!.body.trustMetadata).toBeUndefined()
+    const server = pairingCloud()
+    await server.pair({ install: 'server' })
+    expect(server.calls[1]!.body).toMatchObject({
+      softwareVersion: '0.111.0',
+      trustMetadata: { install: 'server' },
+    })
   })
 
   test('keeps the keyring head Adea hands a machine at pairing, to trust the chain from', async () => {

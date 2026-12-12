@@ -14,6 +14,8 @@ export type AccountPeerMachine = Readonly<{
   machineId: string
   name: string
   state: 'online' | 'offline'
+  /** Adea Desktop or Adea Server and its version, when the machine said which. */
+  install?: Readonly<{ kind: 'desktop' | 'server'; version: string }>
 }>
 
 export type AccountPeerLink = Readonly<{

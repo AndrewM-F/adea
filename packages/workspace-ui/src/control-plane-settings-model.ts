@@ -57,7 +57,7 @@ export function providerKeysLoadNotice(error: unknown): string {
   const { status } = errorFields(error)
   const host = piHostReason(error)
   if (host) return host.text
-  if (status === 404) return 'Manage providers in ADEA Desktop.'
+  if (status === 404) return 'Manage providers in Adea Desktop.'
   if (status === 401) return 'Sign in to see this.'
   return 'Providers could not be loaded. Try again.'
 }

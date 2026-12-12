@@ -1,6 +1,7 @@
-# Spec: the `adea` CLI
+# Spec: Adea Server, the `adea` CLI
 
-The `adea` command runs Adea on a machine without a desktop session: a server, a VM, a cloud dev
+Adea Server is the `adea` command: the headless install of Adea, beside Adea Desktop (the app). It
+runs Adea on a machine without a desktop session: a server, a VM, a cloud dev
 box or a spare Mac. It runs that machine's durable Pi agent headless and pairs the machine with
 the person's Adea account. Web and mobile then drive it as remote controls through the end-to-end
 encrypted relay, exactly as they drive a desktop machine. Tracking issue: #1721 (M27).
@@ -264,12 +265,14 @@ asked about again.
 
 ## Direct pairing
 
-For a machine with no account, `adea serve --listen` lets the desktop app pair with it over the
-network, without Adea. Nothing changes without the flag, and the desktop app never starts a
-listener on its own. In the desktop app, paste the `adea-pair:` line that `adea pair` prints into
+For a machine with no account, `adea serve --listen` lets Adea Desktop pair with it over the
+network, without Adea. Nothing changes without the flag, and Adea Desktop never starts a
+listener on its own. In Adea Desktop, paste the `adea-pair:` line that `adea pair` prints into
 Add machine (Settings › Machines, or the Agents pane): the button turns to Pair, and the machine is
 listed with a link mark under SSH and direct (docs/specs/dev-runtime.md, "Directly paired
-machines").
+machines"). Its `peer.hello` answers carry `install: { kind: 'server', version }`, serve's own
+release, which Settings › Machines › Your machines shows as an `Adea Server v<version>` chip beside
+`Direct pair`.
 
 - Scope: `--listen` binds the 100.64.0.0/10 address that `tailscale ip -4` reports, or, when that
   command is missing, the one on Tailscale's own interface (`tailscale0` or `Tailscale`). The same
@@ -446,7 +449,7 @@ On Linux a user unit runs while the user is logged in;
 `loginctl enable-linger <user>` keeps it running at boot, and the install says so. `uninstall`
 stops and disables the unit, tolerating one that is already stopped, then removes the file.
 
-The CLI and the desktop app on the same Mac share the `com.adea.desktop.pi-device` keychain
+Adea Server and Adea Desktop on the same Mac share the `com.adea.desktop.pi-device` keychain
 service, so they are the same runtime node. Do not run both at once; if you must, give the CLI
 another `--port`.
 
@@ -571,8 +574,8 @@ The framework's command artifact support (`commandArtifacts.cli` in `release-con
 as `adea-cli-<tag>-<platform>.tar.gz` for macOS arm64, Windows x64 and Linux x64, qualifies the
 exact staged archive (`--version`, `status`, a short `serve` stopped by SIGTERM, from a clean home
 with the file store), and signs `cli-<channel>-<platform>.json` descriptors under the
-`dev.adea.cli` identity with the desktop release key. `ADEA_INSTALL=cli` makes `install.sh` and
-`install.ps1` install it and put `adea` on PATH ([releasing](https://adea.dev/docs/reference/adea/releasing/#terminal-install)).
+`dev.adea.cli` identity with the desktop release key. `ADEA_INSTALL=server` (or `cli`, its old
+name) makes `install.sh` and `install.ps1` install it and put `adea` on PATH ([releasing](https://adea.dev/docs/reference/adea/releasing/#terminal-install)).
 
 ## Update
 
@@ -628,6 +631,6 @@ exists. A checkout run can check but cannot replace itself.
   PATH entry and a checkout run.
 - `apps/desktop/tests/release-config.test.ts`: the CLI asset names the install scripts download,
   its qualification policy and its separately signed descriptors.
-- `scripts/install.test.ts`: `ADEA_INSTALL=cli` against a local release fixture.
+- `scripts/install.test.ts`: `ADEA_INSTALL=server` (and `cli`) against a local release fixture.
 - `apps/web/e2e/desktop-auth-complete.spec.ts`: the completion page shows the return link only for
   a validated callback.

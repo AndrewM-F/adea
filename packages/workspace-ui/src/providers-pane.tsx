@@ -214,7 +214,7 @@ export default function ProvidersPane(props: {
       fallback={
         <>
           <SettingsSection title={copy().title} help={copy().help}>
-            <EmptyDescription role="status">Manage providers in ADEA Desktop.</EmptyDescription>
+            <EmptyDescription role="status">Manage providers in Adea Desktop.</EmptyDescription>
           </SettingsSection>
           <Show when={props.usageLimits}>
             {(service) => <UsageLimitsPane service={service()} />}

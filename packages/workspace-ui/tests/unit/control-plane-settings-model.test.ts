@@ -73,7 +73,7 @@ describe('provider keys presentation', () => {
 
   test('maps failures to fixed text that never echoes the server', () => {
     // Only the desktop app on the workspace's machine answers for provider keys.
-    expect(providerKeysLoadNotice({ status: 404 })).toContain('ADEA Desktop')
+    expect(providerKeysLoadNotice({ status: 404 })).toContain('Adea Desktop')
     expect(providerKeysLoadNotice({ code: 'pi_device_unavailable', status: 503 })).toContain(
       "Pi host isn't running"
     )

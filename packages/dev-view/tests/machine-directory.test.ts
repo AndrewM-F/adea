@@ -6,9 +6,11 @@ import { describe, expect, test } from 'bun:test'
 import type { DirectMachine, Machine, NearbyMachine, PeerMachine } from '@adea-ai/types/dev-runtime'
 import {
   buildMachineDirectory,
+  connectionLabels,
   findMachineEntry,
   hasMachinePages,
   hostKey,
+  installLabel,
   isAddedMachine,
   reconnectRoute,
   routeSummary,
@@ -84,7 +86,7 @@ describe('the directory', () => {
     expect(studio.aliases).toEqual(['direct:d1', `lan:${CODE}`])
     expect(studio.routes.map((route) => route.via)).toEqual(['direct', 'nearby'])
     expect(studio.status).toBe('online')
-    expect(routeSummary(studio)).toBe('Paired directly · Nearby')
+    expect(routeSummary(studio)).toBe('Direct pair · Nearby')
   })
 
   test('SSH and the account join on a host name that only one machine of each has', () => {
@@ -166,5 +168,46 @@ describe('the directory', () => {
     expect(hostKey('Studio.local')).toBe('studio')
     expect(hostKey('devbox.corp.example')).toBe('devbox')
     expect(hostKey('  ')).toBeUndefined()
+  })
+})
+
+describe('connection and install chips', () => {
+  test('an SSH-only machine shows just SSH and no install', () => {
+    const [local, devbox] = buildMachineDirectory({ ssh: [ssh('devbox', 'devbox')] })
+    expect(connectionLabels(local!)).toEqual([])
+    expect(connectionLabels(devbox!)).toEqual(['SSH'])
+    expect(installLabel(devbox!.install)).toBeUndefined()
+  })
+
+  test('a direct pairing takes the install its peer.hello reported', () => {
+    const peer: PeerMachine = {
+      machineId: 'd1',
+      name: 'd1',
+      via: 'direct',
+      state: 'reachable',
+      grant: 'live',
+      install: { kind: 'server', version: '0.158.0' },
+    }
+    const [, studio] = buildMachineDirectory({ direct: [direct('d1', CODE)], peers: [peer] })
+    expect(studio?.routes.map((route) => route.via)).toEqual(['direct'])
+    expect(connectionLabels(studio!)).toEqual(['Direct pair'])
+    expect(installLabel(studio!.install)).toBe('Adea Server v0.158.0')
+  })
+
+  test('an account machine reached over SSH too shows both ways and its install', () => {
+    const entries = buildMachineDirectory({
+      ssh: [ssh('devbox', 'devbox')],
+      peers: [
+        { ...account('node-1', 'devbox'), install: { kind: 'desktop', version: '0.158.0-dev.3' } },
+      ],
+    })
+    expect(entries).toHaveLength(2)
+    expect(connectionLabels(entries[1]!)).toEqual(['Adea Connect', 'SSH'])
+    expect(installLabel(entries[1]!.install)).toBe('Adea Desktop v0.158.0-dev.3')
+  })
+
+  test('a machine only seen nearby has no connection chip', () => {
+    const [, seen] = buildMachineDirectory({ nearby: [nearby('studio', CODE)] })
+    expect(connectionLabels(seen!)).toEqual([])
   })
 })

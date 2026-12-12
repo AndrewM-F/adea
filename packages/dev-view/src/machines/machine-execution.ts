@@ -168,7 +168,7 @@ export function machineAccess(
   if (!target) return { writable: false, why: 'That machine is no longer listed.' }
   if (target.id === LOCAL_FOLDER_HOST_ID) return { writable: true }
   if (!runtimeReady)
-    return { writable: false, why: 'Other machines need the ADEA desktop app on this computer.' }
+    return { writable: false, why: 'Other machines need Adea Desktop on this computer.' }
   if (target.off)
     return {
       writable: false,

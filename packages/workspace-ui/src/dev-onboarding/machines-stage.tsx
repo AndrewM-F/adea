@@ -94,7 +94,7 @@ export function MachinesStage(props: {
               Add a machine
             </Button>
             <Text variant="caption" tone="muted">
-              {props.runtime ? 'No account needed.' : 'Other machines need the desktop app.'}
+              {props.runtime ? 'No account needed.' : 'Other machines need Adea Desktop.'}
             </Text>
           </div>
         }

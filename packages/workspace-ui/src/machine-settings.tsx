@@ -375,7 +375,7 @@ function OnThisComputer(props: {
         when={props.render}
         fallback={
           <EmptyDescription role="status">
-            This page needs the ADEA desktop app on this computer.
+            This page needs Adea Desktop on this computer.
           </EmptyDescription>
         }
       >
@@ -930,7 +930,7 @@ function MachinePermissions(props: {
             when={props.local}
             fallback={
               <EmptyDescription role="status">
-                Permissions need the ADEA desktop app on this computer.
+                Permissions need Adea Desktop on this computer.
               </EmptyDescription>
             }
           >

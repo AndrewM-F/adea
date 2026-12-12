@@ -51,7 +51,7 @@ export function modelSetupBlock(input: {
     }
   // Only ADEA Desktop on the workspace's machine holds keys; a browser names where to go.
   if (status(input.keysError) === 404 && !input.inventoryLoaded)
-    return { kind: 'desktop_only', text: 'Manage providers in ADEA Desktop.' }
+    return { kind: 'desktop_only', text: 'Manage providers in Adea Desktop.' }
   if (input.keys) {
     const held = input.keys.connections.some((key) => key.status !== 'revoked')
     if (!held)

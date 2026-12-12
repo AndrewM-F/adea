@@ -22,7 +22,7 @@ function DeleteAccountPage() {
         </Heading>
         <p class="auth-introduction">This cannot be undone. Deleting the account:</p>
         <ul class="auth-introduction mt-2 grid list-disc gap-1 ps-5">
-          <li>signs it out everywhere, on the web and in every desktop app;</li>
+          <li>signs it out everywhere, on the web and in Adea Desktop on every computer;</li>
           <li>disconnects every computer it paired, so their relay and sync stop;</li>
           <li>removes it from every workspace it belongs to and withdraws invitations it sent;</li>
           <li>
@@ -32,7 +32,7 @@ function DeleteAccountPage() {
           <li>keeps messages it wrote in shared workspaces, without its name.</li>
         </ul>
         <p class="auth-introduction mt-2">
-          Files on your computers stay. The desktop app keeps working without an account.
+          Files on your computers stay. Adea Desktop keeps working without an account.
         </p>
         <DeleteAccountForm />
       </section>

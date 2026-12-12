@@ -12,7 +12,7 @@ import {
 import type { DictationSource } from '@adea-ai/dev-view/dictation'
 import { createSignal, onCleanup } from 'solid-js'
 
-export const DICTATION_DESKTOP_ONLY = 'Dictation is available in ADEA Desktop'
+export const DICTATION_DESKTOP_ONLY = 'Dictation is available in Adea Desktop'
 
 /** Platform gaps a web client reports; on the web they read as "use ADEA Desktop". */
 const DESKTOP_ONLY_REASONS = new Set([

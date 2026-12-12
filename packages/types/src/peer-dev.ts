@@ -169,12 +169,30 @@ export function parsePeerDevRequest(value: unknown): PeerDevRequest | undefined 
   }
 }
 
+/** Which install of Adea a machine runs: Adea Desktop (the app) or Adea Server (`adea serve`). */
+export type AdeaInstallKind = 'desktop' | 'server'
+
+/** An install of Adea and its release version, as the machine reports it. */
+export type AdeaInstall = Readonly<{ kind: AdeaInstallKind; version: string }>
+
+const INSTALL_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/
+
+/** An install a machine reported, or undefined when it reported none or something else. */
+export function parseAdeaInstall(value: unknown): AdeaInstall | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.kind !== 'desktop' && value.kind !== 'server') return undefined
+  if (typeof value.version !== 'string' || !INSTALL_VERSION.test(value.version)) return undefined
+  return { kind: value.kind, version: value.version }
+}
+
 /** Who answered `peer.hello`: its own Dev scope (what its records carry) and its label. */
 export type PeerHello = Readonly<{
   scope: Readonly<{ accountId: string; workspaceId: string; runtimeNodeId: string }>
   label: string
   /** What this machine's grant there allows. */
   access: PeerAccess
+  /** The install that answered for the machine; machines from before it leave it out. */
+  install?: AdeaInstall
 }>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -187,6 +205,7 @@ export function parsePeerHello(value: unknown): PeerHello | undefined {
   if (typeof value.label !== 'string' || value.label.length < 1 || value.label.length > 128)
     return undefined
   if (value.access !== 'full' && value.access !== 'view') return undefined
+  const install = parseAdeaInstall(value.install)
   return {
     scope: {
       accountId: scope.accountId as string,
@@ -195,6 +214,7 @@ export function parsePeerHello(value: unknown): PeerHello | undefined {
     },
     label: value.label,
     access: value.access,
+    ...(install ? { install } : {}),
   }
 }
 

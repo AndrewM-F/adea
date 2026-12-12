@@ -121,6 +121,25 @@ describe('peer Dev requests', () => {
       access: 'view',
     })
     expect(parsePeerHello({ scope, label: 'studio', access: 'admin' })).toBeUndefined()
+    // The install it runs is kept when it is well formed and dropped, not refused, when it is not.
+    const install = { kind: 'server', version: '0.158.0' }
+    expect(parsePeerHello({ scope, label: 'studio', access: 'view', install })).toEqual({
+      scope,
+      label: 'studio',
+      access: 'view',
+      install,
+    })
+    expect(
+      parsePeerHello({
+        scope,
+        label: 'studio',
+        access: 'view',
+        install: { kind: 'vm', version: '1' },
+      })
+    ).toEqual({ scope, label: 'studio', access: 'view' })
+    expect(
+      parsePeerHello({ scope, label: 'studio', access: 'view', install: { kind: 'desktop' } })
+    ).toEqual({ scope, label: 'studio', access: 'view' })
     expect(
       parsePeerHello({ scope: { ...scope, runtimeNodeId: 'x' }, label: 's', access: 'full' })
     ).toBeUndefined()

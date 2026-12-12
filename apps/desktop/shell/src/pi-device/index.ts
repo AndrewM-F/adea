@@ -581,6 +581,7 @@ export function createPiDeviceManager(
             displayName: options.displayName,
             platform: options.platform,
             softwareVersion: options.softwareVersion,
+            install: options.machine === 'vps' ? 'server' : 'desktop',
             fetchImpl: options.fetchImpl,
           })
           if (!(await isCurrent())) return 'idle'
@@ -630,6 +631,7 @@ export function createPiDeviceManager(
         displayName: options.displayName,
         platform: options.platform,
         softwareVersion: options.softwareVersion,
+        install: options.machine === 'vps' ? 'server' : 'desktop',
         fetchImpl: options.fetchImpl,
       })
     } catch (error) {

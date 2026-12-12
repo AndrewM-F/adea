@@ -48,7 +48,7 @@ export function DesignToolsSettings(props: DesignToolsSettingsProps) {
         <SettingsSection title="Design tools">
           <SettingsRow label="Status">
             <span role="status" class="text-sm text-muted-foreground">
-              Design tools need the ADEA desktop app on this computer.
+              Design tools need Adea Desktop on this computer.
             </span>
           </SettingsRow>
         </SettingsSection>

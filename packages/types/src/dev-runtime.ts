@@ -149,7 +149,14 @@ export {
   type ProjectInstancePlan,
 } from './project-binding'
 import { EXECUTION_MODES, type ExecutionMode } from './execution-mode'
-import { parsePeerResource, PEER_DEV_MAX_BODY_BYTES, peerJsonBytes } from './peer-dev'
+export type { AdeaInstall, AdeaInstallKind } from './peer-dev'
+import {
+  parseAdeaInstall,
+  parsePeerResource,
+  PEER_DEV_MAX_BODY_BYTES,
+  peerJsonBytes,
+  type AdeaInstall,
+} from './peer-dev'
 import {
   isFolderHostId,
   MACHINE_KINDS,
@@ -2085,6 +2092,8 @@ export type PeerMachine = Readonly<{
   /** What the machine calls itself. */
   label?: string
   checkedAt?: string
+  /** The install of Adea it runs and its version, when the machine reported them. */
+  install?: AdeaInstall
 }> &
   MachineDescription
 
@@ -5443,7 +5452,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['machineId', 'name', 'via', 'state', 'grant'],
-      ['access', 'scope', 'label', 'checkedAt', 'nickname', 'kind', 'direction'],
+      ['access', 'scope', 'label', 'checkedAt', 'nickname', 'kind', 'direction', 'install'],
       path
     )
     stringValue(item.machineId, `${path}.machineId`, 1, 64)
@@ -5460,6 +5469,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.kind !== undefined) literal(item.kind, MACHINE_KINDS, `${path}.kind`)
     if (item.direction !== undefined)
       literal(item.direction, ['this-controls-it', 'it-controls-this', 'both'], `${path}.direction`)
+    if (item.install !== undefined && !parseAdeaInstall(item.install))
+      fail(`${path}.install`, 'expected { kind: desktop or server, version }')
     return value
   }
   if (name === 'MachineControlLink') {

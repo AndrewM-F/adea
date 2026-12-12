@@ -9,6 +9,7 @@ import type {
   PeerMachine,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import type { AccountPeerMachine } from '@adea-ai/workspace-ui/account-peer-link'
 
 import { createPeerRouter } from '../src/lib/desktop-peer-router'
 
@@ -261,10 +262,15 @@ const hello = (scope: Scope) => ({
 
 function account(
   answers: Record<string, (request: { operation: string; body: unknown }) => unknown>,
-  machines = [
-    { machineId: 'account:node-a', name: 'omarchy', state: 'online' as const },
-    { machineId: 'account:node-self', name: 'This Mac', state: 'online' as const },
-    { machineId: 'account:node-off', name: 'windows11', state: 'offline' as const },
+  machines: AccountPeerMachine[] = [
+    { machineId: 'account:node-a', name: 'omarchy', state: 'online' },
+    { machineId: 'account:node-self', name: 'This Mac', state: 'online' },
+    {
+      machineId: 'account:node-off',
+      name: 'windows11',
+      state: 'offline',
+      install: { kind: 'desktop', version: '0.158.0' },
+    },
   ]
 ) {
   const sent: Array<{ machineId: string; operation: string; body: unknown }> = []
@@ -305,7 +311,12 @@ describe('the person’s machines on their Adea account', () => {
       ['account:node-off', 'account', 'unknown'],
     ])
     expect(items[1]).toMatchObject({ scope: ACCOUNT_PEER, access: 'full', state: 'reachable' })
-    expect(items[2]).toMatchObject({ state: 'unreachable' })
+    // The install it paired as is known from the account even while it is offline.
+    expect(items[2]).toMatchObject({
+      state: 'unreachable',
+      install: { kind: 'desktop', version: '0.158.0' },
+    })
+    expect(items[1]?.install).toBeUndefined()
     // The offline machine is never asked.
     expect(relay.sent.some((call) => call.machineId === 'account:node-off')).toBe(false)
   })

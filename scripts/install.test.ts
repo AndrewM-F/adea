@@ -166,7 +166,7 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
       pretty = format
       const { code, output } = await install({})
       expect(code, output).toBe(0)
-      expect(output).toContain('Installed Adea v0.111.0')
+      expect(output).toContain('Installed Adea Desktop v0.111.0')
       expect(requests).toContain(`/releases/v0.111.0/Adea-v0.111.0-${build}`)
       expect(requests).toContain('/releases/channels/stable.json')
       // The installer ran from the extracted archive, which is removed afterwards.
@@ -180,7 +180,7 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     daily = 'v0.112.0'
     const { code, output } = await install({ ADEA_CHANNEL: 'daily' })
     expect(code, output).toBe(0)
-    expect(output).toContain('Installed Adea v0.112.0')
+    expect(output).toContain('Installed Adea Desktop v0.112.0')
     expect(requests).toContain('/releases/channels/daily.json')
   })
 
@@ -315,7 +315,7 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     for (const version of ['v0.111.0', '0.111.0']) {
       const { code, output } = await install({ ADEA_VERSION: version })
       expect(code, output).toBe(0)
-      expect(output).toContain('Installed Adea v0.111.0')
+      expect(output).toContain('Installed Adea Desktop v0.111.0')
     }
     const missing = await install({ ADEA_VERSION: 'v0.0.1' })
     expect(missing.code).toBe(1)
@@ -349,24 +349,24 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
   })
 })
 
-describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=cli', () => {
+describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=server', () => {
   const cliHome = join(root, 'cli-home')
   const binDir = join(root, 'cli-bin')
   const cli = (env: Record<string, string> = {}, path = `${binDir}:`) =>
     install(
-      { ADEA_INSTALL: 'cli', ADEA_CLI_HOME: cliHome, ADEA_BIN_DIR: binDir, ...env },
+      { ADEA_INSTALL: 'server', ADEA_CLI_HOME: cliHome, ADEA_BIN_DIR: binDir, ...env },
       'x86_64',
       path
     )
   const linked = () =>
     execFileSync(join(binDir, 'adea'), ['--version'], { encoding: 'utf8' }).trim()
 
-  test('installs the checked CLI archive and links adea onto PATH', async () => {
+  test('installs the checked Adea Server archive and links adea onto PATH', async () => {
     releases = cliTags.toReversed().map((tag) => release(tag))
     latest = 'v0.111.0'
     const { code, output } = await cli()
     expect(code, output).toBe(0)
-    expect(output).toContain('Installed the Adea CLI v0.111.0')
+    expect(output).toContain('Installed Adea Server v0.111.0')
     expect(output).toContain('adea login')
     expect(requests).toContain(`/releases/v0.111.0/${cliAsset('v0.111.0')}`)
     expect(requests.some((path) => path.includes(build))).toBe(false)
@@ -390,6 +390,13 @@ describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=cli', () 
     const dailyRun = await cli({ ADEA_CHANNEL: 'daily' })
     expect(dailyRun.code, dailyRun.output).toBe(0)
     expect(linked()).toBe('0.113.0')
+  })
+
+  test('still takes cli, the old name for server', async () => {
+    const { code, output } = await cli({ ADEA_INSTALL: 'cli', ADEA_VERSION: 'v0.112.0' })
+    expect(code, output).toBe(0)
+    expect(output).toContain('Installed Adea Server v0.112.0')
+    expect(linked()).toBe('0.112.0')
   })
 
   test('says how to put the link directory on PATH when it is not there', async () => {
@@ -416,15 +423,15 @@ describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=cli', () 
     expect(readFileSync(join(foreignBin, 'adea'), 'utf8')).toBe('not ours\n')
   })
 
-  test('refuses an unknown product and a release without a CLI build', async () => {
-    const unknown = await install({ ADEA_INSTALL: 'server' })
+  test('refuses an unknown product and a release without an Adea Server build', async () => {
+    const unknown = await install({ ADEA_INSTALL: 'vps' })
     expect(unknown.code).toBe(1)
-    expect(unknown.output).toContain('ADEA_INSTALL must be desktop or cli')
+    expect(unknown.output).toContain('ADEA_INSTALL must be desktop or server')
     releases = [{ ...release('v0.110.0') }]
     latest = 'v0.110.0'
     const missing = await cli()
     expect(missing.code).toBe(1)
-    expect(missing.output).toContain('has no linux-x64 CLI build with a published checksum')
+    expect(missing.output).toContain('has no linux-x64 Adea Server build with a published checksum')
   })
 })
 
@@ -453,7 +460,9 @@ describe('install.ps1', () => {
     expect(autoclose).toBeLessThan(run)
   })
 
-  test('installs the same Windows CLI archive the release publishes, onto the user PATH', () => {
+  test('installs the same Windows Adea Server archive the release publishes, onto the user PATH', () => {
+    // server is the name; cli, the old one, still works.
+    expect(source).toContain('{ $_ -in "server", "cli" }')
     expect(source).toContain('$root = "adea-cli-$tag-windows-x64"')
     expect(source).toContain('$asset = "$root.tar.gz"')
     expect(source).toContain('"$root\\bin\\adea.cmd"')

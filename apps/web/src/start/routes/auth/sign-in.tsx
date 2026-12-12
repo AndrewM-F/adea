@@ -27,9 +27,9 @@ function SignInPage() {
   const copy = () =>
     desktopFlow()
       ? {
-          eyebrow: 'ADEA desktop',
+          eyebrow: 'Adea Desktop',
           title: 'Connect this desktop',
-          intro: 'Sign in to return to the desktop app.',
+          intro: 'Sign in to return to Adea Desktop.',
         }
       : { eyebrow: 'Octy', title: 'Sign in', intro: 'Your personal agent, wherever you are.' }
 

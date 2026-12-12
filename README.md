@@ -164,13 +164,20 @@ window opacity and editable shortcuts.
 
 ## Install
 
-[Download Adea](https://adea.dev/download/) for macOS on Apple silicon. Windows and Linux builds
+[Download Adea Desktop](https://adea.dev/download/) for macOS on Apple silicon. Windows and Linux builds
 are on the way.
 
 Or install from a terminal:
 
 ```sh
 curl -fsSL https://adea.dev/install.sh | sh
+```
+
+To run Adea on a server or another machine without a desktop, install Adea Server, the `adea`
+command, instead:
+
+```sh
+curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=server sh
 ```
 
 Then install at least one agent (Claude Code, Codex, Antigravity, Pi or OpenCode) and open a

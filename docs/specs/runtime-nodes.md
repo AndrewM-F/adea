@@ -13,8 +13,8 @@ same commit as the update to this page (see [CONTRIBUTING.md](../../CONTRIBUTING
 
 This page describes **identity**: registering a node, proving it is alive,
 rotating its keys, revoking it, and accepting its signed retention receipts.
-It is the substrate every machine's durable Pi agent builds on, a desktop or a
-headless `adea serve` on the user's own server (#188, `docs/specs/adea-cli.md`). Execution acceptance belongs to the host: this subsystem does not
+It is the substrate every machine's durable Pi agent builds on, Adea Desktop or
+Adea Server (`adea serve`) on the user's own server (#188, `docs/specs/adea-cli.md`). Execution acceptance belongs to the host: this subsystem does not
 decrypt content or make a machine run anything.
 
 A registered node has no user session or cookie. Its signing key authenticates
@@ -25,8 +25,10 @@ node's key from granting itself user, administration, execution or history autho
 
 ## Two kinds, two key classes
 
-Every machine registers as `runtime_nodes.kind = 'local_device'`, a desktop and
-a headless server alike: each pairs from its own signed-in session. The kind is
+Every machine registers as `runtime_nodes.kind = 'local_device'`, Adea Desktop and
+Adea Server alike: each pairs from its own signed-in session. Each says which in its trust
+metadata (`{ install: 'desktop' | 'server' }`) beside `softwareVersion`; the inventory projection
+keeps only that `install` field from the metadata, and older nodes send none. The kind is
 carried on every challenge and signed into pairing messages, and the API refuses
 any other kind. The self-hosted server registration (`remote_host` with a
 one-time exchange credential) is removed; the database enum value and the

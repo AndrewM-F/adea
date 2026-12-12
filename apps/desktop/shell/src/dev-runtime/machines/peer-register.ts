@@ -156,6 +156,8 @@ export function registerPeerRuntime(input: {
         ...(grant === 'live' && state?.hello
           ? { access: state.hello.access, scope: state.hello.scope, label: state.hello.label }
           : {}),
+        // Which install answers there stays shown while the machine is out of reach.
+        ...(state?.hello?.install ? { install: state.hello.install } : {}),
         ...(state && state.at > 0 ? { checkedAt: new Date(state.at).toISOString() } : {}),
         ...described,
       } as PeerMachine

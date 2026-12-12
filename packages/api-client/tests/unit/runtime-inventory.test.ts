@@ -43,18 +43,23 @@ test('registration keys and arbitrary trust metadata never enter the inventory c
             keys: [{ publicKey: 'public-key-canary' }],
             trustMetadata: { arbitrary: 'trust-metadata-canary' },
           },
+          {
+            ...node,
+            id: 'server',
+            trustMetadata: { install: 'server', arbitrary: 'trust-metadata-canary' },
+          },
         ],
       }),
   })
+  const deviceOnline = {
+    state: 'unknown',
+    dependency: 'control_plane.runtime_connection_discovery.device_online',
+  }
+  // Only the install kind (Adea Desktop or Adea Server) is read from the metadata.
   expect(await client.listRuntimeNodes('workspace')).toEqual({
     nodes: [
-      {
-        ...node,
-        deviceOnline: {
-          state: 'unknown',
-          dependency: 'control_plane.runtime_connection_discovery.device_online',
-        },
-      },
+      { ...node, deviceOnline },
+      { ...node, id: 'server', deviceOnline, install: 'server' },
     ],
   })
 })
