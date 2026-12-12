@@ -80,6 +80,11 @@ export type OctyGate = (
     /** The request as it was sealed (the plaintext's `body`), unparsed. */
     request: unknown
     tier: PeerAccessTier
+    /**
+     * The operation asked for. Octy reading its own grant here (`dev.machine.octyGet`, how its
+     * machines tool lists machines) never asks this machine's person: without a grant it is refused.
+     */
+    operation?: string
     /** The keyring entry that sealed the envelope. */
     sender: AuthorizedSenderKey
   }>
@@ -147,7 +152,8 @@ export function createOctyGate(
       throw error
     }
     if (!grant) {
-      if (!input.ask) return refuse(403, 'CONTROL_GRANT_REQUIRED')
+      if (!input.ask || request.operation === 'dev.machine.octyGet')
+        return refuse(403, 'CONTROL_GRANT_REQUIRED')
       if (clock() < quietUntil) return refuse(403, 'CONTROL_GRANT_REQUIRED')
       if (!asking) {
         asking = true

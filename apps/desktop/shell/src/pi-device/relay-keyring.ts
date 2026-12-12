@@ -872,7 +872,9 @@ function answerManagerChoice(statePath: string): void {
 }
 
 /** The workspace's machines as Adea lists them; empty when it cannot say. */
-async function workspaceRuntimeNodes(input: KeyringInput): Promise<Array<Record<string, unknown>>> {
+export async function workspaceRuntimeNodes(
+  input: KeyringInput
+): Promise<Array<Record<string, unknown>>> {
   try {
     const response = await cloudFetch(input.fetchImpl)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/runtime-nodes`,

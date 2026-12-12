@@ -1,0 +1,375 @@
+// Octy's machines tool (adea#313): the machine that runs Octy lists the workspace's machines and
+// sends them Dev requests signed with Octy's key, and each machine's own grant for Octy decides.
+// The requests here go through the real controlled-machine handler and gate (direct-dev.ts,
+// octy-gate.ts), with Adea's relay route reduced to handing the envelope over.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  relayEncryptionKeyPairFromPrivateKey,
+  relaySigningKeyPairFromSeed,
+  type AuthorizedSenderKey,
+  type AuthorizedSenderKeyring,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+
+import {
+  PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
+  PEER_DEV_RELAY_SCHEMA_VERSION,
+} from '../../../packages/types/src/peer-dev'
+import {
+  controlGrantsPath,
+  createControlGrantStore,
+  octyPeerId,
+} from '../shell/src/pi-device/control-grants'
+import { createDirectDevHandler, type PeerDevCaller } from '../shell/src/pi-device/direct-dev'
+import { derivePiDeviceIdentity, deriveOctyIdentityKey } from '../shell/src/pi-device/identity'
+import {
+  createOctyGate,
+  octyAccess,
+  type OctyAccessPrompt,
+  type OctyHost,
+} from '../shell/src/pi-device/octy-gate'
+import { piHostEnvironment, piHostSecrets } from '../shell/src/pi-device/host'
+import { readPiHostBundlePin, resolvePiHostBundle } from '../shell/src/pi-device/index'
+import { createOctyIdentityStore, octyIdentityPath } from '../shell/src/pi-device/octy-identity'
+import {
+  createOctyMachines,
+  OCTY_MACHINES_LIST_PATH,
+  OCTY_MACHINES_RUN_PATH,
+  octyAccessFromAnswer,
+  startOctyMachinesBridge,
+  type OctyMachines,
+} from '../shell/src/pi-device/octy-machines'
+
+const cleanups: Array<() => void> = []
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-octy-machines-'))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+const RELAY_WORKSPACE = 'wsp_relay'
+const WORKSPACE = '0b7a3c1e-5d2f-4a6b-9c8d-1e2f3a4b5c6d'
+
+async function machine(fill: number, deviceId: string) {
+  const identity = derivePiDeviceIdentity(Buffer.alloc(32, fill))
+  const signing = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+  const encryption = await relayEncryptionKeyPairFromPrivateKey(
+    identity.relaySecrets.encryptionPrivateKey
+  )
+  const entry: AuthorizedSenderKey = {
+    senderKeyId: signing.keyId,
+    kind: 'device',
+    deviceId,
+    principalId: 'user:1',
+    signingPublicKey: signing.publicKey,
+    encryptionKeyId: encryption.keyId,
+    encryptionPublicKey: encryption.publicKey,
+    approvedAt: '2026-12-01T00:00:00.000Z',
+  }
+  return { identity, signing, encryption, entry }
+}
+
+async function setup(options: { host?: () => OctyHost } = {}) {
+  const runner = await machine(51, 'rnr_host')
+  const target = await machine(52, 'rnr_target')
+  const keyring = {
+    keyringVersion: 1,
+    workspaceId: RELAY_WORKSPACE,
+    revision: 1,
+    issuedAt: '2026-12-01T00:00:00.000Z',
+    primaryDeviceId: 'rnr_host',
+    primarySigningKeyId: runner.signing.keyId,
+    entries: [runner.entry, target.entry],
+    signature: 'x',
+  } as unknown as AuthorizedSenderKeyring
+  // The target's own grants, and Octy's grant on the machine that runs it.
+  const grants = createControlGrantStore({ path: controlGrantsPath(tempDir()) })
+  const hereGrants = createControlGrantStore({ path: controlGrantsPath(tempDir()) })
+  const host = options.host ?? (() => ({ deviceId: 'rnr_host' }))
+  const prompts: OctyAccessPrompt[] = []
+  const callers: PeerDevCaller[] = []
+  const handler = createDirectDevHandler({
+    keyring: async () => keyring,
+    workspaceId: RELAY_WORKSPACE,
+    deviceId: 'rnr_target',
+    principalId: 'user:1',
+    relaySecrets: target.identity.relaySecrets,
+    grants,
+    peerId: (sender) => `key:${sender.senderKeyId}`,
+    payloadSchemaVersion: PEER_DEV_RELAY_SCHEMA_VERSION,
+    octy: {
+      payloadSchemaVersion: PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
+      gate: createOctyGate({
+        store: grants,
+        workspaceId: WORKSPACE,
+        relayWorkspaceId: RELAY_WORKSPACE,
+        host: async () => host(),
+        ask: (prompt) => {
+          prompts.push(prompt)
+          return new Promise(() => undefined)
+        },
+      }),
+    },
+    // The target's Dev Runtime, reduced to the two answers these tests read.
+    host: async (request, caller) => {
+      callers.push(caller)
+      if (request.operation === 'dev.machine.octyGet')
+        return { status: 200, body: { ok: true, value: octyAccess(grants, WORKSPACE) } }
+      return { status: 200, body: { ok: true, value: { ran: request.operation } } }
+    },
+  })
+  const posted: string[] = []
+  const octyKeys = createOctyIdentityStore({
+    path: octyIdentityPath(tempDir()),
+    key: () => deriveOctyIdentityKey(Buffer.alloc(32, 9)),
+  })
+  const machines = createOctyMachines({
+    workspaceId: WORKSPACE,
+    relayWorkspaceId: RELAY_WORKSPACE,
+    deviceId: 'rnr_host',
+    relaySecrets: runner.identity.relaySecrets,
+    octyKeys,
+    octyHost: async () => host(),
+    keyring: async () => keyring,
+    nodes: async () => [
+      {
+        id: 'node-host',
+        controlPlaneRuntimeNodeRefId: 'rnr_host',
+        displayName: 'Mac',
+        pairingState: 'paired',
+      },
+      {
+        id: 'node-target',
+        controlPlaneRuntimeNodeRefId: 'rnr_target',
+        displayName: 'Build box',
+        pairingState: 'paired',
+      },
+    ],
+    // Adea's relay route: the envelope to the machine, its answer back unchanged.
+    post: async (runtimeNodeId, envelope) => {
+      posted.push(runtimeNodeId)
+      if (runtimeNodeId !== 'node-target')
+        return Response.json({ code: 'RELAY_DEVICE_OFFLINE' }, { status: 409 })
+      const answer = await handler(envelope)
+      return Response.json(answer.body, { status: answer.status })
+    },
+    octyHere: () => octyAccess(hereGrants, WORKSPACE).access,
+  })
+  const grantOcty = (access: 'view' | 'full') =>
+    grants.grant({
+      peerId: octyPeerId(WORKSPACE),
+      peerLabel: 'Octy',
+      peerKind: 'octy',
+      workspaceId: WORKSPACE,
+      access,
+      direction: 'it-controls-this',
+      via: 'account',
+    })
+  return { machines, grants, hereGrants, grantOcty, prompts, callers, posted, runner }
+}
+
+describe('Octy’s machines tool', () => {
+  test('lists the machines with Octy’s grant on each, and the read asks nobody', async () => {
+    const { machines, prompts, grantOcty } = await setup()
+    const listed = await machines.list()
+    expect(listed).toEqual({
+      status: 200,
+      body: {
+        machines: [
+          { machineId: 'rnr_host', name: 'Mac', thisMachine: true, octy: 'off' },
+          { machineId: 'rnr_target', name: 'Build box', thisMachine: false, octy: 'off' },
+        ],
+      },
+    })
+    expect(prompts).toHaveLength(0)
+    grantOcty('view')
+    expect(((await machines.list()).body as { machines: { octy: string }[] }).machines[1]).toEqual(
+      expect.objectContaining({ machineId: 'rnr_target', octy: 'view' })
+    )
+  })
+
+  test('runs a Dev operation as Octy, under the target’s grant for Octy', async () => {
+    const { machines, prompts, grantOcty, callers } = await setup()
+    // No grant there: the machine’s person is asked, and nothing runs meanwhile.
+    expect(
+      await machines.run({ machineId: 'rnr_target', operation: 'dev.session.list', body: {} })
+    ).toEqual({ status: 403, body: { code: 'CONTROL_GRANT_PENDING' } })
+    expect(prompts).toEqual([expect.objectContaining({ access: 'view' })])
+    expect(callers).toHaveLength(0)
+    grantOcty('view')
+    expect(
+      await machines.run({ machineId: 'rnr_target', operation: 'dev.session.list', body: {} })
+    ).toEqual({ status: 200, body: { ok: true, value: { ran: 'dev.session.list' } } })
+    expect(callers.at(-1)).toMatchObject({ peerId: `octy:${WORKSPACE}`, access: 'view' })
+    expect(
+      await machines.run({ machineId: 'rnr_target', operation: 'dev.session.create', body: {} })
+    ).toEqual({ status: 403, body: { code: 'CONTROL_GRANT_VIEW_ONLY' } })
+    grantOcty('full')
+    expect(
+      (await machines.run({ machineId: 'rnr_target', operation: 'dev.session.create', body: {} }))
+        .status
+    ).toBe(200)
+    expect(callers.at(-1)).toMatchObject({ peerId: `octy:${WORKSPACE}`, access: 'full' })
+  })
+
+  test('refuses operations no grant governs, unknown machines, and a machine not running Octy', async () => {
+    const { machines, posted } = await setup()
+    for (const call of [
+      { machineId: 'rnr_target', operation: 'dev.fs.write', body: {} },
+      { machineId: 'rnr_target', operation: 'dev.session.list', body: 'x' },
+      { machineId: 'rnr_target', operation: 'dev.session.list', body: {}, extra: 1 },
+      { operation: 'dev.session.list', body: {} },
+    ])
+      expect(await machines.run(call)).toEqual({ status: 400, body: { code: 'PEER_DEV_INVALID' } })
+    expect(
+      await machines.run({ machineId: 'rnr_gone', operation: 'dev.session.list', body: {} })
+    ).toEqual({ status: 404, body: { code: 'OCTY_MACHINE_UNKNOWN' } })
+    expect(posted).toHaveLength(0)
+
+    for (const host of [
+      () => ({ deviceId: 'rnr_target' }),
+      () => 'off' as const,
+      () => undefined,
+    ]) {
+      const moved = await setup({ host })
+      expect(await moved.machines.list()).toEqual({
+        status: 403,
+        body: { code: 'OCTY_NOT_HOST' },
+      })
+      expect(
+        await moved.machines.run({
+          machineId: 'rnr_target',
+          operation: 'dev.session.list',
+          body: {},
+        })
+      ).toEqual({ status: 403, body: { code: 'OCTY_NOT_HOST' } })
+      expect(moved.posted).toHaveLength(0)
+    }
+  })
+
+  test('reads a refusal in the clear as Octy’s access', () => {
+    expect(octyAccessFromAnswer({ status: 403, body: { code: 'CONTROL_GRANT_REVOKED' } })).toBe(
+      'off'
+    )
+    expect(octyAccessFromAnswer({ status: 403, body: { code: 'CONTROL_GRANT_PENDING' } })).toBe(
+      'pending'
+    )
+    expect(octyAccessFromAnswer({ status: 409, body: { code: 'RELAY_DEVICE_OFFLINE' } })).toBe(
+      'unknown'
+    )
+    expect(octyAccessFromAnswer({ status: 200, body: { ok: true, value: { access: 'x' } } })).toBe(
+      'unknown'
+    )
+  })
+})
+
+describe('the bridge the Pi host calls', () => {
+  test('answers only the launch token, never a web page, and forwards to the sender', async () => {
+    let machines: OctyMachines | undefined
+    const runs: unknown[] = []
+    const bridge = startOctyMachinesBridge({ machines: () => machines })
+    cleanups.push(() => bridge.stop())
+    expect(bridge.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    const call = (path: string, headers: Record<string, string>, body: unknown = {}) =>
+      fetch(`${bridge.url}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      })
+    const auth = { authorization: `Bearer ${bridge.token}` }
+    expect((await call(OCTY_MACHINES_LIST_PATH, auth)).status).toBe(503)
+    machines = {
+      list: async () => ({ status: 200, body: { machines: [] } }),
+      run: async (input) => {
+        runs.push(input)
+        return { status: 403, body: { code: 'CONTROL_GRANT_REQUIRED' } }
+      },
+    }
+    expect((await call(OCTY_MACHINES_LIST_PATH, {})).status).toBe(401)
+    expect((await call(OCTY_MACHINES_LIST_PATH, { authorization: 'Bearer nope' })).status).toBe(401)
+    expect(
+      (await call(OCTY_MACHINES_LIST_PATH, { ...auth, origin: 'https://example.com' })).status
+    ).toBe(403)
+    expect((await call('/v1/other', auth)).status).toBe(404)
+    const listed = await call(OCTY_MACHINES_LIST_PATH, auth)
+    expect(listed.status).toBe(200)
+    expect(await listed.json()).toEqual({ status: 200, body: { machines: [] } })
+    const run = { machineId: 'rnr_target', operation: 'dev.session.list', body: {} }
+    const ran = await call(OCTY_MACHINES_RUN_PATH, auth, run)
+    expect(await ran.json()).toEqual({ status: 403, body: { code: 'CONTROL_GRANT_REQUIRED' } })
+    expect(runs).toEqual([run])
+    const bad = await fetch(`${bridge.url}${OCTY_MACHINES_RUN_PATH}`, {
+      method: 'POST',
+      headers: auth,
+      body: '{',
+    })
+    expect(bad.status).toBe(400)
+  })
+})
+
+describe('the Pi host launch', () => {
+  const pairing = {
+    controlPlaneWorkspaceId: 'ws-1',
+    assertionIssuer: 'https://relay.example/rnr_test',
+    runtimeNodeRefId: 'node',
+    relay: { principalId: 'p', primaryDeviceId: 'd', primarySigningPublicKey: 'k' },
+  } as never
+  const identity = {
+    hostSecret: 'host-secret',
+    relaySecrets: { signingSeed: 'seed', encryptionPrivateKey: 'enc' },
+    contentKeySeed: 'content',
+  } as never
+  const bridge = { url: 'http://127.0.0.1:47200', token: 'launch-token' }
+  const sha256 = 'a'.repeat(64)
+
+  test('names the bridge to a bundle that takes it, with its token on stdin only', () => {
+    const env = (octyMachines?: 1) =>
+      piHostEnvironment({
+        dataDir: '/data/pi',
+        port: 47100,
+        pairing,
+        localServicePublicKey: 'pub',
+        bundle: { path: '/b.js', sha256, ...(octyMachines ? { octyMachines } : {}) },
+        octyMachines: bridge,
+        inherited: {},
+      })
+    expect(env(1).PI_HOST_OCTY_MACHINES_URL).toBe(bridge.url)
+    expect(Object.values(env(1))).not.toContain(bridge.token)
+    expect(env()).not.toHaveProperty('PI_HOST_OCTY_MACHINES_URL')
+    expect(JSON.parse(piHostSecrets(identity, pairing, undefined, bridge))).toMatchObject({
+      PI_HOST_OCTY_MACHINES_TOKEN: 'launch-token',
+    })
+    expect(JSON.parse(piHostSecrets(identity, pairing))).not.toHaveProperty(
+      'PI_HOST_OCTY_MACHINES_TOKEN'
+    )
+  })
+
+  test('a pin says whether its bundle takes the bridge', () => {
+    const release = 'workspace-v10.5.0'
+    expect(readPiHostBundlePin({ release, sha256, octyMachines: 1 })).toEqual({
+      release,
+      sha256,
+      octyMachines: 1,
+    })
+    expect(readPiHostBundlePin({ release, sha256 })).toEqual({ release, sha256 })
+    expect(readPiHostBundlePin({ release, sha256, octyMachines: 2 })).toBeNull()
+    expect(
+      resolvePiHostBundle(
+        {
+          ADEA_PI_HOST_BUNDLE: '/dev/pi-host.js',
+          ADEA_PI_HOST_BUNDLE_SHA256: sha256,
+          ADEA_PI_HOST_BUNDLE_OCTY_MACHINES: '1',
+        },
+        undefined,
+        false
+      )
+    ).toEqual({ path: '/dev/pi-host.js', sha256, octyMachines: 1 })
+  })
+})
