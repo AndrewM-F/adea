@@ -4,7 +4,13 @@ import {
   createRelayQueuedDeviceCall,
   RelayDeviceError,
 } from '../../src/relay-device-fetch'
-import { chooseRelayMachine, relayMachines, readRelayPresence } from '../../src/relay-machines'
+import {
+  chooseRelayMachine,
+  readOctyHost,
+  readRelayPresence,
+  relayMachines,
+  writeOctyHost,
+} from '../../src/relay-machines'
 
 const desk = `rnr_${'1'.repeat(26)}`
 const laptop = `rnr_${'2'.repeat(26)}`
@@ -73,28 +79,66 @@ test('machines list by name, with their role and presence, and mark revoked mach
   expect(unapproved.find((machine) => machine.deviceId === laptop)?.state).toBe('not_approved')
 })
 
-test('with no choice, the machine used last runs turns, even while it is offline', () => {
-  const choice = chooseRelayMachine(machines, null, { lastUsedDeviceId: desk })
-  expect(choice.reason).toBe('last_used')
+test('with no choice, the workspace’s first machine runs Octy, even while it is offline', () => {
+  // The desk is the keyring's genesis: the default for every member and every device, over the
+  // machine used last and this one.
+  const choice = chooseRelayMachine(machines, null, {
+    lastUsedDeviceId: laptop,
+    thisDeviceId: laptop,
+  })
+  expect(choice.reason).toBe('first_machine')
   expect(choice.machine?.deviceId).toBe(desk)
   expect(choice.machine?.state).toBe('offline')
 })
 
-test('with nothing used yet, this machine runs turns, else the one that is online', () => {
-  expect(chooseRelayMachine(machines, null, { thisDeviceId: desk })).toMatchObject({
+test('off runs Octy nowhere, and no machine stands in', () => {
+  expect(chooseRelayMachine(machines, 'off')).toEqual({ machine: null, reason: 'off' })
+})
+
+test('without a first machine, the one used last runs turns, else this one, else one online', () => {
+  // The first machine was removed: what is left falls back as before.
+  const rest = machines.map(({ genesis: _first, ...machine }) => machine)
+  expect(chooseRelayMachine(rest, null, { lastUsedDeviceId: desk })).toMatchObject({
+    reason: 'last_used',
+    machine: { deviceId: desk },
+  })
+  expect(chooseRelayMachine(rest, null, { thisDeviceId: desk })).toMatchObject({
     reason: 'this_machine',
     machine: { deviceId: desk },
   })
   // No manager is preferred: the online laptop is the one that can run a turn now.
-  expect(chooseRelayMachine(machines, null)).toMatchObject({
+  expect(chooseRelayMachine(rest, null)).toMatchObject({
     reason: 'available',
     machine: { deviceId: laptop },
   })
   // A last-used machine that was revoked since is passed over, never chosen.
-  expect(chooseRelayMachine(machines, null, { lastUsedDeviceId: vps })).toMatchObject({
+  expect(chooseRelayMachine(rest, null, { lastUsedDeviceId: vps })).toMatchObject({
     reason: 'available',
     machine: { deviceId: laptop },
   })
+})
+
+test('the Octy host reads and writes through the workspace relay route', async () => {
+  const calls: Array<[string, RequestInit]> = []
+  const request = async (path: string, init: RequestInit) => {
+    calls.push([path, init])
+    return (
+      init.method === 'PUT'
+        ? { host: laptop, updatedAt: '2026-12-12T16:00:00.000Z' }
+        : { host: null, updatedAt: null }
+    ) as never
+  }
+  expect(await readOctyHost(request, 'w 1')).toEqual({ host: null, updatedAt: null })
+  expect(await writeOctyHost(request, 'w 1', laptop)).toEqual({
+    host: laptop,
+    updatedAt: '2026-12-12T16:00:00.000Z',
+  })
+  expect(calls.map(([path, init]) => [path, init.method, init.body])).toEqual([
+    ['/v1/workspaces/w%201/relay/octy-host', 'GET', undefined],
+    ['/v1/workspaces/w%201/relay/octy-host', 'PUT', JSON.stringify({ host: laptop })],
+  ])
+  // An answer outside the surface is no answer.
+  expect(await readOctyHost(async () => ({ host: 'desk' }) as never, 'w')).toBeUndefined()
 })
 
 test('an explicit second machine is used, and an offline choice is never replaced', () => {

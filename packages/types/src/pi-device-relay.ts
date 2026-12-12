@@ -618,3 +618,37 @@ export function parsePiDeviceRelayPresence(value: unknown): PiDeviceRelayPresenc
 export type PiDeviceRelayQueuedResult =
   | Readonly<{ state: 'queued'; deviceId: string; expiresAt: string }>
   | Readonly<{ state: 'answered'; deviceId: string; status: number; body: string }>
+
+/**
+ * Which of the workspace's machines runs Octy (Settings › Octy, "Runs on"). One machine runs
+ * every durable agent of the workspace, so there is one Octy, one history and one spend cap; the
+ * others are places Octy and the person start work, through their control grants. `host` is that
+ * machine's relay device id, `off` when Octy runs nowhere, or null before anyone chose, which means
+ * the workspace's first machine (the keyring's genesis device). The relay keeps it per workspace;
+ * every session checks the machine against the keyring it trusts before routing a turn there, so a
+ * relay that lied could only name another of the person's own approved machines.
+ */
+export type PiDeviceOctyHost = Readonly<{
+  host: string | 'off' | null
+  /** When the choice was last changed; null when never. */
+  updatedAt: string | null
+}>
+
+/** A machine id, `off`, or null: what a session may store as the workspace's Octy host. */
+export function isPiDeviceOctyHostChoice(value: unknown): value is string | 'off' | null {
+  return (
+    value === null || value === 'off' || (typeof value === 'string' && RELAY_DEVICE_ID.test(value))
+  )
+}
+
+/** Parses the relay's Octy host answer, or returns null for anything outside the surface. */
+export function parsePiDeviceOctyHost(value: unknown): PiDeviceOctyHost | null {
+  if (!isRecord(value) || !exactKeys(value, ['host', 'updatedAt'])) return null
+  if (!isPiDeviceOctyHostChoice(value.host)) return null
+  if (
+    value.updatedAt !== null &&
+    (typeof value.updatedAt !== 'string' || !Number.isFinite(Date.parse(value.updatedAt)))
+  )
+    return null
+  return { host: value.host, updatedAt: value.updatedAt }
+}

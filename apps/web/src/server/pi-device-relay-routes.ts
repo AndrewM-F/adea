@@ -15,6 +15,8 @@ import {
 import {
   isPiRelaySenderKeyId,
   isPiRelayDeviceDenialSignature,
+  isPiDeviceOctyHostChoice,
+  parsePiDeviceOctyHost,
   parsePiDeviceRelayPresence,
   parsePiRelaySessionApproval,
   verifyPiRelayDeviceDenial,
@@ -296,6 +298,77 @@ export function handlePiDeviceRelayPresence(
     provideRequestDatabase(handlePiDeviceRelayPresenceProgram(request, params, dependencies)),
     { request, mapping: (error) => relayFailureResponse(error, request) }
   )
+}
+
+/**
+ * Which of the workspace's machines runs Octy (GET), or a new choice (PUT `{ host }`): one paired
+ * machine's relay id, `off`, or null for the workspace's first machine. Every member reads it, so
+ * each session sends Octy's turns to the same machine; only a member who manages the workspace
+ * changes it, and only to a machine the workspace has paired.
+ */
+export const handlePiDeviceRelayOctyHostProgram = (
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
+  Effect.gen(function* () {
+    const access = yield* relayAccessRoute(
+      request,
+      params.workspaceId,
+      dependencies,
+      'workspace.read'
+    )
+    const noStore = { headers: { 'cache-control': 'private, no-store' } }
+    if (request.method !== 'PUT') {
+      const stored = yield* Effect.promise(() =>
+        relayObject(access.namespace, access.workspaceId, '/octy-host')
+      )
+      if (stored.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+      const choice = parsePiDeviceOctyHost(yield* Effect.promise(() => stored.json()))
+      if (!choice) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse(choice, access.resolution, request, noStore)
+    }
+    if (!(yield* Effect.promise(() => managesWorkspace(access, params.workspaceId))))
+      return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    const body = yield* Effect.promise(() => readBoundedRequestBytes(request, 256))
+    const asked = body ? routingFields(new TextDecoder().decode(body)) : null
+    const host = asked?.host
+    if (!asked || !isPiDeviceOctyHostChoice(host))
+      return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    if (host !== null && host !== 'off') {
+      const database = yield* (yield* RequestDatabase).client
+      const nodes = yield* Effect.promise(() =>
+        listRuntimeNodesForUser(database, params.workspaceId)
+      )
+      const paired = nodes.some(
+        (node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId === host
+      )
+      if (!paired) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+    }
+    const saved = yield* Effect.promise(() =>
+      relayObject(access.namespace, access.workspaceId, '/octy-host', {
+        method: 'PUT',
+        body: JSON.stringify({ host }),
+      })
+    )
+    if (saved.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+    const choice = parsePiDeviceOctyHost(yield* Effect.promise(() => saved.json()))
+    if (!choice) return yield* Effect.fail(new RelayServiceUnavailable())
+    return workspaceJsonResponse(choice, access.resolution, request, noStore)
+  })
+
+export function handlePiDeviceRelayOctyHost(
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const program = provideRequestDatabase(
+    handlePiDeviceRelayOctyHostProgram(request, params, dependencies)
+  )
+  const mapping = (error: RelayFailure) => relayFailureResponse(error, request)
+  return request.method === 'PUT'
+    ? runWriteRequest(program, { request, mapping })
+    : runRequest(program, { request, mapping })
 }
 
 const COMMAND_ID = /^cmd_[A-Za-z0-9_-]{8,64}$/

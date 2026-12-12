@@ -11,6 +11,7 @@ import {
   parsePiDeviceRelayFrame,
   PI_DEVICE_RELAY_AUDIENCE,
   PI_RELAY_SESSION_APPROVAL_LIMIT,
+  parsePiDeviceOctyHost,
   parsePiDeviceRelayPresence,
   piRelayKeyFingerprint,
   piRelayDeviceDenialSigningInput,
@@ -725,6 +726,36 @@ test('presence lists each machine the relay has seen, online or with its last-se
   ])
   // Malformed presence is refused by the parser clients use.
   expect(parsePiDeviceRelayPresence({ machines: [{ deviceId: 'x', online: true }] })).toBeNull()
+})
+
+test('the relay keeps one Octy host per workspace, and only a machine id, off or null', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-12-12T16:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  const ask = (method: string, body?: string) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request('https://pi-device-relay.invalid/octy-host', {
+        method,
+        ...(body === undefined ? {} : { body }),
+      }),
+      accept
+    )
+  // Before anyone chose, the workspace's first machine runs Octy.
+  expect(await (await ask('GET')).json()).toEqual({ host: null, updatedAt: null })
+  const kept = await ask('PUT', JSON.stringify({ host: runtimeNodeRefId }))
+  expect(await kept.json()).toEqual({
+    host: runtimeNodeRefId,
+    updatedAt: '2026-12-12T16:00:00.000Z',
+  })
+  expect(parsePiDeviceOctyHost(await (await ask('GET')).json())).toEqual({
+    host: runtimeNodeRefId,
+    updatedAt: '2026-12-12T16:00:00.000Z',
+  })
+  expect((await (await ask('PUT', JSON.stringify({ host: 'off' }))).json()).host).toBe('off')
+  for (const body of ['{"host":"desk"}', '{"host":1}', '{}', 'nope', '[]'])
+    expect((await ask('PUT', body)).status).toBe(400)
+  expect((await (await ask('GET')).json()).host).toBe('off')
 })
 
 test('a queued command and its answer never hold the plaintext: a canary prompt stays sealed', async () => {

@@ -16,9 +16,8 @@ const {
 const {
   chooseMachine,
   chosenMachine,
-  lastUsedMachine,
-  rememberMachineUsed,
   lastSeenCopy,
+  publishOctyHostWriter,
   machineChoiceCopy,
   publishMachineSelection,
   turnMachineName,
@@ -68,7 +67,10 @@ test('each machine reads with its name and online, offline or removed state', ()
 
 test('an offline chosen machine says so and offers another; nothing moves on its own', () => {
   expect(machineChoiceCopy({ machine: laptop, reason: 'chosen' })).toBe(
-    'Octy on Laptop is offline. Start ADEA there, or pick another machine. Nothing moves to another machine on its own.'
+    'Octy on Laptop is offline. Start ADEA there, or choose another machine in Settings › Octy. Nothing moves to another machine on its own.'
+  )
+  expect(machineChoiceCopy({ machine: null, reason: 'off' })).toBe(
+    'Octy is off. Choose a machine for it in Settings › Octy.'
   )
   expect(machineChoiceCopy({ machine: desk, reason: 'last_used' })).toBeNull()
   expect(
@@ -130,7 +132,12 @@ test('the conversation pill follows the workspace machine list without relying o
   expect(root.textContent).not.toContain('Nothing moves to another machine on its own')
 })
 
-test('choosing another machine from the conversation records that workspace choice', async () => {
+test('choosing another machine from the conversation moves Octy for the workspace', async () => {
+  const written: Array<string | null> = []
+  publishOctyHostWriter('conversation-choice', async (host) => {
+    written.push(host)
+    return host
+  })
   publishMachineSelection('conversation-choice', {
     machines: [desk, laptop, old],
     choice: { machine: desk, reason: 'last_used' },
@@ -147,7 +154,21 @@ test('choosing another machine from the conversation records that workspace choi
   expect(option).toBeDefined()
   option!.click()
   await new Promise((resolve) => setTimeout(resolve, 0))
+  // Adea keeps the workspace's one choice first; routing follows what it kept.
+  expect(written).toEqual([laptop.deviceId])
   expect(chosenMachine('conversation-choice')).toBe(laptop.deviceId)
+  publishOctyHostWriter('conversation-choice', null)
+})
+
+test('a choice Adea refused changes nothing', async () => {
+  const { chooseOctyHost } = await import('../../src/machine-selection')
+  expect(await chooseOctyHost('no-writer', laptop.deviceId)).toBe(false)
+  publishOctyHostWriter('refused', async () => {
+    throw new Error('403')
+  })
+  expect(await chooseOctyHost('refused', laptop.deviceId)).toBe(false)
+  expect(chosenMachine('refused')).toBeNull()
+  publishOctyHostWriter('refused', null)
 })
 
 test('the presence read keeps the open menu and its rows, updating them in place', async () => {
@@ -198,17 +219,12 @@ test('a choice is kept per workspace, and no choice means the default', () => {
   chooseMachine('ws-a', laptop.deviceId)
   expect(chosenMachine('ws-a')).toBe(laptop.deviceId)
   expect(chosenMachine('ws-b')).toBeNull()
+  // Nothing is kept in this browser's storage: every device reads the workspace's one choice.
+  expect(globalThis.localStorage.getItem('adea.machine-choice.ws-a')).toBeNull()
+  chooseMachine('ws-a', 'off')
+  expect(chosenMachine('ws-a')).toBe('off')
   chooseMachine('ws-a', null)
   expect(chosenMachine('ws-a')).toBeNull()
-})
-
-test('the machine Octy last ran on is remembered per workspace, never this computer', () => {
-  expect(lastUsedMachine('ws-last')).toBeNull()
-  rememberMachineUsed('ws-last', laptop.deviceId)
-  expect(lastUsedMachine('ws-last')).toBe(laptop.deviceId)
-  expect(lastUsedMachine('ws-other')).toBeNull()
-  rememberMachineUsed('ws-last', 'local')
-  expect(lastUsedMachine('ws-last')).toBe(laptop.deviceId)
 })
 
 test('a turn names the machine that ran it', () => {

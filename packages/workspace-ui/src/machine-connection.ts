@@ -11,6 +11,7 @@ import {
   machineSelection,
   type MachineSelection,
   publishMachineSelection,
+  publishOctyHostWriter,
   publishSyncedLibrary,
   subscribeMachineChoice,
 } from './machine-selection'
@@ -77,7 +78,7 @@ const MACHINE_PRESENCE_MS = 30_000
 /**
  * Connects this browser to the machine that runs a workspace, for every surface that shows or
  * drives it (Agent view and Virtual view): once this browser's relay is approved, the workspace
- * runs on the person's chosen machine, or the primary device by default, and its model connections
+ * runs on the machine chosen in Settings › Octy, or its first machine by default, and its model connections
  * come from that machine, which holds its provider keys. Messages listed before the content key
  * arrived are read again, so their sealed bodies open. Choosing another machine connects again;
  * nothing moves on its own. The result is published to `machineSelection`.
@@ -165,6 +166,24 @@ export function createMachineConnection(options: {
       if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) return
       publishAccountPeerLink(workspaceId, options.client)
       return () => publishAccountPeerLink(workspaceId, null)
+    }
+  )
+
+  // The workspace's Octy host is one choice on Adea; the composer's machine pill changes it here.
+  createEffect(
+    () => [options.workspaceId(), options.userId()] as const,
+    ([workspaceId, userId]) => {
+      if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) return
+      publishOctyHostWriter(workspaceId, async (host) => {
+        const { writeOctyHost } = await import('@adea-ai/api-client/relay-machines')
+        const saved = await writeOctyHost(
+          (path, init) => options.client.relayJson(path, init),
+          workspaceId,
+          host
+        )
+        return saved.host
+      })
+      return () => publishOctyHostWriter(workspaceId, null)
     }
   )
 
