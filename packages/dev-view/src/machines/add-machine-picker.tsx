@@ -1,22 +1,19 @@
 /*
- * The one add-machine picker (adea#331), used by Settings › Machines and by onboarding: pick how
- * the other machine is reached, which way control goes, then the machine. This computer is listed
- * first and is always there. The ways in:
+ * The one add-machine picker (adea#331), used by Settings › Machines and by onboarding. This
+ * computer is listed first and is always there; then one choice of how the other machine connects,
+ * from the quickest to the fullest:
  *
- *   - Nearby: ADEA machines advertising on this network (`adea serve --listen=lan --advertise`).
- *     Seeing one trusts nothing: pairing takes the code shown on it, and its key must match the
- *     machine code it advertised.
- *   - SSH: the hosts the person's SSH config and known_hosts name (Add, or Add all), as `ssh -G`
- *     resolves them, jump hosts included.
- *   - SSH host: a host typed as SSH would take it.
- *   - Adea Connect: the other machine signs in and is approved there.
- *   - Tailscale: the machines on their tailnet.
- *   - Pairing code: the line `adea pair` prints on the other machine.
+ *   - SSH (optional, a quick start): nothing to install there. The hosts the person's SSH config,
+ *     known_hosts and tailnet name, or one typed as SSH would take it. Only this computer controls
+ *     it. Adea can be set up on it later over the same connection, which then stays to manage it.
+ *   - Direct pair: the line `adea pair` prints on the other machine, or an ADEA machine advertising
+ *     on this network (`adea serve --listen=lan --advertise`). Seeing one trusts nothing: pairing
+ *     takes the code shown on it, and its key must match the machine code it advertised.
+ *   - Adea Connect: the other machine signs in to the person's Adea account and is approved there.
  *
- * An SSH or tailnet machine can only be controlled from here, so the other two directions are
- * shown but off. Host keys, passwords and installing Core are the pane's existing steps, drawn
- * above the choices while an add is under way. Pure rendering: the controller owns every
- * operation.
+ * Every explainer sits behind an info button, so the choice itself is three short rows. Host keys,
+ * passwords and installing Core are the pane's existing steps, drawn above the choices while an add
+ * is under way. Pure rendering: the controller owns every operation.
  */
 import type {
   MachineDirection,
@@ -27,12 +24,12 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import {
   ArrowLeft,
+  Info,
   Laptop,
   Link,
   Network,
   Radar,
   SquareTerminal,
-  TerminalSquare,
   UserRound,
 } from '@lucide/solid'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -76,58 +73,68 @@ import { KIND_LABEL } from './machine-kind'
 
 export type AddMethod = 'nearby' | 'ssh' | 'manual' | 'account' | 'tailscale' | 'pairing'
 
+/** The three ways in; an older way (Nearby, a typed host, Tailscale) opens inside one of them. */
+type AddWay = 'ssh' | 'pairing' | 'account'
+
+const WAY_OF: Readonly<Record<AddMethod, AddWay>> = {
+  ssh: 'ssh',
+  manual: 'ssh',
+  tailscale: 'ssh',
+  nearby: 'pairing',
+  pairing: 'pairing',
+  account: 'account',
+}
+
 const METHODS: readonly {
-  method: AddMethod
+  method: AddWay
   title: string
   description: string
+  help: string
   icon: () => JSX.Element
 }[] = [
   {
-    method: 'nearby',
-    title: 'Nearby',
-    description: 'ADEA machines on this network.',
-    icon: () => <Radar aria-hidden="true" />,
-  },
-  {
     method: 'ssh',
     title: 'SSH',
-    description: 'A host your SSH config knows.',
+    description: 'Optional quick start. Nothing to install there.',
+    help: 'This computer runs things there over SSH. Set up Adea on it later for more; SSH stays to manage it.',
     icon: () => <SquareTerminal aria-hidden="true" />,
   },
   {
-    method: 'manual',
-    title: 'SSH host',
-    description: 'Type a host or user@host.',
-    icon: () => <TerminalSquare aria-hidden="true" />,
+    method: 'pairing',
+    title: 'Direct pair',
+    description: 'A pairing code. No account.',
+    help: 'On the other machine, run adea serve --listen, then adea pair. Works over Tailscale or your network.',
+    icon: () => <Link aria-hidden="true" />,
   },
   {
     method: 'account',
     title: 'Adea Connect',
-    description: 'Sign in on the other machine.',
+    description: 'Through your Adea account.',
+    help: 'The other machine signs in to your Adea account. Phone, web and Octy can reach it, and it can be recovered.',
     icon: () => <UserRound aria-hidden="true" />,
   },
-  {
-    method: 'tailscale',
-    title: 'Tailscale',
-    description: 'A machine on your tailnet.',
-    icon: () => <Network aria-hidden="true" />,
-  },
-  {
-    method: 'pairing',
-    title: 'Pairing code',
-    description: 'The line adea pair prints.',
-    icon: () => <Link aria-hidden="true" />,
-  },
 ]
+
+/** An explainer behind an info button, the pattern Settings uses for help. */
+export function InfoHint(props: { label: string; help: string }) {
+  return (
+    <ActionButton
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      aria-label={`About ${props.label}`}
+      tooltip={props.help}
+    >
+      <Info aria-hidden="true" />
+    </ActionButton>
+  )
+}
 
 const DIRECTIONS: readonly { direction: MachineDirection; label: string }[] = [
   { direction: 'this-controls-it', label: 'This machine controls it' },
   { direction: 'it-controls-this', label: 'It controls this machine' },
   { direction: 'both', label: 'Both ways' },
 ]
-
-/** Over SSH (and so over Tailscale) ADEA runs things there; nothing there can reach back. */
-const ONE_WAY_NOTE = 'Two-way needs ADEA on the host.'
 
 const NEARBY_OS: Readonly<Record<NonNullable<NearbyMachine['os']>, string>> = {
   macos: 'macOS',
@@ -287,8 +294,13 @@ export type AddMachinePickerProps = {
   ) => void
   /** Shows the account-paired machines. */
   onShowPaired: () => void
-  /** Opens at one way in (Pair from the directory opens Nearby). */
+  /** Opens at one way in (Pair from the directory opens Direct pair, with the nearby machines). */
   initialMethod?: AddMethod
+  /**
+   * Offers Set up Adea for an SSH machine just added here (the machine's Core name). Without it the
+   * SSH step offers nothing after an add.
+   */
+  onSetUpAdea?: (machine: string) => void
   /**
    * Lays out the title row and the body. The sheet puts the title in its header and the body in
    * its scrolling body; inline (onboarding) the title is a plain row above the choices.
@@ -299,40 +311,47 @@ export type AddMachinePickerProps = {
 }
 
 export function AddMachinePicker(props: AddMachinePickerProps) {
-  const [method, setMethod] = createSignal<AddMethod | undefined>(
-    untrack(() => props.initialMethod)
+  const [method, setMethod] = createSignal<AddWay | undefined>(
+    untrack(() => (props.initialMethod ? WAY_OF[props.initialMethod] : undefined))
   )
   const [direction, setDirection] = createSignal<MachineDirection>('this-controls-it')
   const [directionChosen, setDirectionChosen] = createSignal(false)
   const [query, setQuery] = createSignal('')
   const [typed, setTyped] = createSignal('')
   const [pairingWith, setPairingWith] = createSignal<string | undefined>()
-  const oneWay = () => method() === 'ssh' || method() === 'manual' || method() === 'tailscale'
+  /** The names taken when SSH opened: one added since is offered Set up Adea. */
+  const [takenBefore, setTakenBefore] = createSignal<readonly string[]>(untrack(() => props.taken))
   const step = () => {
     const chosen = method()
     if (!chosen) return 'method' as const
-    if (chosen === 'account') return 'account' as const
+    // SSH only ever goes one way (this computer controls it), so it asks no direction.
+    if (chosen === 'account' || chosen === 'ssh') return chosen
     if (!directionChosen()) return 'direction' as const
     return chosen
   }
   const back = () => {
-    if (directionChosen() && method() !== 'account') setDirectionChosen(false)
+    if (directionChosen() && method() === 'pairing') setDirectionChosen(false)
     else setMethod(undefined)
   }
-  const choose = (next: AddMethod) => {
+  const choose = (next: AddWay) => {
     setMethod(next)
     setDirectionChosen(false)
     setQuery('')
     setTyped('')
     setPairingWith(undefined)
-    // SSH and tailnet machines are only ever controlled from here.
-    if (next === 'ssh' || next === 'manual' || next === 'tailscale')
-      setDirection('this-controls-it')
+    setTakenBefore(props.taken)
+    if (next === 'ssh') setDirection('this-controls-it')
   }
+  const justAdded = createMemo(() =>
+    step() === 'ssh' && !props.inProgress && props.onSetUpAdea
+      ? props.taken.filter((name) => !takenBefore().includes(name))
+      : []
+  )
+  const nearbyOffered = () => props.canPair && props.onPairNearby !== undefined
 
-  // Nearby machines are read only while that step is open.
+  // Nearby machines are read only while Direct pair is open.
   createEffect(
-    () => step() === 'nearby' && props.watchNearby !== undefined,
+    () => step() === 'pairing' && nearbyOffered() && props.watchNearby !== undefined,
     (watching) => {
       if (!watching) return
       return untrack(() => props.watchNearby!())
@@ -607,11 +626,17 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
 
   const nearbyView = () => (
     <section aria-label="Nearby machines" class="flex flex-col gap-2">
+      <span class="flex items-center gap-1">
+        <strong>Nearby</strong>
+        <InfoHint
+          label="Nearby"
+          help="Adea machines on this network. On the other machine, run adea serve --listen=lan --advertise, then pair with the code it shows."
+        />
+      </span>
       <Switch>
         <Match when={props.nearby?.status === 'unavailable'}>
           <p role="status" class="text-muted-foreground">
-            {props.nearby?.reason ?? 'Local discovery is not available here.'} Use a pairing code or
-            SSH instead.
+            {props.nearby?.reason ?? 'Local discovery is not available here.'}
           </p>
         </Match>
         <Match when={(props.nearby?.items.length ?? 0) > 0}>
@@ -658,9 +683,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           <Spinner size="inline" label="Looking for machines nearby" />
         </Match>
         <Match when={true}>
-          <p class="text-muted-foreground">
-            No ADEA machines nearby. On the other machine, run adea serve --listen=lan --advertise.
-          </p>
+          <p class="text-muted-foreground">No Adea machines nearby.</p>
         </Match>
       </Switch>
     </section>
@@ -693,12 +716,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
     </Show>
   )
 
-  const available = () =>
-    METHODS.filter(
-      (entry) =>
-        (entry.method !== 'pairing' || props.canPair) &&
-        (entry.method !== 'nearby' || (props.canPair && props.onPairNearby !== undefined))
-    )
+  const available = () => METHODS.filter((entry) => entry.method !== 'pairing' || props.canPair)
 
   const body = (
     <div class="dev-machines-sheet flex flex-col gap-4 text-xs">
@@ -721,12 +739,12 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           <ul aria-label="Ways to add a machine" class="flex flex-col gap-1">
             <For each={available()}>
               {(entry) => (
-                <li>
-                  {/* A button sizes to its content, not its row: without w-full the row
+                <li class="flex items-center gap-1">
+                  {/* A button sizes to its content, not its row: without the flex share the row
                         shrinks to its icon and its words stack one letter per line. */}
                   <ListRowControl
                     as="button"
-                    class="w-full"
+                    class="min-w-0 flex-1"
                     leading={entry.icon()}
                     description={entry.description}
                     disabled={props.inProgress}
@@ -734,6 +752,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
                   >
                     {entry.title}
                   </ListRowControl>
+                  <InfoHint label={entry.title} help={entry.help} />
                 </li>
               )}
             </For>
@@ -742,7 +761,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
 
         <Match when={step() === 'account'}>
           <p class="text-muted-foreground">
-            Sign in to ADEA on the other machine with this account, then approve it there.
+            Sign in to Adea on the other machine with this account, then approve it here.
           </p>
           <Button
             type="button"
@@ -763,26 +782,41 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
           >
             <For each={DIRECTIONS}>
               {(entry) => (
-                <RadioGroupItem
-                  variant="card"
-                  value={entry.direction}
-                  label={entry.label}
-                  disabled={oneWay() && entry.direction !== 'this-controls-it'}
-                />
+                <RadioGroupItem variant="card" value={entry.direction} label={entry.label} />
               )}
             </For>
           </RadioGroup>
-          <Show when={oneWay()}>
-            <p class="text-muted-foreground">{ONE_WAY_NOTE}</p>
-          </Show>
           <Button type="button" size="sm" class="self-end" onClick={() => setDirectionChosen(true)}>
             Continue
           </Button>
         </Match>
 
-        <Match when={step() === 'nearby'}>{nearbyView()}</Match>
-
         <Match when={step() === 'ssh'}>
+          <For each={justAdded()}>
+            {(name) => (
+              <section
+                aria-label={`${name} added`}
+                class="flex items-center justify-between gap-2"
+                data-ssh-just-added={name}
+              >
+                <span class="flex items-center gap-1">
+                  <strong>{name} added</strong>
+                  <InfoHint
+                    label="Set up Adea"
+                    help="Install Adea there over this SSH connection, for phone, web and Octy. SSH stays to manage it."
+                  />
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => props.onSetUpAdea?.(name)}
+                >
+                  Set up Adea
+                </Button>
+              </section>
+            )}
+          </For>
           <section aria-label="From your SSH config" class="flex flex-col gap-2">
             <span class="flex items-center justify-between gap-2">
               <strong>From your SSH config</strong>
@@ -817,23 +851,21 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
               </ul>
             </Show>
           </section>
+          <Show when={tailnetHosts().length > 0}>
+            <section aria-label="On your tailnet" class="flex flex-col gap-2">
+              <strong>On your tailnet</strong>
+              <ul aria-label="Tailnet machines">
+                <For each={tailnetHosts()}>{hostRow}</For>
+              </ul>
+            </section>
+          </Show>
           {typedForm('Or type how SSH reaches it')}
         </Match>
 
-        <Match when={step() === 'manual'}>{typedForm('How SSH reaches it')}</Match>
-
-        <Match when={step() === 'tailscale'}>
-          <Show
-            when={tailnetHosts().length > 0}
-            fallback={<p class="text-muted-foreground">No machines on your tailnet.</p>}
-          >
-            <ul aria-label="Tailnet machines">
-              <For each={tailnetHosts()}>{hostRow}</For>
-            </ul>
-          </Show>
+        <Match when={step() === 'pairing'}>
+          {pairForm()}
+          <Show when={nearbyOffered()}>{nearbyView()}</Show>
         </Match>
-
-        <Match when={step() === 'pairing'}>{pairForm()}</Match>
       </Switch>
     </div>
   )

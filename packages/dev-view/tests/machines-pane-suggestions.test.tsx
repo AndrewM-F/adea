@@ -95,7 +95,7 @@ async function openMethod(title: string) {
   await settle()
 }
 
-test('the picker lists this computer first, then the ways in; SSH and Tailscale go one way', async () => {
+test('the picker lists this computer first, then three ways in, each explained behind an info button', async () => {
   const { done } = renderPane({ onPair: noop })
   clickButton('Add machine')
   await settle()
@@ -104,18 +104,20 @@ test('the picker lists this computer first, then the ways in; SSH and Tailscale 
   expect(here.textContent).toContain('Added')
   const methods = document.body.querySelector('[aria-label="Ways to add a machine"]')!
   expect([...methods.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
-    'SSHA host your SSH config knows.',
-    'SSH hostType a host or user@host.',
-    'Adea ConnectSign in on the other machine.',
-    'TailscaleA machine on your tailnet.',
-    'Pairing codeThe line adea pair prints.',
+    'SSHOptional quick start. Nothing to install there.',
+    'Direct pairA pairing code. No account.',
+    'Adea ConnectThrough your Adea account.',
   ])
-  ;[...methods.querySelectorAll('button')][1]!.click()
+  expect(
+    [...methods.querySelectorAll('button[aria-label^="About "]')].map((button) =>
+      button.getAttribute('aria-label')
+    )
+  ).toEqual(['About SSH', 'About Direct pair', 'About Adea Connect'])
+  // SSH only goes one way, so it asks no direction; Direct pair offers every direction.
+  ;[...methods.querySelectorAll('button')].find((b) => b.textContent?.startsWith('SSH'))!.click()
   await settle()
-  expect(document.body.textContent).toContain('Two-way needs ADEA on the host.')
-  expect(radio('This machine controls it')?.getAttribute('aria-disabled')).not.toBe('true')
-  expect(radio('It controls this machine')?.getAttribute('aria-disabled')).toBe('true')
-  expect(radio('Both ways')?.getAttribute('aria-disabled')).toBe('true')
+  expect(radio('Both ways')).toBeUndefined()
+  expect(document.body.querySelector('[aria-label="SSH hosts"]')).not.toBeNull()
   done()
 })
 
@@ -141,8 +143,6 @@ test('SSH lists the config hosts with Add, and Add all skips added and removed h
     onAddAll: (drafts) => all.push([...drafts]),
   })
   await openMethod('SSH')
-  clickButton('Continue')
-  await settle()
   const list = document.body.querySelector('[aria-label="SSH hosts"]')!
   const rows = [...list.querySelectorAll('li')].map((row) => row.textContent)
   // Tailnet machines are under Tailscale, not here.
@@ -184,8 +184,6 @@ test('a typed host connects with its nickname and kind', async () => {
   const started: MachineDraft[] = []
   const { done } = renderPane({ onStartAdd: (draft) => started.push(draft) })
   await openMethod('SSH')
-  clickButton('Continue')
-  await settle()
   const form = document.body.querySelector<HTMLFormElement>('form[aria-label="Type a host"]')!
   clickButton('More')
   await settle()
@@ -211,9 +209,7 @@ test('a typed host connects with its nickname and kind', async () => {
 test('tailnet machines are listed by short name and added under it', async () => {
   const started: MachineDraft[] = []
   const { done } = renderPane({ onStartAdd: (draft) => started.push(draft) })
-  await openMethod('Tailscale')
-  clickButton('Continue')
-  await settle()
+  await openMethod('SSH')
   const rows = [...document.body.querySelectorAll('[aria-label="Tailnet machines"] li')]
   expect(rows.map((row) => row.textContent)).toEqual(['nasnas.tail1234.ts.netAdd'])
   rows[0]!.querySelector('button')!.click()
@@ -254,7 +250,7 @@ test('a pairing code pairs with the chosen direction, and paired machines list w
   clickButton('Run agents here')
   expect(used).toEqual(['direct-1'])
 
-  await openMethod('Pairing code')
+  await openMethod('Direct pair')
   // Every direction is open to a paired machine.
   expect(radio('Both ways')?.getAttribute('aria-disabled')).not.toBe('true')
   radio('Both ways')!.click()
@@ -284,7 +280,7 @@ test('Adea Connect explains where to approve and shows the paired list', async (
   const { done } = renderPane()
   await openMethod('Adea Connect')
   expect(document.body.textContent).toContain(
-    'Sign in to ADEA on the other machine with this account, then approve it there.'
+    'Sign in to Adea on the other machine with this account, then approve it here.'
   )
   clickButton('Show paired machines')
   await settle()
@@ -406,7 +402,7 @@ const NEARBY: NearbyMachines = {
   observedAt: '2026-12-06T00:00:00.000Z',
 }
 
-test('Nearby lists ADEA machines on the network; pairing one takes the code shown on it (adea#331)', async () => {
+test('Direct pair lists Adea machines nearby; pairing one takes the code shown on it (adea#331)', async () => {
   const paired: unknown[] = []
   let watching = 0
   let stopped = 0
@@ -421,7 +417,7 @@ test('Nearby lists ADEA machines on the network; pairing one takes the code show
     },
     onPairNearby: (...args) => paired.push(args),
   })
-  await openMethod('Nearby')
+  await openMethod('Direct pair')
   // Not read until the list is on screen.
   expect(watching).toBe(0)
   clickButton('Continue')
@@ -459,7 +455,7 @@ test('Nearby lists ADEA machines on the network; pairing one takes the code show
   done()
 })
 
-test('Nearby on a network without multicast says why and points at the other ways', async () => {
+test('Nearby on a network without multicast says why, beside the pairing line', async () => {
   const { done } = renderPane({
     onPair: noop,
     nearby: {
@@ -471,13 +467,13 @@ test('Nearby on a network without multicast says why and points at the other way
     watchNearby: () => noop,
     onPairNearby: noop,
   })
-  await openMethod('Nearby')
+  await openMethod('Direct pair')
   clickButton('Continue')
   await settle()
   const status = document.body.querySelector('[aria-label="Nearby machines"] [role="status"]')!
-  expect(status.textContent).toBe(
-    'This network does not allow local discovery. Use a pairing code or SSH instead.'
-  )
+  expect(status.textContent).toBe('This network does not allow local discovery.')
+  // The pairing line is right there instead.
+  expect(document.body.querySelector('form[aria-label="Pair with a code"]')).not.toBeNull()
   done()
 })
 
@@ -486,8 +482,6 @@ test('an SSH host behind a jump host says so', async () => {
     configHosts: [{ alias: 'gpu', hostname: '10.1.2.3', port: 2200, known: false, proxied: true }],
   })
   await openMethod('SSH')
-  clickButton('Continue')
-  await settle()
   expect(document.body.querySelector('[aria-label="SSH hosts"] li')?.textContent).toBe(
     'gpu10.1.2.3:2200 via jump hostAdd'
   )

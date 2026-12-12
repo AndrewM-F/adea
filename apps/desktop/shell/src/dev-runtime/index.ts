@@ -74,6 +74,7 @@ import type { HarnessInstallRunner } from './harness/install'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
 import type { ShellDetectionDeps } from './terminal/shells'
 import { createMachineMeta } from '../herdr-core/machine-meta'
+import { createMachineAdea } from '../herdr-core/machine-adea'
 import { createMachineRoots } from '../herdr-core/machine-roots'
 import { createSshAskpass } from '../herdr-core/askpass'
 import { createAskpassNotifier } from '../notifications/askpass-notifications'
@@ -92,6 +93,7 @@ import {
   sshTargetAccess,
 } from './machines/control-register'
 import { registerDirectMachinesRuntime } from './machines/direct-register'
+import { registerMachineAdeaRuntime } from './machines/adea-register'
 import { createLanBrowser, type LanBrowser } from '../lan/lan-discovery'
 import { registerPeerRuntime } from './machines/peer-register'
 import { createPeerDevRuntimeHost } from './peer/peer-host'
@@ -1022,6 +1024,42 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       meta: machineMeta,
       // Browses only while Add machine asks, and stops a minute after (lan-discovery.ts).
       lan: input.lanBrowser ?? createLanBrowser(),
+    })
+  // Setting Adea up on an SSH machine, and managing it, over that SSH connection. A machine paired
+  // this way takes the SSH machine's nickname and kind: it is the same machine.
+  if (machineRoots && input.scope)
+    registerMachineAdeaRuntime({
+      authority: input.authority,
+      scope: input.scope,
+      machines: machineRoots.machines,
+      meta: machineMeta,
+      adea: createMachineAdea({
+        machines: machineRoots.machines,
+        workspaceId: input.scope.workspaceId,
+        ...(directMachines
+          ? {
+              pair: async (invite: string, name: string) => {
+                const paired = await directMachines.pair({
+                  invite,
+                  name,
+                  direction: 'this-controls-it',
+                })
+                const ssh = machineMeta.describe({ ssh: name })
+                return {
+                  ...paired,
+                  ...machineMeta.set(
+                    { direct: paired.id },
+                    {
+                      direction: 'this-controls-it',
+                      ...(ssh.nickname !== undefined ? { nickname: ssh.nickname } : {}),
+                      ...(ssh.kind !== undefined ? { kind: ssh.kind } : {}),
+                    }
+                  ),
+                }
+              },
+            }
+          : {}),
+      }),
     })
   // Dev work on the machines this app controls directly (adea#315).
   if (directMachines && input.scope)

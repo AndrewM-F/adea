@@ -16,6 +16,9 @@ import type {
   HostKeyOffer,
   Machine,
   MachineDescription,
+  MachineAdeaAction,
+  MachineAdeaService,
+  MachineAdeaStep,
   MachineDirection,
   MachineGitStatus,
   MachineKind,
@@ -719,7 +722,27 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     }
   }
 
+  /** One step of setting Adea up on an SSH machine; throws the refusal for the dialog to show. */
+  const adeaSetup = (body: Record<string, unknown>) =>
+    executeDevUtilityCommand<MachineAdeaStep>(
+      fences.capture('scope'),
+      'dev.machine.adeaSetup',
+      body
+    )
+
+  /** Start, stop, restart, update or read the logs of Adea on an SSH machine, over SSH. */
+  const adeaService = (machine: string, action: MachineAdeaAction) =>
+    executeDevUtilityCommand<MachineAdeaService>(
+      fences.capture('scope'),
+      'dev.machine.adeaService',
+      { machine, action }
+    )
+
   return {
+    adeaSetup,
+    adeaService,
+    /** Reads every machine list again (after Adea was set up on one: it has a new route). */
+    reload: () => setTick((value) => value + 1),
     machines: currentMachines,
     direct: currentDirect,
     peers: currentPeers,

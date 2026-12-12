@@ -11,6 +11,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -1346,6 +1347,30 @@ describe('adea commands', () => {
     expect(await runCli(['login'], withLink)).toBe(0)
     expect(printed.startsWith('http://localhost:3000/api/auth/desktop/authorize?')).toBe(true)
     expect(terminal.stdout.join('\n')).toContain('adea workspace use')
+  })
+
+  test('login --begin and --finish sign in across two runs, the attempt used once', async () => {
+    const dataDir = scratch()
+    const terminal = io(dataDir, {
+      fetchImpl: (async () => Response.json(SESSION)) as unknown as typeof fetch,
+    })
+    expect(await runCli(['login', '--begin'], terminal)).toBe(0)
+    const { authorizeUrl } = JSON.parse(terminal.stdout.at(-1)!) as {
+      authorizeUrl: string
+    }
+    const url = new URL(authorizeUrl)
+    expect(url.pathname).toBe('/api/auth/desktop/authorize')
+    const attemptFile = join(dataDir, 'cli', 'sign-in-attempt.json')
+    expect(existsSync(attemptFile)).toBe(true)
+    if (process.platform !== 'win32') expect(statSync(attemptFile).mode & 0o777).toBe(0o600)
+    const link = `adea://auth/callback?code=one-time-code&nonce=${url.searchParams.get('nonce')}&state=${url.searchParams.get('state')}`
+    const finishing: CliIo = { ...terminal, readLine: async () => link }
+    expect(await runCli(['login', '--finish'], finishing)).toBe(0)
+    expect(terminal.stdout.at(-1)).toContain('Signed in.')
+    expect(existsSync(attemptFile)).toBe(false)
+    // A second --finish has no attempt left to complete.
+    expect(await runCli(['login', '--finish'], finishing)).toBe(1)
+    expect(terminal.stderr.at(-1)).toContain('adea login --begin')
   })
 
   test('workspace use requires membership the cloud lists', async () => {

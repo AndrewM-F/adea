@@ -16,8 +16,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import {
+  controlService,
   installService,
   selfCommand,
+  serviceLogs,
   servicePlan,
   uninstallService,
   windowsTaskXml,
@@ -480,4 +482,111 @@ describe('the command a service unit runs', () => {
       ])
     }
   )
+})
+
+describe('adea service start, stop, restart and logs', () => {
+  const command = ['/home/a/.local/bin/adea', 'serve']
+
+  test('they act on an installed unit only', async () => {
+    const home = scratch()
+    const plan = servicePlan({
+      platform: 'linux',
+      command,
+      dataDir: join(home, 'd'),
+      home,
+    })
+    const calls = recorder()
+    const missing = await controlService(plan, 'start', calls.run)
+    expect(missing.ok).toBe(false)
+    expect(missing.lines[0]).toContain('adea service install')
+    expect(calls.runs).toEqual([])
+  })
+
+  test('systemd: start, stop and restart are the unit’s own', async () => {
+    const home = scratch()
+    const plan = servicePlan({
+      platform: 'linux',
+      command,
+      dataDir: join(home, 'd'),
+      home,
+    })
+    await installService(plan, recorder().run)
+    for (const action of ['start', 'stop', 'restart'] as const) {
+      const calls = recorder()
+      const result = await controlService(plan, action, calls.run)
+      expect(result.ok).toBe(true)
+      expect(calls.runs).toEqual([`systemctl --user ${action} adea.service`])
+    }
+  })
+
+  test('launchd: starting a loaded agent is a kickstart; a refused bootstrap is tolerated', async () => {
+    const home = scratch()
+    const plan = servicePlan({
+      platform: 'darwin',
+      command,
+      dataDir: join(home, 'd'),
+      home,
+      uid: 501,
+    })
+    await installService(plan, recorder().run)
+    const runs: string[] = []
+    const result = await controlService(plan, 'start', (argv) => {
+      runs.push(argv.join(' '))
+      return argv[1] === 'bootstrap'
+        ? { status: 5, stderr: 'already loaded' }
+        : { status: 0, stderr: '' }
+    })
+    expect(result.ok).toBe(true)
+    expect(runs).toEqual([
+      `launchctl bootstrap gui/501 ${plan.path}`,
+      'launchctl kickstart gui/501/dev.adea.cli',
+    ])
+  })
+
+  test('a failing step is reported with the manager’s own words', async () => {
+    const home = scratch()
+    const plan = servicePlan({
+      platform: 'linux',
+      command,
+      dataDir: join(home, 'd'),
+      home,
+    })
+    await installService(plan, recorder().run)
+    const result = await controlService(plan, 'restart', () => ({
+      status: 1,
+      stderr: 'no bus',
+    }))
+    expect(result).toEqual({
+      ok: false,
+      lines: ['systemctl --user restart adea.service failed: no bus'],
+    })
+  })
+
+  test('logs read the journal on Linux and the log file elsewhere, last lines only', () => {
+    const home = scratch()
+    const linux = servicePlan({
+      platform: 'linux',
+      command,
+      dataDir: join(home, 'd'),
+      home,
+    })
+    const asked: string[] = []
+    const fromJournal = serviceLogs(linux, 2, (argv) => {
+      asked.push(argv.join(' '))
+      return { status: 0, stdout: 'a\nb\nc\n' }
+    })
+    expect(asked).toEqual(['journalctl --user -u adea.service --no-pager -o cat -n 2'])
+    expect(fromJournal).toEqual({ ok: true, lines: ['b', 'c'] })
+    const mac = servicePlan({
+      platform: 'darwin',
+      command,
+      dataDir: join(home, 'd'),
+      home,
+      uid: 501,
+    })
+    expect(serviceLogs(mac, 5)).toEqual({ ok: true, lines: [] })
+    mkdirSync(join(home, 'd', 'cli'), { recursive: true })
+    writeFileSync(join(home, 'd', 'cli', 'serve.log'), 'one\ntwo\nthree\n')
+    expect(serviceLogs(mac, 2)).toEqual({ ok: true, lines: ['two', 'three'] })
+  })
 })

@@ -1352,6 +1352,20 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.machine.adeaSetup': {
+    body: "{ machine: string(1..32); step: 'check'|'install'|'signIn'|'signInFinish'|'service'|'pair'; install?: 'server'|'desktop'; connect?: 'account'|'direct'; listen?: 'tailscale'|'lan'; returnLink?: string(1..4096) }",
+    capabilities: ['dev.machine.manage'],
+    reply: 'MachineAdeaStep',
+    resource: null,
+    stream: null,
+  },
+  'dev.machine.adeaService': {
+    body: "{ machine: string(1..32); action: 'status'|'start'|'stop'|'restart'|'update'|'logs' }",
+    capabilities: ['dev.machine.manage'],
+    reply: 'MachineAdeaService',
+    resource: null,
+    stream: null,
+  },
   'dev.machine.grantSet': {
     body: "{ grantId: string(1..64); target: string(1..300); access: 'full'|'view' }",
     capabilities: ['dev.machine.manage'],

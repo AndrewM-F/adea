@@ -1,6 +1,7 @@
 // Settings › Machines › Your machines, and the add-machine picker onboarding reuses (adea#331).
 export {
   MachinesSettings,
+  SshMachineAdeaSettings,
   SshMachineGrantsSettings,
   type MachinesSettingsParts,
 } from './machines/machines-settings'
@@ -12,6 +13,15 @@ export {
   peerStatus as octyPeerStatus,
   sshRow as octySshRow,
 } from './machines/octy-machines'
+// Setting Adea up on an SSH machine over that connection, and managing it there.
+export { AdeaSetupDialog } from './machines/adea-setup-dialog'
+export { SshAdeaSection } from './machines/ssh-adea-section'
+export {
+  adeaSetupPlan,
+  createAdeaSetup,
+  RECOMMENDED_SETUP,
+  type AdeaSetupChoice,
+} from './machines/adea-setup'
 // Settings › Machines › Agents: the harnesses on one machine, by its stable host id (#332).
 export { MachineHarnessesPanel } from './machines/machine-harnesses-panel'
 export {
@@ -21,7 +31,11 @@ export {
   type MachineHarnessView,
   type MachineHarnessesController,
 } from './machines/machine-harnesses-controller'
-export { AddMachinePicker, type AddMachinePickerProps } from './machines/add-machine-picker'
+export {
+  AddMachinePicker,
+  InfoHint,
+  type AddMachinePickerProps,
+} from './machines/add-machine-picker'
 export {
   buildMachineDirectory,
   findMachineEntry,

@@ -1197,6 +1197,18 @@
       "body": "{ id: string(1..64) }",
       "reply": "MachineControlGrant"
     },
+    "dev.machine.adeaSetup": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ machine: string(1..32); step: 'check'|'install'|'signIn'|'signInFinish'|'service'|'pair'; install?: 'server'|'desktop'; connect?: 'account'|'direct'; listen?: 'tailscale'|'lan'; returnLink?: string(1..4096) }",
+      "reply": "MachineAdeaStep"
+    },
+    "dev.machine.adeaService": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ machine: string(1..32); action: 'status'|'start'|'stop'|'restart'|'update'|'logs' }",
+      "reply": "MachineAdeaService"
+    },
     "dev.machine.grantSet": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
