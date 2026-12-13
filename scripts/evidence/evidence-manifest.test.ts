@@ -1119,32 +1119,6 @@ describe('committed manifest at its pinned commit (authorized read)', () => {
       rmSync(scratch, { recursive: true, force: true })
     }
   }, 30_000)
-
-  test('evidence pinned to another revision is refused by its own envelopes', () => {
-    const older = '8bfe7092cc306141503354f48bdaccf816cbec3b'
-    const mutated = {
-      ...committed,
-      repositories: {
-        ...committed.repositories,
-        adea: { ...committed.repositories.adea, sourceSha: older },
-      },
-    }
-    const io = openIo(mutated)
-    try {
-      const report = validateEvidenceManifest(mutated, io)
-      expect(report.schemaErrors).toEqual([])
-      expect(report.ok).toBe(false)
-      expect(
-        resultsOf(report).some((result) =>
-          result.reasons.some((reason) =>
-            reason.includes(`execution envelope pins ${pin}, adea pins ${older}`)
-          )
-        )
-      ).toBe(true)
-    } finally {
-      io.close()
-    }
-  }, 180_000)
 })
 
 // Stand-ins for the declared remote and the shallow clone the blind spot describes.
@@ -1185,7 +1159,10 @@ describe('shallow checkout with the pinned root absent', () => {
     mkdirSync(work)
     gitIn(work, ['init', '-q'])
     const commits = ['one', 'two', 'three'].map((body) => {
-      writeFileSync(join(work, 'x.test.ts'), `test('${body}', () => {})\n`)
+      writeFileSync(
+        join(work, 'x.test.ts'),
+        `test('${body}', () => {})\ntest('receipt case', () => {})\n`
+      )
       gitIn(work, ['add', '-A'])
       gitIn(work, ['commit', '-q', '-m', body])
       return gitIn(work, ['rev-parse', 'HEAD'])
@@ -1251,6 +1228,63 @@ describe('shallow checkout with the pinned root absent', () => {
     } finally {
       io.close()
     }
+  })
+
+  test('repinning the manifest refuses the exact same receipt even when both commits are readable', () => {
+    const src = source()
+    const local = shallowClone(src, 'repinned-receipt')
+    const pinned = src.commits[2]
+    const older = src.commits[1]
+    const file = 'x.test.ts'
+    const name = 'receipt case'
+    const reference = { kind: 'test-reference', repository: 'adea', path: file, name }
+    const run = runFor('artifacts/receipt', {
+      file,
+      titles: [name],
+      executedAtHead: pinned,
+      envelope: { sourceSha: pinned },
+    })
+    mkdirSync(join(local, 'artifacts'))
+    for (const [path, evidence] of Object.entries(run.files)) {
+      writeFileSync(join(local, path), evidence.content)
+    }
+
+    const { entry } = completeA01({
+      run,
+      overrides: {
+        criteria: [{ text: 'the declared title passed', tests: [reference] }],
+        repoEvidence: [reference, run.ref],
+      },
+    })
+    const inspect = (sourceSha: string) => {
+      const document: ManifestDocument = {
+        ...manifest([entry]),
+        repositories: { adea: declaration(src.commits, { sourceSha }) },
+        entries: [entry],
+      }
+      const io = repositoryIo(
+        { adea: local },
+        { manifest: document, authorized: { remoteBase: src.remoteBase } }
+      )
+      try {
+        const report = validateEvidenceManifest(document, io)
+        expect(io.sources().adea).toMatch(/^authorized/)
+        expect(report.schemaErrors).toEqual([])
+        return report
+      } finally {
+        io.close()
+      }
+    }
+
+    const original = inspect(pinned)
+    expect(original.ok).toBe(true)
+    expect(statusOf(original, 'A01').status).toBe(STATUS.repoVerified)
+
+    const repinned = inspect(older)
+    expect(repinned.ok).toBe(false)
+    expect(statusOf(repinned, 'A01').reasons).toContain(
+      `execution envelope pins ${pinned}, adea pins ${older}`
+    )
   })
 
   test('the read deepens in bounded steps until the root is reached', () => {
