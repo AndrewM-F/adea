@@ -43,6 +43,12 @@ type RuntimeOptions = {
   worktreesOff?: boolean
   /** A session made before execution modes: the host records no mode, and no agent was prompted. */
   legacy?: boolean
+  /**
+   * The projection drops the archived session at once (its reload, not the close's own), so the
+   * sidebar reads the worktrees while the host has the worktree archived, and the close lists it
+   * again only a moment later.
+   */
+  projectionFollowsArchive?: boolean
 }
 
 /**
@@ -171,14 +177,20 @@ function fakeRuntime(options: RuntimeOptions = {}) {
 async function mountSidebar(options: RuntimeOptions = {}) {
   localStorage.removeItem(DEV_NAV_MARKS_STORAGE_KEY)
   setDevSessionLayout('horizontal')
-  const { operations, state, runtime } = fakeRuntime(options)
-  const errors: string[] = []
-  const announced: string[] = []
-  const selected: (string | null)[] = []
-  let tabs: { closeSelected(): boolean } | undefined
-  const container = document.createElement('div')
-  const tabsMount = document.createElement('div')
-  document.body.append(container, tabsMount)
+  const fake = fakeRuntime(options)
+  const { operations, state } = fake
+  const runtime = {
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      // The worktree is listed again a moment after the session's archive.
+      if (options.projectionFollowsArchive && command.operation === 'dev.worktree.unarchive')
+        await new Promise((resolve) => setTimeout(resolve, 60))
+      const reply = await fake.runtime.execute(command)
+      if (options.projectionFollowsArchive && command.operation === 'dev.session.archive')
+        setSessions([])
+      return reply
+    },
+  }
+  // The projection: the session leaves the live list once it is archived.
   const session = {
     id: 'ses-1',
     title: 'Feature',
@@ -187,8 +199,14 @@ async function mountSidebar(options: RuntimeOptions = {}) {
     generation: 1,
     ...(options.legacy ? {} : { executionMode: 'worktree' as const }),
   }
-  // The projection: the session leaves the live list once it is archived.
   const [sessions, setSessions] = createSignal([session])
+  const errors: string[] = []
+  const announced: string[] = []
+  const selected: (string | null)[] = []
+  let tabs: { closeSelected(): boolean } | undefined
+  const container = document.createElement('div')
+  const tabsMount = document.createElement('div')
+  document.body.append(container, tabsMount)
   const dispose = render(
     () => (
       <DevWorkspaceSidebar
@@ -371,4 +389,41 @@ describe('with Worktrees OFF (GitButler), a Worktree session tab closes the same
     expect((create?.body as { worktreeId?: string } | undefined)?.worktreeId).toBe('wt-1')
     view.dispose()
   })
+})
+
+// Andrew, Dec 13: "When I close a worktree tab, instead of hiding that tab, just immediately
+// disable it with the deletion button available. There's no reason to hide it first and then
+// display it." With Worktrees OFF the closing session's row went before the worktree's row was
+// listed; either way a read while the host had the worktree archived (the session's archive
+// reloads the projection, which reads the worktrees again) took the tab away until the close
+// listed the worktree again.
+/** The closed tab is on show: muted, with its trash can. */
+const closedTab = (tabsMount: HTMLElement) => {
+  const wrap = tabsMount.querySelector('[data-dev-session-tab-closed]')
+  return (
+    wrap !== null &&
+    wrap.querySelector('[data-dev-session-tab="wt-1"]') !== null &&
+    wrap.querySelector('[data-dev-session-tab-delete-worktree="wt-1"]') !== null
+  )
+}
+
+describe('a closed Worktree session tab is never hidden on its way to closed', () => {
+  for (const worktreesOff of [false, true]) {
+    test(`Worktrees ${worktreesOff ? 'OFF' : 'ON'}: closed at once, and every moment after`, async () => {
+      const view = await mountSidebar({ worktreesOff, projectionFollowsArchive: true })
+      expect(view.tabs()?.closeSelected()).toBe(true)
+      await Promise.resolve()
+      expect(closedTab(view.tabsMount)).toBe(true)
+      const missing: number[] = []
+      for (let tick = 0; tick < 40; tick += 1) {
+        await settle()
+        if (!closedTab(view.tabsMount)) missing.push(tick)
+      }
+      expect(missing).toEqual([])
+      expect(view.names()).toContain('dev.worktree.unarchive')
+      expect(view.state.worktreeArchived).toBe(false)
+      expect(view.errors).toEqual([])
+      view.dispose()
+    })
+  }
 })

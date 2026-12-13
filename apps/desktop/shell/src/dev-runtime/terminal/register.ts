@@ -347,6 +347,8 @@ function folderExists(path: string): boolean {
 }
 
 /** Every attach starts from Core's first paint; the stream cursor counts chunks from there. */
+/** How long a sandbox pane's guest shell may take to draw its first prompt for a harness line. */
+const SANDBOX_HARNESS_READY_TIMEOUT_MS = 60_000
 const FIRST_PAINT_SEQUENCE = '0'
 type OutputCredit = { renderer: number; source: number; next?: OutputCredit }
 
@@ -1814,7 +1816,9 @@ export function registerTerminalRuntime(
     terminalId: string,
     generation: number,
     key: string,
-    command: string
+    command: string,
+    /** How long its first prompt may take before the line is typed anyway. */
+    readyTimeoutMs?: number
   ): void {
     const watcher = createHarnessShellWatcher({
       key,
@@ -1832,7 +1836,9 @@ export function registerTerminalRuntime(
       onEvent: (event) => rememberTerminalShellEvent(terminalId, event),
       ...(input.harnessShellReadyTimeoutMs !== undefined
         ? { readyTimeoutMs: input.harnessShellReadyTimeoutMs }
-        : {}),
+        : readyTimeoutMs !== undefined
+          ? { readyTimeoutMs }
+          : {}),
     })
     let detach: () => void = () => undefined
     harnessWatchers.set(terminalId, { watcher, detach: () => detach() })
@@ -1907,8 +1913,17 @@ export function registerTerminalRuntime(
       return { ok: false, code: 'spawn_failed', message: (error as Error).message }
     }
     const integrated = integration()
+    // The wrapper always reports the guest's prompt, and reaching the guest (`sbx exec`, its login
+    // profile and banner) can take longer than a host shell's start: the line is typed at that
+    // prompt, never into the start-up (Andrew, Dec 13: it showed over the banner and never ran).
     if (integrated?.launched?.(terminalId))
-      watchHarnessShell(terminalId, record.generation, integrated.keyFor(terminalId), command)
+      watchHarnessShell(
+        terminalId,
+        record.generation,
+        integrated.keyFor(terminalId),
+        command,
+        SANDBOX_HARNESS_READY_TIMEOUT_MS
+      )
     // A guest shell without the wrapper reads the line once it starts.
     else
       void backend

@@ -80,6 +80,7 @@ import { HARNESS_SIGN_IN_ARGS, runHarnessCliSignIn } from './sign-in'
 import type { VaultSecret } from '../vault'
 import {
   createSessionEventLog,
+  EVENT_PAGE_MAX,
   RuntimeEventRecoveryRequiredError,
   type SessionEventLog,
 } from './events'
@@ -107,6 +108,10 @@ import {
   isNativeLogFormat,
   nativeTranscriptFormat,
   nativeTranscriptLocator,
+  nativeTranscriptUserId,
+  piSessionFileId,
+  piSessionFolders,
+  piSessionSuccessor,
   tailNativeTranscript,
   type NativeTranscriptItem,
 } from './native-transcript'
@@ -470,6 +475,13 @@ function sameScope(left: Scope, right: Scope): boolean {
 type InstallationResolution =
   | { kind: 'connection'; installation: ResolvedHarnessInstallation }
   | undefined
+
+/**
+ * How many transcript items may follow a run's model and level fact before a new turn says them
+ * again: a chat opened on a long conversation reads only its newest events, and Pi names its model
+ * once, when the session starts.
+ */
+const SETTINGS_RESTATED_AFTER = 200
 
 type ProviderHandler = (
   command: DevCommand,
@@ -1633,7 +1645,13 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       })
     }
     let settingsSeen = 0
+    // Items recorded since the run's model and level were last: see SETTINGS_RESTATED_AFTER.
+    let sinceSettings = 0
+    // The person's messages already recorded for this run, by event key: where a log is read again
+    // (the app restarted while the harness ran on) reading starts at the last of them.
+    const recordedUsers = new Set<string>()
     const recordItem = (item: NativeTranscriptItem) => {
+      sinceSettings = item.kind === 'settings' ? 0 : sinceSettings + 1
       if (item.kind === 'settings') {
         settingsSeen += 1
         appendEventFact({
@@ -1697,6 +1715,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           },
           sourceEventId: `native:user:${userKey}:${item.id}`,
         })
+        recordedUsers.add(`native:user:${userKey}:${item.id}`)
         moveRun('working')
         return
       }
@@ -1720,20 +1739,62 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(nativeSessionRecord(run.id) ?? { runId: run.id }),
         conversationId: id,
       })
+    const saved = nativeSessionRecord(run.id)
     if (isNativeLogFormat(format)) {
       const mapper = createNativeTranscriptMapper(format)
+      const pi = format === 'pi-jsonl'
+      // Pi writes another file on /new, /fork, /clone and /resume; the one it moved to last is
+      // noted, so an app restart finds the harness where it is now.
+      const conversationId = (pi ? saved?.conversationId : undefined) ?? run.nativeConversationId!
+      for (const event of recordedNativeEvents(session, run.id))
+        if (event.kind === 'turn.user_input') recordedUsers.add(event.sourceEventId)
+      // Another run's Pi session in the same folder is never this run's.
+      const taken = (id: string) =>
+        runs.list().some((other) => other.id !== run.id && other.nativeConversationId === id) ||
+        nativeSessionRecords().some(
+          (other) => other.runId !== run.id && other.conversationId === id
+        )
       nativeTranscripts.set(
         run.id,
         tailNativeTranscript({
-          locate: nativeTranscriptLocator(format, {
-            cwds,
-            conversationId: run.nativeConversationId as string,
-            env,
-          }),
-          ...(options.fromEnd ? { fromEnd: true } : {}),
-          onFound,
+          locate: nativeTranscriptLocator(format, { cwds, conversationId, env }),
+          ...(options.fromEnd
+            ? { fromEnd: true }
+            : {
+                recorded: (line: string) => {
+                  const id = nativeTranscriptUserId(format, line)
+                  return id !== undefined && recordedUsers.has(`native:user:${userKey}:${id}`)
+                },
+              }),
+          // What is not read again still says what the session runs on: Pi names its model once,
+          // when the session starts. Recorded as the newest fact, so the composer shows it.
+          onSkipped: (line) => mapper.skip(line),
+          onStarted: () => {
+            for (const item of mapper.settings()) record(item)
+          },
+          onFound: (file) => {
+            onFound()
+            const id = pi ? piSessionFileId(file) : undefined
+            const noted = nativeSessionRecord(run.id)?.conversationId ?? run.nativeConversationId
+            if (id !== undefined && id !== noted) onConversation(id)
+          },
+          ...(pi
+            ? {
+                successor: piSessionSuccessor({
+                  folders: piSessionFolders({ cwds, env }),
+                  since: options.since ?? (Date.parse(run.startedAt ?? '') || 0),
+                  taken,
+                }),
+              }
+            : {}),
           onLine: (line) => {
-            for (const item of mapper.line(line)) record(item)
+            for (const item of mapper.line(line)) {
+              // The model is named once at a session's start (Pi) and its fact leaves the event
+              // window of a long conversation; it is said again as a new turn starts.
+              if (item.kind === 'user' && sinceSettings >= SETTINGS_RESTATED_AFTER)
+                for (const settings of mapper.settings()) record(settings)
+              record(item)
+            }
           },
           onQuiet: () => {
             for (const item of mapper.settle()) record(item)
@@ -1742,7 +1803,6 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       )
       return
     }
-    const saved = nativeSessionRecord(run.id)
     const known = run.nativeConversationId ?? saved?.conversationId
     const since = options.since ?? (Date.parse(run.startedAt ?? '') || 0)
     if (format === 'codex-app-server') {
@@ -1774,6 +1834,23 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         onItem: record,
       })
     )
+  }
+
+  /** The events recorded for a run from its harness's own session (`source: 'native'`). */
+  function recordedNativeEvents(session: RuntimeSession, harnessRunId: string): RuntimeEvent[] {
+    const found: RuntimeEvent[] = []
+    let from = '0'
+    for (;;) {
+      const page = events.read(session.id, {
+        fromSequence: from,
+        limit: EVENT_PAGE_MAX,
+        generation: session.generation,
+      })
+      for (const event of page)
+        if (event.source === 'native' && event.harnessRunId === harnessRunId) found.push(event)
+      if (page.length < EVENT_PAGE_MAX) return found
+      from = (BigInt(page.at(-1)!.seq) + 1n).toString()
+    }
   }
 
   function stopNativeTranscript(runId: string): void {

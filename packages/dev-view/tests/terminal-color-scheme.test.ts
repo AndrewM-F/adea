@@ -53,7 +53,10 @@ test('backgrounds classify as dark or light by contrast with black and white tex
   expect(colorSchemeOfBackground('#606060')).toBe('dark')
   expect(colorSchemeOfBackground('transparent')).toBeUndefined()
   expect(colorSchemeOfBackground('rgba(255, 255, 255, 0.1)')).toBeUndefined()
-  expect(colorSchemeOfBackground('oklch(0.2 0.02 260)')).toBeUndefined()
+  // The catalogue themes write their roles in OKLCH, and computed styles keep that form.
+  expect(colorSchemeOfBackground('oklch(0.2 0.02 260)')).toBe('dark')
+  expect(colorSchemeOfBackground('oklch(0.98 0.01 90)')).toBe('light')
+  expect(colorSchemeOfBackground('oklch(0.98 0.01 90 / 0.2)')).toBeUndefined()
   expect(colorSchemeOfBackground(undefined)).toBeUndefined()
 })
 
@@ -67,6 +70,30 @@ test('colours parse from the resolved forms and report as xterm does', () => {
   expect(colorSchemeReport('light')).toBe('\x1b[?997;2n')
   expect(colorFgBg('dark')).toBe('15;0')
   expect(colorFgBg('light')).toBe('0;15')
+})
+
+/** A parsed colour as rounded channels and its alpha. */
+function rgb(value: string) {
+  const color = parseCssColor(value)
+  return color && [color.r, color.g, color.b].map(Math.round).concat(color.a)
+}
+
+test('OKLCH and OKLab, the themes’ own form, convert to sRGB as the canvas draws them', () => {
+  // adea-dark's terminal background and foreground, as Chromium's canvas draws them.
+  expect(rgb('oklch(0.1756 0.0063 300.91)')).toEqual([17, 16, 19, 1])
+  expect(rgb('oklch(0.942 0.0054 297.72)')).toEqual([236, 235, 239, 1])
+  expect(rgb('oklch(1 0 0)')).toEqual([255, 255, 255, 1])
+  expect(rgb('OKLCH(0% 0 none)')).toEqual([0, 0, 0, 1])
+  expect(rgb('oklch(62.8% 0.2577 29.23deg / 50%)')).toEqual([255, 0, 0, 0.5])
+  expect(rgb('oklab(0.628 0.2249 0.1258 / 0.25)')).toEqual([255, 0, 0, 0.25])
+  // Out of the sRGB gamut clips per channel, as the canvas does.
+  expect(
+    rgb('oklch(0.7 0.5 145)')
+      ?.slice(0, 3)
+      .every((channel) => channel! >= 0 && channel! <= 255)
+  ).toBe(true)
+  expect(parseCssColor('oklch(0.5 0.1)')).toBeUndefined()
+  expect(parseCssColor('oklch(a b c)')).toBeUndefined()
 })
 
 test('a 996 query is answered with the current scheme; other device status queries pass through', () => {

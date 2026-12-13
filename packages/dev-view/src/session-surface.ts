@@ -87,6 +87,38 @@ export function sessionSurfaceFor(
   )
 }
 
+/**
+ * What a session shows under Agent view, given what is known about the agent in it. Chat UI is
+ * for agent sessions only (Andrew, Dec 13): a session known to run no agent stays a terminal
+ * wherever it runs (this computer, a worktree, a sandbox). A session moved to chat by hand shows
+ * chat; an agent Chat UI cannot follow opens in its TUI.
+ */
+export function agentSessionSurface(
+  input: Readonly<{
+    /** Agent view, or the session's own move. */
+    surface: SessionSurface
+    /** The person moved this session to chat themselves. */
+    movedToChat: boolean
+    /** The agent running in the session now, when one is known. */
+    agentId: string | undefined
+    /** This app started the session's harness (its agent pane). */
+    harnessStarted: boolean
+    /** The session's first terminal opened as a shell (⌘T, no harness, or it could not start). */
+    shellOnly: boolean
+    /**
+     * A Sandbox session: an agent only ever runs there once its sandbox is made and its harness
+     * started, so until one is known it is a terminal (chat never shows over the sandbox's wait).
+     */
+    sandbox: boolean
+  }>
+): SessionSurface {
+  if (input.surface !== 'chat' || input.movedToChat) return input.surface
+  if (input.agentId !== undefined) return chatUiShowsAgent(input.agentId) ? 'chat' : 'terminal'
+  if (input.harnessStarted) return 'chat'
+  if (input.shellOnly || input.sandbox) return 'terminal'
+  return 'chat'
+}
+
 /** Flip one session. Choosing the default forgets the session's own choice. */
 export function withSessionSurface(
   preferences: SessionSurfacePreferencesV1,

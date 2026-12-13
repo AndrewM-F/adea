@@ -4,7 +4,7 @@
 // replaced; the "harness" is this test writing the log the way Claude Code and Pi write theirs.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -268,6 +268,31 @@ const until = async (check: () => Promise<boolean>, ms = 3_000) => {
 const line = (entry: unknown) => `${JSON.stringify(entry)}\n`
 const kinds = (events: readonly RuntimeEvent[], runId: string) =>
   events.filter((event) => event.harnessRunId === runId).map((event) => event.kind)
+/** One Pi turn: the person's message and a reply, as Pi writes them. */
+const piTurn = (
+  turn: number,
+  text = `prompt ${turn}`,
+  model: Readonly<{ provider: string; model: string }> = {
+    provider: 'anthropic',
+    model: 'claude-opus-5-5',
+  }
+) =>
+  line({ type: 'message', id: `u${turn}`, message: { role: 'user', content: text } }) +
+  line({
+    type: 'message',
+    id: `a${turn}`,
+    message: {
+      role: 'assistant',
+      ...model,
+      content: [{ type: 'text', text: `reply ${turn}` }],
+      stopReason: 'stop',
+    },
+  })
+/** The person's messages recorded from the harness's log, oldest first. */
+const prompts = (events: readonly RuntimeEvent[]) =>
+  events
+    .filter((event) => event.kind === 'turn.user_input' && event.source === 'native')
+    .map((event) => (event.payload as { text?: string }).text)
 
 describe("a terminal run's transcript comes from the harness's own log", () => {
   test('Claude Code: the TUI session shows in chat as it happens, from one process', async () => {
@@ -622,6 +647,143 @@ describe('after an app restart', () => {
         'turn.assistant_message',
         'turn.result',
       ])
+    } finally {
+      if (previous === undefined) delete process.env['PI_CODING_AGENT_DIR']
+      else process.env['PI_CODING_AGENT_DIR'] = previous
+    }
+  })
+
+  // Dec 13: "The exact broken session from Pi is still disconnected: the most recent message it
+  // displays is 'test', but there have been several more prompts, and the model selector is still
+  // not displayed." A long Pi conversation has let its oldest events go (the host keeps 1000 per
+  // session), Pi's model is named once, at its start, and the app restarted while Pi ran on.
+  test('Pi: a long conversation is caught up where it was, not recorded again, and keeps its model', async () => {
+    const before = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))
+    const after = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))
+    dirs.push(before, after)
+    const first = fixture('pi', { env: { PI_CODING_AGENT_DIR: before } })
+    const run = await first.launch({ attachTerminal: true })
+    const turns = 160
+    let log =
+      line({ type: 'session', id: run.nativeConversationId, cwd: first.dataDir }) +
+      line({ type: 'model_change', id: 'm0', provider: 'anthropic', modelId: 'claude-opus-5-5' }) +
+      line({ type: 'thinking_level_change', id: 't0', thinkingLevel: 'high' })
+    for (let turn = 1; turn <= turns; turn++) log += piTurn(turn)
+    const name = `2026-12-10T00-00-00-000Z_${run.nativeConversationId}.jsonl`
+    const earlier = join(before, 'sessions', piSessionFolder(first.dataDir))
+    mkdirSync(earlier, { recursive: true })
+    writeFileSync(join(earlier, name), log)
+    await until(async () => prompts(await first.history()).includes(`prompt ${turns}`), 15_000)
+    // The conversation outgrew what the host keeps of it: its start, and the model fact, are gone.
+    const kept = await first.history()
+    expect(prompts(kept)).not.toContain('prompt 1')
+    const sequenceBefore = BigInt(kept.at(-1)!.seq)
+
+    const previous = process.env['PI_CODING_AGENT_DIR']
+    process.env['PI_CODING_AGENT_DIR'] = after
+    try {
+      const restarted = fixture('pi', {
+        restartOf: {
+          dataDir: first.dataDir,
+          scope: first.scope,
+          session: first.session,
+          installationId: first.installationId,
+          running: first.running,
+        },
+      })
+      const folder = join(after, 'sessions', piSessionFolder(first.dataDir))
+      mkdirSync(folder, { recursive: true })
+      // Pi went on while the app was away.
+      writeFileSync(join(folder, name), log + piTurn(turns + 1) + piTurn(turns + 2))
+      await until(
+        async () => prompts(await restarted.history()).includes(`prompt ${turns + 2}`),
+        5_000
+      )
+      const events = await restarted.history()
+      // What was said while the app was away is recorded, after what was already there.
+      expect(prompts(events).slice(-3)).toEqual([
+        `prompt ${turns}`,
+        `prompt ${turns + 1}`,
+        `prompt ${turns + 2}`,
+      ])
+      // The history is not recorded again: the conversation's start stays where the host let it go,
+      // and only the turns since (with the facts around them) were added.
+      expect(prompts(events)).not.toContain('prompt 1')
+      const added = events.filter((event) => BigInt(event.seq) > sequenceBefore)
+      expect(added.length).toBeLessThan(40)
+      // The model and level Pi named when the session started are the run's newest settings.
+      const settings = added.filter((event) => event.kind === 'run.settings_observed')
+      expect(settings.at(-1)?.payload).toEqual({
+        harnessRunId: run.id,
+        modelId: 'anthropic/claude-opus-5-5',
+        effort: 'high',
+      })
+    } finally {
+      if (previous === undefined) delete process.env['PI_CODING_AGENT_DIR']
+      else process.env['PI_CODING_AGENT_DIR'] = previous
+    }
+  }, 30_000)
+})
+
+describe('Pi moves to another session file', () => {
+  test('/new: chat follows the file Pi writes now, also after an app restart', async () => {
+    const agent = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))
+    dirs.push(agent)
+    const previous = process.env['PI_CODING_AGENT_DIR']
+    process.env['PI_CODING_AGENT_DIR'] = agent
+    try {
+      const harness = fixture('pi')
+      const folder = join(agent, 'sessions', piSessionFolder(harness.dataDir))
+      mkdirSync(folder, { recursive: true })
+      // Another Pi session of the folder, from before this run, is never taken for it.
+      const stale = join(folder, '2026-12-01T00-00-00-000Z_stale.jsonl')
+      writeFileSync(stale, line({ type: 'session', id: 'stale' }) + piTurn(900))
+      utimesSync(stale, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+      const run = await harness.launch({ attachTerminal: true })
+      writeFileSync(
+        join(folder, `2026-12-13T00-00-00-000Z_${run.nativeConversationId}.jsonl`),
+        line({ type: 'session', id: run.nativeConversationId }) +
+          line({
+            type: 'model_change',
+            id: 'm0',
+            provider: 'anthropic',
+            modelId: 'claude-opus-5-5',
+          }) +
+          piTurn(1, 'test')
+      )
+      await until(async () => prompts(await harness.history()).includes('test'))
+      // /new in Pi's TUI: a new file under a new id, written once the next message is sent.
+      await Bun.sleep(30)
+      writeFileSync(
+        join(folder, '2026-12-13T00-01-00-000Z_after-new.jsonl'),
+        line({ type: 'session', id: 'after-new' }) +
+          line({ type: 'model_change', id: 'm1', provider: 'openai', modelId: 'gpt-6' }) +
+          piTurn(2, 'after new', { provider: 'openai', model: 'gpt-6' })
+      )
+      await until(async () => prompts(await harness.history()).includes('after new'))
+      const events = await harness.history()
+      expect(prompts(events)).toEqual(['test', 'after new'])
+      expect(
+        events.filter((event) => event.kind === 'run.settings_observed').at(-1)?.payload
+      ).toEqual({ harnessRunId: run.id, modelId: 'openai/gpt-6' })
+
+      // The app restarts while Pi runs on in its new file.
+      const restarted = fixture('pi', {
+        restartOf: {
+          dataDir: harness.dataDir,
+          scope: harness.scope,
+          session: harness.session,
+          installationId: harness.installationId,
+          running: harness.running,
+        },
+      })
+      appendFileSync(
+        join(folder, '2026-12-13T00-01-00-000Z_after-new.jsonl'),
+        piTurn(3, 'later', { provider: 'openai', model: 'gpt-6' })
+      )
+      await until(async () => prompts(await restarted.history()).includes('later'))
+      expect(prompts(await restarted.history())).toEqual(['test', 'after new', 'later'])
+      harness.quit(run)
     } finally {
       if (previous === undefined) delete process.env['PI_CODING_AGENT_DIR']
       else process.env['PI_CODING_AGENT_DIR'] = previous

@@ -37,6 +37,7 @@ import {
   Show,
   createEffect,
   createMemo,
+  flush,
   getOwner,
   lazy,
   onCleanup,
@@ -48,6 +49,7 @@ import {
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
 import {
+  agentSessionSurface,
   chatUiShowsAgent,
   sessionSurfaceFor,
   sessionSurfacePreferences,
@@ -865,7 +867,19 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   /** The tool's label when the selected session cannot run it now, after its context settles. */
   const sessionToolRefusal = async (tool: SessionTool): Promise<string | undefined> => {
     if (fixtureMode() || !sessionContexts.selectedSessionId()) return undefined
-    const context = await sessionContexts.settled().catch(() => undefined)
+    let context = await sessionContexts.settled().catch(() => undefined)
+    // A sandbox read as still being made can trail it by one poll: the sidebar opens a new
+    // session's first terminal the moment its own wait reads the sandbox ready, while the context
+    // on hand still says "preparing". Refused on that, the default harness gave way to a shell
+    // (Andrew, Dec 13: Claude did not start in the sandbox). Read it again first.
+    if (
+      context?.mode === 'sandbox' &&
+      (context.state === 'preparing' || context.state === 'booting')
+    ) {
+      setContextEpoch((epoch) => epoch + 1)
+      flush()
+      context = await sessionContexts.settled().catch(() => undefined)
+    }
     const result = sessionToolAvailability(context, tool, sessionRoutingAuthority())
     return result.state === 'unavailable' ? result.label : undefined
   }
@@ -1156,14 +1170,36 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   )
   // Chat needs a host surface and a selected session; otherwise the session stays a terminal.
   // An agent Chat UI cannot follow (Antigravity, Aider, ...) opens in its TUI under Chat UI too.
+  // Chat UI is for agent sessions only (Andrew, Dec 13): a session known to run no agent stays a
+  // terminal under Chat UI, wherever it runs (on this computer, in a worktree, in a sandbox).
+  /** Sessions whose first terminal opened as a shell (no harness, or it could not start). */
+  const [shellSessions, setShellSessions] = createCurrentSignal<ReadonlySet<string>>(new Set())
+  const markShellSession = (sessionId: string) =>
+    setShellSessions((current) =>
+      current.has(sessionId) ? current : new Set(current).add(sessionId)
+    )
+  /** Sessions this app started a harness in (their agent pane), until the app quits. */
+  const [harnessSessions, setHarnessSessions] = createCurrentSignal<ReadonlySet<string>>(new Set())
+  const markHarnessSession = (sessionId: string) =>
+    setHarnessSessions((current) =>
+      current.has(sessionId) ? current : new Set(current).add(sessionId)
+    )
   const sessionSurface = () => {
     const sessionId = selectedSession()
     if (!props.renderSessionChat || !sessionId) return 'terminal'
     const preferences = sessionSurfacePreferences()
     const surface = sessionSurfaceFor(preferences, sessionId)
-    if (surface !== 'chat' || preferences.sessions[sessionId] === 'chat') return surface
-    const agent = runningSessionAgent([sessionId])
-    return agent && !chatUiShowsAgent(agent.id) ? 'terminal' : surface
+    if (surface !== 'chat') return surface
+    // A Sandbox session showed chat before its sandbox was ready, then "This session's harness has
+    // ended" over a plain guest shell (Andrew, Dec 13).
+    return agentSessionSurface({
+      surface,
+      movedToChat: preferences.sessions[sessionId] === 'chat',
+      agentId: runningSessionAgent([sessionId])?.id,
+      harnessStarted: harnessSessions().has(sessionId),
+      shellOnly: shellSessions().has(sessionId),
+      sandbox: selectedSessionRecord()?.executionMode === 'sandbox',
+    })
   }
   // Chat is a view of the session's agent, shown in the agent's own pane (see `agentLeafId`):
   // the other panes stay beside it, so chat splits, tiles, floats and zooms like a terminal. The
@@ -1677,6 +1713,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       }
       // Its pane stays blank until the harness starts drawing, not the shell's prompt before it.
       launchingHarness.add(terminalId)
+      if (!agent) markHarnessSession(target.runtimeSessionId)
       if (agent) notePaneAgent(target.runtimeSessionId, terminalId)
       const leaf: PaneLeaf = {
         kind: 'leaf',
@@ -1701,8 +1738,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       return
     }
     if (await sessionToolRefusal('harness_tui')) {
-      // A context that runs terminals but not harnesses (a Sandbox session) opens a shell; one
-      // that runs neither says so through the terminal's own refusal.
+      // A context that runs terminals but not harnesses opens a shell; one that runs neither says
+      // so through the terminal's own refusal.
+      if (!agent) markShellSession(target.runtimeSessionId)
       await startTerminal('device-default', leafId, undefined, agent?.command)
       return
     }
@@ -1761,7 +1799,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           setNewTerminalPending(false)
         }
       })
-    if (fallback) await startTerminal('device-default', leafId, undefined, agent?.command)
+    if (fallback) {
+      if (!agent) markShellSession(target.runtimeSessionId)
+      await startTerminal('device-default', leafId, undefined, agent?.command)
+    }
   }
   createEffect(
     () => {
@@ -1788,6 +1829,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       if (ready.hasTerminal) return
       const { scope, projectId, runtimeSessionId, leafId } = ready
       if (shellFirst) {
+        markShellSession(runtimeSessionId)
         void untrack(() => startTerminal('device-default', leafId))
         return
       }

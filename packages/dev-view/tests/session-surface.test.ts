@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  agentSessionSurface,
   defaultSessionSurfacePreferences,
   parseSessionSurfacePreferences,
   sessionSurfaceFor,
@@ -57,5 +58,31 @@ describe('Dev session surface preference', () => {
         '{"version":1,"defaultSurface":"chat","sessions":{"a":"chat","b":"video"}}'
       )
     ).toEqual({ version: 1, defaultSurface: 'chat', sessions: { a: 'chat' } })
+  })
+
+  test('Chat UI shows only over an agent session, local or in a sandbox (Andrew, Dec 13)', () => {
+    const base = {
+      surface: 'chat' as const,
+      movedToChat: false,
+      agentId: undefined,
+      harnessStarted: false,
+      shellOnly: false,
+      sandbox: false,
+    }
+    // A new local session opens as chat while its default harness starts.
+    expect(agentSessionSurface(base)).toBe('chat')
+    // A Sandbox session is a terminal while its sandbox is made and its guest shell starts…
+    expect(agentSessionSurface({ ...base, sandbox: true })).toBe('terminal')
+    // …and shows chat once its harness started, or an agent runs in it.
+    expect(agentSessionSurface({ ...base, sandbox: true, harnessStarted: true })).toBe('chat')
+    expect(agentSessionSurface({ ...base, sandbox: true, agentId: 'claude-code' })).toBe('chat')
+    // A session that opened as a shell is a terminal, until an agent runs there.
+    expect(agentSessionSurface({ ...base, shellOnly: true })).toBe('terminal')
+    expect(agentSessionSurface({ ...base, shellOnly: true, agentId: 'pi' })).toBe('chat')
+    // An agent Chat UI cannot follow opens in its TUI.
+    expect(agentSessionSurface({ ...base, agentId: 'kiro' })).toBe('terminal')
+    // Agent TUI, or a session moved to chat by hand, is what it says.
+    expect(agentSessionSurface({ ...base, surface: 'terminal', agentId: 'pi' })).toBe('terminal')
+    expect(agentSessionSurface({ ...base, sandbox: true, movedToChat: true })).toBe('chat')
   })
 })

@@ -154,10 +154,7 @@ export function nativeTranscriptLocator(
       return undefined
     }
   }
-  const root = input.env['PI_CODING_AGENT_DIR'] || join(home, '.pi', 'agent')
-  const folders = [...new Set(input.cwds)].map((cwd) =>
-    join(root, 'sessions', piSessionFolder(cwd))
-  )
+  const folders = piSessionFolders({ ...input, home })
   const suffix = `_${input.conversationId}.jsonl`
   return () => {
     for (const folder of folders) {
@@ -172,6 +169,18 @@ export function nativeTranscriptLocator(
     }
     return undefined
   }
+}
+
+/** The folders Pi keeps a working directory's sessions in, for each name of the directory. */
+export function piSessionFolders(
+  input: Readonly<{
+    cwds: readonly string[]
+    env: Readonly<Record<string, string | undefined>>
+    home?: string
+  }>
+): string[] {
+  const root = input.env['PI_CODING_AGENT_DIR'] || join(input.home ?? homedir(), '.pi', 'agent')
+  return [...new Set(input.cwds)].map((cwd) => join(root, 'sessions', piSessionFolder(cwd)))
 }
 
 /** The `sessionId` a Gemini CLI session file names on its first line. */
@@ -213,24 +222,35 @@ function reasoningId(...parts: readonly (string | number)[]): string | undefined
   return /^[a-zA-Z0-9]/.test(id) ? id : undefined
 }
 
+type SettingsTracker = {
+  (modelId?: string, effort?: string): NativeTranscriptItem[]
+  /** What the session runs on as far as the log has said, as one item; none before it says. */
+  current(): NativeTranscriptItem[]
+}
+
 /** Remembers the model and level last reported, so only a change is sent on. */
-function settingsTracker(): (modelId?: string, effort?: string) => NativeTranscriptItem[] {
+function settingsTracker(): SettingsTracker {
   let model: string | undefined
   let level: string | undefined
-  return (modelId, effort) => {
+  const current = (): NativeTranscriptItem[] =>
+    model === undefined && level === undefined
+      ? []
+      : [
+          {
+            kind: 'settings',
+            ...(model !== undefined ? { modelId: model } : {}),
+            ...(level !== undefined ? { effort: level } : {}),
+          },
+        ]
+  const observe = (modelId?: string, effort?: string): NativeTranscriptItem[] => {
     const nextModel = modelId && modelId.length <= 256 ? modelId : model
     const nextLevel = effort && effort.length <= 32 ? effort : level
     if (nextModel === model && nextLevel === level) return []
     model = nextModel
     level = nextLevel
-    return [
-      {
-        kind: 'settings',
-        ...(model !== undefined ? { modelId: model } : {}),
-        ...(level !== undefined ? { effort: level } : {}),
-      },
-    ]
+    return current()
   }
+  return Object.assign(observe, { current })
 }
 
 /** A tool result's output as text (Claude: a string or text blocks). */
@@ -267,20 +287,55 @@ export type NativeTranscriptMapper = Readonly<{
    * Claude message is written one block per line, so its end is only certain once nothing follows.
    */
   settle(): NativeTranscriptItem[]
+  /**
+   * Reads a line of the log's history that is not drawn (a resumed conversation's earlier turns,
+   * or what was recorded before an app restart): only what the session runs on is kept from it.
+   * Pi names its model once, when the session starts, so it is only ever found back there.
+   */
+  skip(text: string): void
+  /** The model and level the log has named so far, as one item; none before it names either. */
+  settings(): NativeTranscriptItem[]
 }>
 
 export function createNativeTranscriptMapper(format: NativeLogFormat): NativeTranscriptMapper {
-  return format === 'claude-code-jsonl'
-    ? claudeMapper()
-    : format === 'gemini-jsonl'
-      ? geminiMapper()
-      : piMapper()
+  const settings = settingsTracker()
+  const mapper =
+    format === 'claude-code-jsonl'
+      ? claudeMapper(settings)
+      : format === 'gemini-jsonl'
+        ? geminiMapper()
+        : piMapper(settings)
+  return {
+    line: mapper.line,
+    settle: mapper.settle,
+    skip(text) {
+      mapper.line(text)
+      // A turn the history ended is not this view's to end again.
+      mapper.forget()
+    },
+    settings: settings.current,
+  }
 }
+
+/** The id of the person's message a log line records, when it records one. */
+export function nativeTranscriptUserId(format: NativeLogFormat, text: string): string | undefined {
+  const item = createNativeTranscriptMapper(format)
+    .line(text)
+    .find((entry) => entry.kind === 'user')
+  return item?.kind === 'user' ? item.id : undefined
+}
+
+type FormatMapper = Readonly<{
+  line(text: string): NativeTranscriptItem[]
+  settle(): NativeTranscriptItem[]
+  /** Drops a turn end held for the log to go quiet. */
+  forget(): void
+}>
 
 /** How long a Gemini reply with no tool call stays unsettled: the CLI may yet add its tool calls. */
 const GEMINI_SETTLE_MS = 1_500
 
-function geminiMapper(now: () => number = Date.now): NativeTranscriptMapper {
+function geminiMapper(now: () => number = Date.now): FormatMapper {
   const said = new Map<string, string>()
   const users = new Set<string>()
   const started = new Set<string>()
@@ -323,6 +378,9 @@ function geminiMapper(now: () => number = Date.now): NativeTranscriptMapper {
 
   return {
     settle: () => settle(false),
+    forget: () => {
+      pendingEnd = undefined
+    },
     line(line) {
       let entry: unknown
       try {
@@ -443,10 +501,9 @@ function geminiMapper(now: () => number = Date.now): NativeTranscriptMapper {
   }
 }
 
-function claudeMapper(): NativeTranscriptMapper {
+function claudeMapper(settings: SettingsTracker): FormatMapper {
   // The end of the turn the newest assistant message announced, held until another line or quiet.
   let pendingEnd: string | undefined
-  const settings = settingsTracker()
   // Thinking blocks already seen per message, for their ids.
   const thoughts = new Map<string, number>()
   // Text blocks already seen per message, so a second block is set apart from the first.
@@ -459,6 +516,9 @@ function claudeMapper(): NativeTranscriptMapper {
   }
   return {
     settle,
+    forget: () => {
+      pendingEnd = undefined
+    },
     line(text) {
       let entry: unknown
       try {
@@ -567,10 +627,10 @@ function claudeMapper(): NativeTranscriptMapper {
   }
 }
 
-function piMapper(): NativeTranscriptMapper {
-  const settings = settingsTracker()
+function piMapper(settings: SettingsTracker): FormatMapper {
   return {
     settle: () => [],
+    forget: () => undefined,
     line(text) {
       let entry: unknown
       try {
@@ -690,19 +750,91 @@ export type NativeTranscriptTail = Readonly<{
   stop(): Promise<void>
 }>
 
+/** How long the log must stay quiet before the harness is looked for in another file. */
+const ROTATION_QUIET_MS = 1_000
+
 /**
- * Follows the log `locate` finds: once it exists, every complete line from `fromEnd ? its size
- * when found : 0` on is handed to `onLine`, and `onQuiet` runs after a pass that read nothing.
- * `onFound` runs once, when the log is first found. Polls; a log that never appears is never read.
+ * Every complete line of `file` before `end`, with the byte offset it starts at, read in bounded
+ * chunks. A line longer than LINE_MAX_BYTES is passed over.
+ */
+async function eachLine(
+  file: string,
+  end: number,
+  visit: (text: string, start: number) => void
+): Promise<void> {
+  const handle = await open(file, 'r')
+  const decoder = new TextDecoder()
+  try {
+    let position = 0
+    let lineStart = 0
+    let held: Buffer[] = []
+    let heldBytes = 0
+    let skipping = false
+    while (position < end) {
+      const length = Math.min(end - position, READ_MAX_BYTES)
+      const chunk = Buffer.alloc(length)
+      const { bytesRead } = await handle.read(chunk, 0, length, position)
+      if (bytesRead === 0) break
+      let from = 0
+      let newline: number
+      while ((newline = chunk.indexOf(0x0a, from)) >= 0 && newline < bytesRead) {
+        const part = chunk.subarray(from, newline)
+        if (!skipping) {
+          const text = decoder.decode(heldBytes > 0 ? Buffer.concat([...held, part]) : part).trim()
+          if (text) visit(text, lineStart)
+        }
+        skipping = false
+        held = []
+        heldBytes = 0
+        from = newline + 1
+        lineStart = position + from
+      }
+      if (from < bytesRead && !skipping) {
+        held.push(Buffer.from(chunk.subarray(from, bytesRead)))
+        heldBytes += bytesRead - from
+        if (heldBytes > LINE_MAX_BYTES) {
+          skipping = true
+          held = []
+          heldBytes = 0
+        }
+      }
+      position += bytesRead
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Follows the log `locate` finds: once it exists, every complete line from where it starts is
+ * handed to `onLine`, and `onQuiet` runs after a pass that read nothing. Where it starts: its end
+ * when found (`fromEnd`, a resumed conversation), else the last line `recorded` says was already
+ * recorded (the app restarted while the harness ran on: what it wrote since is caught up, and what
+ * was recorded before, much of which the event log may have let go, is not recorded again), else
+ * its start. Lines before the start go to `onSkipped`, then `onStarted` runs.
+ * `onFound` runs once per file, when it is first found. With `successor`, a log that went quiet is
+ * left for the file the harness now writes (Pi starts a new file on /new, /fork, /clone and
+ * /resume), which is followed the same way. Polls; a log that never appears is never read.
  */
 export function tailNativeTranscript(input: {
   locate: () => string | undefined
   /** Skip what the log already holds when it is found (a resumed conversation). */
   fromEnd?: boolean
+  /** Whether a line's content is already recorded: reading starts at the last such line. */
+  recorded?: (line: string) => boolean
+  onSkipped?: (line: string) => void
+  onStarted?: () => void
   onFound?: (file: string) => void
+  /**
+   * The file the harness writes now instead of `current`, when there is one: asked once `current`
+   * has been quiet a while (`modifiedMs` is when it last changed).
+   */
+  successor?: (current: string, modifiedMs: number) => string | undefined
   onLine: (line: string) => void
   onQuiet?: () => void
   pollMs?: number
+  /** How long the log must be quiet before `successor` is asked. */
+  rotationQuietMs?: number
 }): NativeTranscriptTail {
   let file: string | undefined
   let offset = 0
@@ -710,24 +842,50 @@ export function tailNativeTranscript(input: {
   let skipping = false
   let stopped = false
   let running: Promise<void> | undefined
+  let quietSince: number | undefined
   const decoder = new TextDecoder()
+
+  /** Where to start reading `found`; lines before it are handed over as skipped. */
+  const begin = async (found: string, fromEnd: boolean): Promise<void> => {
+    let size = 0
+    try {
+      size = statSync(found).size
+    } catch {
+      size = 0
+    }
+    let start = fromEnd ? size : 0
+    if (!fromEnd && input.recorded && size > 0) {
+      const recorded = input.recorded
+      await eachLine(found, size, (text, at) => {
+        if (recorded(text)) start = at
+      })
+    }
+    if (start > 0 && input.onSkipped) {
+      const onSkipped = input.onSkipped
+      await eachLine(found, start, (text) => onSkipped(text))
+    }
+    file = found
+    offset = start
+    remainder = Buffer.alloc(0)
+    skipping = false
+    quietSince = undefined
+    input.onFound?.(found)
+    input.onStarted?.()
+  }
 
   const pass = async (): Promise<void> => {
     if (!file) {
-      file = input.locate()
-      if (!file) return
-      if (input.fromEnd) {
-        try {
-          offset = statSync(file).size
-        } catch {
-          offset = 0
-        }
-      }
-      input.onFound?.(file)
+      const found = input.locate()
+      if (!found) return
+      await begin(found, input.fromEnd === true)
     }
+    const current = file as string
     let size: number
+    let modifiedMs: number
     try {
-      size = statSync(file).size
+      const stat = statSync(current)
+      size = stat.size
+      modifiedMs = stat.mtimeMs
     } catch {
       return
     }
@@ -738,10 +896,19 @@ export function tailNativeTranscript(input: {
     }
     if (size === offset) {
       input.onQuiet?.()
+      const now = Date.now()
+      quietSince ??= now
+      if (input.successor && now - quietSince >= (input.rotationQuietMs ?? ROTATION_QUIET_MS)) {
+        quietSince = now
+        const next = input.successor(current, modifiedMs)
+        // A new file is read from its start, or from where an earlier run of this view got to.
+        if (next && next !== current) await begin(next, false)
+      }
       return
     }
+    quietSince = undefined
     const length = Math.min(size - offset, READ_MAX_BYTES)
-    const handle = await open(file, 'r')
+    const handle = await open(current, 'r')
     let chunk: Buffer
     try {
       chunk = Buffer.alloc(length)
@@ -761,7 +928,12 @@ export function tailNativeTranscript(input: {
         continue
       }
       const text = decoder.decode(line).trim()
-      if (text) input.onLine(text)
+      if (!text) continue
+      try {
+        input.onLine(text)
+      } catch {
+        // One line the event log refuses never costs the lines after it.
+      }
     }
     if (buffer.length > LINE_MAX_BYTES) {
       skipping = true
@@ -790,4 +962,53 @@ export function tailNativeTranscript(input: {
       input.onQuiet?.()
     },
   }
+}
+
+/**
+ * The Pi session file the harness writes now instead of `current`: Pi leaves its file for a new
+ * one on /new, /fork and /clone, and for another session's on /resume, in the folder it keeps for
+ * the working directory. The file changed last after `current` did, and after `since` (the run
+ * started), wins. A file another run of this host holds (`taken`, by Pi session id) is never one.
+ */
+export function piSessionSuccessor(
+  input: Readonly<{
+    folders: readonly string[]
+    since: number
+    taken: (sessionId: string) => boolean
+  }>
+): (current: string, modifiedMs: number) => string | undefined {
+  return (current, modifiedMs) => {
+    let best: { file: string; modifiedMs: number } | undefined
+    for (const folder of new Set(input.folders)) {
+      let names: string[]
+      try {
+        names = readdirSync(folder)
+      } catch {
+        continue
+      }
+      for (const name of names) {
+        const id = piSessionFileId(name)
+        if (id === undefined || input.taken(id)) continue
+        const file = join(folder, name)
+        if (file === current) continue
+        let changed: number
+        try {
+          changed = statSync(file).mtimeMs
+        } catch {
+          continue
+        }
+        if (changed <= modifiedMs || changed < input.since) continue
+        if (!best || changed > best.modifiedMs) best = { file, modifiedMs: changed }
+      }
+    }
+    return best?.file
+  }
+}
+
+/** The session id a Pi session file is named for (`<time>_<id>.jsonl`). */
+export function piSessionFileId(name: string): string | undefined {
+  const base = name.slice(name.lastIndexOf('/') + 1)
+  if (!base.endsWith('.jsonl')) return undefined
+  const id = base.slice(base.indexOf('_') + 1, -'.jsonl'.length)
+  return base.includes('_') && ID.test(id) ? id : undefined
 }

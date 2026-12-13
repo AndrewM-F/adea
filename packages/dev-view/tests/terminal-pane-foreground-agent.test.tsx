@@ -1,0 +1,128 @@
+// Dec 13 feedback: "Kiro-cli agent sessions are still not fully recognized. I now see the pane
+// header is updated correctly and doesn't say Terminal, but the terminal toolbar bottom-left
+// button still shows the terminal logo instead of the Kiro logo." The header read Core's
+// foreground report in any shell state; the toolbar (and the session tab, which reads what the
+// toolbar reports) only while the shell reported a command running. Both now read one foreground
+// report, so the toolbar's button, the tab and the header name the same agent. The DOM is
+// registered before the components load because Solid's browser build decides what it is when it
+// is imported.
+import { afterAll, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { DevStreamFrame } from '@adea-ai/types/dev-runtime'
+
+import type { CliAgent } from '../src/terminal/agents'
+import type { TerminalStreamHandlers, TerminalStreamSocket } from '../src/terminal/transport'
+
+GlobalRegistrator.register()
+// happy-dom has no font loading; the terminal waits on it before measuring glyphs.
+if (!('fonts' in document))
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { check: () => true, load: async () => [] },
+  })
+
+const { render } = await import('@solidjs/web')
+const { TerminalPane } = await import('../src/terminal/terminal-pane')
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+const encoder = new TextEncoder()
+const event = (kind: string, payload: string) => `\x1b]6974;${kind};${payload}\x07`
+
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (check()) return
+    await settle(10)
+  }
+  throw new Error(`timed out waiting for ${what}`)
+}
+
+function mount() {
+  let handlers: TerminalStreamHandlers | undefined
+  const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
+    handlers = next
+    queueMicrotask(() =>
+      next.onFrame({
+        type: 'opened',
+        protocol: 'terminal-bytes-v1',
+        generation: 1,
+        nextSequence: '0',
+      } as DevStreamFrame)
+    )
+    return { bufferedAmount: 0, open: true, send: () => undefined, close: () => undefined }
+  }
+  const agents: (CliAgent | undefined)[] = []
+  const foregrounds: (string | undefined)[] = []
+  let sequence = 0
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <TerminalPane
+        connect={connect}
+        fromSequence="0"
+        heartbeatMode="server_only"
+        onAgent={(agent) => agents.push(agent)}
+        onForeground={(program) => foregrounds.push(program)}
+      />
+    ),
+    container
+  )
+  return {
+    ready: () => until(() => handlers !== undefined, 'the stream'),
+    output: (text: string) =>
+      handlers!.onFrame({
+        type: 'data',
+        sequence: String(sequence++),
+        bytes: encoder.encode(text),
+      } as DevStreamFrame),
+    /** The agent the toolbar's bottom-left button shows; undefined for the terminal icon. */
+    buttonAgent: () =>
+      container.querySelector('[data-terminal-launch-menu]')?.getAttribute('data-agent') ??
+      undefined,
+    lastAgent: () => agents.at(-1)?.id,
+    lastForeground: () => foregrounds.at(-1),
+    done: () => {
+      dispose()
+      container.remove()
+    },
+  }
+}
+
+test("an agent only the foreground names shows on the toolbar's button, as on the header", async () => {
+  const pane = mount()
+  await pane.ready()
+  // The shell reports its prompt but swallows the command's start: only Core names Kiro.
+  pane.output(event('S', 'zsh;adea') + event('P', '/repo') + event('A', ''))
+  await until(() => pane.buttonAgent() === undefined && pane.lastAgent() === undefined, 'a shell')
+  pane.output(event('F', 'kiro-cli-chat'))
+  await until(() => pane.buttonAgent() === 'kiro', 'the Kiro button')
+  // The session tab (what the toolbar reports) and the header (the foreground) agree.
+  expect(pane.lastAgent()).toBe('kiro')
+  expect(pane.lastForeground()).toBe('kiro-cli-chat')
+  pane.output(event('F', ''))
+  await until(() => pane.buttonAgent() === undefined, 'the terminal icon again')
+  expect(pane.lastAgent()).toBeUndefined()
+  expect(pane.lastForeground()).toBeUndefined()
+  pane.done()
+})
+
+test("a command's end drops the foreground it ran with before Core's next report", async () => {
+  const pane = mount()
+  await pane.ready()
+  pane.output(event('S', 'zsh;adea') + event('P', '/repo') + event('A', '') + event('C', 'dv'))
+  pane.output(event('F', 'devin'))
+  await until(() => pane.buttonAgent() === 'devin', 'the Devin button')
+  pane.output(event('D', '0') + event('A', ''))
+  await until(() => pane.buttonAgent() === undefined, 'the terminal icon')
+  expect(pane.lastAgent()).toBeUndefined()
+  expect(pane.lastForeground()).toBeUndefined()
+  // Core names it again (a new run): it shows again.
+  pane.output(event('C', 'dv'))
+  await until(() => pane.buttonAgent() === 'devin', 'the Devin button again')
+  expect(pane.lastForeground()).toBe('devin')
+  pane.done()
+})

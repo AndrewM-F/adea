@@ -222,9 +222,32 @@ describe('runningCliAgent', () => {
     expect(
       runningCliAgent({ block: undefined, shellReports: false, foreground: 'devin' })?.id
     ).toBe('devin')
-    // Back at the prompt, a stale foreground report names nothing.
+    // Dec 13: "the pane header is updated correctly and doesn't say Terminal, but the terminal
+    // toolbar bottom-left button still shows the terminal logo instead of the Kiro logo." The
+    // header read the foreground in any shell state, the toolbar only while a block ran. A shell
+    // that never reported the command's start (or a pane attached mid-run) has the agent in front
+    // all the same, so the toolbar names it as the header does.
     expect(
-      runningCliAgent({ block: { state: 'prompt' }, shellReports: true, foreground: 'devin' })
+      runningCliAgent({
+        block: { state: 'prompt' },
+        shellReports: true,
+        foreground: 'kiro-cli-chat',
+      })?.id
+    ).toBe('kiro')
+    expect(runningCliAgent({ block: undefined, shellReports: true, foreground: 'devin' })?.id).toBe(
+      'devin'
+    )
+    expect(
+      runningCliAgent({
+        block: { state: 'prompt' },
+        shellReports: true,
+        program: { id: 'claude-code', name: 'Claude Code' },
+        foreground: 'kiro-cli-chat',
+      })?.id
+    ).toBe('kiro')
+    // A process in front that is no agent names nothing.
+    expect(
+      runningCliAgent({ block: { state: 'prompt' }, shellReports: true, foreground: 'vim' })
     ).toBeUndefined()
     expect(cliAgentOfProcess('/opt/homebrew/bin/kiro-cli')?.id).toBe('kiro')
     expect(cliAgentOfProcess('zsh')).toBeUndefined()

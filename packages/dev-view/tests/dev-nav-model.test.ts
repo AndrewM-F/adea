@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   DIFF_SUMMARY_BATCH_LIMIT,
   buildDevNavSource,
+  withWorktreesKept,
   devBindingsFromProjection,
   fixtureRuns,
   isSessionLeafId,
@@ -1029,6 +1030,50 @@ describe('Dev NavTree builder: Worktrees switch (GitButler)', () => {
     const ids = activeProjects(reopened)[0]!.leaves.map((entry) => entry.id)
     expect(ids).toContain(sessionLeafId('s-3'))
     expect(ids).not.toContain('wt-feature')
+  })
+
+  // Andrew, Dec 13: closing a worktree tab hid it, then showed it again, disabled. The closing
+  // session's row went at once, and the kept worktree's row waited for the host's archive.
+  test('worktrees OFF: a session closing with its worktree kept gives its row to the worktree at once', () => {
+    const closing = buildDevNavSource({
+      ...base(),
+      bindings: [
+        binding('p', [
+          ...sessions,
+          { id: 's-3', title: 'Feature', worktreeId: 'wt-feature', state: 'active' },
+        ]),
+      ],
+      sourceControl: {
+        worktrees: false,
+        sessionBranches: [],
+        keptWorktrees: ['wt-feature'],
+        closingSessions: ['s-3'],
+      },
+    })
+    const ids = activeProjects(closing)[0]!.leaves.map((entry) => entry.id)
+    expect(ids).toContain('wt-feature')
+    expect(ids).not.toContain(sessionLeafId('s-3'))
+    expect(closing.targets.get('wt-feature')?.sessions).toEqual([])
+    // A session closing in a worktree nobody keeps keeps its row until the host archives it.
+    const plain = buildDevNavSource({
+      ...base(),
+      sourceControl: { worktrees: false, sessionBranches: [], closingSessions: ['s-1'] },
+    })
+    expect(activeProjects(plain)[0]!.leaves.map((entry) => entry.id)).toContain(
+      sessionLeafId('s-1')
+    )
+  })
+
+  test('a worktree being kept stays listed while the host has it archived', () => {
+    const feature = records[1]!
+    const keeping = new Map([[feature.id, feature]])
+    // Archived by the session's close, or gone from the live list: listed as it was.
+    expect(withWorktreesKept([records[0]!, { ...feature, archived: true }], keeping)).toEqual(
+      records
+    )
+    expect(withWorktreesKept([records[0]!], keeping)).toEqual(records)
+    // Nothing being kept: the very same list.
+    expect(withWorktreesKept(records, new Map())).toBe(records)
   })
 
   test('worktrees OFF: a session selects its own row, and the checkout stays a target', () => {

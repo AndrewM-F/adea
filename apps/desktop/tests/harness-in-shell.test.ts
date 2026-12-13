@@ -105,6 +105,30 @@ describe('harness shell watcher', () => {
     expect(written).toHaveLength(1)
   })
 
+  test('a shell whose wrapper has started waits for its prompt, not the short timeout', () => {
+    // Dec 13: a sandbox pane's line was typed 4 s in, while the guest was still starting, and showed
+    // over the banner without ever running.
+    const waits: number[] = []
+    const written: string[] = []
+    const watcher = createHarnessShellWatcher({
+      key: KEY,
+      command: 'claude',
+      write: (text) => written.push(text),
+      onEnded: () => undefined,
+      setTimer: (_callback, ms) => {
+        waits.push(ms)
+        return () => undefined
+      },
+      readyTimeoutMs: 60_000,
+    })
+    expect(waits).toEqual([60_000])
+    watcher.onData(event('S', 'bash;adea'))
+    expect(waits).toEqual([60_000, 60_000])
+    expect(written).toEqual([])
+    watcher.onData(event('A'))
+    expect(written).toEqual(['claude\r'])
+  })
+
   test('an event printed with another key is output, never a prompt or an exit', () => {
     const { watcher, written, ended } = rig()
     watcher.onData(event('A', '', 'f'.repeat(32)))
