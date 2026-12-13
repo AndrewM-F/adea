@@ -306,7 +306,10 @@ test('other CSS colour forms resolve through a canvas, once per value; non-colou
       return fillStyle
     },
     set fillStyle(value: string) {
-      if (value.startsWith('#') || value in painted) fillStyle = value
+      // Canvas accepts named colors and exposes their canonical hex serialization.
+      if (value === 'black') fillStyle = '#000000'
+      else if (value === 'white') fillStyle = '#ffffff'
+      else if (value.startsWith('#') || value in painted) fillStyle = value
     },
     globalCompositeOperation: 'source-over',
     fillRect: () => undefined,

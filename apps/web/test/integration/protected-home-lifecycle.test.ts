@@ -492,7 +492,7 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     })
     expect(presentation.audience.label).toBe('Visible to workspace members')
     expect(presentation.placement.state).toBe('unknown')
-    expect(presentation.placement.label).toContain('no device is set to run')
+    expect(presentation.placement.label).toContain('no machine is set to run')
 
     // A member reads the lead under the same audience; an outsider reads nothing.
     const memberRead = (await (await readLead(member.credential, home.id)).json()) as {

@@ -7,7 +7,6 @@
 import { Show, createEffect, createMemo, createSignal } from 'solid-js'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { DatePicker } from '@adea-ai/ui/components/ui/calendar'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Popover, PopoverContent } from '@adea-ai/ui/components/ui/popover'
 import {
@@ -80,18 +79,6 @@ export function pagePopupFrom(message: Readonly<Record<string, unknown>>): PageP
   }
 }
 
-const pad = (value: number) => String(value).padStart(2, '0')
-const isoDate = (date: Date) =>
-  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-
-/** An `<input type=date>` value as a local date, or null. */
-export function dateFromValue(value: string | undefined): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '')
-  if (!match) return null
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-  return Number.isNaN(date.getTime()) ? null : date
-}
-
 type Box = Readonly<{ x: number; y: number; width: number; height: number }>
 
 /** The page's options as the Select's groups: consecutive options of one `<optgroup>` together. */
@@ -154,14 +141,7 @@ export function BrowserPagePopup(props: {
         <Popover open onOpenChange={close} anchor={anchor} placement="bottom-start" gutter={4}>
           <PopoverContent hideArrow class="w-auto" aria-label="Page control">
             <div class="grid gap-2">
-              <Show when={props.popup.control === 'date'}>
-                <DatePicker
-                  value={dateFromValue(draft())}
-                  onValueChange={(date) => {
-                    if (date) choose({ value: isoDate(date) })
-                  }}
-                />
-              </Show>
+              {/* The native date field already provides its own picker and constraint validation. */}
               <form
                 class="flex items-center gap-2"
                 onSubmit={(event) => {

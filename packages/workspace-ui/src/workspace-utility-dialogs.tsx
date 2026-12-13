@@ -33,7 +33,13 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { shortcutText } from '@adea-ai/dev-view/shortcuts'
 import { fuzzyMatcher } from './workspace-text-match'
-import { searchSettings, settingResultId, settingsSectionName } from './settings-search'
+import {
+  searchSettings,
+  settingForResultId,
+  settingResultId,
+  settingsSectionName,
+  type SettingsSearchEntry,
+} from './settings-search'
 import type { PrivateContentResolver } from './platform'
 import {
   Command,
@@ -128,7 +134,7 @@ export function WorkspaceSearchDialog(props: {
   onChannelIntent?: (channelId: string) => void
   onClose: () => void
   online: boolean
-  onSelect: (result: SearchResult) => void
+  onSelect: (result: SearchResult, setting?: SettingsSearchEntry) => void
   open: boolean
   privateContent?: PrivateContentResolver
   projects: readonly ProjectSummary[]
@@ -392,7 +398,7 @@ export function WorkspaceSearchDialog(props: {
   )
 
   const select = (result: SearchResult) => {
-    props.onSelect(result)
+    props.onSelect(result, result.kind === 'settings' ? settingForResultId(result.id) : undefined)
     props.onClose()
   }
 

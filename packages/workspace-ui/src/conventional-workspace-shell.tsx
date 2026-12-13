@@ -22,7 +22,7 @@ import { channelReadsUnread } from './conversation-read-state'
 import { createMachineConnection } from './machine-connection'
 import { settingsSectionHash } from './settings-section'
 import { highlightSetting } from './settings-highlight'
-import { settingForResultId } from './settings-search'
+import type { SettingsSearchEntry } from './settings-search'
 import { machineSelection, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { createTaskAgentRunner } from './task-agent-runner'
@@ -533,12 +533,11 @@ export function ConventionalWorkspaceShell(props: {
     }
   )
 
-  const selectSearchResult = (result: SearchResult) => {
+  const selectSearchResult = (result: SearchResult, setting?: SettingsSearchEntry) => {
     // The palette opened over another view: a result that lives in Agent view brings it forward.
     // Settings, a Dev project and Mark all read stay where the person is.
     if (!active() && searchResultOpensAgentView(result)) props.onViewChange?.('agent')
     if (result.kind === 'settings') {
-      const setting = settingForResultId(result.id)
       if (!setting) {
         workspaceStore.getState().setGlobalPanel('settings')
         return

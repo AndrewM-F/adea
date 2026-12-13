@@ -4,6 +4,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { frameResponse } from '../../apps/desktop/shell/src/app-packages/frame.ts'
 import { BASELINED_ORIGINS, isDesktopCreditUsageEndpoint } from './check-desktop-origins.ts'
 
 const AVATAR_RESOLVER = 'apps/desktop/shell/src/dev-runtime/github/untrusted.ts'
@@ -13,6 +14,9 @@ const AVATAR_RESOLVER = 'apps/desktop/shell/src/dev-runtime/github/untrusted.ts'
 // the file may name a remote URL (docs/privacy.md, "Adea listens on the network in one case only").
 const DIRECT_PAIR_CLIENT = 'apps/desktop/shell/src/pi-device/direct-client.ts'
 const DIRECT_PAIR_URL = 'http://${address}${path}'
+// This expression draws an exact app-granted host into a sandboxed frame's CSP, not a shell URL.
+const FRAME_POLICY_FILE = 'apps/desktop/shell/src/app-packages/frame.ts'
+const FRAME_HOST_SOURCE = 'https://${host}'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const shellRoot = join(root, 'apps/desktop/shell')
@@ -82,6 +86,7 @@ describe('desktop shell boot', () => {
     // `check-desktop-origins.ts`; nothing here serves them to the webview.
     const violations: string[] = []
     const directPairUrls: string[] = []
+    const framePolicyHosts: string[] = []
     for (const { path, source } of await shellSources()) {
       const baselined = new Set(
         BASELINED_ORIGINS.filter((origin) => !origin.files || origin.files.includes(path)).map(
@@ -103,6 +108,14 @@ describe('desktop shell boot', () => {
             directPairUrls.push(`${path}:${index + 1}`)
             continue
           }
+          if (
+            path === FRAME_POLICY_FILE &&
+            literal === FRAME_HOST_SOURCE &&
+            trimmed === 'const web = hosts.map((host) => `https://${host}`)'
+          ) {
+            framePolicyHosts.push(`${path}:${index + 1}`)
+            continue
+          }
           violations.push(`${path}:${index + 1} ${literal}`)
         }
       }
@@ -110,6 +123,35 @@ describe('desktop shell boot', () => {
     expect(violations).toEqual([])
     // The direct-pairing exception covers its one URL helper, not a pattern that may spread.
     expect(directPairUrls).toHaveLength(1)
+    expect(framePolicyHosts).toHaveLength(1)
+  })
+
+  test('keeps only exact app network grants in the sandboxed frame policy', () => {
+    const origin = 'http://127.0.0.1:3000'
+    const base = '/__apps/test/'
+    const directives = (grants: Parameters<typeof frameResponse>[0]['grants']) => {
+      const policy = frameResponse({ origin, base, grants }).headers.get('content-security-policy')
+      return new Map(
+        (policy ?? '').split('; ').map((directive) => {
+          const [name, ...values] = directive.split(' ')
+          return [name, values]
+        })
+      )
+    }
+    const defaultPolicy = directives(['network:*'])
+    expect(defaultPolicy.get('default-src')).toEqual(["'none'"])
+    expect(defaultPolicy.get('connect-src')).toEqual([`${origin}${base}`])
+    expect(defaultPolicy.get('frame-src')).toEqual(["'none'"])
+
+    const granted = directives(['network:granted.example.test'])
+    expect(granted.get('connect-src')).toEqual([
+      `${origin}${base}`,
+      'https://granted.example.test',
+      'wss://granted.example.test',
+    ])
+    expect(granted.get('frame-src')).toEqual(['https://granted.example.test'])
+    expect(granted.get('frame-ancestors')).toEqual([origin])
+    expect(granted.get('script-src')?.slice(1)).toEqual([origin])
   })
 
   test('exposes the desktop command endpoint and the bridge', async () => {
