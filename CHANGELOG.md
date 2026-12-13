@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.159.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.158.0...v0.159.0) (2026-12-13)
+
+
+### Features
+
+* **app-library:** run Community and third-party apps in sandboxed frames ([59f937d](https://gitlab.com/adea-ai/ade/adea/commit/59f937db2deb361fc90707983ebc43397881b3ad))
+* **app-library:** run downloaded apps' sidecars in an OS sandbox ([d68a3c4](https://gitlab.com/adea-ai/ade/adea/commit/d68a3c4e6c1f7aa7c4cc2ec5b10a896fd3b2c304))
+* **app-packages:** stage pinned Linux sandbox tools, system bwrap first ([ea62c0c](https://gitlab.com/adea-ai/ade/adea/commit/ea62c0cd68814cf5765807dcb788428493c56d67))
+* **sandbox:** make the warm sandbox ahead of the first session when Sandbox is the default ([34f17df](https://gitlab.com/adea-ai/ade/adea/commit/34f17dff78e9f7a20e78a4b5c638413dcaf5b2b9))
+
+
+### Bug Fixes
+
+* **adea:** repair desktop browser qualification ([b0a996b](https://gitlab.com/adea-ai/ade/adea/commit/b0a996bd318769c6300e828bf004692cd82349aa))
+* **adea:** settle attachment and hosted browser flows ([b8761e3](https://gitlab.com/adea-ai/ade/adea/commit/b8761e3b75064a2a09f39b3171d6127e172524de))
+* **app-library:** framed apps save downloads and take focus ([9b48934](https://gitlab.com/adea-ai/ade/adea/commit/9b489343c4a4fc37f87195a3079cfd2f26fa05e1))
+* **app-packages:** sandboxed sidecars start on macOS ([128a044](https://gitlab.com/adea-ai/ade/adea/commit/128a0444c6c6dac34083027ae22e0f9ad123e012))
+* Dec 13 app feedback (sandbox harness start, Chat UI only for agents, Pi chat follow, terminal background, tabs, settings) ([9825abc](https://gitlab.com/adea-ai/ade/adea/commit/9825abccec53d32cb342e041f7b247f01a279cb9))
+* **deps:** update dependency @adea-ai/ui to v0.180.14 ([d8feb9a](https://gitlab.com/adea-ai/ade/adea/commit/d8feb9a9276f809910122569159f640cd0b7ef51))
+* **deps:** update dependency @adea-ai/ui to v0.180.15 ([5af64be](https://gitlab.com/adea-ai/ade/adea/commit/5af64be7f335d7a2835988bd85a486ca6a45c83e))
+* **desktop:** handle Herdr Core pipe disconnects ([10ca411](https://gitlab.com/adea-ai/ade/adea/commit/10ca411fbd065d55347f13b366dcdf69f0b84221))
+* **desktop:** pin verified Pi Host workspace v10.5.51 ([3d82cc1](https://gitlab.com/adea-ai/ade/adea/commit/3d82cc1261dff5b2b9a21f9e068754860fadf20a))
+* **desktop:** restore full Adea release qualification ([86325f6](https://gitlab.com/adea-ai/ade/adea/commit/86325f653052001fa41478a0c6985712f838c1a3))
+* **release:** pin private desktop publisher staging ([fc16543](https://gitlab.com/adea-ai/ade/adea/commit/fc16543967cd0eb56c7c877339ed708ff70a2163))
+
+
+### Tests
+
+* keep the evidence repin check local ([7e8df9b](https://gitlab.com/adea-ai/ade/adea/commit/7e8df9b30af0ef69baa3d54a533159aeae7645b2))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.5.2 ([ae98490](https://gitlab.com/adea-ai/ade/adea/commit/ae984906c872633b5f4862b27102650dc5ec9186))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.5.52 ([d2e3a5f](https://gitlab.com/adea-ai/ade/adea/commit/d2e3a5f6747ec81c93b8e6c0f1505f45c93452fb))
+
 ## [0.158.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.157.0...v0.158.0) (2026-12-13)
 
 
