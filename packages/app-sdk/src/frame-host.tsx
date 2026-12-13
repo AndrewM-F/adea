@@ -1,0 +1,495 @@
+/**
+ * The window's side of a downloaded app's sandboxed frame (frame-protocol.ts). `AppFrame` draws
+ * one view of the app as an iframe and answers the frame's calls with the app's `AppHost`, the
+ * same grant-checked host an in-page app gets; `runHiddenFrame` boots a frame that only describes
+ * the app or runs one of its commands. `frameAppDefinition` turns an app's description into the
+ * definition the shell registers: every view, widget and Settings page of it is a frame.
+ */
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { Package } from '@lucide/solid'
+import { createEffect, createSignal, onCleanup, onSettled, Show, type Accessor } from 'solid-js'
+
+import { defineApp, fullWidth, type AppDefinition, type AppIcon } from './define'
+import {
+  FRAME_BOOT_MESSAGE,
+  FRAME_CALL_NAMES,
+  FRAME_PROTOCOL,
+  checkDescriptor,
+  type AppDescriptor,
+  type FrameBoot,
+  type FrameCallName,
+  type FrameCalls,
+  type FrameRegion,
+  type FrameRequest,
+  type FrameResponse,
+  type FrameState,
+  type FrameTheme,
+  type FrameToWindow,
+  type WindowToFrame,
+} from './frame-protocol'
+import { frameCommandHost } from './frame-commands'
+import { useAppHost, type AppHost, type AppSidecarState } from './host'
+import { registeredApps } from './registry'
+
+/** What the shell knows of a downloaded app it runs in frames. */
+export type FrameSource = Readonly<{
+  id: string
+  name: string
+  /** The frame document (`/__apps/<id>/<version>/__frame`), served with the app's policy. */
+  frameUrl: string
+  moduleUrl: string
+  cssUrl?: string
+  base: string
+  sdk: number
+  grants: readonly string[]
+  /** The runtime module the frame imports (the window's own build of frame-client). */
+  runtime: string
+}>
+
+/** Where a frame keeps its `localStorage` between runs (in the app's own storage). */
+export const FRAME_LOCAL_STORAGE_KEY = 'adea.local-storage'
+
+const SHEET_SELECTOR = 'link[rel="stylesheet"], style'
+const APP_SHEET_ATTRIBUTE = 'data-adea-app-stylesheet'
+
+/** Adea's look at this moment, for frames to copy. */
+export function captureTheme(doc: Document = document): FrameTheme {
+  const root = doc.documentElement
+  const attributes: Record<string, string> = {}
+  for (const name of root.getAttributeNames())
+    if (name.startsWith('data-') || name === 'style' || name === 'lang')
+      attributes[name] = root.getAttribute(name) ?? ''
+  const stylesheets: FrameTheme['stylesheets'][number][] = []
+  for (const element of doc.querySelectorAll(SHEET_SELECTOR)) {
+    if (element.hasAttribute(APP_SHEET_ATTRIBUTE)) continue
+    if (element instanceof HTMLLinkElement) {
+      if (element.href && !element.disabled) stylesheets.push({ href: element.href })
+    } else if (element.textContent) stylesheets.push({ text: element.textContent })
+  }
+  return { className: root.className, attributes, stylesheets }
+}
+
+/** Calls `changed` when the window's look changes (theme, zoom, stylesheets). */
+function watchTheme(doc: Document, changed: () => void): () => void {
+  if (typeof MutationObserver === 'undefined') return () => {}
+  let queued = false
+  const observer = new MutationObserver(() => {
+    if (queued) return
+    queued = true
+    queueMicrotask(() => {
+      queued = false
+      changed()
+    })
+  })
+  observer.observe(doc.documentElement, { attributes: true })
+  observer.observe(doc.head, { childList: true, subtree: true, characterData: true })
+  return () => observer.disconnect()
+}
+
+const isWebLink = (href: string) => /^https?:\/\//i.test(href)
+
+const noop = () => {}
+
+async function serializeResponse(response: Response): Promise<FrameResponse> {
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    headers: [...response.headers.entries()],
+    body: await response.arrayBuffer(),
+  }
+}
+
+/** Answers one frame call with the app's host. Anything the host refuses rejects. */
+export function frameCallHandlers(
+  host: AppHost,
+  watchSidecar: (scope?: string) => void
+): { [Name in FrameCallName]: (...args: Parameters<FrameCalls[Name]>) => unknown } {
+  return {
+    openExternal(url) {
+      if (typeof url !== 'string' || !isWebLink(url)) throw new Error('only web links open')
+      host.openExternal?.(url)
+    },
+    openApp: (id, params) => host.openApp(String(id), params),
+    openSettings: (section) => host.openSettings(section),
+    turnOff: () => host.turnOff(),
+    notify: (notice) => host.notify(notice),
+    setSetting: (key, value) => host.setSetting(String(key), value),
+    restartSidecar: (scope) => host.restartSidecar(scope),
+    watchSidecar: (scope) => watchSidecar(scope),
+    storageGet: (key) => host.storage.get(String(key)),
+    storageSet: (key, value) => host.storage.set(String(key), value),
+    storageDelete: (key) => host.storage.delete(String(key)),
+    secretKeys: () => host.secrets.keys(),
+    secretSet: (key, value) => host.secrets.set(String(key), String(value)),
+    secretDelete: (key) => host.secrets.delete(String(key)),
+    clipboardRead: () => host.clipboard.readText(),
+    clipboardWrite: (text) => host.clipboard.writeText(String(text)),
+    async sidecarFetch(path: string, init: FrameRequest, scope?: string) {
+      const response = await host.sidecarFetch(
+        String(path),
+        {
+          ...(init.method ? { method: init.method } : {}),
+          headers: init.headers ? ([...init.headers] as [string, string][]) : [],
+          ...(init.body !== undefined ? { body: init.body } : {}),
+        },
+        scope
+      )
+      return serializeResponse(response)
+    },
+    localStorageSave: (values) => host.storage.set(FRAME_LOCAL_STORAGE_KEY, values),
+  }
+}
+
+type FrameHandlers = ReturnType<typeof frameCallHandlers>
+
+/** The reply to one frame call: the handler's value, or the reason it refused. */
+export async function answerFrameCall(
+  handlers: FrameHandlers,
+  message: Extract<FrameToWindow, { type: 'call' }>
+): Promise<WindowToFrame> {
+  const handler = FRAME_CALL_NAMES.includes(message.name)
+    ? (handlers[message.name] as (...args: readonly unknown[]) => unknown)
+    : undefined
+  try {
+    if (!handler) throw new Error(`no host call ${String(message.name)}`)
+    const value = await handler(...(Array.isArray(message.args) ? message.args : []))
+    return { type: 'reply', id: message.id, ok: true, value }
+  } catch (error) {
+    return {
+      type: 'reply',
+      id: message.id,
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+export type FrameBridge = Readonly<{
+  /** Resolves with the frame's first answer: ready, described, done or failed. */
+  settled: Promise<FrameToWindow>
+  /** Sends the frame the host's state now (settings, project, sidecars). */
+  pushState(): void
+  dispose(): void
+}>
+
+type BootOptions = Readonly<{
+  iframe: HTMLIFrameElement
+  source: FrameSource
+  region: FrameRegion
+  host: AppHost
+  /** The state the frame reads; called inside a reactive scope when there is one. */
+  state: Accessor<FrameState>
+  external: boolean
+  theme: () => FrameTheme
+}>
+
+/** Opens the port to a frame whose document has loaded and boots it. */
+export function bootFrame(options: BootOptions): FrameBridge {
+  const { iframe, source, region, host } = options
+  const channel = new MessageChannel()
+  const port = channel.port1
+  let settle: (message: FrameToWindow) => void = noop
+  const settled = new Promise<FrameToWindow>((resolve) => (settle = resolve))
+  const watched = new Set<string>()
+  let pushState: () => void = noop
+  const handlers = frameCallHandlers(host, (scope) => {
+    watched.add(scope ?? '')
+    pushState()
+  })
+  const reply = (message: WindowToFrame) => port.postMessage(message)
+  port.addEventListener('message', (event: MessageEvent<FrameToWindow>) => {
+    const message = event.data
+    if (message?.type === 'call') {
+      void answerFrameCall(handlers, message).then(reply)
+    } else if (message?.type === 'key') {
+      // The window's shortcuts read keydown where it bubbles; the frame's element stands in.
+      iframe.dispatchEvent(
+        new KeyboardEvent('keydown', { ...message.key, bubbles: true, cancelable: true })
+      )
+    } else if (message?.type) settle(message)
+  })
+  port.start()
+  const sidecars = (): Record<string, AppSidecarState> =>
+    Object.fromEntries(
+      [...watched].map((scope) => [scope, host.sidecar(scope || undefined)()] as const)
+    )
+  const currentState = (): FrameState => ({ ...options.state(), sidecars: sidecars() })
+  pushState = () => reply({ type: 'state', state: currentState() })
+  const stopTheme = watchTheme(iframe.ownerDocument, () =>
+    reply({ type: 'theme', theme: options.theme() })
+  )
+  void host.storage
+    .get(FRAME_LOCAL_STORAGE_KEY)
+    .catch(() => undefined)
+    .then((stored) => {
+      const localStorage =
+        typeof stored === 'object' && stored !== null && !Array.isArray(stored)
+          ? Object.fromEntries(
+              Object.entries(stored).filter(
+                (entry): entry is [string, string] => typeof entry[1] === 'string'
+              )
+            )
+          : {}
+      const boot: FrameBoot = {
+        type: FRAME_BOOT_MESSAGE,
+        runtime: source.runtime,
+        init: {
+          protocol: FRAME_PROTOCOL,
+          app: { id: source.id, name: source.name },
+          region,
+          moduleUrl: new URL(source.moduleUrl, iframe.ownerDocument.baseURI).href,
+          ...(source.cssUrl
+            ? { cssUrl: new URL(source.cssUrl, iframe.ownerDocument.baseURI).href }
+            : {}),
+          base: new URL(source.base, iframe.ownerDocument.baseURI).href,
+          sdk: source.sdk,
+          grants: source.grants,
+          external: options.external,
+          theme: options.theme(),
+          state: currentState(),
+          localStorage,
+        },
+      }
+      // The frame's origin is opaque, so no target origin names it; only it holds this window.
+      iframe.contentWindow?.postMessage(boot, '*', [channel.port2])
+    })
+  return {
+    settled,
+    pushState: () => pushState(),
+    dispose() {
+      stopTheme()
+      port.close()
+    },
+  }
+}
+
+/** The `src` of a region's frame document. */
+export function frameSrc(source: FrameSource, region: FrameRegion): string {
+  const params = new URLSearchParams({ region: region.kind })
+  if ('id' in region) params.set('id', region.id)
+  return `${source.frameUrl}?${params}`
+}
+
+const SANDBOX = 'allow-scripts allow-forms'
+
+/** The frame state an `AppHost` gives a view. */
+function hostState(host: AppHost): FrameState {
+  return {
+    settings: host.settings(),
+    project: host.project(),
+    active: host.active(),
+    mode: host.mode(),
+    openable: registeredApps()
+      .map((app) => app.id)
+      .filter((id) => host.canOpenApp(id)),
+    sidecars: {},
+  }
+}
+
+export type AppFrameProps = Readonly<{ source: FrameSource; region: FrameRegion }>
+
+/** One view of a downloaded app, drawn by the app in its sandboxed frame. */
+export function AppFrame(props: AppFrameProps) {
+  const host = useAppHost()
+  const [failure, setFailure] = createSignal<string>()
+  let iframe: HTMLIFrameElement | undefined
+  let bridge: FrameBridge | undefined
+  let booted = false
+  const onLoad = () => {
+    if (!iframe) return
+    // A frame that navigates away from its document is not the app's anymore.
+    if (booted) {
+      bridge?.dispose()
+      setFailure('The app left its view.')
+      return
+    }
+    booted = true
+    bridge = bootFrame({
+      iframe,
+      source: props.source,
+      region: props.region,
+      host,
+      state: () => hostState(host),
+      external: host.openExternal !== undefined,
+      theme: () => captureTheme(iframe?.ownerDocument),
+    })
+    void bridge.settled.then((message) => {
+      if (message.type === 'failed') setFailure(message.message)
+    })
+  }
+  // Settings, project, sidecars and the rest follow the host while the view shows.
+  createEffect(
+    () => hostState(host),
+    () => bridge?.pushState()
+  )
+  onCleanup(() => bridge?.dispose())
+  onSettled(() => {
+    iframe?.addEventListener('load', onLoad)
+  })
+  return (
+    <Show
+      when={failure()}
+      keyed
+      fallback={
+        <iframe
+          ref={(element) => (iframe = element)}
+          src={frameSrc(props.source, props.region)}
+          sandbox={SANDBOX}
+          title={props.source.name}
+          referrerpolicy="no-referrer"
+          class="block size-full min-h-0 flex-1 border-0 bg-transparent"
+        />
+      }
+    >
+      {(message) => (
+        <EmptyState
+          title={`${props.source.name} couldn't open`}
+          detail={message}
+          announceAs="alert"
+        />
+      )}
+    </Show>
+  )
+}
+
+const HIDDEN_FRAME_TIMEOUT_MS = 20_000
+
+/** Boots a hidden frame (to describe the app or run a command) and removes it once it answers. */
+export function runHiddenFrame(
+  source: FrameSource,
+  region: FrameRegion,
+  host: AppHost,
+  doc: Document = document
+): Promise<FrameToWindow> {
+  return new Promise((resolve, reject) => {
+    const iframe = doc.createElement('iframe')
+    iframe.setAttribute('sandbox', SANDBOX)
+    iframe.setAttribute('hidden', '')
+    iframe.setAttribute('aria-hidden', 'true')
+    iframe.title = source.name
+    iframe.referrerPolicy = 'no-referrer'
+    let bridge: FrameBridge | undefined
+    const finish = () => {
+      clearTimeout(timer)
+      bridge?.dispose()
+      iframe.remove()
+    }
+    const timer = setTimeout(() => {
+      finish()
+      reject(new Error(`${source.name} did not answer`))
+    }, HIDDEN_FRAME_TIMEOUT_MS)
+    iframe.addEventListener(
+      'load',
+      () => {
+        bridge = bootFrame({
+          iframe,
+          source,
+          region,
+          host,
+          state: () => hostState(host),
+          external: host.openExternal !== undefined,
+          theme: () => captureTheme(doc),
+        })
+        void bridge.settled.then((message) => {
+          finish()
+          if (message.type === 'failed') reject(new Error(message.message))
+          else resolve(message)
+        })
+      },
+      { once: true }
+    )
+    iframe.src = frameSrc(source, region)
+    doc.body.append(iframe)
+  })
+}
+
+/** Asks a hidden frame what the app is. */
+export async function describeFrameApp(
+  source: FrameSource,
+  host: AppHost,
+  doc?: Document
+): Promise<AppDescriptor> {
+  const answer = await runHiddenFrame(source, { kind: 'describe' }, host, doc)
+  if (answer.type !== 'described') throw new Error(`${source.name} did not describe itself`)
+  return checkDescriptor(answer.descriptor, source.id)
+}
+
+/** An icon drawn from the app's package file, or a package glyph when it has none. */
+export function frameAppIcon(url: string | undefined): AppIcon {
+  if (!url) return Package
+  return (props) => (
+    <img
+      src={url}
+      alt=""
+      width={props.size ?? 16}
+      height={props.size ?? 16}
+      class={props.class}
+      draggable={false}
+    />
+  )
+}
+
+/**
+ * The definition the shell registers for an app that runs in frames: each region, widget and
+ * Settings page is a frame, and each command runs in a hidden one under the app's host.
+ */
+export function frameAppDefinition(
+  descriptor: AppDescriptor,
+  source: FrameSource,
+  options: Readonly<{
+    icon?: string
+    /** The manifest's settings, checked by the shell; preferred to the app's own claim. */
+    settings?: AppDefinition['settings']
+    /** The host a command runs under; by default the one the window names
+     * (`provideFrameCommandHosts` in frame-commands.ts). */
+    commandHost?: (id: string) => AppHost | undefined
+  }> = {}
+): AppDefinition {
+  const icon = frameAppIcon(options.icon)
+  const view = (region: FrameRegion) => () =>
+    Promise.resolve(() => <AppFrame source={source} region={region} />)
+  const settings = options.settings ?? descriptor.settings
+  return defineApp({
+    id: descriptor.id,
+    name: descriptor.name,
+    description: descriptor.description,
+    ...(descriptor.railLabel ? { railLabel: descriptor.railLabel } : {}),
+    icon,
+    layout: descriptor.utilities ? { sidebar: false, utilities: true } : fullWidth,
+    surface: 'dev',
+    ...(descriptor.main ? { main: view({ kind: 'main' }) } : {}),
+    ...(descriptor.utilities ? { utilities: view({ kind: 'utilities' }) } : {}),
+    ...(settings?.length ? { settings } : {}),
+    ...(descriptor.widgets.length
+      ? {
+          widgets: descriptor.widgets.map((widget) => ({
+            ...widget,
+            icon,
+            body: view({ kind: 'widget', id: widget.id }),
+          })),
+        }
+      : {}),
+    ...(descriptor.settingsPages.length
+      ? {
+          settingsPages: descriptor.settingsPages.map((page) => ({
+            ...page,
+            icon,
+            body: view({ kind: 'settings-page', id: page.id }),
+          })),
+        }
+      : {}),
+    ...(descriptor.commands.length
+      ? {
+          commands: descriptor.commands.map((command) => ({
+            ...command,
+            run: async () => {
+              const host = (options.commandHost ?? frameCommandHost)(descriptor.id)
+              if (!host) throw new Error(`${descriptor.name} is not open in this window`)
+              await runHiddenFrame(source, { kind: 'command', id: command.id }, host)
+            },
+          })),
+        }
+      : {}),
+    ...(descriptor.keywords ? { keywords: descriptor.keywords } : {}),
+  })
+}

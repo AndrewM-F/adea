@@ -80,6 +80,15 @@ export type LoadableAppPackage = Readonly<{
    * checked each one); used when the app's definition lists none.
    */
   settings?: readonly Readonly<Record<string, unknown>>[]
+  /**
+   * `page`: the module runs in this window (Adea's apps and the owner's own). `frame`: each view
+   * runs in a sandboxed frame (Community, third-party and linked apps). Absent from older shells.
+   */
+  runtime?: 'page' | 'frame'
+  /** The frame document a framed app's views load. */
+  frame?: string
+  /** The package's icon file, when it has one. */
+  icon?: string
 }>
 
 /**

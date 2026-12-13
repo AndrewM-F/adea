@@ -175,6 +175,7 @@ import {
   type AppServices,
   type AppSidecarState,
 } from '@adea-ai/app-sdk/host'
+import { provideFrameCommandHosts } from '@adea-ai/app-sdk/frame-commands'
 import { resolveSettings, type AppSettingValue } from '@adea-ai/app-sdk/settings'
 import type { AppAgentPaneProps, AppDefinition } from '@adea-ai/app-sdk/define'
 import {
@@ -1201,6 +1202,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const listed = findWorkspaceApp(app.id)
     return listed ? appHostFor(listed) : undefined
   }
+  // A framed app's commands run in a hidden frame under the host its views get.
+  onCleanup(
+    provideFrameCommandHosts((id) => {
+      const listed = findWorkspaceApp(id)
+      return listed ? appHostFor(listed) : undefined
+    })
+  )
   const agentPaneApps = createMemo(() =>
     enabledWorkspaceApps(railPreferences()).filter(
       (app) => app.origin === 'installed' && app.definition.agentPane

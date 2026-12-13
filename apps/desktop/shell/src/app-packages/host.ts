@@ -44,6 +44,7 @@ import {
   type CatalogRevocation,
 } from './catalog'
 import { fetchBytes, fetchJson, SourceFetchError } from './fetch'
+import { appRuntime, FRAME_DOCUMENT, frameResponse, type AppRuntime } from './frame'
 import {
   createAppInstaller,
   InstallError,
@@ -139,6 +140,12 @@ export type LoadableApp = Readonly<{
   grants: readonly AppPermissionGrant[]
   /** Settings the manifest declares (`adea-app.json` `settings`). */
   settings?: readonly AppManifestSetting[]
+  /** In the window (Adea's and the owner's own apps) or in a sandboxed frame (all others). */
+  runtime: AppRuntime
+  /** The frame document a framed app's views load (`runtime: 'frame'`). */
+  frame?: string
+  /** The package's icon file, when it has one. */
+  icon?: string
 }>
 
 export type SidecarState =
@@ -948,6 +955,8 @@ export function createAppPackagesHost(
       const css =
         app.manifest.module?.css ?? (Object.hasOwn(app.files, beside) ? beside : undefined)
       const base = `${APP_ROUTE_PREFIX}${app.id}/${app.version}/`
+      const runtime = appRuntime(app.source)
+      const file = (path: string) => base + path.split('/').map(encodeURIComponent).join('/')
       return [
         {
           id: app.id,
@@ -959,6 +968,9 @@ export function createAppPackagesHost(
           base,
           grants: app.grants,
           ...(app.manifest.settings ? { settings: app.manifest.settings } : {}),
+          runtime,
+          ...(runtime === 'frame' ? { frame: base + FRAME_DOCUMENT } : {}),
+          ...(app.manifest.icon ? { icon: file(app.manifest.icon) } : {}),
         },
       ]
     })
@@ -1036,8 +1048,12 @@ export function createAppPackagesHost(
     })
   }
 
-  /** Answers `/__apps/<id>/<version>/<path>`; any other path or an unverified file is a 404. */
-  function serve(pathname: string): Response {
+  /**
+   * Answers `/__apps/<id>/<version>/<path>`; any other path or an unverified file is a 404.
+   * `/__apps/<id>/<version>/__frame` is a framed app's frame document, built for `origin` (the
+   * shell's own), under a policy made from the app's grants.
+   */
+  function serve(pathname: string, origin?: string): Response {
     if (!pathname.startsWith(APP_ROUTE_PREFIX)) return notFound()
     const [id, version, ...rest] = pathname.slice(APP_ROUTE_PREFIX.length).split('/')
     if (!id || !isAppId(id) || !version) return notFound()
@@ -1049,7 +1065,8 @@ export function createAppPackagesHost(
     } catch {
       return notFound()
     }
-    if (!isPackagePath(path)) return notFound()
+    const frame = path === FRAME_DOCUMENT
+    if (!frame && !isPackagePath(path)) return notFound()
     const app = installer.get(id)
     if (
       !app ||
@@ -1058,6 +1075,15 @@ export function createAppPackagesHost(
       sourceRevocation(app.source, id, version)
     )
       return notFound()
+    if (frame) {
+      // Each file the frame loads is still checked as it is served.
+      if (!origin || appRuntime(app.source) !== 'frame') return notFound()
+      return frameResponse({
+        origin,
+        base: `${APP_ROUTE_PREFIX}${id}/${version}/`,
+        grants: app.grants,
+      })
+    }
     const extension = extname(path).toLowerCase()
     const asset = installer.asset(app, path)
     if (!asset) return notFound()

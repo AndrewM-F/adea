@@ -6,6 +6,7 @@ import {
   APP_SECRET_SERVICE,
   createAppPackagesHost,
 } from '../app-packages/host'
+import { allowOpaqueFrame, isFramedPageRequest } from '../app-packages/frame'
 import { insertHeadScripts, serveDesktopClient } from '../client-assets'
 import {
   proxyClientDevRequest,
@@ -443,13 +444,20 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
           if (url.pathname.startsWith(APP_ICON_ROUTE_PREFIX))
             return await appPackages.serveIcon(url.pathname)
           // Installed App Library modules, verified file by file before they are served.
-          if (url.pathname.startsWith(APP_ROUTE_PREFIX)) return appPackages.serve(url.pathname)
-          if (CLIENT_DEV_ORIGIN) {
-            // Vite compiles on first request, which can outlast the default idle timeout.
-            bunServer.timeout(request, 120)
-            return proxyClientDevRequest(request, CLIENT_DEV_ORIGIN, injectBridge)
+          if (url.pathname.startsWith(APP_ROUTE_PREFIX))
+            return allowOpaqueFrame(request, appPackages.serve(url.pathname, SHELL_ORIGIN))
+          // An app's frame never loads one of Adea's own pages.
+          if (isFramedPageRequest(request, url.pathname)) return new Response(null, { status: 404 })
+          // Adea's modules, styles and fonts, which an app's frame (opaque origin) may also load.
+          const client = async () => {
+            if (CLIENT_DEV_ORIGIN) {
+              // Vite compiles on first request, which can outlast the default idle timeout.
+              bunServer.timeout(request, 120)
+              return proxyClientDevRequest(request, CLIENT_DEV_ORIGIN, injectBridge)
+            }
+            return serveDesktopClient(request, CLIENT_ROOT, injectBridge)
           }
-          return serveDesktopClient(request, CLIENT_ROOT, injectBridge)
+          return allowOpaqueFrame(request, await client())
         } catch {
           return new Response(null, { status: 500 })
         }
