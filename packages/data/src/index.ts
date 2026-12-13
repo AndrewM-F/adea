@@ -1686,9 +1686,9 @@ export function useArtifactBackfill(
     () => {
       const workspace = workspaceId()
       const loaded = settledData(list)
-      // Nothing to diff against until the page lands: asking now would request every id the page
-      // is about to bring.
-      if (workspace === undefined || loaded === undefined) return undefined
+      // A refreshed head can also supply the named rows. Wait for it instead of asking for
+      // those IDs against its predecessor while the page request is still in flight.
+      if (workspace === undefined || loaded === undefined || list.isFetching) return undefined
       const missing = missingArtifactIds(artifactIds(), loaded)
       const started = inflight.get(workspace)
       if (started === undefined || started.size === 0) return { missing, workspace }
@@ -1697,9 +1697,19 @@ export function useArtifactBackfill(
     (backfill) => {
       if (backfill === undefined || backfill.missing.length === 0) return
       const { missing, workspace } = backfill
+      const key = artifactQueryKeys.list(workspace)
+      const head = queryClient.getQueryState<ArtifactListCache>(key)
+      if (!head?.data || head.data.workspace !== workspace || head.fetchStatus === 'fetching')
+        return
       const started = inflightIn(workspace)
-      // A sibling effect may have reserved an ID after this effect computed its inputs.
-      const pending = missing.filter((id) => !started.has(id))
+      // A sibling effect may have reserved or resolved the IDs since this observer computed.
+      const pending = missingArtifactIds(missing, selectArtifactLookup(head.data)).filter(
+        (id) => !started.has(id)
+      )
+      if (pending.length === 0) {
+        if (started.size === 0) inflight.delete(workspace)
+        return
+      }
       for (const id of pending) started.add(id)
       // A read names at most a page of ids, like a page holds at most a page of artifacts.
       for (let start = 0; start < pending.length; start += ARTIFACT_PAGE_LIMIT) {

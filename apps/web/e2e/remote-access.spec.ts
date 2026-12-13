@@ -109,6 +109,11 @@ async function mockWorkspace(page: Page) {
       json({ machines: [{ deviceId: 'primary-machine', online: true, lastSeenAt: timestamp }] })
     )
   )
+  await page.route(`${base}/relay/octy-host`, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill(json({ host: null, updatedAt: null }))
+      : route.fallback()
+  )
   await page.route(`${base}/events**`, (route) => route.abort())
 }
 
@@ -324,6 +329,22 @@ test.describe('chat', () => {
     const base = `**/api/v1/workspaces/${workspace.id}`
     const primaryDeviceId = `rnr_${'0'.repeat(26)}`
     const vps = { deviceId: `rnr_${'1'.repeat(26)}`, displayName: 'Remote VPS' }
+    let storedHost: string | null = null
+    const hostReads: Array<string | null> = []
+    const savedHosts: string[] = []
+    await page.route(`${base}/relay/octy-host`, (route) => {
+      const method = route.request().method()
+      if (method === 'PUT') {
+        expect(route.request().postDataJSON()).toEqual({ host: vps.deviceId })
+        storedHost = vps.deviceId
+        savedHosts.push(storedHost)
+      } else if (method === 'GET') {
+        hostReads.push(storedHost)
+      } else {
+        return route.fallback()
+      }
+      return route.fulfill(json({ host: storedHost, updatedAt: storedHost ? timestamp : null }))
+    })
     await page.route(`**/api/workspaces/${workspace.id}/provider-keys`, (route) =>
       route.fulfill(json({ canManage: false, connections: [] }))
     )
@@ -500,6 +521,7 @@ test.describe('chat', () => {
     await picker.click()
     await page.getByRole('menuitemradio', { name: /^Remote VPS · online/ }).click()
     await expect(picker).toHaveAccessibleName('Machine that runs Octy: Remote')
+    expect(savedHosts).toEqual([vps.deviceId])
 
     const composer = page.getByRole('region', { name: 'Message composer' }).getByRole('textbox')
     await composer.fill('Plan the fixture release from the VPS.')
@@ -515,8 +537,11 @@ test.describe('chat', () => {
       ])
     expect(sentIntents[0]?.messageRef).toBe(message?.id)
 
+    const previousHostReads = hostReads.length
     await open(page, conversation)
     await expect(picker).toHaveAccessibleName('Machine that runs Octy: Remote')
+    await expect.poll(() => hostReads.slice(previousHostReads)).toContain(vps.deviceId)
+    expect(savedHosts).toEqual([vps.deviceId])
   })
 
   test('lists conversations newest first and opens one full screen with a way back', async ({
