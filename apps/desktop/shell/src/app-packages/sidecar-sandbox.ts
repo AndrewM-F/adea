@@ -12,7 +12,7 @@
 // instead, and Adea bridges a loopback port of its own to that socket. The preload reports the
 // bridge's port as the server's, so the ready line, and every app, stay as they are.
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -416,7 +416,10 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
   const platform: SidecarSandboxPlatform | null = os === 'darwin' || os === 'linux' ? os : null
   const home = options.home ?? homedir()
   const sandboxDir = join(options.appsRoot, '.sandbox')
-  const preload = join(sandboxDir, 'sidecar-preload.js')
+  // The preload sits in a folder of its own that every sidecar may read: Bun reads the folder a
+  // preload is in, and the rest of `.sandbox` holds other apps' caches.
+  const runtimeDir = join(sandboxDir, 'runtime')
+  const preload = join(runtimeDir, 'sidecar-preload.js')
   const relay = join(sandboxDir, 'launch-relay.js')
   let ready: Promise<SandboxRuntime> | undefined
 
@@ -454,7 +457,7 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
     } as Parameters<SandboxRuntime['initialize']>[0])
     const check = runtime.checkDependencies(linuxTools ? { command: linuxTools.rg! } : undefined)
     if (check.errors.length > 0) throw new SidecarSandboxUnavailable(check.errors.join('; '))
-    mkdirSync(sandboxDir, { recursive: true })
+    mkdirSync(runtimeDir, { recursive: true })
     for (const [path, source] of [
       [preload, SIDECAR_PRELOAD],
       [relay, SIDECAR_LAUNCH_RELAY],
@@ -468,21 +471,33 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
 
   // Wraps run one at a time. For an open sidecar the runtime's own allow list is lifted for the
   // length of the wrap (it decides whether to confine the network from both lists); a request
-  // another sidecar makes meanwhile finds no list and is refused, never let through.
+  // another sidecar makes meanwhile finds no list and is refused, never let through. On macOS the
+  // runtime takes the unix sockets a command may bind or reach from its own configuration only, so
+  // this sidecar's (its run folder, granted sockets) are set there for the length of the wrap.
   let queue: Promise<unknown> = Promise.resolve()
-  function wrapping<T>(open: boolean, run: () => Promise<T>): Promise<T> {
+  function wrapping<T>(
+    open: boolean,
+    unixSockets: readonly string[] | undefined,
+    run: () => Promise<T>
+  ): Promise<T> {
     const turn = queue.then(async () => {
       const runtime = await ready!
-      if (!open) return run()
+      if (!open && !unixSockets) return run()
       const config = runtime.getConfig()!
       const { allowedDomains: _confined, ...network } = config.network
-      runtime.updateConfig({ ...config, network } as typeof config)
+      runtime.updateConfig({
+        ...config,
+        network: {
+          ...(open ? network : config.network),
+          ...(unixSockets ? { allowUnixSockets: [...unixSockets] } : {}),
+        },
+      } as typeof config)
       try {
         return await run()
       } finally {
         runtime.updateConfig({
           ...config,
-          network: { ...network, allowedDomains: [] },
+          network: { ...network, allowedDomains: [], allowUnixSockets: [] },
         } as typeof config)
       }
     })
@@ -499,7 +514,8 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
         : new SidecarSandboxUnavailable((error as Error).message)
     })
     const runtime = await ready
-    const runDir = mkdtempSync(join(options.tmp ?? tmpdir(), 'adea-'))
+    // The real path: macOS matches sandbox rules on it, and its temporary folder is a symlink.
+    const runDir = realpathSync(mkdtempSync(join(options.tmp ?? tmpdir(), 'adea-')))
     const cacheDir = join(sandboxDir, 'cache', input.appId)
     mkdirSync(cacheDir, { recursive: true })
     const policy = sidecarPolicy({
@@ -512,7 +528,7 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
       cacheDir,
       runDir,
       readFiles: [
-        preload,
+        runtimeDir,
         // Linux: the proxy's own sockets, which live in the temporary folder the sidecar can't read.
         ...[runtime.getLinuxHttpSocketPath?.(), runtime.getLinuxSocksSocketPath?.()].filter(
           (path): path is string => typeof path === 'string'
@@ -548,29 +564,32 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
         ...assignments,
         ...[runtimeBin!, '--preload', preload, ...rest].map(shellQuote),
       ].join(' ')
-      const wrapped = await wrapping(open, () =>
-        runtime.wrapWithSandboxArgv(
-          command,
-          undefined,
-          {
-            network: {
-              ...(open ? {} : { allowedDomains: [] }),
-              deniedDomains: [...policy.deniedDomains],
-              ...(platform === 'linux'
-                ? { allowAllUnixSockets: true }
-                : { allowUnixSockets: [...policy.unixSockets] }),
-            },
-            filesystem: {
-              denyRead: [...policy.denyRead],
-              allowRead: [...policy.allowRead],
-              allowWrite: [...policy.allowWrite],
-              denyWrite: [],
-            },
-          } as Parameters<SandboxRuntime['wrapWithSandboxArgv']>[2],
-          undefined,
-          input.cwd,
-          { commandId }
-        )
+      const wrapped = await wrapping(
+        open,
+        platform === 'darwin' ? policy.unixSockets : undefined,
+        () =>
+          runtime.wrapWithSandboxArgv(
+            command,
+            undefined,
+            {
+              network: {
+                ...(open ? {} : { allowedDomains: [] }),
+                deniedDomains: [...policy.deniedDomains],
+                ...(platform === 'linux'
+                  ? { allowAllUnixSockets: true }
+                  : { allowUnixSockets: [...policy.unixSockets] }),
+              },
+              filesystem: {
+                denyRead: [...policy.denyRead],
+                allowRead: [...policy.allowRead],
+                allowWrite: [...policy.allowWrite],
+                denyWrite: [],
+              },
+            } as Parameters<SandboxRuntime['wrapWithSandboxArgv']>[2],
+            undefined,
+            input.cwd,
+            { commandId }
+          )
       )
       const env: Record<string, string> = { ...input.env }
       for (const [name, value] of Object.entries(wrapped.env)) {
