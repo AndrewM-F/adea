@@ -408,6 +408,8 @@ export type SidecarSandboxOptions = Readonly<{
   tmp?: string
   /** Linux tools; found on PATH when not given. */
   tools?: Readonly<{ bwrap?: string; socat?: string; rg?: string }>
+  /** Linux tools not given in `tools`, looked up once when the sandbox first starts. */
+  findTools?: () => Readonly<{ bwrap?: string; socat?: string; rg?: string }>
   runtime?: () => Promise<SandboxRuntime>
 }>
 
@@ -423,8 +425,11 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
   const relay = join(sandboxDir, 'launch-relay.js')
   let ready: Promise<SandboxRuntime> | undefined
 
+  let found: Readonly<{ bwrap?: string; socat?: string; rg?: string }> | undefined
   function tool(name: 'bwrap' | 'socat' | 'rg'): string | undefined {
-    return options.tools?.[name] ?? Bun.which(name) ?? undefined
+    if (options.tools?.[name]) return options.tools[name]
+    if (options.findTools) return (found ??= options.findTools())[name]
+    return Bun.which(name) ?? undefined
   }
 
   async function start(): Promise<SandboxRuntime> {

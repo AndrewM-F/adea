@@ -74,6 +74,9 @@ export default {
       // for the build's platform, staged and checksum-verified by
       // apps/desktop/scripts/herdr-core.ts (src/herdr-core/pin.json).
       'build/herdr-core': 'herdr-core',
+      // Linux: the pinned static bwrap, socat and rg for the sandbox around downloaded apps'
+      // background processes (apps/desktop/scripts/sandbox-tools.ts); empty elsewhere.
+      'build/sandbox-tools': 'sandbox-tools',
       // ccusage's pinned version and lockfile (not the binary): the Usage app installs it into
       // the data folder with this app's Bun the first time the user turns Usage on
       // (src/ccusage/install.ts). Renovate bumps both files like any npm dependency.

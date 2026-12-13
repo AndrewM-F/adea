@@ -60,6 +60,7 @@ import {
   type AppManifestSetting,
   type AppPermissionGrant,
 } from './manifest'
+import { resolveSandboxTools } from './sandbox-tools'
 import {
   createSidecarSandbox,
   sidecarRunsUnsandboxed,
@@ -412,7 +413,10 @@ export function createAppPackagesHost(
       ? options.sidecarSandbox
       : options.spawn
         ? null
-        : createSidecarSandbox({ appsRoot: options.root })
+        : createSidecarSandbox({
+            appsRoot: options.root,
+            findTools: () => resolveSandboxTools({ entryDir: import.meta.dir }),
+          })
   const installer = createAppInstaller({
     root: options.root,
     fetch: options.fetch,

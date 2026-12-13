@@ -14,7 +14,8 @@ import {
 } from '@adea-ai/app-framework/voice-build'
 
 import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.mjs'
-import { readCorePin, stageHerdrCore } from './herdr-core.ts'
+import { coreTarget, readCorePin, stageHerdrCore } from './herdr-core.ts'
+import { readSandboxToolsPin, stageSandboxTools } from './sandbox-tools.ts'
 import { stageVoicePackageHelper as stageVoicePackage, type VoiceRun } from './voice-package.ts'
 
 const desktopRoot = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -41,6 +42,25 @@ export async function stageShellBuildInputs(
     target: env.ADEA_CORE_TARGET || undefined,
     directory: join(shellRoot, 'build', 'herdr-core'),
   })
+  // Linux: static bwrap, socat and rg for the OS sandbox around downloaded apps' background
+  // processes (scripts/sandbox-tools.ts). The app prefers the system's own bwrap, which Ubuntu's
+  // AppArmor policy allows, and falls back to these. Empty on other platforms and while unpinned.
+  // A build that cannot fetch them (no registry token) ships without them unless
+  // ADEA_SANDBOX_TOOLS_REQUIRED=true; the app then needs the system's tools.
+  const sandboxTools = join(shellRoot, 'build', 'sandbox-tools')
+  try {
+    await stageSandboxTools({
+      pin: readSandboxToolsPin(shellRoot),
+      target: env.ADEA_CORE_TARGET || coreTarget(),
+      directory: sandboxTools,
+      env,
+    })
+  } catch (error) {
+    if (env.ADEA_SANDBOX_TOOLS_REQUIRED === 'true') throw error
+    console.warn(`sandbox tools: not bundled (${(error as Error).message})`)
+    rmSync(sandboxTools, { recursive: true, force: true })
+    mkdirSync(sandboxTools, { recursive: true })
+  }
   // The framework's post-exit update helper (run by shell/src/bun/index.ts).
   mkdirSync(join(shellRoot, 'build'), { recursive: true })
   copyFileSync(
