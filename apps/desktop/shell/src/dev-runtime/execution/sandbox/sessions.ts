@@ -52,6 +52,11 @@ export type SandboxSessionsInput = Readonly<{
   source?: () => SandboxSource
   /** The agent kits a new sandbox gets (Settings › Machines › Execution), read at each start. */
   kits?: () => readonly string[]
+  /**
+   * The project a warm sandbox is made for ahead of its first Sandbox session: `projectId` (or,
+   * without one, the project of the newest session) when Sandbox is its default, else undefined.
+   */
+  sandboxDefaultProject?: (projectId?: string) => string | undefined
   platform?: NodeJS.Platform
   /** Milliseconds now (tests). */
   now?: () => number
@@ -74,6 +79,12 @@ export type SandboxSessions = Readonly<{
   assertReady(): Promise<void>
   /** Starts making the session's sandbox; `status` reports it while it runs. */
   start(session: SandboxSessionRecord): void
+  /**
+   * When Sandbox is the default of `projectId` (or of the newest session's project), makes the
+   * warm sandbox for it now, so even its first Sandbox session starts at once. Background, best
+   * effort: called at start, after a preferences save and when a project's mode changes.
+   */
+  prewarm(projectId?: string): void
   /** Resolves once the session's sandbox is made or failed (tests, and a terminal asked early). */
   settled(sessionId: string): Promise<void>
   status(sessionId: string): Promise<SandboxSessionReport>
@@ -267,6 +278,18 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
       })
       startedAt.set(session.id, now())
       pending.set(session.id, run)
+    },
+
+    prewarm(projectId) {
+      const target = input.sandboxDefaultProject?.(projectId)
+      if (!target) return
+      void input.provider
+        .prewarmProject({
+          projectId: target,
+          source: input.source?.() ?? 'clone',
+          kits: input.kits?.() ?? [],
+        })
+        .catch(() => undefined)
     },
 
     settled: async (sessionId) => pending.get(sessionId),

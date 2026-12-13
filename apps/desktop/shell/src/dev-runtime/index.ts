@@ -148,6 +148,7 @@ import { createDesignStore, designStatePath } from './design/store'
 import { registerDesignRuntime } from './design/register'
 import {
   createGitButlerHost,
+  readExecutionModePreference,
   readWorktreeCopyEnv,
   readWorktreeLocation,
   type GitButlerHost,
@@ -229,6 +230,11 @@ export type DevRuntimeHost = Readonly<{
   computerUse: ComputerUseRuntime
   /** Present only when a verified scope exists at composition time. */
   projectSession?: ProjectSessionRuntime
+  /**
+   * Makes the warm sandbox when Sandbox is the default of the project worked in last; the shell
+   * calls it after a preferences save. Absent without a Sandbox provider.
+   */
+  prewarmSandbox?: () => void
   /** Present only when a verified scope exists at composition time. */
   repos?: ReturnType<typeof registerRepoRuntime>
   /** Present only when a verified scope exists at composition time. */
@@ -1637,10 +1643,30 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       sbxExecutable: () => findSbx(),
       source: () => readSandboxSource(input.dataDir),
       kits: () => readSandboxKits(input.dataDir),
+      // Sandbox as a project's default (its own mode, else this computer's): its warm sandbox is
+      // made ahead of its first session (Andrew, Dec 13).
+      sandboxDefaultProject: (projectId) => {
+        const target =
+          projectId ??
+          projectSession
+            ?.localSessions()
+            .filter((session) => !session.archived)
+            .at(-1)?.projectId
+        if (!target) return undefined
+        const project = projectSession?.listProjects().find((entry) => entry.id === target)
+        if (!project || project.lifecycle === 'archived') return undefined
+        const mode = project.executionMode ?? readExecutionModePreference(input.dataDir)
+        return mode === 'sandbox' ? target : undefined
+      },
     })
     registerSandboxRuntime({ authority: input.authority, sessions: sandboxSessions })
-    // Half-made sandboxes a failed create could not remove (#336 Q15) are removed on start.
-    void execution.sandbox.reconcile().catch(() => undefined)
+    // Half-made sandboxes a failed create could not remove (#336 Q15) are removed on start, then
+    // the warm sandbox is made when Sandbox is the default of the project worked in last.
+    const startedSessions = sandboxSessions
+    void execution.sandbox
+      .reconcile()
+      .catch(() => undefined)
+      .then(() => startedSessions.prewarm())
   }
 
   // Files/search + local git (#399): the providers consume the worktree
@@ -2105,6 +2131,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     browserDevices,
     computerUse,
     ...(projectSession ? { projectSession } : {}),
+    ...(sandboxSessions ? { prewarmSandbox: () => sandboxSessions?.prewarm() } : {}),
     ...(repos ? { repos } : {}),
     ...(harness ? { harness } : {}),
     ...(attachments ? { attachments } : {}),

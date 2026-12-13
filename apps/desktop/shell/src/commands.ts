@@ -514,6 +514,11 @@ export function createCommandSurface(
      */
     windowOpacity?: WindowOpacityHost
     /**
+     * Runs after each preferences save: the Dev runtime makes the warm sandbox when Sandbox just
+     * became the default (Settings › Machines › Execution).
+     */
+    onPreferencesSaved?: () => void
+    /**
      * Dictation and read aloud (`voice`, voice.ts): the framework voice host over the pinned
      * Voice helpers. Absent, every voice service answers `unavailable`.
      */
@@ -1118,6 +1123,7 @@ export function createCommandSurface(
       const reply = desktopPreferences.compareSave(args?.revision, args?.preferences)
       // A saved Window Opacity pick fades the window at once, not on the next launch.
       if (options?.windowOpacity) void options.windowOpacity.refresh()
+      options?.onPreferencesSaved?.()
       return reply
     },
     desktop_preferences_fence: () => desktopPreferences.fence(),

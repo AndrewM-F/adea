@@ -159,6 +159,8 @@ export type ProjectSessionRuntime = Readonly<{
 type SandboxSessionStarter = Readonly<{
   assertReady(): Promise<void>
   start(session: Readonly<{ id: string; projectId: string; worktreeId: string }>): void
+  /** Makes the warm sandbox for a project whose default is Sandbox (background). */
+  prewarm?(projectId?: string): void
 }>
 
 /** One local repository binding for a cloud project. */
@@ -1417,6 +1419,8 @@ export function registerProjectSessionRuntime(input: {
       save()
       const projected = toProject(next)
       publishProject(projected, 'project.updated')
+      // A project switched to Sandbox gets its warm sandbox now, before its first session.
+      if (patch.executionMode === 'sandbox') input.sandbox?.()?.prewarm?.(projectId)
       return projected
     },
     'dev.project.archive': (command) => {
