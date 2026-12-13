@@ -19,6 +19,7 @@ export type ExpectedProblem = Readonly<{
   offline?: true
   /** An HTTP status that may fail, optionally only for matching URLs. */
   status?: number
+  method?: string
   url?: RegExp
   /** A console or page error message that may appear. */
   message?: RegExp
@@ -220,8 +221,9 @@ export class ConsoleGuard {
       if (rule.offline)
         return problem.kind === 'console' && OFFLINE_LOAD_FAILURE[this.engine].test(problem.text)
       if (problem.kind === 'response') {
-        const [statusText, , url] = problem.text.split(' ')
+        const [statusText, method, url] = problem.text.split(' ')
         if (rule.status === undefined || rule.status !== Number(statusText)) return false
+        if (rule.method !== undefined && rule.method !== method) return false
         return rule.url ? rule.url.test(url ?? '') : true
       }
       return rule.message ? rule.message.test(problem.text) : false

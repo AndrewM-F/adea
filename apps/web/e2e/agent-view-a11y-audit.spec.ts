@@ -228,7 +228,9 @@ async function markControls(page: Page, scope: string) {
         control.closest('[inert]') !== null
       if (box.width === 0 || box.height === 0 || style.visibility === 'hidden' || disabled) continue
       if (control.tabIndex < 0) continue
-      control.dataset.a11yRequired = '1'
+      // The history rail is one roving Tab stop. Scrolling can change its representative.
+      const stop = control.closest<HTMLElement>('[data-chat-history-rail]') ?? control
+      stop.dataset.a11yRequired = '1'
     }
   }, scope)
 }
@@ -240,9 +242,28 @@ async function reachedControls(page: Page) {
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 60),
-      reached: control.dataset.a11yStop !== undefined,
+      reached:
+        control.dataset.a11yStop !== undefined ||
+        (control.matches('[data-chat-history-rail]') &&
+          control.querySelector('[data-a11y-stop]') !== null),
     }))
   )
+}
+
+/** A roving group uses arrows, and must expose every visible checkpoint through them. */
+async function expectReachableHistoryItems(page: Page) {
+  const rail = page.locator('[data-dev-chat] [data-chat-history-rail]')
+  if (!(await rail.isVisible())) return
+  const items = rail.getByRole('button')
+  const tabStop = rail.locator('button[tabindex="0"]')
+  await expect(tabStop).toHaveCount(1)
+  await tabStop.focus()
+  await page.keyboard.press('Home')
+  const count = await items.count()
+  for (let index = 0; index < count; index++) {
+    await expect(items.nth(index)).toBeFocused()
+    if (index + 1 < count) await page.keyboard.press('ArrowDown')
+  }
 }
 
 function keyboardChecks(stops: Stop[], required: string[]) {
@@ -359,6 +380,7 @@ for (const state of TRANSCRIPT_STATES) {
           ...keyboardChecks(stops, ['Conversation transcript']),
           reachability: assessReachability(await reachedControls(page)),
         }
+        await expectReachableHistoryItems(page)
       }
       record({ surface: `transcript/${state}/${theme}`, axe: axeResult, checks })
     })

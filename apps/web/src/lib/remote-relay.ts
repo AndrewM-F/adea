@@ -2,6 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import {
   chosenMachine,
   publishMachineSelection,
+  publishOctyHostWriter,
   subscribeMachineChoice,
 } from '@adea-ai/workspace-ui/machine-selection'
 import { remoteClient } from './remote-client'
@@ -27,6 +28,7 @@ export function createRemoteWorkspaceConnector(input: {
 
   function invalidate(workspaceId: string) {
     if (!flights.delete(workspaceId)) return
+    publishOctyHostWriter(workspaceId, null)
     const client = input.client()
     client.useMachineLeadTurns(workspaceId, null)
     client.useMachineLeadEvents(workspaceId, null)
@@ -42,11 +44,13 @@ export function createRemoteWorkspaceConnector(input: {
     const current = () =>
       flights.get(workspace.id) === flight && input.chosenMachine(workspace.id) === deviceId
     const result = Promise.resolve().then(async (): Promise<RemoteWorkspaceAccess> => {
+      const client = input.client()
+      const canManage = Boolean(workspace.isPersonal || workspace.canDelete)
       const connection = await input.connect({
-        client: input.client(),
+        client,
         workspaceId: workspace.id,
         chosenDeviceId: deviceId,
-        canManage: async () => Boolean(workspace.isPersonal || workspace.canDelete),
+        canManage: async () => canManage,
         current,
       })
       if (!current()) return 'no_machine'
@@ -55,7 +59,23 @@ export function createRemoteWorkspaceConnector(input: {
         choice: connection.choice,
       })
       if (!connection.historyOpens) return 'needs_approval'
-      return connection.choice?.machine ? 'connected' : 'no_machine'
+      if (!connection.choice?.machine) return 'no_machine'
+      if (canManage) {
+        // The standalone hosted conversation does not mount the desktop machine connection.
+        // Store the choice through the same authorized workspace endpoint before retargeting.
+        publishOctyHostWriter(workspace.id, async (host) => {
+          const { writeOctyHost } = await import('@adea-ai/api-client/relay-machines')
+          if (!current()) throw new Error('The workspace connection changed.')
+          const saved = await writeOctyHost(
+            (path, init) => client.relayJson(path, init),
+            workspace.id,
+            host
+          )
+          if (!current()) throw new Error('The workspace connection changed.')
+          return saved.host
+        })
+      }
+      return 'connected'
     })
     const flight: Flight = { deviceId, result }
     flights.set(workspace.id, flight)
