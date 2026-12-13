@@ -17,7 +17,12 @@ done
 bun scripts/release/hosted-desktop-evidence.mjs preflight
 output="$root/desktop-hosted-output"
 [ ! -e "$output" ] || { echo 'Output must be new' >&2; exit 1; }
-mkdir -m 700 -- "$output"
+if [[ "$DESKTOP_PLATFORM" == windows-x64 ]]; then
+  # Git Bash cannot apply the POSIX mode to a new NTFS directory.
+  mkdir -- "$output"
+else
+  mkdir -m 700 -- "$output"
+fi
 bun install --frozen-lockfile
 if [[ "$DESKTOP_PLATFORM" == windows-x64 ]]; then
   ADEA_TERMINAL_REQUIRE_POWERSHELL=1 bun test apps/desktop/tests/terminal-windows-shell.test.ts
