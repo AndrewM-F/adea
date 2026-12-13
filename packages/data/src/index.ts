@@ -1642,6 +1642,20 @@ export function useArtifactOlderPages(
   }
 }
 
+// A conversation, its thread, and the workspace shell may resolve the same artifact at once.
+const artifactBackfillReads = new WeakMap<
+  QueryClient,
+  WeakMap<AgentHqApiClient, Map<string, Set<string>>>
+>()
+
+function artifactBackfillReadsFor(queryClient: QueryClient, client: AgentHqApiClient) {
+  let clients = artifactBackfillReads.get(queryClient)
+  if (!clients) artifactBackfillReads.set(queryClient, (clients = new WeakMap()))
+  let workspaces = clients.get(client)
+  if (!workspaces) clients.set(client, (workspaces = new Map()))
+  return workspaces
+}
+
 /**
  * Reads the artifacts the shown messages name but the newest page of the artifact list does not
  * hold, and merges them into that list.
@@ -1659,11 +1673,8 @@ export function useArtifactBackfill(
 ) {
   const queryClient = useQueryClient()
   const list = useArtifactListQuery(client, workspaceId)
-  // Ids a read has been asked for and not merged yet, per workspace: this effect runs again
-  // whenever the transcript or the list changes, and a read already in flight must not be asked
-  // for twice. Per workspace, because the same transcript read elsewhere names another
-  // workspace's artifacts.
-  const inflight = new Map<string, Set<string>>()
+  // Share pending reads only between surfaces using the same API client and cache.
+  const inflight = artifactBackfillReadsFor(queryClient, client)
   const inflightIn = (workspace: string) => {
     const known = inflight.get(workspace)
     if (known) return known
@@ -1687,10 +1698,12 @@ export function useArtifactBackfill(
       if (backfill === undefined || backfill.missing.length === 0) return
       const { missing, workspace } = backfill
       const started = inflightIn(workspace)
-      for (const id of missing) started.add(id)
+      // A sibling effect may have reserved an ID after this effect computed its inputs.
+      const pending = missing.filter((id) => !started.has(id))
+      for (const id of pending) started.add(id)
       // A read names at most a page of ids, like a page holds at most a page of artifacts.
-      for (let start = 0; start < missing.length; start += ARTIFACT_PAGE_LIMIT) {
-        const batch = missing.slice(start, start + ARTIFACT_PAGE_LIMIT)
+      for (let start = 0; start < pending.length; start += ARTIFACT_PAGE_LIMIT) {
+        const batch = pending.slice(start, start + ARTIFACT_PAGE_LIMIT)
         void client
           .listArtifactsByIds(workspace, batch)
           .then((artifacts) => {
@@ -1711,6 +1724,7 @@ export function useArtifactBackfill(
           .catch(() => undefined)
           .finally(() => {
             for (const id of batch) started.delete(id)
+            if (started.size === 0) inflight.delete(workspace)
           })
       }
     }

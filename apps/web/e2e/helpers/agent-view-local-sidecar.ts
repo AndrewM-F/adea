@@ -23,7 +23,12 @@ import { fakeModelProviderSource } from '../../../desktop/tests/support/fake-mod
 import { createLocalAgent } from '../../../desktop/shell/src/local-agent/service'
 import { openLocalAgentStore } from '../../../desktop/shell/src/local-agent/store'
 import { piHostLogPath, startPiHost } from '../../../desktop/shell/src/pi-device/host'
-import { derivePiDeviceIdentity } from '../../../desktop/shell/src/pi-device/identity'
+import {
+  deriveMachineProviderKeysKey,
+  derivePiDeviceIdentity,
+} from '../../../desktop/shell/src/pi-device/identity'
+import { opaqueId } from '../../../desktop/shell/src/pi-device/local-credentials'
+import { createMachineProviderKeys } from '../../../desktop/shell/src/pi-device/machine-provider-keys'
 import { deriveLocalPiDevicePairing } from '../../../desktop/shell/src/pi-device/local-pairing'
 
 const required = (name: string): string => {
@@ -100,6 +105,11 @@ const agent = createLocalAgent({
   scope: () => ({ identity, pairing }),
   host: () => running,
   keyHost: () => running,
+  machineKeys: createMachineProviderKeys({
+    path: join(dir, 'machine-provider-keys.json'),
+    key: () => deriveMachineProviderKeysKey(seed),
+    newId: () => opaqueId('crd', Date.now()),
+  }),
   // The shell admits a project call through its identity check; that check is not under test here.
   authorizeProjects: async () => () => undefined,
 })

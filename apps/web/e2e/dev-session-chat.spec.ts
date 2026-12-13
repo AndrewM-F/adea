@@ -253,6 +253,14 @@ test('a Dev session chat keeps its draft when it flips to the terminal and back'
   await expect(page.getByText('Terminal surface', { exact: true })).toBeVisible()
   await page.evaluate(() => window.desktopRuntimeChatHarness.remount())
   await expect(page.getByRole('heading', { name: 'First canonical session' })).toBeVisible()
+  // The harness stream holds no retained run facts. On each mount the chat may recover only
+  // the current session's recent runs; that bounded read must not start or relaunch an agent.
+  const selectedRunRead = { runtimeSessionId: '00000000-0000-4000-8000-000000000005', limit: 20 }
+  await expect
+    .poll(
+      async () => (await page.evaluate(() => window.desktopRuntimeChatHarness.report())).runReads
+    )
+    .toEqual([selectedRunRead, selectedRunRead])
   const report = await page.evaluate(() => window.desktopRuntimeChatHarness.report())
   expect(report.draft).toBe('Scoped unfinished draft')
   expect(report.closes).toBeGreaterThan(0)
@@ -263,6 +271,7 @@ test('a Dev session chat keeps its draft when it flips to the terminal and back'
           'dev.project.list',
           'dev.session.list',
           'dev.session.events',
+          'dev.harness.runs',
           // The composer's one read of the host follow-up queue, to decide whether to offer Queue.
           'dev.session.followUps',
         ].includes(operation)

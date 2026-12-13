@@ -16,6 +16,7 @@ const projectId = '00000000-0000-4000-8000-000000000004'
 const firstId = '00000000-0000-4000-8000-000000000005'
 const secondId = '00000000-0000-4000-8000-000000000006'
 const calls: string[] = []
+const runReads: Array<{ runtimeSessionId: string; limit: number }> = []
 let closes = 0
 let delayed = false
 const heldLists: Array<{ resolve(): void; reject(error: unknown): void }> = []
@@ -191,6 +192,11 @@ const runtime: DevRuntimeService = {
         observedAt: '2026-09-26T00:00:00Z',
       }
     } else if (command.operation === 'dev.harness.runs') {
+      const { runtimeSessionId, limit } = command.body as {
+        runtimeSessionId: string
+        limit: number
+      }
+      runReads.push({ runtimeSessionId, limit })
       value = { items: [] }
     } else if (command.operation === 'dev.session.events') {
       value = { resource: { generation: 3 }, fromSequence: '0' }
@@ -302,6 +308,7 @@ window.desktopRuntimeChatHarness = {
   },
   report: () => ({
     calls: [...calls],
+    runReads: [...runReads],
     launches: launches.map((launch) => ({ ...launch })),
     closes,
     terminalRequests,
@@ -325,6 +332,7 @@ declare global {
       recordFirstPrompt(text: string): void
       report(): {
         calls: string[]
+        runReads: Array<{ runtimeSessionId: string; limit: number }>
         launches: Record<string, unknown>[]
         closes: number
         terminalRequests: number
