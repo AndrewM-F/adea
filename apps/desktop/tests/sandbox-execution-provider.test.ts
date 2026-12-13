@@ -314,6 +314,32 @@ describe('a warm sandbox for the next session', () => {
     expect(sbx.sandboxes.has(warm)).toBe(false)
   })
 
+  test('a project whose default is Sandbox gets one before its first session', async () => {
+    const { made, sbx, store, base } = provider({ warm: true })
+    await made.prewarmProject({ projectId, source: 'clone', kits })
+    const warm = creates(sbx.calls)
+    expect(warm).toHaveLength(1)
+    expect(warm[0]!.slice(4)).toEqual(['--kit', kits[0], '--kit', kits[1], 'shell', base])
+    expect(store.get('adea:warm')?.projectId).toBe(projectId)
+    // Asked again (each preferences save): nothing, not even a Docker Sandboxes check.
+    const before = sbx.calls.length
+    await made.prewarmProject({ projectId, source: 'clone', kits })
+    expect(sbx.calls).toHaveLength(before)
+    // And the first session claims it instead of a create.
+    const first = await made.prepare(request(base, { kits }))
+    expect(first.resource).toMatchObject({ name: warm[0]![3] })
+  })
+
+  test('no warm sandbox ahead when Docker Sandboxes is not ready, or for an unknown project', async () => {
+    const down = provider({ warm: true, status: { state: 'missing', reason: 'not_installed' } })
+    await down.made.prewarmProject({ projectId, source: 'clone', kits })
+    expect(creates(down.sbx.calls)).toHaveLength(0)
+    const other = provider({ warm: true })
+    await other.made.prewarmProject({ projectId: 'not-a-project', source: 'clone', kits })
+    await other.made.prewarmProject({ projectId, source: 'forge', kits })
+    expect(creates(other.sbx.calls)).toHaveLength(0)
+  })
+
   test('folder sessions get one; worktree and forge sessions do not', async () => {
     const folder = provider({ warm: true })
     await folder.made.prepare(request(folder.base, { source: 'folder' }))

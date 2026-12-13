@@ -116,6 +116,37 @@ async function started(options: Parameters<typeof setup>[0] = {}) {
   return made
 }
 
+describe('warm sandbox ahead of a Sandbox-default project', () => {
+  test('made only for the project whose default is Sandbox, with the saved source and kits', async () => {
+    const { provider } = setup()
+    const asked: unknown[] = []
+    const spy = {
+      ...provider,
+      prewarmProject: async (request: unknown) => void asked.push(request),
+    }
+    const kits = ['docker.io/sbx/claude-mixin:latest']
+    const sessions = createSandboxSessions({
+      provider: spy,
+      hostId,
+      session: () => undefined,
+      basePath: () => undefined,
+      sbxExecutable: () => '/opt/sbx/bin/sbx',
+      source: () => 'folder',
+      kits: () => kits,
+      sandboxDefaultProject: (id) =>
+        id === undefined || id === 'sandboxed' ? 'sandboxed' : undefined,
+    })
+    sessions.prewarm()
+    sessions.prewarm('local-default')
+    sessions.prewarm('sandboxed')
+    await Promise.resolve()
+    expect(asked).toEqual([
+      { projectId: 'sandboxed', source: 'folder', kits },
+      { projectId: 'sandboxed', source: 'folder', kits },
+    ])
+  })
+})
+
 describe('create and start', () => {
   test('not ready refuses with the capability state; ready starts the sandbox in the background', async () => {
     const signedOut = setup({ status: { state: 'action_required', reason: 'sign_in' } })

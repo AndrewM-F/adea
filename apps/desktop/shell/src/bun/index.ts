@@ -1043,6 +1043,8 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   // change is published once the gateway exists; nothing listens before the window loads.
   // Appearance › Window Opacity: the snapshot for the row, and a re-read after each save.
   windowOpacity,
+  // Sandbox as the default: its warm sandbox is made at once, not at the first session.
+  onPreferencesSaved: () => host?.prewarmSandbox?.(),
   systemTheme: createSystemThemeHost({
     platform: process.platform,
     env: process.env,

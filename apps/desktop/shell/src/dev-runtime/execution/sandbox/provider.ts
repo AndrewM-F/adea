@@ -611,6 +611,14 @@ export type SandboxExecutionProvider = ExecutionProvider &
      * session after a restart still starts at once. Best effort.
      */
     warmUp(): Promise<void>
+    /**
+     * Makes the warm sandbox for `projectId`'s main checkout ahead of its first Sandbox session,
+     * when Sandbox is that project's default (Andrew, Dec 13). Replaces one made for anything else;
+     * nothing when Docker Sandboxes is not ready. Best effort, never throws.
+     */
+    prewarmProject(
+      request: Readonly<{ projectId: string; source: SandboxSource; kits: readonly string[] }>
+    ): Promise<void>
   }>
 
 /** How long `answers` waits for `sbx ls` before it reads Docker Sandboxes as not answering. */
@@ -862,6 +870,56 @@ export function createSandboxExecutionProvider(
       .sbx(['run', '-d', '--name', record.name], { timeoutMs: 300_000 })
       .catch(() => undefined)
     if (started?.exitCode === 0) await awaitSandboxRemote(record)
+  }
+
+  async function prewarmProject(
+    request: Readonly<{ projectId: string; source: SandboxSource; kits: readonly string[] }>
+  ): Promise<void> {
+    if (input.warm === false || warming || takingWarm) return
+    if (request.source !== 'clone' && request.source !== 'folder') return
+    // Already made for this project and these choices: nothing to ask Docker Sandboxes (this runs
+    // after every preferences save).
+    let kits: readonly string[]
+    try {
+      kits = request.kits.map(safeKit)
+    } catch {
+      return
+    }
+    const current = input.store.get(WARM_ID)
+    if (
+      current &&
+      current.projectId === request.projectId &&
+      current.source === request.source &&
+      (current.kits ?? []).join('\n') === kits.join('\n')
+    )
+      return
+    let status: DockerSandboxesStatus | undefined
+    try {
+      status = await input.docker()
+    } catch {
+      return
+    }
+    if (sandboxCapability(status).state !== 'ready') return
+    const repo = input.worktrees
+      .listRepos(input.scope)
+      .find(
+        (entry) =>
+          entry.projectIds.includes(request.projectId) &&
+          entry.kind === 'git' &&
+          entry.layout !== 'bare_managed' &&
+          entry.lifecycle !== 'unavailable'
+      )
+    if (!repo) return
+    const primary = await input.worktrees
+      .ensurePrimaryWorktree({ scope: input.scope, repoId: repo.id })
+      .catch(() => undefined)
+    if (!primary || !isMainCheckout(primary.canonicalRoot)) return
+    await prewarm({
+      projectId: request.projectId,
+      basePath: primary.canonicalRoot,
+      source: request.source,
+      kits: request.kits,
+    })
   }
 
   /**
@@ -1642,6 +1700,10 @@ export function createSandboxExecutionProvider(
     reconcile,
 
     warmUp,
+
+    async prewarmProject(request) {
+      await prewarmProject(request).catch(() => undefined)
+    },
 
     resume,
 
