@@ -119,6 +119,11 @@ for (const legacy of [false, true]) {
     expect(home?.workspace.id).toBe(original.workspaceId)
     expect(reopened.currentScope()).toEqual(original)
     expect(home?.deviceLocal).toBe(true)
+    const releaseConfig = await Bun.file(new URL('../release-config.json', import.meta.url)).json()
+    expect(releaseConfig.offlinePolicy).toEqual({
+      kind: 'standalone',
+      marker: home?.workspace.name,
+    })
     expect(networkCalls).toBe(0)
     expect(elapsed).toBeLessThan(1000)
     console.info(
