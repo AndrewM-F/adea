@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.158.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.157.0...v0.158.0) (2026-12-13)
+
+
+### Features
+
+* **dev-view:** add a project in a folder on any of your machines ([406a81b](https://gitlab.com/adea-ai/ade/adea/commit/406a81b459ead1d85f56071a091986fb649715b8))
+* **machines:** access per SSH machine for controllers of this computer ([a4af6bb](https://gitlab.com/adea-ai/ade/adea/commit/a4af6bb910365bd1d4706f19f925bc801d3162c9))
+* **machines:** Adea Desktop / Adea Server naming and connection + install chips ([c928855](https://gitlab.com/adea-ai/ade/adea/commit/c928855427581cd692a420cb6d72cac24c085b45))
+* **machines:** set up and manage Adea on an SSH machine over SSH; three ways to add a machine ([d06d737](https://gitlab.com/adea-ai/ade/adea/commit/d06d73797554ab593b45097b207b3b982219d6a1))
+* **octy:** machines tool sender and Pi host bridge ([fd5a657](https://gitlab.com/adea-ai/ade/adea/commit/fd5a657b78894b3e43eb343be418dca83ecbe360))
+* **octy:** Octy acts with its own key and per-machine grants (Settings › Octy › Machines) ([b51471b](https://gitlab.com/adea-ai/ade/adea/commit/b51471be0ee2afc674903ab43c400259e2c7d728))
+* **octy:** turn on the Octy machines tool (Pi host workspace-v10.5.1, lead profile v4) ([52e971f](https://gitlab.com/adea-ai/ade/adea/commit/52e971f946c28f665a934abdedf56d017d7a97b3))
+* one machine runs Octy per workspace (Settings › Octy › Runs on) ([7452090](https://gitlab.com/adea-ai/ade/adea/commit/745209015380243d7937c2f33c172905433f5a17))
+
+
+### Bug Fixes
+
+* **app-library:** community install polish and scoped app stylesheets ([2a8cd4b](https://gitlab.com/adea-ai/ade/adea/commit/2a8cd4badcc68efa4b9c41d3edfba0be299683f3))
+* Dec 12 evening app feedback (sandbox start, Octy and Machines settings, Chat UI after restart, worktree tabs) ([8983297](https://gitlab.com/adea-ai/ade/adea/commit/8983297ac8a2885f15adabdb53ceec4a52f94b88))
+* **deps:** update adea-ai design system ([598171f](https://gitlab.com/adea-ai/ade/adea/commit/598171fab20553e10a6261a8c3b8cde8e82670cd))
+* **deps:** update dependency @adea-ai/ui to v0.180.12 ([97e21d8](https://gitlab.com/adea-ai/ade/adea/commit/97e21d804cfbf5bccea356a15faf6523fe4cf20b))
+* **deps:** update dependency @adea-ai/ui to v0.180.2 ([9bf2c95](https://gitlab.com/adea-ai/ade/adea/commit/9bf2c95491d736b5bb6fb008567023b8f59d7a3c))
+* **deps:** update dependency @adea-ai/ui to v0.180.6 ([8a81046](https://gitlab.com/adea-ai/ade/adea/commit/8a81046f06a5b3423be7a0a6a2492c14827f0bf8))
+* **deps:** update dependency @adea-ai/ui to v0.180.7 ([003bcb6](https://gitlab.com/adea-ai/ade/adea/commit/003bcb66d75cac05f1d1841a1256ac5fd0d5b99c))
+* **deps:** update dependency @adea-ai/ui to v0.180.8 ([261240f](https://gitlab.com/adea-ai/ade/adea/commit/261240fe08ac7aacfb9198b7ed0e349060ca7507))
+* **desktop:** restore desktop qualification ([7462c61](https://gitlab.com/adea-ai/ade/adea/commit/7462c6196a423d6b0a2383225959708c50b03a62))
+* **release:** publish independently versioned npm packages ([0a05d57](https://gitlab.com/adea-ai/ade/adea/commit/0a05d57e6284f0a209d2e6fcd9ecf5cac4fdd260))
+
+
+### Tests
+
+* **db:** cover requested payer choices ([e2eb99e](https://gitlab.com/adea-ai/ade/adea/commit/e2eb99e988cae47b28f5bc07329b2de50cc8d999))
+
+
+### Maintenance
+
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.16.10 ([b6dc75b](https://gitlab.com/adea-ai/ade/adea/commit/b6dc75b88ce77ca54881f42a3fb9dfe64e3b3196))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.4.13 ([c19572c](https://gitlab.com/adea-ai/ade/adea/commit/c19572cffe1b4d45c19b4db22ad60fb6a87a031a))
+
 ## [0.157.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.156.0...v0.157.0) (2026-12-11)
 
 
