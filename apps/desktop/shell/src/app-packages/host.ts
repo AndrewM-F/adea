@@ -60,6 +60,11 @@ import {
   type AppManifestSetting,
   type AppPermissionGrant,
 } from './manifest'
+import {
+  createSidecarSandbox,
+  sidecarRunsUnsandboxed,
+  type SidecarSandbox,
+} from './sidecar-sandbox'
 import { APP_STORAGE_FILE, createAppStorage } from './storage'
 import {
   builtInAppSources,
@@ -395,8 +400,19 @@ export function createAppPackagesHost(
     builtInSources?: readonly AppSource[]
     /** The credential-store service app secrets use; `APP_SECRET_SERVICE` by default. */
     secretService?: string
+    /**
+     * The OS sandbox downloaded apps' sidecars run in. Created for the real spawn by default; a
+     * custom `spawn` gets none unless one is given, and null turns it off.
+     */
+    sidecarSandbox?: SidecarSandbox | null
   }>
 ) {
+  const sandbox =
+    options.sidecarSandbox !== undefined
+      ? options.sidecarSandbox
+      : options.spawn
+        ? null
+        : createSidecarSandbox({ appsRoot: options.root })
   const installer = createAppInstaller({
     root: options.root,
     fetch: options.fetch,
@@ -1287,41 +1303,81 @@ export function createAppPackagesHost(
       ready: Promise.resolve({ status: 'starting' }),
     }
     sidecars.set(key, record)
-    let started: ReturnType<Spawn>
-    try {
-      started = (options.spawn ?? bunSpawn)(argv, { cwd: dir, env })
-    } catch (error) {
-      record.state = { status: 'failed', message: (error as Error).message }
-      return record.state
-    }
-    record.process = started.process
-    void started.process.exited.then(() => {
-      if (sidecars.get(key) !== record) return
-      record.state = { status: 'failed', message: 'exited' }
-    })
-    const timeout = new Promise<null>((resolve) => {
-      const timer = setTimeout(() => resolve(null), SIDECAR_READY_MS)
-      void started.firstLine.finally(() => clearTimeout(timer))
-    })
-    record.ready = Promise.race([started.firstLine, timeout]).then((line) => {
-      if (record.state.status !== 'starting') return record.state
-      let info: unknown
-      try {
-        info = line === null ? undefined : JSON.parse(line)
-      } catch {
-        info = undefined
-      }
-      if (!info || typeof info !== 'object' || Array.isArray(info)) {
-        record.state = {
-          status: 'failed',
-          message: line === null ? 'no_ready_line' : 'bad_ready_line',
+    const run = async (): Promise<SidecarState> => {
+      // Downloaded apps' sidecars run under the OS sandbox, unless granted `unsandboxed`; where
+      // the sandbox can't start they don't run at all.
+      let launch: {
+        argv: readonly string[]
+        env: Record<string, string>
+        confine?: (info: Readonly<Record<string, unknown>>) => Record<string, unknown>
+        release?: () => void
+      } = { argv, env }
+      if (
+        sandbox?.platform &&
+        appRuntime(app.source) === 'frame' &&
+        !sidecarRunsUnsandboxed(app.grants)
+      ) {
+        try {
+          launch = await sandbox.wrap({
+            argv,
+            env,
+            cwd: dir,
+            appId: app.id,
+            grants: app.grants,
+            packageDir: dir,
+            dataDir,
+            ...(root ? { projectRoot: root } : {}),
+          })
+        } catch {
+          // Missing tools, an unsupported kernel or a refused policy: fail closed.
+          record.state = { status: 'failed', message: 'sandbox_unavailable' }
+          return record.state
         }
-        record.process?.stop()
-      } else {
-        record.state = { status: 'running', info: info as Record<string, unknown> }
+        if (sidecars.get(key) !== record) {
+          launch.release?.()
+          return record.state
+        }
       }
-      return record.state
-    })
+      let started: ReturnType<Spawn>
+      try {
+        started = (options.spawn ?? bunSpawn)(launch.argv, { cwd: dir, env: launch.env })
+      } catch (error) {
+        launch.release?.()
+        record.state = { status: 'failed', message: (error as Error).message }
+        return record.state
+      }
+      record.process = started.process
+      void started.process.exited.then(() => {
+        launch.release?.()
+        if (sidecars.get(key) !== record) return
+        record.state = { status: 'failed', message: 'exited' }
+      })
+      const timeout = new Promise<null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), SIDECAR_READY_MS)
+        void started.firstLine.finally(() => clearTimeout(timer))
+      })
+      return Promise.race([started.firstLine, timeout]).then((line) => {
+        if (record.state.status !== 'starting') return record.state
+        let info: unknown
+        try {
+          info = line === null ? undefined : JSON.parse(line)
+        } catch {
+          info = undefined
+        }
+        if (!info || typeof info !== 'object' || Array.isArray(info)) {
+          record.state = {
+            status: 'failed',
+            message: line === null ? 'no_ready_line' : 'bad_ready_line',
+          }
+          record.process?.stop()
+        } else {
+          const ready = info as Record<string, unknown>
+          record.state = { status: 'running', info: launch.confine?.(ready) ?? ready }
+        }
+        return record.state
+      })
+    }
+    record.ready = run()
     return record.ready
   }
 
@@ -1417,7 +1473,10 @@ export function createAppPackagesHost(
     startMcpSidecars,
     mcpServers,
     /** Stops every sidecar; the shell's quit path calls this. */
-    terminateOnExit: () => stopSidecars(),
+    terminateOnExit: () => {
+      stopSidecars()
+      void sandbox?.close()
+    },
   })
 }
 

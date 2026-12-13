@@ -3,6 +3,8 @@
 // package is trusted; unknown keys are refused so a later schema can't be half-read by this build.
 // docs/specs/app-packages.md describes the format.
 
+import { SIDECAR_CONFIG_GRANTS, SIDECAR_SOCKET_GRANTS } from './sidecar-sandbox'
+
 export const APP_MANIFEST_FILE = 'adea-app.json'
 const APP_MANIFEST_SCHEMA = 'adea.app/v1'
 
@@ -23,12 +25,23 @@ const APP_PERMISSIONS = [
   'clipboard-write',
   /** Read the clipboard. */
   'clipboard-read',
+  /** Run the sidecar without the OS sandbox, as the user (shown with a warning at install). */
+  'unsandboxed',
 ] as const
 type AppPermission = (typeof APP_PERMISSIONS)[number]
 
-/** `network:<host>`: outbound HTTPS to one host, named exactly (no wildcards). */
+/**
+ * `network:<host>`: outbound HTTPS to one host, named exactly (no wildcards). `network:*` lets the
+ * sidecar (not the view) reach any host, services on this computer included.
+ */
 type AppNetworkPermission = `network:${string}`
-export type AppPermissionGrant = AppPermission | AppNetworkPermission
+/**
+ * Sidecar sandbox openings (sidecar-sandbox.ts): `loopback:<port>` reaches one port on this
+ * computer, `config:<name>` reads one tool's settings folder (`SIDECAR_CONFIG_GRANTS`) and
+ * `socket:<name>` talks to one local service (`SIDECAR_SOCKET_GRANTS`).
+ */
+type AppSandboxPermission = `loopback:${number}` | `config:${string}` | `socket:${string}`
+export type AppPermissionGrant = AppPermission | AppNetworkPermission | AppSandboxPermission
 
 export type AppKind = 'module' | 'content'
 
@@ -176,10 +189,29 @@ export function isSidecarCommand(value: unknown): value is readonly string[] {
   )
 }
 
+/** Grants that open the sidecar sandbox; an app without a sidecar can't ask for them. */
+function isSidecarOnlyGrant(grant: string): boolean {
+  return (
+    grant === 'unsandboxed' ||
+    grant === 'network:*' ||
+    grant.startsWith('loopback:') ||
+    grant.startsWith('config:') ||
+    grant.startsWith('socket:')
+  )
+}
+
 export function isPermissionGrant(value: unknown): value is AppPermissionGrant {
   if (typeof value !== 'string') return false
   if ((APP_PERMISSIONS as readonly string[]).includes(value)) return true
-  return value.startsWith('network:') && HOST.test(value.slice('network:'.length))
+  if (value === 'network:*') return true
+  if (value.startsWith('network:')) return HOST.test(value.slice('network:'.length))
+  if (value.startsWith('loopback:')) {
+    const port = value.slice('loopback:'.length)
+    return /^[1-9][0-9]{0,4}$/.test(port) && Number(port) <= 65_535
+  }
+  if (value.startsWith('config:')) return Object.hasOwn(SIDECAR_CONFIG_GRANTS, value.slice(7))
+  if (value.startsWith('socket:')) return Object.hasOwn(SIDECAR_SOCKET_GRANTS, value.slice(7))
+  return false
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -387,6 +419,9 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
   if (!raw.permissions.every(isPermissionGrant)) return refuse('permissions')
   if (new Set(raw.permissions).size !== raw.permissions.length) return refuse('permissions')
   if (raw.permissions.includes('mcp-server') && !sidecar) return refuse('permissions')
+  // Sandbox openings and network:* only mean something to a sidecar.
+  if (!sidecar && (raw.permissions as string[]).some(isSidecarOnlyGrant))
+    return refuse('permissions')
 
   let settings: AppManifestSetting[] | undefined
   if (raw.settings !== undefined) {
