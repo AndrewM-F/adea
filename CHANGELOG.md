@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.159.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.159.0...v0.159.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **release:** create the hosted Windows output directory ([324a299](https://gitlab.com/adea-ai/ade/adea/commit/324a299ee2dded498cc8ac194236899bd1ac9ccf))
+* **release:** qualify local Home and adopt the Mac build fix ([6fc752f](https://gitlab.com/adea-ai/ade/adea/commit/6fc752f24e4c25effaab6e90831674304e64ad9e))
+
+
+### Tests
+
+* **desktop:** qualify the standalone offline Home ([03a510b](https://gitlab.com/adea-ai/ade/adea/commit/03a510b1d462eab72c835065ed49cf6a58c10818))
+
 ## [0.159.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.158.0...v0.159.0) (2026-12-13)
 
 
