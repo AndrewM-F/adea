@@ -14,6 +14,7 @@ import {
   FRAME_BOOT_MESSAGE,
   FRAME_CALL_NAMES,
   FRAME_PROTOCOL,
+  FRAME_SAVE_FILE_LIMIT,
   checkDescriptor,
   type AppDescriptor,
   type FrameBoot,
@@ -137,7 +138,40 @@ export function frameCallHandlers(
       return serializeResponse(response)
     },
     localStorageSave: (values) => host.storage.set(FRAME_LOCAL_STORAGE_KEY, values),
+    saveFile(name, data, type) {
+      if (!(data instanceof ArrayBuffer) || data.byteLength > FRAME_SAVE_FILE_LIMIT)
+        throw new Error('the file is too large to save')
+      saveDownload(fileName(name), new Blob([data], { type: mimeType(type) }))
+    },
   }
+}
+
+/** A plain file name: no folders, no control characters. */
+function fileName(name: unknown): string {
+  const base =
+    String(name ?? '')
+      .split(/[\\/]/)
+      .pop() ?? ''
+  // oxlint-disable-next-line no-control-regex -- strips control characters from a file name
+  const clean = base.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  return clean && clean !== '.' && clean !== '..' ? clean.slice(0, 200) : 'download'
+}
+
+/** A MIME type the window can label a Blob with; anything else saves as bytes. */
+function mimeType(type: unknown): string {
+  const value = String(type ?? '')
+  return /^[\w.+-]+\/[\w.+-]+$/.test(value) ? value : 'application/octet-stream'
+}
+
+/** Saves a file as the window's own download, the way the app's view did in the window. */
+function saveDownload(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.rel = 'noopener'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 type FrameHandlers = ReturnType<typeof frameCallHandlers>
@@ -251,6 +285,7 @@ export function bootFrame(options: BootOptions): FrameBridge {
         },
       }
       // The frame's origin is opaque, so no target origin names it; only it holds this window.
+      // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration - an opaque-origin frame has no origin to name; the message goes to this iframe's own window and carries only the app's own state
       iframe.contentWindow?.postMessage(boot, '*', [channel.port2])
     })
   return {
@@ -304,6 +339,9 @@ export function AppFrame(props: AppFrameProps) {
       return
     }
     booted = true
+    // A cross-origin frame may only move focus once it has it: a main view on screen gets it
+    // before it starts, as an app's view in the window would (its search box takes the keys).
+    if (props.region.kind === 'main' && (iframe.checkVisibility?.() ?? true)) iframe.focus()
     bridge = bootFrame({
       iframe,
       source: props.source,

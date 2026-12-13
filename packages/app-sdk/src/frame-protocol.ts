@@ -118,6 +118,8 @@ export type FrameCalls = {
   sidecarFetch(path: string, init: FrameRequest, scope?: string): FrameResponse
   /** The frame's `localStorage` shim, written back so it survives the frame. */
   localStorageSave(values: Readonly<Record<string, string>>): void
+  /** A download the app started (`<a download>`): the window saves it, as a page's download. */
+  saveFile(name: string, data: ArrayBuffer, type: string): void
 }
 
 export type FrameCallName = keyof FrameCalls
@@ -141,7 +143,11 @@ export const FRAME_CALL_NAMES: readonly FrameCallName[] = Object.freeze([
   'clipboardWrite',
   'sidecarFetch',
   'localStorageSave',
+  'saveFile',
 ])
+
+/** The largest download a frame can hand the window, in bytes. */
+export const FRAME_SAVE_FILE_LIMIT = 64 * 1024 * 1024
 
 /** A key press the frame did not handle, for the window's shortcuts (Cmd+K, tab switches). */
 export type FrameKey = Readonly<{

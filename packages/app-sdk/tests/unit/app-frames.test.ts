@@ -4,6 +4,7 @@ import { defineApp, fullWidth, type AppDefinition } from '../../src/define'
 import {
   connectFramePort,
   createFrameHost,
+  dataUrlBlob,
   describeApp,
   isFrameBoot,
   memoryStorage,
@@ -13,6 +14,7 @@ import { answerFrameCall, frameAppDefinition, frameCallHandlers } from '../../sr
 import {
   FRAME_BOOT_MESSAGE,
   FRAME_PROTOCOL,
+  FRAME_SAVE_FILE_LIMIT,
   checkDescriptor,
   type FrameInit,
   type FrameState,
@@ -154,6 +156,27 @@ describe('frame bridge', () => {
     expect(web).toMatchObject({ ok: true })
     expect(opened).toEqual(['https://adea.dev'])
   })
+
+  test('a download larger than the limit, or not bytes, is refused', async () => {
+    const handlers = frameCallHandlers(
+      createAppHost({ app: { id: 'dev.example.notes', name: 'Notes' } }),
+      () => {}
+    )
+    const large = await answerFrameCall(handlers, {
+      type: 'call',
+      id: 1,
+      name: 'saveFile',
+      args: ['big.bin', new ArrayBuffer(FRAME_SAVE_FILE_LIMIT + 1), 'application/octet-stream'],
+    })
+    expect(large).toMatchObject({ ok: false })
+    const text = await answerFrameCall(handlers, {
+      type: 'call',
+      id: 2,
+      name: 'saveFile',
+      args: ['note.md', 'not bytes' as never, 'text/markdown'],
+    })
+    expect(text).toMatchObject({ ok: false })
+  })
 })
 
 describe('frame descriptors', () => {
@@ -218,6 +241,16 @@ describe('frame shims', () => {
     storage.clear()
     expect(storage.length).toBe(0)
     expect(saved).toEqual([{ a: '1', b: '2' }, { b: '2' }, {}])
+  })
+
+  test('a data: URL download is read without fetching it', async () => {
+    const plain = dataUrlBlob('data:text/plain;charset=utf-8,a%20b')
+    expect(plain?.type).toStartWith('text/plain')
+    expect(await plain?.text()).toBe('a b')
+    const base64 = dataUrlBlob('data:image/svg+xml;base64,PHN2Zy8+')
+    expect(base64?.type).toBe('image/svg+xml')
+    expect(await base64?.text()).toBe('<svg/>')
+    expect(dataUrlBlob('blob:null/1234')).toBeUndefined()
   })
 
   test('only a well-formed boot message boots a frame', () => {

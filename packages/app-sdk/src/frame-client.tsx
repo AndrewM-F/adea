@@ -17,6 +17,7 @@ import { defineApp, type AppDefinition, type AppViewLoader } from './define'
 import {
   FRAME_BOOT_MESSAGE,
   FRAME_PROTOCOL,
+  FRAME_SAVE_FILE_LIMIT,
   type AppDescriptor,
   type FrameBoot,
   type FrameCallName,
@@ -160,13 +161,27 @@ export function installFrameShims(
     if (url !== undefined) openWeb(new URL(String(url), win.location.href).href)
     return null
   })
-  // A sandboxed frame opens no new windows: a web link the app draws goes to the system browser.
+  const saveFile = trackDownloads(win, call)
+  // Most views download with a link they never attach (`link.click()`): its click never reaches
+  // the document, so the link's own click hands the file over.
+  const click = win.HTMLAnchorElement.prototype.click
+  define(win.HTMLAnchorElement.prototype, 'click', function (this: HTMLAnchorElement) {
+    if (this.hasAttribute('download') && !this.isConnected) return saveFile(this)
+    return click.call(this)
+  })
+  // A sandboxed frame opens no new windows: a web link the app draws goes to the system browser,
+  // and a download (`<a download>`) goes to the window, which saves it.
   win.document.addEventListener(
     'click',
     (event) => {
       if (event.defaultPrevented || event.button !== 0) return
       const anchor = (event.target as Element | null)?.closest?.('a[href]')
       if (!(anchor instanceof win.HTMLAnchorElement)) return
+      if (anchor.hasAttribute('download')) {
+        event.preventDefault()
+        saveFile(anchor)
+        return
+      }
       const href = anchor.href
       if (!isWebLink(href)) return
       event.preventDefault()
@@ -174,6 +189,50 @@ export function installFrameShims(
     },
     true
   )
+}
+
+/** The Blob a `data:` URL holds (the frame's policy does not let it fetch one). */
+export function dataUrlBlob(href: string): Blob | undefined {
+  const match = /^data:([^,]*?)(;base64)?,(.*)$/s.exec(href)
+  if (!match) return undefined
+  const [, type = '', base64, payload = ''] = match
+  const mime = type.split(';')[0] ?? ''
+  if (!base64) return new Blob([decodeURIComponent(payload)], { type: mime })
+  const binary = atob(payload)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return new Blob([bytes], { type: mime })
+}
+
+/**
+ * Keeps the Blobs behind the frame's object URLs, so a download link the app clicks can be handed
+ * to the window: a sandboxed frame cannot download, and the window cannot read the frame's URLs.
+ */
+function trackDownloads(win: Window & typeof globalThis, call: Call) {
+  const blobs = new Map<string, Blob>()
+  const create = win.URL.createObjectURL.bind(win.URL)
+  const revoke = win.URL.revokeObjectURL.bind(win.URL)
+  define(win.URL, 'createObjectURL', (object: Blob | MediaSource) => {
+    const url = create(object)
+    if (object instanceof win.Blob) blobs.set(url, object)
+    return url
+  })
+  define(win.URL, 'revokeObjectURL', (url: string) => {
+    // A link that revokes its URL right after click() still saves: the Blob goes once read.
+    setTimeout(() => blobs.delete(url), 10_000)
+    revoke(url)
+  })
+  const read = async (href: string): Promise<Blob | undefined> =>
+    blobs.get(href) ?? dataUrlBlob(href)
+  return (anchor: HTMLAnchorElement) => {
+    const name = anchor.getAttribute('download') || anchor.pathname.split('/').pop() || 'download'
+    void read(anchor.href)
+      .then(async (blob) => {
+        if (!blob || blob.size > FRAME_SAVE_FILE_LIMIT) return
+        await call('saveFile', name, await blob.arrayBuffer(), blob.type)
+      })
+      .catch(() => undefined)
+  }
 }
 
 /** Reads what the window needs to register an app from its definition. */
