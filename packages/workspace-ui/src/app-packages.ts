@@ -179,6 +179,24 @@ const PERMISSION_COPY: Readonly<Record<string, string>> = {
   notifications: 'Show notifications',
   'clipboard-write': 'Copy to the clipboard',
   'clipboard-read': 'Read the clipboard',
+  unsandboxed: 'Run its background process without the sandbox, with your access',
+}
+
+/** `config:<name>`: the tool whose settings folder the app's background process may read. */
+const CONFIG_COPY: Readonly<Record<string, string>> = {
+  aws: 'AWS',
+  azure: 'Azure',
+  kube: 'Kubernetes',
+  docker: 'Docker',
+  android: 'Android',
+  gh: 'GitHub CLI',
+  'ssh-config': 'SSH host',
+}
+
+/** `socket:<name>`: the local service the app's background process may talk to. */
+const SOCKET_COPY: Readonly<Record<string, string>> = {
+  docker: 'Docker',
+  tailscale: 'Tailscale',
 }
 
 /**
@@ -204,7 +222,18 @@ export function appPackageBadge(
 
 /** Plain copy for one permission. */
 export function appPermissionCopy(permission: AppPackagePermission): string {
+  if (permission === 'network:*') return 'Connect to any site, and to services on this computer'
   if (permission.startsWith('network:')) return `Connect to ${permission.slice('network:'.length)}`
+  if (permission.startsWith('loopback:'))
+    return `Connect to port ${permission.slice('loopback:'.length)} on this computer`
+  if (permission.startsWith('config:')) {
+    const name = permission.slice('config:'.length)
+    return `Use your ${CONFIG_COPY[name] ?? name} settings and sign-in`
+  }
+  if (permission.startsWith('socket:')) {
+    const name = permission.slice('socket:'.length)
+    return `Control ${SOCKET_COPY[name] ?? name} on this computer`
+  }
   return PERMISSION_COPY[permission] ?? permission
 }
 

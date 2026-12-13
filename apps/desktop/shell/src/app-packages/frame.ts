@@ -26,10 +26,10 @@ export function appRuntime(source: string): AppRuntime {
   return PAGE_SOURCES.has(source) ? 'page' : 'frame'
 }
 
-/** The hosts an app's `network:` grants name. */
+/** The hosts an app's `network:` grants name; `network:*` is the sidecar's alone. */
 function networkHosts(grants: readonly AppPermissionGrant[]): string[] {
   return grants.flatMap((grant) =>
-    grant.startsWith('network:') ? [grant.slice('network:'.length)] : []
+    grant.startsWith('network:') && grant !== 'network:*' ? [grant.slice('network:'.length)] : []
   )
 }
 
