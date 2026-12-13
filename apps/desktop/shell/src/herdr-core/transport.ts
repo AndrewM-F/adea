@@ -31,6 +31,15 @@ export function spawnCoreTransport(options: {
     closed = true
     for (const callback of closeCallbacks) callback()
   }
+  const close = () => {
+    if (closed) return
+    try {
+      // Only the stdio helper is killed; Core and its existing terminals stay alive.
+      child.kill()
+    } finally {
+      finish()
+    }
+  }
   void (async () => {
     try {
       for await (const chunk of child.stdout) dataCallback?.(chunk)
@@ -43,8 +52,15 @@ export function spawnCoreTransport(options: {
   return {
     write: (bytes) => {
       if (closed) return
-      child.stdin.write(bytes)
-      void child.stdin.flush()
+      try {
+        // The helper may exit or close its pipe before the exit notification reaches us.
+        const written = child.stdin.write(bytes)
+        if (typeof written !== 'number') void written.catch(close)
+        const flushed = child.stdin.flush()
+        if (typeof flushed !== 'number') void flushed.catch(close)
+      } catch {
+        close()
+      }
     },
     onData: (callback) => {
       dataCallback = callback
@@ -53,16 +69,6 @@ export function spawnCoreTransport(options: {
       if (closed) callback()
       else closeCallbacks.push(callback)
     },
-    close: () => {
-      if (!closed) {
-        try {
-          child.stdin.end()
-        } catch {
-          /* already closed */
-        }
-        child.kill()
-      }
-      finish()
-    },
+    close,
   }
 }
