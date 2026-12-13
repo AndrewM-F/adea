@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { flush } from 'solid-js'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
@@ -75,7 +76,7 @@ const facts = (): LaunchFacts => ({
     profileId: 'prf_01K8Z0CTYEAD0000000000000A',
     profileVersion: 3,
     pinId: 'prf_01K8Z0CTYEAD0000000000000A',
-    pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000C',
+    pinVersionId: DEVICE_LEAD_PROFILE_PIN.profileVersion,
   },
   defaultModelId: 'gpt-x',
 })
@@ -105,7 +106,7 @@ test('facts keep launchable families, pin the device profile for an integer vers
   expect(result.installations.map((item) => item.id)).toEqual(['a'])
   expect(result.agent).toMatchObject({
     profileVersion: 3,
-    pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000C',
+    pinVersionId: DEVICE_LEAD_PROFILE_PIN.profileVersion,
   })
   expect(result.defaultModelId).toBe('gpt-x')
 })
@@ -140,7 +141,7 @@ test("without a readable workspace or a usable agent, this machine's own profile
       profileId: 'prf_01K8Z0CTYEAD0000000000000A',
       profileVersion: 1,
       pinId: 'prf_01K8Z0CTYEAD0000000000000A',
-      pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000C',
+      pinVersionId: DEVICE_LEAD_PROFILE_PIN.profileVersion,
     })
   }
 })

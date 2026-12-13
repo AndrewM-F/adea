@@ -5,7 +5,7 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { ArrowDownToLine, Download, Info, Link, Package, Trash2 } from '@lucide/solid'
+import { Download, Info, Link, Package, Trash2 } from '@lucide/solid'
 import { type JSX } from '@solidjs/web'
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
@@ -86,7 +86,7 @@ export function InstalledAppTileExtras(props: {
           tooltip={`Update ${props.app.name}`}
           onClick={() => props.controls.update(props.app.id)}
         >
-          <ArrowDownToLine aria-hidden="true" />
+          <Download aria-hidden="true" />
         </ActionButton>
       </Show>
       <ActionButton

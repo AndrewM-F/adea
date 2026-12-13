@@ -161,6 +161,8 @@ describe('desktop packaging and single-UI client boundary', () => {
       // The shell's voice host (shell/src/voice.ts), pinned to the Voice app-framework's voice
       // host runs, so both use one copy.
       '@adea-ai/voice': frameworkManifest.dependencies['@adea-ai/voice'],
+      // The native sidecar sandbox adapter is loaded by the shell, never the web client.
+      '@anthropic-ai/sandbox-runtime': expect.stringMatching(/^\d+\.\d+\.\d+$/),
       // The skills manager's upstream adapter, pinned exactly (skills/upstream.ts).
       skills: '1.9.0',
     })

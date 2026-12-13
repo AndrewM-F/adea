@@ -65,10 +65,10 @@ export function createColorResolver(
     }
     if (!context) return undefined
     // An invalid colour leaves fillStyle as it was: two different starting values tell.
-    context.fillStyle = '#000000'
+    context.fillStyle = 'black'
     context.fillStyle = css
     const fromBlack = context.fillStyle
-    context.fillStyle = '#ffffff'
+    context.fillStyle = 'white'
     context.fillStyle = css
     if (context.fillStyle !== fromBlack) return undefined
     context.globalCompositeOperation = 'copy'
@@ -98,14 +98,14 @@ export function createColorResolver(
  * canvas cannot show what is under it) and translucent text colours are laid over it.
  */
 export function resolveTerminalTheme(theme: ITheme, resolve: ColorResolver): ITheme {
-  const color = (value: string | undefined) => (value ? resolve(value) : undefined)
-  const background = color(theme.background)
+  const readColor = (value: string | undefined) => (value ? resolve(value) : undefined)
+  const background = readColor(theme.background)
   // Fully transparent says nothing about the colour meant: no background, as if unset.
   const base = background && background.a > 0 ? { ...background, a: 1 } : undefined
   const resolved: ITheme = {}
   for (const [role, value] of Object.entries(theme) as [keyof ITheme, unknown][]) {
     if (typeof value !== 'string') continue
-    const parsed = color(value)
+    const parsed = readColor(value)
     // A value this cannot read goes to xterm as written: its own parser may know better.
     const next = !parsed
       ? value

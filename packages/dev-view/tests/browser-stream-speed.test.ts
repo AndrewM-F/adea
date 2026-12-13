@@ -13,7 +13,7 @@ import {
   type PaneInputEvent,
 } from '../src/browser/browser-input-coalescer'
 import { createLatencyTracker, median, streamStatsLabel } from '../src/browser/browser-latency'
-import { dateFromValue, pagePopupFrom } from '../src/browser/browser-page-popup'
+import { pagePopupFrom } from '../src/browser/browser-page-popup'
 import {
   createScrollPredictor,
   predictedShift,
@@ -310,11 +310,23 @@ describe('page popups and control messages', () => {
     })
   })
 
-  test('a date value reads as a local date, anything else as none', () => {
-    const date = dateFromValue('2026-11-25')
-    expect([date?.getFullYear(), date?.getMonth(), date?.getDate()]).toEqual([2026, 10, 25])
-    expect(dateFromValue('25/11/2026')).toBeNull()
-    expect(dateFromValue(undefined)).toBeNull()
+  test('the native date control gets its ISO value and page constraints unchanged', () => {
+    const message = {
+      kind: 'popup',
+      id: 'date-1',
+      control: 'date',
+      value: '2026-11-25',
+      min: '2026-11-01',
+      max: '2026-11-30',
+      step: '2',
+    }
+    expect(pagePopupFrom(message)).toMatchObject({
+      control: 'date',
+      value: '2026-11-25',
+      min: '2026-11-01',
+      max: '2026-11-30',
+      step: '2',
+    })
   })
 
   test('a control data frame is a CBOR map with a kind', () => {
