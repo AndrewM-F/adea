@@ -589,6 +589,18 @@ function MachineExecution(props: {
       setSaving(false)
     }
   }
+  // The row's subtitle: what the chosen mode does, or why there is no choice to show.
+  const defaultModeText = () => {
+    const current = snapshot()
+    if (!current)
+      return readFailed()
+        ? "This computer's execution settings aren't available right now."
+        : undefined
+    const text = EXECUTION_MODE_DESCRIPTIONS[current.defaultMode]
+    return current.origin === 'legacy' && local()
+      ? `${text} From your earlier Worktrees setting.`
+      : text
+  }
   const options = () =>
     EXECUTION_MODES.map((mode) => ({
       value: mode,
@@ -598,22 +610,20 @@ function MachineExecution(props: {
     }))
   return (
     <>
-      <SettingsSection title="Default execution mode" bodyLayout="content">
-        <Show
-          when={snapshot()}
-          fallback={
-            <Show
-              when={readFailed()}
-              fallback={<Spinner size="inline" label="Reading execution settings" />}
-            >
-              <EmptyDescription role="status">
-                This computer's execution settings aren't available right now.
-              </EmptyDescription>
-            </Show>
-          }
+      <SettingsSection title="Execution mode">
+        <SettingsRow
+          label="Default"
+          {...(defaultModeText() ? { description: defaultModeText() } : {})}
         >
-          {(current) => (
-            <div class="flex flex-col gap-2" data-slot="machine-default-mode-picker">
+          <Show
+            when={snapshot()}
+            fallback={
+              <Show when={!readFailed()}>
+                <Spinner size="inline" label="Reading execution settings" />
+              </Show>
+            }
+          >
+            {(current) => (
               <ChoiceGroup
                 aria-label="Default execution mode"
                 value={current().defaultMode}
@@ -621,16 +631,12 @@ function MachineExecution(props: {
                 disabled={!access().writable || saving()}
                 onChange={(mode) => void choose(mode)}
               />
-              <Text tone="muted">{EXECUTION_MODE_DESCRIPTIONS[current().defaultMode]}</Text>
-              <Show when={current().origin === 'legacy' && local()}>
-                <Text tone="muted">From your earlier Worktrees setting.</Text>
-              </Show>
-            </div>
-          )}
-        </Show>
+            )}
+          </Show>
+        </SettingsRow>
         <Show when={error()}>
           {(message) => (
-            <p class="text-xs text-destructive" role="alert">
+            <p class="p-4 text-xs text-destructive" role="alert">
               {message()}
             </p>
           )}

@@ -13,6 +13,13 @@ import { createShellEventFilter, type VerifiedShellEvent } from './shell-integra
 
 /** How long the shell may take to draw its first prompt before the command is typed anyway. */
 const HARNESS_SHELL_READY_TIMEOUT_MS = 4000
+/**
+ * How long a shell whose wrapper has spoken (it started, so its prompt report will come) may take
+ * to draw that prompt. A line typed before then can be swallowed by the shell's start-up files:
+ * a sandbox guest's login profile draws its banner after `sbx exec` reaches it, and the harness
+ * line typed at 4 s showed as text over the banner and never ran (Andrew, Dec 13).
+ */
+const HARNESS_WRAPPED_READY_TIMEOUT_MS = 60_000
 
 /**
  * One word quoted for the shell's command line. Plain words stay as they are; anything else is
@@ -147,6 +154,8 @@ export function createHarnessShellWatcher(input: {
   onEvent?: (event: VerifiedShellEvent) => void
   setTimer?: (callback: () => void, ms: number) => () => void
   readyTimeoutMs?: number
+  /** The wait for the first prompt once the wrapper has reported anything. */
+  wrappedReadyTimeoutMs?: number
 }): HarnessShellWatcher {
   const setTimer =
     input.setTimer ??
@@ -161,12 +170,19 @@ export function createHarnessShellWatcher(input: {
     cancelReady()
     input.write(`${input.command}\r`)
   }
-  const cancelReady = setTimer(type, input.readyTimeoutMs ?? HARNESS_SHELL_READY_TIMEOUT_MS)
+  let cancelReady = setTimer(type, input.readyTimeoutMs ?? HARNESS_SHELL_READY_TIMEOUT_MS)
+  let wrapped = false
   const filter = createShellEventFilter(input.key, (event) => {
     input.onEvent?.(event)
     if (stage === 'done') return
     if (event.kind === 'A' && stage === 'waiting') type()
-    else if (event.kind === 'C' && stage === 'typed') stage = 'running'
+    else if (stage === 'waiting' && !wrapped) {
+      // The wrapper is running, so its prompt report will come: wait for it rather than type into
+      // start-up files still running.
+      wrapped = true
+      cancelReady()
+      cancelReady = setTimer(type, input.wrappedReadyTimeoutMs ?? HARNESS_WRAPPED_READY_TIMEOUT_MS)
+    } else if (event.kind === 'C' && stage === 'typed') stage = 'running'
     else if (event.kind === 'D' && stage === 'running') {
       stage = 'done'
       const status = /^\d{1,3}$/.test(event.payload.trim()) ? Number(event.payload.trim()) : null

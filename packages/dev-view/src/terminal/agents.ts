@@ -349,18 +349,19 @@ export function runningCliAgent(input: {
    * The process in the terminal's foreground (Herdr Core's report), which names an agent the
    * command line does not: an alias or function (`k` for `kiro-cli`), a launcher that hands over
    * to another process (`kiro-cli` to `kiro-cli-chat`), or a shell that reports no commands.
+   * It is live, whatever state the shell's own reports are in: a command whose start the shell
+   * never reported (its hooks swallowed the mark, a pane that attached mid-run) still runs it. The
+   * caller drops a report its command's end made stale. The pane's header and its session tab
+   * read the same report, so all of them name the same agent.
    */
   foreground?: string
 }): CliAgent | undefined {
   const running = input.block?.state === 'running'
-  const fromForeground =
-    input.foreground && (running || !input.shellReports)
-      ? cliAgentOfProcess(input.foreground)
-      : undefined
+  const fromForeground = input.foreground ? cliAgentOfProcess(input.foreground) : undefined
   const detected =
     (running && input.block?.command ? detectCliAgent(input.block.command) : undefined) ??
     fromForeground
   if (!input.program) return detected
   if (!input.shellReports || input.block === undefined) return input.program
-  return running ? (detected ?? input.program) : undefined
+  return running ? (detected ?? input.program) : fromForeground
 }

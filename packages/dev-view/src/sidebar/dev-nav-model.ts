@@ -367,11 +367,43 @@ type DevNavSourceControl = Readonly<{
    * has no row of its own, so each of these is listed while no live session works in it.
    */
   keptWorktrees?: readonly string[]
+  /**
+   * Sessions whose tab is being closed now. One that works in a kept worktree is gone already:
+   * the worktree's row (and tab) takes its place at once, not after the host archives it, so the
+   * tab is never missing in between.
+   */
+  closingSessions?: readonly string[]
 }>
 
 const SESSION_LEAF_PREFIX = 'session:'
 
 /** The leaf id of a session row (Worktrees OFF): distinct from every worktree id. */
+/**
+ * The worktree list with each worktree whose tab is being closed with the worktree kept listed as
+ * it was: the host archives a Worktree session's own worktree with the session and lists it again
+ * only once the close restores it, and a read in between (the poll, the session's archive) would
+ * take its tab away until then.
+ */
+export function withWorktreesKept(
+  records: readonly DevNavWorktreeRecord[],
+  keeping: ReadonlyMap<string, DevNavWorktreeRecord>
+): readonly DevNavWorktreeRecord[] {
+  if (keeping.size === 0) return records
+  const listedAgain = (record: DevNavWorktreeRecord): DevNavWorktreeRecord => {
+    if (!record.archived) return record
+    const { archived: _archived, ...listed } = record
+    return listed
+  }
+  const seen = new Set<string>()
+  const next = records.map((record) => {
+    if (!keeping.has(record.id)) return record
+    seen.add(record.id)
+    return listedAgain(record)
+  })
+  for (const [id, record] of keeping) if (!seen.has(id)) next.push(listedAgain(record))
+  return next
+}
+
 export function sessionLeafId(sessionId: string): string {
   return `${SESSION_LEAF_PREFIX}${sessionId}`
 }
@@ -661,7 +693,13 @@ function checkoutSessionLeaves(
   sourceControl: DevNavSourceControl,
   rowId: string = projectId
 ): NavLeaf[] {
-  const liveSessions = binding.sessions.filter((session) => session.state !== 'archived')
+  const kept = new Set(sourceControl.keptWorktrees ?? [])
+  const closing = new Set(sourceControl.closingSessions ?? [])
+  const liveSessions = binding.sessions.filter(
+    (session) =>
+      session.state !== 'archived' &&
+      !(closing.has(session.id) && session.worktreeId !== undefined && kept.has(session.worktreeId))
+  )
   const listed = records.filter((record) => !record.archived)
   const primary = listed.find((record) => record.kind === 'primary')
   const branches = new Map(
@@ -698,7 +736,6 @@ function checkoutSessionLeaves(
 
   // A Worktree session's own worktree whose tab was closed with the worktree kept: a row of its
   // own while no live session works there, so its tab stays and a click starts a session in it.
-  const kept = new Set(sourceControl.keptWorktrees ?? [])
   listed
     .filter(
       (record) =>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,7 +9,9 @@ import {
   isNativeLogFormat,
   nativeTranscriptFormat,
   nativeTranscriptLocator,
+  piSessionFileId,
   piSessionFolder,
+  piSessionSuccessor,
   tailNativeTranscript,
   type NativeTranscriptItem,
 } from '../shell/src/dev-runtime/harness/native-transcript'
@@ -395,6 +397,63 @@ describe('finding and following the log', () => {
     appendFileSync(file, '{"new":1}\n')
     await tail.stop()
     expect(lines).toEqual(['{"new":1}'])
+  })
+
+  test("a log read again starts at its last recorded line; Pi's model is found in what is skipped", async () => {
+    const dir = scratch()
+    const file = join(dir, 'log.jsonl')
+    const pi = (entry: unknown) => `${JSON.stringify(entry)}\n`
+    writeFileSync(
+      file,
+      pi({ type: 'model_change', id: 'm', provider: 'anthropic', modelId: 'opus' }) +
+        pi({ type: 'thinking_level_change', id: 't', thinkingLevel: 'high' }) +
+        pi({ type: 'message', id: 'u1', message: { role: 'user', content: 'one' } }) +
+        pi({ type: 'message', id: 'u2', message: { role: 'user', content: 'two' } }) +
+        pi({ type: 'message', id: 'u3', message: { role: 'user', content: 'three' } })
+    )
+    const mapper = createNativeTranscriptMapper('pi-jsonl')
+    const items: NativeTranscriptItem[] = []
+    const tail = tailNativeTranscript({
+      locate: () => file,
+      recorded: (line) => line.includes('"u1"') || line.includes('"u2"'),
+      onSkipped: (line) => mapper.skip(line),
+      onStarted: () => items.push(...mapper.settings()),
+      onLine: (line) => items.push(...mapper.line(line)),
+      pollMs: 10,
+    })
+    await Bun.sleep(40)
+    await tail.stop()
+    expect(items).toEqual([
+      { kind: 'settings', modelId: 'anthropic/opus', effort: 'high' },
+      { kind: 'user', id: 'u2', text: 'two' },
+      { kind: 'user', id: 'u3', text: 'three' },
+    ])
+  })
+
+  test('Pi moved to another file: the one written last since the run started, never one taken', () => {
+    const dir = scratch()
+    const now = Date.now()
+    const at = (name: string, seconds: number) => {
+      const file = join(dir, name)
+      writeFileSync(file, '{}\n')
+      utimesSync(file, new Date(now + seconds * 1000), new Date(now + seconds * 1000))
+      return file
+    }
+    const current = at('2026-12-13T00-00-00-000Z_first.jsonl', 0)
+    at('2026-12-01T00-00-00-000Z_before-the-run.jsonl', -120)
+    const other = at('2026-12-13T00-02-00-000Z_other-run.jsonl', 30)
+    const next = at('2026-12-13T00-01-00-000Z_after-new.jsonl', 20)
+    at('notes.txt', 40)
+    const successor = piSessionSuccessor({
+      folders: [dir, join(dir, 'missing')],
+      since: now - 60_000,
+      taken: (id) => id === 'other-run',
+    })
+    expect(successor(current, now)).toBe(next)
+    // Nothing newer than the file followed: it stays.
+    expect(successor(next, now + 20_000)).toBeUndefined()
+    expect(piSessionFileId(other)).toBe('other-run')
+    expect(piSessionFileId('2026-12-13T00-00-00-000Z_abc.json')).toBeUndefined()
   })
 })
 

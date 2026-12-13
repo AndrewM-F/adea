@@ -132,3 +132,64 @@ test('right-clicking a tab shuts its hover card and opens its menu', async () =>
   expect(card()).toBeNull()
   done()
 })
+
+// Andrew, Dec 13: "If I hover over the close or delete icons on the tabs the tab info tooltips
+// should be hidden while the icon button action tooltips are displayed."
+const tip = (text: string) =>
+  [...document.querySelectorAll('[role="tooltip"]')].find((node) =>
+    node.textContent?.includes(text)
+  )
+const enter = (node: HTMLElement, from?: HTMLElement) => {
+  for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter'])
+    node.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: type.endsWith('over'),
+        ...(from ? { relatedTarget: from } : {}),
+      })
+    )
+}
+const leave = (node: HTMLElement, to: HTMLElement) => {
+  for (const type of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave'])
+    node.dispatchEvent(new PointerEvent(type, { bubbles: type.endsWith('out'), relatedTarget: to }))
+}
+
+for (const closed of [false, true]) {
+  const name = closed ? 'delete' : 'close'
+  test(`on a tab's ${name} button its tooltip shows and the tab's hover card does not`, async () => {
+    const { host, done } = mount(() => (
+      <DevSessionTabs
+        projectName="adea"
+        tabs={[{ id: 'leaf-a', label: 'Pi', status: 'idle', ...(closed ? { closed } : {}) }]}
+        activeId={closed ? undefined : 'leaf-a'}
+        onSelect={() => undefined}
+        onClose={() => undefined}
+        onDeleteWorktree={() => undefined}
+      />
+    ))
+    const wrap = host.querySelector<HTMLElement>('[data-dev-session-tab-wrap]')!
+    const trigger = host.querySelector<HTMLElement>('[data-dev-session-tab="leaf-a"]')!
+    const button = host.querySelector<HTMLElement>('[data-dev-session-tab-close="leaf-a"]')!
+    const action = closed ? 'Delete worktree' : 'Close session'
+    // Straight onto the button: the tab's card never opens, the button's tooltip does.
+    enter(wrap)
+    enter(button, wrap)
+    await wait(800)
+    flush()
+    expect(card()).toBeNull()
+    expect(tip(action)).toBeDefined()
+    // Back onto the tab itself: the card opens after its rest.
+    leave(button, trigger)
+    enter(trigger, button)
+    await wait(800)
+    flush()
+    expect(card()).not.toBeNull()
+    // Onto the button again with the card open: the card shuts, the button's tooltip shows.
+    leave(trigger, button)
+    enter(button, trigger)
+    await wait(800)
+    flush()
+    expect(card()).toBeNull()
+    expect(tip(action)).toBeDefined()
+    done()
+  })
+}

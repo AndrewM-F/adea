@@ -96,11 +96,7 @@ import {
   type TerminalAgentTools,
   CommandInput,
 } from './adea-view'
-import {
-  observeTerminalTheme,
-  createTerminalFontBinding,
-  terminalThemeFromStyles,
-} from './theme-binding'
+import { observeTerminalTheme, createTerminalFontBinding } from './theme-binding'
 import { installColorSchemeReports } from './color-scheme'
 import { createGuestStartWait } from './guest-start-wait'
 import { SandboxWait } from './terminal-attaching'
@@ -524,7 +520,21 @@ export function TerminalPane(props: TerminalPaneProps) {
    */
   const [programQuit, setProgramQuit] = createSignal(false)
   // The process in the terminal's foreground, as Herdr Core reports it (undefined: the shell).
-  const [foregroundProgram, setForegroundProgram] = createSignal<string>()
+  const [reportedForeground, setReportedForeground] = createSignal<string>()
+  /**
+   * The report is stale once the command it was made during ended, until Core reports again or
+   * another command starts: Core's next report can lag the shell's prompt.
+   */
+  const [foregroundStale, setForegroundStale] = createSignal(false)
+  /**
+   * The foreground process every surface reads (this toolbar, and through `onForeground` the
+   * pane's header and its session tab), so they all name the same agent: one only the foreground
+   * names (`kiro-cli-chat`, `devin`) whatever state the shell's own reports are in.
+   */
+  const foregroundProgram = createMemo(() => (foregroundStale() ? undefined : reportedForeground()))
+  createEffect(foregroundProgram, (program) => {
+    untrack(() => props.onForeground)?.(program)
+  })
   const runningAgent = createMemo(() =>
     runningCliAgent({
       block: currentBlock(),
@@ -548,6 +558,11 @@ export function TerminalPane(props: TerminalPaneProps) {
     (state) => {
       const previous = previousBlockState
       previousBlockState = state
+      if (state === 'running') setForegroundStale(false)
+      // The command ended (done, or straight to the next prompt): the process Core last named
+      // with it is gone, whether or not its report has come in yet.
+      else if (previous === 'running' && untrack(reportedForeground) !== undefined)
+        setForegroundStale(true)
       // Back at the prompt: whatever ran has exited, the host's harness included.
       if (state === 'prompt' && previous === 'running') {
         setHintedAgent(undefined)
@@ -790,9 +805,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       return true
     }
     if (event.kind === 'F') {
-      const program = event.program === '' ? undefined : event.program
-      setForegroundProgram(program)
-      props.onForeground?.(program)
+      setReportedForeground(event.program === '' ? undefined : event.program)
+      setForegroundStale(false)
       return true
     }
     if (blockTracker.apply(event) || event.kind === 'S') {
@@ -1364,8 +1378,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     cleanups.push(
       observeTerminalTheme(element, (theme, styles) => {
         terminal.options.theme = theme
-        // The theme before a layered window cleared its background: programs are told the real one.
-        colorReports.update(terminalThemeFromStyles(styles))
+        // Programs asking for the colours (OSC 11, light/dark) hear the theme xterm paints.
+        colorReports.update(theme)
         fontBinding.update(styles)
         const currentSearch = search()
         const searchAddon = lazySearch.current()

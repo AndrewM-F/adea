@@ -95,6 +95,7 @@ import {
   sessionForLeaf,
   sessionLeafId,
   visibleDiffWorktreeIds,
+  withWorktreesKept,
   type DevNavBinding,
   type DevNavCloudProject,
   type DevNavLocation,
@@ -855,6 +856,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     setMarks(next)
     writeDevNavMarks(activeWorkspaceId(), next, marksStorage())
   }
+  /** Sessions being closed: their tabs go at once, before the runtime answers. */
+  const [closingSessionIds, setClosingSessionIds] = createSignal<ReadonlySet<string>>(new Set())
+  /**
+   * Worktrees whose session tab is being closed with the worktree kept, as they were listed: the
+   * closed tab shows at once and stays while the host archives the session (and the worktree with
+   * it) and the close lists the worktree again (Andrew, Dec 13: the tab went, then came back).
+   */
+  const [keepingWorktrees, setKeepingWorktrees] = createSignal<
+    ReadonlyMap<string, DevNavWorktreeRecord>
+  >(new Map())
   const built = createMemo(() => {
     const control = gitButler()
     return buildDevNavSource({
@@ -867,7 +878,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         ? undefined
         : withPendingProjects(props.host?.projects, props.pendingStarts?.projects() ?? []),
       bindings: props.bindings,
-      worktrees: worktrees(),
+      worktrees: withWorktreesKept(worktrees(), keepingWorktrees()),
       runs: effectiveRuns(),
       diffs: diffs(),
       taskStates: props.host?.taskStates,
@@ -883,6 +894,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               worktrees: control.worktrees,
               sessionBranches: control.sessionBranches,
               keptWorktrees: marks().closedWorktreeTabs,
+              closingSessions: [...closingSessionIds()],
             },
           }
         : {}),
@@ -2995,8 +3007,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const selectedNavProject = createMemo(() =>
     allProjects().find((project) => project.id === selectedRowId() && !project.machine)
   )
-  /** Sessions being closed: their tabs go at once, before the runtime answers. */
-  const [closingSessionIds, setClosingSessionIds] = createSignal<ReadonlySet<string>>(new Set())
   /** A project's leaves that hold a session (and are not being closed): its tabs. */
   const sessionLeavesOf = (project: NavProject) =>
     project.leaves.filter((leaf) => {
@@ -3305,6 +3315,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (leaf.id !== tabId) tabOrder.replace(project.id, leaf.id, tabId)
     updateMarks((current) => setDevNavMark(current, 'closedWorktreeTabs', tabId, true))
     const ids = sessions.map((session) => session.id)
+    setKeepingWorktrees((current) => new Map(current).set(tabId, record))
     setClosingSessionIds((current) => new Set([...current, ...ids]))
     void (async () => {
       const actions = await loadActions()
@@ -3325,6 +3336,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       setClosingSessionIds((current) => {
         const next = new Set(current)
         for (const id of ids) next.delete(id)
+        return next
+      })
+      setKeepingWorktrees((current) => {
+        const next = new Map(current)
+        next.delete(tabId)
         return next
       })
       if (failure) {

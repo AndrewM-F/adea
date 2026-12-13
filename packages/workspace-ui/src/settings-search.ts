@@ -120,8 +120,17 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   ],
   'machine-execution': [
     [
-      'Default execution mode',
-      ['local', 'worktree', 'sandbox', 'isolation', 'worktrees', 'execution', 'new session mode'],
+      'Execution mode',
+      [
+        'default execution mode',
+        'local',
+        'worktree',
+        'sandbox',
+        'isolation',
+        'worktrees',
+        'execution',
+        'new session mode',
+      ],
     ],
     ['Readiness', ['prerequisites', 'install', 'setup', 'gitbutler', 'requirements']],
     ['Projects', ['project override', 'project mode', 'per project']],

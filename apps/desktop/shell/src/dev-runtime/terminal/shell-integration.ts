@@ -187,6 +187,10 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
   if [[ -z "\${LS_COLORS-}" ]] && builtin type -P dircolors >/dev/null 2>&1; then builtin eval "$(command dircolors -b 2>/dev/null)"; fi
   if ! builtin alias ls >/dev/null 2>&1 && command ls --color=auto -d / >/dev/null 2>&1; then builtin alias ls='ls --color=auto'; fi
   if ! builtin alias grep >/dev/null 2>&1 && builtin printf 'x\n' | command grep --color=auto -q x 2>/dev/null; then builtin alias grep='grep --color=auto'; fi
+  # The image's plain prompt in the terminal theme's own colours (ANSI green and blue), and
+  # colour from tools that only use it when asked (Andrew, Dec 13: "plain white text").
+  if [[ "$PS1" != *'\['* && "$PS1" != *$'\e'* ]]; then PS1='\[\e[32m\]\u\[\e[0m\] \[\e[34m\]\w\[\e[0m\] \$ '; fi
+  builtin export CLICOLOR=1 LESS="\${LESS:--R}"
  fi
  builtin unset ADEA_SHELL_COLORS
  _adea_key="$(< "$ADEA_SHELL_KEY_FILE")" 2>/dev/null

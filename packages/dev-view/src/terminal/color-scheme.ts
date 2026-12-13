@@ -61,12 +61,75 @@ function hasColorSchemeMode(params: (number | number[])[]): boolean {
   )
 }
 
-type Rgb = Readonly<{ r: number; g: number; b: number; a: number }>
+export type Rgb = Readonly<{ r: number; g: number; b: number; a: number }>
 
-/** A resolved CSS colour as RGB 0-255 (hex, rgb() or rgba()), or undefined for any other form. */
+/** An alpha component: a number 0-1 or a percentage; absent is opaque. */
+function alphaComponent(part: string | undefined): number {
+  if (part === undefined) return 1
+  return part.endsWith('%') ? Number.parseFloat(part) / 100 : Number.parseFloat(part)
+}
+
+/** Linear-light sRGB 0-1 to an encoded channel 0-255, clipped to the sRGB gamut. */
+function encodeSrgb(value: number): number {
+  const clipped = Math.min(1, Math.max(0, value))
+  const encoded = clipped <= 0.0031308 ? 12.92 * clipped : 1.055 * clipped ** (1 / 2.4) - 0.055
+  return encoded * 255
+}
+
+/** One `oklch()`/`oklab()` component; a percentage scales to `percentScale`, `none` is 0. */
+function component(part: string, percentScale: number): number {
+  if (part === 'none') return 0
+  return part.endsWith('%')
+    ? (Number.parseFloat(part) / 100) * percentScale
+    : Number.parseFloat(part)
+}
+
+/**
+ * `oklch()` and `oklab()`, the form every catalogue theme writes its `--terminal-*` roles in
+ * (`@adea-ai/ui` theme-variants.css). Browsers keep that form in computed styles, so a reader of
+ * the roles meets it as written. Converted to sRGB as a browser draws it (out-of-gamut channels
+ * clip, as the canvas does).
+ */
+function parseOklab(color: string): Rgb | undefined {
+  const match = /^(oklch|oklab)\(([^)]*)\)$/.exec(color)
+  if (!match) return undefined
+  const [body = '', alphaPart] = match[2]!.split('/')
+  const parts = body.trim().split(/\s+/)
+  if (parts.length !== 3) return undefined
+  const lightness = component(parts[0]!, 1)
+  let a: number
+  let b: number
+  if (match[1] === 'oklch') {
+    const chroma = component(parts[1]!, 0.4)
+    const hue = component(parts[2]!.replace(/deg$/, ''), 1)
+    a = chroma * Math.cos((hue * Math.PI) / 180)
+    b = chroma * Math.sin((hue * Math.PI) / 180)
+  } else {
+    a = component(parts[1]!, 0.4)
+    b = component(parts[2]!, 0.4)
+  }
+  const alpha = alphaComponent(alphaPart?.trim())
+  if (![lightness, a, b, alpha].every(Number.isFinite)) return undefined
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3
+  return {
+    r: encodeSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    g: encodeSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    b: encodeSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+    a: Math.min(1, Math.max(0, alpha)),
+  }
+}
+
+/**
+ * A resolved CSS colour as RGB 0-255 (hex, rgb(), rgba(), oklch() or oklab()), or undefined for
+ * any other form.
+ */
 export function parseCssColor(value: string | undefined): Rgb | undefined {
   const color = value?.trim().toLowerCase()
   if (!color) return undefined
+  const oklab = parseOklab(color)
+  if (oklab) return oklab
   const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.exec(color)?.[1]
   if (hex) {
     const long = hex.length <= 4 ? [...hex].map((digit) => digit + digit).join('') : hex
@@ -86,13 +149,7 @@ export function parseCssColor(value: string | undefined): Rgb | undefined {
     .filter(Boolean)
   if (parts.length < 3) return undefined
   const [r, g, b] = parts.slice(0, 3).map(rgbChannel)
-  const alphaPart = parts[3]
-  const a =
-    alphaPart === undefined
-      ? 1
-      : alphaPart.endsWith('%')
-        ? Number.parseFloat(alphaPart) / 100
-        : Number.parseFloat(alphaPart)
+  const a = alphaComponent(parts[3])
   if ([r, g, b, a].some((part) => part === undefined || !Number.isFinite(part))) return undefined
   return { r: r!, g: g!, b: b!, a }
 }

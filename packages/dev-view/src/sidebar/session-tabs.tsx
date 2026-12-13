@@ -114,6 +114,8 @@ export type DevSessionTabsProps = Readonly<{
 
 /** How long a picked tab shows selected without the host following it. */
 const PICK_HOLD_MS = 1500
+/** How long the pointer rests on a tab before its hover card (what runs in it) opens. */
+const TAB_HOVER_CARD_DELAY_MS = 500
 
 /** The placeholder tab's value: no session is open, the center shows its picker. */
 export const DEV_SESSION_PLACEHOLDER_TAB = 'dev-session-placeholder'
@@ -205,14 +207,37 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                 setHoverOpen(false)
               }
               const deleteWorktree = () => props.onDeleteWorktree?.(tab().id)
+              // The pointer on the tab's close or delete button: that button's own tooltip says
+              // what it does, and the tab's hover card stays shut, never laid over it (Andrew,
+              // Dec 13). Back on the tab itself, the card opens after the usual rest.
+              const [onAction, setOnAction] = createSignal(false)
+              let reopen: ReturnType<typeof setTimeout> | undefined
+              onCleanup(() => clearTimeout(reopen))
+              const enterAction = () => {
+                clearTimeout(reopen)
+                setOnAction(true)
+                setHoverOpen(false)
+              }
+              const leaveAction = (event: PointerEvent) => {
+                setOnAction(false)
+                const wrap = (event.currentTarget as Element).closest('[data-dev-session-tab-wrap]')
+                const to = event.relatedTarget
+                if (!wrap || !(to instanceof Node) || !wrap.contains(to)) return
+                clearTimeout(reopen)
+                reopen = setTimeout(() => {
+                  if (!hushed() && !menuOpen()) setHoverOpen(true)
+                }, TAB_HOVER_CARD_DELAY_MS)
+              }
               return (
                 // The close button sits inside the tab's own highlight and focus ring, the way a
                 // browser tab holds its X: the trigger keeps room at its end and the button is laid
                 // over that room (dev-view.css), since a button cannot nest inside the trigger.
                 <HoverCard
-                  openDelay={500}
-                  open={hoverOpen() && !hushed() && !menuOpen()}
-                  onOpenChange={(open) => setHoverOpen(open && !hushed() && !menuOpen())}
+                  openDelay={TAB_HOVER_CARD_DELAY_MS}
+                  open={hoverOpen() && !hushed() && !menuOpen() && !onAction()}
+                  onOpenChange={(open) =>
+                    setHoverOpen(open && !hushed() && !menuOpen() && !onAction())
+                  }
                 >
                   <HoverCardTrigger
                     as="span"
@@ -222,6 +247,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                     data-dev-session-tab-closed={tab().closed ? '' : undefined}
                     onContextMenu={hush}
                     onPointerLeave={() => {
+                      clearTimeout(reopen)
                       if (menuOpen()) leftDuringMenu = true
                       else setHushed(false)
                     }}
@@ -318,6 +344,8 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                           tooltipShortcut={shortcutTooltip('dev.close-session')}
                           aria-label={`Close ${tab().label}`}
                           data-dev-session-tab-close={tab().id}
+                          onPointerEnter={enterAction}
+                          onPointerLeave={leaveAction}
                           onClick={() => props.onClose(tab().id)}
                         >
                           <X aria-hidden="true" />
@@ -332,6 +360,8 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                         aria-label={`Delete ${tab().label}`}
                         data-dev-session-tab-close={tab().id}
                         data-dev-session-tab-delete-worktree={tab().id}
+                        onPointerEnter={enterAction}
+                        onPointerLeave={leaveAction}
                         onClick={deleteWorktree}
                       >
                         <Trash2 aria-hidden="true" />
