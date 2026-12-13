@@ -16,6 +16,8 @@ import type {
   LoadableAppPackage,
 } from '@adea-ai/workspace-ui/app-packages'
 import type { AppSettingField } from '@adea-ai/app-sdk/settings'
+import type { AppDefinition } from '@adea-ai/app-sdk/define'
+import type { AppDescriptor } from '@adea-ai/app-sdk/frame-protocol'
 import { invoke, pickDesktopFolder } from './desktop-bridge'
 
 const loaded = new Map<string, LoadableAppPackage>()
@@ -51,6 +53,15 @@ async function load(): Promise<readonly string[]> {
       loaded.set(app.id, app)
       continue
     }
+    if (app.runtime === 'frame') {
+      try {
+        registerApps([await framedDefinition(app)], 'installed')
+        loaded.set(app.id, app)
+      } catch (error) {
+        console.warn(`[app-packages] ${app.id} did not load`, error)
+      }
+      continue
+    }
     try {
       // The app's own stylesheet goes in first so its first paint is styled; like the module, its
       // URL carries the version, so an update links the new file.
@@ -78,6 +89,71 @@ async function load(): Promise<readonly string[]> {
     }
   }
   return [...loaded.keys()]
+}
+
+// What a framed app is (its views, widgets, commands), as a hidden frame of it once reported for
+// this version. Kept beside its settings, under a key the app's own storage can't name.
+const DESCRIPTOR_KEY = 'adea:descriptor'
+
+async function storedDescriptor(app: LoadableAppPackage): Promise<AppDescriptor | undefined> {
+  const stored = await invoke<unknown>('app_packages_storage_get', {
+    id: app.id,
+    key: DESCRIPTOR_KEY,
+  }).catch(() => undefined)
+  if (typeof stored !== 'object' || stored === null) return undefined
+  const { version, descriptor } = stored as { version?: unknown; descriptor?: unknown }
+  if (version !== app.version) return undefined
+  const { checkDescriptor } = await import('@adea-ai/app-sdk/frame-protocol')
+  try {
+    return checkDescriptor(descriptor, app.id)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A downloaded app's definition: each view a sandboxed frame of the app's own (App SDK
+ * frame-host.tsx). Its module never runs in this window, not even to describe itself.
+ */
+async function framedDefinition(app: LoadableAppPackage): Promise<AppDefinition> {
+  if (!app.frame) throw new Error('no frame document')
+  const [frames, { FRAME_RUNTIME_URL }, { createAppHost }] = await Promise.all([
+    import('@adea-ai/app-sdk/frame-host'),
+    import('@adea-ai/app-sdk/frame-client'),
+    import('@adea-ai/app-sdk/host'),
+  ])
+  const source = {
+    id: app.id,
+    name: app.name,
+    frameUrl: app.frame,
+    moduleUrl: app.url,
+    ...(app.css ? { cssUrl: app.css } : {}),
+    base: app.base,
+    sdk: app.sdk,
+    grants: app.grants,
+    runtime: FRAME_RUNTIME_URL,
+  }
+  let descriptor = await storedDescriptor(app)
+  if (!descriptor) {
+    // Describing needs nothing the app was granted: it only reads its own definition.
+    const host = createAppHost({
+      app: { id: app.id, name: app.name },
+      granted: () => false,
+      storage: storageFor(app.id),
+    })
+    descriptor = await frames.describeFrameApp(source, host)
+    await invoke('app_packages_storage_set', {
+      id: app.id,
+      key: DESCRIPTOR_KEY,
+      value: { version: app.version, descriptor },
+    }).catch(() => undefined)
+  }
+  return frames.frameAppDefinition(descriptor, source, {
+    ...(app.icon ? { icon: app.icon } : {}),
+    ...(app.settings
+      ? { settings: app.settings as unknown as NonNullable<AppDefinition['settings']> }
+      : {}),
+  })
 }
 
 function unload(id: string): Promise<void> {

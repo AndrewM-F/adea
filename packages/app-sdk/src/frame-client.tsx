@@ -1,0 +1,417 @@
+/**
+ * The runtime inside a downloaded app's sandboxed frame (frame-protocol.ts). The window imports
+ * this module only to learn its own URL (`FRAME_RUNTIME_URL`) and hands that URL to the frame,
+ * which imports it and calls `startAppFrame`. In the frame it publishes the shared modules, builds
+ * an `AppHost` whose every operation is a call to the window, loads the app's module and draws the
+ * one view the frame is for.
+ *
+ * The frame has an opaque origin, so some browser APIs an app may use don't work there as they do
+ * in a page. The runtime stands in for them: `localStorage` and `sessionStorage` are kept in
+ * memory (`localStorage` is saved through the window), the clipboard goes through the host (and
+ * its grants), and web links and `window.open` go to the system browser.
+ */
+import { render } from '@solidjs/web'
+import { createSignal, type Accessor, type Component } from 'solid-js'
+
+import { defineApp, type AppDefinition, type AppViewLoader } from './define'
+import {
+  FRAME_BOOT_MESSAGE,
+  FRAME_PROTOCOL,
+  type AppDescriptor,
+  type FrameBoot,
+  type FrameCallName,
+  type FrameCalls,
+  type FrameInit,
+  type FrameRegion,
+  type FrameResponse,
+  type FrameState,
+  type FrameTheme,
+  type FrameToWindow,
+  type WindowToFrame,
+} from './frame-protocol'
+import { AppHostError, createAppHost, type AppHost, type AppSidecarState } from './host'
+import { AppView, AppWidgetFrameProvider, type AppWidgetFrame } from './shell'
+
+/** This module's own URL: the window passes it to a frame, which imports it to boot. */
+export const FRAME_RUNTIME_URL = import.meta.url
+
+type Call = <Name extends FrameCallName>(
+  name: Name,
+  ...args: Parameters<FrameCalls[Name]>
+) => Promise<Awaited<ReturnType<FrameCalls[Name]>>>
+
+/** The frame's end of the port: calls with replies, and the window's pushes. */
+export function connectFramePort(
+  port: MessagePort,
+  handlers: Readonly<{
+    state(state: FrameState): void
+    theme(theme: FrameTheme): void
+  }>
+): Readonly<{ call: Call; send(message: FrameToWindow): void }> {
+  let next = 1
+  const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
+  port.addEventListener('message', (event: MessageEvent<WindowToFrame>) => {
+    const message = event.data
+    if (message.type === 'reply') {
+      const pending = waiting.get(message.id)
+      if (!pending) return
+      waiting.delete(message.id)
+      if (message.ok) pending.resolve(message.value)
+      else pending.reject(new AppHostError(message.message))
+    } else if (message.type === 'state') handlers.state(message.state)
+    else if (message.type === 'theme') handlers.theme(message.theme)
+  })
+  port.start()
+  const send = (message: FrameToWindow) => port.postMessage(message)
+  const call = ((name: FrameCallName, ...args: unknown[]) =>
+    new Promise((resolve, reject) => {
+      const id = next++
+      waiting.set(id, { resolve, reject })
+      send({ type: 'call', id, name, args })
+    })) as Call
+  return { call, send }
+}
+
+/** Puts Adea's look on the frame's document: root classes, attributes and stylesheets. */
+export function applyFrameTheme(doc: Document, theme: FrameTheme): void {
+  const root = doc.documentElement
+  root.className = theme.className
+  for (const name of root.getAttributeNames())
+    if (
+      (name.startsWith('data-') || name === 'style' || name === 'lang') &&
+      !(name in theme.attributes)
+    )
+      root.removeAttribute(name)
+  for (const [name, value] of Object.entries(theme.attributes)) root.setAttribute(name, value)
+  for (const element of doc.head.querySelectorAll('[data-adea-theme]')) element.remove()
+  for (const sheet of theme.stylesheets) {
+    const element =
+      'href' in sheet
+        ? Object.assign(doc.createElement('link'), { rel: 'stylesheet', href: sheet.href })
+        : Object.assign(doc.createElement('style'), { textContent: sheet.text })
+    element.setAttribute('data-adea-theme', '')
+    // Adea's sheets go first, so the app's own stylesheet (added last) wins its ties.
+    doc.head.prepend(element)
+  }
+}
+
+/** A Storage kept in memory, for the frame's `localStorage` and `sessionStorage`. */
+export function memoryStorage(
+  initial: Readonly<Record<string, string>> = {},
+  changed: (values: Readonly<Record<string, string>>) => void = () => {}
+): Storage {
+  const values = new Map(Object.entries(initial))
+  const save = () => changed(Object.fromEntries(values))
+  const storage = {
+    get length() {
+      return values.size
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(String(key)) ?? null,
+    setItem(key: string, value: string) {
+      values.set(String(key), String(value))
+      save()
+    },
+    removeItem(key: string) {
+      if (values.delete(String(key))) save()
+    },
+    clear() {
+      if (values.size === 0) return
+      values.clear()
+      save()
+    },
+  }
+  return storage as Storage
+}
+
+/** A web link the system browser may open (the shell checks it again). */
+const isWebLink = (href: string) => /^https?:\/\//i.test(href)
+
+function debounce<Args extends unknown[]>(run: (...args: Args) => void, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return (...args: Args) => {
+    clearTimeout(timer)
+    timer = setTimeout(() => run(...args), ms)
+  }
+}
+
+const define = (target: object, key: string, value: unknown) =>
+  Object.defineProperty(target, key, { value, configurable: true, enumerable: true })
+
+/** Stands in for the browser APIs an opaque-origin frame lacks or must not use directly. */
+export function installFrameShims(
+  win: Window & typeof globalThis,
+  init: FrameInit,
+  call: Call
+): void {
+  const saveLocal = debounce((values: Readonly<Record<string, string>>) => {
+    void call('localStorageSave', values).catch(() => undefined)
+  }, 250)
+  define(win, 'localStorage', memoryStorage(init.localStorage, saveLocal))
+  define(win, 'sessionStorage', memoryStorage())
+  define(win.navigator, 'clipboard', {
+    readText: () => call('clipboardRead'),
+    writeText: (text: string) => call('clipboardWrite', String(text)),
+  })
+  const openWeb = (href: string) => {
+    if (init.external && isWebLink(href)) void call('openExternal', href).catch(() => undefined)
+  }
+  define(win, 'open', (url?: string | URL) => {
+    if (url !== undefined) openWeb(new URL(String(url), win.location.href).href)
+    return null
+  })
+  // A sandboxed frame opens no new windows: a web link the app draws goes to the system browser.
+  win.document.addEventListener(
+    'click',
+    (event) => {
+      if (event.defaultPrevented || event.button !== 0) return
+      const anchor = (event.target as Element | null)?.closest?.('a[href]')
+      if (!(anchor instanceof win.HTMLAnchorElement)) return
+      const href = anchor.href
+      if (!isWebLink(href)) return
+      event.preventDefault()
+      openWeb(href)
+    },
+    true
+  )
+}
+
+/** Reads what the window needs to register an app from its definition. */
+export function describeApp(definition: AppDefinition): AppDescriptor {
+  return {
+    id: definition.id,
+    name: definition.name,
+    description: definition.description,
+    ...(definition.railLabel ? { railLabel: definition.railLabel } : {}),
+    layout: definition.layout,
+    surface: definition.surface,
+    main: Boolean(definition.main),
+    utilities: Boolean(definition.utilities),
+    ...(definition.settings ? { settings: definition.settings } : {}),
+    widgets: (definition.widgets ?? []).map((widget) => ({
+      id: widget.id,
+      title: widget.title,
+      ...(widget.defaultShown !== undefined ? { defaultShown: widget.defaultShown } : {}),
+      ...(widget.defaultColumn !== undefined ? { defaultColumn: widget.defaultColumn } : {}),
+    })),
+    settingsPages: (definition.settingsPages ?? []).map((page) => ({
+      id: page.id,
+      label: page.label,
+      group: page.group,
+      ...(page.description ? { description: page.description } : {}),
+    })),
+    commands: (definition.commands ?? []).map((command) => ({
+      id: command.id,
+      title: command.title,
+      ...(command.shortcut ? { shortcut: command.shortcut } : {}),
+    })),
+    ...(definition.keywords ? { keywords: definition.keywords } : {}),
+  }
+}
+
+/** The loader for the view a frame shows, or undefined when the app has none. */
+export function regionLoader(
+  definition: AppDefinition,
+  region: FrameRegion
+): AppViewLoader | undefined {
+  switch (region.kind) {
+    case 'main':
+      return definition.main
+    case 'utilities':
+      return definition.utilities
+    case 'widget':
+      return definition.widgets?.find((widget) => widget.id === region.id)?.body
+    case 'settings-page':
+      return definition.settingsPages?.find((page) => page.id === region.id)?.body
+    default:
+      return undefined
+  }
+}
+
+/** An `AppHost` whose operations are calls to the window and whose state the window pushes. */
+export function createFrameHost(init: FrameInit, call: Call, state: Accessor<FrameState>): AppHost {
+  const sidecars = new Map<string, Accessor<AppSidecarState>>()
+  const sidecar = (scope?: string) => {
+    const key = scope ?? ''
+    let accessor = sidecars.get(key)
+    if (!accessor) {
+      accessor = () => state().sidecars[key] ?? { status: 'starting' }
+      sidecars.set(key, accessor)
+      void call('watchSidecar', scope).catch(() => undefined)
+    }
+    return accessor
+  }
+  const grants = new Set(init.grants)
+  return createAppHost({
+    app: init.app,
+    granted: (permission) => grants.has(permission),
+    project: () => state().project,
+    active: () => state().active,
+    mode: () => state().mode,
+    ...(init.external
+      ? { openExternal: (url: string) => void call('openExternal', url).catch(() => undefined) }
+      : {}),
+    openApp: (id, params) => void call('openApp', id, params).catch(() => undefined),
+    canOpenApp: (id) => state().openable.includes(id),
+    openSettings: (section) => void call('openSettings', section).catch(() => undefined),
+    turnOff: () => void call('turnOff').catch(() => undefined),
+    notify: (notice) => void call('notify', notice).catch(() => undefined),
+    settings: () => state().settings,
+    setSetting: (key, value) => void call('setSetting', key, value).catch(() => undefined),
+    sidecar,
+    restartSidecar: (scope) => call('restartSidecar', scope),
+    storage: {
+      get: (key) => call('storageGet', key),
+      set: (key, value) => call('storageSet', key, value),
+      delete: (key) => call('storageDelete', key),
+    },
+    secrets: {
+      keys: () => call('secretKeys'),
+      set: (key, value) => call('secretSet', key, value),
+      delete: (key) => call('secretDelete', key),
+    },
+    // The window fetches from the sidecar (the frame's policy reaches no loopback port).
+    sidecarFetch: async (path, requestInit = {}, scope) => {
+      if (!path.startsWith('/')) throw new AppHostError('sidecarFetch: path must start with /')
+      const body = requestInit.body
+      const serialized =
+        body === undefined || body === null
+          ? undefined
+          : typeof body === 'string'
+            ? body
+            : body instanceof ArrayBuffer
+              ? body
+              : await new Response(body as BodyInit).arrayBuffer()
+      const reply: FrameResponse = await call(
+        'sidecarFetch',
+        path,
+        {
+          ...(requestInit.method ? { method: requestInit.method } : {}),
+          headers: [...new Headers(requestInit.headers).entries()],
+          ...(serialized !== undefined ? { body: serialized } : {}),
+        },
+        scope
+      )
+      return new Response(reply.status === 204 || reply.status === 304 ? null : reply.body, {
+        status: reply.status,
+        statusText: reply.statusText,
+        headers: reply.headers as [string, string][],
+      })
+    },
+    assetUrl: (path) =>
+      new URL(path.split('/').map(encodeURIComponent).join('/'), new URL(init.base, location.href))
+        .href,
+    clipboard: {
+      readText: () => call('clipboardRead'),
+      writeText: (text) => call('clipboardWrite', text),
+    },
+  })
+}
+
+/** The rows a framed widget's card has room for (the window sizes the card itself). */
+const FRAME_WIDGET_ROWS = 8
+
+/** A Home widget's card, as far as a frame can draw it: the window draws the card itself. */
+function frameWidget(): AppWidgetFrame {
+  const [rows] = createSignal(FRAME_WIDGET_ROWS)
+  return { rows, header: () => {} }
+}
+
+/** Imports the app's module through a module script, as the window does for in-page apps. */
+type LoadModule = (
+  url: string,
+  expected: Readonly<{ id: string; sdk: number }>
+) => Promise<AppDefinition>
+
+/**
+ * Boots the frame: the frame document's bootstrap calls this with the port and init the window
+ * sent. Resolves once the view is drawn (or the description or command is done).
+ */
+export async function startAppFrame(
+  port: MessagePort,
+  init: FrameInit,
+  win: Window & typeof globalThis = window
+): Promise<void> {
+  if (init.protocol !== FRAME_PROTOCOL) throw new Error(`frame protocol ${init.protocol}`)
+  const [state, setState] = createSignal(init.state)
+  const { call, send } = connectFramePort(port, {
+    state: (next) => setState(next),
+    theme: (theme) => applyFrameTheme(win.document, theme),
+  })
+  try {
+    applyFrameTheme(win.document, init.theme)
+    installFrameShims(win, init, call)
+    // The window's shortcuts (Cmd+K, tab switches) still work while the app has focus.
+    win.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey)) return
+      send({
+        type: 'key',
+        key: {
+          key: event.key,
+          code: event.code,
+          altKey: event.altKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: event.shiftKey,
+        },
+      })
+    })
+    const [{ exposeHostModules }, { loadAppModule }] = await Promise.all([
+      import('./host-modules'),
+      import('./shared-modules'),
+    ])
+    exposeHostModules()
+    if (init.cssUrl) {
+      const link = Object.assign(win.document.createElement('link'), {
+        rel: 'stylesheet',
+        href: init.cssUrl,
+      })
+      win.document.head.append(link)
+    }
+    const load: LoadModule = loadAppModule
+    const definition = defineApp(await load(init.moduleUrl, { id: init.app.id, sdk: init.sdk }))
+    const region = init.region
+    if (region.kind === 'describe') {
+      send({ type: 'described', descriptor: describeApp(definition) })
+      return
+    }
+    const host = createFrameHost(init, call, state)
+    if (region.kind === 'command') {
+      const command = definition.commands?.find((candidate) => candidate.id === region.id)
+      if (!command) throw new Error(`no command ${region.id}`)
+      // Commands run without a view, as they do in the window.
+      await command.run()
+      send({ type: 'done' })
+      return
+    }
+    const loader = regionLoader(definition, region)
+    const root = win.document.getElementById('app') ?? win.document.body
+    const view =
+      region.kind === 'main' ? 'main' : `${region.kind}:${'id' in region ? region.id : ''}`
+    const View: Component = () => <AppView app={definition} host={host} view={view} load={loader} />
+    render(
+      () =>
+        region.kind === 'widget' ? (
+          <AppWidgetFrameProvider frame={frameWidget()}>
+            <View />
+          </AppWidgetFrameProvider>
+        ) : (
+          <View />
+        ),
+      root
+    )
+    send({ type: 'ready' })
+  } catch (error) {
+    send({ type: 'failed', message: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+/** The boot message's shape check, for the frame document's bootstrap. */
+export function isFrameBoot(value: unknown): value is FrameBoot {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { type?: unknown }).type === FRAME_BOOT_MESSAGE &&
+    typeof (value as { runtime?: unknown }).runtime === 'string'
+  )
+}

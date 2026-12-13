@@ -54,6 +54,34 @@
       "import": "./dist/host.js",
       "default": "./dist/host.js"
     },
+    "./frame-protocol": {
+      "types": "./dist/frame-protocol.d.ts",
+      "solid": "./src/frame-protocol.ts",
+      "development": "./src/frame-protocol.ts",
+      "import": "./dist/frame-protocol.js",
+      "default": "./dist/frame-protocol.js"
+    },
+    "./frame-commands": {
+      "types": "./dist/frame-commands.d.ts",
+      "solid": "./src/frame-commands.ts",
+      "development": "./src/frame-commands.ts",
+      "import": "./dist/frame-commands.js",
+      "default": "./dist/frame-commands.js"
+    },
+    "./frame-client": {
+      "types": "./dist/frame-client.d.ts",
+      "solid": "./src/frame-client.tsx",
+      "development": "./src/frame-client.tsx",
+      "import": "./dist/frame-client.js",
+      "default": "./dist/frame-client.js"
+    },
+    "./frame-host": {
+      "types": "./dist/frame-host.d.ts",
+      "solid": "./src/frame-host.tsx",
+      "development": "./src/frame-host.tsx",
+      "import": "./dist/frame-host.js",
+      "default": "./dist/frame-host.js"
+    },
     "./settings": {
       "types": "./dist/settings.d.ts",
       "solid": "./src/settings.ts",
