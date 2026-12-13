@@ -6,7 +6,10 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { discoveryPolicies, parseReleaseConfig } from '@adea-ai/app-framework/release-config'
-import { desktopWorkspaceFailureMessage } from '../../web/src/lib/desktop-workspace-session'
+import {
+  desktopWorkspaceFailureMessage,
+  deviceLocalWorkspace,
+} from '../../web/src/lib/desktop-workspace-session'
 import desktopPackage from '../package.json'
 import releaseConfig from '../release-config.json'
 import shellConfig from '../shell/electrobun.config'
@@ -145,19 +148,33 @@ test('keeps the installer asset names the install scripts download', () => {
   expect(ps1).toContain('$build = "windows-x64-Setup.zip"')
 })
 
-test('the offline marker and bootstrap path are the ones the client really uses', () => {
+test('offline qualification expects the standalone device-local Home', () => {
+  const local = deviceLocalWorkspace({ workspaceId: 'offline-qualification' }, null)
+  expect(local.deviceLocal).toBeTrue()
+  expect(local.workspace.scene).toBe('home')
+  expect(releaseConfig.offlinePolicy).toEqual({ kind: 'standalone', marker: local.workspace.name })
+  const entry = readFileSync(
+    resolve(root, 'apps/web/src/components/desktop-workspace-entry.tsx'),
+    'utf8'
+  )
+  expect(entry).toContain('openDesktopWorkspaceForStartup({')
+  expect(entry).toContain(
+    'openDeviceLocalWorkspace(undefined, temporaryCredential, startupIsCurrent, true)'
+  )
+})
+
+test('workspace bootstrap keeps the API path and safe failure message', () => {
   const entry = readFileSync(
     resolve(root, 'apps/web/src/components/desktop-workspace-entry.tsx'),
     'utf8'
   )
   expect(entry).toContain('setMessage(desktopWorkspaceFailureMessage(error))')
-  expect(desktopWorkspaceFailureMessage(new Error('offline'))).toContain(
-    releaseConfig.offlinePolicy.marker
+  expect(desktopWorkspaceFailureMessage(new Error('offline'))).toBe(
+    'Couldn’t reach ADEA. Your local data is safe.'
   )
   const client = readFileSync(resolve(root, 'packages/api-client/src/client/client.ts'), 'utf8')
   expect(client).toContain("options.baseUrl ?? '/api'")
   expect(client).toContain("'/workspaces/bootstrap', { method: 'POST' }")
-  expect(releaseConfig.offlinePolicy.path).toBe('/api/workspaces/bootstrap')
 })
 
 test('offline launch may read only the update check', () => {
