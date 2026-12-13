@@ -1,8 +1,3 @@
 {
-  "version": "1.0.0",
-  "releases": "https://gitlab.com/api/v4/projects/88727754/packages/generic/adea-sandbox-tools",
-  "targets": {
-    "linux-aarch64": "94a0108a48cfe906a87a7868f0287d2821e951d6ca8485cc60b92b7a3a6a5a00",
-    "linux-x86_64": "b106d360adf20cb6657074e245acd94019ba7d08be15a718d6037c7316fb8c8c"
-  }
+  "version": "1.0.0"
 }

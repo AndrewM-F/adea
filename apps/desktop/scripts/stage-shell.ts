@@ -43,20 +43,18 @@ export async function stageShellBuildInputs(
     directory: join(shellRoot, 'build', 'herdr-core'),
   })
   // Linux: static bwrap, socat and rg for the OS sandbox around downloaded apps' background
-  // processes (scripts/sandbox-tools.ts). The app prefers the system's own bwrap, which Ubuntu's
-  // AppArmor policy allows, and falls back to these. Empty on other platforms and while unpinned.
-  // A build that cannot fetch them (no registry token) ships without them unless
-  // ADEA_SANDBOX_TOOLS_REQUIRED=true; the app then needs the system's tools.
+  // processes, from the archive the release build makes (scripts/sandbox-tools.ts). The app prefers
+  // the system's own bwrap, which Ubuntu's AppArmor policy allows, and falls back to these. A build
+  // without a usable archive ships without them.
   const sandboxTools = join(shellRoot, 'build', 'sandbox-tools')
   try {
-    await stageSandboxTools({
+    stageSandboxTools({
       pin: readSandboxToolsPin(shellRoot),
       target: env.ADEA_CORE_TARGET || coreTarget(),
       directory: sandboxTools,
-      env,
+      archive: env.ADEA_SANDBOX_TOOLS_ARCHIVE || undefined,
     })
   } catch (error) {
-    if (env.ADEA_SANDBOX_TOOLS_REQUIRED === 'true') throw error
     console.warn(`sandbox tools: not bundled (${(error as Error).message})`)
     rmSync(sandboxTools, { recursive: true, force: true })
     mkdirSync(sandboxTools, { recursive: true })

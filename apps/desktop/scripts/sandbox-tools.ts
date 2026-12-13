@@ -1,33 +1,21 @@
-// Stages the pinned sandbox tools (shell/src/app-packages/sandbox-tools-pin.json) for a Linux
-// build: static bwrap, socat and rg, which the OS sandbox around downloaded apps' background
-// processes needs. The archive is downloaded from the pinned release, kept only when its sha256 is
-// the pinned one and every binary matches the archive's own SHA256SUMS, and unpacked beside a
-// record of each binary's digest. The shell build copies the directory into the app. Other
-// platforms, and a pin with no release yet, stage an empty directory: the app then uses the
-// system's tools, or runs those processes not at all when they are missing.
+// Stages the Linux sandbox tools for the shell build: static bwrap, socat and rg, which the OS
+// sandbox around downloaded apps' background processes needs. The Linux release build makes the
+// archive from pinned sources (scripts/release/sandbox-tools/build.sh, run by
+// scripts/release/build-hosted-desktop.sh) and names it in ADEA_SANDBOX_TOOLS_ARCHIVE. It is kept
+// only when it is the version this app pins (shell/src/app-packages/sandbox-tools-pin.json) and
+// every binary matches the archive's own SHA256SUMS, and is unpacked beside a record of each
+// binary's digest. Without an archive, and on other platforms, the directory is left empty: the
+// app then uses the system's tools, or runs those processes not at all when they are missing.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 
-/** The checked-in pin: where the archives live and each Linux target's archive digest. */
-export type SandboxToolsPin = {
-  version?: string | null | undefined
-  releases?: string | null | undefined
-  targets?: Readonly<Record<string, string>> | undefined
-}
+/** The checked-in pin: the tools version this app expects. */
+export type SandboxToolsPin = { version?: string | null | undefined }
 
-export const SANDBOX_TOOL_NAMES = ['bwrap', 'socat', 'rg'] as const
-export const SANDBOX_TOOLS_RECORD = 'sandbox-tools.json'
+const SANDBOX_TOOL_NAMES = ['bwrap', 'socat', 'rg'] as const
+const SANDBOX_TOOLS_RECORD = 'sandbox-tools.json'
 
 const digest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 
@@ -36,36 +24,36 @@ export type StageSandboxToolsOptions = {
   /** A Herdr Core style target, such as `linux-x86_64`. */
   target: string
   directory: string
-  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>
-  /** Builds read the archives from a private package registry with this token, when one is set. */
-  env?: Readonly<Record<string, string | undefined>>
+  /** The archive the release build made; nothing is staged without one. */
+  archive?: string | undefined
 }
 
-/** The archive's name for a pin version and target. */
+/** The archive's name for a tools version and target. */
 export function sandboxToolsArchive(version: string, target: string): string {
   return `adea-sandbox-tools-${version}-${target}.tar.gz`
 }
 
 /**
- * Stages the pinned tools for `target` into `directory` and returns the directory, or undefined
- * when nothing ships for the target. A directory already holding the pinned archive's binaries
- * (digests recorded at staging) is reused.
+ * Stages `archive` for `target` into `directory` and returns the directory, or undefined when
+ * nothing ships for the target. A directory already holding that archive's binaries (digests
+ * recorded at staging) is reused.
  */
-export async function stageSandboxTools({
+export function stageSandboxTools({
   pin,
   target,
   directory,
-  fetchImpl = fetch,
-  env = process.env,
-}: StageSandboxToolsOptions): Promise<string | undefined> {
-  const archiveDigest = pin.targets?.[target]
-  if (!target.startsWith('linux-') || !pin.version || !pin.releases || !archiveDigest) {
+  archive,
+}: StageSandboxToolsOptions): string | undefined {
+  if (!target.startsWith('linux-') || !archive) {
     rmSync(directory, { recursive: true, force: true })
     mkdirSync(directory, { recursive: true })
     return undefined
   }
-  if (!/^\d+\.\d+\.\d+$/.test(pin.version) || !/^[0-9a-f]{64}$/.test(archiveDigest))
-    throw new Error(`The sandbox tools pin is malformed for ${target}`)
+  if (!pin.version || !/^\d+\.\d+\.\d+$/.test(pin.version))
+    throw new Error('The sandbox tools pin is malformed')
+  if (basename(archive) !== sandboxToolsArchive(pin.version, target))
+    throw new Error(`${basename(archive)} is not sandbox tools ${pin.version} for ${target}`)
+  const archiveDigest = digest(readFileSync(archive))
   const record = join(directory, SANDBOX_TOOLS_RECORD)
   if (existsSync(record)) {
     try {
@@ -91,28 +79,8 @@ export async function stageSandboxTools({
   }
   rmSync(directory, { recursive: true, force: true })
   mkdirSync(directory, { recursive: true })
-  const headers: Record<string, string> = env.ADEA_SANDBOX_TOOLS_TOKEN
-    ? { 'PRIVATE-TOKEN': env.ADEA_SANDBOX_TOOLS_TOKEN }
-    : env.CI_JOB_TOKEN
-      ? { 'JOB-TOKEN': env.CI_JOB_TOKEN }
-      : {}
-  const response = await fetchImpl(
-    `${pin.releases}/${pin.version}/${sandboxToolsArchive(pin.version, target)}`,
-    { headers }
-  )
-  if (!response.ok) throw new Error(`The sandbox tools download failed: ${response.status}`)
-  const archive = Buffer.from(await response.arrayBuffer())
-  if (digest(archive) !== archiveDigest)
-    throw new Error(`Sandbox tools ${pin.version} (${target}) do not match their pinned sha256`)
-  const scratch = mkdtempSync(join(tmpdir(), 'adea-sandbox-tools-'))
-  try {
-    const archivePath = join(scratch, 'tools.tar.gz')
-    writeFileSync(archivePath, archive)
-    const unpacked = spawnSync('tar', ['-xzf', archivePath, '-C', directory], { stdio: 'ignore' })
-    if (unpacked.status !== 0) throw new Error('Unpacking the sandbox tools archive failed')
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
+  const unpacked = spawnSync('tar', ['-xzf', archive, '-C', directory], { stdio: 'ignore' })
+  if (unpacked.status !== 0) throw new Error('Unpacking the sandbox tools archive failed')
   // The archive's own list must name each binary with the digest it has.
   const sums = new Map<string, string>()
   const sumsPath = join(directory, 'SHA256SUMS')
