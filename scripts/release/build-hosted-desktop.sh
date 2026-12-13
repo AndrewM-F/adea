@@ -26,6 +26,22 @@ git diff --exit-code HEAD --
 [ -z "$(git ls-files --others --exclude-standard)" ] || {
   echo 'Dependency install created unexpected untracked files' >&2; exit 1;
 }
+# Linux: static bwrap, socat and rg for the sandbox around downloaded apps' background processes,
+# built from pinned sources in Alpine (scripts/release/sandbox-tools). The shell build stages the
+# archive (apps/desktop/scripts/sandbox-tools.ts). If this step fails, the release still ships,
+# and the app then uses the system's own tools.
+if [[ "$DESKTOP_PLATFORM" == linux-* ]]; then
+  tools=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/adea-sandbox-tools.XXXXXXXX")
+  if timeout 1200 docker run --rm -v "$root/scripts/release/sandbox-tools:/src:ro" -v "$tools:/out" \
+    docker.io/library/alpine:3.22 sh -c 'apk add -q build-base meson ninja libcap-dev \
+      libcap-static linux-headers file tar coreutils xz wget && \
+      DIST=/out CACHE=/tmp/cache sh /src/build.sh "$(uname -m)"' \
+    && archive=$(ls "$tools"/adea-sandbox-tools-*.tar.gz 2>/dev/null) && [ -f "$archive" ]; then
+    export ADEA_SANDBOX_TOOLS_ARCHIVE="$archive"
+  else
+    echo '::warning::Sandbox tools were not built; this release ships without them'
+  fi
+fi
 export ADEA_APP_RELEASE_VERSION="${RELEASE_TAG#v}" ADEA_APP_RENDERER="$renderer"
 cd "$root/apps/desktop"
 bun run build:release
