@@ -495,6 +495,15 @@ process.exitCode = 1
 `,
     { mode: 0o700 }
   )
+  writeFileSync(
+    join(directory, 'git'),
+    String.raw`#!${process.execPath}
+import { appendFileSync } from 'node:fs'
+appendFileSync(process.env.AUTHORITY_RECEIPT, JSON.stringify({ args: ['unexpected-provenance'] }) + '\n')
+process.exitCode = 1
+`,
+    { mode: 0o700 }
+  )
   try {
     const result = spawnSync(
       process.execPath,

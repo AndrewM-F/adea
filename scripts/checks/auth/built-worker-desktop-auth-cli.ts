@@ -113,9 +113,6 @@ const postgres: PostgresFactory =
 /** The repository root. */
 const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url))
 
-/** The provenance of the checkout the qualification runs in. */
-const provenance = readCheckoutProvenance(repositoryRoot)
-
 /** The base URL the auth service validates. It is never contacted. */
 const AUTH_BASE_URL = 'https://adea-ci.example.test'
 
@@ -322,6 +319,7 @@ async function main(): Promise<void> {
   // this checkout is not reused: the qualification builds the Worker itself and
   // records which checkout the build came from, so the receipt can name the
   // artifact it actually proved.
+  const provenance = readCheckoutProvenance(repositoryRoot)
   let artifact = builtWorkerArtifact(repositoryRoot)
   let verified =
     artifact !== null &&
