@@ -341,9 +341,21 @@ export const clientCodeSplitting = {
     // shared icon scaffolding once instead of paying a separate chunk for each.
     {
       name: 'startup-shell-icons',
-      test: /@lucide\/solid\/dist\/source\/icons\/(archive-arrow-up|audio-lines|bell|blocks|box|boxes|chart-column|circle-question-mark|eighth-notes|gauge|git-branch|house|inbox|key-round|keyboard|list-todo|message-square-text|messages-square|network|palette|plug|rotate-ccw-clock|server|settings-2|target|triangle-exclamation-point|user-round)\.jsx$/,
+      test: /@lucide\/solid\/dist\/source\/icons\/(archive-arrow-up|audio-lines|bell|blocks|box|boxes|chart-column|circle-question-mark|eighth-notes|gauge|git-branch|house|inbox|key-round|keyboard|list-todo|message-square-text|messages-square|network|palette|plug|rotate-ccw-clock|server|settings-2|target|triangle-exclamation-point|user-round|brain|camera|circle|circle-check|circle-exclamation-point|cloud|code|cpu|folder|folder-git-2|globe|info|layers|log-in|map|package|refresh-cw|search|settings|smartphone|sparkles|terminal|users|wrench|x)\.jsx$/,
       includeDependenciesRecursively: false,
       minShareCount: 2,
+    },
+    // Each group follows an existing lazy view cohort. Sharing the icon factory
+    // within that cohort avoids separate tiny chunks without adding startup imports.
+    {
+      name: 'workspace-action-icons',
+      test: /@lucide\/solid\/dist\/source\/icons\/(check-check|dot|folder-plus|git-fork|mail-open|share-2)\.jsx$/,
+      includeDependenciesRecursively: false,
+    },
+    {
+      name: 'workspace-device-icons',
+      test: /@lucide\/solid\/dist\/source\/icons\/(folder-open|laptop|link|rotate-cw|server-off)\.jsx$/,
+      includeDependenciesRecursively: false,
     },
     // These shared cold-pane glyphs can share their factory and
     // module boilerplate while remaining outside the startup graph.
