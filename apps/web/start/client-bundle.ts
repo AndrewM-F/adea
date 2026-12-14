@@ -337,6 +337,14 @@ export const clientCodeSplitting = {
       test: /@lucide\/solid\/dist\/source\/icons\/(check|chevron-down|chevron-right|chevron-up|square|arrow-left|arrow-right|arrow-down|plus|sliders-horizontal)\.jsx$/,
       minShareCount: 2,
     },
+    // These glyphs already load in every desktop startup graph. Compress their
+    // shared icon scaffolding once instead of paying a separate chunk for each.
+    {
+      name: 'startup-shell-icons',
+      test: /@lucide\/solid\/dist\/source\/icons\/(archive-arrow-up|audio-lines|bell|blocks|box|boxes|chart-column|circle-question-mark|eighth-notes|gauge|git-branch|house|inbox|key-round|keyboard|list-todo|message-square-text|messages-square|network|palette|plug|rotate-ccw-clock|server|settings-2|target|triangle-exclamation-point|user-round)\.jsx$/,
+      includeDependenciesRecursively: false,
+      minShareCount: 2,
+    },
     // These shared cold-pane glyphs can share their factory and
     // module boilerplate while remaining outside the startup graph.
     {
