@@ -101,6 +101,11 @@ export function LeadTurnControls(props: {
   onSendRefused?: (
     send: Readonly<{ messageId: string; refused: boolean; retry: () => void }>
   ) => void
+  /**
+   * Reports the turn shown here whenever it changes, so a follow-up typed while it runs can be
+   * steered into its run instead of waiting behind it.
+   */
+  onTurnChange?: (turn: ApiLeadTurnStatus | null) => void
 }) {
   const [view, setView] = createSignal<LeadTurnView>({
     turn: null,
@@ -142,6 +147,12 @@ export function LeadTurnControls(props: {
       void controller.refresh().then(() => {
         if (props.sent && receipt) void reviewSent(receipt.intentId)
       })
+    }
+  )
+  createEffect(
+    () => view().turn,
+    (turn) => {
+      props.onTurnChange?.(turn)
     }
   )
   // A just-sent turn is prepared once, by itself. A refusal then says why, and nothing retries it:

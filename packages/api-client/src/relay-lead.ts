@@ -181,6 +181,25 @@ export type LeadChildMessageResult = Readonly<{
   child: Readonly<{ delegationId: string; state: string }>
 }>
 
+/**
+ * A person's follow-up to a lead turn while its run works, as in a chat: the machine steers it into
+ * that run at its next step and never starts a run for it (#386).
+ */
+export type LeadMessageRequest = Readonly<{
+  dispatchId: string
+  /** The lead turn's prompt message; the text is sealed under it for the machine. */
+  messageId: string
+  /** `pi-lead-message:<32 hex>`, one per message; a retry repeats it. */
+  requestId: string
+  text: string
+}>
+
+/** What the machine did with a follow-up: the lead's run took it, or it already had. */
+export type LeadMessageResult = Readonly<{
+  outcome: 'delivered' | 'already_delivered'
+  requestId: string
+}>
+
 type Seal = Readonly<{ ckv: number; nonce: string; ciphertext: string }>
 
 /** This session's end of content sealed under the workspace content key, with the machine. */
@@ -371,6 +390,9 @@ const LEAD_TURN_EVENTS_LIMIT_MAX = 256
 const SEAL_BASE64URL = /^[A-Za-z0-9_-]+$/
 const QUESTION_REQUEST_ID = /^pi-question:[0-9a-f]{32}$/
 const CHILD_MESSAGE_REQUEST_ID = /^pi-child-message:[0-9a-f]{32}$/
+const LEAD_MESSAGE_REQUEST_ID = /^pi-lead-message:[0-9a-f]{32}$/
+/** The longest follow-up a person can steer into a running lead turn, in characters. */
+export const LEAD_MESSAGE_MAX_CHARS = 8192
 const DELEGATION_ID = /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/
 /** The longest reply a person can send a running child, in characters. */
 export const LEAD_CHILD_MESSAGE_MAX_CHARS = 8192
@@ -910,8 +932,36 @@ export function newLeadChildMessageRequestId(): string {
   return `pi-child-message:${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
+/**
+ * The follow-up request id for one sent message: `pi-lead-message:` and 32 hex digits of a SHA-256
+ * of the message's own idempotency key, so a retry of the same send steers the same message.
+ */
+export async function leadMessageRequestIdFor(idempotencyKey: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(`lead-message:${idempotencyKey}`)
+    )
+  )
+  return `pi-lead-message:${[...digest.subarray(0, 16)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
 const invalid = (): never => {
   throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
+}
+
+/** Decodes the machine's account of a follow-up to a lead turn; anything else is refused. */
+export function decodeLeadMessageResult(
+  data: unknown,
+  request: Pick<LeadMessageRequest, 'dispatchId' | 'requestId'>
+): LeadMessageResult {
+  if (!isRecord(data) || data.dispatchId !== request.dispatchId) return invalid()
+  if (data.requestId !== request.requestId) invalid()
+  if (data.outcome !== 'delivered' && data.outcome !== 'already_delivered') invalid()
+  return Object.freeze({
+    outcome: data.outcome as LeadMessageResult['outcome'],
+    requestId: request.requestId,
+  })
 }
 
 /** Decodes the machine's account of a reply to a child; anything else is refused. */
@@ -1505,6 +1555,56 @@ export function createRelayLeadClient(
       )
       messageAttempts.delete(idempotencyKey)
       return decodeLeadChildMessageResult(data, request)
+    },
+    /**
+     * Steers a person's follow-up into the lead turn's own run while it works, sealed for the
+     * machine under the turn's prompt message. Only the person who started the turn may send one;
+     * a run that is not in progress refuses with `PI_SESSION_NOT_RUNNING`, so a follow-up never
+     * starts a run of its own. A retry of the same request id is the same message.
+     */
+    async messageLead(request: LeadMessageRequest): Promise<LeadMessageResult> {
+      const text = typeof request.text === 'string' ? request.text.trim() : ''
+      if (
+        !DISPATCH_ID.test(String(request.dispatchId)) ||
+        typeof request.messageId !== 'string' ||
+        !request.messageId ||
+        !LEAD_MESSAGE_REQUEST_ID.test(String(request.requestId)) ||
+        !text ||
+        text.length > LEAD_MESSAGE_MAX_CHARS
+      )
+        throw new RelayLeadError('LEAD_MESSAGE_REQUEST_INVALID', 0)
+      if (!options.content) throw new RelayLeadError('RELAY_CONTENT_KEY_UNAVAILABLE', 0)
+      const { dispatchId, messageId, requestId } = request
+      const idempotencyKey = `lead-message:${dispatchId}:${requestId}`
+      const kept = messageAttempts.get(idempotencyKey)
+      const same = kept?.messageId === messageId && kept.text === text
+      const issuedAt = same ? kept.issuedAt : new Date(now()).toISOString()
+      const payload = same
+        ? kept.payload
+        : {
+            dispatchId,
+            messageId,
+            requestId,
+            sealedText: await options.content.sealField(
+              messageId,
+              `lead-message:${requestId}`,
+              text
+            ),
+          }
+      messageAttempts.delete(idempotencyKey)
+      messageAttempts.set(idempotencyKey, { issuedAt, messageId, text, payload })
+      while (messageAttempts.size > QUESTION_ANSWER_RETRIES_KEPT)
+        messageAttempts.delete(messageAttempts.keys().next().value!)
+      const { data } = await command(
+        `${LEAD}/message`,
+        'pi-durable.lead.message',
+        payload,
+        idempotencyKey,
+        issuedAt,
+        await stableCommandId(idempotencyKey, issuedAt)
+      )
+      messageAttempts.delete(idempotencyKey)
+      return decodeLeadMessageResult(data, request)
     },
     /**
      * Answers a question the turn asked, sealed for the machine under the newest content key and

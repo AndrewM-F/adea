@@ -12,6 +12,8 @@ import type { AgentHqModelConnectionsClient } from './model-connections.js'
 import type {
   LeadChildMessageRequest,
   LeadChildMessageResult,
+  LeadMessageRequest,
+  LeadMessageResult,
   LeadSessionEventsPage,
   LeadSessionEventsRequest,
   LeadTurnEventsPage,
@@ -67,6 +69,7 @@ type Events = Readonly<{
   leadTurnEvents(request: LeadTurnEventsRequest): Promise<LeadTurnEventsPage>
   sessionEvents(request: LeadSessionEventsRequest): Promise<LeadSessionEventsPage>
   messageChild(request: LeadChildMessageRequest): Promise<LeadChildMessageResult>
+  messageLead(request: LeadMessageRequest): Promise<LeadMessageResult>
   answerQuestion(request: unknown): Promise<never>
   answerApproval(request: unknown): Promise<never>
 }>
@@ -100,6 +103,7 @@ export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
       port.call('events', 'sessionEvents', [request]),
     messageChild: (request: LeadChildMessageRequest) =>
       port.call('events', 'messageChild', [request]),
+    messageLead: (request: LeadMessageRequest) => port.call('events', 'messageLead', [request]),
     answerQuestion: (request: unknown) => port.call('events', 'answerQuestion', [request]),
     answerApproval: (request: unknown) => port.call('events', 'answerApproval', [request]),
   }
