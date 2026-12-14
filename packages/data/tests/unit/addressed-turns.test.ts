@@ -15,6 +15,7 @@ import {
   foldAddressedTurnCache,
   foldAddressedTurns,
   foldTurnIntoReplay,
+  groupAdmission,
   isLiveAddressedTurn,
   isUnstartedAddressedTurn,
   replayAddressedTurns,
@@ -636,5 +637,46 @@ describe('addressedTurnQueryOptions.list', () => {
     expect(
       queryClient.getQueryData<AddressedTurnReplay>(key)!.turns.map((entry) => entry.id)
     ).toEqual([arrival.id])
+  })
+})
+
+const standing = (members: readonly Record<string, unknown>[]) => ({
+  getGroupStanding: async () => ({ standing: { channelId: 'chn', members } }),
+})
+const member = (userId: string, state: string, inForce: boolean) => ({
+  expiresAt: null,
+  inForce,
+  joinedAt: '2026-12-14T10:00:00.000Z',
+  joinedSequence: 1,
+  participant: { kind: 'user', userId },
+  state,
+})
+
+describe('group admission', () => {
+  test('a member whose grant is in force is admitted', async () => {
+    const client = standing([member('usr_a', 'effective', true), member('usr_b', 'revoked', false)])
+    expect(await groupAdmission(client as never, 'wsp', 'chn', 'usr_a')).toBe(true)
+  })
+
+  test('a revoked, expired or absent member is not admitted', async () => {
+    const client = standing([member('usr_b', 'revoked', false), member('usr_c', 'expired', false)])
+    expect(await groupAdmission(client as never, 'wsp', 'chn', 'usr_b')).toBe(false)
+    expect(await groupAdmission(client as never, 'wsp', 'chn', 'usr_c')).toBe(false)
+    expect(await groupAdmission(client as never, 'wsp', 'chn', 'usr_z')).toBe(false)
+  })
+
+  test('a refused read means no admission; a failed one stays unknown', async () => {
+    const refused = {
+      getGroupStanding: async () => {
+        throw new ApiClientError('Unavailable', 404, 'unavailable')
+      },
+    }
+    expect(await groupAdmission(refused as never, 'wsp', 'chn', 'usr_a')).toBe(false)
+    const failed = {
+      getGroupStanding: async () => {
+        throw new ApiClientError('Down', 503, 'unavailable')
+      },
+    }
+    expect(await groupAdmission(failed as never, 'wsp', 'chn', 'usr_a')).toBeNull()
   })
 })

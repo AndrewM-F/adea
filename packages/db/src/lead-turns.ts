@@ -113,7 +113,11 @@ async function lockAuthority(
     )
     .for('share')
   if (!workspace || !member) throw new Error('Lead turn unavailable')
-  if (
+  // Without workspace-wide `runtime.invoke` (a plain member), an effect is admitted only in a group
+  // the member is effectively admitted to: the group admission check below is then the authority.
+  // The turn runs as the member, on their own machine and payer, so the group grants them nothing of
+  // the workspace's runtime, accounts or memory beyond this one conversation.
+  const groupScopedOnly =
     requireAudienceMemberships &&
     !(
       await authorizeWorkspaceAction(
@@ -121,8 +125,6 @@ async function lockAuthority(
         { findMembership: async () => member }
       )
     ).allowed
-  )
-    throw new Error('Lead turn unavailable')
   const [channel] = await tx
     .select()
     .from(channels)
@@ -135,6 +137,7 @@ async function lockAuthority(
     )
     .for('update')
   if (!channel || channel.taskId) throw new Error('Lead turn unavailable')
+  if (groupScopedOnly && channel.kind !== 'group') throw new Error('Lead turn unavailable')
   // A conversation filed in a project (a topic, or a group made from one) follows that project's
   // visibility like every read and post of it: hidden reads as missing, read-only cannot act.
   if (channel.projectId) {

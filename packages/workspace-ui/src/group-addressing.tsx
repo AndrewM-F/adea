@@ -10,6 +10,7 @@ import {
   settledData,
   useAddressedTurnsQuery,
   useAddressTurnMutation,
+  useGroupAdmissionQuery,
   useCancelAddressedTurnMutation,
   useRefreshChannels,
   useSetGroupSelectionMutation,
@@ -41,7 +42,8 @@ import {
   addressedTurnFailure,
   addressingMode,
   audienceLabel,
-  canAskLeadToRun,
+  canAskGroupAgents,
+  roleAllowsGroupAgents,
   LEAD_RUN_NOT_PERMITTED_COPY,
   createAddressingQueue,
   FIRST_DISPATCH_REVISION,
@@ -64,6 +66,8 @@ import type {
   GroupRosterSaveRequest,
 } from './group-audience'
 import { GroupLeadTurnRun } from './group-lead-turn-run'
+import { NO_OWN_MACHINE_COPY, needsOwnMachine } from './machine-selection'
+import { settingsSectionHash } from './settings-section'
 
 // The manage dialog loads from the module that holds every group dialog, only once someone opens it.
 const GroupManageDialog = lazy(() =>
@@ -165,6 +169,15 @@ export type GroupAddressing = Readonly<{
     grants: GroupGrantActions
   }>
   setRecipients: (agentIds: readonly string[]) => void
+  /** Adds one of the group's Agents to whom the next message addresses (an @mention picked). */
+  addRecipient: (agentId: string) => void
+  /**
+   * Every addressed Agent takes its own turn (a group kept on the person's own machine), rather
+   * than only the group's lead. Such a group is managed from where it lives, not here.
+   */
+  everyAgentRuns: Accessor<boolean>
+  /** Whether an Agent keeps one memory across every chat it is in (one that lives with a provider). */
+  sharesMemory: (agentId: string) => boolean
   turns: Accessor<readonly ApiAddressedTurn[]>
   agentAvatar: (agentId: string) => string | undefined
   audience: Accessor<string>
@@ -173,6 +186,11 @@ export type GroupAddressing = Readonly<{
    * member list is read. The server re-checks on every request.
    */
   canRunLead: Accessor<boolean | null>
+  /**
+   * A member without `runtime.invoke` may ask, but has paired no machine of their own to run the
+   * turn (#388): nothing is addressed, and the picker offers to connect their computer.
+   */
+  needsOwnMachine: Accessor<boolean>
   /** What the addresser's own admitted turn runs against: the same client and scope as a 1:1 lead. */
   leadTurnHost: Readonly<{
     client: AgentHqApiClient
@@ -191,6 +209,8 @@ export function GroupAddressingController(props: {
   /** The newest root message sequence; a new message can supersede live turns, so it triggers a read. */
   latestSequence: number
   onReady: (value: GroupAddressing | undefined) => void
+  /** Called when an addressed Agent answers, so the transcript shows the answer. */
+  onTimelineChange?: () => void
   workspaceId: string
 }) {
   const workspaces = useWorkspaceListQuery(props.client)
@@ -250,15 +270,30 @@ export function GroupAddressingController(props: {
   )
   const [chosen, setChosen] = createSignal<readonly string[]>([])
   // A recipient who left the roster since it was chosen is not addressed.
+  const ownRole = () =>
+    settledData(membersQuery)?.members.find((member) => member.userId === props.currentUserId)?.role
+  // A plain member asks the group's Agents by being admitted to the group, which the standing says;
+  // an owner or admin never needs the read.
+  const admissionQuery = useGroupAdmissionQuery(
+    props.client,
+    () => props.workspaceId,
+    () => props.channel.id,
+    () => props.currentUserId,
+    { enabled: () => ownRole() !== undefined && !roleAllowsGroupAgents(ownRole()) }
+  )
   const canRunLead = createMemo(() =>
-    canAskLeadToRun(
-      settledData(membersQuery)?.members.find((member) => member.userId === props.currentUserId)
-        ?.role
-    )
+    canAskGroupAgents(ownRole(), settledData(admissionQuery) ?? null)
+  )
+  // A member's group turn runs only on a machine they paired; with none, it could only be refused.
+  const ownMachineMissing = createMemo(
+    () =>
+      canRunLead() === true &&
+      !roleAllowsGroupAgents(ownRole()) &&
+      needsOwnMachine(props.workspaceId)
   )
   const recipients = createMemo(() => {
     // A member who cannot ask the lead to run addresses no one, so nothing is recorded as "Not started".
-    if (canRunLead() === false) return []
+    if (canRunLead() === false || ownMachineMissing()) return []
     const present = new Set(roster().map(({ agentId }) => agentId))
     return chosen().filter((agentId) => present.has(agentId))
   })
@@ -327,6 +362,7 @@ export function GroupAddressingController(props: {
     agentAvatar: (agentId) => agentAvatarSrc(context().agents.get(agentId)),
     audience: () => audienceLabel(props.channel.visibility),
     canRunLead,
+    needsOwnMachine: ownMachineMissing,
     leadTurnHost: {
       get client() {
         return props.client
@@ -411,8 +447,20 @@ export function GroupAddressingController(props: {
     retry: queue.retry,
     roster,
     setRecipients: setChosen,
+    addRecipient: (agentId) =>
+      setChosen((current) => (current.includes(agentId) ? current : [...current, agentId])),
+    everyAgentRuns: () => props.channel.groupTurns === 'every_addressed_agent',
+    sharesMemory: (agentId) => context().agents.get(agentId)?.external?.sharedContext === true,
     turns,
   }
+
+  // An Agent's answer is published to the conversation when its turn settles: show it.
+  createEffect(
+    () => turns().filter((turn) => turn.state === 'responded').length,
+    (answered, previous) => {
+      if (previous !== undefined && answered > previous) props.onTimelineChange?.()
+    }
+  )
 
   // A new human message supersedes live turns in the same transaction as the post: read again.
   createEffect(
@@ -484,15 +532,28 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
           }}
         </For>
       </ul>
+      <For
+        each={props.addressing
+          .roster()
+          .filter(({ agentId }) => props.addressing.sharesMemory(agentId))}
+      >
+        {(agent) => (
+          <Text variant="caption" tone="muted" data-group-shared-memory="">
+            {agent.name ?? agent.label}: Shares one memory across chats
+          </Text>
+        )}
+      </For>
       <Text variant="caption" tone="muted">
         Audience: {props.addressing.audience()}
       </Text>
       <Text variant="caption" tone="muted" data-addressing-mode={props.addressing.mode().kind}>
         Next message: {props.addressing.mode().label}
       </Text>
-      <Button size="xs" variant="outline" onClick={() => setManaging(true)}>
-        Manage group
-      </Button>
+      <Show when={!props.addressing.everyAgentRuns()}>
+        <Button size="xs" variant="outline" onClick={() => setManaging(true)}>
+          Manage group
+        </Button>
+      </Show>
       <Show when={managing()}>
         <Loading fallback={null}>
           <GroupManageDialog
@@ -510,19 +571,43 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
   )
 }
 
+/** Opens Settings › Machines, where Add machine pairs this person's own computer. */
+function openOwnMachines() {
+  const hash = settingsSectionHash('machines')
+  if (globalThis.location && globalThis.location.hash !== hash) globalThis.location.hash = hash
+}
+
 /** Chooses who the next message addresses. Nothing is addressed unless an Agent is chosen here. */
 export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
   const addressing = () => props.addressing
   return (
     <section aria-label="Address Agents" class="flex flex-col gap-1.5 px-1 pt-3">
       <Show
-        when={addressing().roster().length && addressing().canRunLead() !== false}
+        when={
+          addressing().roster().length &&
+          addressing().canRunLead() !== false &&
+          !addressing().needsOwnMachine()
+        }
         fallback={
-          <Text variant="caption" tone="muted" role="status">
-            {addressing().roster().length
-              ? `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`
-              : 'No Agents are enlisted in this conversation, so nothing can be addressed.'}
-          </Text>
+          <Show
+            when={addressing().roster().length && addressing().needsOwnMachine()}
+            fallback={
+              <Text variant="caption" tone="muted" role="status">
+                {addressing().roster().length
+                  ? `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`
+                  : 'No Agents are enlisted in this conversation, so nothing can be addressed.'}
+              </Text>
+            }
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <Text variant="caption" tone="muted" role="status">
+                {NO_OWN_MACHINE_COPY}
+              </Text>
+              <Button size="xs" variant="outline" onClick={openOwnMachines}>
+                Connect your computer
+              </Button>
+            </div>
+          </Show>
         }
       >
         <div class="flex flex-wrap items-center gap-2">
@@ -546,8 +631,10 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
         <Text variant="caption" tone="muted" role="status">
           {addressing().mode().label}.{' '}
           {addressing().mode().kind === 'none'
-            ? 'Agents only answer when addressed.'
-            : 'Only the group’s lead runs turns today; other Agents are recorded as addressed and nothing starts for them.'}
+            ? 'Agents only answer when addressed. Pick them here or type @ and a name.'
+            : addressing().everyAgentRuns()
+              ? 'Each addressed Agent answers once, as itself.'
+              : 'Only the group’s lead runs turns today; other Agents are recorded as addressed and nothing starts for them.'}
         </Text>
       </Show>
       <Show when={addressing().failed()}>
@@ -665,9 +752,12 @@ function TurnRow(props: {
   const canCancel = () =>
     isLiveAddressedTurn(props.turn) &&
     props.addressing.currentUserId() === props.turn.addresserUserId
-  // Only the addresser holds the intent (the server sends it to nobody else), and only a live turn runs.
+  // Only the addresser holds the intent (the server sends it to nobody else), and only a live turn
+  // runs; a failed one keeps its controls, which say why and offer to try again.
   const ownLeadIntent = () =>
-    canCancel() && props.turn.dispatched ? props.turn.leadTurnIntentId : null
+    props.turn.dispatched && (isLiveAddressedTurn(props.turn) || props.turn.state === 'failed')
+      ? props.turn.leadTurnIntentId
+      : null
   return (
     <li class="flex flex-col gap-0.5" data-addressed-turn={props.turn.state}>
       <span class="flex flex-wrap items-center gap-2">

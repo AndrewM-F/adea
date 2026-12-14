@@ -5,6 +5,7 @@ import {
   findRuntimeNodeChallenge,
   listRuntimeNodesForUser,
   registerRuntimeNode,
+  runtimeNodeOwnerBySigningKey,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
@@ -12,8 +13,8 @@ import { runtimeNodeServiceIssuer } from '../../../../../../../server/runtime-no
 import { provideRequestDatabase } from '../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../server/effect/boundary'
+import { admitMachineRoute } from '../../../../../../../server/group-member-machine-route'
 import {
-  admitWorkspaceRoute,
   workspaceRouteCommandStep,
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
@@ -53,11 +54,33 @@ async function storedRelayKeyringText(controlPlaneWorkspaceId: string): Promise<
   }
 }
 
+/**
+ * Whether a member without `runtime.invoke` may pair this machine (#388): never one somebody else
+ * already paired, and only once the workspace has a verified keyring, so the machine can never be
+ * the keyring's anchor; a manager device still has to approve it before it takes any command.
+ */
+async function memberMayPair(
+  database: Parameters<typeof listRuntimeNodesForUser>[0],
+  workspaceId: string,
+  userId: string,
+  signingPublicKey: string
+): Promise<boolean> {
+  const owner = await runtimeNodeOwnerBySigningKey(database, workspaceId, signingPublicKey)
+  if (owner !== undefined && owner !== userId) return false
+  const scope = await controlPlaneScopeIds(database, { workspaceId })
+  if (!scope?.workspaceId) return false
+  const stored = await storedRelayKeyringText(scope.workspaceId)
+  const anchor = relayKeyringAnchor(await listRuntimeNodesForUser(database, workspaceId), stored)
+  return Boolean(anchor && (await verifiedStoredRelayKeyring(stored, anchor, scope.workspaceId)))
+}
+
 function post(request: Request, workspaceId: string) {
   return runWriteRequest(
     provideRequestDatabase(
       Effect.gen(function* () {
-        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+        // A member admitted to a group, without `runtime.invoke`, may pair a machine of their own:
+        // it serves only their own group turns (#388).
+        const { resolution, groupScoped } = yield* admitMachineRoute(request, workspaceId)
         const body = yield* Effect.promise(() => readJsonBody(request))
         const parsed = parseRuntimeNodeRegistration(body)
         if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
@@ -101,6 +124,12 @@ function post(request: Request, workspaceId: string) {
           })
         )
         if (!verified) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        if (groupScoped) {
+          const allowed = yield* Effect.promise(() =>
+            memberMayPair(database, workspaceId, resolution.principal.userId, signing!.publicKey)
+          )
+          if (!allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        }
 
         return yield* workspaceRouteCommandStep(resolution, async () => {
           const node = await registerRuntimeNode(database, {

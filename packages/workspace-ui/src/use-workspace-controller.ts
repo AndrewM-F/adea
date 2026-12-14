@@ -18,6 +18,7 @@ import {
   useCreateAgentMutation,
   useCreateDirectChannelMutation,
   useCreateDirectTopicMutation,
+  useCreateGroupMutation,
   useCreateProjectMutation,
   useCreateTaskMutation,
   useUpdateTaskMutation,
@@ -99,6 +100,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   const createProject = useCreateProjectMutation(client(), () => workspaceId() ?? '')
   const createDirect = useCreateDirectChannelMutation(client(), () => workspaceId() ?? '')
   const createDirectTopic = useCreateDirectTopicMutation(client(), () => workspaceId() ?? '')
+  const createGroup = useCreateGroupMutation(client(), () => workspaceId() ?? '')
   const createAgent = useCreateAgentMutation(client(), () => workspaceId() ?? '')
   const archiveAgent = useArchiveAgentMutation(client(), () => workspaceId() ?? '')
   const assignAgentProject = useAssignAgentProjectMutation(client(), () => workspaceId() ?? '')
@@ -351,6 +353,29 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
         idempotencyKey: topic.requestId,
         ...(topic.projectId ? { projectId: topic.projectId } : {}),
         title: topic.title,
+      })
+      if (!currentSelectionAuthority(authority)) return undefined
+      selectChannel(result.channel.id)
+      return result.channel
+    },
+    /**
+     * A new group with several of the workspace's own Agents (#388). Only a retry of this call (same
+     * request id) deduplicates. Resolves with the selected group, or nothing when the workspace
+     * changed while it was created.
+     */
+    startGroup: async (
+      agentIds: readonly string[],
+      group: Readonly<{ requestId: string; title: string }>
+    ) => {
+      const authority = selectionAuthority()
+      const home = workspaceId() ?? ''
+      const result = await createGroup.mutateAsync({
+        idempotencyKey: group.requestId,
+        selection: {
+          humans: [],
+          agents: agentIds.map((agentId) => ({ agentId, workspaceId: home })),
+        },
+        title: group.title,
       })
       if (!currentSelectionAuthority(authority)) return undefined
       selectChannel(result.channel.id)

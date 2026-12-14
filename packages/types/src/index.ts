@@ -136,6 +136,8 @@ export type AgentSummary = {
     state: 'pending' | 'ready' | 'revoked'
     webhookSet: boolean
     sharedContext: boolean
+    /** Whether the provider can take part in a group conversation (one answer per message). */
+    groups?: boolean
   }>
   avatarRef?: string
   characterRef?: string
@@ -411,6 +413,12 @@ export type ChannelSummary = Readonly<{
   id: string
   isPrimaryProjectChannel: boolean
   kind: 'project' | 'direct_agent' | 'group'
+  /**
+   * Who runs when a group message addresses Agents. `every_addressed_agent`: each addressed Agent
+   * takes its own turn (a group kept on the person's own machine). Absent: only the group's lead
+   * runs and other Agents are recorded as addressed.
+   */
+  groupTurns?: 'every_addressed_agent'
   lifecycleState: 'active' | 'archived'
   participants: readonly ConversationParticipantRef[]
   projectId?: string

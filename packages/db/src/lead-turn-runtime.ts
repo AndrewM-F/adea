@@ -833,7 +833,7 @@ export async function publishLeadTurnResult(
           intentId,
           { kind: 'user', userId: intent.actorUserId },
           true,
-          async (publicationTx, admitted) => {
+          async (publicationTx, admitted, trigger) => {
             const [row] = await publicationTx
               .select()
               .from(leadTurnRuntime)
@@ -895,6 +895,13 @@ export async function publishLeadTurnResult(
               )
               return row.publishedMessageId
             }
+            // In a group several people can ask agents at once, so an addressed turn's answer names
+            // the message it answers. Readers who cannot read that trigger get the reference
+            // redacted by the shared group history projection, never the trigger itself.
+            const replyToMessageId =
+              current && trigger.channelId === admitted.channelId && !trigger.deletedAt
+                ? trigger.id
+                : undefined
             const message = await createRuntimeResultMessage(
               publicationTx,
               workspaceId,
@@ -903,6 +910,7 @@ export async function publishLeadTurnResult(
               {
                 sender: { kind: 'agent', agentId: admitted.agentId },
                 ...body,
+                ...(replyToMessageId ? { replyToMessageId } : {}),
                 executionRef: row.executionId,
                 externalSessionRef: row.runtimeSessionId!,
                 idempotencyKey: `lead-result:${admitted.id}`,

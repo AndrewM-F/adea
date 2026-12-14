@@ -1,0 +1,299 @@
+// #388: a group on this machine with several Agents. Its @ list offers the group's own Agents and
+// picking one addresses it, the recipient picker says every addressed Agent answers, the roster says
+// which Agent keeps one memory across chats, and a new conversation can start as a group.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { ApiAddressedTurn } from '@adea-ai/api-client'
+import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { createMemo, createSignal } = await import('solid-js')
+const { MessageComposer } = await import('../../src/message-composer')
+const { GroupRecipientPicker, GroupRoster } = await import('../../src/group-addressing')
+const { groupMentionAgents, groupMentions } = await import('../../src/group-mentions')
+const { addressingMode, qualifyAgent, qualifyContext, turnPresentation } =
+  await import('../../src/addressed-turn-model')
+const { groupStartSubmission, newConversationGroupAgents } =
+  await import('../../src/new-conversation-model')
+const { until } = await import('./until')
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  dispose = undefined
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const HOME = 'wrk_home'
+const agent = (id: string, name: string, extra: Partial<AgentSummary> = {}) =>
+  ({ id, name, workspaceId: HOME, lifecycleState: 'active', ...extra }) as AgentSummary
+const octy = agent('octy', 'Octy', { isWorkspaceLead: true })
+const researcher = agent('researcher', 'Researcher')
+const grok = agent('grok', 'Grok Bot', {
+  external: {
+    provider: 'grok_bot',
+    state: 'ready',
+    webhookSet: true,
+    sharedContext: true,
+    groups: true,
+  },
+})
+const outsider = agent('outsider', 'Outsider')
+const agents = [octy, researcher, grok, outsider]
+
+const group = {
+  id: 'group-1',
+  kind: 'group',
+  groupTurns: 'every_addressed_agent',
+  lifecycleState: 'active',
+  participants: [
+    { kind: 'user', userId: 'me' },
+    { kind: 'agent', agentId: 'octy' },
+    { kind: 'agent', agentId: 'researcher' },
+    { kind: 'agent', agentId: 'grok' },
+  ],
+  title: 'Launch plan',
+  visibility: 'participants',
+  workspaceId: HOME,
+} as unknown as ChannelSummary
+
+describe('@mentions in a group', () => {
+  test("offer only the group's Agents and address only them, once each", () => {
+    expect(groupMentionAgents(group, agents).map(({ id }) => id)).toEqual([
+      'octy',
+      'researcher',
+      'grok',
+    ])
+    expect(
+      groupMentions(group, [
+        { kind: 'agent', agentId: 'grok' },
+        { kind: 'agent', agentId: 'outsider' },
+        { kind: 'user', userId: 'me' },
+        { kind: 'agent', agentId: 'grok' },
+        { kind: 'agent', agentId: 'octy' },
+      ])
+    ).toEqual(['grok', 'octy'])
+  })
+})
+
+/** A group's addressing as the controller hands it over, for this machine's own Home. */
+function fakeAddressing() {
+  const [chosen, setChosen] = createSignal<readonly string[]>([])
+  const context = qualifyContext(agents, [])
+  const roster = ['octy', 'researcher', 'grok'].map((id) => qualifyAgent(id, HOME, context))
+  const recipients = () => chosen()
+  const mode = createMemo(() => addressingMode(roster.filter((a) => chosen().includes(a.agentId))))
+  return {
+    roster: () => roster,
+    recipients,
+    setRecipients: setChosen,
+    addRecipient: (id: string) =>
+      setChosen((current) => (current.includes(id) ? current : [...current, id])),
+    mode,
+    canRunLead: () => true,
+    needsOwnMachine: () => false,
+    everyAgentRuns: () => true,
+    sharesMemory: (id: string) => id === 'grok',
+    humans: () => [{ key: 'me', label: 'You', self: true }],
+    agentAvatar: () => undefined,
+    audience: () => 'Participants only',
+    failed: () => false,
+    unavailable: () => false,
+    stale: () => false,
+    loaded: () => true,
+    complete: () => true,
+    refresh: () => undefined,
+  } as never as import('../../src/group-addressing').GroupAddressing & {
+    recipients: () => readonly string[]
+  }
+}
+
+describe('addressing a group on this machine', () => {
+  test('picking an Agent from the @ list addresses it, beside the picker', async () => {
+    const addressing = fakeAddressing()
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [draft, setDraft] = createSignal('')
+    dispose = render(
+      () => (
+        <>
+          <GroupRecipientPicker addressing={addressing} />
+          <MessageComposer
+            agents={groupMentionAgents(group, agents)}
+            artifacts={[]}
+            channelId="group-1"
+            draft={draft()}
+            onDraftChange={setDraft}
+            onMention={(picked) => addressing.addRecipient(picked.id)}
+            onSubmit={async () => undefined}
+          />
+        </>
+      ),
+      root
+    )
+    expect(root.textContent).toContain('No Agent addressed')
+    expect(root.textContent).toContain('Pick them here or type @ and a name.')
+    // Every Agent of the group is a choice; one outside it never is.
+    const toggles = () => [
+      ...root.querySelectorAll('[aria-label="Agents your next message addresses"] button'),
+    ]
+    expect(toggles().map((button) => button.textContent)).toEqual([
+      'Octy',
+      'Researcher',
+      'Grok Bot',
+    ])
+
+    const field = root.querySelector('textarea')!
+    for (const character of 'Ask @Gro') {
+      field.value += character
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, data: character }))
+    }
+    const suggestion = () =>
+      [...root.querySelectorAll('button')].find(
+        (button) => button.textContent?.includes('Grok Bot') && !toggles().includes(button)
+      )
+    await until(() => suggestion() !== undefined, 'the mention suggestion')
+    expect(
+      [...root.querySelectorAll('button')].some((button) => button.textContent === 'Outsider')
+    ).toBe(false)
+    suggestion()!.click()
+    await until(() => draft() === 'Ask @Grok Bot ', 'the picked mention')
+    expect(addressing.recipients()).toEqual(['grok'])
+    await until(() => root.textContent?.includes('Addressing Grok Bot') === true, 'the address')
+    expect(root.textContent).toContain('Each addressed Agent answers once, as itself.')
+    expect(root.textContent).not.toContain('Only the group’s lead runs turns')
+  })
+
+  test('a member with no machine of their own is offered to connect one, and addresses no one', () => {
+    const addressing = { ...fakeAddressing(), needsOwnMachine: () => true }
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(() => <GroupRecipientPicker addressing={addressing} />, root)
+    expect(root.textContent).toContain('Connect your computer to ask agents here.')
+    expect(root.querySelector('[aria-label="Agents your next message addresses"]')).toBeNull()
+    const connect = [...root.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Connect your computer'
+    )!
+    connect.click()
+    expect(globalThis.location.hash).toBe('#settings/machines')
+    globalThis.location.hash = ''
+  })
+
+  test("the roster names the group's Agents and the one that shares one memory, with no grant management", () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(() => <GroupRoster addressing={fakeAddressing()} />, root)
+    expect(root.textContent).toContain('Grok Bot: Shares one memory across chats')
+    expect(root.textContent).not.toContain('Researcher: Shares')
+    expect(root.textContent).not.toContain('Manage group')
+    // This machine's own Agents read by name alone, not as "Another workspace".
+    const labels = [...root.querySelectorAll('li[aria-label]')].map((item) =>
+      item.getAttribute('aria-label')
+    )
+    expect(labels).toEqual(['You', 'Octy', 'Researcher', 'Grok Bot'])
+  })
+})
+
+const turn = (extra: Partial<ApiAddressedTurn>) =>
+  ({
+    id: 't',
+    causalId: 't',
+    channelId: 'group-1',
+    triggerMessageId: 'm',
+    agentId: 'grok',
+    addressedLabel: `${HOME}:grok`,
+    addresserUserId: 'me',
+    dispatchRevision: 1,
+    parentTurnId: null,
+    depth: 0,
+    budget: { maxDepth: 0, maxTurns: 8 },
+    state: 'dispatching',
+    dispatched: true,
+    leadTurnIntentId: null,
+    responseMessageId: null,
+    createdAt: '',
+    updatedAt: '',
+    ...extra,
+  }) as ApiAddressedTurn
+
+describe('turn states', () => {
+  test('an external Agent reads as far as its message got, never as answered early', () => {
+    const external = (delivery: 'queued' | 'sent' | 'failed' | 'answered', failureCode = null) =>
+      turnPresentation(
+        turn({
+          state:
+            delivery === 'answered'
+              ? 'responded'
+              : delivery === 'failed'
+                ? 'failed'
+                : 'dispatching',
+          external: { delivery, failureCode, late: false },
+        })
+      )
+    expect(external('queued')).toMatchObject({ label: 'Sending', live: true })
+    expect(external('sent')).toMatchObject({
+      label: 'Sent',
+      detail: 'Sent. Waiting for an answer.',
+      live: true,
+    })
+    expect(external('answered')).toMatchObject({ label: 'Answered', tone: 'success' })
+    expect(
+      turnPresentation(
+        turn({
+          state: 'failed',
+          external: { delivery: 'failed', failureCode: 'RATE_LIMITED' as never, late: false },
+        })
+      )
+    ).toMatchObject({
+      label: 'Not delivered',
+      detail: 'Not delivered: the provider is limiting runs right now',
+    })
+  })
+
+  test("a Pi Agent's failed turn says so", () => {
+    expect(turnPresentation(turn({ state: 'failed', agentId: 'octy' }))).toMatchObject({
+      label: 'Failed',
+      live: false,
+    })
+  })
+})
+
+describe('starting a group from New conversation', () => {
+  test('offers only Agents that can join a group, and addresses them all', () => {
+    const unlinked = agent('old', 'Old Bot', {
+      external: {
+        provider: 'grok_bot',
+        state: 'revoked',
+        webhookSet: true,
+        sharedContext: true,
+        groups: true,
+      },
+    })
+    const noGroups = agent('solo', 'Solo Bot', {
+      external: { provider: 'grok_bot', state: 'ready', webhookSet: true, sharedContext: true },
+    })
+    expect(
+      newConversationGroupAgents([octy, researcher, grok, unlinked, noGroups]).map(({ id }) => id)
+    ).toEqual(['octy', 'researcher', 'grok'])
+    const submission = groupStartSubmission(
+      {
+        artifactIds: [],
+        bodyText: 'Plan @Grok Bot',
+        idempotencyKey: 'k',
+        mentions: [{ kind: 'agent', agentId: 'grok' }],
+      },
+      ['octy', 'grok', 'researcher']
+    )
+    expect(submission.idempotencyKey).toBe('k')
+    expect(submission.mentions).toEqual([
+      { kind: 'agent', agentId: 'octy' },
+      { kind: 'agent', agentId: 'grok' },
+      { kind: 'agent', agentId: 'researcher' },
+    ])
+  })
+})

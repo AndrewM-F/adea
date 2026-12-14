@@ -373,6 +373,52 @@ describe('chatting with a linked agent', () => {
     expect(context.hook.received).toHaveLength(2)
   })
 
+  test('one agent in two chats: each answer lands in the chat its message came from', async () => {
+    const context = setup()
+    const { agentId, channel } = await readyChat(context)
+    const topic = (
+      await context.call('POST', '/channels', {
+        kind: 'direct_agent',
+        agentId,
+        title: 'Release notes',
+      })
+    ).body.channel
+    expect(topic.id).not.toBe(channel.id)
+    await post(context, channel.id, 'msg-a', 'First chat')
+    await post(context, topic.id, 'msg-b', 'Second chat')
+    await context.settle()
+    const [toMain, toTopic] = [context.hook.received[1]!.body, context.hook.received[2]!.body]
+    expect(toMain.messageId).toBe('msg-a')
+    expect(toTopic.messageId).toBe('msg-b')
+    // Each chat is its own conversation to the provider, and each message carries its own claim.
+    expect(toMain.conversationRef).not.toBe(toTopic.conversationRef)
+    expect(toMain.claim).not.toBe(toTopic.claim)
+    // The second chat starts without the first chat's history.
+    expect(toTopic.recentHistory ?? []).toEqual([])
+
+    // Answered out of order: the topic's reply first.
+    await context.answer(toTopic.claim, 'Topic answer', 'r-b')
+    await context.answer(toMain.claim, 'Main answer', 'r-a')
+    await context.settle()
+    const read = async (id: string) =>
+      Promise.all(
+        (await context.call('GET', `/channels/${id}/messages?limit=10`)).body.messages.map(
+          async (message: any) => [
+            message.replyToMessageId ?? null,
+            await context.local.content.open(message.bodySealed),
+          ]
+        )
+      )
+    expect(await read(channel.id)).toEqual([
+      [null, 'First chat'],
+      ['msg-a', 'Main answer'],
+    ])
+    expect(await read(topic.id)).toEqual([
+      [null, 'Second chat'],
+      ['msg-b', 'Topic answer'],
+    ])
+  })
+
   test('unlinking stops replies and new messages, and keeps the chat', async () => {
     const context = setup()
     const { agentId, channel } = await readyChat(context)

@@ -41,6 +41,11 @@
       "development": "./src/external-agents.ts",
       "import": "./dist/external-agents.js"
     },
+    "./group-lead-context": {
+      "types": "./dist/group-lead-context.d.ts",
+      "development": "./src/group-lead-context.ts",
+      "import": "./dist/group-lead-context.js"
+    },
     "./relay-lead": {
       "types": "./dist/relay-lead.d.ts",
       "development": "./src/relay-lead.ts",

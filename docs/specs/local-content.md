@@ -331,6 +331,36 @@ file linked into place, which never replaces a key another process minted first)
 is refused unless it is exactly 32 bytes, and is remembered in memory per path
 while the file's identity (device, inode, size, mtime) is unchanged.
 
+## Group conversations and the workspace content key (#388)
+
+Group message bodies, prompts, answers and a group turn's `lead-context` are
+sealed under the same workspace content key versions as every other channel.
+There is no per-group key: every workspace member whose session was approved for
+the keyring can unwrap every version (fetching one's own wraps needs only
+`workspace.read`). A group turn's context is composed and sealed on the
+addresser's own session from the history that session already opened, so it
+holds only what the addresser could read; Adea never sees it.
+
+What keeps a removed group member out today is the server, not the key:
+
+- Every group read (history, search, replies, addressed-turn replay) is gated
+  on the reader's current group admission and join point, plus any history
+  sharing grant, and redacts references to messages outside that window.
+- Every group write and every group agent turn re-checks the actor's admission
+  at decision time, and a late result is published only after the publication
+  re-checks (actor admission, the agent's retained grant binding) pass; a result
+  that fails them is held, never published.
+
+The limitation: removing someone from a group who stays in the workspace does
+not rotate the content key. They keep the key versions they already held, so
+sealed bodies they copied before removal stay readable to them, and any sealed
+group body they obtain later outside Adea's read gates (a leaked export, a
+compromised server) would open with a key they hold. A new content-key version
+starts only on a keyring revocation or after 30 days (see "Manager device relay
+state" above), and it is wrapped again for every approved recipient still in the
+keyring, group or not. Per-group keys, or rotation on group removal, are not
+implemented and need their own reviewed design.
+
 ## Cloud boundary
 
 The cloud holds `ContentRef` metadata only: identity, digest, policies and

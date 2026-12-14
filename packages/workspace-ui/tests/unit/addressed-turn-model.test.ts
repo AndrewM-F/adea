@@ -8,7 +8,8 @@ import {
   addressingKey,
   addressingMode,
   audienceLabel,
-  canAskLeadToRun,
+  canAskGroupAgents,
+  roleAllowsGroupAgents,
   createAddressingQueue,
   LEAD_RUN_NOT_PERMITTED_COPY,
   groupParticipants,
@@ -209,12 +210,22 @@ describe('failure copy', () => {
     )
   })
 
-  test('only owners and admins may ask the lead to run; an unread role is unknown', () => {
-    expect(canAskLeadToRun('owner')).toBe(true)
-    expect(canAskLeadToRun('admin')).toBe(true)
-    expect(canAskLeadToRun('member')).toBe(false)
-    expect(canAskLeadToRun('guest')).toBe(false)
-    expect(canAskLeadToRun(undefined)).toBeNull()
+  test('owners, admins and people admitted to the group may ask its Agents; others may not', () => {
+    expect(canAskGroupAgents('owner', undefined)).toBe(true)
+    expect(canAskGroupAgents('admin', false)).toBe(true)
+    // A plain member admitted to the group asks as themselves (#388).
+    expect(canAskGroupAgents('member', true)).toBe(true)
+    expect(canAskGroupAgents('guest', true)).toBe(true)
+    // Not admitted, revoked or expired: the standing says false.
+    expect(canAskGroupAgents('member', false)).toBe(false)
+    expect(canAskGroupAgents('guest', false)).toBe(false)
+    // Unknown until the role and, for a plain member, the standing have answered.
+    expect(canAskGroupAgents('member', null)).toBeNull()
+    expect(canAskGroupAgents('member', undefined)).toBeNull()
+    expect(canAskGroupAgents(undefined, false)).toBeNull()
+    expect(roleAllowsGroupAgents('owner')).toBe(true)
+    expect(roleAllowsGroupAgents('member')).toBe(false)
+    expect(roleAllowsGroupAgents(undefined)).toBe(false)
   })
 
   test('an unavailable answer discloses nothing about why', () => {

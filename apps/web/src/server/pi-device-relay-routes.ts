@@ -4,6 +4,9 @@ import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   controlPlaneScopeIds,
   findWorkspaceMembershipAndScope,
+  groupMemberLeadTurn,
+  holdsRuntimeInvoke,
+  runtimeNodeOwner,
   resolveDesktopSessionWithMembershipAndScope,
   retainLeadPublicationRefusal,
   listRuntimeNodesForUser,
@@ -36,12 +39,12 @@ import { RequestAuthority } from './effect/request-authority'
 import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
 import { RequestDatabase, requestDatabaseOpener } from './effect/database'
 import {
-  admitWorkspaceRoute,
   type WorkspaceRouteGuardRefused,
   WorkspaceRouteInvalidRequest,
   type WorkspaceRouteUnauthenticated,
   WorkspaceRouteUnavailable,
 } from './effect/workspace-route'
+import { admitMachineRoute } from './group-member-machine-route'
 import { leadIntentEvidence, readFenceEnvelope } from './lead-product-reader'
 import { leadTurnDependencies } from './lead-turn-composition'
 import { createLeadTurnProduct } from './lead-turn-product'
@@ -170,12 +173,13 @@ export const handlePiDeviceRelayEnvelopeProgram = (
   dependencies: RelayRouteDependencies = {}
 ): Effect.Effect<Response, RelayFailure, RequestAuthority | RequestDatabase> =>
   Effect.gen(function* () {
-    const resolution = yield* admitWorkspaceRoute(
-      request,
-      'runtime.invoke',
-      params.workspaceId,
-      UUID.test(params.workspaceId) && UUID.test(params.runtimeNodeId)
-    )
+    const pathIsValid = UUID.test(params.workspaceId) && UUID.test(params.runtimeNodeId)
+    // A member without `runtime.invoke` is let through only to a machine of their own, and only
+    // while they are admitted to a group of the workspace, whose agents they may ask (#388). The
+    // command is sealed, so Adea cannot see which turn it carries: the lead-turn routes, which
+    // hand out and record each turn, check the turn itself.
+    const admitted = yield* admitMachineRoute(request, params.workspaceId, pathIsValid)
+    const { resolution } = admitted
     const namespace = yield* relayNamespace(dependencies)
     const envelope = yield* Effect.promise(() => readBody(request))
     const fields = envelope === null ? null : routingFields(envelope)
@@ -195,6 +199,15 @@ export const handlePiDeviceRelayEnvelopeProgram = (
       )
     )
     if (read === null) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    const reachable = yield* Effect.promise(() =>
+      relayMachineAllowed(
+        database,
+        { resolution, ...(admitted.groupScoped ? { groupScoped: true as const } : {}) },
+        params.workspaceId,
+        { runtimeNodeId: params.runtimeNodeId }
+      )
+    )
+    if (!reachable) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     const node = read.node
     const targetDeviceId = node.controlPlaneRuntimeNodeRefId
     if (
@@ -457,7 +470,20 @@ export type RelayAccess = Readonly<{
    * Undefined only for an access a caller built itself; the second check then reads it itself.
    */
   membership?: WorkspaceMembership
+  /**
+   * The member lacks `runtime.invoke` and was let through by the route's group-scoped check
+   * (adea-ai/adea#388): they may drive only their own group turn, on a machine they own.
+   */
+  groupScoped?: true
 }>
+
+/**
+ * The narrow way onto a `runtime.invoke` relay route for a workspace member who lacks it: the
+ * route's own check that the request is about the member's own turn in a group they are admitted
+ * to (see `group-member-relay.ts` in the database package). It runs only after the permission was
+ * refused, and only for a member of the workspace.
+ */
+export type RelayGroupMemberCheck = (database: AgentHqDatabase, userId: string) => Promise<boolean>
 
 /**
  * Checks that the signed-in member holds the permission, and finds its relay. Running work needs
@@ -469,7 +495,8 @@ export async function relayAccess(
   workspaceId: string,
   dependencies: RelayRouteDependencies,
   ports: Readonly<{ openDatabase: () => AgentHqDatabase; environment: RuntimeEnvironment }>,
-  permission: 'runtime.invoke' | 'workspace.read' = 'runtime.invoke'
+  permission: 'runtime.invoke' | 'workspace.read' = 'runtime.invoke',
+  groupMember?: RelayGroupMemberCheck
 ): Promise<Response | RelayAccess> {
   const { openDatabase, environment } = ports
   const rejected = guardDesktopWorkspaceRequest(request, environment)
@@ -495,15 +522,21 @@ export async function relayAccess(
   const { membership, scope } =
     companion.for(resolution.principal) ??
     (await findWorkspaceMembershipAndScope(database, workspaceId, resolution.principal))
-  if (
-    !(
-      await authorizeWorkspace(resolution.principal, permission, workspaceId, {
-        database,
-        membership,
-      })
-    ).allowed
-  )
-    return workspaceUnavailableResponse(request)
+  const allowed = (
+    await authorizeWorkspace(resolution.principal, permission, workspaceId, {
+      database,
+      membership,
+    })
+  ).allowed
+  // Without the permission, a member passes only the route's own group-scoped check (#388).
+  const groupScoped =
+    !allowed &&
+    permission === 'runtime.invoke' &&
+    groupMember !== undefined &&
+    membership !== null &&
+    membership !== undefined &&
+    (await groupMember(database, resolution.principal.userId))
+  if (!allowed && !groupScoped) return workspaceUnavailableResponse(request)
   const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
   if (!namespace) return workspaceUnavailableResponse(request, 503)
   if (!scope) return workspaceUnavailableResponse(request)
@@ -515,6 +548,7 @@ export async function relayAccess(
     principalId: `user:${resolution.principal.userId}`,
     adeaWorkspaceId: workspaceId,
     membership,
+    ...(groupScoped ? { groupScoped: true as const } : {}),
   }
 }
 
@@ -527,13 +561,21 @@ const relayAccessRoute = (
   request: Request,
   workspaceId: string,
   dependencies: RelayRouteDependencies,
-  permission: 'runtime.invoke' | 'workspace.read' = 'runtime.invoke'
+  permission: 'runtime.invoke' | 'workspace.read' = 'runtime.invoke',
+  groupMember?: RelayGroupMemberCheck
 ) =>
   Effect.gen(function* () {
     const openDatabase = yield* provideRequestDatabase(requestDatabaseOpener)
     const { environment } = yield* RuntimeConfig
     return yield* Effect.promise(() =>
-      relayAccess(request, workspaceId, dependencies, { openDatabase, environment }, permission)
+      relayAccess(
+        request,
+        workspaceId,
+        dependencies,
+        { openDatabase, environment },
+        permission,
+        groupMember
+      )
     )
   }).pipe(
     Effect.flatMap((access) =>
@@ -1059,7 +1101,13 @@ export const handlePiDeviceRelayLeadIntentProgram = (
   dependencies: RelayRouteDependencies & Readonly<{ now?: () => number }> = {}
 ): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
   Effect.gen(function* () {
-    const access = yield* relayAccessRoute(request, params.workspaceId, dependencies)
+    const access = yield* relayAccessRoute(
+      request,
+      params.workspaceId,
+      dependencies,
+      'runtime.invoke',
+      groupMemberTurn(params)
+    )
     if (!UUID.test(params.intentId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     const database = yield* (yield* RequestDatabase).client
     const handover = yield* Effect.promise(() =>
@@ -1114,6 +1162,34 @@ export function handlePiDeviceRelayLeadIntent(
   )
 }
 
+/**
+ * The group-scoped check of the lead-turn relay routes: the intent is the member's own, in a
+ * group they are admitted to now (#388).
+ */
+const groupMemberTurn =
+  (params: Readonly<{ workspaceId: string; intentId: string }>): RelayGroupMemberCheck =>
+  (database, userId) =>
+    UUID.test(params.intentId)
+      ? groupMemberLeadTurn(database, params.workspaceId, params.intentId, userId)
+      : Promise.resolve(false)
+
+/**
+ * Whether this access may reach the machine: a member let in by the group-scoped check reaches
+ * only a paired machine they own, and a machine whose owner lacks `runtime.invoke` serves only
+ * that owner. Any other member reaches any paired machine of the workspace, as before.
+ */
+async function relayMachineAllowed(
+  database: AgentHqDatabase,
+  access: Pick<RelayAccess, 'groupScoped' | 'resolution'>,
+  workspaceId: string,
+  machine: Readonly<{ runtimeNodeId: string } | { deviceId: string }>
+): Promise<boolean> {
+  const userId = access.resolution.principal.userId
+  const owner = await runtimeNodeOwner(database, workspaceId, machine)
+  if (access.groupScoped) return owner === userId
+  return owner === undefined || owner === userId || holdsRuntimeInvoke(database, workspaceId, owner)
+}
+
 /** The repository's refusals of an intent that is not current evidence. */
 const LEAD_TURN_REFUSALS = new Set(['Lead turn version conflict', 'Lead turn unavailable'])
 
@@ -1151,7 +1227,13 @@ export const handleLeadTurnRelayProgram = (
   dependencies: RelayRouteDependencies & Readonly<{ now?: () => number }> = {}
 ): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
   Effect.gen(function* () {
-    const access = yield* relayAccessRoute(request, params.workspaceId, dependencies)
+    const access = yield* relayAccessRoute(
+      request,
+      params.workspaceId,
+      dependencies,
+      'runtime.invoke',
+      groupMemberTurn(params)
+    )
     const operation = RELAY_LEAD_TURN_STEPS.find((step) => step === params.step)
     if (!operation || !UUID.test(params.intentId))
       return yield* Effect.fail(new WorkspaceRouteUnavailable())
@@ -1197,6 +1279,18 @@ export const handleLeadTurnRelayProgram = (
     if (bound?.runtimeNodeRefId && bound.runtimeNodeRefId !== attested.deviceId)
       return workspaceJsonResponse(
         { code: 'LEAD_TURN_MACHINE_MISMATCH' },
+        access.resolution,
+        request,
+        { status: 409 }
+      )
+    // A member's group turn runs only on a machine they own, and a machine a member paired serves
+    // only that member's own turns (#388).
+    const machineAllowed = yield* Effect.promise(() =>
+      relayMachineAllowed(database, access, params.workspaceId, { deviceId: attested.deviceId })
+    )
+    if (!machineAllowed)
+      return workspaceJsonResponse(
+        { code: 'LEAD_TURN_MACHINE_NOT_PERMITTED' },
         access.resolution,
         request,
         { status: 409 }

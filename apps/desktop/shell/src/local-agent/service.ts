@@ -72,7 +72,13 @@ import {
   type StoredLeadTurn,
   type StoredMessage,
 } from './store'
-import { composeAgentInstructions, composeTurnPrompt, type TurnPromptMessage } from './turn-prompt'
+import {
+  composeAgentInstructions,
+  composeGroupContext,
+  composeTurnPrompt,
+  type TurnPromptGroup,
+  type TurnPromptMessage,
+} from './turn-prompt'
 
 type Json = Record<string, unknown>
 const isRecord = (value: unknown): value is Json =>
@@ -173,6 +179,10 @@ const INTENT_LIFETIME_MS = MAX_RELAY_INTENT_LIFETIME_MS
 const CKV = 1
 const MESSAGE_FIELDS = new Set(['body', 'prompt'])
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
+/** Agents one group message may address at once. */
+const GROUP_ADDRESS_MAX = 8
+/** Agents one group on this machine may hold. */
+const GROUP_AGENTS_MAX = 16
 // Request paths are resolved against a reserved `.invalid` host (RFC 2606) only to split path and
 // query; nothing is dialled. Built, not written out, so the shell origin gates see that.
 const LOCAL_PATH_BASE = ['http', 'local.invalid'].join('://')
@@ -198,8 +208,14 @@ function uuidFrom(label: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-const messageSummary = (workspaceId: string, message: StoredMessage): MessageSummary => ({
+const messageSummary = (
+  workspaceId: string,
+  message: StoredMessage,
+  addressed = false
+): MessageSummary => ({
   artifactIds: [],
+  // The person's own group message that named whom it addressed: its turns can be read.
+  ...(addressed ? { hasGroupAddressRequest: true as const } : {}),
   ...(message.bodySealed ? { bodySealed: message.bodySealed } : {}),
   ...(message.bodyStatus ? { bodyStatus: message.bodyStatus } : {}),
   channelId: message.channelId,
@@ -268,6 +284,43 @@ function isSettledTurnState(state: unknown): boolean {
   return state === 'completed' || state === 'failed' || state === 'cancelled'
 }
 
+/** The one dispatch revision a group message has for each agent: a message addresses once. */
+const GROUP_DISPATCH_REVISION = 1
+
+/** The id of one agent's turn for one group message, as the shared group UI names it. */
+const addressedTurnId = (messageId: string, agentId: string) =>
+  `turn:${messageId}:${agentId}:${GROUP_DISPATCH_REVISION}`
+
+/** The delivery key of one group message to one agent that lives with a provider. */
+const groupDeliveryKey = (messageId: string, agentId: string) =>
+  `group:${createHash('sha256').update(`${messageId}\u0000${agentId}`).digest('hex').slice(0, 40)}`
+
+/** What one agent's turn for one group message is, as the shared group UI reads it. */
+type AddressedTurnView = Readonly<{
+  id: string
+  causalId: string
+  channelId: string
+  triggerMessageId: string
+  agentId: string
+  addressedLabel: string
+  addresserUserId: string
+  dispatchRevision: number
+  parentTurnId: null
+  depth: number
+  budget: Readonly<{ maxDepth: number; maxTurns: number }>
+  state: 'claimed' | 'dispatching' | 'responded' | 'cancelled' | 'failed'
+  dispatched: boolean
+  leadTurnIntentId: string | null
+  responseMessageId: string | null
+  external?: Readonly<{
+    delivery: 'queued' | 'sent' | 'failed' | 'answered' | 'cancelled'
+    failureCode: string | null
+    late: boolean
+  }>
+  createdAt: string
+  updatedAt: string
+}>
+
 export function createLocalAgent(options: LocalAgentOptions) {
   const { store } = options
   const projectConversations = createProjectConversations(store)
@@ -313,14 +366,30 @@ export function createLocalAgent(options: LocalAgentOptions) {
             beforeSequence: message.sequence,
             limit: TURN_HISTORY_MESSAGES,
           })
-          const entries: { role: 'person' | 'agent'; text: string }[] = []
+          // A group's history names who said what: several agents answer there.
+          const inGroup = store.channel(channelId)?.kind === 'group'
+          const entries: { role: 'person' | 'agent'; text: string; author?: string }[] = []
           for (const entry of page.messages) {
             if (entry.deleted || !entry.bodySealed) continue
             const text = await openedText(entry.bodySealed)
             if (text)
-              entries.push({ role: entry.sender.kind === 'agent' ? 'agent' : 'person', text })
+              entries.push({
+                role: entry.sender.kind === 'agent' ? 'agent' : 'person',
+                text,
+                ...(inGroup ? { author: authorName(entry) } : {}),
+              })
           }
           return entries
+        },
+        group: (channelId, messageId) => {
+          const channel = store.channel(channelId)
+          if (channel?.kind !== 'group') return undefined
+          const context = groupOf(channel, messageId ? store.messageAddress(messageId) : undefined)
+          return {
+            title: context.title,
+            participants: context.agents,
+            addressed: context.addressed,
+          }
         },
         appendReply: async (delivery, text, replyId) => {
           if (!delivery.channelId) return
@@ -579,6 +648,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
               state: link.state,
               webhookSet: link.webhookSet,
               sharedContext: link.capabilities.sharedContext,
+              groups: link.capabilities.groups,
             },
           }
         : {}),
@@ -622,6 +692,161 @@ export function createLocalAgent(options: LocalAgentOptions) {
       : { id: leadAgentId(), name: 'Octy', roleSummary: null, isLead: true }
   }
 
+  /** An agent of this machine by id, as a turn introduces it; undefined for one it does not keep. */
+  const agentNamed = (agentId: string) => {
+    if (agentId === leadAgentId())
+      return { id: agentId, name: 'Octy', roleSummary: null, isLead: true }
+    const agent = store.agent(agentId)
+    return agent
+      ? { id: agent.id, name: agent.name, roleSummary: agent.roleSummary, isLead: false }
+      : undefined
+  }
+
+  /** The agent a turn is for: a group turn names its own; a direct one is its channel's agent's. */
+  const agentOfTurn = (turn: Pick<StoredLeadTurn, 'agentId'>, channel?: StoredChannel) =>
+    (turn.agentId ? agentNamed(turn.agentId) : undefined) ??
+    (channel ? agentOfChannel(channel) : agentNamed(leadAgentId())!)
+
+  /** Who said a message, by display name: the owner reads "Person", an agent its own name. */
+  const authorName = (message: Pick<StoredMessage, 'sender'>) =>
+    message.sender.kind === 'agent'
+      ? (agentNamed(message.sender.agentId)?.name ?? 'An agent')
+      : 'Person'
+
+  /**
+   * The people in a conversation besides its agents. A conversation on this machine has only its
+   * owner, so this is always the owner today; a group that let anyone else in would list them here.
+   */
+  const humansOf = (_channel: StoredChannel): readonly string[] => [userId()]
+
+  /**
+   * Whether a turn is given its agent's own memory. That memory is what the owner told the agent,
+   * so it goes wherever only the owner reads the answer: a direct chat, or a group whose only person
+   * is the owner (every group on this machine). A group with anyone else in it would show those
+   * facts to them, so there it is left out. This is the one place that decides it.
+   */
+  const memoryApplies = (channel: StoredChannel) =>
+    humansOf(channel).every((human) => human === userId())
+
+  /** Whether an agent may be in a group here, and if not, why. */
+  function groupAgentRefusal(agentId: unknown): string | undefined {
+    if (typeof agentId !== 'string') return 'agent_unknown'
+    if (agentId === leadAgentId()) return undefined
+    if (store.agent(agentId)?.lifecycleState !== 'active') return 'agent_unknown'
+    const link = external?.view(agentId)
+    // An agent that lives with a provider joins a group only when its provider can take part in one.
+    if (link && (link.state === 'revoked' || !link.capabilities.groups)) return 'agent_unavailable'
+    return undefined
+  }
+
+  /** A group's name, its agents' names, and the names of the agents a message addressed. */
+  const nameOf = (agentId: string) => agentNamed(agentId)?.name ?? 'An agent'
+  function groupOf(channel: StoredChannel, addressed: readonly string[] | undefined) {
+    return {
+      title: channel.title,
+      agents: store.channelAgents(channel.id).map(nameOf),
+      addressed: (addressed ?? []).map(nameOf),
+    } satisfies TurnPromptGroup
+  }
+
+  /** The intent id of one agent's turn for one group message: the same on every retry. */
+  const groupIntentId = (messageId: string, agentId: string) =>
+    uuidFrom(`group-turn:${localWorkspace()}:${messageId}:${agentId}`)
+
+  /** What became of one agent's turn for one group message; undefined when none was taken. */
+  function addressedTurn(
+    workspaceId: string,
+    message: StoredMessage,
+    agentId: string
+  ): AddressedTurnView | undefined {
+    const common = {
+      id: addressedTurnId(message.id, agentId),
+      causalId: addressedTurnId(message.id, agentId),
+      channelId: message.channelId,
+      triggerMessageId: message.id,
+      agentId,
+      addressedLabel: `${workspaceId}:${agentId}`,
+      addresserUserId: userId(),
+      dispatchRevision: GROUP_DISPATCH_REVISION,
+      parentTurnId: null,
+      depth: 0,
+      budget: { maxDepth: 0, maxTurns: GROUP_ADDRESS_MAX },
+      dispatched: true,
+      createdAt: message.createdAt,
+    }
+    const delivery = store.externalDelivery(groupDeliveryKey(message.id, agentId))
+    if (delivery) {
+      const reply =
+        delivery.state === 'answered'
+          ? store.agentReply(message.channelId, message.id, agentId)
+          : undefined
+      return {
+        ...common,
+        state:
+          delivery.state === 'answered'
+            ? 'responded'
+            : delivery.state === 'failed'
+              ? 'failed'
+              : delivery.state === 'cancelled'
+                ? 'cancelled'
+                : 'dispatching',
+        leadTurnIntentId: null,
+        responseMessageId: reply?.id ?? null,
+        external: {
+          delivery: delivery.state,
+          failureCode: delivery.failureCode,
+          late: delivery.late,
+        },
+        updatedAt: delivery.updatedAt,
+      }
+    }
+    const turn = store.leadTurn(groupIntentId(message.id, agentId))
+    if (!turn) return undefined
+    const status = turn.status
+    const published =
+      typeof status.publishedMessageId === 'string' ? status.publishedMessageId : null
+    return {
+      ...common,
+      state:
+        status.state === 'completed'
+          ? 'responded'
+          : status.state === 'failed'
+            ? 'failed'
+            : status.state === 'cancelled'
+              ? 'cancelled'
+              : typeof status.dispatchId === 'string'
+                ? 'dispatching'
+                : 'claimed',
+      leadTurnIntentId: turn.intentId,
+      responseMessageId: published,
+      updatedAt: typeof status.updatedAt === 'string' ? status.updatedAt : turn.admittedAt,
+    }
+  }
+
+  /** The receipt of a group message's address, in the order it named the agents. */
+  function groupAddressReceipt(workspaceId: string, message: StoredMessage) {
+    const agentIds = store.messageAddress(message.id)
+    if (!agentIds) return null
+    return {
+      schemaVersion: 'group-address/v1' as const,
+      outcomes: agentIds.map((agentId) => {
+        const turn = addressedTurn(workspaceId, message, agentId)
+        return turn
+          ? { agentId, status: 'admitted' as const, turnId: turn.id }
+          : { agentId, status: 'unavailable' as const }
+      }),
+    }
+  }
+
+  /** A group's turns, in the order they were taken: by message, then as the message named them. */
+  function groupTurns(workspaceId: string, channel: StoredChannel): AddressedTurnView[] {
+    return store.channelAddresses(channel.id).flatMap(({ messageId, agentIds }) => {
+      const message = store.message(messageId)
+      if (!message) return []
+      return agentIds.flatMap((agentId) => addressedTurn(workspaceId, message, agentId) ?? [])
+    })
+  }
+
   const channelSummary = (workspaceId: string, channel: StoredChannel): ChannelSummary => {
     const binding = channel.kind === 'project' ? store.projectChannelBinding(channel.id) : undefined
     return {
@@ -632,9 +857,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
       ...(binding ? { projectId: binding.projectId } : {}),
       kind: channel.kind,
       lifecycleState: channel.lifecycleState,
+      // A group here runs every agent its message addresses, each as itself.
+      ...(channel.kind === 'group' ? { groupTurns: 'every_addressed_agent' as const } : {}),
       participants: [
-        { kind: 'user', userId: userId() },
-        ...(channel.agentId ? [{ kind: 'agent' as const, agentId: channel.agentId }] : []),
+        ...humansOf(channel).map((human) => ({ kind: 'user' as const, userId: human })),
+        ...(channel.kind === 'group'
+          ? store.channelAgents(channel.id).map((agentId) => ({ kind: 'agent' as const, agentId }))
+          : channel.agentId
+            ? [{ kind: 'agent' as const, agentId: channel.agentId }]
+            : []),
       ],
       sortOrder: channel.sortOrder,
       title: channel.title,
@@ -713,8 +944,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (turn.promptSealed) return { promptSealed: turn.promptSealed, delivery: turn.delivery ?? {} }
     const text = await openedText(message.bodySealed)
     if (text === undefined) return refuse(409, 'prompt_unreadable')
-    const agent = agentOfChannel(channel)
-    const memory = await agentMemoryTexts(agent.id)
+    const agent = agentOfTurn(turn, channel)
+    const memory = memoryApplies(channel) ? await agentMemoryTexts(agent.id) : []
+    // In a group the agent is one of several, and the person addressed this message to some of them.
+    const group =
+      channel.kind === 'group' ? groupOf(channel, store.messageAddress(message.id)) : undefined
     // A host that does not answer what it takes is read as an older one.
     const keepsSessions = await Promise.resolve()
       .then(() => host.lead.device())
@@ -724,7 +958,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
       )
     let kept: StoredLeadTurn | undefined
     if (keepsSessions) {
-      const instructions = composeAgentInstructions({ agent, memory })
+      const instructions =
+        [
+          composeAgentInstructions({ agent, memory }),
+          group ? await groupContextSince(turn, channel, message, agent.id, group) : undefined,
+        ]
+          .filter(Boolean)
+          .join('\n\n') || undefined
       const sealedContext = instructions
         ? await contentOf(host).sealField(
             message.id,
@@ -732,8 +972,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
             JSON.stringify({ schemaVersion: 'lead-context/v1', instructions })
           )
         : undefined
+      // A group is one session per agent: its agents never share one, nor one with a direct chat.
       const conversationRef = `conv_${createHash('sha256')
-        .update(`adea-conversation:${localWorkspace()}:${channel.id}`)
+        .update(`adea-conversation:${localWorkspace()}:${channel.id}${group ? `:${agent.id}` : ''}`)
         .digest('hex')}`
       kept = store.keepLeadTurnPrompt(turn.intentId, message.bodySealed, {
         ...(await hostPrompt(message.bodySealed, host)),
@@ -764,10 +1005,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
         if (item.deleted || !item.bodySealed) continue
         const said = await openedText(item.bodySealed)
         if (said === undefined) continue
-        history.push({ author: item.sender.kind === 'user' ? 'person' : 'agent', text: said })
+        history.push({
+          author: item.sender.kind === 'user' ? 'person' : 'agent',
+          ...(group ? { authorName: authorName(item) } : {}),
+          text: said,
+        })
       }
       const prompt = composeTurnPrompt({
         agent,
+        ...(group ? { group } : {}),
         conversationTitle: channel.title,
         memory,
         history,
@@ -789,6 +1035,49 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
     if (!kept?.promptSealed) return refuse(404, 'not_found')
     return { promptSealed: kept.promptSealed, delivery: kept.delivery ?? {} }
+  }
+
+  /**
+   * What a group turn's agent is told beside its message, for a host that keeps its session: the
+   * group, and what was said there since the agent's last turn in it (its session holds the rest,
+   * and its own answers). Only this group's messages, never another conversation's.
+   */
+  async function groupContextSince(
+    turn: StoredLeadTurn,
+    channel: StoredChannel,
+    message: StoredMessage,
+    agentId: string,
+    group: TurnPromptGroup
+  ): Promise<string> {
+    const earlier = store
+      .channelLeadTurns(channel.id, TURN_HISTORY_MESSAGES)
+      .filter((entry) => entry.agentId === agentId && entry.intentId !== turn.intentId)
+      .map((entry) => store.message(entry.messageId)?.sequence ?? 0)
+      .filter((sequence) => sequence < message.sequence)
+    const since = earlier.length ? Math.max(...earlier) : 0
+    const page = store.listMessages(channel.id, {
+      beforeSequence: message.sequence,
+      limit: TURN_HISTORY_MESSAGES,
+    })
+    const said: TurnPromptMessage[] = []
+    for (const item of page.messages) {
+      if (item.sequence <= since || item.deleted || !item.bodySealed) continue
+      // The agent's own answers are in its session already.
+      if (since && item.sender.kind === 'agent' && item.sender.agentId === agentId) continue
+      const text = await openedText(item.bodySealed)
+      if (text === undefined) continue
+      said.push({
+        author: item.sender.kind === 'user' ? 'person' : 'agent',
+        authorName: authorName(item),
+        text,
+      })
+    }
+    return composeGroupContext({
+      agent: agentNamed(agentId)!,
+      group,
+      since: said,
+      returning: since > 0,
+    })
   }
 
   /**
@@ -912,11 +1201,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return store.appendMessage({
       id: crypto.randomUUID(),
       channelId: turn.channelId,
-      // The answer is the conversation's agent's: a named agent's chat is answered as that agent.
-      sender: { kind: 'agent', agentId: channel ? agentOfChannel(channel).id : leadAgentId() },
+      // The answer is the turn's agent's: a named agent's chat is answered as that agent, and in a
+      // group each addressed agent answers as itself.
+      sender: { kind: 'agent', agentId: agentOfTurn(turn, channel).id },
       ...body,
       mentions: [],
-      replyToMessageId: null,
+      // In a group, the answer names the person's message it answers.
+      replyToMessageId: turn.agentId ? turn.messageId : null,
       threadRootMessageId: null,
       createdAt: stamp,
       updatedAt: stamp,
@@ -1234,7 +1525,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (typeof source === 'string') {
         const message = store.message(source)
         const owner = message ? store.channel(message.channelId) : undefined
-        if (!owner || agentOfChannel(owner).id !== agentId)
+        if (
+          !owner ||
+          (owner.kind === 'group'
+            ? !store.channelAgents(owner.id).includes(agentId)
+            : agentOfChannel(owner).id !== agentId)
+        )
           return ok(400, { code: 'invalid_request' })
       }
       const existing = key ? store.agentMemoryByKey(agentId, key) : undefined
@@ -1490,16 +1786,25 @@ export function createLocalAgent(options: LocalAgentOptions) {
         })
       }
 
+      // The people of this machine's workspace: its owner alone.
+      if (head === 'members' && segments.length === 1 && method === 'GET')
+        return ok(200, { members: [{ userId: userId(), role: 'owner', displayName: null }] })
       // agents
       if (head === 'agents') return await agentRequest(workspaceId, segments, method, request)
       if (head === 'external-agents')
         return await externalAgentRequest(workspaceId, segments, method, request)
 
       // channels
+      /**
+       * A new group on this machine: its agents, each one this machine keeps (the lead, a named
+       * agent, or one that lives with a provider that can join groups). Signed out or in, the owner
+       * is its only person: anyone else is refused, and nothing is made.
+       */
       const localGroupRequest = (
         selection: unknown
-      ): Readonly<{ ok: true }> | Readonly<{ ok: false; status: number; body: unknown }> => {
-        if (selection === undefined) return { ok: true }
+      ):
+        | Readonly<{ ok: true; agentIds: readonly string[] }>
+        | Readonly<{ ok: false; status: number; body: unknown }> => {
         if (
           !isRecord(selection) ||
           !Array.isArray(selection.humans) ||
@@ -1511,21 +1816,23 @@ export function createLocalAgent(options: LocalAgentOptions) {
             participant: { kind: 'user', userId: humanId },
             reason: 'participant_cross_tenant',
           })),
-          ...selection.agents
-            .filter(
-              (agent: unknown) =>
-                !isRecord(agent) ||
-                agent.agentId !== leadAgentId() ||
-                agent.workspaceId !== workspaceId
-            )
-            .map((agent: unknown) => ({
-              participant: { kind: 'agent', agentId: isRecord(agent) ? agent.agentId : null },
-              reason: 'agent_unknown',
-            })),
+          ...selection.agents.flatMap((agent: unknown) => {
+            const agentId = isRecord(agent) ? agent.agentId : null
+            const reason =
+              !isRecord(agent) || agent.workspaceId !== workspaceId
+                ? 'agent_unknown'
+                : groupAgentRefusal(agentId)
+            return reason ? [{ participant: { kind: 'agent', agentId }, reason }] : []
+          }),
         ]
-        return rejections.length
-          ? { ok: false, status: 400, body: { code: 'group_grant_rejected', rejections } }
-          : { ok: true }
+        if (rejections.length)
+          return { ok: false, status: 400, body: { code: 'group_grant_rejected', rejections } }
+        const agentIds = [
+          ...new Set(selection.agents.map((agent) => (agent as Json).agentId as string)),
+        ]
+        if (!agentIds.length || agentIds.length > GROUP_AGENTS_MAX)
+          return { ok: false, status: 400, body: { code: 'invalid_request' } }
+        return { ok: true, agentIds }
       }
       if (head === 'channels') {
         if (segments.length === 1 && method === 'GET') {
@@ -1564,23 +1871,54 @@ export function createLocalAgent(options: LocalAgentOptions) {
               ? ok(200, { channel: channelSummary(workspaceId, created) })
               : ok(409, { code: 'project_channel_unavailable' })
           }
-          // A new group on this machine: signed out there is nobody else to add, and the only Agent
-          // is this machine's lead, so it is a new conversation with the lead. It never reaches
-          // Adea, which would refuse a workspace that exists only on this machine.
-          const group = input.kind === 'group' ? localGroupRequest(input.selection) : undefined
-          if (group && !group.ok) return ok(group.status, group.body)
-          if (!group && (input.kind !== 'direct_agent' || !isActiveAgent(input.agentId)))
+          if (input.kind === 'group') {
+            const group = localGroupRequest(input.selection)
+            if (!group.ok) return ok(group.status, group.body)
+            if (typeof key !== 'string' || !key || key.length > 128)
+              return ok(400, { code: 'invalid_request' })
+            const channelKey = `group:${key}`
+            const existing = store.channelByKey(channelKey)
+            if (existing) {
+              // A group from before groups ran here was a conversation with the lead; it stays one.
+              const legacy = existing.kind === 'direct_agent' && existing.agentId === leadAgentId()
+              const same =
+                existing.kind === 'group' &&
+                store.channelAgents(existing.id).join('\u0000') === group.agentIds.join('\u0000')
+              if (!visible(existing) || (!legacy && !same))
+                return ok(409, { code: 'channel_conflict' })
+              return ok(200, { channel: channelSummary(workspaceId, existing) })
+            }
+            const stamp = iso()
+            const title =
+              typeof input.title === 'string' && input.title.trim()
+                ? input.title.trim().slice(0, 200)
+                : group.agentIds.map((agentId) => agentNamed(agentId)?.name ?? 'Agent').join(', ')
+            const created = store.insertGroupChannel(
+              {
+                id: crypto.randomUUID(),
+                kind: 'group',
+                title: title.slice(0, 200),
+                agentId: null,
+                version: 1,
+                lifecycleState: 'active',
+                visibility: 'participants',
+                sortOrder: store.listChannels().length,
+                createdAt: stamp,
+                updatedAt: stamp,
+                idempotencyKey: channelKey,
+              },
+              group.agentIds
+            )
+            return ok(201, { channel: channelSummary(workspaceId, created) })
+          }
+          if (input.kind !== 'direct_agent' || !isActiveAgent(input.agentId))
             return input.kind === 'direct_agent' && typeof input.agentId === 'string'
               ? ok(404, { code: 'agent_unknown' })
               : { handled: false }
           // A topic in a project is Adea's: this machine's topics start outside any project.
-          if (!group && input.projectId !== undefined)
-            return ok(400, { code: 'project_topic_unavailable' })
-          if (group && (typeof key !== 'string' || !key || key.length > 128))
-            return ok(400, { code: 'invalid_request' })
-          const channelKey = group ? `group:${key}` : key
-          const existing = channelKey ? store.channelByKey(channelKey) : undefined
-          const agentId = group ? leadAgentId() : (input.agentId as string)
+          if (input.projectId !== undefined) return ok(400, { code: 'project_topic_unavailable' })
+          const existing = key ? store.channelByKey(key) : undefined
+          const agentId = input.agentId
           if (
             existing &&
             (existing.kind !== 'direct_agent' || !visible(existing) || existing.agentId !== agentId)
@@ -1602,7 +1940,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             sortOrder: store.listChannels().length,
             createdAt: stamp,
             updatedAt: stamp,
-            idempotencyKey: channelKey ?? null,
+            idempotencyKey: key ?? null,
           })
           return ok(201, { channel: channelSummary(workspaceId, created) })
         }
@@ -1657,12 +1995,48 @@ export function createLocalAgent(options: LocalAgentOptions) {
             const last = page.messages.at(-1)
             const backward = beforeSequence !== undefined || url.searchParams.get('tail') === 'true'
             return ok(200, {
-              messages: page.messages.map((message) => messageSummary(workspaceId, message)),
+              messages: page.messages.map((message) => summaryOf(workspaceId, message)),
               ...(page.more && !backward && last ? { nextAfterSequence: last.sequence } : {}),
               ...(page.more && backward && first ? { nextBeforeSequence: first.sequence } : {}),
             })
           }
           if (method === 'POST') return ok(...(await postMessage(workspaceId, channel, request)))
+        }
+        // A group's turns: one per agent a person's message addressed, read by the shared group UI.
+        if (third === 'turns') {
+          if (channel.kind !== 'group') return ok(404, { code: 'not_found' })
+          if (segments.length === 3 && method === 'GET') {
+            const requested = url.searchParams.get('requestMessageId')
+            if (requested !== null) {
+              const message = store.message(requested)
+              return ok(200, {
+                groupAddressRequest:
+                  message?.channelId === channel.id
+                    ? groupAddressReceipt(workspaceId, message)
+                    : null,
+              })
+            }
+            return ok(200, { turns: groupTurns(workspaceId, channel), nextAfter: null })
+          }
+          if (segments.length === 3 && method === 'POST') {
+            // Asked again for an agent the message addressed: the same turn, never a second one.
+            const input = isRecord(body) ? body : {}
+            const message =
+              typeof input.triggerMessageId === 'string'
+                ? store.message(input.triggerMessageId)
+                : undefined
+            const turn =
+              message?.channelId === channel.id &&
+              typeof input.agentId === 'string' &&
+              input.dispatchRevision === GROUP_DISPATCH_REVISION
+                ? addressedTurn(workspaceId, message, input.agentId)
+                : undefined
+            if (!turn) return ok(404, { code: 'not_found' })
+            return ok(200, { created: false, dispatch: 'admitted', turn })
+          }
+          if (segments.length === 5 && segments[4] === 'cancel' && method === 'POST' && fourth)
+            return ok(200, await cancelGroupTurn(workspaceId, channel, fourth))
+          return ok(405, { code: 'method_not_allowed' })
         }
         if (third === 'external-deliveries' && segments.length === 3 && method === 'GET')
           return ok(200, { deliveries: external?.deliveries(channel.id) ?? [] })
@@ -1689,7 +2063,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         const message = store.message(second)
         const owner = message ? store.channel(message.channelId) : undefined
         if (!message || !owner || !visible(owner)) return ok(404, { code: 'not_found' })
-        if (method === 'GET') return ok(200, { message: messageSummary(workspaceId, message) })
+        if (method === 'GET') return ok(200, { message: summaryOf(workspaceId, message) })
         const expected = Number(request.headers?.['if-match'] ?? request.headers?.['If-Match'])
         if (!Number.isSafeInteger(expected)) return ok(428, { code: 'precondition_required' })
         if (method === 'DELETE')
@@ -1821,6 +2195,45 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return { handled: false }
   }
 
+  /** A message as the client reads it; a person's addressed group message says it can be read. */
+  const summaryOf = (workspaceId: string, message: StoredMessage) =>
+    messageSummary(workspaceId, message, store.messageAddress(message.id) !== undefined)
+
+  /**
+   * Cancels one agent's turn for a group message. A lead turn that went to its host is cancelled
+   * there; one still waiting is withdrawn. A message handed to a provider can only be stopped
+   * from being sent: once sent, its answer is dropped if it comes.
+   */
+  async function cancelGroupTurn(workspaceId: string, channel: StoredChannel, turnId: string) {
+    const match = /^turn:(.+):([^:]+):1$/.exec(turnId)
+    const message = match ? store.message(match[1]!) : undefined
+    const agentId = match?.[2]
+    const before =
+      message?.channelId === channel.id && agentId
+        ? addressedTurn(workspaceId, message, agentId)
+        : undefined
+    if (!message || !agentId || !before) return refuse(404, 'not_found')
+    if (before.state !== 'claimed' && before.state !== 'dispatching')
+      return refuse(409, 'turn_already_settled')
+    let runtimeCancelRequested = false
+    const delivery = store.externalDelivery(groupDeliveryKey(message.id, agentId))
+    if (delivery) store.updateExternalDelivery(delivery.deliveryKey, { state: 'cancelled' }, iso())
+    else {
+      const turn = store.leadTurn(groupIntentId(message.id, agentId))!
+      if (typeof turn.status.dispatchId === 'string') {
+        const driver = await turnsOf(turn)
+        await driver.cancel(turn.intentId, turn.status as never)
+        runtimeCancelRequested = true
+      } else
+        store.saveLeadTurnStatus(turn.intentId, {
+          ...turn.status,
+          state: 'cancelled',
+          reasonCode: 'CANCELLED_BY_PERSON',
+        })
+    }
+    return { runtimeCancelRequested, turn: addressedTurn(workspaceId, message, agentId) }
+  }
+
   function readStates(workspaceId: string, visible: (channel: StoredChannel) => boolean) {
     return {
       readState: store
@@ -1918,6 +2331,17 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (key) {
       const existing = store.messageByKey(channel.id, key)
       if (existing) {
+        // A group message retried: the same message, and the turns it started, never new ones.
+        if (channel.kind === 'group')
+          return [
+            200,
+            {
+              message: summaryOf(workspaceId, existing),
+              ...(store.messageAddress(existing.id)
+                ? { groupAddressRequest: groupAddressReceipt(workspaceId, existing) }
+                : {}),
+            },
+          ]
         const retained = store.leadTurnForMessage(existing.id)
         // The payer is part of a lead turn's identity, as on Adea: a retry with the same key and
         // a changed or omitted payer is a conflict, never a silent return of the first receipt.
@@ -1926,7 +2350,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           (retained.requested?.requestedFundingSource ?? null) !== (requestedFundingSource ?? null)
         )
           return [409, { code: 'conversation_conflict' }]
-        return [200, { message: messageSummary(workspaceId, existing), ...leadAdmission(retained) }]
+        return [200, { message: summaryOf(workspaceId, existing), ...leadAdmission(retained) }]
       }
     }
     const messageId = typeof input.messageId === 'string' ? input.messageId : undefined
@@ -1934,6 +2358,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
       return [400, { code: 'invalid_request' }]
     if (!isSealedFor(input.bodySealed, messageId, leadTurn ? 'prompt' : 'body'))
       return [400, { code: 'body_must_be_sealed' }]
+    if (channel.kind === 'group')
+      return leadTurn
+        ? [400, { code: 'invalid_request' }]
+        : postGroupMessage(workspaceId, channel, input, messageId, key)
     if (leadTurn && channel.kind !== 'direct_agent') return [400, { code: 'invalid_request' }]
     // A chat with an agent that lives with a provider: the message goes to the provider through
     // Adea's relay, never to this machine's host, and no lead turn is taken.
@@ -2011,6 +2439,99 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return [201, { message: messageSummary(workspaceId, message), ...leadAdmission(turn) }]
   }
 
+  /**
+   * A person's message in a group. Only the agents it addresses (its address request and its
+   * @mentions, each one of the group's agents) take a turn, one each; a message that addresses
+   * nobody runs nobody. An agent's answer is never a person's message, so it never starts a turn.
+   */
+  function postGroupMessage(
+    workspaceId: string,
+    channel: StoredChannel,
+    input: Json,
+    messageId: string,
+    key: string | null
+  ): [number, unknown] {
+    const requested = isRecord(input.groupAddressRequest) ? input.groupAddressRequest : undefined
+    if (
+      input.groupAddressRequest !== undefined &&
+      (requested?.schemaVersion !== 'group-address/v1' || !Array.isArray(requested.agentIds))
+    )
+      return [400, { code: 'invalid_request' }]
+    const mentioned = Array.isArray(input.mentions)
+      ? input.mentions.flatMap((mention: unknown) =>
+          isRecord(mention) && mention.kind === 'agent' ? [mention.agentId] : []
+        )
+      : []
+    const named: unknown[] = [
+      ...((requested?.agentIds as unknown[] | undefined) ?? []),
+      ...mentioned,
+    ]
+    const members = new Set(store.channelAgents(channel.id))
+    if (named.some((agentId) => typeof agentId !== 'string' || !members.has(agentId)))
+      return [400, { code: 'agent_not_participant' }]
+    const agentIds = [...new Set(named as string[])]
+    if (agentIds.length > GROUP_ADDRESS_MAX) return [400, { code: 'too_many_agents' }]
+    const links = new Map(agentIds.map((agentId) => [agentId, external?.link(agentId)]))
+    const hostTurns = agentIds.filter((agentId) => !links.get(agentId))
+    // The host's turns are bound to the host chosen now; one chosen but unavailable takes none.
+    const choice: DirectChoice = (hostTurns.length ? options.direct?.chosen() : undefined) ?? {
+      kind: 'local',
+    }
+    if (choice.kind === 'unavailable') return [503, { code: 'local_agent_unavailable' }]
+    const stamp = iso()
+    const message = store.transaction(() => {
+      const appended = store.appendMessage({
+        id: messageId,
+        channelId: channel.id,
+        sender: { kind: 'user', userId: userId() },
+        bodySealed: input.bodySealed as SealedMessageBody,
+        bodyStatus: null,
+        mentions: agentIds.map((agentId) => ({ kind: 'agent' as const, agentId })),
+        replyToMessageId:
+          typeof input.replyToMessageId === 'string' ? input.replyToMessageId : null,
+        threadRootMessageId: null,
+        createdAt: stamp,
+        updatedAt: stamp,
+        idempotencyKey: key,
+      })
+      if (!agentIds.length) return appended
+      store.insertMessageAddress(appended.id, channel.id, agentIds)
+      for (const agentId of hostTurns) {
+        const intentId = groupIntentId(appended.id, agentId)
+        store.insertLeadTurn({
+          intentId,
+          channelId: channel.id,
+          messageId: appended.id,
+          agentId,
+          host: choice.kind === 'direct' ? choice.id : null,
+          status: {
+            schemaVersion: 'adea-lead-turn/v1',
+            intentId,
+            messageId: appended.id,
+            state: 'blocked',
+            availability: 'available',
+          },
+          requested: null,
+          admittedAt: stamp,
+        })
+      }
+      return appended
+    })
+    // Handed to each provider after the message is kept, once per (message, agent).
+    for (const [agentId, link] of links)
+      if (link && link.state !== 'revoked')
+        external!.deliver(agentId, channel.id, message.id, groupDeliveryKey(message.id, agentId))
+    return [
+      201,
+      {
+        message: summaryOf(workspaceId, message),
+        ...(agentIds.length
+          ? { groupAddressRequest: groupAddressReceipt(workspaceId, message) }
+          : {}),
+      },
+    ]
+  }
+
   // ---- the machine drivers --------------------------------------------------------------------
   // Per host session: a host that restarted (or moved port) is a new session with a new `call`, and
   // a client built on the old one would keep calling a dead host.
@@ -2080,7 +2601,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
   async function holdBehindEarlierTurn(turn: StoredLeadTurn) {
     const expiresAt = Date.parse(turn.admittedAt) + INTENT_LIFETIME_MS
     if (expiresAt <= now().getTime()) return undefined
-    const open = store.openLeadTurns(turn.channelId)
+    // A group's agents each take their turns one at a time, side by side with the others'.
+    const open = store.openLeadTurns(turn.channelId, turn.agentId ?? undefined)
     const index = open.findIndex((entry) => entry.intentId === turn.intentId)
     for (const earlier of index < 0 ? [] : open.slice(0, index)) {
       if (!isRunningTurn(earlier.status)) continue

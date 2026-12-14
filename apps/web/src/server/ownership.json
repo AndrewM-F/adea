@@ -66,6 +66,7 @@
   "group-agent-candidates.ts": "promise-legacy",
   "group-grant-commands.ts": "promise-legacy",
   "group-grant-requests.ts": "promise-legacy",
+  "group-member-machine-route.ts": "effect-helper",
   "group-standing-read.ts": "promise-legacy",
   "lead-input-provenance.ts": "test-only",
   "lead-product-reader.ts": "promise-legacy",

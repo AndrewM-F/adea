@@ -287,10 +287,11 @@ async function requireReadableGroup(
 }
 
 /**
- * Addressing an Agent asks it to run on the workspace's runtime, which takes `runtime.invoke` in the
- * host workspace (owners and admins). A group audience grant lets a member read and post; it never
- * adds a workspace permission. The check runs before any claim is written, so a member without the
- * permission gets a typed refusal instead of a turn that can never start. The caller has already
+ * Who may ask an Agent in a group. Owners and admins hold `runtime.invoke` workspace-wide. A plain
+ * member holds it only inside a group they are effectively admitted to: the turn then runs as that
+ * member (their own machine, their own payer, see the relay routes), so the group admission is the
+ * whole grant and nothing workspace-wide is added. A member whose admission is missing, revoked,
+ * expired or not yet issued gets a typed refusal before any claim is written. The caller has already
  * proven they can read the group, so naming the reason discloses nothing.
  */
 async function requireRuntimeInvoke(
@@ -298,7 +299,8 @@ async function requireRuntimeInvoke(
   workspaceId: string,
   channelId: string,
   triggerMessageId: string,
-  principal: UserPrincipalRef
+  principal: UserPrincipalRef,
+  now: string
 ): Promise<void> {
   const [membership] = await database
     .select({ role: workspaceMemberships.role })
@@ -315,6 +317,13 @@ async function requireRuntimeInvoke(
     { findMembership: async () => membership ?? null }
   )
   if (authorization.allowed) return
+  if (membership) {
+    const admission = await loadGroupAdmission(database, workspaceId, channelId, {
+      kind: 'user',
+      userId: principal.userId,
+    })
+    if (admissionInForce(admission, channelId, now)) return
+  }
   // Someone else's message still reads as unknown, never as a permission question, so the refusal
   // names the permission only to the trigger's own author.
   const [trigger] = await database
@@ -388,7 +397,14 @@ export async function addressGroupTurn(
   // grants cancellation, not recovery or admission on another sender's behalf.
   if (request && request.actorUserId !== principal.userId)
     throw new AddressedTurnError('turn_trigger_forged')
-  await requireRuntimeInvoke(database, workspaceId, channelId, input.triggerMessageId, principal)
+  await requireRuntimeInvoke(
+    database,
+    workspaceId,
+    channelId,
+    input.triggerMessageId,
+    principal,
+    options.now ?? new Date().toISOString()
+  )
   // The sender's "Who pays" travels with the retained request, so an admission retried after a
   // reload keeps it; a retry naming a different payer is the same conflict a direct lead turn reports.
   const retainedPayer = request

@@ -17,6 +17,14 @@ export const LOCAL_MACHINE_ID = 'local'
 export const LOCAL_HOST_UNREACHABLE_COPY =
   'This computer’s agent host isn’t responding. Nothing runs until it’s back.'
 
+/** A member without `runtime.invoke` has paired no machine that can run their group turns. */
+export const NO_OWN_MACHINE_COPY = 'Connect your computer to ask agents here.'
+
+/** Whether the person must connect a machine of their own before asking a group's agents. */
+export function needsOwnMachine(workspaceId: string): boolean {
+  return machineSelection(workspaceId)?.choice?.reason === 'no_own_machine'
+}
+
 export type MachineSelection = Readonly<{
   machines: readonly RelayMachine[]
   choice: RelayMachineChoice | null
@@ -83,6 +91,19 @@ export async function chooseOctyHost(
   } catch {
     return false
   }
+}
+
+/**
+ * Whether the person holds `runtime.invoke` in the workspace: owners and admins do, a plain member
+ * does not. Undefined when they are not on the list read.
+ */
+export function memberCanInvoke(
+  members: readonly Readonly<{ userId: string; role?: string }>[],
+  userId: string
+): boolean | undefined {
+  const role = members.find((member) => member.userId === userId)?.role
+  if (role === undefined) return undefined
+  return role === 'owner' || role === 'admin'
 }
 
 /** The machines and the current choice the workspace shell last resolved. */
@@ -160,6 +181,7 @@ export function lastSeenCopy(lastSeenAt: string | null, now: Date = new Date()):
 export function machineChoiceCopy(choice: RelayMachineChoice | null): string | null {
   if (!choice) return null
   if (choice.reason === 'no_machine') return 'No machine can run Octy yet.'
+  if (choice.reason === 'no_own_machine') return NO_OWN_MACHINE_COPY
   if (choice.reason === 'off') return 'Octy is off. Choose a machine for it in Settings › Octy.'
   if (choice.reason === 'chosen_unavailable')
     return 'That machine can’t run Octy. Choose another in Settings › Octy.'

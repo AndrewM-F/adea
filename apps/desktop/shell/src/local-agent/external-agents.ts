@@ -44,7 +44,19 @@ type ExternalAgentSecrets = Readonly<{
   delete(account: string): void
 }>
 
-type ExternalAgentHistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string }>
+/** One earlier message; in a group, `author` names who said it (the owner reads "Person"). */
+type ExternalAgentHistoryEntry = Readonly<{
+  role: 'person' | 'agent'
+  text: string
+  author?: string
+}>
+
+/** A group conversation a message is handed out in: its name, its agents, and whom it is for. */
+export type ExternalAgentGroup = Readonly<{
+  title: string
+  participants: readonly string[]
+  addressed: readonly string[]
+}>
 
 export type ExternalAgentRelayOptions = Readonly<{
   store: LocalAgentStore
@@ -56,6 +68,11 @@ export type ExternalAgentRelayOptions = Readonly<{
   messageText: (messageId: string) => Promise<string | undefined>
   /** What came before the message in its chat, oldest first. */
   history: (channelId: string, messageId: string) => Promise<ExternalAgentHistoryEntry[]>
+  /**
+   * The group a chat is, when it is one; undefined for a direct chat. A group is its own
+   * conversation to each of its agents, apart from the agent's direct chats.
+   */
+  group?: (channelId: string, messageId: string | null) => ExternalAgentGroup | undefined
   /** Adds the agent's answer to the chat, once per reply id. */
   appendReply: (
     delivery: StoredExternalDelivery,
@@ -201,7 +218,11 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     retryAt.set(delivery.deliveryKey, now().getTime() + 2 ** attempts * 1000)
   }
 
-  async function payloadOf(delivery: StoredExternalDelivery, conversationRef: string) {
+  async function payloadOf(
+    delivery: StoredExternalDelivery,
+    conversationRef: string,
+    group: ExternalAgentGroup | undefined
+  ) {
     const text =
       delivery.purpose === 'ping'
         ? PING_TEXT
@@ -223,6 +244,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       text,
       recentHistory: history,
       howToReply: HOW_TO_REPLY,
+      ...(group ? { group } : {}),
     })
     let body = JSON.stringify(compose())
     // The oldest history goes first; the message itself is never cut.
@@ -242,9 +264,17 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     }
     const cloud = options.cloud()
     if (!cloud) return fail(delivery, 'SIGNED_OUT')
+    const group =
+      delivery.purpose === 'message' && delivery.channelId
+        ? options.group?.(delivery.channelId, delivery.messageId)
+        : undefined
+    // In a group the conversation is the group and this agent: never one of its direct chats, and
+    // never another agent's in the same group.
     const conversationRef = await externalAgentConversationRef(
       options.workspaceId(),
-      delivery.channelId ?? `ping:${delivery.agentId}`
+      group
+        ? `${delivery.channelId}:${delivery.agentId}`
+        : (delivery.channelId ?? `ping:${delivery.agentId}`)
     )
     let recorded: Awaited<ReturnType<ExternalAgentCloud>>
     try {
@@ -264,7 +294,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     }
     if (recorded.status === 404) return fail(delivery, 'LINK_REVOKED')
     if (recorded.status !== 200) return later(delivery, 'RELAY_UNAVAILABLE')
-    const payload = await payloadOf(delivery, conversationRef)
+    const payload = await payloadOf(delivery, conversationRef, group)
     if (payload === undefined) return fail(delivery, 'MESSAGE_UNAVAILABLE')
     let request: Readonly<{ url: string; headers: Record<string, string>; body: string }>
     if (link.provider === 'openai_dot') {
@@ -616,11 +646,19 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       return view(link)
     },
 
-    /** Hands a message posted in the agent's chat to it. Keyed by the message, so once only. */
-    deliver(agentId: string, channelId: string, messageId: string): ExternalAgentDeliveryView {
+    /**
+     * Hands a message posted in the agent's chat to it. Keyed by the message (in a group, by the
+     * message and the agent), so once only.
+     */
+    deliver(
+      agentId: string,
+      channelId: string,
+      messageId: string,
+      deliveryKey: string = messageId
+    ): ExternalAgentDeliveryView {
       const link = linkOrRefuse(agentId)
       const delivery = queue(link, {
-        deliveryKey: messageId,
+        deliveryKey,
         purpose: 'message',
         channelId,
         messageId,

@@ -7,6 +7,8 @@ export type ApiAddressedTurnState =
   | 'responded'
   | 'superseded'
   | 'cancelled'
+  /** The Agent's turn ended without an answer (a group kept on the person's own machine). */
+  | 'failed'
 
 export type ApiAddressedTurn = Readonly<{
   id: string
@@ -31,6 +33,15 @@ export type ApiAddressedTurn = Readonly<{
   leadTurnIntentId: string | null
   /** The Agent's one recorded answer for this (message, Agent, revision), once published. */
   responseMessageId: string | null
+  /**
+   * An Agent that lives with a provider (#387) answers through Adea's relay, not a lead turn: what
+   * became of the message handed to it. Absent for every other Agent.
+   */
+  external?: Readonly<{
+    delivery: 'queued' | 'sent' | 'failed' | 'answered' | 'cancelled'
+    failureCode: string | null
+    late: boolean
+  }>
   createdAt: string
   updatedAt: string
 }>

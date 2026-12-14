@@ -10,6 +10,7 @@ import {
   LOCAL_MACHINE_ID,
   machineSelection,
   type MachineSelection,
+  memberCanInvoke,
   publishMachineSelection,
   publishOctyHostWriter,
   publishSyncedLibrary,
@@ -118,6 +119,22 @@ export function createMachineConnection(options: {
       (await import('./machine-relay')).approveOwnRelaySession
     )(input)
   const presenceMs = options.deps?.presenceMs ?? MACHINE_PRESENCE_MS
+  // Whether the person holds `runtime.invoke` (an owner or admin), read once per connect and
+  // reused by the presence reads; a member without it runs group turns on their own machine.
+  let invoker: { workspaceId: string; userId: string; read: Promise<boolean | undefined> } | null =
+    null
+  const canInvoke = (workspaceId: string, userId: string, fresh = false) => {
+    if (fresh || invoker?.workspaceId !== workspaceId || invoker.userId !== userId)
+      invoker = {
+        workspaceId,
+        userId,
+        read: options.client
+          .listWorkspaceMembers(workspaceId)
+          .then(({ members }) => memberCanInvoke(members, userId))
+          .catch(() => undefined),
+      }
+    return invoker.read
+  }
   const fenceRouting = (workspaceId: string) => {
     options.client.useMachineLeadTurns(workspaceId, null)
     options.client.useMachineModelConnections(workspaceId, null)
@@ -211,6 +228,7 @@ export function createMachineConnection(options: {
           client: options.client,
           workspaceId,
           chosenDeviceId: chosenMachine(workspaceId),
+          canInvoke: () => canInvoke(workspaceId, userId),
         })
           .then((read) => {
             if (!read || options.workspaceId() !== workspaceId || options.userId() !== userId)
@@ -287,6 +305,7 @@ export function createMachineConnection(options: {
                 workspaceId,
                 chosenDeviceId,
                 canManage,
+                canInvoke: () => canInvoke(workspaceId, userId, true),
                 current,
               })
             : undefined

@@ -25,6 +25,9 @@ export const addressedTurnQueryKeys = {
   // Under the channel prefix so a workspace release and channel events drop and refresh it.
   list: (workspaceId: string, channelId: string) =>
     ['workspaces', workspaceId, 'channels', channelId, 'addressed-turns'] as const,
+  /** The reader's own standing in a group: whether they are admitted now. */
+  standing: (workspaceId: string, channelId: string) =>
+    ['workspaces', workspaceId, 'channels', channelId, 'group-standing'] as const,
 }
 
 /** Orders reads so an older answer cannot overwrite a newer one's verdict on access. */
@@ -59,6 +62,7 @@ const STATE_RANK: Readonly<Record<ApiAddressedTurnState, number>> = {
   responded: 2,
   superseded: 2,
   cancelled: 2,
+  failed: 2,
 }
 
 /**
@@ -446,4 +450,56 @@ export function useCancelAddressedTurnMutation(
       resolveAccessor(channelId)
     )
   )
+}
+
+/**
+ * Whether `userId` is admitted to the group right now, from the group's standing: true while their
+ * grant is in force, false when it is not or the read says their access is gone, null while the
+ * read has not answered (or failed without saying). Admission, not workspace role, is what lets a
+ * plain member address the group's Agents (#388).
+ */
+export function useGroupAdmissionQuery(
+  client: AgentHqApiClient,
+  workspaceId: MaybeAccessor<string | undefined>,
+  channelId: MaybeAccessor<string | undefined>,
+  userId: MaybeAccessor<string | undefined>,
+  options: Readonly<{ enabled?: MaybeAccessor<boolean> }> = {}
+) {
+  return useQuery(() => {
+    const workspace = resolveAccessor(workspaceId)
+    const channel = resolveAccessor(channelId)
+    const user = resolveAccessor(userId)
+    const enabled = options.enabled === undefined ? true : resolveAccessor(options.enabled)
+    return {
+      queryKey: [
+        ...addressedTurnQueryKeys.standing(workspace ?? '', channel ?? ''),
+        user ?? '',
+      ] as const,
+      enabled: Boolean(workspace && channel && user) && enabled,
+      retry: false,
+      queryFn: () => groupAdmission(client, workspace!, channel!, user!),
+    }
+  })
+}
+
+/** The read behind `useGroupAdmissionQuery`; null when it failed without saying access is gone. */
+export async function groupAdmission(
+  client: Pick<AgentHqApiClient, 'getGroupStanding'>,
+  workspaceId: string,
+  channelId: string,
+  userId: string
+): Promise<boolean | null> {
+  try {
+    const { standing } = await client.getGroupStanding(workspaceId, channelId)
+    return standing.members.some(
+      (member) =>
+        member.participant.kind === 'user' &&
+        member.participant.userId === userId &&
+        member.inForce &&
+        member.state === 'effective'
+    )
+  } catch (error) {
+    if (isAddressedTurnAccessLost(error)) return false
+    return null
+  }
 }

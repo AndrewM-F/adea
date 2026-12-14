@@ -682,3 +682,63 @@ test('child refusal retained after reload skips only that child publication', as
   await relay.publishChildren(intentId, structuredClone(current))
   expect(reads).toEqual(['second'])
 })
+
+test('a group turn’s context is composed by this session and handed beside the intent', async () => {
+  const conversationRef = `conv_${'b'.repeat(64)}`
+  const request = async <T>(path: string, _init: RequestInit): Promise<T> => {
+    if (path.endsWith('/relay-intent'))
+      return {
+        intent: {
+          intentId,
+          workspaceId: 'wsp',
+          projectId: null,
+          messageRef: 'message:trigger-1',
+          ...DEVICE_LEAD_PROFILE_PIN,
+        },
+        admittedAt,
+        conversationRef,
+      } as T
+    return { leadTurn: base } as T
+  }
+  const asked: unknown[] = []
+  const besides: { conversationRef?: string; context?: string }[] = []
+  const lead = {
+    collectPrepare: async () => null,
+    deliverIntent: async (
+      _intent: unknown,
+      beside: { conversationRef?: string; leadContext?: () => Promise<string | undefined> }
+    ) => {
+      besides.push({
+        ...(beside.conversationRef ? { conversationRef: beside.conversationRef } : {}),
+        ...(beside.leadContext ? { context: await beside.leadContext() } : {}),
+      })
+    },
+    prepare: async () => ({ data: {}, answer: answer('pi-durable.lead.prepare') }),
+  }
+  const turn = createRelayLeadTurn({
+    request,
+    workspaceId,
+    lead: lead as never,
+    leadContext: async (target) => {
+      asked.push(target)
+      return '{"schemaVersion":"lead-context/v1"}'
+    },
+  })
+  await turn.prepare(intentId)
+  expect(asked).toEqual([{ intentId, messageId: 'trigger-1' }])
+  expect(besides).toEqual([{ conversationRef, context: '{"schemaVersion":"lead-context/v1"}' }])
+
+  // Without a conversation reference there is no session to carry a context, so none is asked for.
+  const plain = createRelayLeadTurn({
+    request: adea().request,
+    workspaceId,
+    lead: lead as never,
+    leadContext: async (target) => {
+      asked.push(target)
+      return 'unused'
+    },
+  })
+  await plain.prepare(intentId)
+  expect(asked).toHaveLength(1)
+  expect(besides.at(-1)).toEqual({})
+})

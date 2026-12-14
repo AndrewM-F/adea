@@ -58,6 +58,11 @@ export type StoredLeadTurn = Readonly<{
   intentId: string
   channelId: string
   messageId: string
+  /**
+   * The agent that takes the turn. Set for a group's turns, where each addressed agent takes its
+   * own turn for the same message; null for a direct conversation's, whose agent is the channel's.
+   */
+  agentId?: string | null
   /** The product projection the client reads (`ApiLeadTurnStatus`), kept as JSON. */
   status: Record<string, unknown>
   /** The requested model picks and Mode the turn was composed with, if any. */
@@ -308,6 +313,20 @@ CREATE TABLE IF NOT EXISTS external_agent_deliveries (
 CREATE INDEX IF NOT EXISTS external_agent_deliveries_by_channel
   ON external_agent_deliveries (channel_id, created_at);
 CREATE INDEX IF NOT EXISTS external_agent_deliveries_open ON external_agent_deliveries (state);
+-- A group's agents, in the order they were chosen. A direct conversation's one agent is its
+-- channel's agent_id; the person who owns this machine is in every conversation and not listed.
+CREATE TABLE IF NOT EXISTS channel_agents (
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  agent_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (channel_id, agent_id)
+);
+-- The agents a person's group message addressed, in the order they were named. Only they run.
+CREATE TABLE IF NOT EXISTS message_addresses (
+  message_id TEXT PRIMARY KEY REFERENCES messages(id),
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  agent_ids TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS read_state (
   channel_id TEXT PRIMARY KEY REFERENCES channels(id),
   last_read_sequence INTEGER NOT NULL,
@@ -408,6 +427,7 @@ const turnOf = (row: Row): StoredLeadTurn => ({
     ? (JSON.parse(row.requested as string) as Record<string, unknown>)
     : null,
   host: (row.host as string | null | undefined) ?? null,
+  agentId: (row.agent_id as string | null | undefined) ?? null,
   ...(row.prompt_sealed
     ? { promptSealed: JSON.parse(row.prompt_sealed as string) as SealedMessageBody }
     : {}),
@@ -445,6 +465,9 @@ export function openLocalAgentStore(path: string) {
     db.exec('ALTER TABLE lead_turns ADD COLUMN prompt_sealed TEXT')
   if (!columns.some((column) => column.name === 'delivery'))
     db.exec('ALTER TABLE lead_turns ADD COLUMN delivery TEXT')
+  // Stores from before group turns: every turn was its channel's agent's.
+  if (!columns.some((column) => column.name === 'agent_id'))
+    db.exec('ALTER TABLE lead_turns ADD COLUMN agent_id TEXT')
 
   const one = (sql: string, ...params: (string | number | null)[]) =>
     db.query(sql).get(...params) as Row | null
@@ -675,6 +698,27 @@ export function openLocalAgentStore(path: string) {
       )
       return channel
     },
+    /** Creates a group with its agents, in one commit. */
+    insertGroupChannel(channel: StoredChannel, agentIds: readonly string[]): StoredChannel {
+      return db
+        .transaction(() => {
+          this.insertChannel(channel)
+          agentIds.forEach((agentId, position) =>
+            db
+              .query('INSERT INTO channel_agents (channel_id, agent_id, position) VALUES (?, ?, ?)')
+              .run(channel.id, agentId, position)
+          )
+          return channel
+        })
+        .immediate()
+    },
+    /** A group's agents in the order they were chosen; empty for any other conversation. */
+    channelAgents(channelId: string): string[] {
+      return all(
+        'SELECT agent_id FROM channel_agents WHERE channel_id = ? ORDER BY position',
+        channelId
+      ).map((row) => row.agent_id as string)
+    },
     updateChannel(
       id: string,
       expectedVersion: number,
@@ -832,6 +876,17 @@ export function openLocalAgentStore(path: string) {
       )
       return { messages: rows.slice(0, page.limit).map(messageOf), more: rows.length > page.limit }
     },
+    /** An agent's first answer to one message, as the message it replied to records it. */
+    agentReply(channelId: string, replyToMessageId: string, agentId: string) {
+      const row = one(
+        `SELECT * FROM messages WHERE channel_id = ? AND reply_to_message_id = ?
+           AND json_extract(sender, '$.agentId') = ? ORDER BY sequence LIMIT 1`,
+        channelId,
+        replyToMessageId,
+        agentId
+      )
+      return row ? messageOf(row) : undefined
+    },
     editMessage(
       id: string,
       expectedVersion: number,
@@ -864,8 +919,41 @@ export function openLocalAgentStore(path: string) {
       return row ? turnOf(row) : undefined
     },
     leadTurnForMessage(messageId: string): StoredLeadTurn | undefined {
-      const row = one('SELECT * FROM lead_turns WHERE message_id = ?', messageId)
+      const row = one(
+        'SELECT * FROM lead_turns WHERE message_id = ? ORDER BY created_seq LIMIT 1',
+        messageId
+      )
       return row ? turnOf(row) : undefined
+    },
+    /** Every turn a message started, in the order they were admitted (one per agent in a group). */
+    messageLeadTurns(messageId: string): StoredLeadTurn[] {
+      return all(
+        'SELECT * FROM lead_turns WHERE message_id = ? ORDER BY created_seq',
+        messageId
+      ).map(turnOf)
+    },
+    /** The agents a group message addressed, in order; undefined for a message that named none. */
+    messageAddress(messageId: string): string[] | undefined {
+      const row = one('SELECT agent_ids FROM message_addresses WHERE message_id = ?', messageId)
+      return row ? (JSON.parse(row.agent_ids as string) as string[]) : undefined
+    },
+    insertMessageAddress(messageId: string, channelId: string, agentIds: readonly string[]): void {
+      db.query(
+        `INSERT INTO message_addresses (message_id, channel_id, agent_ids) VALUES (?, ?, ?)
+           ON CONFLICT (message_id) DO NOTHING`
+      ).run(messageId, channelId, JSON.stringify(agentIds))
+    },
+    /** A group's addressed messages, oldest first, with whom each addressed. */
+    channelAddresses(channelId: string): { messageId: string; agentIds: string[] }[] {
+      return all(
+        `SELECT a.message_id, a.agent_ids FROM message_addresses a
+           JOIN messages m ON m.id = a.message_id
+           WHERE a.channel_id = ? ORDER BY m.sequence`,
+        channelId
+      ).map((row) => ({
+        messageId: row.message_id as string,
+        agentIds: JSON.parse(row.agent_ids as string) as string[],
+      }))
     },
     /** The turn a host dispatched as `dispatchId`, as its status recorded it. */
     leadTurnForDispatch(dispatchId: string): StoredLeadTurn | undefined {
@@ -887,7 +975,7 @@ export function openLocalAgentStore(path: string) {
       const next = (one('SELECT MAX(created_seq) AS s FROM lead_turns')?.s as number | null) ?? 0
       db.query(
         `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, requested, admitted_at,
-           created_seq, host, restored) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           created_seq, host, restored, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         turn.intentId,
         turn.channelId,
@@ -897,7 +985,8 @@ export function openLocalAgentStore(path: string) {
         turn.admittedAt,
         next + 1,
         turn.host ?? null,
-        Number(turn.restored === true)
+        Number(turn.restored === true),
+        turn.agentId ?? null
       )
       return turn
     },
@@ -915,13 +1004,17 @@ export function openLocalAgentStore(path: string) {
       ).run(JSON.stringify(sealed), delivery ? JSON.stringify(delivery) : null, intentId)
       return this.leadTurn(intentId)
     },
-    /** The channel's turns that have not settled, oldest first. */
-    openLeadTurns(channelId: string): StoredLeadTurn[] {
+    /**
+     * The channel's turns that have not settled, oldest first. With `agentId`, only that agent's (a
+     * group's agents take their turns side by side, each one at a time).
+     */
+    openLeadTurns(channelId: string, agentId?: string): StoredLeadTurn[] {
       return all(
         `SELECT * FROM lead_turns WHERE channel_id = ? AND restored = 0
            AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled')
+           ${agentId === undefined ? '' : 'AND agent_id = ?'}
            ORDER BY created_seq`,
-        channelId
+        ...(agentId === undefined ? [channelId] : [channelId, agentId])
       ).map(turnOf)
     },
     saveLeadTurnStatus(intentId: string, status: Record<string, unknown>): void {

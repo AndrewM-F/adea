@@ -50,13 +50,35 @@ type RelayLeadHandover = Readonly<{
    */
   conversationRef?: string
 }>
-/** What Adea handed beside the intent, for the session to add on delivery. */
-const besideOf = (handover: RelayLeadHandover): RelayIntentBeside => ({
-  ...(handover.conversationProjectId
-    ? { conversationProjectId: handover.conversationProjectId }
-    : {}),
-  ...(handover.conversationRef ? { conversationRef: handover.conversationRef } : {}),
-})
+/**
+ * Composes a turn's `lead-context/v1` JSON on this session, from what its person may read: for a
+ * group turn, the group's recent messages and who is in it (see `composeGroupLeadContext`). The
+ * prompt's message id names the conversation; undefined leaves the context out.
+ */
+export type RelayLeadContextSource = (
+  turn: Readonly<{ intentId: string; messageId: string }>
+) => Promise<string | undefined>
+
+/** What Adea handed beside the intent, and this session's context, for delivery. */
+const besideOf = (
+  handover: RelayLeadHandover,
+  leadContext?: RelayLeadContextSource
+): RelayIntentBeside => {
+  const messageRef: unknown = handover.intent.messageRef
+  const messageId =
+    typeof messageRef === 'string' && messageRef.startsWith('message:')
+      ? messageRef.slice('message:'.length)
+      : null
+  return {
+    ...(handover.conversationProjectId
+      ? { conversationProjectId: handover.conversationProjectId }
+      : {}),
+    ...(handover.conversationRef ? { conversationRef: handover.conversationRef } : {}),
+    ...(leadContext && messageId && handover.conversationRef
+      ? { leadContext: () => leadContext({ intentId: handover.intent.intentId, messageId }) }
+      : {}),
+  }
+}
 /** Adea delivers every child of a turn from one page; a larger turn is refused there. */
 const CHILD_PUBLICATION_PAGE = { limit: 256 } as const
 /** Each published child takes one answer, beside the page, within Adea's limit of 16. */
@@ -131,6 +153,8 @@ export function createRelayLeadTurn(options: {
   workspaceId: string
   lead: LeadClient
   now?: () => Date
+  /** This session's context for a turn, sealed for the machine with the conversation's session. */
+  leadContext?: RelayLeadContextSource
 }) {
   const now = options.now ?? (() => new Date())
   const turn = (intentId: string) =>
@@ -192,7 +216,7 @@ export function createRelayLeadTurn(options: {
   ): Promise<ApiLeadTurnResponse> {
     onDevice(handover.intent)
     try {
-      await options.lead.deliverIntent(handover.intent, besideOf(handover))
+      await options.lead.deliverIntent(handover.intent, besideOf(handover, options.leadContext))
     } catch (error) {
       // Too old to send, by this session's clock or the machine's: the turn can no longer prepare.
       if (isRelayIntentExpired(error)) return waiting(intentId, { state: 'expired' })
@@ -202,7 +226,7 @@ export function createRelayLeadTurn(options: {
         queued = await options.lead.queuePrepare(
           handover.intent,
           handover.admittedAt,
-          besideOf(handover)
+          besideOf(handover, options.leadContext)
         )
       } catch (queueError) {
         if (isRelayIntentExpired(queueError)) return waiting(intentId, { state: 'expired' })

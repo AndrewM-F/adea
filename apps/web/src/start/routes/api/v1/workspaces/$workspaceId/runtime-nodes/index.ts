@@ -1,13 +1,18 @@
 import { routeFailureResponse } from '../../../../../../../server/effect/error-catalogue'
 import { createFileRoute } from '@tanstack/solid-router'
-import { createRuntimeNodeChallenge, listRuntimeNodesForUser, RuntimeNodeError } from '@adea-ai/db'
+import {
+  createRuntimeNodeChallenge,
+  listRuntimeNodesForUser,
+  runtimeNodeIdsOwnedBy,
+  RuntimeNodeError,
+} from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../server/effect/database'
 import { runRequest, runWriteRequest } from '../../../../../../../server/effect/boundary'
+import { admitMachineRoute } from '../../../../../../../server/group-member-machine-route'
 import {
-  admitWorkspaceRoute,
   workspaceRouteCommandStep,
   WorkspaceRouteInvalidRequest,
 } from '../../../../../../../server/effect/workspace-route'
@@ -36,11 +41,17 @@ function get(request: Request, workspaceId: string) {
   return runRequest(
     provideRequestDatabase(
       Effect.gen(function* () {
-        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+        // A member admitted to a group, without `runtime.invoke`, sees only their own machines,
+        // which run their own group turns (#388).
+        const { resolution, groupScoped } = yield* admitMachineRoute(request, workspaceId)
         const requestDatabase = yield* RequestDatabase
         const database = yield* requestDatabase.client
         return yield* workspaceRouteCommandStep(resolution, async () => {
-          const nodes = await listRuntimeNodesForUser(database, workspaceId)
+          const listed = await listRuntimeNodesForUser(database, workspaceId)
+          const own = groupScoped
+            ? await runtimeNodeIdsOwnedBy(database, workspaceId, resolution.principal.userId)
+            : undefined
+          const nodes = own ? listed.filter((node) => own.has(node.id)) : listed
           return workspaceJsonResponse({ nodes }, resolution, request, {
             headers: { 'cache-control': 'private, no-store' },
           })
@@ -60,7 +71,8 @@ function post(request: Request, workspaceId: string) {
   return runWriteRequest(
     provideRequestDatabase(
       Effect.gen(function* () {
-        const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
+        // A member admitted to a group may pair their own machine to run their group turns (#388).
+        const { resolution } = yield* admitMachineRoute(request, workspaceId)
         const body = yield* Effect.promise(() => readJsonBody(request))
         const parsed = parseRuntimeNodeChallengeRequest(body)
         if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())

@@ -8,10 +8,12 @@ import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connection
 import type { AgentSummary, ArtifactSummary, ProjectSummary } from '@adea-ai/types'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import {
+  DropdownMenuCheckboxItem,
   DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { providerName } from '@adea-ai/types/model-providers'
@@ -36,7 +38,9 @@ import {
   modelChoiceId,
   NEW_CONVERSATION_DRAFT,
   NEW_CONVERSATION_SUGGESTIONS,
+  groupStartSubmission,
   newConversationAgents,
+  newConversationGroupAgents,
   newConversationProjects,
   nextOctyWelcome,
 } from './new-conversation-model'
@@ -55,6 +59,11 @@ const providerIcon = (provider: string) =>
 
 export type NewConversationStart = Readonly<{
   agentId: string
+  /**
+   * Every Agent of a new group, the one talked to first; absent for a conversation with one Agent.
+   * The opening message addresses them all.
+   */
+  groupAgentIds?: readonly string[]
   /** The active project the conversation starts in; absent starts it outside any project. */
   projectId?: string
   requestedChoices: LeadRequestedChoices
@@ -108,7 +117,16 @@ export function NewConversationSurface(props: {
     () =>
       choices().find(({ id }) => id === (chosenAgentId() ?? props.initialAgentId)) ?? choices()[0]
   )
-  const isLead = () => agent()?.isWorkspaceLead === true
+  // This machine's own workspace can start a group: several of its Agents in one conversation.
+  const groupChoices = createMemo(() =>
+    props.client.hasLocalAgent(props.workspaceId)
+      ? newConversationGroupAgents(choices()).filter(({ id }) => id !== agent()?.id)
+      : []
+  )
+  const [alsoIds, setAlsoIds] = createSignal<readonly string[]>([])
+  const also = createMemo(() => groupChoices().filter(({ id }) => alsoIds().includes(id)))
+  const grouped = () => also().length > 0
+  const isLead = () => agent()?.isWorkspaceLead === true && !grouped()
   const [leadChoice, setLeadChoice] = createSignal<string>(DEFAULT_MODEL)
   // Model choices exist only for the lead; another Agent runs on its own profile.
   const inventory = useModelConnectionsQuery(props.client, () => props.workspaceId, isLead)
@@ -212,7 +230,8 @@ export function NewConversationSurface(props: {
   }
   let textarea: HTMLTextAreaElement | undefined
 
-  const name = () => agent()?.name ?? 'an Agent'
+  const name = () =>
+    agent() ? [agent()!, ...also()].map((entry) => entry.name).join(', ') : 'an Agent'
   // Octy greets each new conversation, as its own message. Drawn here only: it is not stored and
   // never sent to the model.
   const welcomeText = untrack(() => nextOctyWelcome())
@@ -277,17 +296,26 @@ export function NewConversationSurface(props: {
           draft={props.draft}
           onDraftChange={props.onDraftChange}
           placeholder={`Message ${name()}…`}
-          submissionContext={`${agent()?.id ?? ''}|${leadChoice()}|${chosenEffort() ?? ''}|${payer() ?? ''}|${project()?.id ?? ''}`}
+          submissionContext={`${agent()?.id ?? ''}|${also()
+            .map(({ id }) => id)
+            .join(
+              ','
+            )}|${leadChoice()}|${chosenEffort() ?? ''}|${payer() ?? ''}|${project()?.id ?? ''}`}
           voice={props.voice}
           onSubmit={async (submission) => {
             const chosen = agent()
             if (!chosen) return { clearDraft: false }
             const projectId = project()?.id
+            const groupAgentIds = grouped() ? [chosen.id, ...also().map(({ id }) => id)] : undefined
             await props.onStart({
               agentId: chosen.id,
+              ...(groupAgentIds ? { groupAgentIds } : {}),
               ...(projectId ? { projectId } : {}),
               requestedChoices: requestedChoices(),
-              submission,
+              // A new group's opening message addresses every Agent in it.
+              submission: groupAgentIds
+                ? groupStartSubmission(submission, groupAgentIds)
+                : submission,
             })
             return { clearDraft: true }
           }}
@@ -297,7 +325,7 @@ export function NewConversationSurface(props: {
                 label="Talking to"
                 title="Who you’re talking to"
                 icon={<Bot aria-hidden="true" />}
-                value={agent()?.name ?? 'No Agent'}
+                value={agent() ? name() : 'No Agent'}
               >
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>Who you’re talking to</DropdownMenuLabel>
@@ -321,6 +349,29 @@ export function NewConversationSurface(props: {
                     </For>
                   </DropdownMenuRadioGroup>
                 </DropdownMenuGroup>
+                <Show when={groupChoices().length}>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Also in this conversation</DropdownMenuLabel>
+                    <For each={groupChoices()} keyed={(choice) => choice.id}>
+                      {(choice) => (
+                        <DropdownMenuCheckboxItem
+                          checked={alsoIds().includes(choice().id)}
+                          onSelect={(event) => event.preventDefault()}
+                          onChange={(checked) =>
+                            setAlsoIds((current) =>
+                              checked
+                                ? [...current.filter((id) => id !== choice().id), choice().id]
+                                : current.filter((id) => id !== choice().id)
+                            )
+                          }
+                        >
+                          <span class="truncate">{choice().name}</span>
+                        </DropdownMenuCheckboxItem>
+                      )}
+                    </For>
+                  </DropdownMenuGroup>
+                </Show>
               </ComposerPill>
               <Show when={isLead()}>
                 <WorkspaceMachinePicker workspaceId={props.workspaceId} />

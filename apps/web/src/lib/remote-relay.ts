@@ -1,11 +1,12 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import {
   chosenMachine,
+  memberCanInvoke,
   publishMachineSelection,
   publishOctyHostWriter,
   subscribeMachineChoice,
 } from '@adea-ai/workspace-ui/machine-selection'
-import { remoteClient } from './remote-client'
+import { remoteClient, remoteUserId } from './remote-client'
 
 /** The browser's access to a workspace's machines. */
 export type RemoteWorkspaceAccess = 'connected' | 'needs_approval' | 'no_machine'
@@ -19,6 +20,8 @@ export function createRemoteWorkspaceConnector(input: {
   chosenMachine: typeof chosenMachine
   publishMachineSelection: typeof publishMachineSelection
   connect: ConnectMachine
+  /** The signed-in person, so a member without `runtime.invoke` runs on their own machine. */
+  userId?: () => Promise<string | undefined>
 }) {
   type Flight = Readonly<{
     deviceId: string | null
@@ -51,6 +54,11 @@ export function createRemoteWorkspaceConnector(input: {
         workspaceId: workspace.id,
         chosenDeviceId: deviceId,
         canManage: async () => canManage,
+        canInvoke: async () => {
+          const userId = await input.userId?.()
+          if (!userId) return undefined
+          return memberCanInvoke((await client.listWorkspaceMembers(workspace.id)).members, userId)
+        },
         current,
       })
       if (!current()) return 'no_machine'
@@ -97,6 +105,7 @@ const remoteConnector = createRemoteWorkspaceConnector({
   client: remoteClient,
   chosenMachine,
   publishMachineSelection,
+  userId: remoteUserId,
   connect: async (input) =>
     (await import('@adea-ai/workspace-ui/machine-relay')).connectMachine(input),
 })
