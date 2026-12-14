@@ -1861,6 +1861,24 @@
       "body": "{}",
       "reply": "WorkspaceRunSummary"
     },
+    "dev.sync.list": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "Page<FolderSyncPair>"
+    },
+    "dev.sync.now": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ pairId: string(1..64) }",
+      "reply": "FolderSyncPair"
+    },
+    "dev.sync.set": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ pairId?: string(1..64); projectId?: string(1..64); machineId?: string(1..64); remoteProjectId?: string(1..64); mode: 'off'|'git'|'files' }",
+      "reply": "FolderSyncPair"
+    },
     "dev.terminal.attach": {
       "capabilities": ["dev.terminal.attach"],
       "resource": "terminal:required",

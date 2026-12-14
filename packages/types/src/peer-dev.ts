@@ -98,6 +98,17 @@ export const PEER_DEV_OPERATIONS = {
   'dev.prerequisites.defer': 'operate',
   // Octy's access on that machine (Settings › Octy › Machines), kept and changed only there.
   'dev.machine.octyGet': 'read',
+  // Folder sync (adea#317, folder-sync.ts): only for a pair that machine accepted from this one,
+  // inside that pair's folder. Reading a folder's files is as much as running in it, so every
+  // step needs `full`; a grant narrowed to `view` stops the pair at its next request.
+  'peer.sync.open': 'operate',
+  'peer.sync.close': 'operate',
+  'peer.sync.manifest': 'operate',
+  'peer.sync.read': 'operate',
+  'peer.sync.write': 'operate',
+  'peer.sync.delete': 'operate',
+  'peer.sync.bundle': 'operate',
+  'peer.sync.apply': 'operate',
 } as const satisfies Record<string, PeerAccessTier>
 
 export type PeerDevOperation = keyof typeof PEER_DEV_OPERATIONS

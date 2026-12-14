@@ -340,6 +340,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Synced folder', ['sync folder', 'location', 'directory']],
     ['What syncs', ['sync', 'include']],
     ['Storage', ['space', 'disk', 'used']],
+    ['Folders', ['folder sync', 'git', 'files', 'machines', 'project', 'branch']],
   ],
   permissions: [
     [

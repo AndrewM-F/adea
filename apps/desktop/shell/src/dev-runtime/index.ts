@@ -96,6 +96,13 @@ import { registerDirectMachinesRuntime } from './machines/direct-register'
 import { registerMachineAdeaRuntime } from './machines/adea-register'
 import { createLanBrowser, type LanBrowser } from '../lan/lan-discovery'
 import { registerPeerRuntime } from './machines/peer-register'
+import { createFolderSyncPeerHost } from './folder-sync/peer-sync-host'
+import { projectRootOf, registerFolderSyncRuntime } from './folder-sync/register'
+import {
+  createFolderSyncAcceptedStore,
+  createFolderSyncPairStore,
+  folderSyncDir,
+} from './folder-sync/store'
 import { createPeerDevRuntimeHost } from './peer/peer-host'
 import type { PeerDevHost } from '../pi-device/direct-dev'
 import { startPeerDevBridge, type PeerDevBridge } from '../pi-device/peer-dev-bridge'
@@ -1189,6 +1196,42 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           },
         })
       : undefined
+  // Folder sync between machines (adea#317): this computer's side of the pairs other machines run
+  // into its folders (answered through the peer hosts below), and the pairs it runs itself over
+  // its direct links. Each pair reaches only the one project folder it names on each end.
+  const folderSyncAccepted = input.scope
+    ? createFolderSyncAcceptedStore({ dataDir: input.dataDir, scope: input.scope })
+    : undefined
+  const folderSyncPeer =
+    folderSyncAccepted && projectSession
+      ? createFolderSyncPeerHost({
+          accepted: folderSyncAccepted,
+          projectRoot: (projectId) => projectRootOf(projectSession.listProjects(), projectId),
+          stagingDir: join(folderSyncDir(input.dataDir), 'accepted'),
+        })
+      : undefined
+  const folderSync =
+    input.scope && projectSession && folderSyncAccepted && folderSyncPeer
+      ? registerFolderSyncRuntime({
+          authority: input.authority,
+          scope: input.scope,
+          dataDir: input.dataDir,
+          pairs: createFolderSyncPairStore({ dataDir: input.dataDir, scope: input.scope }),
+          accepted: folderSyncAccepted,
+          peerHost: folderSyncPeer,
+          projects: () => projectSession.listProjects(),
+          direct: directMachines ?? {
+            list: () => [],
+            peerDev: async () => ({
+              kind: 'refused' as const,
+              reason: 'unreachable' as const,
+              code: 'DIRECT_UNAVAILABLE',
+            }),
+          },
+          machineName: (machineId) => machineMeta.describe({ direct: machineId }).nickname,
+          thisName: () => directPairLabel(),
+        })
+      : undefined
   /** The project's folders as a harness started in it is told about them. */
   const projectContext = (session: RuntimeSession): string | undefined => {
     if (!projectFolders) return undefined
@@ -1407,6 +1450,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               grant.peerId === peerId && grant.target === undefined && grant.revokedAt === undefined
           ),
       reach: peerReach,
+      ...(folderSyncPeer ? { folderSync: folderSyncPeer } : {}),
       audit: (line) => console.info(`[peer-dev] ${line}`),
     })
   }
@@ -2170,6 +2214,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       git?.statusWatchers.stopAll()
       peerBridge?.stop()
       accountPeerDev?.detach()
+      folderSync?.stop()
       browserDevices.dispose()
       terminal?.dispose()
       machineRoots?.notifier?.dispose()

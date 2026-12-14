@@ -198,6 +198,16 @@ export function createPeerDevRuntimeHost(input: {
     /** What the person calls the machine, for the refusal. */
     name?(host: FolderHostId): string
   }>
+  /**
+   * Folder sync (adea#317): the `peer.sync.*` requests, handed over with the caller the grant
+   * named, since each pair is bound to one controller. Absent, they are refused.
+   */
+  folderSync?: Readonly<{
+    handle(
+      request: PeerDevRequest,
+      caller: PeerDevCaller
+    ): Promise<Readonly<{ status: number; body: unknown }>>
+  }>
   audit?: (line: string) => void
   now?: () => Date
 }): PeerDevHost & Readonly<{ detach(peerId?: string): void; checkGrants(): void }> {
@@ -393,6 +403,10 @@ export function createPeerDevRuntimeHost(input: {
       }
     if (request.operation === 'peer.terminal.read' || request.operation === 'peer.terminal.write')
       return terminal(request, caller)
+    if (request.operation.startsWith('peer.sync.'))
+      return input.folderSync
+        ? input.folderSync.handle(request, caller)
+        : refused(404, 'unavailable', 'folder sync is not running on this machine')
     const outOfBounds = terminalBounds(request) ?? (await reachBounds(request, caller))
     if (outOfBounds) return outOfBounds
     let reply = await reachFilter(

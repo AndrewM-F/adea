@@ -72,6 +72,10 @@ const MachineSettings = lazy(() =>
 const WorktreeFolderPanel = lazy(() =>
   import('./source-control-settings').then((module) => ({ default: module.WorktreeFolderPanel }))
 )
+// Folder pairs kept in step with directly paired machines (adea#317), under Sync.
+const FolderSyncPanel = lazy(() =>
+  import('@adea-ai/dev-view/machines').then((module) => ({ default: module.FolderSyncPanel }))
+)
 const HostShellSetting = lazy(() =>
   import('./host-shell-setting').then((module) => ({ default: module.HostShellSetting }))
 )
@@ -681,6 +685,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       </Show>
       <Show when={props.section === 'device-sync'}>
         <DeviceSyncSettings service={props.services?.deviceSync} />
+        <Loading fallback={null}>
+          <FolderSyncPanel runtime={props.services?.devRuntime} />
+        </Loading>
       </Show>
       <Show when={props.section === 'archived-sessions'}>
         <Loading fallback={null}>
