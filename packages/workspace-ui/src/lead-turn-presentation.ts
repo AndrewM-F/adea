@@ -105,6 +105,15 @@ export const LEAD_TURN_PROVIDER_UNREACHABLE_COPY = 'Nothing more will run.'
 export const LEAD_TURN_HELD_REASON: LeadTurnReasonCode = 'CONVERSATION_BUSY'
 export const LEAD_TURN_HELD_COPY = 'Sends after the current reply.'
 
+/**
+ * A turn the machine can never serve again: an update changed the lead profile or runtime it was
+ * started under, so it failed, and nothing in it (a question, a child job) can be answered. The
+ * conversation carries on with a new message.
+ */
+export const LEAD_TURN_RUNTIME_CHANGED_REASON: LeadTurnReasonCode = 'RUNTIME_CHANGED'
+export const LEAD_TURN_RUNTIME_CHANGED_COPY =
+  'This turn was started by an older version of Octy and can’t continue. Send your message again.'
+
 /** A prepared turn whose preparation lapsed before it was started. */
 export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
 
@@ -120,6 +129,7 @@ export type LeadTurnNotice = Readonly<{
     | 'provider'
     | 'read'
     | 'unknown'
+    | 'version'
   text: string
 }>
 
@@ -151,6 +161,9 @@ export function leadTurnPresentation(
   // A follow-up waiting for the conversation's earlier turn: it prepares when that one finishes.
   if (turn.state === 'blocked' && !turn.dispatchId && turn.reasonCode === LEAD_TURN_HELD_REASON)
     return { label: 'Queued', tone: 'neutral', notice: null, detail: LEAD_TURN_HELD_COPY }
+  // Final: an update means the machine can never serve this turn again.
+  if (turn.state === 'failed' && turn.reasonCode === LEAD_TURN_RUNTIME_CHANGED_REASON)
+    return { label, tone, notice: { kind: 'version', text: LEAD_TURN_RUNTIME_CHANGED_COPY } }
   // The host's silence is the newest fact about an unprepared turn: it reads as that at once, never
   // as preparing or as a model connection problem.
   if (hostUnreachable && turn.state === 'blocked' && !turn.dispatchId)

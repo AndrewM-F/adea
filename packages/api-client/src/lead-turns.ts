@@ -45,6 +45,11 @@ export type LeadTurnReasonCode =
   | 'SPEND_CAP_REACHED'
   /** A follow-up waits on its machine for its conversation's earlier turn to finish. Nothing ran. */
   | 'CONVERSATION_BUSY'
+  /**
+   * The machine can never serve this turn again: its Pi host's lead profile or runtime changed
+   * since the turn started (an upgrade). The turn is `failed`, and nothing in it can be answered.
+   */
+  | 'RUNTIME_CHANGED'
 /** What the accepted lead plan holds back for child executions. Absent means not disclosed. */
 export type ApiLeadChildAllowance =
   | Readonly<{

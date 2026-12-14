@@ -5,6 +5,7 @@
 // word, read as the contract the host answers in.
 import type { RelayLeadAnswer } from '@adea-ai/api-client/relay-lead'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import { DEVICE_LEAD_UNSERVABLE_REFUSAL_CODES } from '../../../../../packages/types/src/device-lead-profile'
 
 type Json = Record<string, unknown>
 const isRecord = (value: unknown): value is Json =>
@@ -101,6 +102,72 @@ function refused(status: ApiLeadTurnStatus, answer: DecodedAnswer): ApiLeadTurnS
   return { ...status, availability: 'unavailable', reasonCode: 'RUNTIME_UNAVAILABLE' }
 }
 
+/** The host's code when it could not serve a lead read or command, whatever the cause. */
+const LEAD_UNAVAILABLE = 'PI_LEAD_UNAVAILABLE'
+/** Why a turn failed when its host can never serve it again (an upgrade changed what it runs). */
+export const RUNTIME_CHANGED = 'RUNTIME_CHANGED' as const
+
+/** The lead profile version a turn was prepared under, as its host disclosed it on prepare. */
+function preparedProfileVersion(status: ApiLeadTurnStatus): string | undefined {
+  const allowance = status.childAllowance as unknown
+  const profile = isRecord(allowance) && isRecord(allowance.profile) ? allowance.profile : undefined
+  return typeof profile?.profileVersionId === 'string' ? profile.profileVersionId : undefined
+}
+
+/**
+ * Whether one of a step's answers says the host can never serve this turn again. The host says so
+ * by name (`DEVICE_LEAD_UNSERVABLE_REFUSAL_CODES`, as the code or its reason), or, since it maps the
+ * cause to `PI_LEAD_UNAVAILABLE`, by refusing a turn prepared under another lead profile version
+ * than the one it serves now: such a turn is fenced for good, so every read of it is refused. Any
+ * other refusal, or `PI_LEAD_UNAVAILABLE` for a turn under the current profile, may pass.
+ */
+function isUnservable(
+  current: ApiLeadTurnStatus,
+  answers: readonly RelayLeadAnswer[],
+  servedProfileVersion?: string
+): boolean {
+  const prepared = preparedProfileVersion(current)
+  const fenced =
+    servedProfileVersion !== undefined &&
+    prepared !== undefined &&
+    prepared !== servedProfileVersion
+  return answers.some((candidate) => {
+    const answer = decodeAnswer(candidate)
+    if (!answer || dataOf(answer)) return false
+    const { code, reason } = errorOf(answer)
+    if (
+      (code && DEVICE_LEAD_UNSERVABLE_REFUSAL_CODES.includes(code)) ||
+      (reason && DEVICE_LEAD_UNSERVABLE_REFUSAL_CODES.includes(reason))
+    )
+      return true
+    return fenced && code === LEAD_UNAVAILABLE
+  })
+}
+
+/** A lead turn state no later answer changes. */
+const SETTLED = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
+
+/**
+ * The turn failed, with why, when one of the answers says its host can never serve it again;
+ * undefined when none does, or the turn already settled. Nothing in a failed turn waits any more.
+ */
+export function unservableTurn(
+  current: ApiLeadTurnStatus,
+  answers: readonly RelayLeadAnswer[],
+  effects: Pick<RecordEffects, 'now' | 'servedProfileVersion'>
+): ApiLeadTurnStatus | undefined {
+  if (SETTLED.has(current.state)) return undefined
+  if (!isUnservable(current, answers, effects.servedProfileVersion)) return undefined
+  const { readinessReason: _readiness, ...rest } = current
+  return {
+    ...rest,
+    state: 'failed',
+    availability: 'available',
+    reasonCode: RUNTIME_CHANGED,
+    observedAt: effects.now(),
+  }
+}
+
 const available = (status: ApiLeadTurnStatus): ApiLeadTurnStatus => {
   const { reasonCode: _reason, readinessReason: _readiness, ...rest } = status
   return { ...rest, availability: 'available' }
@@ -115,6 +182,11 @@ export type RecordEffects = Readonly<{
   requestedFundingSource?: string
   /** Stores the finished answer as a message in the turn's channel; returns its id. */
   publish(seal: LeadAnswerSeal): string
+  /**
+   * The lead profile version the turn's host serves now, when this machine knows it (its own
+   * host). A turn prepared under another version that the host refuses can never run again.
+   */
+  servedProfileVersion?: string
 }>
 
 type Step =
@@ -138,6 +210,10 @@ export function recordLeadStep(
   answers: readonly RelayLeadAnswer[],
   effects: RecordEffects
 ): ApiLeadTurnStatus {
+  // A turn its host can never serve again fails, whatever the step, and stays failed.
+  if (current.state === 'failed' && current.reasonCode === RUNTIME_CHANGED) return current
+  const failed = unservableTurn(current, answers, effects)
+  if (failed) return failed
   switch (step) {
     case 'prepare': {
       const answer = answerFor(answers, 'pi-durable.lead.prepare')
