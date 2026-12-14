@@ -40,7 +40,11 @@ globalThis.fetch = async (url, options) => {
     const sends = (globalThis.__sends.get(prompt) ?? 0) + 1
     globalThis.__sends.set(prompt, sends)
     const child = prompt === ${JSON.stringify(CHILD_OBJECTIVE)}
-    const call = child || sends > 1 ? undefined
+    // A request that carries a tool's result after the prompt is answered, also by a host started
+    // after the call (an earlier turn's results in the same session do not count).
+    const latestIndex = Array.isArray(body.input) ? body.input.lastIndexOf(latestText) : -1
+    const resumed = latestIndex >= 0 && body.input.slice(latestIndex + 1).some(item => item.type === 'function_call_output')
+    const call = child || sends > 1 || resumed ? undefined
       : /delegate/.test(prompt) ? { name: 'delegate_child', arguments: { objective: ${JSON.stringify(CHILD_OBJECTIVE)}, justification: ${JSON.stringify(CHILD_JUSTIFICATION)} } }
       : /ask me/.test(prompt)
       ? { name: 'ask_user', arguments: { questions: [{ id: 'island', prompt: 'Which island?', options: [{ id: 'culebra', label: 'Culebra' }, { id: 'vieques', label: 'Vieques' }] }] } }

@@ -44,6 +44,7 @@ import {
   type LegacyPiHost,
   type LegacyStoreInspection,
 } from './legacy-host'
+import { recordPiStoreRuntime } from './pi-store-runtime'
 import { recordPiHostPid } from './stale-host'
 import type { PiDeviceIdentity } from './identity'
 import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
@@ -83,6 +84,8 @@ export type PiHostBundle = Readonly<{
    * and its token on stdin. A bundle without it refuses an unknown stdin secret, so it is sent none.
    */
   octyMachines?: 1
+  /** The Pi durable runtime the bundle embeds (pi-runtime.ts), recorded before it opens a store. */
+  piRuntime?: string
 }>
 
 /** Where Octy's machines tool reaches this app, and the token it presents (octy-machines.ts). */
@@ -822,6 +825,8 @@ export function startPiHost(
     beforeOwnerPublish?: PiHostOwnerPublishHook
   }>
 ): PiHostHandle {
+  // Before any launch: a host may record its runtime in the store as soon as it opens it.
+  recordPiStoreRuntime(dirname(input.dataDir), input.bundle.piRuntime)
   const spawn = input.spawn ?? defaultSpawn
   const doFetch = input.fetchImpl ?? fetch
   const now = input.now ?? Date.now
