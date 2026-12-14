@@ -8,7 +8,11 @@ import { createHash } from 'node:crypto'
 
 import { createRelayLeadTurn } from '@adea-ai/api-client/relay-lead-turn'
 import { createRelayModelConnections } from '@adea-ai/api-client/relay-model-connections'
-import type { RelayLeadAnswer, RelayLeadIntent } from '@adea-ai/api-client/relay-lead'
+import {
+  LeadQuestionAnswerError,
+  type RelayLeadAnswer,
+  type RelayLeadIntent,
+} from '@adea-ai/api-client/relay-lead'
 import {
   deriveContentKey,
   openContent,
@@ -62,6 +66,8 @@ import {
   childTargetOf,
   progressOf,
   recordLeadStep,
+  RUNTIME_CHANGED,
+  unservableTurn,
 } from './lead-record'
 import {
   LocalStoreConflict,
@@ -262,6 +268,18 @@ const TURN_HELD = 'CONVERSATION_BUSY'
 function isHeld(turn: StoredLeadTurn): boolean {
   const status = turn.status as Record<string, unknown>
   return status.state === 'blocked' && status.reasonCode === TURN_HELD && !status.dispatchId
+}
+
+/**
+ * The lead profile version a turn's host serves now: this machine's own host serves the built-in
+ * pin this app carries. A paired machine runs its own app, whose version this one cannot know.
+ */
+const servedProfile = (turn: Pick<StoredLeadTurn, 'host'>) =>
+  turn.host ? {} : { servedProfileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion }
+
+/** A turn its host can never serve again (an upgrade changed what it runs): failed, for good. */
+function isRuntimeChanged(turn: StoredLeadTurn): boolean {
+  return turn.status.state === 'failed' && turn.status.reasonCode === RUNTIME_CHANGED
 }
 
 function headerOf(request: LocalAgentRequest, name: string) {
@@ -1298,6 +1316,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       answers,
       {
         now: iso,
+        ...servedProfile(turn),
         ...(typeof turn.requested?.requestedFundingSource === 'string'
           ? { requestedFundingSource: turn.requested.requestedFundingSource }
           : {}),
@@ -2560,18 +2579,31 @@ export function createLocalAgent(options: LocalAgentOptions) {
   }
 
   /**
-   * The host an event call belongs to: the one its turn was admitted to, found by the turn's prompt
-   * message or, for an approval, by its dispatch. Undefined when no turn here names it.
+   * The turn an event call belongs to, whose host is the one it was admitted to: found by the
+   * turn's prompt message or, for an approval, by its dispatch. Undefined when no turn here names it.
    */
-  function turnOfEvent(request: unknown): Promise<LocalHostSession> | undefined {
+  function turnOfEvent(request: unknown): StoredLeadTurn | undefined {
     if (!isRecord(request)) return undefined
-    const turn =
-      typeof request.messageId === 'string'
-        ? store.leadTurnForMessage(request.messageId)
-        : typeof request.dispatchId === 'string'
-          ? store.leadTurnForDispatch(request.dispatchId)
-          : undefined
-    return turn ? sessionOf(turn) : undefined
+    return typeof request.messageId === 'string'
+      ? store.leadTurnForMessage(request.messageId)
+      : typeof request.dispatchId === 'string'
+        ? store.leadTurnForDispatch(request.dispatchId)
+        : undefined
+  }
+
+  /**
+   * Fails a turn when its host's refusal of an event call says the turn can never be served again,
+   * so the conversation's follow-ups no longer wait for it. True when the turn failed so.
+   */
+  function failIfUnservable(turn: StoredLeadTurn | undefined, error: unknown): boolean {
+    if (!turn || turn.restored || !isRecord(error) || !isRecord(error.answer)) return false
+    const failed = unservableTurn(
+      turn.status as never,
+      [error.answer as unknown as RelayLeadAnswer],
+      { now: iso, ...servedProfile(turn) }
+    )
+    if (failed) store.saveLeadTurnStatus(turn.intentId, failed)
+    return failed !== undefined
   }
 
   /**
@@ -2641,6 +2673,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const [intentId, current] = args
       const turn = typeof intentId === 'string' ? store.leadTurn(intentId) : undefined
       if (turn?.restored && method === 'status') return { leadTurn: turn.status }
+      // Its host can never serve it again, so nothing is asked of it: the failure is final.
+      if (turn && isRuntimeChanged(turn) && method === 'status') return { leadTurn: turn.status }
       if (
         turn &&
         !turn.restored &&
@@ -2679,7 +2713,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
       return result
     }
     if (area === 'events') {
-      const host = await (turnOfEvent(args[0]) ?? session())
+      const turn = turnOfEvent(args[0])
+      // A question in a turn its host can never serve again closed with the turn: none is pending.
+      if (turn && isRuntimeChanged(turn) && method === 'answerQuestion')
+        throw new LeadQuestionAnswerError('PI_QUESTION_NOT_PENDING', 409)
+      const host = await (turn ? sessionOf(turn) : session())
       if (
         ![
           'leadTurnEvents',
@@ -2696,7 +2734,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
         string,
         (...input: unknown[]) => unknown
       >
-      return lead[method]!(...args)
+      try {
+        return await lead[method]!(...args)
+      } catch (error) {
+        if (failIfUnservable(turn, error) && method === 'answerQuestion')
+          throw new LeadQuestionAnswerError('PI_QUESTION_NOT_PENDING', 409)
+        throw error
+      }
     }
     const [workspaceId, ...rest] = args
     if (typeof workspaceId !== 'string' || method in Object.prototype)

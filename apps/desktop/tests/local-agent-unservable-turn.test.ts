@@ -1,0 +1,325 @@
+// adea#392: after a Pi host upgrade changed the lead profile, a turn started before it could never
+// be served again. Its waiting question and child jobs read as PI_LEAD_UNAVAILABLE, the turn stayed
+// open, and every new message in the chat was held as CONVERSATION_BUSY behind it for good. A
+// refusal that says the turn can never be served fails it and releases the chat; a transient one
+// does not. The Pi host is a fake session on a paired machine; its answers are the host's own.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { RelayLeadError } from '@adea-ai/api-client/relay-lead'
+
+import { DEVICE_LEAD_PROFILE_PIN } from '../../../packages/types/src/device-lead-profile'
+import { recordLeadStep } from '../shell/src/local-agent/lead-record'
+import { createLocalAgent } from '../shell/src/local-agent/service'
+import { openLocalAgentStore } from '../shell/src/local-agent/store'
+import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const WORKSPACE = 'wrk_personal'
+const base = `/v1/workspaces/${WORKSPACE}`
+
+/** One signed host answer, as the relay hands it on. */
+const answerOf = (operation: string, status: number, body: unknown) => ({
+  operation,
+  plaintext: Buffer.from(JSON.stringify({ status, body })).toString('base64url'),
+  result: { targetDeviceId: 'this-mac' },
+})
+
+/** The host's refusal of a lead call: its code, its status, and the signed answer carrying both. */
+const refusal = (operation: string, code: string, status = 503, details?: object) =>
+  new RelayLeadError(
+    code,
+    status,
+    answerOf(operation, status, {
+      error: { code, message: 'Lead dispatch request could not be completed', details },
+    }) as never
+  )
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'local-agent-unservable-'))
+  dirs.push(dir)
+  const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+  const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+  const store = openLocalAgentStore(join(dir, 'unservable.sqlite'))
+  // What the host does with a turn's reads and commands; each test says.
+  const host = {
+    status: async (_dispatchId: string): Promise<never> => {
+      throw new Error('not set')
+    },
+    answerQuestion: async (_request: unknown): Promise<never> => {
+      throw new Error('not set')
+    },
+  }
+  const delivered: string[] = []
+  const lead = {
+    device: async () => ({ features: { leadIntentConversationSession: true } }),
+    collectPrepare: async () => null,
+    deliverIntent: async (intent: { intentId: string }) => {
+      delivered.push(intent.intentId)
+    },
+    // Whether a follow-up prepares is all these tests read: it is handed over, then not answered.
+    prepare: async () => {
+      throw Object.assign(new Error('not in this test'), { code: 'RELAY_UNAVAILABLE' })
+    },
+    status: (dispatchId: string) => host.status(dispatchId),
+    answerQuestion: (request: unknown) => host.answerQuestion(request),
+  }
+  const local = createLocalAgent({
+    store,
+    scope: () => ({ identity, pairing }),
+    host: () => undefined,
+    direct: {
+      chosen: () => ({ kind: 'direct', id: 'this-mac' }),
+      open: async () =>
+        ({
+          workspaceId: pairing.controlPlaneWorkspaceId,
+          principalId: pairing.relay.principalId,
+          deviceId: 'this-mac',
+          lead,
+        }) as never,
+    },
+  })
+  const call = async (method: string, path: string, body?: unknown) => {
+    const result = await local.request({
+      method,
+      path: `${base}${path}`,
+      ...(body === undefined ? {} : { body }),
+    })
+    if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
+    return result as { handled: true; status: number; body: any }
+  }
+  return { local, store, call, host, delivered }
+}
+
+/**
+ * A chat whose first turn waits on the person's answer to a question, and a follow-up sent since,
+ * held behind it.
+ */
+async function heldBehindQuestion(context: ReturnType<typeof setup>) {
+  const octy = (await context.call('GET', '/agents/lead')).body.lead
+  const channel = (
+    await context.call('POST', '/channels', { kind: 'direct_agent', agentId: octy.id })
+  ).body.channel
+  for (const id of ['msg-1', 'msg-2'])
+    await context.call('POST', `/channels/${channel.id}/messages`, {
+      messageId: id,
+      bodySealed: await context.local.content.seal(id, 'prompt', `say ${id}`),
+      leadTurn: true,
+    })
+  const first = context.store.leadTurnForMessage('msg-1')!
+  const second = context.store.leadTurnForMessage('msg-2')!
+  context.store.saveLeadTurnStatus(first.intentId, {
+    ...first.status,
+    state: 'awaiting_input',
+    dispatchId: 'dsp-1',
+    runtimeSessionId: 'ses-1',
+  })
+  // While the host answers nothing at all, the follow-up waits.
+  context.host.status = async () => {
+    throw Object.assign(new Error('offline'), { code: 'RELAY_UNAVAILABLE' })
+  }
+  const held = (await context.local.invoke('turns', 'prepare', [second.intentId])) as any
+  expect(held.leadTurn.reasonCode).toBe('CONVERSATION_BUSY')
+  expect(held.machineQueue).toMatchObject({ state: 'queued', reason: 'conversation' })
+  expect(await context.local.invoke('turns', 'queued', [second.intentId])).toBe(true)
+  return { channel, first, second }
+}
+
+/** The follow-up's own status read, as the client polls it while it is held. */
+const pollFollowUp = (context: ReturnType<typeof setup>, intentId: string) =>
+  context.local
+    .invoke('turns', 'status', [intentId, context.store.leadTurn(intentId)!.status])
+    .catch((error: unknown) => error)
+
+describe('a turn its host can never serve again', () => {
+  for (const code of [
+    'PI_PRODUCTION_PRODUCT_CHANGED',
+    'PI_STORED_RUNTIME_IDENTITY_MISMATCH',
+    'PI_STORED_TOOL_POLICY_MISMATCH',
+  ])
+    test(`fails with why (${code}), closes its question and releases the held follow-up`, async () => {
+      const context = setup()
+      const { first, second } = await heldBehindQuestion(context)
+      let asked = 0
+      context.host.status = async () => {
+        asked++
+        throw refusal('pi-durable.lead.status', code)
+      }
+      await pollFollowUp(context, second.intentId)
+
+      // The earlier turn failed, for good, and says why.
+      const failed = context.store.leadTurn(first.intentId)!.status
+      expect(failed).toMatchObject({
+        state: 'failed',
+        availability: 'available',
+        reasonCode: 'RUNTIME_CHANGED',
+        dispatchId: 'dsp-1',
+      })
+      // The follow-up is no longer held: it went to the host as its own turn.
+      expect(context.delivered).toEqual([second.intentId])
+      expect(await context.local.invoke('turns', 'queued', [second.intentId])).toBe(false)
+      expect(context.store.leadTurn(second.intentId)!.status.reasonCode).not.toBe(
+        'CONVERSATION_BUSY'
+      )
+      // Nothing waits on the person any more: its question takes no answer.
+      const answered = await context.local
+        .invoke('events', 'answerQuestion', [
+          { dispatchId: 'dsp-1', messageId: 'msg-1', requestId: 'q-1', answers: [] },
+        ])
+        .catch((error: unknown) => error)
+      expect(answered).toMatchObject({ code: 'PI_QUESTION_NOT_PENDING' })
+      // The failure is final: its status is not asked of the host again, and stays as it is.
+      const before = asked
+      const read = (await context.local.invoke('turns', 'status', [first.intentId, failed])) as any
+      expect(read.leadTurn).toEqual(failed)
+      expect(asked).toBe(before)
+      expect((await context.call('GET', `/lead-turns/${first.intentId}`)).body.leadTurn.state).toBe(
+        'failed'
+      )
+    })
+
+  test('answering its question is how it is found out, too', async () => {
+    const context = setup()
+    const { first, second } = await heldBehindQuestion(context)
+    context.host.answerQuestion = async () => {
+      throw refusal('pi-durable.lead.question-answer', 'PI_LEAD_UNAVAILABLE', 503, {
+        reasonCode: 'PI_PRODUCTION_PRODUCT_CHANGED',
+      })
+    }
+    const answered = await context.local
+      .invoke('events', 'answerQuestion', [
+        { dispatchId: 'dsp-1', messageId: 'msg-1', requestId: 'q-1', answers: [] },
+      ])
+      .catch((error: unknown) => error)
+    expect(answered).toMatchObject({ code: 'PI_QUESTION_NOT_PENDING' })
+    expect(context.store.leadTurn(first.intentId)!.status).toMatchObject({
+      state: 'failed',
+      reasonCode: 'RUNTIME_CHANGED',
+    })
+    await pollFollowUp(context, second.intentId)
+    expect(context.delivered).toEqual([second.intentId])
+  })
+})
+
+describe('a transient refusal', () => {
+  test('leaves the turn open and the follow-up held', async () => {
+    const context = setup()
+    const { first, second } = await heldBehindQuestion(context)
+    // The host's generic outage answer, for a turn under the profile it serves.
+    context.host.status = async () => {
+      throw refusal('pi-durable.lead.status', 'PI_LEAD_UNAVAILABLE')
+    }
+    const held = (await pollFollowUp(context, second.intentId)) as any
+    expect(held.machineQueue).toMatchObject({ state: 'queued', reason: 'conversation' })
+    const earlier = context.store.leadTurn(first.intentId)!.status
+    expect(earlier).toMatchObject({
+      state: 'awaiting_input',
+      availability: 'unavailable',
+      reasonCode: 'RUNTIME_UNAVAILABLE',
+    })
+    // A question answer refused the same way is the host's refusal, and the turn stays open.
+    context.host.answerQuestion = async () => {
+      throw refusal('pi-durable.lead.question-answer', 'PI_LEAD_UNAVAILABLE')
+    }
+    const answered = await context.local
+      .invoke('events', 'answerQuestion', [
+        { dispatchId: 'dsp-1', messageId: 'msg-1', requestId: 'q-1', answers: [] },
+      ])
+      .catch((error: unknown) => error)
+    expect(answered).toMatchObject({ code: 'PI_LEAD_UNAVAILABLE' })
+    expect(context.store.leadTurn(first.intentId)!.status.state).toBe('awaiting_input')
+    expect(context.delivered).toEqual([])
+    expect(await context.local.invoke('turns', 'queued', [second.intentId])).toBe(true)
+  })
+})
+
+describe('recording the host answer for a turn prepared under another lead profile', () => {
+  // A v10.6 host answers every read of a turn admitted under the old profile with
+  // PI_LEAD_UNAVAILABLE and logs only PI_PRODUCTION_PRODUCT_CHANGED. The profile version the host
+  // disclosed on prepare tells the two apart, on this machine's own host.
+  const now = () => '2026-12-14T00:00:00.000Z'
+  const prepared = (profileVersionId: string) =>
+    ({
+      schemaVersion: 'adea-lead-turn/v1',
+      intentId: 'i',
+      messageId: 'm',
+      state: 'awaiting_input',
+      availability: 'available',
+      dispatchId: 'd',
+      childAllowance: {
+        schemaVersion: 'pi-lead-child-allowance/v1',
+        state: 'not_stated',
+        executionPlanDigest: 'x',
+        profile: { profileId: DEVICE_LEAD_PROFILE_PIN.profileId, profileVersionId },
+      },
+    }) as never
+  const unavailable = [
+    answerOf('pi-durable.lead.status', 503, { error: { code: 'PI_LEAD_UNAVAILABLE' } }),
+  ] as never
+  const effects = {
+    now,
+    publish: () => 'never',
+    servedProfileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+  }
+
+  test('fails it: the host fenced it for good', () => {
+    const next = recordLeadStep(
+      'status',
+      prepared('pfv_01K8Z0CTYEAD0000000000000C'),
+      unavailable,
+      effects
+    ) as any
+    expect(next).toMatchObject({
+      state: 'failed',
+      reasonCode: 'RUNTIME_CHANGED',
+      observedAt: now(),
+    })
+    // Every later step keeps it failed, and a read of its children fails it as well.
+    expect(recordLeadStep('status', next, unavailable, effects)).toBe(next)
+    expect(
+      recordLeadStep(
+        'children',
+        prepared('pfv_01K8Z0CTYEAD0000000000000C'),
+        [
+          answerOf('pi-durable.lead.children', 503, { error: { code: 'PI_LEAD_UNAVAILABLE' } }),
+        ] as never,
+        effects
+      )
+    ).toMatchObject({ state: 'failed', reasonCode: 'RUNTIME_CHANGED' })
+  })
+
+  test('keeps it open under the current profile, or when the profile is unknown', () => {
+    const current = recordLeadStep(
+      'status',
+      prepared(DEVICE_LEAD_PROFILE_PIN.profileVersion),
+      unavailable,
+      effects
+    ) as any
+    expect(current).toMatchObject({ state: 'awaiting_input', reasonCode: 'RUNTIME_UNAVAILABLE' })
+    // A paired machine's host: this machine does not know which profile it serves.
+    const paired = recordLeadStep(
+      'status',
+      prepared('pfv_01K8Z0CTYEAD0000000000000C'),
+      unavailable,
+      { now, publish: () => 'never' }
+    ) as any
+    expect(paired.state).toBe('awaiting_input')
+    // Any other refusal under an old profile says nothing about whether it can be served.
+    const other = recordLeadStep(
+      'status',
+      prepared('pfv_01K8Z0CTYEAD0000000000000C'),
+      [
+        answerOf('pi-durable.lead.status', 409, { error: { code: 'PI_LEAD_AUTHORITY_CONFLICT' } }),
+      ] as never,
+      effects
+    ) as any
+    expect(other.state).toBe('awaiting_input')
+  })
+})

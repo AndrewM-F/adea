@@ -77,3 +77,19 @@ export const DEVICE_LEAD_PROFILE_REFUSAL_CODES: readonly string[] = /* @__PURE__
   'PI_HOST_PROFILE_NOT_PUBLISHED',
   'PI_PRODUCTION_PROFILE_UNAVAILABLE',
 ])
+
+/**
+ * The Pi host's refusals that say a turn it already started can never be served again: the lead
+ * profile it was admitted under is no longer the one the host serves (`PI_PRODUCTION_PRODUCT_CHANGED`,
+ * after an upgrade changes the profile), or its stored session was recorded under a runtime, model
+ * or tool policy the host will not reopen (`PI_STORED_RUNTIME_IDENTITY_MISMATCH`,
+ * `PI_STORED_TOOL_POLICY_MISMATCH`). Read as the error's code or its `details.reasonCode`. A host
+ * that maps them to `PI_LEAD_UNAVAILABLE` names none of them: there, a turn prepared under another
+ * version of the built-in profile than the host serves reads the same (local-agent/lead-record.ts).
+ */
+export const DEVICE_LEAD_UNSERVABLE_REFUSAL_CODES: readonly string[] =
+  /* @__PURE__ */ Object.freeze([
+    'PI_PRODUCTION_PRODUCT_CHANGED',
+    'PI_STORED_RUNTIME_IDENTITY_MISMATCH',
+    'PI_STORED_TOOL_POLICY_MISMATCH',
+  ])
