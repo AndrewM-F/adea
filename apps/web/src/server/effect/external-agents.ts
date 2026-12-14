@@ -8,12 +8,22 @@ import {
   acknowledgeExternalAgentReplies,
   type AgentHqDatabase,
   createExternalAgentConnection,
-  externalAgentConnectionForToken,
+  deleteExternalAgentSubscription,
+  externalAgentCallbackVerified,
+  externalAgentLinkForBearer,
+  externalAgentOAuthClient,
   externalAgentReplyTarget,
+  issueExternalAgentAuthorizationCode,
+  issueExternalAgentOAuthTokens,
   listExternalAgentConnections,
   listExternalAgentReplies,
+  listExternalAgentSubscriptions,
   recordExternalAgentDelivery,
+  redeemExternalAgentAuthorizationCode,
+  registerExternalAgentOAuthClient,
   revokeExternalAgentConnection,
+  rotateExternalAgentRefreshToken,
+  saveExternalAgentSubscription,
   settleExternalAgentDelivery,
   storeExternalAgentReply,
 } from '@adea-ai/db'
@@ -21,6 +31,12 @@ import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../database'
 import { desktopTrustedOrigins, rejectUntrustedDesktopWorkspaceRequest } from '../desktop-workspace'
+import {
+  externalAgentAuthorizeResponse,
+  type ExternalAgentOAuthStore,
+  externalAgentRegisterResponse,
+  externalAgentTokenResponse,
+} from '../external-agent-oauth'
 import {
   externalAgentAcknowledgeResponse,
   externalAgentCreateResponse,
@@ -31,6 +47,7 @@ import {
   externalAgentRepliesResponse,
   externalAgentRevokeResponse,
   type ExternalAgentStore,
+  externalAgentSubscriptionsResponse,
 } from '../external-agent-request'
 import type { WorkspacePrincipalResolution } from '../workspace-principal'
 import { settledStep } from './boundary'
@@ -56,9 +73,26 @@ function externalAgentStore(database: AgentHqDatabase): ExternalAgentStore {
     replies: (principal, id) => listExternalAgentReplies(database, principal, id),
     acknowledge: (principal, id, replyIds) =>
       acknowledgeExternalAgentReplies(database, principal, id, replyIds),
-    connection: (tokenDigest) => externalAgentConnectionForToken(database, tokenDigest),
+    subscriptions: (principal, id, now) =>
+      listExternalAgentSubscriptions(database, principal, id, now),
+    link: (digest, now) => externalAgentLinkForBearer(database, digest, now),
     target: (input) => externalAgentReplyTarget(database, input),
     store: (target, input) => storeExternalAgentReply(database, target, input),
+    callbackVerified: (input) => externalAgentCallbackVerified(database, input),
+    saveSubscription: (input) => saveExternalAgentSubscription(database, input),
+    deleteSubscription: (input) => deleteExternalAgentSubscription(database, input),
+  }
+}
+
+/** The OAuth store for provider connectors, bound to one request's database. */
+function externalAgentOAuthStore(database: AgentHqDatabase): ExternalAgentOAuthStore {
+  return {
+    registerClient: (input) => registerExternalAgentOAuthClient(database, input),
+    client: (clientId) => externalAgentOAuthClient(database, clientId),
+    issueCode: (input) => issueExternalAgentAuthorizationCode(database, input),
+    redeemCode: (input) => redeemExternalAgentAuthorizationCode(database, input),
+    issueTokens: (input) => issueExternalAgentOAuthTokens(database, input),
+    rotate: (input) => rotateExternalAgentRefreshToken(database, input),
   }
 }
 
@@ -144,6 +178,34 @@ export const externalAgentHandlers = {
     (connectionId: string): Handler =>
     (request, store, resolution) =>
       externalAgentAcknowledgeResponse(request, store, resolution, connectionId),
+  subscriptions:
+    (connectionId: string): Handler =>
+    (request, store, resolution) =>
+      externalAgentSubscriptionsResponse(request, store, resolution, connectionId),
+}
+
+const oauthHandlers = {
+  register: externalAgentRegisterResponse,
+  authorize: externalAgentAuthorizeResponse,
+  token: externalAgentTokenResponse,
+}
+
+/**
+ * The OAuth endpoints a provider's connector signs in with: no session; the person approves with
+ * the connection key Adea showed them, which names the link.
+ */
+export function externalAgentOAuthProgram(
+  request: Request,
+  endpoint: keyof typeof oauthHandlers
+): ExternalAgentProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      const database = yield* RequestDatabase
+      return yield* database.use((db) =>
+        oauthHandlers[endpoint](request, externalAgentOAuthStore(db))
+      )
+    })
+  )
 }
 
 /** POST /api/mcp/external-agents: no session; the connector token is checked by the handler. */

@@ -47,6 +47,9 @@ import { Route as ApiAuthDesktopRevokeRouteImport } from './routes/api/auth/desk
 import { Route as ApiMarketplaceInstallationsGetRouteImport } from './routes/api/marketplace/installations/get'
 import { Route as ApiMarketplaceInstallationsListRouteImport } from './routes/api/marketplace/installations/list'
 import { Route as ApiMarketplaceInstallationsUninstallRouteImport } from './routes/api/marketplace/installations/uninstall'
+import { Route as ApiOauthExternalAgentsAuthorizeRouteImport } from './routes/api/oauth/external-agents/authorize'
+import { Route as ApiOauthExternalAgentsRegisterRouteImport } from './routes/api/oauth/external-agents/register'
+import { Route as ApiOauthExternalAgentsTokenRouteImport } from './routes/api/oauth/external-agents/token'
 import { Route as ApiV1AccountAgentsRouteImport } from './routes/api/v1/account/agents'
 import { Route as ApiV1AccountConversationsRouteImport } from './routes/api/v1/account/conversations'
 import { Route as ApiV1AccountExternalAgentsRouteImport } from './routes/api/v1/account/external-agents'
@@ -75,6 +78,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdSearchRouteImport } from './routes/a
 import { Route as ApiV1WorkspacesWorkspaceIdTasksRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks'
 import { Route as ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/deliveries'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRepliesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/replies'
+import { Route as ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport } from './routes/api/v1/account/external-agents/$connectionId/subscriptions'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsLeadRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/lead'
 import { Route as ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -338,6 +342,24 @@ const ApiMarketplaceInstallationsUninstallRoute =
     path: '/api/marketplace/installations/uninstall',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiOauthExternalAgentsAuthorizeRoute =
+  ApiOauthExternalAgentsAuthorizeRouteImport.update({
+    id: '/api/oauth/external-agents/authorize',
+    path: '/api/oauth/external-agents/authorize',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiOauthExternalAgentsRegisterRoute =
+  ApiOauthExternalAgentsRegisterRouteImport.update({
+    id: '/api/oauth/external-agents/register',
+    path: '/api/oauth/external-agents/register',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiOauthExternalAgentsTokenRoute =
+  ApiOauthExternalAgentsTokenRouteImport.update({
+    id: '/api/oauth/external-agents/token',
+    path: '/api/oauth/external-agents/token',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiV1AccountAgentsRoute = ApiV1AccountAgentsRouteImport.update({
   id: '/api/v1/account/agents',
   path: '/api/v1/account/agents',
@@ -502,6 +524,12 @@ const ApiV1AccountExternalAgentsConnectionIdRepliesRoute =
   ApiV1AccountExternalAgentsConnectionIdRepliesRouteImport.update({
     id: '/replies',
     path: '/replies',
+    getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRoute,
+  } as any)
+const ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute =
+  ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport.update({
+    id: '/subscriptions',
+    path: '/subscriptions',
     getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRoute,
   } as any)
 const ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute =
@@ -954,6 +982,9 @@ export interface FileRoutesByFullPath {
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
   '/api/marketplace/installations/list': typeof ApiMarketplaceInstallationsListRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
+  '/api/oauth/external-agents/authorize': typeof ApiOauthExternalAgentsAuthorizeRoute
+  '/api/oauth/external-agents/register': typeof ApiOauthExternalAgentsRegisterRoute
+  '/api/oauth/external-agents/token': typeof ApiOauthExternalAgentsTokenRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
@@ -982,6 +1013,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
+  '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -1087,6 +1119,9 @@ export interface FileRoutesByTo {
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
   '/api/marketplace/installations/list': typeof ApiMarketplaceInstallationsListRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
+  '/api/oauth/external-agents/authorize': typeof ApiOauthExternalAgentsAuthorizeRoute
+  '/api/oauth/external-agents/register': typeof ApiOauthExternalAgentsRegisterRoute
+  '/api/oauth/external-agents/token': typeof ApiOauthExternalAgentsTokenRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
@@ -1115,6 +1150,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
+  '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -1222,6 +1258,9 @@ export interface FileRoutesById {
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
   '/api/marketplace/installations/list': typeof ApiMarketplaceInstallationsListRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
+  '/api/oauth/external-agents/authorize': typeof ApiOauthExternalAgentsAuthorizeRoute
+  '/api/oauth/external-agents/register': typeof ApiOauthExternalAgentsRegisterRoute
+  '/api/oauth/external-agents/token': typeof ApiOauthExternalAgentsTokenRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
@@ -1250,6 +1289,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
+  '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -1357,6 +1397,9 @@ export interface FileRouteTypes {
     | '/api/marketplace/installations/get'
     | '/api/marketplace/installations/list'
     | '/api/marketplace/installations/uninstall'
+    | '/api/oauth/external-agents/authorize'
+    | '/api/oauth/external-agents/register'
+    | '/api/oauth/external-agents/token'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
@@ -1385,6 +1428,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
+    | '/api/v1/account/external-agents/$connectionId/subscriptions'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -1490,6 +1534,9 @@ export interface FileRouteTypes {
     | '/api/marketplace/installations/get'
     | '/api/marketplace/installations/list'
     | '/api/marketplace/installations/uninstall'
+    | '/api/oauth/external-agents/authorize'
+    | '/api/oauth/external-agents/register'
+    | '/api/oauth/external-agents/token'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
@@ -1518,6 +1565,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
+    | '/api/v1/account/external-agents/$connectionId/subscriptions'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -1624,6 +1672,9 @@ export interface FileRouteTypes {
     | '/api/marketplace/installations/get'
     | '/api/marketplace/installations/list'
     | '/api/marketplace/installations/uninstall'
+    | '/api/oauth/external-agents/authorize'
+    | '/api/oauth/external-agents/register'
+    | '/api/oauth/external-agents/token'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
@@ -1652,6 +1703,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
+    | '/api/v1/account/external-agents/$connectionId/subscriptions'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -1747,6 +1799,9 @@ export interface RootRouteChildren {
   ApiMarketplaceInstallationsGetRoute: typeof ApiMarketplaceInstallationsGetRoute
   ApiMarketplaceInstallationsListRoute: typeof ApiMarketplaceInstallationsListRoute
   ApiMarketplaceInstallationsUninstallRoute: typeof ApiMarketplaceInstallationsUninstallRoute
+  ApiOauthExternalAgentsAuthorizeRoute: typeof ApiOauthExternalAgentsAuthorizeRoute
+  ApiOauthExternalAgentsRegisterRoute: typeof ApiOauthExternalAgentsRegisterRoute
+  ApiOauthExternalAgentsTokenRoute: typeof ApiOauthExternalAgentsTokenRoute
   ApiV1AccountAgentsRoute: typeof ApiV1AccountAgentsRouteWithChildren
   ApiV1AccountConversationsRoute: typeof ApiV1AccountConversationsRouteWithChildren
   ApiV1AccountExternalAgentsRoute: typeof ApiV1AccountExternalAgentsRouteWithChildren
@@ -2058,6 +2113,27 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiMarketplaceInstallationsUninstallRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/oauth/external-agents/authorize': {
+      id: '/api/oauth/external-agents/authorize'
+      path: '/api/oauth/external-agents/authorize'
+      fullPath: '/api/oauth/external-agents/authorize'
+      preLoaderRoute: typeof ApiOauthExternalAgentsAuthorizeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/oauth/external-agents/register': {
+      id: '/api/oauth/external-agents/register'
+      path: '/api/oauth/external-agents/register'
+      fullPath: '/api/oauth/external-agents/register'
+      preLoaderRoute: typeof ApiOauthExternalAgentsRegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/oauth/external-agents/token': {
+      id: '/api/oauth/external-agents/token'
+      path: '/api/oauth/external-agents/token'
+      fullPath: '/api/oauth/external-agents/token'
+      preLoaderRoute: typeof ApiOauthExternalAgentsTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/account/agents': {
       id: '/api/v1/account/agents'
       path: '/api/v1/account/agents'
@@ -2252,6 +2328,13 @@ declare module '@tanstack/solid-router' {
       path: '/replies'
       fullPath: '/api/v1/account/external-agents/$connectionId/replies'
       preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteImport
+      parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRoute
+    }
+    '/api/v1/account/external-agents/$connectionId/subscriptions': {
+      id: '/api/v1/account/external-agents/$connectionId/subscriptions'
+      path: '/subscriptions'
+      fullPath: '/api/v1/account/external-agents/$connectionId/subscriptions'
+      preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport
       parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRoute
     }
     '/api/v1/workspaces/$workspaceId/agents/$agentId': {
@@ -2839,6 +2922,7 @@ const ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren =
 interface ApiV1AccountExternalAgentsConnectionIdRouteChildren {
   ApiV1AccountExternalAgentsConnectionIdDeliveriesRoute: typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   ApiV1AccountExternalAgentsConnectionIdRepliesRoute: typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
+  ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute: typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
 }
 
 const ApiV1AccountExternalAgentsConnectionIdRouteChildren: ApiV1AccountExternalAgentsConnectionIdRouteChildren =
@@ -2847,6 +2931,8 @@ const ApiV1AccountExternalAgentsConnectionIdRouteChildren: ApiV1AccountExternalA
       ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren,
     ApiV1AccountExternalAgentsConnectionIdRepliesRoute:
       ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren,
+    ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute:
+      ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute,
   }
 
 const ApiV1AccountExternalAgentsConnectionIdRouteWithChildren =
@@ -3218,6 +3304,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMarketplaceInstallationsListRoute: ApiMarketplaceInstallationsListRoute,
   ApiMarketplaceInstallationsUninstallRoute:
     ApiMarketplaceInstallationsUninstallRoute,
+  ApiOauthExternalAgentsAuthorizeRoute: ApiOauthExternalAgentsAuthorizeRoute,
+  ApiOauthExternalAgentsRegisterRoute: ApiOauthExternalAgentsRegisterRoute,
+  ApiOauthExternalAgentsTokenRoute: ApiOauthExternalAgentsTokenRoute,
   ApiV1AccountAgentsRoute: ApiV1AccountAgentsRouteWithChildren,
   ApiV1AccountConversationsRoute: ApiV1AccountConversationsRouteWithChildren,
   ApiV1AccountExternalAgentsRoute: ApiV1AccountExternalAgentsRouteWithChildren,

@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  EXTERNAL_AGENT_EVENT_NAME,
   sealExternalAgentReply,
+  sealExternalAgentSubscription,
   sha256Hex,
+  standardWebhookSignature,
   type ExternalAgentProvider,
 } from '@adea-ai/api-client/external-agents'
 
@@ -26,6 +29,8 @@ afterEach(() => {
 const WORKSPACE = 'wrk_personal'
 const base = `/v1/workspaces/${WORKSPACE}`
 const CONNECTION = '0f3f6f8e-6a8c-4a51-9d55-2d1f4b7c9a10'
+const DOT_CALLBACK = 'https://chatgpt.test/mcp-events/callback_1'
+const DOT_SECRET = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw'
 
 type FakeDelivery = { key: string; purpose: string; claimDigest: string; state: string }
 type FakeReply = {
@@ -46,6 +51,7 @@ function fakeRelay() {
     replies: [] as FakeReply[],
     acknowledged: [] as string[],
     calls: [] as string[],
+    subscriptions: [] as unknown[],
   }
   const cloud: ExternalAgentCloud = async (method, path, body) => {
     relay.calls.push(`${method} ${path}`)
@@ -83,6 +89,8 @@ function fakeRelay() {
       relay.deliveries.get(key)!.state = input.state
       return { status: 200, body: { delivery: {} } }
     }
+    if (method === 'GET' && path === `${prefix}/subscriptions`)
+      return { status: 200, body: { subscriptions: relay.subscriptions } }
     if (method === 'GET' && path === `${prefix}/replies`)
       return { status: 200, body: { replies: relay.replies } }
     if (method === 'POST' && path === `${prefix}/replies/ack`) {
@@ -116,7 +124,29 @@ function fakeRelay() {
       }),
     })
   }
-  return { relay, cloud, answer }
+  /** An OpenAI dot subscribed: the relay sealed its callback and key to the device. */
+  async function subscribe(url: string, secret: string) {
+    const id = `sub_${'c'.repeat(40)}`
+    relay.subscriptions.push({
+      id,
+      eventName: EXTERNAL_AGENT_EVENT_NAME,
+      refreshBefore: new Date(Date.now() + 86_400_000).toISOString(),
+      updatedAt: new Date().toISOString(),
+      sealed: await sealExternalAgentSubscription({
+        recipientKey: relay.recipientKey,
+        connectionId: CONNECTION,
+        subscription: {
+          schemaVersion: 'external-agent-subscription/v1',
+          subscriptionId: id,
+          eventName: EXTERNAL_AGENT_EVENT_NAME,
+          url,
+          secret,
+        },
+      }),
+    })
+    return id
+  }
+  return { relay, cloud, answer, subscribe }
 }
 
 /** A Grok routine's webhook: what it was sent, and how it answers. */
@@ -124,8 +154,15 @@ function fakeWebhook() {
   const hook = {
     status: 200,
     received: [] as { authorization: string | null; body: any }[],
+    dotStatus: 200,
+    dot: [] as { headers: Headers; raw: string; body: any }[],
   }
   const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+    if (String(url) === DOT_CALLBACK) {
+      const raw = String(init?.body)
+      hook.dot.push({ headers: new Headers(init?.headers), raw, body: JSON.parse(raw) })
+      return new Response('{}', { status: hook.dotStatus })
+    }
     expect(String(url)).toBe('https://grok.test/routines/abc/webhook')
     hook.received.push({
       authorization: new Headers(init?.headers).get('authorization'),
@@ -139,7 +176,7 @@ function fakeWebhook() {
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'local-agent-external-'))
   dirs.push(dir)
-  const { relay, cloud, answer } = fakeRelay()
+  const { relay, cloud, answer, subscribe } = fakeRelay()
   const { hook, fetchImpl } = fakeWebhook()
   const credentialStore = createInMemoryVaultKeyStore()
   const realFetch = globalThis.fetch
@@ -167,7 +204,7 @@ function setup() {
     await local.externalAgents!.tick()
     await local.externalAgents!.tick()
   }
-  return { local, call, settle, relay, answer, hook, credentialStore }
+  return { local, call, settle, relay, answer, subscribe, hook, credentialStore }
 }
 
 async function linkedGrok(
@@ -355,5 +392,82 @@ describe('chatting with a linked agent', () => {
     expect(
       (await context.call('GET', `/channels/${channel.id}/messages?limit=10`)).body.messages
     ).toHaveLength(1)
+  })
+})
+
+describe('an OpenAI dot', () => {
+  test('is reached through its MCP Events subscription, signed by this machine, never through Adea', async () => {
+    const context = setup()
+    const created = await linkedGrok(context, 'openai_dot')
+    const agentId = created.agent.id
+    expect(created.agent.external).toMatchObject({ provider: 'openai_dot', webhookSet: false })
+    expect(context.hook.dot).toHaveLength(0)
+    const subscriptionId = await context.subscribe(DOT_CALLBACK, DOT_SECRET)
+    // A pass finds the subscription (it is looked for every few seconds) and sends a ping.
+    await context.settle()
+    expect((await context.call('GET', `/external-agents/${agentId}`)).body.link).toMatchObject({
+      state: 'pending',
+      webhookSet: true,
+    })
+    expect(context.hook.dot).toHaveLength(1)
+    const ping = context.hook.dot[0]!
+    expect(ping.body).toMatchObject({ name: EXTERNAL_AGENT_EVENT_NAME, cursor: null })
+    expect(ping.body.eventId).toMatch(/^evt_[a-f0-9]{32}$/)
+    expect(ping.body.data).toMatchObject({ from: 'adea', kind: 'ping' })
+    expect(ping.headers.get('x-mcp-subscription-id')).toBe(subscriptionId)
+    expect(ping.headers.get('webhook-id')).toBe(ping.body.eventId)
+    expect(ping.headers.get('webhook-signature')).toBe(
+      await standardWebhookSignature({
+        secret: DOT_SECRET,
+        id: ping.body.eventId,
+        timestamp: Number(ping.headers.get('webhook-timestamp')),
+        body: ping.raw,
+      })
+    )
+    // The relay was only asked to record the claim's hash; the text went straight to the dot.
+    expect(context.relay.calls.some((call) => call.includes('/subscriptions'))).toBe(true)
+    await context.answer(ping.body.data.claim, 'pong', 'r-ping')
+    await context.settle()
+    expect((await context.call('GET', `/external-agents/${agentId}`)).body.link.state).toBe('ready')
+
+    const channel = (await context.call('POST', '/channels', { kind: 'direct_agent', agentId }))
+      .body.channel
+    const bodySealed = await context.local.content.seal('msg-1', 'prompt', 'Plan my week')
+    await context.call('POST', `/channels/${channel.id}/messages`, {
+      messageId: 'msg-1',
+      bodySealed,
+      leadTurn: true,
+    })
+    await context.settle()
+    expect(context.hook.dot[1]!.body.data).toMatchObject({ kind: 'message', text: 'Plan my week' })
+    await context.answer(context.hook.dot[1]!.body.data.claim, 'Here is the plan.', 'r-1')
+    await context.settle()
+    const messages = (await context.call('GET', `/channels/${channel.id}/messages?limit=10`)).body
+      .messages
+    expect(await context.local.content.open(messages[1].bodySealed)).toBe('Here is the plan.')
+  })
+
+  test('a gone subscription fails the message with its reason and is not retried', async () => {
+    const context = setup()
+    const created = await linkedGrok(context, 'openai_dot')
+    await context.subscribe(DOT_CALLBACK, DOT_SECRET)
+    await context.settle()
+    await context.answer(context.hook.dot[0]!.body.data.claim, 'pong', 'r-ping')
+    await context.settle()
+    const channel = (
+      await context.call('POST', '/channels', { kind: 'direct_agent', agentId: created.agent.id })
+    ).body.channel
+    context.hook.dotStatus = 410
+    const bodySealed = await context.local.content.seal('msg-1', 'prompt', 'hi')
+    await context.call('POST', `/channels/${channel.id}/messages`, {
+      messageId: 'msg-1',
+      bodySealed,
+      leadTurn: true,
+    })
+    await context.settle()
+    const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+      .body.deliveries
+    expect(delivery).toMatchObject({ state: 'failed', failureCode: 'SUBSCRIPTION_GONE' })
+    expect(context.hook.dot).toHaveLength(2)
   })
 })

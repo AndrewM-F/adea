@@ -19,7 +19,9 @@ const FAILURES: Readonly<Record<string, string>> = {
   SIGNED_OUT: 'sign in to Adea to send it',
   LINK_REVOKED: 'this agent was unlinked',
   MESSAGE_UNAVAILABLE: 'the message could not be read on this computer',
-  PROVIDER_NOT_AVAILABLE: 'this provider cannot be messaged yet',
+  SUBSCRIPTION_MISSING: 'the dot is not subscribed to Adea messages; ask it to subscribe',
+  SUBSCRIPTION_GONE: 'the dot ended its subscription; ask it to subscribe again',
+  MESSAGE_TOO_LARGE: 'it is too large for the provider',
 }
 
 /** The words for one delivery's state, exactly as far as it got. */

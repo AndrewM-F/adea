@@ -118,6 +118,10 @@ export {
   externalAgentDeliveries,
   externalAgentDeliveryPurpose,
   externalAgentDeliveryState,
+  externalAgentOAuthClients,
+  externalAgentOAuthGrantKind,
+  externalAgentOAuthGrants,
   externalAgentProvider,
   externalAgentReplies,
+  externalAgentSubscriptions,
 } from './external-agents'

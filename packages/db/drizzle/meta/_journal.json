@@ -610,6 +610,13 @@
       "when": 1797231404596,
       "tag": "0086_external_agents",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797258758351,
+      "tag": "0087_external_agent_dots",
+      "breakpoints": true
     }
   ]
 }

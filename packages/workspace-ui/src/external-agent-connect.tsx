@@ -1,7 +1,9 @@
-// Connect an agent that already lives with a provider (#387): a Grok Bot today. The provider's own
-// setup is followed as it is: Adea's connector (URL and a token shown once) goes into Grok, the
-// Bot's routine webhook comes back here, and the link reads connected only after the Bot answered
-// a check through Adea. Providers that cannot be reached yet say why, in one line.
+// Connect an agent that already lives with a provider (#387): a Grok Bot or an OpenAI dot. The
+// provider's own setup is followed as it is. For Grok, Adea's connector (URL and a token shown
+// once) goes into Grok and the Bot's routine webhook comes back here. For a dot, Adea is added to
+// ChatGPT as a plugin that signs in with the connection key, and the dot subscribes to Adea's
+// messages. Either way the link reads connected only after the agent answered a check through
+// Adea. Providers that cannot be reached yet say why, in one line.
 import type { AgentSummary } from '@adea-ai/types'
 import type { ApiExternalAgentConnected, ApiExternalAgentLink } from '@adea-ai/api-client'
 import { Check, Copy } from '@lucide/solid'
@@ -13,6 +15,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 
 /** What the Agents view hands the sheet: this machine's link routes. */
@@ -45,7 +48,8 @@ const PROVIDERS: readonly Readonly<{
   {
     id: 'openai_dot',
     name: 'OpenAI dot',
-    detail: 'Not available yet: Adea does not offer ChatGPT its events yet.',
+    detail: 'A dot in ChatGPT. You add Adea as a plugin, then ask the dot to subscribe.',
+    provider: 'openai_dot',
   },
   {
     id: 'meta_muse',
@@ -60,6 +64,11 @@ const PROVIDERS: readonly Readonly<{
 ]
 
 const PING_POLL_MS = 3_000
+
+/** What to ask the dot in its chat, once Adea is added as a plugin. */
+export const DOT_SUBSCRIBE_PROMPT =
+  'Subscribe to new Adea messages (adea.message.created). For each one, answer the text and ' +
+  'send your answer with the Adea reply tool, passing its claim.'
 
 function CopyField(props: { label: string; value: string }) {
   const [copied, setCopied] = createSignal(false)
@@ -111,6 +120,7 @@ export function ExternalAgentConnectDialog(props: {
     | Readonly<{ kind: 'setup'; connected: ApiExternalAgentConnected }>
     | Readonly<{ kind: 'checking'; agentId: string; link: ApiExternalAgentLink }>
   const [step, setStep] = createSignal<Step>({ kind: 'pick' })
+  const [provider, setProvider] = createSignal<ApiExternalAgentLink['provider']>('grok_bot')
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   let timer: ReturnType<typeof setInterval> | undefined
@@ -161,7 +171,7 @@ export function ExternalAgentConnectDialog(props: {
                 setBusy(true)
                 setError(null)
                 try {
-                  const connected = await props.service.connect({ provider: 'grok_bot', label })
+                  const connected = await props.service.connect({ provider: provider(), label })
                   props.onConnected(connected.agent)
                   setStep({ kind: 'setup', connected })
                 } catch (cause) {
@@ -171,23 +181,31 @@ export function ExternalAgentConnectDialog(props: {
                 }
               }}
             >
-              <ul class="flex flex-col gap-2" aria-label="Providers">
+              <RadioGroup
+                aria-label="Provider"
+                value={provider()}
+                onChange={(value) => setProvider(value as ApiExternalAgentLink['provider'])}
+              >
                 <For each={PROVIDERS}>
                   {(entry) => (
-                    <li
-                      class={[
-                        'flex min-w-0 flex-col gap-0.5 rounded-md border px-3 py-2',
-                        entry.provider ? '' : 'opacity-60',
-                      ].join(' ')}
-                    >
-                      <span class="text-sm font-medium">{entry.name}</span>
-                      <span class="text-xs text-muted-foreground">{entry.detail}</span>
-                    </li>
+                    <RadioGroupItem
+                      variant="card"
+                      value={entry.id}
+                      label={entry.name}
+                      description={entry.detail}
+                      disabled={!entry.provider}
+                    />
                   )}
                 </For>
-              </ul>
+              </RadioGroup>
               <FormField label="Name in Adea">
-                <Input name="label" required maxlength={80} placeholder="Grok Bot" autofocus />
+                <Input
+                  name="label"
+                  required
+                  maxlength={80}
+                  placeholder={provider() === 'openai_dot' ? 'My dot' : 'Grok Bot'}
+                  autofocus
+                />
               </FormField>
               <div class="flex justify-end gap-2">
                 <Button type="button" variant="ghost" onClick={close}>
@@ -197,7 +215,7 @@ export function ExternalAgentConnectDialog(props: {
                   <Show when={busy()}>
                     <Spinner size="inline" label={false} />
                   </Show>
-                  Connect Grok Bot
+                  {provider() === 'openai_dot' ? 'Connect dot' : 'Connect Grok Bot'}
                 </Button>
               </div>
             </form>
@@ -205,6 +223,46 @@ export function ExternalAgentConnectDialog(props: {
           <Match when={step().kind === 'setup' && step()} keyed>
             {(current) => {
               const connected = (current as Extract<Step, { kind: 'setup' }>).connected
+              if (connected.link.provider === 'openai_dot')
+                return (
+                  <div class="flex flex-col gap-4">
+                    <ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
+                      <li>
+                        In ChatGPT on the web, add a custom plugin with this URL and OAuth sign-in.
+                      </li>
+                      <li>
+                        When Adea's sign-in page opens, paste the connection key. It is shown only
+                        now.
+                      </li>
+                      <li>In your dot's chat, ask it the line below.</li>
+                    </ol>
+                    <CopyField label="Plugin URL" value={connected.connector.url} />
+                    <CopyField label="Connection key" value={connected.connector.token} />
+                    <CopyField label="Ask your dot" value={DOT_SUBSCRIBE_PROMPT} />
+                    <p class="text-xs text-muted-foreground">
+                      This computer sends each message straight to the dot, signed with the key
+                      ChatGPT gave Adea. Adea's server never sees the message.
+                    </p>
+                    <div class="flex justify-end gap-2">
+                      <Button type="button" variant="ghost" onClick={close}>
+                        Finish later
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          setStep({
+                            kind: 'checking',
+                            agentId: connected.agent.id,
+                            link: connected.link,
+                          })
+                          watch(connected.agent.id)
+                        }}
+                      >
+                        Check connection
+                      </Button>
+                    </div>
+                  </div>
+                )
               return (
                 <form
                   class="flex flex-col gap-4"
@@ -281,17 +339,21 @@ export function ExternalAgentConnectDialog(props: {
                     fallback={
                       <p class="flex items-center gap-2 text-sm" role="status">
                         <Spinner size="inline" label={false} />
-                        Waiting for the Bot to answer a check. If Grok asks to approve the reply
-                        tool, approve it.
+                        {checking.link.provider === 'openai_dot'
+                          ? checking.link.webhookSet
+                            ? 'Waiting for the dot to answer a check. If ChatGPT asks to approve the reply tool, approve it.'
+                            : 'Waiting for the dot to subscribe to Adea messages.'
+                          : 'Waiting for the Bot to answer a check. If Grok asks to approve the reply tool, approve it.'}
                       </p>
                     }
                   >
                     <p class="text-sm" role="status">
-                      Connected. The Bot answered through Adea.
+                      Connected. The {checking.link.provider === 'openai_dot' ? 'dot' : 'Bot'}{' '}
+                      answered through Adea.
                     </p>
                   </Show>
                   <div class="flex justify-end gap-2">
-                    <Show when={checking.link.state === 'pending'}>
+                    <Show when={checking.link.state === 'pending' && checking.link.webhookSet}>
                       <Button
                         type="button"
                         variant="outline"

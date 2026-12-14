@@ -92,6 +92,13 @@ export default createServerEntry({
         { request, mapping: (error: never): Response => error }
       )
     }
+    // OAuth discovery for provider connectors signing in to Adea's MCP server (#387). Loaded on
+    // first use so the relay's crypto stays out of isolate startup.
+    if (new URL(request.url).pathname.startsWith('/.well-known/oauth-')) {
+      const { externalAgentWellKnownResponse } = await import('../server/external-agent-oauth')
+      const known = externalAgentWellKnownResponse(request)
+      if (known) return known
+    }
     try {
       const remote = remoteDocumentPolicy(request)
       if (remote) return remote
