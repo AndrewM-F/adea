@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.159.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.159.1...v0.159.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **qualification:** check Docker authority before reading provenance ([5c6b729](https://gitlab.com/adea-ai/ade/adea/commit/5c6b729c2b35d94d34847fe8b135fb14b09faf00))
+* **release:** adopt the verified macOS installer repair ([8e823a1](https://gitlab.com/adea-ai/ade/adea/commit/8e823a1a7e9c4c7582301b8a8a45b313f245b427))
+* **release:** verify Windows cwd by its canonical path ([69e8138](https://gitlab.com/adea-ai/ade/adea/commit/69e8138aadaab3a5de0c99ae65e9963fd278681a))
+
+
+### Tests
+
+* **dev-view:** keep title prefix checks deterministic ([3777916](https://gitlab.com/adea-ai/ade/adea/commit/37779166c0f8c7be6229dca4b1dc7203f03c3a17))
+
 ## [0.159.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.159.0...v0.159.1) (2026-12-13)
 
 
