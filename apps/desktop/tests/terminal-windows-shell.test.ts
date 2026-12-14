@@ -4,7 +4,7 @@
 // completion. Platform is injected, so all of this runs on Linux and macOS too; the last block runs
 // the wrapper in a real PowerShell when one is installed.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, type Dirent } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, type Dirent } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -420,7 +420,10 @@ describe.skipIf(!powershell)('PowerShell wrapper in a real PowerShell', () => {
     const cwds = events.filter((event) => event.kind === 'P').map((event) => event.payload)
     expect(cwds).toHaveLength(3)
     expect(cwds.every(isAbsoluteCwd)).toBe(true)
-    expect(cwds.at(-1)!.toLowerCase()).toBe(target.toLowerCase())
+    // PowerShell can expand 8.3 names in TEMP. Verify the directory, not its spelling.
+    expect(realpathSync.native(cwds.at(-1)!).toLowerCase()).toBe(
+      realpathSync.native(target).toLowerCase()
+    )
     // The wrapper's own git calls never change the exit code the person sees.
     expect(output).toContain('lec=3;')
     expect(output).toContain('leak=0;')
