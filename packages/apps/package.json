@@ -46,9 +46,9 @@
     "@adea-ai/state": "workspace:*",
     "@adea-ai/ui": "0.180.15",
     "@adea-ai/workspace-ui": "workspace:*",
-    "@lucide/solid": "1.85.0",
-    "@solidjs/web": "2.0.4",
-    "solid-js": "2.0.4"
+    "@lucide/solid": "1.86.0",
+    "@solidjs/web": "2.0.5",
+    "solid-js": "2.0.5"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
