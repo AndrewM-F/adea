@@ -22,6 +22,7 @@ import {
   relayRequestedTarget,
   type createRelayLeadClient,
   type RelayLeadAnswer,
+  type RelayIntentBeside,
   type RelayLeadIntent,
   type RelayQueuedPrepare,
 } from './relay-lead.js'
@@ -41,7 +42,21 @@ type RelayLeadHandover = Readonly<{
   intent: RelayLeadIntent
   admittedAt: string
   conversationProjectId?: string
+  /**
+   * The conversation's session reference (`conv_` and 64 hex characters). The session's lead
+   * client adds it to the intent only for a machine that advertises
+   * `features.leadIntentConversationSession`, so the turn runs in the conversation's durable
+   * session there.
+   */
+  conversationRef?: string
 }>
+/** What Adea handed beside the intent, for the session to add on delivery. */
+const besideOf = (handover: RelayLeadHandover): RelayIntentBeside => ({
+  ...(handover.conversationProjectId
+    ? { conversationProjectId: handover.conversationProjectId }
+    : {}),
+  ...(handover.conversationRef ? { conversationRef: handover.conversationRef } : {}),
+})
 /** Adea delivers every child of a turn from one page; a larger turn is refused there. */
 const CHILD_PUBLICATION_PAGE = { limit: 256 } as const
 /** Each published child takes one answer, beside the page, within Adea's limit of 16. */
@@ -177,7 +192,7 @@ export function createRelayLeadTurn(options: {
   ): Promise<ApiLeadTurnResponse> {
     onDevice(handover.intent)
     try {
-      await options.lead.deliverIntent(handover.intent, handover.conversationProjectId)
+      await options.lead.deliverIntent(handover.intent, besideOf(handover))
     } catch (error) {
       // Too old to send, by this session's clock or the machine's: the turn can no longer prepare.
       if (isRelayIntentExpired(error)) return waiting(intentId, { state: 'expired' })
@@ -187,7 +202,7 @@ export function createRelayLeadTurn(options: {
         queued = await options.lead.queuePrepare(
           handover.intent,
           handover.admittedAt,
-          handover.conversationProjectId
+          besideOf(handover)
         )
       } catch (queueError) {
         if (isRelayIntentExpired(queueError)) return waiting(intentId, { state: 'expired' })

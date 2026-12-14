@@ -63,6 +63,17 @@ export type ApiAgentProfileInput = Readonly<{
   profileVersion: string
 }>
 export type ApiAgentResponse = Readonly<{ agent: AgentSummary }>
+/** One fact an Agent keeps across its conversations, as its owner reads it. */
+export type ApiAgentMemoryEntry = Readonly<{
+  id: string
+  agentId: string
+  text: string
+  /** The conversation message it was saved from, if any. */
+  sourceMessageId?: string
+  createdAt: string
+}>
+export type ApiAgentMemoryResponse = Readonly<{ memory: readonly ApiAgentMemoryEntry[] }>
+export type ApiAgentMemoryInput = Readonly<{ text: string; sourceMessageId?: string }>
 export type ApiWorkspaceLeadResponse = Readonly<{ lead: AgentSummary | null }>
 
 export type ApiArtifactCreateInput = Readonly<{

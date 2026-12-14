@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
+  LEAD_TURN_HELD_COPY,
   LEAD_TURN_NO_MODEL_COPY,
   LEAD_TURN_PROVIDER_UNREACHABLE_COPY,
   LEAD_TURN_PROVIDER_UNREACHABLE_LABEL,
@@ -289,4 +290,18 @@ test("an unprepared turn whose host didn't answer says so at once, not preparing
   expect(leadTurnPresentation(blocked, false, null, false, false).notice?.text).toBe(
     'Model connection unavailable'
   )
+})
+
+test('a follow-up held behind the running turn reads as queued, not blocked or refused', () => {
+  const held = observed({ state: 'blocked', reasonCode: 'CONVERSATION_BUSY' })
+  expect(leadTurnPresentation(held, false, 'MODEL_UNAVAILABLE')).toEqual({
+    label: 'Queued',
+    tone: 'neutral',
+    notice: null,
+    detail: LEAD_TURN_HELD_COPY,
+  })
+  // Once it went to its host, the hold no longer describes it.
+  expect(
+    leadTurnPresentation({ ...held, state: 'running', dispatchId: 'dsp' }, true).label
+  ).not.toBe('Queued')
 })

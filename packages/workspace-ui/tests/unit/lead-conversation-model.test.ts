@@ -36,6 +36,19 @@ test('only the designated same-workspace direct Agent uses explicit lead admissi
   expect(isWorkspaceLeadConversation(channel, undefined)).toBe(false)
 })
 
+test('a named agent that answers its own conversations takes turns in them, and no other', () => {
+  const named = {
+    id: 'lead',
+    workspaceId: 'workspace',
+    runsLeadTurns: true,
+    lifecycleState: 'active',
+  } as AgentSummary
+  expect(isWorkspaceLeadConversation(channel, named)).toBe(true)
+  expect(isWorkspaceLeadConversation(channel, { ...named, runsLeadTurns: false })).toBe(false)
+  expect(isWorkspaceLeadConversation({ ...channel, kind: 'group' }, named)).toBe(false)
+  expect(isWorkspaceLeadConversation(channel, { ...named, lifecycleState: 'archived' })).toBe(false)
+})
+
 test('a committed message clears the draft, lead turn or not; a changed audience keeps it', () => {
   const ordinary = { message: { id: 'message' } } as ApiMessageResponse
   const acceptedLead = {

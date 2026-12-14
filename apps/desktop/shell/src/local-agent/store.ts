@@ -69,7 +69,60 @@ export type StoredLeadTurn = Readonly<{
   host?: string | null
   /** History imported from a Home backup carries no execution authority. */
   restored?: boolean
+  /**
+   * The whole prompt the turn's host is given (the agent, what it keeps, the conversation so far
+   * and the message), sealed under this machine's key. Written once, when the turn is first handed
+   * to its host, so every later delivery of the same intent carries the same prompt.
+   */
+  promptSealed?: SealedMessageBody
+  /**
+   * What the turn's intent carries sealed for its host, beside the prompt: the prompt sealed again
+   * for a host that serves another workspace, and, for a host that keeps each conversation's
+   * session, the conversation's reference and the agent's instructions. Kept with the prompt, so
+   * every later delivery of the same intent is the same intent.
+   */
+  delivery?: LeadTurnDelivery
   admittedAt: string
+}>
+
+type Seal = Readonly<{ ckv: number; nonce: string; ciphertext: string }>
+
+/** What a turn's intent carries sealed for its host, beside the prompt this machine keeps. */
+export type LeadTurnDelivery = Readonly<{
+  hostPrompt?: Seal
+  conversationRef?: string
+  sealedContext?: Seal
+}>
+
+/**
+ * A named agent this machine runs besides its lead (Octy). Its identity and instructions are its
+ * own; every turn it takes runs on this machine's Pi host like the lead's, introduced by them.
+ */
+export type StoredAgent = Readonly<{
+  id: string
+  name: string
+  /** What the person told the agent it does; its turns are introduced by it. */
+  roleSummary: string | null
+  lifecycleState: 'active' | 'archived'
+  revision: number
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+  idempotencyKey: string | null
+}>
+
+/**
+ * One fact an agent keeps across all of its conversations. Text is sealed; the agent it belongs to
+ * is the only one whose turns are given it.
+ */
+export type StoredAgentMemory = Readonly<{
+  id: string
+  agentId: string
+  textSealed: SealedMessageBody
+  /** The conversation message it was saved from, if any. */
+  sourceMessageId: string | null
+  createdAt: string
+  idempotencyKey: string | null
 }>
 
 export type StoredReadState = Readonly<{
@@ -168,6 +221,29 @@ CREATE TABLE IF NOT EXISTS restored_home_history (
   workspace_id TEXT PRIMARY KEY,
   seal TEXT NOT NULL
 );
+-- Named agents besides the lead. The lead (Octy) is not a row: it always exists.
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  role_summary TEXT,
+  lifecycle_state TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  sort_order INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  idempotency_key TEXT UNIQUE
+);
+-- What each agent keeps across its conversations (the lead's rows use the lead's id).
+CREATE TABLE IF NOT EXISTS agent_memory (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  text_sealed TEXT NOT NULL,
+  source_message_id TEXT,
+  created_at TEXT NOT NULL,
+  idempotency_key TEXT,
+  UNIQUE (agent_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS agent_memory_by_agent ON agent_memory (agent_id, created_at);
 CREATE TABLE IF NOT EXISTS read_state (
   channel_id TEXT PRIMARY KEY REFERENCES channels(id),
   last_read_sequence INTEGER NOT NULL,
@@ -212,6 +288,27 @@ const messageOf = (row: Row): StoredMessage => ({
   idempotencyKey: (row.idempotency_key as string | null) ?? null,
 })
 
+const agentOf = (row: Row): StoredAgent => ({
+  id: row.id as string,
+  name: row.name as string,
+  roleSummary: (row.role_summary as string | null) ?? null,
+  lifecycleState: row.lifecycle_state as StoredAgent['lifecycleState'],
+  revision: row.revision as number,
+  sortOrder: row.sort_order as number,
+  createdAt: row.created_at as string,
+  updatedAt: row.updated_at as string,
+  idempotencyKey: (row.idempotency_key as string | null) ?? null,
+})
+
+const agentMemoryOf = (row: Row): StoredAgentMemory => ({
+  id: row.id as string,
+  agentId: row.agent_id as string,
+  textSealed: JSON.parse(row.text_sealed as string) as SealedMessageBody,
+  sourceMessageId: (row.source_message_id as string | null) ?? null,
+  createdAt: row.created_at as string,
+  idempotencyKey: (row.idempotency_key as string | null) ?? null,
+})
+
 const turnOf = (row: Row): StoredLeadTurn => ({
   intentId: row.intent_id as string,
   channelId: row.channel_id as string,
@@ -221,6 +318,10 @@ const turnOf = (row: Row): StoredLeadTurn => ({
     ? (JSON.parse(row.requested as string) as Record<string, unknown>)
     : null,
   host: (row.host as string | null | undefined) ?? null,
+  ...(row.prompt_sealed
+    ? { promptSealed: JSON.parse(row.prompt_sealed as string) as SealedMessageBody }
+    : {}),
+  ...(row.delivery ? { delivery: JSON.parse(row.delivery as string) as LeadTurnDelivery } : {}),
   admittedAt: row.admitted_at as string,
   ...(row.restored === 1 ? { restored: true } : {}),
 })
@@ -250,6 +351,10 @@ export function openLocalAgentStore(path: string) {
     db.exec('ALTER TABLE lead_turns ADD COLUMN host TEXT')
   if (!columns.some((column) => column.name === 'restored'))
     db.exec('ALTER TABLE lead_turns ADD COLUMN restored INTEGER NOT NULL DEFAULT 0')
+  if (!columns.some((column) => column.name === 'prompt_sealed'))
+    db.exec('ALTER TABLE lead_turns ADD COLUMN prompt_sealed TEXT')
+  if (!columns.some((column) => column.name === 'delivery'))
+    db.exec('ALTER TABLE lead_turns ADD COLUMN delivery TEXT')
 
   const one = (sql: string, ...params: (string | number | null)[]) =>
     db.query(sql).get(...params) as Row | null
@@ -706,11 +811,126 @@ export function openLocalAgentStore(path: string) {
       )
       return turn
     },
+    /**
+     * Keeps the turn's first composed prompt and what its intent carries sealed for its host; a
+     * later composition never replaces them. Returns the kept turn.
+     */
+    keepLeadTurnPrompt(
+      intentId: string,
+      sealed: SealedMessageBody,
+      delivery?: LeadTurnDelivery
+    ): StoredLeadTurn | undefined {
+      db.query(
+        'UPDATE lead_turns SET prompt_sealed = ?, delivery = ? WHERE intent_id = ? AND prompt_sealed IS NULL'
+      ).run(JSON.stringify(sealed), delivery ? JSON.stringify(delivery) : null, intentId)
+      return this.leadTurn(intentId)
+    },
+    /** The channel's turns that have not settled, oldest first. */
+    openLeadTurns(channelId: string): StoredLeadTurn[] {
+      return all(
+        `SELECT * FROM lead_turns WHERE channel_id = ? AND restored = 0
+           AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled')
+           ORDER BY created_seq`,
+        channelId
+      ).map(turnOf)
+    },
     saveLeadTurnStatus(intentId: string, status: Record<string, unknown>): void {
       db.query('UPDATE lead_turns SET status = ? WHERE intent_id = ?').run(
         JSON.stringify(status),
         intentId
       )
+    },
+
+    // ---- agents ---------------------------------------------------------------------------
+    listAgents(includeArchived = false): StoredAgent[] {
+      return all(
+        `SELECT * FROM agents ${includeArchived ? '' : "WHERE lifecycle_state = 'active'"}
+         ORDER BY sort_order, created_at`
+      ).map(agentOf)
+    },
+    agent(id: string): StoredAgent | undefined {
+      const row = one('SELECT * FROM agents WHERE id = ?', id)
+      return row ? agentOf(row) : undefined
+    },
+    agentByKey(key: string): StoredAgent | undefined {
+      const row = one('SELECT * FROM agents WHERE idempotency_key = ?', key)
+      return row ? agentOf(row) : undefined
+    },
+    insertAgent(agent: Omit<StoredAgent, 'sortOrder'>): StoredAgent {
+      const next = (one('SELECT MAX(sort_order) AS s FROM agents')?.s as number | null) ?? 0
+      db.query(
+        `INSERT INTO agents (id, name, role_summary, lifecycle_state, revision, sort_order,
+           created_at, updated_at, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        agent.id,
+        agent.name,
+        agent.roleSummary,
+        agent.lifecycleState,
+        agent.revision,
+        next + 1,
+        agent.createdAt,
+        agent.updatedAt,
+        agent.idempotencyKey
+      )
+      return this.agent(agent.id)!
+    },
+    updateAgent(
+      id: string,
+      expectedRevision: number,
+      patch: Partial<Pick<StoredAgent, 'name' | 'roleSummary' | 'lifecycleState'>>,
+      now: string
+    ): StoredAgent {
+      const current = this.agent(id)
+      if (!current) throw new LocalStoreConflict('NOT_FOUND')
+      if (current.revision !== expectedRevision) throw new LocalStoreConflict('VERSION_CONFLICT')
+      const next = { ...current, ...patch }
+      db.query(
+        `UPDATE agents SET name = ?, role_summary = ?, lifecycle_state = ?, revision = revision + 1,
+           updated_at = ? WHERE id = ? AND revision = ?`
+      ).run(next.name, next.roleSummary, next.lifecycleState, now, id, expectedRevision)
+      return this.agent(id)!
+    },
+
+    // ---- agent memory ---------------------------------------------------------------------
+    /** The agent's facts, oldest first. */
+    agentMemory(agentId: string): StoredAgentMemory[] {
+      return all(
+        'SELECT * FROM agent_memory WHERE agent_id = ? ORDER BY created_at, id',
+        agentId
+      ).map(agentMemoryOf)
+    },
+    agentMemoryEntry(id: string): StoredAgentMemory | undefined {
+      const row = one('SELECT * FROM agent_memory WHERE id = ?', id)
+      return row ? agentMemoryOf(row) : undefined
+    },
+    agentMemoryByKey(agentId: string, key: string): StoredAgentMemory | undefined {
+      const row = one(
+        'SELECT * FROM agent_memory WHERE agent_id = ? AND idempotency_key = ?',
+        agentId,
+        key
+      )
+      return row ? agentMemoryOf(row) : undefined
+    },
+    agentMemoryCount(agentId: string): number {
+      return (one('SELECT COUNT(*) AS n FROM agent_memory WHERE agent_id = ?', agentId)?.n ??
+        0) as number
+    },
+    insertAgentMemory(entry: StoredAgentMemory): StoredAgentMemory {
+      db.query(
+        `INSERT INTO agent_memory (id, agent_id, text_sealed, source_message_id, created_at,
+           idempotency_key) VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(
+        entry.id,
+        entry.agentId,
+        JSON.stringify(entry.textSealed),
+        entry.sourceMessageId,
+        entry.createdAt,
+        entry.idempotencyKey
+      )
+      return entry
+    },
+    deleteAgentMemory(id: string): boolean {
+      return db.query('DELETE FROM agent_memory WHERE id = ?').run(id).changes > 0
     },
 
     // ---- read state -----------------------------------------------------------------------

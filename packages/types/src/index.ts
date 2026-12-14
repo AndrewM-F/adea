@@ -116,6 +116,16 @@ export function isUserPrincipalRef(principal: PrincipalRef): principal is UserPr
 export type AgentSummary = {
   /** Structural designation only; model/profile readiness is resolved separately. */
   isWorkspaceLead?: boolean
+  /**
+   * Answers its direct conversations itself, on the workspace's Pi host, like the lead: a named
+   * agent a machine keeps for its own Home. Absent, only the lead's conversations take turns.
+   */
+  runsLeadTurns?: boolean
+  /**
+   * Keeps memory: facts the person saved for it, given to it in every one of its conversations
+   * and in no other agent's (`/agents/<id>/memory`). Absent where nothing serves that route.
+   */
+  keepsMemory?: boolean
   avatarRef?: string
   characterRef?: string
   createdAt: string

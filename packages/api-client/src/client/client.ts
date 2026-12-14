@@ -54,6 +54,8 @@ import { ApiClientError, MachineNotConnectedError, groupGrantRejections } from '
 import type {
   ApiAccountSummaryResponse,
   ApiAgentCreateInput,
+  ApiAgentMemoryInput,
+  ApiAgentMemoryResponse,
   ApiAgentPresentationInput,
   ApiAgentProfileInput,
   ApiAgentProjectInput,
@@ -1146,6 +1148,41 @@ export class AgentHqApiClient {
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
       }
+    )
+  }
+
+  /** The facts an Agent keeps across its conversations (an Agent with `keepsMemory`). */
+  async listAgentMemory(workspaceId: string, agentId: string): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory`
+    )
+  }
+
+  /** Saves one fact for an Agent; the same key saves it once. Answers the Agent's whole memory. */
+  async saveAgentMemory(
+    workspaceId: string,
+    agentId: string,
+    input: ApiAgentMemoryInput,
+    idempotencyKey: string
+  ): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory`,
+      {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+        method: 'POST',
+      }
+    )
+  }
+
+  async forgetAgentMemory(
+    workspaceId: string,
+    agentId: string,
+    entryId: string
+  ): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}`,
+      { method: 'DELETE' }
     )
   }
 

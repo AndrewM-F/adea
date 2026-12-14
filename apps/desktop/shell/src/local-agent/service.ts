@@ -59,10 +59,13 @@ import {
 import {
   LocalStoreConflict,
   type LocalAgentStore,
+  type StoredAgent,
   type StoredChannel,
+  type LeadTurnDelivery,
   type StoredLeadTurn,
   type StoredMessage,
 } from './store'
+import { composeAgentInstructions, composeTurnPrompt, type TurnPromptMessage } from './turn-prompt'
 
 type Json = Record<string, unknown>
 const isRecord = (value: unknown): value is Json =>
@@ -144,6 +147,13 @@ function callable(target: object, method: string): boolean {
 }
 
 const LOCAL_WORKSPACE = 'local'
+/** Named agents one machine keeps besides its lead. */
+const LOCAL_AGENTS_MAX = 50
+/** Facts one agent keeps, and the longest one. */
+const AGENT_MEMORY_MAX = 200
+const AGENT_MEMORY_TEXT_MAX = 2_000
+/** Earlier messages one turn's prompt is composed from, before its character budget. */
+const TURN_HISTORY_MESSAGES = 100
 /** A call the host never answered: it timed out, or the connection to it failed. */
 const HOST_UNANSWERED: ReadonlySet<string> = new Set(['RELAY_UNAVAILABLE', 'RELAY_DEVICE_OFFLINE'])
 /** A turn's intent lives as long as any Adea sender may give one. */
@@ -215,6 +225,30 @@ function leadAdmission(turn: ReturnType<LocalAgentStore['leadTurn']>) {
         },
       }
     : {}
+}
+
+/** Why a follow-up waits: its conversation's earlier turn is still running. */
+const TURN_HELD = 'CONVERSATION_BUSY'
+
+/** A turn waiting for its conversation's earlier turn to finish before it prepares. */
+function isHeld(turn: StoredLeadTurn): boolean {
+  const status = turn.status as Record<string, unknown>
+  return status.state === 'blocked' && status.reasonCode === TURN_HELD && !status.dispatchId
+}
+
+function headerOf(request: LocalAgentRequest, name: string) {
+  return request.headers?.[name] ?? request.headers?.[name.toLowerCase()]
+}
+
+/** A turn that went to its host and has not settled: a follow-up in its conversation waits. */
+function isRunningTurn(status: unknown): boolean {
+  if (!isRecord(status) || isSettledTurnState(status.state)) return false
+  return (
+    typeof status.dispatchId === 'string' ||
+    ['dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling'].includes(
+      String(status.state)
+    )
+  )
 }
 
 /** A lead turn state that no later status read changes. */
@@ -447,6 +481,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   // ---- projections ----------------------------------------------------------------------------
   const leadAgent = (workspaceId: string): AgentSummary => ({
     isWorkspaceLead: true,
+    keepsMemory: true,
     id: leadAgentId(),
     name: 'Octy',
     roleSummary: 'Your default lead. Coordinates work across your agents.',
@@ -464,6 +499,49 @@ export function createLocalAgent(options: LocalAgentOptions) {
     updatedAt: '2026-01-01T00:00:00.000Z',
     workspaceId,
   })
+
+  const localAgentSummary = (workspaceId: string, agent: StoredAgent): AgentSummary => ({
+    id: agent.id,
+    runsLeadTurns: true,
+    keepsMemory: true,
+    name: agent.name,
+    ...(agent.roleSummary ? { roleSummary: agent.roleSummary } : {}),
+    lifecycleState: agent.lifecycleState,
+    presentationMetadata: {},
+    // Every agent on this machine runs on its Pi host under the lead's profile, introduced as
+    // itself (turn-prompt.ts): its profile is the one that answers.
+    profile: {
+      id: DEVICE_LEAD_PROFILE_PIN.profileId,
+      state: 'available',
+      version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+      revision: 1,
+      checkedAt: iso(),
+    },
+    revision: agent.revision,
+    createdAt: agent.createdAt,
+    updatedAt: agent.updatedAt,
+    workspaceId,
+  })
+
+  /** Every agent of this machine's workspace: the lead first, then the named ones. */
+  const agentsOf = (workspaceId: string): AgentSummary[] => [
+    leadAgent(workspaceId),
+    ...store.listAgents().map((agent) => localAgentSummary(workspaceId, agent)),
+  ]
+
+  /** Whether `agentId` names an agent a conversation here may be with. */
+  const isActiveAgent = (agentId: unknown): agentId is string =>
+    typeof agentId === 'string' &&
+    (agentId === leadAgentId() || store.agent(agentId)?.lifecycleState === 'active')
+
+  /** The agent a conversation is with; the lead for any conversation that names none. */
+  const agentOfChannel = (channel: StoredChannel) => {
+    const named = channel.agentId && channel.agentId !== leadAgentId()
+    const agent = named ? store.agent(channel.agentId!) : undefined
+    return agent
+      ? { id: agent.id, name: agent.name, roleSummary: agent.roleSummary, isLead: false }
+      : { id: leadAgentId(), name: 'Octy', roleSummary: null, isLead: true }
+  }
 
   const channelSummary = (workspaceId: string, channel: StoredChannel): ChannelSummary => {
     const binding = channel.kind === 'project' ? store.projectChannelBinding(channel.id) : undefined
@@ -516,6 +594,142 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return turn.status
   }
 
+  /** A stored body's text, or undefined when it does not open here (a foreign or damaged seal). */
+  async function openedText(body: SealedMessageBody): Promise<string | undefined> {
+    if (body.workspaceId !== localWorkspace()) return undefined
+    const { ckv, nonce, ciphertext, ...binding } = body
+    return openContent(await contentKey(localWorkspace(), ckv), binding, {
+      ckv,
+      nonce,
+      ciphertext,
+    }).catch(() => undefined)
+  }
+
+  /** The agent's memory, oldest first, as text. */
+  async function agentMemoryTexts(agentId: string): Promise<string[]> {
+    const texts: string[] = []
+    for (const entry of store.agentMemory(agentId)) {
+      const text = await openedText(entry.textSealed)
+      if (text) texts.push(text)
+    }
+    return texts
+  }
+
+  /**
+   * What the turn hands its host, composed once, the first time the turn is handed to it, and kept,
+   * so a repeated delivery carries exactly the same intent.
+   *
+   * A host that keeps each conversation's durable session (`leadIntentConversationSession`) already
+   * holds the conversation: it is given the message as it is, the conversation's reference, and the
+   * agent's instructions (who it is and what it keeps) sealed for it. An older host starts a new
+   * session for every turn, so the prompt itself carries the agent, its memory and the conversation
+   * so far (the answers before it included).
+   */
+  async function turnInput(
+    turn: StoredLeadTurn,
+    channel: StoredChannel,
+    message: StoredMessage & { bodySealed: SealedMessageBody },
+    host: LocalHostSession
+  ): Promise<Readonly<{ promptSealed: SealedMessageBody; delivery: LeadTurnDelivery }>> {
+    if (turn.promptSealed) return { promptSealed: turn.promptSealed, delivery: turn.delivery ?? {} }
+    const text = await openedText(message.bodySealed)
+    if (text === undefined) return refuse(409, 'prompt_unreadable')
+    const agent = agentOfChannel(channel)
+    const memory = await agentMemoryTexts(agent.id)
+    // A host that does not answer what it takes is read as an older one.
+    const keepsSessions = await Promise.resolve()
+      .then(() => host.lead.device())
+      .then(
+        (info) => info.features.leadIntentConversationSession,
+        () => false
+      )
+    let kept: StoredLeadTurn | undefined
+    if (keepsSessions) {
+      const instructions = composeAgentInstructions({ agent, memory })
+      const sealedContext = instructions
+        ? await contentOf(host).sealField(
+            message.id,
+            'lead-context',
+            JSON.stringify({ schemaVersion: 'lead-context/v1', instructions })
+          )
+        : undefined
+      const conversationRef = `conv_${createHash('sha256')
+        .update(`adea-conversation:${localWorkspace()}:${channel.id}`)
+        .digest('hex')}`
+      kept = store.keepLeadTurnPrompt(turn.intentId, message.bodySealed, {
+        ...(await hostPrompt(message.bodySealed, host)),
+        conversationRef,
+        ...(sealedContext
+          ? {
+              sealedContext: {
+                ckv: sealedContext.ckv,
+                nonce: sealedContext.nonce,
+                ciphertext: sealedContext.ciphertext,
+              },
+            }
+          : {}),
+      })
+    } else {
+      // The conversation as it is now: everything before this message, and the answers that
+      // arrived while it waited behind an earlier turn. A person's later messages are their own.
+      const recent = store
+        .listMessages(channel.id, { tail: true, limit: TURN_HISTORY_MESSAGES })
+        .messages.filter(
+          (item) =>
+            item.id !== message.id &&
+            (item.sequence < message.sequence || item.sender.kind !== 'user')
+        )
+        .toSorted((left, right) => left.sequence - right.sequence)
+      const history: TurnPromptMessage[] = []
+      for (const item of recent) {
+        if (item.deleted || !item.bodySealed) continue
+        const said = await openedText(item.bodySealed)
+        if (said === undefined) continue
+        history.push({ author: item.sender.kind === 'user' ? 'person' : 'agent', text: said })
+      }
+      const prompt = composeTurnPrompt({
+        agent,
+        conversationTitle: channel.title,
+        memory,
+        history,
+        message: text,
+      })
+      const binding = {
+        workspaceId: localWorkspace(),
+        messageId: message.id,
+        field: 'prompt' as const,
+      }
+      const sealed: SealedMessageBody =
+        prompt === text
+          ? message.bodySealed
+          : {
+              ...binding,
+              ...(await sealContent(await contentKey(localWorkspace(), CKV), binding, prompt)),
+            }
+      kept = store.keepLeadTurnPrompt(turn.intentId, sealed, await hostPrompt(sealed, host))
+    }
+    if (!kept?.promptSealed) return refuse(404, 'not_found')
+    return { promptSealed: kept.promptSealed, delivery: kept.delivery ?? {} }
+  }
+
+  /**
+   * The prompt sealed for a host that serves another workspace (a signed-in pairing), which opens it
+   * under its own key: sealed once and kept, since a new seal would make a repeated delivery a
+   * different intent. This machine's own host opens the kept prompt as it is.
+   */
+  async function hostPrompt(
+    prompt: SealedMessageBody,
+    host: LocalHostSession
+  ): Promise<LeadTurnDelivery> {
+    if (host.workspaceId === localWorkspace()) return {}
+    const { ckv, nonce, ciphertext } = await contentOf(host).sealField(
+      prompt.messageId,
+      'prompt',
+      await content.open(prompt)
+    )
+    return { hostPrompt: { ckv, nonce, ciphertext } }
+  }
+
   /** The intent this machine hands its own Pi host for a turn. */
   async function relayIntent(intentId: string) {
     const turn = store.leadTurn(intentId)
@@ -529,15 +743,22 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (expiresAt.getTime() <= now().getTime()) return refuse(410, 'intent_expired')
     // The host opens the prompt under the workspace it serves. When that is not this machine's own
     // (a signed-in pairing), the prompt is opened here and sealed again for it.
-    const { ckv, nonce, ciphertext } = message.bodySealed
+    const input = await turnInput(
+      turn,
+      channel,
+      { ...message, bodySealed: message.bodySealed },
+      host
+    )
+    const { ckv, nonce, ciphertext } = input.promptSealed
     const sealedPrompt =
-      host.workspaceId === localWorkspace()
+      input.delivery.hostPrompt ??
+      (host.workspaceId === localWorkspace()
         ? { ckv, nonce, ciphertext }
         : await contentOf(host).sealField(
             message.id,
             'prompt',
-            await content.open(message.bodySealed)
-          )
+            await content.open(input.promptSealed)
+          ))
     const requested = turn.requested ?? {}
     const requestedModelSelections = requested.requestedModelSelections
     const digest = createHash('sha256')
@@ -557,6 +778,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
       scopeRef: `adea-product:sha256:${digest}`,
       expiresAt: expiresAt.toISOString(),
       sealedPrompt,
+      ...(input.delivery.conversationRef
+        ? { conversationRef: input.delivery.conversationRef }
+        : {}),
+      ...(input.delivery.sealedContext ? { sealedContext: input.delivery.sealedContext } : {}),
       profileId: DEVICE_LEAD_PROFILE_PIN.profileId,
       profileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion,
       profileRevision: 1,
@@ -604,10 +829,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
     idempotencyKey: string
   ): string {
     const stamp = iso()
+    const channel = store.channel(turn.channelId)
     return store.appendMessage({
       id: crypto.randomUUID(),
       channelId: turn.channelId,
-      sender: { kind: 'agent', agentId: leadAgentId() },
+      // The answer is the conversation's agent's: a named agent's chat is answered as that agent.
+      sender: { kind: 'agent', agentId: channel ? agentOfChannel(channel).id : leadAgentId() },
       ...body,
       mentions: [],
       replyToMessageId: null,
@@ -790,6 +1017,176 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return driver
   }
 
+  // ---- agents ---------------------------------------------------------------------------------
+  async function agentMemoryView(agentId: string) {
+    const memory = []
+    for (const entry of store.agentMemory(agentId)) {
+      const text = await openedText(entry.textSealed)
+      if (text === undefined) continue
+      memory.push({
+        id: entry.id,
+        agentId: entry.agentId,
+        text,
+        ...(entry.sourceMessageId ? { sourceMessageId: entry.sourceMessageId } : {}),
+        createdAt: entry.createdAt,
+      })
+    }
+    return { memory }
+  }
+
+  /**
+   * `/agents...`: the lead (always there), the named agents this machine keeps, and each agent's
+   * memory: the facts it is given in every one of its conversations and in no other agent's.
+   */
+  async function agentRequest(
+    workspaceId: string,
+    segments: readonly string[],
+    method: string,
+    request: LocalAgentRequest
+  ): Promise<LocalAgentResponse> {
+    const [, second, third, fourth] = segments
+    const input = isRecord(request.body) ? request.body : {}
+    if (segments.length === 1 && method === 'GET') return ok(200, agentsOf(workspaceId))
+    if (segments.length === 1 && method === 'POST') {
+      const key = headerOf(request, 'Idempotency-Key')
+      const name = typeof input.name === 'string' ? input.name.trim() : ''
+      const role = typeof input.roleSummary === 'string' ? input.roleSummary.trim() : ''
+      if (
+        !name ||
+        name.length > 120 ||
+        role.length > 500 ||
+        (key !== undefined && (!key || key.length > 128)) ||
+        (input.profileId !== undefined && input.profileId !== DEVICE_LEAD_PROFILE_PIN.profileId)
+      )
+        return ok(400, { code: 'invalid_request' })
+      const existing = key ? store.agentByKey(key) : undefined
+      if (existing) return ok(201, { agent: localAgentSummary(workspaceId, existing) })
+      if (store.listAgents().length >= LOCAL_AGENTS_MAX)
+        return ok(409, { code: 'agent_limit_reached' })
+      const stamp = iso()
+      const agent = store.insertAgent({
+        id: crypto.randomUUID(),
+        name,
+        roleSummary: role || null,
+        lifecycleState: 'active',
+        revision: 1,
+        createdAt: stamp,
+        updatedAt: stamp,
+        idempotencyKey: key ?? null,
+      })
+      return ok(201, { agent: localAgentSummary(workspaceId, agent) })
+    }
+    if (second === 'lead' && segments.length === 2)
+      return method === 'GET' || method === 'POST'
+        ? ok(200, { lead: leadAgent(workspaceId) })
+        : ok(405, { code: 'method_not_allowed' })
+    if (!second) return { handled: false }
+    const isLead = second === leadAgentId()
+    const named = isLead ? undefined : store.agent(second)
+    if (!isLead && !named) return ok(404, { code: 'not_found' })
+    if (segments.length === 2) {
+      if (method === 'GET')
+        return ok(200, {
+          agent: named ? localAgentSummary(workspaceId, named) : leadAgent(workspaceId),
+        })
+      // The lead is always there and keeps its name; a named agent is archived as it is.
+      if (!named) return ok(405, { code: 'method_not_allowed' })
+      if (method === 'DELETE') {
+        if (named.lifecycleState === 'active')
+          store.updateAgent(named.id, named.revision, { lifecycleState: 'archived' }, iso())
+        return ok(200, { archived: true })
+      }
+      return ok(405, { code: 'method_not_allowed' })
+    }
+    // Renamed or re-described against the revision the editor opened, as on Adea.
+    if (third === 'presentation' && segments.length === 3) {
+      if (!named) return ok(405, { code: 'method_not_allowed' })
+      if (method !== 'PATCH') return ok(405, { code: 'method_not_allowed' })
+      const expected = input.expectedRevision
+      if (typeof expected !== 'number' || !Number.isSafeInteger(expected))
+        return ok(400, { code: 'invalid_request' })
+      const name = typeof input.name === 'string' ? input.name.trim() : undefined
+      const role =
+        input.roleSummary === null
+          ? ''
+          : typeof input.roleSummary === 'string'
+            ? input.roleSummary.trim()
+            : undefined
+      if (
+        (name !== undefined && (!name || name.length > 120)) ||
+        (role !== undefined && role.length > 500)
+      )
+        return ok(400, { code: 'invalid_request' })
+      const updated = store.updateAgent(
+        named.id,
+        expected,
+        {
+          ...(name !== undefined ? { name } : {}),
+          ...(role !== undefined ? { roleSummary: role || null } : {}),
+        },
+        iso()
+      )
+      return ok(200, { agent: localAgentSummary(workspaceId, updated) })
+    }
+    // Every agent here runs on this machine's host under the lead's profile, and none is filed in
+    // a project (a project's conversations are Adea's).
+    if ((third === 'profile' || third === 'project') && segments.length === 3)
+      return ok(409, { code: 'local_operation_unavailable' })
+    if (third !== 'memory') return { handled: false }
+    const agentId = second
+    if (segments.length === 3 && method === 'GET') return ok(200, await agentMemoryView(agentId))
+    if (segments.length === 3 && method === 'POST') {
+      const key = headerOf(request, 'Idempotency-Key')
+      const text = typeof input.text === 'string' ? input.text.replace(/\r\n?/g, '\n').trim() : ''
+      const source = input.sourceMessageId
+      if (
+        !text ||
+        text.length > AGENT_MEMORY_TEXT_MAX ||
+        text.includes('\0') ||
+        (key !== undefined && (!key || key.length > 128)) ||
+        (source !== undefined && (typeof source !== 'string' || !SAFE_ID.test(source)))
+      )
+        return ok(400, { code: 'invalid_request' })
+      // A fact saved from a message must come from a conversation with this agent.
+      if (typeof source === 'string') {
+        const message = store.message(source)
+        const owner = message ? store.channel(message.channelId) : undefined
+        if (!owner || agentOfChannel(owner).id !== agentId)
+          return ok(400, { code: 'invalid_request' })
+      }
+      const existing = key ? store.agentMemoryByKey(agentId, key) : undefined
+      if (!existing) {
+        if (store.agentMemoryCount(agentId) >= AGENT_MEMORY_MAX)
+          return ok(409, { code: 'agent_memory_full' })
+        const id = crypto.randomUUID()
+        const binding = {
+          workspaceId: localWorkspace(),
+          messageId: `agent-memory:${id}`,
+          field: 'body' as const,
+        }
+        store.insertAgentMemory({
+          id,
+          agentId,
+          textSealed: {
+            ...binding,
+            ...(await sealContent(await contentKey(localWorkspace(), CKV), binding, text)),
+          },
+          sourceMessageId: typeof source === 'string' ? source : null,
+          createdAt: iso(),
+          idempotencyKey: key ?? null,
+        })
+      }
+      return ok(201, await agentMemoryView(agentId))
+    }
+    if (segments.length === 4 && method === 'DELETE') {
+      const entry = fourth ? store.agentMemoryEntry(fourth) : undefined
+      if (!entry || entry.agentId !== agentId) return ok(404, { code: 'not_found' })
+      store.deleteAgentMemory(entry.id)
+      return ok(200, await agentMemoryView(agentId))
+    }
+    return ok(405, { code: 'method_not_allowed' })
+  }
+
   // ---- routes ---------------------------------------------------------------------------------
   const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/]+)(?:\/(.*))?$/
   const WORKSPACE_SUMMARY_PATH = /^\/workspaces\/([^/]+)\/?$/
@@ -919,7 +1316,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             updatedAt: iso(),
             version: 1,
           },
-          agents: [leadAgent(workspaceId)],
+          agents: agentsOf(workspaceId),
           tasks: store.listTasks(workspaceId).filter((task) => task.lifecycleState !== 'archived'),
         })
       // The machine's own workspace keeps its task board here (tasks.ts): a signed-out write to
@@ -931,7 +1328,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             store,
             workspaceId,
             userId: userId(),
-            agentIds: () => [leadAgentId()],
+            agentIds: () => agentsOf(workspaceId).map((agent) => agent.id),
             projectIds: () =>
               store
                 .listProjects(workspaceId)
@@ -977,7 +1374,6 @@ export function createLocalAgent(options: LocalAgentOptions) {
         }
         const limit = Math.min(Math.max(count('limit', 30), 1), 50)
         const offset = Math.min(Math.max(count('offset', 0), 0), 5_000)
-        const lead = leadAgent(workspaceId)
         const found: WorkspaceSearchResult[] = [
           ...channels()
             .filter((channel) => channel.title.toLocaleLowerCase().includes(term))
@@ -989,17 +1385,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
               secondary: 'Conversation',
               workspaceId,
             })),
-          ...(lead.name.toLocaleLowerCase().includes(term)
-            ? [
-                {
-                  id: lead.id,
-                  kind: 'agent' as const,
-                  label: lead.name,
-                  secondary: lead.roleSummary ?? 'Agent',
-                  workspaceId,
-                },
-              ]
-            : []),
+          ...agentsOf(workspaceId)
+            .filter((agent) => agent.name.toLocaleLowerCase().includes(term))
+            .map((agent) => ({
+              id: agent.id,
+              kind: 'agent' as const,
+              label: agent.name,
+              secondary: agent.roleSummary ?? 'Agent',
+              workspaceId,
+            })),
         ].toSorted(
           (left, right) =>
             left.label.localeCompare(right.label) ||
@@ -1014,16 +1408,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       }
 
       // agents
-      if (head === 'agents') {
-        if (segments.length === 1 && method === 'GET') return ok(200, [leadAgent(workspaceId)])
-        if (second === 'lead' && segments.length === 2)
-          return method === 'GET' || method === 'POST'
-            ? ok(200, { lead: leadAgent(workspaceId) })
-            : ok(405, { code: 'method_not_allowed' })
-        if (second === leadAgentId() && segments.length === 2 && method === 'GET')
-          return ok(200, { agent: leadAgent(workspaceId) })
-        return { handled: false }
-      }
+      if (head === 'agents') return await agentRequest(workspaceId, segments, method, request)
 
       // channels
       const localGroupRequest = (
@@ -1099,8 +1484,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
           // Adea, which would refuse a workspace that exists only on this machine.
           const group = input.kind === 'group' ? localGroupRequest(input.selection) : undefined
           if (group && !group.ok) return ok(group.status, group.body)
-          if (!group && (input.kind !== 'direct_agent' || input.agentId !== leadAgentId()))
-            return { handled: false }
+          if (!group && (input.kind !== 'direct_agent' || !isActiveAgent(input.agentId)))
+            return input.kind === 'direct_agent' && typeof input.agentId === 'string'
+              ? ok(404, { code: 'agent_unknown' })
+              : { handled: false }
           // A topic in a project is Adea's: this machine's topics start outside any project.
           if (!group && input.projectId !== undefined)
             return ok(400, { code: 'project_topic_unavailable' })
@@ -1108,7 +1495,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
             return ok(400, { code: 'invalid_request' })
           const channelKey = group ? `group:${key}` : key
           const existing = channelKey ? store.channelByKey(channelKey) : undefined
-          if (existing && (existing.kind !== 'direct_agent' || !visible(existing)))
+          const agentId = group ? leadAgentId() : (input.agentId as string)
+          if (
+            existing &&
+            (existing.kind !== 'direct_agent' || !visible(existing) || existing.agentId !== agentId)
+          )
             return ok(409, { code: 'channel_conflict' })
           if (existing) return ok(200, { channel: channelSummary(workspaceId, existing) })
           const stamp = iso()
@@ -1119,7 +1510,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
               typeof input.title === 'string' && input.title
                 ? input.title.slice(0, 200)
                 : 'Direct conversation',
-            agentId: leadAgentId(),
+            agentId,
             version: 1,
             lifecycleState: 'active',
             visibility: 'participants',
@@ -1520,15 +1911,69 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
   }
 
+  /**
+   * Holds a follow-up while an earlier turn of the same conversation is running, so the two never
+   * run at once and the follow-up's prompt carries the earlier answer. The earlier turn is read from
+   * its host first, so a finished one releases the follow-up at once. A hold ends when the
+   * follow-up's own intent would expire: it then prepares and reads as expired, never stuck.
+   */
+  async function holdBehindEarlierTurn(turn: StoredLeadTurn) {
+    const expiresAt = Date.parse(turn.admittedAt) + INTENT_LIFETIME_MS
+    if (expiresAt <= now().getTime()) return undefined
+    const open = store.openLeadTurns(turn.channelId)
+    const index = open.findIndex((entry) => entry.intentId === turn.intentId)
+    for (const earlier of index < 0 ? [] : open.slice(0, index)) {
+      if (!isRunningTurn(earlier.status)) continue
+      try {
+        const driver = await turnsOf(earlier)
+        await driver.status(earlier.intentId, earlier.status as never)
+      } catch {
+        // An unanswered read leaves the recorded state, which still says it runs.
+      }
+      const latest = store.leadTurn(earlier.intentId)
+      if (!latest || !isRunningTurn(latest.status)) continue
+      const status = { ...(turn.status as Record<string, unknown>), reasonCode: TURN_HELD }
+      store.saveLeadTurnStatus(turn.intentId, status)
+      return {
+        leadTurn: status,
+        machineQueue: {
+          state: 'queued' as const,
+          reason: 'conversation' as const,
+          expiresAt: new Date(expiresAt).toISOString(),
+        },
+      }
+    }
+    return undefined
+  }
+
   /** Calls one method of a machine driver by name, for the bridge. */
   async function invoke(area: 'turns' | 'events' | 'models', method: string, args: unknown[]) {
     if (area === 'turns') {
-      // Nothing queues on this machine: a turn runs now or says why it cannot.
-      if (method === 'queued') return false
+      // A follow-up sent while its conversation's earlier turn runs waits for that turn here; nothing
+      // else queues on this machine: a turn runs now or says why it cannot.
+      if (method === 'queued') {
+        const held = typeof args[0] === 'string' ? store.leadTurn(args[0]) : undefined
+        return Boolean(held && isHeld(held))
+      }
       if (!TURN_METHODS.has(method)) throw new Refusal(400, 'invalid_request')
       const [intentId, current] = args
       const turn = typeof intentId === 'string' ? store.leadTurn(intentId) : undefined
       if (turn?.restored && method === 'status') return { leadTurn: turn.status }
+      if (
+        turn &&
+        !turn.restored &&
+        (method === 'prepare' || (method === 'status' && isHeld(turn)))
+      ) {
+        const waiting = await holdBehindEarlierTurn(turn)
+        if (waiting) return waiting
+        if (isHeld(turn)) {
+          // Released: the earlier answer is in the conversation now, so this turn's prompt has it.
+          const { reasonCode: _held, ...status } = turn.status as Record<string, unknown>
+          store.saveLeadTurnStatus(turn.intentId, status)
+          const driver = await turnsOf(turn)
+          return await unanswered(turn, () => driver.prepare(turn.intentId))
+        }
+      }
       const driver = (await turnsOf(turn)) as unknown as Record<
         string,
         (...input: unknown[]) => unknown

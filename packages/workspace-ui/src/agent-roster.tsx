@@ -2,6 +2,7 @@ import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 import { Bot, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import { createMemo, createSignal, For, onCleanup, Show, untrack, type Accessor } from 'solid-js'
 
+import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
@@ -86,6 +87,8 @@ type Props = Readonly<{
   onNewConversation: (agentId: string, topic: NewConversationRequest) => Promise<void>
   onUpdate: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
+  /** The saved facts of an Agent that keeps memory; left out where none is kept. */
+  memory?: AgentMemoryService
 }>
 
 function AgentAvatar(props: {
@@ -372,6 +375,7 @@ export function AgentRoster(props: Props) {
               }
             }}
             projects={props.projects}
+            memory={props.memory}
           />
         )}
       </Show>
@@ -397,6 +401,7 @@ function AgentCustomizationForm(props: {
   onCancel: () => void
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
+  memory?: AgentMemoryService
   readImage?: (file: Blob) => Promise<string>
 }) {
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
@@ -533,6 +538,9 @@ function AgentCustomizationForm(props: {
             selected={selectedAgentProfileOption(props.profiles, props.agent.profile)}
           />
         </div>
+        <Show when={props.agent.keepsMemory && props.memory}>
+          {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
+        </Show>
         <Show when={props.error}>
           {(error) => (
             <Alert variant="destructive">

@@ -338,6 +338,12 @@ export function createLeadTurnViewController(options: {
       if (view.machineQueuedUntil) update({ machineQueuedUntil: null })
       return
     }
+    // A follow-up held behind its conversation's earlier turn is re-read until it prepares; its
+    // record says why it waits, and the machine is not offline.
+    if (machineQueue.state === 'queued' && machineQueue.reason === 'conversation') {
+      update({ machineQueuedUntil: machineQueue.expiresAt, notice: null })
+      return
+    }
     update(
       machineQueue.state === 'queued'
         ? {

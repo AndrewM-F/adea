@@ -31,6 +31,7 @@ import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { agentChatChannel, conversationStranded } from './agent-view-surface'
+import { DEFAULT_DIRECT_TITLE } from './workspace-model'
 import type { NewConversationStart } from './new-conversation'
 import { newConversationRequests, takeNewConversationRequest } from './new-conversation-intent'
 import {
@@ -340,7 +341,11 @@ export function ConventionalWorkspaceShell(props: {
       // The composer keeps one key per unchanged message, so a retry after a lost answer reuses it
       // and cannot open a second conversation.
       requestId: `topic:${start.submission.idempotencyKey}`,
-      title: newConversationTitle(start.submission.bodyText),
+      // An Agent's first conversation is its main one, listed under its name and reopened by Open
+      // chat; later ones are topics named after their first message.
+      title: agentChatChannel(controller.channels, start.agentId)
+        ? newConversationTitle(start.submission.bodyText)
+        : DEFAULT_DIRECT_TITLE,
       ...(start.projectId ? { projectId: start.projectId } : {}),
     })
     // Nothing returned means the workspace changed while the topic was created: the draft now
@@ -750,6 +755,32 @@ export function ConventionalWorkspaceShell(props: {
                           })
                       }}
                       projects={controller.projects}
+                      memory={{
+                        list: async (agentId) =>
+                          (
+                            await controller.client.listAgentMemory(
+                              controller.workspaceId!,
+                              agentId
+                            )
+                          ).memory,
+                        save: async (agentId, text, requestId) =>
+                          (
+                            await controller.client.saveAgentMemory(
+                              controller.workspaceId!,
+                              agentId,
+                              { text },
+                              requestId
+                            )
+                          ).memory,
+                        forget: async (agentId, entryId) =>
+                          (
+                            await controller.client.forgetAgentMemory(
+                              controller.workspaceId!,
+                              agentId,
+                              entryId
+                            )
+                          ).memory,
+                      }}
                     />
                   </Show>
                 }

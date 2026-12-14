@@ -1037,6 +1037,18 @@ export function handlePiDeviceRelaySessionApproval(
 }
 
 /**
+ * The reference of a conversation's durable session on a machine (`conv_` and 64 hex characters):
+ * the same for every turn of the conversation, and opaque, so the machine learns no Adea id.
+ */
+export async function conversationSessionRef(workspaceId: string, channelId: string) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`adea-conversation:${workspaceId}:${channelId}`)
+  )
+  return `conv_${Buffer.from(digest).toString('hex')}`
+}
+
+/**
  * The intent of a turn the signed-in member admitted, for that member's session to hand to the
  * machine inside a sealed command. Only the turn's own author reads it, and only while the turn is
  * unfenced and its intent lifetime lasts. The machine sets the audience itself.
@@ -1073,6 +1085,9 @@ export const handlePiDeviceRelayLeadIntentProgram = (
           ...(product.conversationProjectId
             ? { conversationProjectId: product.conversationProjectId }
             : {}),
+          // The conversation's durable session on the machine, beside the intent too: the session
+          // adds it only for a machine that advertises `leadIntentConversationSession`.
+          conversationRef: await conversationSessionRef(product.workspaceId, product.channelId),
         }
       }).catch((error: unknown) => {
         // An intent that is no longer current evidence (its lead was re-pinned, its audience or

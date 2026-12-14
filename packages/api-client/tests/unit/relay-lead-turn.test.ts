@@ -520,7 +520,7 @@ test('a conversation’s project goes to the lead client beside the intent, whic
   expect(delivered).toEqual([
     [
       { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
-      conversationProjectId,
+      { conversationProjectId },
     ],
   ])
 })
