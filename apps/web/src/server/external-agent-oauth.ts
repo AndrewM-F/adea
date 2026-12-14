@@ -208,6 +208,7 @@ type AuthorizeParams = Readonly<{
 }>
 
 function escapeHtml(text: string): string {
+  // nosemgrep: javascript.audit.detect-replaceall-sanitization.detect-replaceall-sanitization - all five HTML-significant characters, ampersand first; used only in element text and double-quoted attributes
   return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
