@@ -2003,6 +2003,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           'leadTurnEvents',
           'sessionEvents',
           'messageChild',
+          'messageLead',
           'answerQuestion',
           'answerApproval',
         ].includes(method)

@@ -4,3 +4,4 @@
 export { LeadTurnControls } from './lead-turn-controls'
 export { LeadTurnModelChoices, LeadTurnSetupLine } from './lead-turn-model-choices'
 export { createLeadModelRequestResolver } from './lead-model-request'
+export { steerLeadFollowUp } from './lead-follow-up'

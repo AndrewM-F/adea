@@ -6,6 +6,8 @@ import type {
   LeadQuestionAnswerResult,
   LeadChildMessageRequest,
   LeadChildMessageResult,
+  LeadMessageRequest,
+  LeadMessageResult,
   LeadSessionEventsPage,
   LeadSessionEventsRequest,
   LeadTurnEventsPage,
@@ -179,6 +181,7 @@ type MachineLeadEvents = Readonly<{
   leadTurnEvents(request: LeadTurnEventsRequest): Promise<LeadTurnEventsPage>
   sessionEvents(request: LeadSessionEventsRequest): Promise<LeadSessionEventsPage>
   messageChild(request: LeadChildMessageRequest): Promise<LeadChildMessageResult>
+  messageLead(request: LeadMessageRequest): Promise<LeadMessageResult>
   answerQuestion(request: LeadQuestionAnswerRequest): Promise<LeadQuestionAnswerResult>
   answerApproval(request: LeadApprovalAnswerRequest): Promise<LeadApprovalAnswerResult>
 }>
@@ -683,6 +686,18 @@ export class AgentHqApiClient {
     const lead = this.machineLeadEvents.get(workspaceId)
     if (!lead) return Promise.reject(new MachineNotConnectedError())
     return lead.messageChild(request)
+  }
+
+  /**
+   * Steers a person's follow-up into a lead turn's run while it works, on the workspace's machine;
+   * the text is sealed here. A run that is not in progress refuses (`PI_SESSION_NOT_RUNNING`) and
+   * an older machine without the route refuses too, so the caller sends the message as a new turn.
+   * Rejects with `MachineNotConnectedError` while this session has no approved machine.
+   */
+  messageLeadTurn(workspaceId: string, request: LeadMessageRequest): Promise<LeadMessageResult> {
+    const lead = this.machineLeadEvents.get(workspaceId)
+    if (!lead) return Promise.reject(new MachineNotConnectedError())
+    return lead.messageLead(request)
   }
 
   /**

@@ -354,6 +354,8 @@ export function ConversationSurface(props: {
     }
   )
   const [leadReceipt, setLeadReceipt] = createSignal<ApiLeadTurnStatus | null>(null)
+  // The lead turn the controls show, so a follow-up typed while it runs joins its run (#386).
+  const [shownLeadTurn, setShownLeadTurn] = createSignal<ApiLeadTurnStatus | null>(null)
   // Addressed turns exist only in an active group conversation. The controller that reads them loads
   // lazily and hands back one object; until it arrives the group reads like any other conversation.
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
@@ -451,6 +453,7 @@ export function ConversationSurface(props: {
         workspaceId !== loadedWorkspaceId
       ) {
         setLeadReceipt(null)
+        setShownLeadTurn(null)
         if (loadedChannelId) {
           // The outgoing view as it stands now, not a subscription to it.
           const shownRows = untrack(transcriptWindow.shown)
@@ -828,6 +831,21 @@ export function ConversationSurface(props: {
     })
     try {
       const useLead = isWorkspaceLeadConversation(props.channel, directAgent())
+      // A follow-up typed while the chat's lead turn runs joins that run, as in Pi: the run takes it
+      // at its next step and answers both. The message is then only a transcript entry, never a
+      // second turn. When the run does not take it, it goes as its own turn, which waits.
+      const running = useLead && !isActiveGroup() ? shownLeadTurn() : null
+      let steered = false
+      if (running?.state === 'running' && running.dispatchId) {
+        const module = await import('./lead-chat')
+        steered = await module.steerLeadFollowUp(
+          submittedClient,
+          submittedWorkspaceId,
+          running,
+          submission
+        )
+      }
+      const newTurn = useLead && !steered
       const picked: LeadRequestedChoices = choicesCleared
         ? {}
         : (pickedChoices ?? requestedChoices())
@@ -836,13 +854,13 @@ export function ConversationSurface(props: {
       const choices: LeadRequestedChoices = defaultPayer
         ? { ...picked, payer: defaultPayer }
         : picked
-      if (useLead && (choices.lead || choices.child) && !modelRequests) {
+      if (newTurn && (choices.lead || choices.child) && !modelRequests) {
         const module = await import('./lead-chat')
         if (!stillCurrent()) return { clearDraft: false }
         modelRequests = module.createLeadModelRequestResolver(submittedClient)
         modelRequestClient = submittedClient
       }
-      const requestedModelSelections = useLead
+      const requestedModelSelections = newTurn
         ? await modelRequests?.resolve(
             submittedWorkspaceId,
             submission.idempotencyKey,
@@ -850,10 +868,11 @@ export function ConversationSurface(props: {
             stillCurrent
           )
         : undefined
-      if (!stillCurrent()) return { clearDraft: false }
+      // A follow-up the run took is posted whatever the view shows now: the agent has read it.
+      if (!steered && !stillCurrent()) return { clearDraft: false }
       // The payer picked before the turn goes with the admission; Adea enforces it at prepare. In a
       // group it rides on the address request, which admits the group lead's turn.
-      const requestedPayer = useLead && choices.payer ? { fundingSource: choices.payer } : undefined
+      const requestedPayer = newTurn && choices.payer ? { fundingSource: choices.payer } : undefined
       const groupPayer =
         groupAddressing && choices.payer ? { fundingSource: choices.payer } : undefined
       const created = await createMessage.mutateAsync({
@@ -873,7 +892,7 @@ export function ConversationSurface(props: {
                 : {}),
             }
           : {}),
-        ...(useLead ? { leadTurn: true as const } : {}),
+        ...(newTurn ? { leadTurn: true as const } : {}),
         ...(requestedModelSelections ? { requestedModelSelections } : {}),
         ...(requestedPayer ? { requestedPayer } : {}),
       })
@@ -1066,6 +1085,7 @@ export function ConversationSurface(props: {
                           onTimelineChange={() => void messageQuery.refetch()}
                           onSendRefused={sendRefused}
                           onSendAgain={sendAgain}
+                          onTurnChange={setShownLeadTurn}
                         />
                       </Loading>
                     )}
