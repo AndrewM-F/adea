@@ -388,11 +388,14 @@ describe.skipIf(!powershell)('PowerShell wrapper in a real PowerShell', () => {
       '$null = prompt',
       "[Console]::Write('leak=' + @(Get-ChildItem Env: | Where-Object { $_.Name -like 'ADEA_*' }).Count + ';')",
     ].join('\n')
+    const env = { ...process.env, ...launch.env }
+    // The hosted build requires PowerShell in the test runner, not in the shell under test.
+    delete env.ADEA_TERMINAL_REQUIRE_POWERSHELL
     const proc = Bun.spawn(
       [powershell!, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
       {
         cwd: root,
-        env: { ...process.env, ...launch.env },
+        env,
         stdout: 'pipe',
         stderr: 'pipe',
       }
