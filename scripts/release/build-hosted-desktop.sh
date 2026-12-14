@@ -49,7 +49,9 @@ if [[ "$DESKTOP_PLATFORM" == linux-* ]]; then
 fi
 export ADEA_APP_RELEASE_VERSION="${RELEASE_TAG#v}" ADEA_APP_RENDERER="$renderer"
 cd "$root/apps/desktop"
+printf '%s\n' 'Hosted desktop: build'
 bun run build:release
+printf '%s\n' 'Hosted desktop: stage and inspect'
 case "$DESKTOP_PLATFORM" in
   linux-*)
     work=$(mktemp -d "${RUNNER_TEMP:?}/adea-linux-format.XXXXXXXX")
@@ -66,9 +68,11 @@ case "$DESKTOP_PLATFORM" in
     ;;
   *) bun scripts/stage-github-preview.ts "$output" ;;
 esac
+printf '%s\n' 'Hosted desktop: run installer smoke'
 case "$DESKTOP_PLATFORM" in
   linux-*) xvfb-run -a bun scripts/smoke-github-preview.ts "$output" ;;
   *) bun scripts/smoke-github-preview.ts "$output" ;;
 esac
 cd "$root"
+printf '%s\n' 'Hosted desktop: seal verified output'
 bun scripts/release/hosted-desktop-evidence.mjs seal "$output"

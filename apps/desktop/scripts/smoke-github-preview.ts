@@ -46,6 +46,7 @@ const observed = await observeInstalledApp({
   version,
   installer,
   archive,
+  onStage: (stage) => console.log(`Native installer smoke: ${stage}`),
   expectedReads: config.offlineExpectedReads,
   offlinePolicy: config.offlinePolicy,
   sidecars: config.sidecars,
