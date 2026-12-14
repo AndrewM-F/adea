@@ -21,6 +21,8 @@ import { requestDatabaseLayer } from '../src/server/effect/database'
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const NODE_ID = '00000000-0000-4000-8000-0000000000bb'
 const INTENT_ID = '00000000-0000-4000-8000-0000000000cc'
+const CHANNEL_ID = '00000000-0000-4000-8000-0000000000dd'
+const CONVERSATION_REF = 'conv_612a58761874ee823b158dacbf4946bf29f6739444800dab919328232dd7c9d4'
 const REQUEST_ID = 'a'.repeat(32)
 const COMMAND_ID = 'cmd_abcdefgh1234'
 const DELEGATION_ID = 'dlg_01ARZ3NDEKTSV4RRFFQ69G5FAV'
@@ -170,6 +172,7 @@ mock.module('@adea-ai/db', () => ({
       return callback({
         actorUserId: PRINCIPAL.userId,
         agentWorkspaceId: WORKSPACE_ID,
+        channelId: CHANNEL_ID,
         conversationProjectId: undefined,
         intentCreatedAt: '2031-01-01T00:00:00.000Z',
         sealedPrompt: 'sealed-prompt',
@@ -1198,7 +1201,11 @@ describe('relay lead intent', () => {
       params: intentParams,
     })
     expect(await snapshot(response)).toEqual({
-      body: { admittedAt: '2031-01-01T00:00:00.000Z', intent: { intent: 'sealed-intent' } },
+      body: {
+        admittedAt: '2031-01-01T00:00:00.000Z',
+        conversationRef: CONVERSATION_REF,
+        intent: { intent: 'sealed-intent' },
+      },
       cacheControl: 'private, no-store',
       contentType: 'application/json;charset=utf-8',
       setCookie: null,
@@ -1217,6 +1224,7 @@ describe('relay lead intent', () => {
       body: {
         admittedAt: '2031-01-01T00:00:00.000Z',
         conversationProjectId: 'project-1',
+        conversationRef: CONVERSATION_REF,
         intent: { intent: 'sealed-intent' },
       },
       status: 200,

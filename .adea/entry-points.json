@@ -26,6 +26,7 @@
         "./relay-model-connections": "client",
         "./relay-session": "client",
         "./relay-device-fetch": "client",
+        "./external-agents": "client",
         "./relay-lead": "client",
         "./local-agent": "client",
         "./relay-content": "client",
