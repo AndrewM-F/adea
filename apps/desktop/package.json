@@ -30,7 +30,7 @@
     "@adea-ai/app-framework": "0.78.37",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
-    "@adea-ai/runtime-gateway-protocol": "1.19.6",
+    "@adea-ai/runtime-gateway-protocol": "1.20.0",
     "@adea-ai/types": "workspace:*",
     "@adea-ai/voice": "0.8.42",
     "@anthropic-ai/sandbox-runtime": "0.0.83",
