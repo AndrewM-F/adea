@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.160.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.159.2...v0.160.0) (2026-12-14)
+
+
+### Features
+
+* **agents:** a follow-up typed while the lead works joins its run ([#386](https://gitlab.com/adea-ai/ade/adea/issues/386)) ([c2f6b61](https://gitlab.com/adea-ai/ade/adea/commit/c2f6b618ec1e47e1fd85a9a6f916244fb82a1ecf))
+* **agents:** named Pi agents, per-agent memory, queued follow-ups and one host session per chat ([82c8f54](https://gitlab.com/adea-ai/ade/adea/commit/82c8f543c30dd522149a01f0de727ad49d08c748))
+* **external-agents:** connect a Grok Bot and chat with it through Adea's relay ([#387](https://gitlab.com/adea-ai/ade/adea/issues/387)) ([163ad97](https://gitlab.com/adea-ai/ade/adea/commit/163ad9767c93a24be9d309a3c34cdad39b0d2aea))
+* **external-agents:** connect an OpenAI dot through MCP Events and OAuth ([#387](https://gitlab.com/adea-ai/ade/adea/issues/387)) ([6608300](https://gitlab.com/adea-ai/ade/adea/commit/6608300e41a5d392b3b13d009868cacf9af12dbd))
+* **pi-device:** pin Pi host workspace-v10.6.0 (one session per chat) ([df2d5ad](https://gitlab.com/adea-ai/ade/adea/commit/df2d5ade5263d2a5b888a7dcb0639cefa6dfc70b))
+
+
+### Bug Fixes
+
+* **adea:** align OAuth styling and conversation checks ([e0519bb](https://gitlab.com/adea-ai/ade/adea/commit/e0519bbc0cbe8347ba6b92b76ea86b3ff5c2aa17))
+* **build:** fit desktop client within bundle limits ([f03c769](https://gitlab.com/adea-ai/ade/adea/commit/f03c76992b37cd555515965b2d89ef3604fa9e22))
+* **deps:** update adea-ai design system ([30559eb](https://gitlab.com/adea-ai/ade/adea/commit/30559eb6022ffd6aeec9dbfc4fb5b6c24325658b))
+* **desktop:** accept Pi relay conversation receipts ([7e445ad](https://gitlab.com/adea-ai/ade/adea/commit/7e445ad5fc1b9192476d48395189411e1aeaebe6))
+* **external-agents:** mark the sign-in page escaper as reviewed for semgrep ([d8d6e48](https://gitlab.com/adea-ai/ade/adea/commit/d8d6e4838961f509c8d56dd683d430345bfa7296))
+
+
+### Tests
+
+* **adea:** find the lead's main conversation by name ([f2c5a68](https://gitlab.com/adea-ai/ade/adea/commit/f2c5a689b1d29990ca595b99bc6cf8f4c8af5d19))
+* **release:** fix Windows shell fixture and trace installer checks ([352557c](https://gitlab.com/adea-ai/ade/adea/commit/352557c31ecb7a08a85747f0ff6e87932256505f))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.6.2 ([faa09bf](https://gitlab.com/adea-ai/ade/adea/commit/faa09bf52c9189d69e9663e6a20bfdb2431114e5))
+
 ## [0.159.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.159.1...v0.159.2) (2026-12-14)
 
 

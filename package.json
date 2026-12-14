@@ -1,6 +1,6 @@
 {
   "name": "adea",
-  "version": "0.159.2",
+  "version": "0.160.0",
   "private": true,
   "license": "Apache-2.0",
   "workspaces": [
