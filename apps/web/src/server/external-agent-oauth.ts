@@ -229,7 +229,7 @@ input{font:inherit;font-weight:400;padding:10px 12px;border-radius:8px;border:1p
 .row{display:flex;gap:8px;justify-content:flex-end}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid color-mix(in srgb,CanvasText 25%,transparent);background:Canvas;color:CanvasText;cursor:pointer}
 button.primary{background:CanvasText;color:Canvas;border-color:CanvasText}
-.error{color:#c62828}
+.error{color:MarkText;background:Mark}
 `
 
 function page(title: string, body: string, formAction: string | null, status = 200): Response {

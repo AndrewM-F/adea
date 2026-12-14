@@ -1788,7 +1788,8 @@ test('New conversation talks to the existing lead Agent and the first message cr
       agentId: workspaceLead.id,
       kind: 'direct_agent',
       mode: 'new_topic',
-      title: 'Lead planning for the launch',
+      // The first chat is the lead's main conversation, not a named topic.
+      title: 'Direct conversation',
     }),
   ])
   // The first message goes through the ordinary send path, as a lead turn, into the new conversation.
@@ -1802,7 +1803,7 @@ test('New conversation talks to the existing lead Agent and the first message cr
   await expect(
     page
       .getByRole('complementary', { name: 'Workspace navigation' })
-      .getByRole('button', { name: 'Workspace lead · Lead planning for the launch', exact: true })
+      .getByRole('button', { name: 'Workspace lead', exact: true })
   ).toHaveAttribute('data-active', '')
   expect(createdAgents).toEqual([])
 })
