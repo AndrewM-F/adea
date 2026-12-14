@@ -1,7 +1,7 @@
 /**
  * Extracts our curated subset of developer, TUI, CLI, and AI harness icons from
  * `@iconify-json/thesvg-color` (MIT) into `src/app-icons/thesvg-subset.json`, so the app ships
- * only the ~140 relevant icons (~85 kB gzipped, lazy-loaded) instead of all 5,300+ brand logos.
+ * only the selected, lazy-loaded icons instead of the full brand catalog.
  *
  * Also copies the Lucide glyphs `src/app-icons/app-glyphs.json` names into `glyph-paths.json`.
  *
@@ -11,6 +11,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 import thesvg from '@iconify-json/thesvg-color/icons.json'
+import { encodeSvgBody } from '../src/app-icons/svg-body-codec'
 
 export type TheSvgSpec = string | Readonly<{ light: string; dark: string }>
 
@@ -444,7 +445,7 @@ for (const [appId, spec] of Object.entries(THESVG_CATALOG)) {
     const raw = sourceIcons[slug]
     if (!raw) throw new Error(`Missing thesvg-color slug "${slug}" for "${appId}"`)
     icons[slug] = {
-      b: raw.body,
+      b: encodeSvgBody(raw.body),
       ...(raw.width !== undefined ? { w: raw.width } : {}),
       ...(raw.height !== undefined ? { h: raw.height } : {}),
       ...(raw.left !== undefined ? { l: raw.left } : {}),
@@ -490,8 +491,21 @@ console.log(`Wrote ${Object.keys(glyphs).length} Lucide glyphs to ${glyphPath}`)
 
 const outPath = resolve(import.meta.dir, '../src/app-icons/thesvg-subset.json')
 mkdirSync(dirname(outPath), { recursive: true })
-const payload = { catalog: THESVG_CATALOG, icons }
-writeFileSync(outPath, `${JSON.stringify(payload)}\n`)
+// Group SVGs by coordinate precision so gzip sees the same numeric patterns together.
+function fractionalDigitShare(body: string): number {
+  let fractionalDigits = 0
+  for (const match of body.matchAll(/\.(\d+)/g)) fractionalDigits += match[1]!.length
+  return fractionalDigits / Math.max(1, body.match(/\d/g)?.length ?? 0)
+}
+
+const orderedIcons = Object.fromEntries(
+  Object.entries(icons)
+    .map(([slug, icon]) => ({ slug, icon, precision: fractionalDigitShare(icon.b) }))
+    .toSorted((a, b) => a.precision - b.precision)
+    .map(({ slug, icon }) => [slug, icon])
+)
+const payload = { catalog: THESVG_CATALOG, icons: orderedIcons }
+writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`)
 console.log(
   `Wrote ${Object.keys(THESVG_CATALOG).length} apps (${Object.keys(icons).length} slugs) to ${outPath}`
 )

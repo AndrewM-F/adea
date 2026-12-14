@@ -4,6 +4,7 @@
 // Regenerate with `bun packages/dev-view/scripts/generate-app-icons.ts`.
 import appGlyphs from './app-icons/app-glyphs.json'
 import glyphPaths from './app-icons/glyph-paths.json'
+import { decodeSvgBody } from './app-icons/svg-body-codec'
 import subset from './app-icons/thesvg-subset.json'
 import type { ColorSvgIcon, GlyphNode, GlyphTile, TileAppearance } from './harness-tile'
 
@@ -31,7 +32,7 @@ export function thesvgColorIcon(
   const height = entry.h ?? 24
   return {
     viewBox: `${left} ${top} ${width} ${height}`,
-    body: entry.b,
+    body: decodeSvgBody(entry.b),
   }
 }
 
