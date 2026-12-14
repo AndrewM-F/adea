@@ -60,6 +60,7 @@
   "effect/services.ts": "effect-core",
   "effect/workspace-route.ts": "effect-core",
   "event-cursor.ts": "promise-legacy",
+  "external-agent-oauth.ts": "boundary-route-helper",
   "external-agent-request.ts": "boundary-route-helper",
   "gate-request-context.ts": "promise-legacy",
   "group-agent-candidates.ts": "promise-legacy",
