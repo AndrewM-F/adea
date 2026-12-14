@@ -2122,6 +2122,27 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.sync.list': {
+    body: '{}',
+    capabilities: ['dev.machine.read'],
+    reply: 'Page<FolderSyncPair>',
+    resource: null,
+    stream: null,
+  },
+  'dev.sync.now': {
+    body: '{ pairId: string(1..64) }',
+    capabilities: ['dev.machine.manage'],
+    reply: 'FolderSyncPair',
+    resource: null,
+    stream: null,
+  },
+  'dev.sync.set': {
+    body: "{ pairId?: string(1..64); projectId?: string(1..64); machineId?: string(1..64); remoteProjectId?: string(1..64); mode: 'off'|'git'|'files' }",
+    capabilities: ['dev.machine.manage'],
+    reply: 'FolderSyncPair',
+    resource: null,
+    stream: null,
+  },
   'dev.terminal.attach': {
     body: "{ terminalId: string; expectedGeneration: integer; direction: 'read'; fromSequence?: uint64-string }",
     capabilities: ['dev.terminal.attach'],

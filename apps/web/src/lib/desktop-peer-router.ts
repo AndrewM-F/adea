@@ -274,7 +274,12 @@ export function createPeerRouter(input: {
       request = { v: 1, operation: 'dev.worktree.list', body: { ...byProject, ...page } }
     else {
       const operation = body.peerOperation
-      if (!Object.hasOwn(PEER_DEV_OPERATIONS, operation as string) || operation === 'peer.hello')
+      // Folder sync steps are the desktop's own (adea#317): a window never sends them itself.
+      if (
+        !Object.hasOwn(PEER_DEV_OPERATIONS, operation as string) ||
+        operation === 'peer.hello' ||
+        String(operation).startsWith('peer.sync.')
+      )
         return refusal(command, {
           code: 'unsupported_capability',
           retryable: false,

@@ -159,7 +159,8 @@ describe('Dev Runtime operation registry', () => {
     // Grants on SSH machines add dev.machine.grantSet.
     // Octy's access per machine adds dev.machine.octyGet and octySet.
     // Setting Adea up over SSH adds dev.machine.adeaSetup and dev.machine.adeaService.
-    expect(devOperations).toHaveLength(328)
+    // Folder sync between machines (adea#317) adds dev.sync.list, set and now.
+    expect(devOperations).toHaveLength(331)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

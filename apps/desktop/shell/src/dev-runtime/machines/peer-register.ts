@@ -213,7 +213,12 @@ export function registerPeerRuntime(input: {
       const body = devOperationDecoders['dev.peer.exec'].request(command.body)
       const operation = body.peerOperation
       // Only what a paired machine may be asked for; the machine checks the same list again.
-      if (!isPeerDevOperation(operation) || operation === 'peer.hello')
+      // Folder sync steps are this app's own (adea#317): the window never sends them itself.
+      if (
+        !isPeerDevOperation(operation) ||
+        operation === 'peer.hello' ||
+        operation.startsWith('peer.sync.')
+      )
         throw devError('unsupported_capability', 'that operation cannot run on another machine')
       const resource = body.binding === undefined ? undefined : parsePeerResource(body.binding)
       if (body.binding !== undefined && !resource)

@@ -149,6 +149,14 @@ export {
   type ProjectInstancePlan,
 } from './project-binding'
 import { EXECUTION_MODES, type ExecutionMode } from './execution-mode'
+export * from './folder-sync'
+import {
+  FOLDER_SYNC_ISSUE_KINDS,
+  FOLDER_SYNC_ISSUES_MAX,
+  FOLDER_SYNC_STATES,
+  folderSyncPath,
+  isFolderSyncId,
+} from './folder-sync'
 export type { AdeaInstall, AdeaInstallKind } from './peer-dev'
 import {
   parseAdeaInstall,
@@ -5592,6 +5600,54 @@ function namedType(name: string, value: unknown, path: string): unknown {
       fail(`${path}.install`, 'expected { kind: desktop or server, version }')
     return value
   }
+  if (name === 'FolderSyncPair') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      [
+        'pairId',
+        'role',
+        'mode',
+        'projectId',
+        'path',
+        'machineId',
+        'machineName',
+        'state',
+        'createdAt',
+        'issues',
+      ],
+      ['remoteProjectId', 'remotePath', 'lastSyncedAt'],
+      path
+    )
+    if (!isFolderSyncId(item.pairId)) fail(`${path}.pairId`, 'expected lowercase UUID')
+    literal(item.role, ['this', 'peer'], `${path}.role`)
+    literal(item.mode, ['git', 'files'], `${path}.mode`)
+    stringValue(item.projectId, `${path}.projectId`, 1, 64)
+    if (typeof item.path !== 'string' || item.path.length > 4096)
+      fail(`${path}.path`, 'expected a path')
+    stringValue(item.machineId, `${path}.machineId`, 1, 300)
+    stringValue(item.machineName, `${path}.machineName`, 1, 128)
+    if (item.remoteProjectId !== undefined)
+      stringValue(item.remoteProjectId, `${path}.remoteProjectId`, 1, 64)
+    if (item.remotePath !== undefined) stringValue(item.remotePath, `${path}.remotePath`, 1, 4096)
+    literal(item.state, FOLDER_SYNC_STATES, `${path}.state`)
+    timestamp(item.createdAt, `${path}.createdAt`)
+    if (item.lastSyncedAt !== undefined) timestamp(item.lastSyncedAt, `${path}.lastSyncedAt`)
+    if (!Array.isArray(item.issues) || item.issues.length > FOLDER_SYNC_ISSUES_MAX)
+      fail(`${path}.issues`, 'expected at most 50 issues')
+    item.issues.forEach((raw, index) => {
+      const issue = record(raw, `${path}.issues[${index}]`)
+      exactKeys(issue, ['kind', 'at'], ['path', 'copy', 'side'], `${path}.issues[${index}]`)
+      literal(issue.kind, FOLDER_SYNC_ISSUE_KINDS, `${path}.issues[${index}].kind`)
+      timestamp(issue.at, `${path}.issues[${index}].at`)
+      for (const key of ['path', 'copy'] as const)
+        if (issue[key] !== undefined && !folderSyncPath(issue[key]))
+          fail(`${path}.issues[${index}].${key}`, 'expected a relative path')
+      if (issue.side !== undefined)
+        literal(issue.side, ['this', 'peer'], `${path}.issues[${index}].side`)
+    })
+    return value
+  }
   if (name === 'MachineControlLink') {
     const item = record(value, path)
     exactKeys(item, ['id', 'name', 'via', 'direction', 'state'], ['reverse'], path)
@@ -6318,6 +6374,15 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.worktree.diffSummary': (value) =>
     validateType('WorktreeDiffSummary[]<=50', value, 'reply.value'),
   'dev.worktree.prepare': (value) => namedType('WorktreePrepareResult', value, 'reply.value'),
+  // Folder sync between machines (adea#317).
+  'dev.sync.list': (value) =>
+    decodeDevRuntimePage(
+      (item, path) => namedType('FolderSyncPair', item, path),
+      value,
+      'reply.value'
+    ),
+  'dev.sync.set': (value) => namedType('FolderSyncPair', value, 'reply.value'),
+  'dev.sync.now': (value) => namedType('FolderSyncPair', value, 'reply.value'),
   // Counts-only cross-workspace run summary (ADR 0011).
   'dev.summary.workspaces': (value) => decodeWorkspaceRunSummary(value, 'reply.value'),
   // Files/search slice (#399): strict DTO decoders installed by the

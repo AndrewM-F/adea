@@ -42,3 +42,13 @@ export {
   type DirectoryEntry,
   type MachinePage,
 } from './machines/machine-directory'
+// Settings › Sync › Folders: folder pairs kept in step with directly paired machines (adea#317).
+export { FolderSyncControls, FolderSyncPanel } from './machines/folder-sync-panel'
+export {
+  createFolderSyncClient,
+  folderName,
+  folderSyncIssueText,
+  folderSyncStateLabel,
+  type FolderSyncChoice,
+  type FolderSyncClient,
+} from './machines/folder-sync'
