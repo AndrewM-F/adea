@@ -20,7 +20,7 @@ import {
  * route entry passes the client it opened and `runtimeEnvironment()`. Nothing here opens a
  * connection or reads the process environment, so a caller that has neither cannot call it.
  */
-export function productionWorkspacePrincipalDependencies(
+function productionWorkspacePrincipalDependencies(
   inputs: Readonly<{ database: () => AgentHqDatabase; environment: RuntimeEnvironment }>
 ): WorkspacePrincipalDependencies {
   return {
