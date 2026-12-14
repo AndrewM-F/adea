@@ -14,6 +14,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 
 const {
   THREAD_TITLE_KEY,
+  TYPED_TITLE_LIMIT,
   conversationTitle,
   setThreadTitleStyle,
   subscribeThreadTitleStyle,
@@ -92,15 +93,33 @@ describe('the title a conversation gets', () => {
 })
 
 describe('typed titles of long prompts', () => {
+  const prompt = `${'🙂'.repeat(10)}${'word '.repeat(13_000)}`
+  const expected = `${'🙂'.repeat(10)}${'word '.repeat(13)}word`
+
   test('read only the start of the prompt', () => {
-    // Every projection names each conversation again; a 64 KiB prompt used to be split
-    // into an array of every code point (about 0.85 ms) to keep the first 80.
-    const prompt = `${'🙂'.repeat(10)}${'word '.repeat(13_000)}`
-    const stop = startCpuBound()
-    for (let index = 0; index < 200; index += 1) conversationTitle(prompt, 'Aurora', 'typed')
-    expect(stop()).toBeLessThan(25)
-    expect(conversationTitle(prompt, 'Aurora', 'typed')).toBe(
-      `${'🙂'.repeat(10)}${'word '.repeat(13)}word`
-    )
+    let pointsRead = 0
+    const trackedPrompt = Object.defineProperty(Object(prompt), Symbol.iterator, {
+      value: function* () {
+        for (const character of prompt) {
+          pointsRead += 1
+          if (pointsRead > TYPED_TITLE_LIMIT + 1) throw new Error('read past the title prefix')
+          yield character
+        }
+      },
+    }) as string
+    expect(conversationTitle(trackedPrompt, 'Aurora', 'typed')).toBe(expected)
+    expect(pointsRead).toBeGreaterThanOrEqual(TYPED_TITLE_LIMIT)
+    expect(conversationTitle(prompt, 'Aurora', 'typed')).toBe(expected)
+  })
+
+  test('stay within the CPU budget for repeated title projections', () => {
+    // A single window can include unrelated process work, such as a collection.
+    // Keep the 25 ms budget on the median of three 200-projection windows.
+    const samples = Array.from({ length: 3 }, () => {
+      const stop = startCpuBound()
+      for (let index = 0; index < 200; index += 1) conversationTitle(prompt, 'Aurora', 'typed')
+      return stop()
+    })
+    expect(samples.toSorted((left, right) => left - right)[1]).toBeLessThan(25)
   })
 })
