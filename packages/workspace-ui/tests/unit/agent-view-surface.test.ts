@@ -85,15 +85,36 @@ describe('conversation page', () => {
 })
 
 describe('Open chat on an Agent card', () => {
-  test('goes to the Agent’s latest direct conversation', () => {
+  test('goes to the Agent’s main conversation, not its newest topic', () => {
     const channels = [
-      channel({ id: 'old', agentId: 'agent-1', updatedAt: '2026-11-01T00:00:00.000Z' }),
+      channel({ id: 'topic', agentId: 'agent-1', createdAt: '2026-11-01T00:00:00.000Z' }),
+      channel({
+        id: 'main',
+        agentId: 'agent-1',
+        title: 'Direct conversation',
+        createdAt: '2026-11-02T00:00:00.000Z',
+      }),
+      channel({
+        id: 'later-main',
+        agentId: 'agent-1',
+        title: 'Direct conversation',
+        createdAt: '2026-11-03T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z',
+      }),
       channel({ id: 'new', agentId: 'agent-1', updatedAt: '2026-12-01T00:00:00.000Z' }),
       channel({ id: 'other', agentId: 'agent-2' }),
       channel({ id: 'gone', agentId: 'agent-1', lifecycleState: 'archived' }),
       channel({ id: 'group', kind: 'group', agentId: 'agent-1' }),
     ]
-    expect(agentChatChannel(channels, 'agent-1')?.id).toBe('new')
+    expect(agentChatChannel(channels, 'agent-1')?.id).toBe('main')
+  })
+
+  test('without a main conversation, goes to the Agent’s oldest direct conversation', () => {
+    const channels = [
+      channel({ id: 'second', agentId: 'agent-1', createdAt: '2026-11-02T00:00:00.000Z' }),
+      channel({ id: 'first', agentId: 'agent-1', createdAt: '2026-11-01T00:00:00.000Z' }),
+    ]
+    expect(agentChatChannel(channels, 'agent-1')?.id).toBe('first')
   })
 
   test('finds nothing when the Agent has no conversation yet', () => {

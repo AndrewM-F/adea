@@ -72,22 +72,35 @@ function machine(state: { features?: unknown; offline?: boolean }) {
 const supported = { leadIntentConversationProject: true }
 
 test('features read leniently: only an exact true flag counts', () => {
-  expect(relayDeviceFeatures({ deviceId: 'd' })).toEqual({ leadIntentConversationProject: false })
+  const none = { leadIntentConversationProject: false, leadIntentConversationSession: false }
+  expect(relayDeviceFeatures({ deviceId: 'd' })).toEqual(none)
   for (const features of [
-    { leadIntentConversationProject: false },
-    { leadIntentConversationProject: 'true' },
-    { leadIntentConversationProject: 1 },
+    { leadIntentConversationProject: false, leadIntentConversationSession: false },
+    { leadIntentConversationProject: 'true', leadIntentConversationSession: 'true' },
+    { leadIntentConversationProject: 1, leadIntentConversationSession: 1 },
     {},
     null,
     [true],
     'leadIntentConversationProject',
   ])
-    expect(relayDeviceFeatures({ features })).toEqual({ leadIntentConversationProject: false })
-  expect(relayDeviceFeatures(null)).toEqual({ leadIntentConversationProject: false })
-  expect(relayDeviceFeatures({ features: { ...supported, laterFlag: true } })).toEqual(supported)
+    expect(relayDeviceFeatures({ features })).toEqual(none)
+  expect(relayDeviceFeatures(null)).toEqual(none)
+  expect(relayDeviceFeatures({ features: { ...supported, laterFlag: true } })).toEqual({
+    ...none,
+    ...supported,
+  })
+  expect(relayDeviceFeatures({ features: { leadIntentConversationSession: true } })).toEqual({
+    ...none,
+    leadIntentConversationSession: true,
+  })
   expect(
     relayDeviceInfo({ deviceId: 'dev_1', workspaceId, keyringRevision: 3, features: supported })
-  ).toEqual({ deviceId: 'dev_1', workspaceId, keyringRevision: 3, features: supported })
+  ).toEqual({
+    deviceId: 'dev_1',
+    workspaceId,
+    keyringRevision: 3,
+    features: { ...supported, leadIntentConversationSession: false },
+  })
   expect(() => relayDeviceInfo({ deviceId: 'dev_1', workspaceId })).toThrow(
     'RELAY_LEAD_RESPONSE_INVALID'
   )
@@ -96,7 +109,9 @@ test('features read leniently: only an exact true flag counts', () => {
 test('the project goes into the intent only for a machine that advertises it', async () => {
   // Supported, with a project: the intent carries it, and `projectId` stays null.
   const newer = machine({ features: supported })
-  await createRelayLeadClient({ call: newer.call, workspaceId, now }).deliverIntent(intent, project)
+  await createRelayLeadClient({ call: newer.call, workspaceId, now }).deliverIntent(intent, {
+    conversationProjectId: project,
+  })
   expect(newer.delivered).toEqual([{ ...intent, conversationProjectId: project }])
 
   // Supported, without a project: nothing is read, and the field is left out.
@@ -108,10 +123,9 @@ test('the project goes into the intent only for a machine that advertises it', a
   // A host before the flag, or one that says false: the field is left out.
   for (const features of [undefined, { leadIntentConversationProject: false }, 'yes']) {
     const older = machine({ features })
-    await createRelayLeadClient({ call: older.call, workspaceId, now }).deliverIntent(
-      intent,
-      project
-    )
+    await createRelayLeadClient({ call: older.call, workspaceId, now }).deliverIntent(intent, {
+      conversationProjectId: project,
+    })
     expect(older.deviceReads).toHaveLength(1)
     expect(older.delivered).toEqual([intent])
     expect(older.delivered[0]).not.toHaveProperty('conversationProjectId')
@@ -119,10 +133,9 @@ test('the project goes into the intent only for a machine that advertises it', a
 
   // A project the host would refuse by its shape is never sent.
   const odd = machine({ features: supported })
-  await createRelayLeadClient({ call: odd.call, workspaceId, now }).deliverIntent(
-    intent,
-    'has space'
-  )
+  await createRelayLeadClient({ call: odd.call, workspaceId, now }).deliverIntent(intent, {
+    conversationProjectId: 'has space',
+  })
   expect(odd.delivered).toEqual([intent])
 })
 
@@ -136,18 +149,21 @@ test('a retry sends the shape the first delivery chose, and the read is kept per
     now,
     keyringRevision: () => revision,
   })
-  await lead.deliverIntent(intent, project)
+  await lead.deliverIntent(intent, { conversationProjectId: project })
   // The host now says otherwise, and the keyring moved, so it is read again; the same intent still
   // goes in the shape it was first sent with, and the machine accepts the repeat.
   state.features = undefined
   revision = 2
-  await lead.deliverIntent(intent, project)
+  await lead.deliverIntent(intent, { conversationProjectId: project })
   expect(device.deviceReads).toHaveLength(1)
   const other = { ...intent, intentId: '1f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f' }
-  await lead.deliverIntent(other, project)
+  await lead.deliverIntent(other, { conversationProjectId: project })
   expect(device.deviceReads).toHaveLength(2)
   // Same keyring: no new read.
-  await lead.deliverIntent({ ...intent, intentId: '2f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f' }, project)
+  await lead.deliverIntent(
+    { ...intent, intentId: '2f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f' },
+    { conversationProjectId: project }
+  )
   expect(device.deviceReads).toHaveLength(2)
   expect(device.delivered.map((sent) => sent.conversationProjectId)).toEqual([
     project,
@@ -179,23 +195,25 @@ test('an intent first queued for an offline machine keeps its shape when the mac
       resume: async () => null,
     } as never,
   })
-  await expect(lead.deliverIntent(intent, project)).rejects.toMatchObject({
+  await expect(
+    lead.deliverIntent(intent, { conversationProjectId: project })
+  ).rejects.toMatchObject({
     code: 'RELAY_DEVICE_OFFLINE',
   })
-  await lead.queuePrepare(intent, '2027-01-15T08:00:00.000Z', project)
+  await lead.queuePrepare(intent, '2027-01-15T08:00:00.000Z', { conversationProjectId: project })
   expect((queuedBodies[0] as { intent: unknown }).intent).toEqual(intent)
   // The machine ran the queued intent; a live delivery now repeats it without the project.
   device.stored.set(intentId, JSON.stringify(intent))
   state.offline = false
-  await lead.deliverIntent(intent, project)
+  await lead.deliverIntent(intent, { conversationProjectId: project })
   expect(device.delivered).toEqual([intent])
 
   // After a reload the decision is gone: the first try adds the project, meets the conflict, and
   // repeats the shape the machine holds.
   const reloaded = createRelayLeadClient({ call: device.call, workspaceId, now })
-  await reloaded.deliverIntent(intent, project)
+  await reloaded.deliverIntent(intent, { conversationProjectId: project })
   expect(device.delivered.slice(1)).toEqual([{ ...intent, conversationProjectId: project }, intent])
-  await reloaded.deliverIntent(intent, project)
+  await reloaded.deliverIntent(intent, { conversationProjectId: project })
   expect(device.delivered.at(-1)).toEqual(intent)
 })
 
@@ -203,8 +221,47 @@ test('a conflict never sends the project to a machine that does not advertise it
   const device = machine({})
   device.stored.set(intentId, JSON.stringify({ ...intent, conversationProjectId: project }))
   const lead = createRelayLeadClient({ call: device.call, workspaceId, now })
-  await expect(lead.deliverIntent(intent, project)).rejects.toMatchObject({
+  await expect(
+    lead.deliverIntent(intent, { conversationProjectId: project })
+  ).rejects.toMatchObject({
     code: 'RELAY_INTENT_CONFLICT',
   })
   expect(device.delivered).toEqual([intent])
+})
+
+test('a conversation’s session reference goes only to a machine that keeps sessions', async () => {
+  const conversationRef = `conv_${'b'.repeat(64)}`
+  const sessions = machine({
+    features: { leadIntentConversationProject: true, leadIntentConversationSession: true },
+  })
+  await createRelayLeadClient({ call: sessions.call, workspaceId, now }).deliverIntent(intent, {
+    conversationProjectId: project,
+    conversationRef,
+  })
+  expect(sessions.delivered).toEqual([
+    { ...intent, conversationProjectId: project, conversationRef },
+  ])
+
+  // A machine that takes the project only: the reference is left out, the project kept.
+  const projectOnly = machine({ features: supported })
+  await createRelayLeadClient({ call: projectOnly.call, workspaceId, now }).deliverIntent(intent, {
+    conversationProjectId: project,
+    conversationRef,
+  })
+  expect(projectOnly.delivered).toEqual([{ ...intent, conversationProjectId: project }])
+
+  // A reference the host would refuse by its shape is never sent.
+  const odd = machine({ features: { leadIntentConversationSession: true } })
+  await createRelayLeadClient({ call: odd.call, workspaceId, now }).deliverIntent(intent, {
+    conversationRef: 'conv_short',
+  })
+  expect(odd.delivered).toEqual([intent])
+
+  // An intent that carries its own reference (decided by the machine's own Adea) keeps it.
+  const own = machine({})
+  await createRelayLeadClient({ call: own.call, workspaceId, now }).deliverIntent({
+    ...intent,
+    conversationRef,
+  })
+  expect(own.delivered).toEqual([{ ...intent, conversationRef }])
 })

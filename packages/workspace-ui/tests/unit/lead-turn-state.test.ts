@@ -961,6 +961,33 @@ test('a prepare queued for an offline machine says so until it is collected, the
   )
 })
 
+test('a follow-up held behind the conversation’s running turn is re-read without an offline notice', async () => {
+  const held: ApiLeadTurnStatus = {
+    ...admitted(),
+    state: 'blocked',
+    reasonCode: 'CONVERSATION_BUSY',
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  }
+  const h = fixture({ ...held, reasonCode: undefined })
+  const waiting = {
+    state: 'queued' as const,
+    reason: 'conversation' as const,
+    expiresAt: '2026-10-08T10:15:00.000Z',
+  }
+  h.overrides.prepare = async () => ({ leadTurn: held, machineQueue: waiting })
+  await h.controller.prepare()
+  h.overrides.status = async () => ({ leadTurn: held, machineQueue: waiting })
+  await h.controller.refresh()
+  expect(h.controller.view.machineQueuedUntil).toBe(waiting.expiresAt)
+  expect(h.controller.view.notice).toBeNull()
+  expect(h.controller.view.turn?.reasonCode).toBe('CONVERSATION_BUSY')
+  // Released: the read that prepares it carries no queue.
+  h.overrides.status = async () => ({ leadTurn: admitted() })
+  await h.controller.refresh()
+  expect(h.controller.view.machineQueuedUntil).toBeNull()
+})
+
 test('the allowance chip is short and exact', () => {
   const digest = `sha256:${'a'.repeat(64)}`
   expect(leadChildAllowanceChip(undefined)).toBe('Allowance hidden')

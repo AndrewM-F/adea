@@ -1,7 +1,11 @@
 import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import type { ApiMessageResponse } from '@adea-ai/api-client'
 
-/** Direct/project sessions never inherit lead admission from an unrelated Agent. */
+/**
+ * Whether a conversation takes lead turns: an active direct conversation with the workspace's lead,
+ * or with a named agent that answers its conversations itself on the same host (`runsLeadTurns`).
+ * Direct/project sessions never inherit lead admission from an unrelated Agent.
+ */
 export function isWorkspaceLeadConversation(
   channel: ChannelSummary | undefined,
   agent: AgentSummary | undefined
@@ -10,7 +14,7 @@ export function isWorkspaceLeadConversation(
     channel?.kind === 'direct_agent' &&
     channel.lifecycleState === 'active' &&
     agent?.lifecycleState === 'active' &&
-    agent.isWorkspaceLead === true &&
+    (agent.isWorkspaceLead === true || agent.runsLeadTurns === true) &&
     channel.agentId === agent.id &&
     channel.workspaceId === agent.workspaceId
   )

@@ -43,6 +43,8 @@ export type LeadTurnReasonCode =
   | 'MODEL_NOT_READY'
   /** This computer's Pi host refused the turn: its ceiling would pass the spend cap. Nothing ran. */
   | 'SPEND_CAP_REACHED'
+  /** A follow-up waits on its machine for its conversation's earlier turn to finish. Nothing ran. */
+  | 'CONVERSATION_BUSY'
 /** What the accepted lead plan holds back for child executions. Absent means not disclosed. */
 export type ApiLeadChildAllowance =
   | Readonly<{
@@ -111,9 +113,11 @@ export type ApiLeadTurnStatus = Readonly<{
 /**
  * Where a turn's prepare waits when its machine is offline, as this browser keeps it: queued until
  * `expiresAt` for that machine only, or expired with nothing run. Absent when nothing waits.
+ * `reason: 'conversation'` is a follow-up waiting, on its machine, for the conversation's earlier
+ * turn to finish: it prepares then, with that answer in its prompt.
  */
 export type ApiLeadTurnMachineQueue =
-  | Readonly<{ state: 'queued'; expiresAt: string }>
+  | Readonly<{ state: 'queued'; expiresAt: string; reason?: 'machine' | 'conversation' }>
   | Readonly<{ state: 'expired' }>
 export type ApiLeadTurnResponse = Readonly<{
   leadTurn: ApiLeadTurnStatus

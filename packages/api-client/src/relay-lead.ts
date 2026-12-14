@@ -68,6 +68,17 @@ export type RelayLeadIntent = Readonly<{
   expiresAt: string
   /** Sealed under the workspace content key for the prompt's message; only the machine opens it. */
   sealedPrompt: Readonly<{ ckv: number; nonce: string; ciphertext: string }>
+  /**
+   * The conversation whose durable session on the host the turn runs in (`conv_` and 64 hex
+   * characters), for a machine that advertises `features.leadIntentConversationSession`. Without
+   * it the turn runs in a session of its own.
+   */
+  conversationRef?: string
+  /**
+   * `lead-context/v1` JSON (the agent's `instructions`, a turn's `context`) sealed like the prompt
+   * under the content field `lead-context`. Only with `conversationRef`.
+   */
+  sealedContext?: Readonly<{ ckv: number; nonce: string; ciphertext: string }>
   profileId: string
   profileVersion: string
   profileRevision: number
@@ -458,6 +469,11 @@ export type RelayControlOptions = Readonly<{
 export type RelayDeviceFeatures = Readonly<{
   /** A `pi-lead-intent/v1` intent may carry `conversationProjectId`. */
   leadIntentConversationProject: boolean
+  /**
+   * A `pi-lead-intent/v1` intent may carry `conversationRef` and `sealedContext`: the turn runs in
+   * its conversation's own durable session on the host, with the agent's instructions.
+   */
+  leadIntentConversationSession: boolean
 }>
 
 /** A machine's answer to `GET /v1/device`, inside a sealed envelope. */
@@ -477,6 +493,8 @@ export function relayDeviceFeatures(body: unknown): RelayDeviceFeatures {
   return {
     leadIntentConversationProject:
       isRecord(features) && features.leadIntentConversationProject === true,
+    leadIntentConversationSession:
+      isRecord(features) && features.leadIntentConversationSession === true,
   }
 }
 
@@ -508,10 +526,39 @@ const sendableProject = (conversationProjectId: string | undefined) =>
     ? conversationProjectId
     : null
 
-/** The intent as it goes to the machine: with this conversation project, or without one. */
-function shaped(intent: RelayLeadIntent, conversationProjectId: string | null) {
+/** The shape the Pi host accepts for `conversationRef`. */
+const CONVERSATION_REF = /^conv_[a-f0-9]{64}$/
+const sendableConversation = (conversationRef: string | undefined) =>
+  conversationRef !== undefined && CONVERSATION_REF.test(conversationRef) ? conversationRef : null
+
+/**
+ * What a session adds to an intent on delivery, beside the intent Adea handed it: the conversation's
+ * project and the conversation's session reference, each only for a machine that advertises it.
+ */
+type IntentExtras = Readonly<{ project: string | null; conversation: string | null }>
+const NO_EXTRAS: IntentExtras = { project: null, conversation: null }
+const sameExtras = (left: IntentExtras, right: IntentExtras) =>
+  left.project === right.project && left.conversation === right.conversation
+
+/** What Adea hands beside an intent for the session to add on delivery. */
+export type RelayIntentBeside = Readonly<{
+  conversationProjectId?: string
+  conversationRef?: string
+}>
+
+/**
+ * The intent as it goes to the machine: with these extras, or without. A `conversationRef` the
+ * intent already carries (a machine's own Adea decided it) is the intent's own and stays.
+ */
+function shaped(intent: RelayLeadIntent, extras: IntentExtras) {
   const { conversationProjectId: _ignored, ...rest } = intent
-  return conversationProjectId === null ? rest : { ...rest, conversationProjectId }
+  return {
+    ...rest,
+    ...(extras.project === null ? {} : { conversationProjectId: extras.project }),
+    ...(extras.conversation === null || rest.conversationRef !== undefined
+      ? {}
+      : { conversationRef: extras.conversation }),
+  }
 }
 
 /** One Control Plane envelope, ready to seal: what the machine must echo in its answer. */
@@ -1129,43 +1176,47 @@ export function createRelayLeadClient(
   }
 
   /**
-   * The conversation project each intent was first sent with, or null when it was sent without
-   * one. A repeated delivery sends the same shape, since the machine refuses a changed intent.
+   * The extras each intent was first sent with. A repeated delivery sends the same shape, since the
+   * machine refuses a changed intent.
    */
-  const intentDecisions = new Map<string, string | null>()
-  function decided(intentId: string, conversationProjectId: string | null) {
+  const intentDecisions = new Map<string, IntentExtras>()
+  function decided(intentId: string, extras: IntentExtras) {
     intentDecisions.delete(intentId)
-    intentDecisions.set(intentId, conversationProjectId)
+    intentDecisions.set(intentId, extras)
     if (intentDecisions.size > INTENT_DECISIONS_KEPT)
       intentDecisions.delete(intentDecisions.keys().next().value!)
-    return conversationProjectId
+    return extras
   }
-  /** Whether the machine takes `conversationProjectId`; a read that fails counts as no. */
-  async function takesConversationProject(mayRead: boolean) {
-    if (!mayRead && !deviceRead) return false
+  /** What the machine takes; a read that fails, or none while it is offline, counts as nothing. */
+  async function takes(mayRead: boolean): Promise<RelayDeviceFeatures> {
+    const none = { leadIntentConversationProject: false, leadIntentConversationSession: false }
+    if (!mayRead && !deviceRead) return none
     return device().then(
-      (info) => info.features.leadIntentConversationProject,
-      () => false
+      (info) => info.features,
+      () => none
     )
+  }
+  /** The extras the machine takes from what Adea handed beside the intent. */
+  async function wantedExtras(beside: RelayIntentBeside, mayRead: boolean) {
+    const project = sendableProject(beside.conversationProjectId)
+    const conversation = sendableConversation(beside.conversationRef)
+    if (project === null && conversation === null) return NO_EXTRAS
+    const features = await takes(mayRead)
+    return {
+      project: project !== null && features.leadIntentConversationProject ? project : null,
+      conversation:
+        conversation !== null && features.leadIntentConversationSession ? conversation : null,
+    }
   }
   /**
-   * The project this intent goes to the machine with: the one decided at its first delivery, or,
-   * the first time, the conversation's project when the machine advertises
-   * `features.leadIntentConversationProject`, and none otherwise. `mayRead` false decides from a
-   * kept read only, for a machine that is offline.
+   * The extras this intent goes to the machine with: the ones decided at its first delivery, or, the
+   * first time, those the machine advertises it takes. `mayRead` false decides from a kept read
+   * only, for a machine that is offline.
    */
-  async function conversationProjectFor(
-    intentId: string,
-    conversationProjectId: string | undefined,
-    mayRead: boolean
-  ) {
+  async function extrasFor(intentId: string, beside: RelayIntentBeside, mayRead: boolean) {
     const kept = intentDecisions.get(intentId)
     if (kept !== undefined) return kept
-    const wanted = sendableProject(conversationProjectId)
-    return decided(
-      intentId,
-      wanted !== null && (await takesConversationProject(mayRead)) ? wanted : null
-    )
+    return decided(intentId, await wantedExtras(beside, mayRead))
   }
 
   return {
@@ -1175,14 +1226,14 @@ export function createRelayLeadClient(
      * Hands the machine this turn's intent, with the conversation's project when the machine
      * advertises it takes one. Repeating the same intent is accepted, and sends the same shape.
      */
-    async deliverIntent(intent: RelayLeadIntent, conversationProjectId?: string): Promise<void> {
+    async deliverIntent(intent: RelayLeadIntent, beside: RelayIntentBeside = {}): Promise<void> {
       if (intent.workspaceId !== options.workspaceId)
         throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
       assertRelayIntentLive(intent, now())
-      const sent = await conversationProjectFor(intent.intentId, conversationProjectId, true)
-      const deliver = async (project: string | null) => {
+      const sent = await extrasFor(intent.intentId, beside, true)
+      const deliver = async (extras: IntentExtras) => {
         const { data } = await post(INTENT_PATH, 'relay.lead-intent', {
-          intent: shaped(intent, project),
+          intent: shaped(intent, extras),
         })
         if (data.intentId !== intent.intentId)
           throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
@@ -1192,17 +1243,12 @@ export function createRelayLeadClient(
       } catch (error) {
         // The machine already holds this intent in the other shape, from a delivery this client
         // no longer remembers (a queued one before a reload): repeat that shape, never a new one.
-        const wanted = sendableProject(conversationProjectId)
-        const other =
-          sent !== null
-            ? null
-            : wanted !== null && (await takesConversationProject(false))
-              ? wanted
-              : undefined
+        // Without extras, the other shape is the one a kept read of the machine advertises.
+        const other = sameExtras(sent, NO_EXTRAS) ? await wantedExtras(beside, false) : NO_EXTRAS
         if (
           !(error instanceof RelayLeadError) ||
           error.code !== 'RELAY_INTENT_CONFLICT' ||
-          other === undefined
+          sameExtras(other, sent)
         )
           throw error
         await deliver(other)
@@ -1220,7 +1266,7 @@ export function createRelayLeadClient(
     async queuePrepare(
       intent: RelayLeadIntent,
       issuedAt: string,
-      conversationProjectId?: string
+      beside: RelayIntentBeside = {}
     ): Promise<RelayQueuedPrepare> {
       if (!options.queued) throw new RelayLeadError('RELAY_DEVICE_OFFLINE', 409)
       if (intent.workspaceId !== options.workspaceId)
@@ -1234,10 +1280,7 @@ export function createRelayLeadClient(
         operation: 'relay.lead-intent',
         traceId: '',
         body: {
-          intent: shaped(
-            intent,
-            await conversationProjectFor(intent.intentId, conversationProjectId, false)
-          ),
+          intent: shaped(intent, await extrasFor(intent.intentId, beside, false)),
         },
       }
       const delivered = await options.queued.call(

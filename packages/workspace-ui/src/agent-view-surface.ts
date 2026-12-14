@@ -1,5 +1,7 @@
 import type { ChannelSummary } from '@adea-ai/types'
 
+import { DEFAULT_DIRECT_TITLE } from './workspace-model'
+
 type ChatSurface = 'agents' | 'conversation' | 'synced' | 'tasks'
 
 /**
@@ -39,19 +41,25 @@ function agentViewListsConversation(channel: Pick<ChannelSummary, 'kind'>): bool
 }
 
 /**
- * The conversation an Agent card's Open chat goes to: the most recently updated direct
- * conversation with that Agent, or nothing when there is none yet (a new conversation starts).
+ * The conversation an Agent card's Open chat goes to: the Agent's main conversation, the oldest
+ * active direct one still under the default title (the one Open chat started), else its oldest
+ * active direct conversation. Topics started with New conversation keep their own titles and
+ * are opened from the list. Nothing when there is none yet (a new conversation starts).
  */
 export function agentChatChannel(
   channels: readonly ChannelSummary[],
   agentId: string
 ): ChannelSummary | undefined {
-  return channels
+  const direct = channels
     .filter(
       (channel) =>
         channel.kind === 'direct_agent' &&
         channel.agentId === agentId &&
         channel.lifecycleState === 'active'
     )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
+    .toSorted(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)
+    )
+  return direct.find((channel) => channel.title === DEFAULT_DIRECT_TITLE) ?? direct[0]
 }

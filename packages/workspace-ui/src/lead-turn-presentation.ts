@@ -1,4 +1,4 @@
-import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type { ApiLeadTurnStatus, LeadTurnReasonCode } from '@adea-ai/api-client'
 import { modelReadinessRemedy } from './lead-model-state'
 
 /** Short state labels for the one-line lead turn status (board ChLeadTurnStates). */
@@ -101,6 +101,10 @@ export const LEAD_TURN_HOST_UNREACHABLE_COPY =
 export const LEAD_TURN_PROVIDER_UNREACHABLE_LABEL = 'Model provider unreachable'
 export const LEAD_TURN_PROVIDER_UNREACHABLE_COPY = 'Nothing more will run.'
 
+/** The reason a follow-up waits for its conversation's earlier turn (the machine's record). */
+export const LEAD_TURN_HELD_REASON: LeadTurnReasonCode = 'CONVERSATION_BUSY'
+export const LEAD_TURN_HELD_COPY = 'Sends after the current reply.'
+
 /** A prepared turn whose preparation lapsed before it was started. */
 export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
 
@@ -144,6 +148,9 @@ export function leadTurnPresentation(
   if (!turn) return { label: 'Workspace lead', tone: 'neutral', notice: null }
   const label = labels[turn.state]
   const tone = tones[turn.state]
+  // A follow-up waiting for the conversation's earlier turn: it prepares when that one finishes.
+  if (turn.state === 'blocked' && !turn.dispatchId && turn.reasonCode === LEAD_TURN_HELD_REASON)
+    return { label: 'Queued', tone: 'neutral', notice: null, detail: LEAD_TURN_HELD_COPY }
   // The host's silence is the newest fact about an unprepared turn: it reads as that at once, never
   // as preparing or as a model connection problem.
   if (hostUnreachable && turn.state === 'blocked' && !turn.dispatchId)
