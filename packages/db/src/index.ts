@@ -424,6 +424,14 @@ export {
   type CancelGroupTurnResult,
 } from './group-turn-product'
 export {
+  admittedToAnyGroup,
+  groupMemberLeadTurn,
+  holdsRuntimeInvoke,
+  runtimeNodeIdsOwnedBy,
+  runtimeNodeOwner,
+  runtimeNodeOwnerBySigningKey,
+} from './group-member-relay'
+export {
   acceptWorkspaceInvitation,
   createWorkspaceInvitation,
   digestInvitationToken,

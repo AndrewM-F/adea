@@ -1,0 +1,206 @@
+import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
+import { and, eq, isNull } from 'drizzle-orm'
+
+import type { AgentHqDatabase, AgentHqTransaction } from './connection'
+import { admissionInForce, loadGroupRosters } from './group-participation-store'
+import { channels, workspaceMemberships } from './schema'
+import { groupAdmissions } from './schema/group-participation'
+import { leadTurnIntents } from './schema/lead-turns'
+import { fingerprintOf } from './runtime-nodes'
+import { runtimeNodeKeys, runtimeNodes } from './schema/runtime-nodes'
+
+/**
+ * The group-scoped way onto the device relay (adea-ai/adea#388).
+ *
+ * The relay's routes need workspace-wide `runtime.invoke`. A plain member admitted to a group may
+ * still ask that group's agents; the turn runs as them, on their own machine. These reads decide
+ * the narrow alternative the relay routes accept for such a member, and nothing wider:
+ *
+ * - a turn: its intent's actor is the member and its conversation is an active group the member is
+ *   admitted to right now (`groupMemberLeadTurn`);
+ * - a machine: a paired machine the member owns (`runtimeNodeOwner`), and, for a sealed command
+ *   whose turn Adea cannot read, a member admitted to at least one active group of the workspace
+ *   (`admittedToAnyGroup`).
+ *
+ * A machine whose owner lacks `runtime.invoke` serves only that owner (the relay routes check it
+ * with `runtimeNodeOwner` and `holdsRuntimeInvoke`), so a member's machine never becomes a runtime
+ * for anyone else's turn.
+ */
+
+type Database = AgentHqDatabase | AgentHqTransaction
+
+const liveClock = () => new Date().toISOString()
+
+/** Whether the user holds workspace-wide `runtime.invoke`; false for a non-member. */
+export async function holdsRuntimeInvoke(
+  database: Database,
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  const [membership] = await database
+    .select({ role: workspaceMemberships.role })
+    .from(workspaceMemberships)
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, userId)
+      )
+    )
+    .limit(1)
+  if (!membership) return false
+  return (
+    await authorizeWorkspaceAction(
+      { permission: 'runtime.invoke', principal: { kind: 'user', userId }, workspaceId },
+      { findMembership: async () => membership }
+    )
+  ).allowed
+}
+
+/** Whether the member's admission to this active group is in force now. */
+async function admittedToGroup(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  userId: string,
+  now: string
+): Promise<boolean> {
+  const [channel] = await database
+    .select({ kind: channels.kind })
+    .from(channels)
+    .where(
+      and(
+        eq(channels.id, channelId),
+        eq(channels.workspaceId, workspaceId),
+        eq(channels.lifecycleState, 'active')
+      )
+    )
+    .limit(1)
+  if (channel?.kind !== 'group') return false
+  const roster = (await loadGroupRosters(database, workspaceId, [channelId])).get(channelId) ?? []
+  const admission =
+    roster.find(
+      (candidate) =>
+        candidate.participant.kind === 'user' && candidate.participant.userId === userId
+    ) ?? null
+  return admissionInForce(admission, channelId, now)
+}
+
+/**
+ * Whether a lead turn may be driven over the relay by a member without `runtime.invoke`: the
+ * intent is the member's own, in an active group the member is admitted to right now. A direct
+ * conversation, someone else's turn, or a group the member left or was removed from is refused.
+ */
+export async function groupMemberLeadTurn(
+  database: Database,
+  workspaceId: string,
+  intentId: string,
+  userId: string,
+  options: Readonly<{ now?: string }> = {}
+): Promise<boolean> {
+  const [intent] = await database
+    .select({ actorUserId: leadTurnIntents.actorUserId, channelId: leadTurnIntents.channelId })
+    .from(leadTurnIntents)
+    .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
+    .limit(1)
+  if (!intent || intent.actorUserId !== userId) return false
+  return admittedToGroup(
+    database,
+    workspaceId,
+    intent.channelId,
+    userId,
+    options.now ?? liveClock()
+  )
+}
+
+/** Whether the member is admitted, right now, to at least one active group of the workspace. */
+export async function admittedToAnyGroup(
+  database: Database,
+  workspaceId: string,
+  userId: string,
+  options: Readonly<{ now?: string }> = {}
+): Promise<boolean> {
+  const rows = await database
+    .select({ channelId: groupAdmissions.channelId })
+    .from(groupAdmissions)
+    .innerJoin(
+      channels,
+      and(eq(channels.id, groupAdmissions.channelId), eq(channels.workspaceId, workspaceId))
+    )
+    .where(
+      and(
+        eq(groupAdmissions.workspaceId, workspaceId),
+        eq(groupAdmissions.userId, userId),
+        eq(channels.kind, 'group'),
+        eq(channels.lifecycleState, 'active')
+      )
+    )
+    .limit(64)
+  const now = options.now ?? liveClock()
+  for (const { channelId } of rows)
+    if (await admittedToGroup(database, workspaceId, channelId, userId, now)) return true
+  return false
+}
+
+/**
+ * The owner of a paired machine of the workspace, by its Adea id or its Control Plane reference;
+ * undefined when the workspace has no such paired machine.
+ */
+export async function runtimeNodeOwner(
+  database: Database,
+  workspaceId: string,
+  machine: Readonly<{ runtimeNodeId: string } | { deviceId: string }>
+): Promise<string | undefined> {
+  const [node] = await database
+    .select({ ownerUserId: runtimeNodes.ownerUserId })
+    .from(runtimeNodes)
+    .where(
+      and(
+        eq(runtimeNodes.workspaceId, workspaceId),
+        'runtimeNodeId' in machine
+          ? eq(runtimeNodes.id, machine.runtimeNodeId)
+          : eq(runtimeNodes.controlPlaneRuntimeNodeRefId, machine.deviceId),
+        eq(runtimeNodes.pairingState, 'paired'),
+        isNull(runtimeNodes.revokedAt)
+      )
+    )
+    .limit(1)
+  return node?.ownerUserId
+}
+
+/** The ids of the workspace's machines the user owns, paired or revoked. */
+export async function runtimeNodeIdsOwnedBy(
+  database: Database,
+  workspaceId: string,
+  userId: string
+): Promise<ReadonlySet<string>> {
+  const rows = await database
+    .select({ id: runtimeNodes.id })
+    .from(runtimeNodes)
+    .where(and(eq(runtimeNodes.workspaceId, workspaceId), eq(runtimeNodes.ownerUserId, userId)))
+  return new Set(rows.map(({ id }) => id))
+}
+
+/**
+ * The owner of the workspace's machine that already holds this signing key, which pairing it again
+ * would resume; undefined when no machine holds it.
+ */
+export async function runtimeNodeOwnerBySigningKey(
+  database: Database,
+  workspaceId: string,
+  signingPublicKey: string
+): Promise<string | undefined> {
+  const [node] = await database
+    .select({ ownerUserId: runtimeNodes.ownerUserId })
+    .from(runtimeNodeKeys)
+    .innerJoin(runtimeNodes, eq(runtimeNodeKeys.runtimeNodeId, runtimeNodes.id))
+    .where(
+      and(
+        eq(runtimeNodes.workspaceId, workspaceId),
+        eq(runtimeNodeKeys.role, 'signing'),
+        isNull(runtimeNodeKeys.retiredAt),
+        eq(runtimeNodeKeys.fingerprint, fingerprintOf(signingPublicKey))
+      )
+    )
+    .limit(1)
+  return node?.ownerUserId
+}

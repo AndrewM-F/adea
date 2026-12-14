@@ -5,6 +5,7 @@ import {
   RelayDeviceError,
 } from '../../src/relay-device-fetch'
 import {
+  chooseAddresserMachine,
   chooseRelayMachine,
   readOctyHost,
   readRelayPresence,
@@ -185,6 +186,67 @@ test('a revoked or unknown machine cannot be chosen, and no other machine stands
       chosenDeviceId: chosen,
     })
   expect(chooseRelayMachine([], null)).toEqual({ machine: null, reason: 'no_machine' })
+})
+
+// A plain member's machine list: Adea lists only the machines they paired (#388).
+const own = (online: boolean) =>
+  machines
+    .filter((machine) => machine.deviceId !== desk)
+    .map(({ genesis: _first, ...machine }) =>
+      machine.deviceId === laptop
+        ? { ...machine, state: online ? ('online' as const) : ('offline' as const) }
+        : machine
+    )
+
+test('a member’s group turn runs on a machine they paired, never on the Octy host', () => {
+  const member = { canInvoke: false, conversation: 'group' } as const
+  // The workspace's Octy host is the owner's desk; the member's own laptop runs their turn.
+  expect(chooseAddresserMachine(own(true), desk, member)).toMatchObject({
+    reason: 'own_machine',
+    machine: { deviceId: laptop, state: 'online' },
+  })
+  // Octy turned off for the workspace does not stop the member's own machine.
+  expect(chooseAddresserMachine(own(true), 'off', member).reason).toBe('own_machine')
+  // Offline, theirs stays the choice: the one seen most recently, still not the host.
+  const second = {
+    ...own(false).find((machine) => machine.deviceId === laptop)!,
+    runtimeNodeId: 'n-second',
+    deviceId: `rnr_${'5'.repeat(26)}`,
+    name: 'Second',
+    lastSeenAt: '2026-10-31T08:00:00.000Z',
+  }
+  expect(chooseAddresserMachine([second, ...own(false)], desk, member)).toMatchObject({
+    reason: 'own_machine',
+    machine: { deviceId: laptop, state: 'offline' },
+  })
+})
+
+test('a member with no machine of their own is told so, and nothing is chosen for them', () => {
+  const member = { canInvoke: false, conversation: 'group' } as const
+  expect(chooseAddresserMachine([], desk, member)).toEqual({
+    machine: null,
+    reason: 'no_own_machine',
+  })
+  // Removed or unapproved machines cannot run a turn.
+  const unusable = machines.filter((machine) => machine.state === 'revoked')
+  expect(chooseAddresserMachine(unusable, null, member)).toEqual({
+    machine: null,
+    reason: 'no_own_machine',
+  })
+})
+
+test('an owner or admin, and any direct conversation, keep the Octy host', () => {
+  for (const host of [desk, laptop, null, 'off', vps] as const) {
+    expect(
+      chooseAddresserMachine(machines, host, { canInvoke: true, conversation: 'group' })
+    ).toEqual(chooseRelayMachine(machines, host))
+    expect(
+      chooseAddresserMachine(machines, host, { canInvoke: true, conversation: 'direct' })
+    ).toEqual(chooseRelayMachine(machines, host))
+    expect(
+      chooseAddresserMachine(machines, host, { canInvoke: false, conversation: 'direct' })
+    ).toEqual(chooseRelayMachine(machines, host))
+  }
 })
 
 test('presence that does not parse is no presence', async () => {

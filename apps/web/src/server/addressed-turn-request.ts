@@ -163,13 +163,14 @@ export function addressedTurnErrorResponse(
         request,
         { status: 409 }
       )
-    // The caller can read the group but holds no runtime authority in its workspace: a group grant
-    // never adds `runtime.invoke`, so addressing an Agent is for owners and admins.
+    // The caller can read the group but holds no runtime authority for it: neither `runtime.invoke`
+    // in the workspace nor an admission in force in this group, which is what lets a member ask.
     if (reason === 'turn_runtime_not_permitted')
       return workspaceJsonResponse(
         {
           code: 'turn_runtime_not_permitted',
-          message: 'Only workspace owners and admins can ask an Agent to run',
+          message:
+            'Only workspace owners, admins and members of this group can ask an Agent to run',
         },
         resolution,
         request,

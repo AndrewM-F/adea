@@ -211,6 +211,28 @@ function build() {
           { displayName: 'Dana', role: 'member', userId: 'user-2' },
         ],
       })
+    if (path.endsWith(`/channels/${channelId}/standing`)) {
+      // A test seeds the signed-in member's grant; a member who is not admitted is refused, as the
+      // server refuses anyone the group does not admit.
+      const seeded = sessionStorage.getItem('seed-member-standing')
+      if (seeded !== 'effective' && seeded !== 'revoked')
+        return json({ code: 'unavailable', message: 'Unavailable' }, 404)
+      return json({
+        standing: {
+          channelId,
+          members: [
+            {
+              expiresAt: null,
+              inForce: seeded === 'effective',
+              joinedAt: stamp(),
+              joinedSequence: 1,
+              participant: { kind: 'user', userId },
+              state: seeded,
+            },
+          ],
+        },
+      })
+    }
     const leadTurn = path.match(/\/lead-turns\/([^/]+)$/)
     if (leadTurn && request.method === 'GET') {
       const intentId = decodeURIComponent(leadTurn[1]!)

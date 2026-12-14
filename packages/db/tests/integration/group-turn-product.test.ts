@@ -450,7 +450,12 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
   }
 
   /** Drives a dispatched lead intent through the runtime path to `state` and returns its binding. */
-  async function drive(f: Fixture, intentId: string, state: 'running' | 'completed') {
+  async function drive(
+    f: Fixture,
+    intentId: string,
+    state: 'running' | 'completed',
+    actor: UserPrincipalRef = f.owner
+  ) {
     const [canonicalWorkspace] = await connection.db
       .select()
       .from(schema.workspaces)
@@ -478,9 +483,9 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       intentId,
       runtimeSessionId: `ses_${execution}`,
     }
-    await prepareLeadTurnRuntime(connection.db, f.workspace.id, intentId, f.owner, pin)
-    await markLeadTurnDispatchPending(connection.db, f.workspace.id, intentId, f.owner, pin)
-    await observeLeadTurnRuntime(connection.db, f.workspace.id, intentId, f.owner, {
+    await prepareLeadTurnRuntime(connection.db, f.workspace.id, intentId, actor, pin)
+    await markLeadTurnDispatchPending(connection.db, f.workspace.id, intentId, actor, pin)
+    await observeLeadTurnRuntime(connection.db, f.workspace.id, intentId, actor, {
       ...binding,
       observedAt: new Date().toISOString(),
       state,
@@ -489,14 +494,19 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
   }
 
   /** Drives a dispatched lead intent through the existing runtime path to a publishable result. */
-  async function complete(f: Fixture, intentId: string, database: AgentHqDatabase = connection.db) {
-    const binding = await drive(f, intentId, 'completed')
+  async function complete(
+    f: Fixture,
+    intentId: string,
+    database: AgentHqDatabase = connection.db,
+    actor: UserPrincipalRef = f.owner
+  ) {
+    const binding = await drive(f, intentId, 'completed', actor)
     return () =>
       publishLeadTurnResult(
         database,
         f.workspace.id,
         intentId,
-        f.owner,
+        actor,
         binding,
         sealedAnswer('The answer'),
         async () => {}
@@ -880,21 +890,106 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
   })
 
   T(
-    'a plain member addressing from their own message is refused before any claim (#1178)',
+    'an admitted member may ask an Agent in this group, and the turn runs as the member',
     async () => {
       const f = await fixture()
       const own = await f.post(f.member, 'lead, please answer')
-      await expect(
-        addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
-          agentId: f.lead.id,
-          dispatchRevision: 1,
-          triggerMessageId: own.id,
-        })
-      ).rejects.toMatchObject({ name: 'AddressedTurnError', reason: 'turn_runtime_not_permitted' })
-      expect(await claimCount(f)).toBe(0)
-      expect(await intentCount(f)).toBe(0)
+      const asked = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
+        agentId: f.lead.id,
+        dispatchRevision: 1,
+        requestedPayer: { fundingSource: 'byo_api' },
+        triggerMessageId: own.id,
+      })
+      expect(asked.dispatch).toBe('admitted')
+      expect(asked.turn.addresserUserId).toBe(f.member.userId)
+      const [intent] = await connection.db
+        .select()
+        .from(schema.leadTurnIntents)
+        .where(eq(schema.leadTurnIntents.id, asked.turn.leadTurnIntentId!))
+      // The member is the turn's actor and payer chooser: nothing runs as the Agent's owner.
+      expect(intent).toMatchObject({
+        actorUserId: f.member.userId,
+        requestedFundingSource: 'byo_api',
+      })
+      // The owner cannot drive the member's turn; the member can, end to end.
+      await expect(drive(f, intent!.id, 'running')).rejects.toThrow()
+      const messageId = await (await complete(f, intent!.id, connection.db, f.member))()
+      const [published] = await connection.db
+        .select()
+        .from(schema.messages)
+        .where(eq(schema.messages.id, messageId))
+      expect(published).toMatchObject({
+        replyToMessageId: own.id,
+        senderAgentId: f.lead.id,
+        senderKind: 'agent',
+      })
+      // The group admission grants nothing workspace-wide: no lead turn outside this group.
+      const membership = await connection.db
+        .select({ role: schema.workspaceMemberships.role })
+        .from(schema.workspaceMemberships)
+        .where(
+          and(
+            eq(schema.workspaceMemberships.workspaceId, f.workspace.id),
+            eq(schema.workspaceMemberships.userId, f.member.userId)
+          )
+        )
+      expect(membership).toEqual([{ role: 'member' }])
     }
   )
+
+  T('a member removed from the group can no longer ask, and is refused typed', async () => {
+    const f = await fixture()
+    const own = await f.post(f.member, 'lead, please answer')
+    await revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
+      grantId: 'gra_member',
+      kind: 'audience',
+      revokedAt: new Date().toISOString(),
+    })
+    await expect(
+      addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
+        agentId: f.lead.id,
+        dispatchRevision: 1,
+        triggerMessageId: own.id,
+      })
+    ).rejects.toThrow('Channel unavailable')
+    // A workspace member never admitted to the group cannot ask either.
+    await expect(
+      addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.outsider, {
+        agentId: f.lead.id,
+        dispatchRevision: 1,
+        triggerMessageId: own.id,
+      })
+    ).rejects.toThrow('Channel unavailable')
+    expect(await claimCount(f)).toBe(0)
+    expect(await intentCount(f)).toBe(0)
+  })
+
+  T("a member's late result after their removal is held, never published", async () => {
+    const f = await fixture()
+    const own = await f.post(f.member, 'lead, please answer')
+    const asked = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
+      agentId: f.lead.id,
+      dispatchRevision: 1,
+      triggerMessageId: own.id,
+    })
+    const publish = await complete(f, asked.turn.leadTurnIntentId!, connection.db, f.member)
+    await revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
+      grantId: 'gra_member',
+      kind: 'audience',
+      revokedAt: new Date().toISOString(),
+    })
+    await expect(publish()).rejects.toThrow()
+    const answers = await connection.db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(
+        and(
+          eq(schema.messages.channelId, f.channelId),
+          eq(schema.messages.senderAgentId, f.lead.id)
+        )
+      )
+    expect(answers).toHaveLength(0)
+  })
 
   T('a participant who is not the trigger author cannot address from it', async () => {
     const f = await fixture()
@@ -971,12 +1066,24 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
   )
 
   T(
-    'newer human input supersedes live work, and the stale request dispatches nothing',
+    "newer input from the same addresser supersedes their live work; a coworker's post never does",
     async () => {
       const f = await fixture()
       const live = await address(f, f.lead.id)
       expect(live.turn.state).toBe('dispatching')
-      await f.post(f.member, 'actually, a different question')
+      // A coworker posting in the same group leaves the owner's turn running.
+      await f.post(f.member, 'a coworker chimes in')
+      const untouched = await listAddressedTurnsForUser(
+        connection.db,
+        f.workspace.id,
+        f.channelId,
+        f.owner
+      )
+      expect(untouched.turns.map((turn) => [turn.id, turn.state])).toEqual([
+        [live.turn.id, 'dispatching'],
+      ])
+      // The addresser steering again retires their own stale work.
+      await f.post(f.owner, 'actually, a different question')
       const listed = await listAddressedTurnsForUser(
         connection.db,
         f.workspace.id,
@@ -1312,6 +1419,44 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       cancelGroupTurn(connection.db, f.workspace.id, otherChannel, f.owner, lead.turn.id)
     ).rejects.toMatchObject({ reason: 'turn_claim_unresolved' })
   })
+
+  T(
+    "the published answer replies to its trigger, and a reader who can't read the trigger never sees the link",
+    async () => {
+      const f = await fixture()
+      const { turn } = await address(f, f.lead.id)
+      const messageId = await (await complete(f, turn.leadTurnIntentId!))()
+      // The outsider's join point falls between the trigger and the answer, with no shared earlier
+      // history: the answer is theirs to read, the trigger it replies to is not.
+      await addOutsiderAfterTrigger(f)
+      await connection.db
+        .update(schema.groupAdmissions)
+        .set({ joinedSequence: f.trigger.sequence + 1 })
+        .where(
+          and(
+            eq(schema.groupAdmissions.channelId, f.channelId),
+            eq(schema.groupAdmissions.userId, f.outsider.userId)
+          )
+        )
+      const historyOf = async (reader: UserPrincipalRef) =>
+        (
+          await listGroupChannelMessagesForUser(
+            connection.db,
+            f.workspace.id,
+            f.channelId,
+            reader,
+            {}
+          )
+        ).messages
+      const ownerView = await historyOf(f.owner)
+      expect(ownerView.find((item) => item.id === messageId)?.replyToMessageId).toBe(f.trigger.id)
+      const outsiderView = await historyOf(f.outsider)
+      expect(outsiderView.some((item) => item.id === f.trigger.id)).toBe(false)
+      const answer = outsiderView.find((item) => item.id === messageId)
+      expect(answer).toBeDefined()
+      expect(answer?.replyToMessageId).toBeUndefined()
+    }
+  )
 
   T(
     'the published answer binds as the single response, replays converge, and a new revision is a new slot',

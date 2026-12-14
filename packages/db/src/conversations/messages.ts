@@ -279,6 +279,8 @@ export function createRuntimeResultMessage(
       executionRef: string
       externalSessionRef: string
       idempotencyKey: string
+      /** The group message this result answers; validated like any reply. */
+      replyToMessageId?: string
       sender: Extract<MessageSenderRef, { kind: 'agent' }>
     }
   >

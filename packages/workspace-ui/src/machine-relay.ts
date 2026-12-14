@@ -1,6 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SelfRelaySessionService } from './platform'
 import { ACCOUNT_PEER_PREFIX, type AccountPeerLink } from './account-peer-link'
+import { groupLeadContextSource } from './group-lead-context-source'
 import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
 import type {
@@ -129,6 +130,30 @@ async function octyHost(input: {
 }
 
 /**
+ * Whether this person holds `runtime.invoke` in the workspace, as the connection was told; an
+ * answer that cannot be read keeps today's choice (the Octy host).
+ */
+async function addresserCanInvoke(read: (() => Promise<boolean | undefined>) | undefined) {
+  if (!read) return true
+  return (await read().catch(() => undefined)) ?? true
+}
+
+/**
+ * The machine that runs this person's turns. A member without `runtime.invoke` asks Agents only in
+ * groups they are admitted to, so their connection serves their group turns, on a machine they
+ * paired (#388); everyone else follows the workspace's Octy host.
+ */
+async function addresserChoice(
+  machines: readonly RelayMachine[],
+  host: string | 'off' | null,
+  canInvoke: boolean
+): Promise<RelayMachineChoice> {
+  const { chooseAddresserMachine } = await import('@adea-ai/api-client/relay-machines')
+  // Adea refuses a direct turn without `runtime.invoke`, so a member's turns are group turns.
+  return chooseAddresserMachine(machines, host, { canInvoke, conversation: 'group' })
+}
+
+/**
  * The sealed device calls to the chosen machine, which runs the turn and holds its own keys: a
  * plain call, and a queued one that waits for the machine while it is offline and is kept in this
  * browser, sealed and with wrapped keys only, so its answer is still collected after a reload.
@@ -239,21 +264,23 @@ export async function readMachineSelection(input: {
   client: AgentHqApiClient
   workspaceId: string
   chosenDeviceId: string | 'off' | null
+  /** Whether this person holds `runtime.invoke`; undefined when unknown. See `connectMachine`. */
+  canInvoke?: () => Promise<boolean | undefined>
   session?: MachineRelaySession
 }): Promise<Omit<MachineConnection, 'historyOpens' | 'synced'> | null> {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   const approval = (await session.pinned()) ? await session.approval() : null
   if (approval?.state !== 'approved') return null
-  const [machines, host, { chooseRelayMachine }] = await Promise.all([
+  const [machines, host, canInvoke] = await Promise.all([
     loadMachines({
       client: input.client,
       workspaceId: input.workspaceId,
       keyring: approval.keyring,
     }),
     octyHost({ ...input, fallback: input.chosenDeviceId }),
-    import('@adea-ai/api-client/relay-machines'),
+    addresserCanInvoke(input.canInvoke),
   ])
-  return { machines, choice: chooseRelayMachine(machines, host) }
+  return { machines, choice: await addresserChoice(machines, host, canInvoke) }
 }
 
 /** A fresh abandoned result per call; a superseded connection must not share mutable state. */
@@ -286,6 +313,12 @@ export async function connectMachine(input: {
    * relay id, `off`, or null for the default.
    */
   chosenDeviceId?: string | 'off' | null
+  /**
+   * Whether this person holds `runtime.invoke` (a workspace owner or admin). A member without it
+   * runs only their own group turns, on a machine they paired, never on the Octy host (#388).
+   * Undefined, or an answer that cannot be read, keeps the Octy host.
+   */
+  canInvoke?: () => Promise<boolean | undefined>
   session?: MachineRelaySession
 }): Promise<MachineConnection> {
   const current = input.current ?? (() => true)
@@ -323,17 +356,18 @@ export async function connectMachine(input: {
     onAdea()
     return { historyOpens: true, machines: [], choice: null, synced }
   }
-  const [machines, host, { chooseRelayMachine }] = await Promise.all([
+  const [machines, host, canInvoke] = await Promise.all([
     loadMachines({
       client: input.client,
       workspaceId: input.workspaceId,
       keyring: approval.keyring,
     }).catch(() => []),
     octyHost({ ...input, fallback: input.chosenDeviceId ?? null }),
-    import('@adea-ai/api-client/relay-machines'),
+    addresserCanInvoke(input.canInvoke),
   ])
   if (!current()) return abandonedConnection()
-  const choice = chooseRelayMachine(machines, host)
+  const choice = await addresserChoice(machines, host, canInvoke)
+  if (!current()) return abandonedConnection()
   if (!choice.machine) {
     onAdea()
     return { historyOpens: true, machines, choice, synced }
@@ -377,6 +411,8 @@ export async function connectMachine(input: {
       request: (path, init) => input.client.relayJson(path, init),
       workspaceId: input.workspaceId,
       lead,
+      // A group turn carries the group's recent messages and roster, as this person reads them.
+      leadContext: groupLeadContextSource({ client: input.client, workspaceId: input.workspaceId }),
     })
   )
   // The same client reads a turn's events and answers its questions, sealed here.

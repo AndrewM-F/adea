@@ -386,25 +386,23 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
     expect(await intents(f)).toBe(0)
   })
 
-  test('a member without runtime authority is refused before any claim, with a typed 403 (#1178)', async () => {
+  test('an admitted member may ask an Agent in their group, as themselves (#388)', async () => {
     const f = await fixture()
-    // The member is in the group and writes the trigger, but a plain workspace member holds no
-    // runtime.invoke: a group grant never adds it.
+    // A plain workspace member holds no runtime.invoke, but their admission in this group lets them
+    // ask its Agents: the turn is theirs, never the workspace owner's.
     const own = await f.post(f.member, 'lead, please answer')
-    const refused = await address(
+    const asked = await address(
       f,
       { agentId: f.lead.id, dispatchRevision: 1, triggerMessageId: own.id },
       f.member
     )
-    expect(refused.status).toBe(403)
-    expect(await refused.json()).toEqual({
-      code: 'turn_runtime_not_permitted',
-      message: 'Only workspace owners and admins can ask an Agent to run',
+    expect(asked.status).toBe(201)
+    expect(await asked.json()).toMatchObject({
+      dispatch: 'admitted',
+      turn: { addresserUserId: f.member.userId, state: 'dispatching' },
     })
-    expect(await claims(f)).toHaveLength(0)
-    expect(await intents(f)).toBe(0)
-    // An owner addressing from their own message still runs.
-    expect((await address(f, request(f, f.lead.id))).status).toBe(201)
+    expect(await claims(f)).toHaveLength(1)
+    expect(await intents(f)).toBe(1)
   })
 
   test('a participant who did not write the trigger cannot address from it', async () => {
@@ -450,12 +448,18 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
     expect(await intents(f)).toBe(1)
   })
 
-  test('newer human input supersedes the turn, and the stale retry is a conflict with no dispatch', async () => {
+  test("the addresser's newer input supersedes their turn, and the stale retry is a conflict with no dispatch", async () => {
     const f = await fixture()
     const live = (await (await address(f, request(f, f.lead.id))).json()) as {
       turn: { id: string }
     }
-    await f.post(f.member, 'a different question')
+    // A coworker's post leaves the owner's turn running (#388).
+    await f.post(f.member, 'a coworker chimes in')
+    const untouched = (await (await list(f)).json()) as { turns: { id: string; state: string }[] }
+    expect(untouched.turns).toEqual([
+      expect.objectContaining({ id: live.turn.id, state: 'dispatching' }),
+    ])
+    await f.post(f.owner, 'a different question')
     const replay = (await (await list(f)).json()) as { turns: { id: string; state: string }[] }
     expect(replay.turns).toEqual([
       expect.objectContaining({ id: live.turn.id, state: 'superseded' }),

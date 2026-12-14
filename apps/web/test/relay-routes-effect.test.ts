@@ -143,6 +143,9 @@ mock.module('@adea-ai/db', () => ({
       runtimeNodeRefId: has('boundElsewhere') ? 'other-device' : 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
     }
   }),
+  // Every machine here is a workspace machine whose owner may run work (#388).
+  runtimeNodeOwner: through(realDb, 'runtimeNodeOwner', async () => undefined),
+  holdsRuntimeInvoke: through(realDb, 'holdsRuntimeInvoke', async () => true),
   readRuntimeNode: through(realDb, 'readRuntimeNode', async (...args: unknown[]) => {
     record('readRuntimeNode', args.slice(1))
     failing('readNode')

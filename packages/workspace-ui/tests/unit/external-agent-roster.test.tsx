@@ -10,7 +10,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { AgentRoster } = await import('../../src/agent-roster')
-const { externalDeliveryText } = await import('../../src/external-agent-chat')
+const { externalDeliveryText } = await import('../../src/external-agent-labels')
 const { until } = await import('./until')
 
 const mounted: (() => void)[] = []

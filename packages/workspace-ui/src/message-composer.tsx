@@ -65,6 +65,8 @@ export function MessageComposer(props: {
   submissionContext?: string
   onDraftChange: (value: string) => void
   onSubmit: (submission: ComposerSubmission) => Promise<void | ComposerSubmissionOutcome>
+  /** Called when an Agent is picked from the @ list, after its name is put in the draft. */
+  onMention?: (agent: AgentSummary) => void
   /** The thread this composer replies to, drawn as the shared reply strip. */
   replyTo?: { label: string; onDismiss: () => void }
   /** One line under the composer box, such as whether the lead is ready. */
@@ -252,6 +254,7 @@ export function MessageComposer(props: {
 
   const insertMention = (agent: AgentSummary) => {
     props.onDraftChange(props.draft.replace(/@[^\n]*$/, `@${agent.name} `))
+    props.onMention?.(agent)
     focusDraft('end')
   }
 

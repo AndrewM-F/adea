@@ -20,6 +20,11 @@ export type ExternalAgentCapabilities = Readonly<{
   cancel: boolean
   multipleAgents: boolean
   replyNeedsApproval: boolean
+  /**
+   * Whether the agent can be one of several in a group conversation: it answers each message it is
+   * addressed in once, as itself, and its history names who said what.
+   */
+  groups: boolean
   /** How the provider is reached for a new message. */
   inbound: 'device_webhook' | 'mcp_events'
 }>
@@ -33,6 +38,7 @@ export const EXTERNAL_AGENT_CAPABILITIES: Readonly<
     cancel: false,
     multipleAgents: true,
     replyNeedsApproval: true,
+    groups: true,
     inbound: 'device_webhook',
   }),
   openai_dot: Object.freeze({
@@ -41,6 +47,7 @@ export const EXTERNAL_AGENT_CAPABILITIES: Readonly<
     cancel: false,
     multipleAgents: true,
     replyNeedsApproval: true,
+    groups: true,
     inbound: 'mcp_events',
   }),
 })
@@ -340,11 +347,23 @@ export const EXTERNAL_AGENT_EVENT = Object.freeze({
           properties: Object.freeze({
             role: Object.freeze({ type: 'string', enum: Object.freeze(['person', 'agent']) }),
             text: Object.freeze({ type: 'string' }),
+            // In a group: who said it, by display name ("Person" for the owner).
+            author: Object.freeze({ type: 'string' }),
           }),
           required: Object.freeze(['role', 'text']),
         }),
       }),
       howToReply: Object.freeze({ type: 'string' }),
+      // Present only in a group conversation: its name, who is in it, and who this message is for.
+      group: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          title: Object.freeze({ type: 'string' }),
+          participants: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string' }) }),
+          addressed: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string' }) }),
+        }),
+        required: Object.freeze(['title', 'participants', 'addressed']),
+      }),
     }),
     required: Object.freeze([
       'from',

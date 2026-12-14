@@ -265,3 +265,74 @@ test('a conversation’s session reference goes only to a machine that keeps ses
   })
   expect(own.delivered).toEqual([{ ...intent, conversationRef }])
 })
+
+test('a session’s lead context is sealed once per intent and rides only with the session reference', async () => {
+  const conversationRef = `conv_${'b'.repeat(64)}`
+  const seals: { messageId: string; field: string; plaintext: string }[] = []
+  const content = {
+    openField: async () => '',
+    sealField: async (messageId: string, field: string, plaintext: string) => {
+      seals.push({ messageId, field, plaintext })
+      return { ckv: 2, nonce: `nonce-${seals.length}`, ciphertext: `sealed-${seals.length}` }
+    },
+  }
+  let composed = 0
+  const leadContext = async () => {
+    composed += 1
+    return JSON.stringify({ schemaVersion: 'lead-context/v1', instructions: 'i', context: 'c' })
+  }
+  const sessions = machine({ features: { leadIntentConversationSession: true } })
+  const lead = createRelayLeadClient({ call: sessions.call, workspaceId, now, content })
+  await lead.deliverIntent(intent, { conversationRef, leadContext })
+  // A retry sends the very same sealed bytes: the machine refuses a changed intent.
+  await lead.deliverIntent(intent, { conversationRef, leadContext })
+  const sealedContext = { ckv: 2, nonce: 'nonce-1', ciphertext: 'sealed-1' }
+  expect(sessions.delivered).toEqual([
+    { ...intent, conversationRef, sealedContext },
+    { ...intent, conversationRef, sealedContext },
+  ])
+  expect(composed).toBe(1)
+  expect(seals).toEqual([
+    {
+      messageId: 'm1',
+      field: 'lead-context',
+      plaintext: JSON.stringify({
+        schemaVersion: 'lead-context/v1',
+        instructions: 'i',
+        context: 'c',
+      }),
+    },
+  ])
+
+  // A machine without durable sessions gets neither, and nothing is composed for it.
+  const older = machine({ features: {} })
+  await createRelayLeadClient({ call: older.call, workspaceId, now, content }).deliverIntent(
+    intent,
+    { conversationRef, leadContext }
+  )
+  expect(older.delivered).toEqual([intent])
+  expect(composed).toBe(1)
+
+  // A context that fails to compose, or is empty, leaves the turn without one.
+  for (const failing of [
+    async () => {
+      throw new Error('history unreadable')
+    },
+    async () => undefined,
+  ]) {
+    const device = machine({ features: { leadIntentConversationSession: true } })
+    await createRelayLeadClient({ call: device.call, workspaceId, now, content }).deliverIntent(
+      intent,
+      { conversationRef, leadContext: failing }
+    )
+    expect(device.delivered).toEqual([{ ...intent, conversationRef }])
+  }
+
+  // Without a content key here nothing can be sealed, so nothing is sent.
+  const keyless = machine({ features: { leadIntentConversationSession: true } })
+  await createRelayLeadClient({ call: keyless.call, workspaceId, now }).deliverIntent(intent, {
+    conversationRef,
+    leadContext,
+  })
+  expect(keyless.delivered).toEqual([{ ...intent, conversationRef }])
+})

@@ -1,0 +1,73 @@
+import type { AgentSummary, ChannelSummary, ConversationParticipantRef } from '@adea-ai/types'
+
+/**
+ * @mentions in a group (#388): the composer's @ list offers the group's own Agents, and a picked or
+ * typed mention addresses that Agent by identity, never by a name the server would have to guess.
+ */
+
+const groupAgentIds = (channel: ChannelSummary | undefined) =>
+  new Set(
+    (channel?.participants ?? []).flatMap((participant) =>
+      participant.kind === 'agent' ? [participant.agentId] : []
+    )
+  )
+
+/** The Agents a group's @ list offers: those in the group, in the workspace's order. */
+export function groupMentionAgents(
+  channel: ChannelSummary | undefined,
+  agents: readonly AgentSummary[]
+): readonly AgentSummary[] {
+  const members = groupAgentIds(channel)
+  return agents.filter((agent) => members.has(agent.id))
+}
+
+/** The group's Agents a message mentions, in the order mentioned; anyone else is left out. */
+export function groupMentions(
+  channel: ChannelSummary | undefined,
+  mentions: readonly ConversationParticipantRef[]
+): readonly string[] {
+  const members = groupAgentIds(channel)
+  return [
+    ...new Set(
+      mentions.flatMap((mention) =>
+        mention.kind === 'agent' && members.has(mention.agentId) ? [mention.agentId] : []
+      )
+    ),
+  ]
+}
+
+/**
+ * Who a group message addresses: the picker's Agents, then the group's Agents mentioned with @, by
+ * identity and once each. A cloud group and a group on this machine address the same way.
+ */
+export function groupAddressedAgentIds(
+  channel: ChannelSummary | undefined,
+  recipients: readonly string[],
+  mentions: readonly ConversationParticipantRef[]
+): readonly string[] {
+  return [...new Set([...recipients, ...groupMentions(channel, mentions)])]
+}
+
+/**
+ * The fields a group message carries: no mention by name (the server never guesses an Agent from
+ * one), and, when it addresses any Agent, the explicit request naming each by identity, with the
+ * payer the sender picked.
+ */
+export function groupMessageFields<Payer extends Readonly<{ fundingSource: string }>>(
+  agentIds: readonly string[],
+  payer: Payer | undefined
+) {
+  return {
+    mentions: [] as ConversationParticipantRef[],
+    ...(agentIds.length
+      ? {
+          groupAddressRequest: {
+            schemaVersion: 'group-address/v1' as const,
+            agentIds: [...agentIds],
+            // Retained with the request, so a retry after a reload keeps the payer.
+            ...(payer ? { requestedPayer: payer } : {}),
+          },
+        }
+      : {}),
+  }
+}

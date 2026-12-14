@@ -123,12 +123,19 @@ export type RelayMachineChoice =
        */
       reason: 'chosen' | 'first_machine' | 'last_used' | 'this_machine' | 'available'
     }>
+  /**
+   * A group turn of a member without `runtime.invoke` runs on a machine they paired themselves,
+   * never on the workspace's Octy host, which would refuse it (#388).
+   */
+  | Readonly<{ machine: RelayMachine; reason: 'own_machine' }>
   /** Octy is turned off for the workspace: no machine runs it until someone turns it on. */
   | Readonly<{ machine: null; reason: 'off' }>
   /** The person chose a machine that cannot run turns now (revoked, unapproved or gone). */
   | Readonly<{ machine: null; reason: 'chosen_unavailable'; chosenDeviceId: string }>
   /** No machine is enrolled and approved yet. */
   | Readonly<{ machine: null; reason: 'no_machine' }>
+  /** A member without `runtime.invoke` has paired no machine that can run their group turns. */
+  | Readonly<{ machine: null; reason: 'no_own_machine' }>
 
 /**
  * The machine chosen to run Octy; `off` runs it nowhere. With no choice, the workspace's first
@@ -168,6 +175,39 @@ export function chooseRelayMachine(
   return available
     ? { machine: available, reason: 'available' }
     : { machine: null, reason: 'no_machine' }
+}
+
+/** Who addresses the turn, and where. */
+export type RelayAddresser = Readonly<{
+  /** Whether the addresser holds `runtime.invoke` in the workspace (an owner or admin does). */
+  canInvoke: boolean
+  /** The kind of conversation the turn is asked in. */
+  conversation: 'group' | 'direct'
+}>
+
+/**
+ * The machine that runs the addresser's turn. An owner or admin, and any direct conversation, use
+ * the workspace's Octy host as {@link chooseRelayMachine} picks it. A group turn of a member
+ * without `runtime.invoke` runs only on a machine they paired (#388): Adea lists only those to
+ * them, and refuses their turn on anyone else's, so the Octy host is never used. Of theirs, one
+ * that is online now, else the one seen most recently; with none, `no_own_machine`.
+ */
+export function chooseAddresserMachine(
+  machines: readonly RelayMachine[],
+  chosenDeviceId: string | 'off' | null,
+  addresser: RelayAddresser,
+  defaults: Readonly<{ lastUsedDeviceId?: string | null; thisDeviceId?: string | null }> = {}
+): RelayMachineChoice {
+  if (addresser.canInvoke || addresser.conversation !== 'group')
+    return chooseRelayMachine(machines, chosenDeviceId, defaults)
+  const own = machines
+    .filter(relayMachineSelectable)
+    .toSorted(
+      (left, right) =>
+        Number(right.state === 'online') - Number(left.state === 'online') ||
+        (right.lastSeenAt ?? '').localeCompare(left.lastSeenAt ?? '')
+    )[0]
+  return own ? { machine: own, reason: 'own_machine' } : { machine: null, reason: 'no_own_machine' }
 }
 
 /** Reads the relay's presence for the workspace's machines. Unreadable presence is no presence. */

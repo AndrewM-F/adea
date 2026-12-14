@@ -723,16 +723,16 @@ async function tryRequestRuntimeCancel(
 }
 
 /**
- * Human priority: a newer human message supersedes live turns, so a
- * reconnect replays only live work in committed order. Both `claimed` and
- * `dispatching` rows flip (stale work is stale, whoever addressed it);
- * responses already recorded are history and stay untouched. For
- * `dispatching` rows with a bound intent addressed by this same principal,
- * intent cancellation is requested after the claim transaction commits,
- * through the existing boundary. A later post by the original addresser
- * retries any cancellation interrupted by a process failure.
- * Rows addressed by others flip without reaching into their runtime
- * bindings — explicit `cancelAddressedTurn` by the addresser covers that.
+ * Human priority, scoped to the person steering: a newer human message
+ * supersedes only the live turns that SAME person addressed, so a reconnect
+ * replays only live work in committed order. Both `claimed` and
+ * `dispatching` rows flip; responses already recorded are history and stay
+ * untouched. Coworkers in one group never cancel each other: a post by one
+ * participant leaves every other participant's live turns running (each
+ * runs on its addresser's own machine and payer). For `dispatching` rows
+ * with a bound intent, intent cancellation is requested after the claim
+ * transaction commits, through the existing boundary. A later post by the
+ * same addresser retries any cancellation interrupted by a process failure.
  */
 export async function supersedeAddressedTurns(
   database: AgentHqDatabase | AgentHqTransaction,
@@ -742,18 +742,19 @@ export async function supersedeAddressedTurns(
 ): Promise<number> {
   if (isAgentHqDatabase(database)) {
     const flipped = await database.transaction((transaction) =>
-      supersedeAddressedTurnsInTransaction(transaction, workspaceId, channelId)
+      supersedeAddressedTurnsInTransaction(transaction, workspaceId, channelId, principal)
     )
     await requestPendingSupersededTurnCancellations(database, workspaceId, channelId, principal)
     return flipped
   }
-  return supersedeAddressedTurnsInTransaction(database, workspaceId, channelId)
+  return supersedeAddressedTurnsInTransaction(database, workspaceId, channelId, principal)
 }
 
 async function supersedeAddressedTurnsInTransaction(
   database: AgentHqTransaction,
   workspaceId: string,
-  channelId: string
+  channelId: string,
+  principal: UserPrincipalRef
 ): Promise<number> {
   const store = asStore(database)
   // Canonical lock order: CHANNEL before claims — the same order the
@@ -772,8 +773,8 @@ async function supersedeAddressedTurnsInTransaction(
     .limit(1)
     .for('update')
   if (!channel) throw new AddressedTurnError('turn_channel_unavailable')
-  // One statement flips every live turn: a busy channel used to pay a read plus an update per
-  // live turn on every new human message.
+  // One statement flips this addresser's live turns: a busy channel used to pay a read plus an
+  // update per live turn on every new human message.
   const flipped = await store
     .update(addressedAgentTurns)
     .set({ state: 'superseded' })
@@ -781,6 +782,7 @@ async function supersedeAddressedTurnsInTransaction(
       and(
         eq(addressedAgentTurns.workspaceId, workspaceId),
         eq(addressedAgentTurns.channelId, channelId),
+        eq(addressedAgentTurns.addresserUserId, principal.userId),
         sql`${addressedAgentTurns.state} in ('claimed', 'dispatching')`
       )
     )

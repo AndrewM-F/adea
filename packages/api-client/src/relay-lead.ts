@@ -559,18 +559,38 @@ const sendableConversation = (conversationRef: string | undefined) =>
 
 /**
  * What a session adds to an intent on delivery, beside the intent Adea handed it: the conversation's
- * project and the conversation's session reference, each only for a machine that advertises it.
+ * project and the conversation's session reference, each only for a machine that advertises it, and
+ * with the session reference the turn's `lead-context` sealed here, when the session composed one.
  */
-type IntentExtras = Readonly<{ project: string | null; conversation: string | null }>
-const NO_EXTRAS: IntentExtras = { project: null, conversation: null }
+type IntentExtras = Readonly<{
+  project: string | null
+  conversation: string | null
+  context: Seal | null
+}>
+const NO_EXTRAS: IntentExtras = { project: null, conversation: null, context: null }
 const sameExtras = (left: IntentExtras, right: IntentExtras) =>
-  left.project === right.project && left.conversation === right.conversation
+  left.project === right.project &&
+  left.conversation === right.conversation &&
+  left.context === right.context
 
 /** What Adea hands beside an intent for the session to add on delivery. */
 export type RelayIntentBeside = Readonly<{
   conversationProjectId?: string
   conversationRef?: string
+  /**
+   * The turn's `lead-context/v1` JSON, composed by this session from what its person may read (a
+   * group's recent messages, for example). Adea never sees it: it is sealed here under the content
+   * field `lead-context`, for the prompt's message, and goes to the machine only with
+   * `conversationRef`. Asked for once per intent; a failure or nothing leaves the context out.
+   */
+  leadContext?: () => Promise<string | undefined>
 }>
+
+/** The prompt message an intent's `messageRef` names, the id its sealed fields are bound to. */
+const promptMessageId = (intent: RelayLeadIntent) =>
+  typeof intent.messageRef === 'string' && intent.messageRef.startsWith('message:')
+    ? intent.messageRef.slice('message:'.length)
+    : null
 
 /**
  * The intent as it goes to the machine: with these extras, or without. A `conversationRef` the
@@ -584,6 +604,12 @@ function shaped(intent: RelayLeadIntent, extras: IntentExtras) {
     ...(extras.conversation === null || rest.conversationRef !== undefined
       ? {}
       : { conversationRef: extras.conversation }),
+    ...(extras.context === null ||
+    extras.conversation === null ||
+    rest.conversationRef !== undefined ||
+    rest.sealedContext !== undefined
+      ? {}
+      : { sealedContext: extras.context }),
   }
 }
 
@@ -1273,15 +1299,42 @@ export function createRelayLeadClient(
     )
   }
   /** The extras the machine takes from what Adea handed beside the intent. */
-  async function wantedExtras(beside: RelayIntentBeside, mayRead: boolean) {
+  async function wantedExtras(
+    intent: RelayLeadIntent,
+    beside: RelayIntentBeside,
+    mayRead: boolean
+  ): Promise<IntentExtras> {
     const project = sendableProject(beside.conversationProjectId)
     const conversation = sendableConversation(beside.conversationRef)
     if (project === null && conversation === null) return NO_EXTRAS
     const features = await takes(mayRead)
+    const sentConversation =
+      conversation !== null && features.leadIntentConversationSession ? conversation : null
     return {
       project: project !== null && features.leadIntentConversationProject ? project : null,
-      conversation:
-        conversation !== null && features.leadIntentConversationSession ? conversation : null,
+      conversation: sentConversation,
+      context:
+        sentConversation === null || intent.conversationRef !== undefined
+          ? null
+          : await sealedLeadContext(intent, beside),
+    }
+  }
+  /**
+   * The session's `lead-context` for this intent, sealed for the machine, or null when there is
+   * none, no content key here, or composing it failed: a turn never waits on its context.
+   */
+  async function sealedLeadContext(
+    intent: RelayLeadIntent,
+    beside: RelayIntentBeside
+  ): Promise<Seal | null> {
+    const messageId = promptMessageId(intent)
+    if (!beside.leadContext || !options.content || !messageId || intent.sealedContext) return null
+    try {
+      const plaintext = await beside.leadContext()
+      if (!plaintext) return null
+      return await options.content.sealField(messageId, 'lead-context', plaintext)
+    } catch {
+      return null
     }
   }
   /**
@@ -1289,10 +1342,10 @@ export function createRelayLeadClient(
    * first time, those the machine advertises it takes. `mayRead` false decides from a kept read
    * only, for a machine that is offline.
    */
-  async function extrasFor(intentId: string, beside: RelayIntentBeside, mayRead: boolean) {
-    const kept = intentDecisions.get(intentId)
+  async function extrasFor(intent: RelayLeadIntent, beside: RelayIntentBeside, mayRead: boolean) {
+    const kept = intentDecisions.get(intent.intentId)
     if (kept !== undefined) return kept
-    return decided(intentId, await wantedExtras(beside, mayRead))
+    return decided(intent.intentId, await wantedExtras(intent, beside, mayRead))
   }
 
   return {
@@ -1306,7 +1359,7 @@ export function createRelayLeadClient(
       if (intent.workspaceId !== options.workspaceId)
         throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
       assertRelayIntentLive(intent, now())
-      const sent = await extrasFor(intent.intentId, beside, true)
+      const sent = await extrasFor(intent, beside, true)
       const deliver = async (extras: IntentExtras) => {
         const { data } = await post(INTENT_PATH, 'relay.lead-intent', {
           intent: shaped(intent, extras),
@@ -1320,7 +1373,9 @@ export function createRelayLeadClient(
         // The machine already holds this intent in the other shape, from a delivery this client
         // no longer remembers (a queued one before a reload): repeat that shape, never a new one.
         // Without extras, the other shape is the one a kept read of the machine advertises.
-        const other = sameExtras(sent, NO_EXTRAS) ? await wantedExtras(beside, false) : NO_EXTRAS
+        const other = sameExtras(sent, NO_EXTRAS)
+          ? await wantedExtras(intent, beside, false)
+          : NO_EXTRAS
         if (
           !(error instanceof RelayLeadError) ||
           error.code !== 'RELAY_INTENT_CONFLICT' ||
@@ -1356,7 +1411,7 @@ export function createRelayLeadClient(
         operation: 'relay.lead-intent',
         traceId: '',
         body: {
-          intent: shaped(intent, await extrasFor(intent.intentId, beside, false)),
+          intent: shaped(intent, await extrasFor(intent, beside, false)),
         },
       }
       const delivered = await options.queued.call(

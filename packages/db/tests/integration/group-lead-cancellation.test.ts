@@ -287,7 +287,7 @@ describe.skipIf(!connectionUrl)('group lead-turn cancellation and binding', () =
   )
 
   T(
-    'group cancellation: an admin who loses runtime.invoke is denied, and the binding is kept',
+    'group cancellation: an admin demoted to member keeps group-scoped authority over their own turn; removal from the group denies it',
     async () => {
       const f = await isolatedFixture()
       try {
@@ -298,25 +298,49 @@ describe.skipIf(!connectionUrl)('group lead-turn cancellation and binding', () =
           })
         ).principal
         await addWorkspaceMembership(f.local.db, f.workspace.id, admin, 'admin')
-        const { intentId } = await groupLeadAdmission(f, admin, [admin])
-        await bindGroupAttempt(f, intentId, admin)
+        const demote = () =>
+          f.local.db
+            .update(schema.workspaceMemberships)
+            .set({ role: 'member' })
+            .where(
+              and(
+                eq(schema.workspaceMemberships.workspaceId, f.workspace.id),
+                eq(schema.workspaceMemberships.userId, admin.userId)
+              )
+            )
+        // Still admitted to the group: losing runtime.invoke workspace-wide leaves the member's
+        // group-scoped authority over the turn they started (#388).
+        const kept = await groupLeadAdmission(f, admin, [admin])
+        await bindGroupAttempt(f, kept.intentId, admin)
+        await demote()
+        await requestLeadTurnCancellation(f.local.db, f.workspace.id, kept.intentId, admin)
+        expect(await cancelRequestedAt(f, kept.intentId)).not.toBeNull()
+        // Removed from the group as well: nothing is left to authorize the turn.
         await f.local.db
           .update(schema.workspaceMemberships)
-          .set({ role: 'member' })
+          .set({ role: 'admin' })
           .where(
             and(
               eq(schema.workspaceMemberships.workspaceId, f.workspace.id),
               eq(schema.workspaceMemberships.userId, admin.userId)
             )
           )
+        const removed = await groupLeadAdmission(f, admin, [admin])
+        await bindGroupAttempt(f, removed.intentId, admin)
+        await demote()
+        await revokeGroupGrant(f.local.db, f.workspace.id, removed.channelId, f.owner, {
+          grantId: 'gra_person_2',
+          kind: 'audience',
+          revokedAt: new Date().toISOString(),
+        })
         await expect(
-          requestLeadTurnCancellation(f.local.db, f.workspace.id, intentId, admin)
+          requestLeadTurnCancellation(f.local.db, f.workspace.id, removed.intentId, admin)
         ).rejects.toThrow('Lead turn unavailable')
-        expect(await cancelRequestedAt(f, intentId)).toBeNull()
+        expect(await cancelRequestedAt(f, removed.intentId)).toBeNull()
         const [binding] = await f.local.db
           .select({ dispatchId: schema.leadTurnRuntime.dispatchId })
           .from(schema.leadTurnRuntime)
-          .where(eq(schema.leadTurnRuntime.intentId, intentId))
+          .where(eq(schema.leadTurnRuntime.intentId, removed.intentId))
         expect(binding?.dispatchId).not.toBeNull()
       } finally {
         await f.local.close()

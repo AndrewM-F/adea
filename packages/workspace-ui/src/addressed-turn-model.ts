@@ -1,6 +1,8 @@
 import type { ApiAddressedTurn, ApiAddressedTurnInput } from '@adea-ai/api-client'
 import type { AgentSummary, ChannelSummary, WorkspaceSummary } from '@adea-ai/types'
 
+import { externalDeliveryText } from './external-agent-labels'
+
 /**
  * Presentation and intent rules for addressed Agent turns in a group conversation (adea-ai/adea#1179).
  * Everything here is pure: the server decides what happened, this module only says it truthfully.
@@ -48,11 +50,15 @@ export function qualifyAgent(
 ): QualifiedAgent {
   const known = context.agents.get(agentId)
   const workspaceId = homeWorkspaceId ?? known?.workspaceId ?? null
-  const workspaceLabel = (workspaceId && context.workspaces.get(workspaceId)) || UNKNOWN_WORKSPACE
+  const workspaceName = workspaceId ? context.workspaces.get(workspaceId) : undefined
+  const workspaceLabel = workspaceName || UNKNOWN_WORKSPACE
   const name = known?.name ?? null
+  // One of this workspace's own Agents in a workspace no list names (this machine's own Home): its
+  // name alone says who it is, since no Agent of another workspace can be in that group.
+  const ownUnlisted = Boolean(known && name && !workspaceName && known.workspaceId === workspaceId)
   return {
     agentId,
-    label: `${name ?? `Agent ${shortId(agentId)}`} · ${workspaceLabel}`,
+    label: ownUnlisted ? name! : `${name ?? `Agent ${shortId(agentId)}`} · ${workspaceLabel}`,
     name,
     workspaceId,
     workspaceLabel,
@@ -132,6 +138,39 @@ export type TurnPresentation = Readonly<{
 
 /** One honest line per state; `Not started` never reads as running. */
 export function turnPresentation(turn: ApiAddressedTurn): TurnPresentation {
+  // An Agent that lives with a provider: what became of the message handed to it, never better.
+  if (turn.external) {
+    const live = turn.state === 'claimed' || turn.state === 'dispatching'
+    const delivery = turn.external.delivery
+    return {
+      detail:
+        externalDeliveryText({
+          messageId: turn.triggerMessageId,
+          state: delivery,
+          failureCode: turn.external.failureCode,
+          late: turn.external.late,
+        }) ?? '',
+      label:
+        delivery === 'queued'
+          ? 'Sending'
+          : delivery === 'sent'
+            ? 'Sent'
+            : delivery === 'answered'
+              ? 'Answered'
+              : delivery === 'failed'
+                ? 'Not delivered'
+                : 'Cancelled',
+      live,
+      tone:
+        delivery === 'answered'
+          ? 'success'
+          : delivery === 'failed'
+            ? 'warning'
+            : delivery === 'cancelled'
+              ? 'neutral'
+              : 'pending',
+    }
+  }
   switch (turn.state) {
     case 'claimed':
       return turn.dispatched
@@ -179,6 +218,13 @@ export function turnPresentation(turn: ApiAddressedTurn): TurnPresentation {
         live: false,
         tone: 'neutral',
       }
+    case 'failed':
+      return {
+        detail: 'This Agent’s turn ended without an answer. Address it again to ask once more.',
+        label: 'Failed',
+        live: false,
+        tone: 'warning',
+      }
   }
 }
 
@@ -205,15 +251,29 @@ export function turnsByTrigger(
 export type AddressingFailure = Readonly<{ retryable: boolean; text: string }>
 
 /**
- * Asking the group's lead starts a run on the host workspace's runtime, which needs `runtime.invoke`:
- * workspace owners and admins only. An audience grant never adds it (adea-ai/adea#1178).
+ * Asking a group's Agent starts a run as the person who asks. Workspace owners and admins may
+ * (`runtime.invoke`), and so may anyone admitted to the group right now: the turn then runs as
+ * them, on their own machine, and they pay for it (#388). Someone not admitted, or whose admission
+ * was revoked or expired, may not.
  */
 export const LEAD_RUN_NOT_PERMITTED_COPY =
-  'Only workspace owners and admins can ask the lead to run.'
+  'Only people admitted to this group, and workspace owners and admins, can ask its Agents.'
 
-/** Whether a member with this workspace role may ask the group's lead to run; null while unknown. */
-export function canAskLeadToRun(role: string | undefined): boolean | null {
-  if (role === undefined) return null
+/**
+ * Whether the signed-in person may ask the group's Agents: by workspace role, or by being admitted
+ * to the group now. Null while either is unknown and could still allow it.
+ */
+export function canAskGroupAgents(
+  role: string | undefined,
+  admitted: boolean | null | undefined
+): boolean | null {
+  if (role === 'owner' || role === 'admin' || admitted === true) return true
+  if (role === undefined || admitted === null || admitted === undefined) return null
+  return false
+}
+
+/** Whether a role alone settles the answer, so the group's standing need not be read. */
+export function roleAllowsGroupAgents(role: string | undefined): boolean {
   return role === 'owner' || role === 'admin'
 }
 

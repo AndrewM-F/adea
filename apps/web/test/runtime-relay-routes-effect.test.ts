@@ -999,7 +999,10 @@ describe('runtime-nodes boundary', () => {
         status: 404,
         body: unavailable,
       })
-      // The client opens for the principal and the authorization steps; no store call follows.
+      // The client opens for the principal and the authorization steps; no store call follows. The
+      // routes about a member's own machines check `workspace.read` too, for a member admitted to a
+      // group (#388), and stop there when it is denied.
+      const ownMachines = ['index GET', 'index POST', 'pair'].includes(name)
       expect({ name, calls: names() }).toEqual({
         name,
         calls: [
@@ -1007,6 +1010,7 @@ describe('runtime-nodes boundary', () => {
           'resolveWorkspacePrincipal',
           'applicationDatabase',
           'authorizeWorkspace',
+          ...(ownMachines ? ['applicationDatabase', 'authorizeWorkspace'] : []),
         ],
       })
     }

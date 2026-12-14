@@ -539,7 +539,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     expect(intentsAfter).toHaveLength(intentsBefore.length)
   })
 
-  T('a supersede flips every live turn in one statement', async () => {
+  T("a supersede flips every one of the addresser's live turns in one statement", async () => {
     const f = await groupWithAgent()
     for (let revision = 1; revision <= 6; revision++)
       await claimAddressedTurn(
@@ -572,6 +572,97 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     expect(statements).toBe(2)
     const replay = await loadAddressedTurns(connection.db, f.workspace.id, f.channelId)
     expect(replay.map((turn) => turn.state)).toEqual(Array.from({ length: 6 }, () => 'superseded'))
+  })
+
+  T("a supersede retires only the poster's own live turns, never a coworker's", async () => {
+    const owner = await user('steer-owner')
+    const coworker = await user('steer-coworker')
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: crypto.randomUUID(),
+      name: 'Concurrent coworkers',
+      owner,
+    })
+    await addWorkspaceMembership(connection.db, workspace.id, coworker, 'member')
+    const agent = await createAgent(connection.db, workspace.id, owner, {
+      name: 'Echo',
+      profileId: 'lead',
+      profileVersion: '1',
+    })
+    const channelId = crypto.randomUUID()
+    const audience = (participant: UserPrincipalRef, grantId: string) => ({
+      expiresAt: null,
+      grantId,
+      groupId: channelId,
+      issuedAt: ISSUED,
+      participant,
+      revision: 1,
+      revokedAt: null,
+    })
+    await createGroupChannelWithGrants(connection.db, workspace.id, owner, {
+      candidates: groupCreationCandidatesFromGrants(workspace.id, {
+        audienceGrants: [audience(owner, 'gra_owner'), audience(coworker, 'gra_coworker')],
+        enlistmentGrants: [
+          {
+            agent: { agentId: agent.id, workspaceId: workspace.id },
+            expiresAt: null,
+            grantId: 'gra_echo',
+            groupId: channelId,
+            issuedAt: ISSUED,
+            revision: 1,
+            revokedAt: null,
+          },
+        ],
+      }),
+      channelId,
+      idempotencyKey: crypto.randomUUID(),
+      now: NOW,
+      title: 'Group',
+    })
+    const post = (sender: UserPrincipalRef, text: string) =>
+      postGroupChannelMessage(
+        connection.db,
+        workspace.id,
+        channelId,
+        sender,
+        sender,
+        { message: { ...sealedBody(text), idempotencyKey: crypto.randomUUID() }, mode: 'direct' },
+        { now: NOW }
+      )
+    const ownerTrigger = await post(owner, 'owner asks')
+    const coworkerTrigger = await post(coworker, 'coworker asks')
+    const ownerTurn = await claimAddressedTurn(
+      connection.db,
+      workspace.id,
+      owner,
+      claimInput(channelId, ownerTrigger.id, agent.id, owner),
+      { now: NOW }
+    )
+    const coworkerTurn = await claimAddressedTurn(
+      connection.db,
+      workspace.id,
+      coworker,
+      claimInput(channelId, coworkerTrigger.id, agent.id, coworker),
+      { now: NOW }
+    )
+    const states = async () =>
+      Object.fromEntries(
+        (await loadAddressedTurns(connection.db, workspace.id, channelId)).map((turn) => [
+          turn.id,
+          turn.state,
+        ])
+      )
+    // The coworker steering retires only the coworker's own turn.
+    expect(await supersedeAddressedTurns(connection.db, workspace.id, channelId, coworker)).toBe(1)
+    expect(await states()).toEqual({
+      [coworkerTurn.turn.id]: 'superseded',
+      [ownerTurn.turn.id]: 'claimed',
+    })
+    // A post through the product path by the coworker leaves the owner's turn alone too.
+    await post(coworker, 'follow-up from the coworker')
+    expect((await states())[ownerTurn.turn.id]).toBe('claimed')
+    // The owner's own new message retires the owner's turn.
+    await post(owner, 'owner changes their mind')
+    expect((await states())[ownerTurn.turn.id]).toBe('superseded')
   })
 
   T('human input supersedes stale claims; reconnect replays live work in order', async () => {

@@ -1,6 +1,8 @@
 import type { ApiModelChoice } from '@adea-ai/api-client/model-connections'
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 
+import type { ComposerSubmission } from './message-composer'
+
 /** The composer's channel id until the conversation exists; it also names the draft. */
 export const NEW_CONVERSATION_DRAFT = 'new-conversation'
 
@@ -81,6 +83,36 @@ export function newConversationAgents(agents: readonly AgentSummary[]): readonly
       (left, right) =>
         Number(right.isWorkspaceLead === true) - Number(left.isWorkspaceLead === true)
     )
+}
+
+/**
+ * Who else can join a new group on this machine: its active Agents, and of those that live with a
+ * provider only one whose provider can take part in a group and that is still linked.
+ */
+export function newConversationGroupAgents(
+  agents: readonly AgentSummary[]
+): readonly AgentSummary[] {
+  return agents.filter(
+    (agent) =>
+      !agent.external || (agent.external.groups === true && agent.external.state !== 'revoked')
+  )
+}
+
+/** A new group's opening message, addressing every Agent in the group as @mentions do. */
+export function groupStartSubmission(
+  submission: ComposerSubmission,
+  agentIds: readonly string[]
+): ComposerSubmission {
+  const mentioned = submission.mentions.flatMap((mention) =>
+    mention.kind === 'agent' ? [mention.agentId] : []
+  )
+  return {
+    ...submission,
+    mentions: [...new Set([...agentIds, ...mentioned])].map((agentId) => ({
+      kind: 'agent' as const,
+      agentId,
+    })),
+  }
 }
 
 /** A model choice as one menu id, so a radio group can hold it. */

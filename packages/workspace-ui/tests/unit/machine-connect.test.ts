@@ -206,6 +206,65 @@ test("the workspace's Octy host on Adea wins over this page's last choice, for e
   expect(off.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
 })
 
+test("a member's group turns run on a machine they paired, never on the workspace's Octy host", async () => {
+  // Adea lists a plain member only their own machines (#388); the Octy host is the owner's desk.
+  const host = client([laptop], [], primaryDeviceId)
+  const connected = await connectMachine({
+    client: host.client,
+    workspaceId: 'workspace',
+    canManage: async () => false,
+    canInvoke: async () => false,
+    session: session('approved'),
+  })
+  expect(connected.choice).toMatchObject({
+    reason: 'own_machine',
+    machine: { deviceId: laptopDeviceId, runtimeNodeId: 'node-2' },
+  })
+  expect(host.routed).toEqual([
+    'content:workspace',
+    'models:workspace',
+    'leads:workspace',
+    'events:workspace:function:function',
+  ])
+})
+
+test('a member with no machine of their own runs nothing, and is told to connect one', async () => {
+  const host = client([], [], primaryDeviceId)
+  expect(
+    await connectMachine({
+      client: host.client,
+      workspaceId: 'workspace',
+      canManage: async () => false,
+      canInvoke: async () => false,
+      session: session('approved'),
+    })
+  ).toMatchObject({ historyOpens: true, choice: { machine: null, reason: 'no_own_machine' } })
+  expect(host.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
+})
+
+test('an owner, or a person whose role cannot be read, keeps the Octy host', async () => {
+  for (const canInvoke of [
+    async () => true,
+    async () => undefined,
+    async () => {
+      throw new Error('members unavailable')
+    },
+  ]) {
+    const host = client([paired, laptop], [], primaryDeviceId)
+    expect(
+      (
+        await connectMachine({
+          client: host.client,
+          workspaceId: 'workspace',
+          canManage: async () => true,
+          canInvoke,
+          session: session('approved'),
+        })
+      ).choice
+    ).toMatchObject({ reason: 'chosen', machine: { deviceId: primaryDeviceId } })
+  }
+})
+
 test('a removed chosen machine runs no turns, and no other machine stands in', async () => {
   const host = client([paired, { ...laptop, pairingState: 'revoked' }])
   const chosen = await connectMachine({

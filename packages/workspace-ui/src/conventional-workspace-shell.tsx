@@ -337,17 +337,22 @@ export function ConventionalWorkspaceShell(props: {
     { defer: true }
   )
   const startConversation = async (start: NewConversationStart) => {
-    const channel = await controller.startAgentTopic(start.agentId, {
-      // The composer keeps one key per unchanged message, so a retry after a lost answer reuses it
-      // and cannot open a second conversation.
-      requestId: `topic:${start.submission.idempotencyKey}`,
-      // An Agent's first conversation is its main one, listed under its name and reopened by Open
-      // chat; later ones are topics named after their first message.
-      title: agentChatChannel(controller.channels, start.agentId)
-        ? newConversationTitle(start.submission.bodyText)
-        : DEFAULT_DIRECT_TITLE,
-      ...(start.projectId ? { projectId: start.projectId } : {}),
-    })
+    const channel = start.groupAgentIds
+      ? await controller.startGroup(start.groupAgentIds, {
+          requestId: `group:${start.submission.idempotencyKey}`,
+          title: newConversationTitle(start.submission.bodyText),
+        })
+      : await controller.startAgentTopic(start.agentId, {
+          // The composer keeps one key per unchanged message, so a retry after a lost answer reuses it
+          // and cannot open a second conversation.
+          requestId: `topic:${start.submission.idempotencyKey}`,
+          // An Agent's first conversation is its main one, listed under its name and reopened by Open
+          // chat; later ones are topics named after their first message.
+          title: agentChatChannel(controller.channels, start.agentId)
+            ? newConversationTitle(start.submission.bodyText)
+            : DEFAULT_DIRECT_TITLE,
+          ...(start.projectId ? { projectId: start.projectId } : {}),
+        })
     // Nothing returned means the workspace changed while the topic was created: the draft now
     // shown belongs to the new workspace, so it is left alone. Only the text that was sent is
     // cleared; anything typed since stays.

@@ -116,6 +116,7 @@ const DirectConversationAddPeople = lazy(() =>
 )
 import { recipientsSubmissionContext } from './recipients-submission-context'
 import type { GroupAddressing } from './group-addressing'
+import { groupAddressedAgentIds, groupMentionAgents, groupMessageFields } from './group-mentions'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { PrivateContentResolver } from './platform'
 import { AgentStatusBadge } from './agent-status'
@@ -366,9 +367,10 @@ export function ConversationSurface(props: {
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
   const isActiveGroup = () =>
     props.channel?.kind === 'group' && props.channel.lifecycleState === 'active'
-  // A group addresses Agents by its recipient picker, not by @name. An accessor rather than a
-  // conditional prop: the composer reads it while sending, outside any root.
-  const mentionAgents = () => (isActiveGroup() ? [] : props.agents)
+  // A group's @ list offers its own Agents; picking one addresses it, like the recipient picker.
+  // An accessor rather than a conditional prop: the composer reads it while sending, outside any root.
+  const mentionAgents = () =>
+    isActiveGroup() ? groupMentionAgents(props.channel, props.agents) : props.agents
   // A direct conversation becomes a group by adding people or Agents to it, from its header. One
   // filed in a project stays in it as a group.
   const canAddPeople = () => canAddPeopleToConversation(props.channel)
@@ -809,9 +811,16 @@ export function ConversationSurface(props: {
     const submittedWorkspaceId = props.workspaceId
     const submittedChannelId = props.channel?.id
     const submittedAudienceEpoch = audienceEpoch()
-    // Who a group message addresses is chosen explicitly and resolved by identity, never by typed name.
+    // Who a group message addresses is chosen explicitly and resolved by identity, never by typed
+    // name: the picker's Agents, then the group's Agents picked from the @ list.
     const groupAddressing = isActiveGroup() ? addressing() : undefined
-    const addressedAgentIds = groupAddressing?.recipients() ?? []
+    const addressedAgentIds = isActiveGroup()
+      ? groupAddressedAgentIds(
+          props.channel,
+          groupAddressing?.recipients() ?? [],
+          submission.mentions
+        )
+      : []
     const stillCurrent = () =>
       props.client === submittedClient &&
       modelRequestClient === submittedClient &&
@@ -882,21 +891,7 @@ export function ConversationSurface(props: {
         groupAddressing && choices.payer ? { fundingSource: choices.payer } : undefined
       const created = await createMessage.mutateAsync({
         ...submission,
-        ...(isActiveGroup()
-          ? {
-              mentions: [],
-              ...(addressedAgentIds.length
-                ? {
-                    groupAddressRequest: {
-                      schemaVersion: 'group-address/v1' as const,
-                      agentIds: addressedAgentIds,
-                      // Retained with the request, so a retry after a reload keeps the payer.
-                      ...(groupPayer ? { requestedPayer: groupPayer } : {}),
-                    },
-                  }
-                : {}),
-            }
-          : {}),
+        ...(isActiveGroup() ? groupMessageFields(addressedAgentIds, groupPayer) : {}),
         ...(newTurn ? { leadTurn: true as const } : {}),
         ...(requestedModelSelections ? { requestedModelSelections } : {}),
         ...(requestedPayer ? { requestedPayer } : {}),
@@ -1139,6 +1134,7 @@ export function ConversationSurface(props: {
                         currentUserId={props.currentUserId}
                         latestSequence={latestRootSequence()}
                         onReady={setAddressing}
+                        onTimelineChange={() => void messageQuery.refetch()}
                         workspaceId={props.workspaceId}
                       />
                       <Show when={addressing()}>
@@ -1150,6 +1146,9 @@ export function ConversationSurface(props: {
               </div>
               <MessageComposer
                 agents={mentionAgents()}
+                onMention={(agent) => {
+                  if (isActiveGroup()) addressing()?.addRecipient(agent.id)
+                }}
                 artifacts={props.artifacts}
                 artifactPager={artifactPager}
                 channelId={openChannelId()}

@@ -1766,6 +1766,15 @@ export function useCreateDirectTopicMutation(
     channelMutationOptions.directTopic(client, useQueryClient(), resolveAccessor(workspaceId))
   )
 }
+/** Starts a group conversation with the chosen people and Agents. */
+export function useCreateGroupMutation(
+  client: AgentHqApiClient,
+  workspaceId: MaybeAccessor<string>
+) {
+  return useMutation(() =>
+    channelMutationOptions.group(client, useQueryClient(), resolveAccessor(workspaceId))
+  )
+}
 /** Re-reads the channel list and details, for a caller that learned its copy of a group is stale. */
 export function useRefreshChannels(workspaceId: MaybeAccessor<string>) {
   const queryClient = useQueryClient()

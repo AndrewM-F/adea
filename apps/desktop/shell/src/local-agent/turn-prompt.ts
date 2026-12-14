@@ -22,11 +22,24 @@ export type TurnPromptAgent = Readonly<{
 export type TurnPromptMessage = Readonly<{
   /** `person`, or the agent's own earlier answers and its children's conclusions. */
   author: 'person' | 'agent'
+  /** In a group, who said it by display name, since several agents answer there. */
+  authorName?: string
   text: string
+}>
+
+/** A group conversation the turn is taken in: several agents, and only the addressed ones answer. */
+export type TurnPromptGroup = Readonly<{
+  title: string
+  /** The group's agents by name, the turn's own agent included. */
+  agents: readonly string[]
+  /** The agents the person's message is for, by name. */
+  addressed: readonly string[]
 }>
 
 export type TurnPromptInput = Readonly<{
   agent: TurnPromptAgent
+  /** Set when the turn is one agent's in a group. */
+  group?: TurnPromptGroup
   conversationTitle: string
   /** What the agent keeps across its conversations, oldest first. */
   memory: readonly string[]
@@ -47,32 +60,15 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
  */
 export function composeTurnPrompt(input: TurnPromptInput): string {
   const sections = agentSections(input.agent, input.memory)
-  const name = oneLine(input.agent.name) || 'Agent'
-
-  // Newest first until the budget is spent, then shown oldest first.
-  const kept: string[] = []
-  let historyChars = 0
-  let index = input.history.length - 1
-  for (; index >= 0; index--) {
-    const message = input.history[index]!
-    const text = clip(message.text.trim(), TURN_HISTORY_MESSAGE_MAX_CHARS)
-    if (!text) continue
-    const line = `${message.author === 'person' ? 'Person' : name}: ${text}`
-    if (historyChars + line.length > TURN_HISTORY_MAX_CHARS) break
-    kept.push(line)
-    historyChars += line.length + 2
-  }
-  const omitted = index + 1
-  if (kept.length)
-    sections.push(
-      [
-        `This conversation ("${oneLine(input.conversationTitle) || 'Conversation'}") so far, oldest first${
-          omitted ? `; ${omitted} earlier messages not shown` : ''
-        }:`,
-        '',
-        kept.toReversed().join('\n\n'),
-      ].join('\n')
-    )
+  if (input.group) sections.push(groupSection(input.agent, input.group))
+  const transcript = historySection(
+    input.agent,
+    input.history,
+    `This ${input.group ? 'group conversation' : 'conversation'} ("${
+      oneLine(input.conversationTitle) || 'Conversation'
+    }") so far, oldest first`
+  )
+  if (transcript) sections.push(transcript)
 
   if (!sections.length) return input.message
   return [
@@ -84,6 +80,76 @@ export function composeTurnPrompt(input: TurnPromptInput): string {
     '',
     input.message,
   ].join('\n')
+}
+
+/** Earlier messages, newest first until the budget is spent, then shown oldest first. */
+function historySection(
+  agent: TurnPromptAgent,
+  history: readonly TurnPromptMessage[],
+  heading: string
+): string | undefined {
+  const name = oneLine(agent.name) || 'Agent'
+  const kept: string[] = []
+  let historyChars = 0
+  let index = history.length - 1
+  for (; index >= 0; index--) {
+    const message = history[index]!
+    const text = clip(message.text.trim(), TURN_HISTORY_MESSAGE_MAX_CHARS)
+    if (!text) continue
+    const author =
+      (message.authorName && oneLine(message.authorName)) ||
+      (message.author === 'person' ? 'Person' : name)
+    const line = `${author}: ${text}`
+    if (historyChars + line.length > TURN_HISTORY_MAX_CHARS) break
+    kept.push(line)
+    historyChars += line.length + 2
+  }
+  const omitted = index + 1
+  if (!kept.length) return undefined
+  return [
+    `${heading}${omitted ? `; ${omitted} earlier messages not shown` : ''}:`,
+    '',
+    kept.toReversed().join('\n\n'),
+  ].join('\n')
+}
+
+/** Where a group turn is taken: who is there, and that only the addressed agent answers, as itself. */
+function groupSection(agent: TurnPromptAgent, group: TurnPromptGroup): string {
+  const name = oneLine(agent.name) || 'Agent'
+  const names = (list: readonly string[]) => list.map((entry) => oneLine(entry)).join(', ')
+  return [
+    `You are ${name}, one of the agents in the group conversation "${
+      oneLine(group.title) || 'Group'
+    }". In it: Person (the owner of this workspace), ${names(group.agents)}.`,
+    `The person's new message is addressed to: ${names(group.addressed)}. Answer only as ${name}, ` +
+      'for yourself. Do not answer for the other agents or speak in their name; they answer on ' +
+      'their own. Each earlier message is labelled with who said it.',
+  ].join('\n')
+}
+
+/**
+ * A group turn's context for a host that keeps each conversation's session: where the agent is, and
+ * what was said in the group since its last turn there (its session already holds what came before,
+ * and its own answers). Composed for every turn, since the group moves on between them.
+ */
+export function composeGroupContext(
+  input: Readonly<{
+    agent: TurnPromptAgent
+    group: TurnPromptGroup
+    /** The group's messages since the agent's last turn in it, oldest first, without the new one. */
+    since: readonly TurnPromptMessage[]
+    /** Whether the agent took an earlier turn in this group. */
+    returning: boolean
+  }>
+): string {
+  const transcript = historySection(
+    input.agent,
+    input.since,
+    input.returning
+      ? 'What was said in the group since your last turn in it, oldest first'
+      : `The group conversation ("${oneLine(input.group.title) || 'Group'}") so far, oldest first`
+  )
+  return [groupSection(input.agent, input.group), ...(transcript ? [transcript] : [])].join('\n\n')
 }
 
 /** The agent's own sections: who it is (a named agent) and what it keeps, oldest first. */
