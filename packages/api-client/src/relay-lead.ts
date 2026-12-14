@@ -265,6 +265,8 @@ export type LeadQuestionAnswerResult = Readonly<{
   runtimeSessionId: string
   requestedTarget?: Record<string, unknown>
   observedTarget?: Record<string, unknown>
+  conversationProjectId?: string
+  conversationRef?: string
   questionSchemaVersion: 'pi-lead-question-answer/v1'
   requestId: string
   /** The `question.requested` event the answer resolved. */
@@ -338,6 +340,8 @@ export type LeadApprovalAnswerResult = Readonly<{
   runtimeSessionId: string
   requestedTarget?: Record<string, unknown>
   observedTarget?: Record<string, unknown>
+  conversationProjectId?: string
+  conversationRef?: string
   approvalSchemaVersion: 'pi-lead-approval-answer/v1'
   approvalId: string
   decisionId: string
@@ -1044,6 +1048,28 @@ const RECEIPT_KEYS = [
   'attemptId',
   'runtimeSessionId',
 ]
+const OPTIONAL_LEAD_ANSWER_KEYS = [
+  'requestedTarget',
+  'observedTarget',
+  'conversationProjectId',
+  'conversationRef',
+] as const
+
+function validateLeadAnswerMetadata(
+  data: Record<string, unknown>,
+  rejectMetadata: (reason: string) => never
+): void {
+  for (const key of ['requestedTarget', 'observedTarget'])
+    if (key in data && !isRecord(data[key])) rejectMetadata(key)
+  for (const [key, format] of [
+    ['conversationProjectId', CONVERSATION_PROJECT_ID],
+    ['conversationRef', CONVERSATION_REF],
+  ] as const) {
+    const value = data[key]
+    if (key in data && (typeof value !== 'string' || !format.test(value))) rejectMetadata(key)
+  }
+}
+
 const QUESTION_ANSWER_KEYS = [
   ...RECEIPT_KEYS,
   'questionSchemaVersion',
@@ -1065,7 +1091,7 @@ export function decodeLeadQuestionAnswerResult(
   issuedAt: string
 ): LeadQuestionAnswerResult {
   if (!isRecord(data)) return invalidAnswerResult('data')
-  const optional = ['requestedTarget', 'observedTarget'].filter((key) => key in data)
+  const optional = OPTIONAL_LEAD_ANSWER_KEYS.filter((key) => key in data)
   if (!exactlyKeys(data, [...QUESTION_ANSWER_KEYS, ...optional])) invalidAnswerResult('keys')
   if (data.schemaVersion !== 'pi-lead-dispatch/v1') invalidAnswerResult('schemaVersion')
   if (data.questionSchemaVersion !== QUESTION_ANSWER_SCHEMA_VERSION)
@@ -1074,7 +1100,7 @@ export function decodeLeadQuestionAnswerResult(
   if (data.requestId !== request.requestId) invalidAnswerResult('requestId')
   for (const key of ['intentId', 'executionId', 'attemptId', 'runtimeSessionId', 'requestEventId'])
     if (typeof data[key] !== 'string' || !data[key]) invalidAnswerResult(key)
-  for (const key of optional) if (!isRecord(data[key])) invalidAnswerResult(key)
+  validateLeadAnswerMetadata(data, invalidAnswerResult)
   if (typeof data.outcome !== 'string' || !QUESTION_OUTCOMES.has(data.outcome))
     invalidAnswerResult('outcome')
   if (typeof data.state !== 'string' || !EXECUTION_STATES.has(data.state))
@@ -1113,7 +1139,7 @@ export function decodeLeadApprovalAnswerResult(
   issuedAt: string
 ): LeadApprovalAnswerResult {
   if (!isRecord(data)) return invalidApprovalResult('data')
-  const optional = ['requestedTarget', 'observedTarget'].filter((key) => key in data)
+  const optional = OPTIONAL_LEAD_ANSWER_KEYS.filter((key) => key in data)
   if (!exactlyKeys(data, [...APPROVAL_ANSWER_KEYS, ...optional])) invalidApprovalResult('keys')
   if (data.schemaVersion !== 'pi-lead-dispatch/v1') invalidApprovalResult('schemaVersion')
   if (data.approvalSchemaVersion !== APPROVAL_ANSWER_SCHEMA_VERSION)
@@ -1124,7 +1150,7 @@ export function decodeLeadApprovalAnswerResult(
   if (data.decision !== request.decision) invalidApprovalResult('decision')
   for (const key of ['intentId', 'executionId', 'attemptId', 'runtimeSessionId', 'requestEventId'])
     if (typeof data[key] !== 'string' || !data[key]) invalidApprovalResult(key)
-  for (const key of optional) if (!isRecord(data[key])) invalidApprovalResult(key)
+  validateLeadAnswerMetadata(data, invalidApprovalResult)
   if (data.outcome !== 'decided' && data.outcome !== 'already_decided')
     invalidApprovalResult('outcome')
   if (typeof data.state !== 'string' || !EXECUTION_STATES.has(data.state))

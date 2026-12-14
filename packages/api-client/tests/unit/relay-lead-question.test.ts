@@ -271,6 +271,19 @@ test('answers that do not fit the question are refused before anything is sealed
   expect(seen).toHaveLength(1)
 })
 
+test('a question receipt accepts the host relay conversation metadata', async () => {
+  const conversationRef = `conv_${'a'.repeat(64)}`
+  const conversationProjectId = 'project-1'
+  const { lead } = await setup([
+    { status: 200, data: { ...answered, conversationRef, conversationProjectId } },
+  ])
+  expect(await lead.answerQuestion({ dispatchId, messageId, requestId, answers })).toMatchObject({
+    conversationRef,
+    conversationProjectId,
+    outcome: 'answered',
+  })
+})
+
 test("the machine's account is read strictly and never carries the answers", async () => {
   const bad = [
     { ...answered, answers },
@@ -283,6 +296,8 @@ test("the machine's account is read strictly and never carries the answers", asy
     { ...answered, requestEventId: '' },
     { ...answered, schemaVersion: 'pi-lead-dispatch/v2' },
     { ...answered, observedTarget: 'x' },
+    { ...answered, conversationRef: 'conv_short' },
+    { ...answered, conversationProjectId: 'not a project id' },
   ]
   for (const data of bad) {
     const { lead } = await setup([{ status: 200, data }])

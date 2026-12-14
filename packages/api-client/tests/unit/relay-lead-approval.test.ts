@@ -131,6 +131,34 @@ test('a malformed request is refused unsent', async () => {
   expect(seen).toHaveLength(0)
 })
 
+test('an approval receipt accepts only valid host relay conversation metadata', async () => {
+  const conversationRef = `conv_${'a'.repeat(64)}`
+  const conversationProjectId = 'project-1'
+  const { lead } = setup([
+    {
+      status: 200,
+      data: (payload) => decided(payload, { conversationRef, conversationProjectId }),
+    },
+  ])
+  expect(await lead.answerApproval(request)).toMatchObject({
+    conversationRef,
+    conversationProjectId,
+    decision: 'approve',
+  })
+  for (const invalid of [
+    { conversationRef: 12 },
+    { conversationProjectId: '' },
+    { conversationRef, unexpected: 'not a receipt field' },
+  ]) {
+    const { lead: invalidLead } = setup([
+      { status: 200, data: (payload) => decided(payload, invalid) },
+    ])
+    await expect(invalidLead.answerApproval(request)).rejects.toMatchObject({
+      code: 'LEAD_APPROVAL_ANSWER_RESPONSE_INVALID',
+    })
+  }
+})
+
 test('an answer for another decision is refused', async () => {
   for (const overrides of [
     { decision: 'deny' },
