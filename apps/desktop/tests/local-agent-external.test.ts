@@ -1,0 +1,359 @@
+// #387: an agent that lives with a provider, chatted with from this machine through Adea's relay.
+// The relay here is a fake that keeps what the real one keeps (claim hashes, sealed replies); the
+// provider is a fake Grok routine webhook.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  sealExternalAgentReply,
+  sha256Hex,
+  type ExternalAgentProvider,
+} from '@adea-ai/api-client/external-agents'
+
+import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import { createDeviceLocalAgent } from '../shell/src/local-agent'
+import type { ExternalAgentCloud } from '../shell/src/local-agent/external-agents'
+
+const dirs: string[] = []
+const stops: (() => void)[] = []
+afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const WORKSPACE = 'wrk_personal'
+const base = `/v1/workspaces/${WORKSPACE}`
+const CONNECTION = '0f3f6f8e-6a8c-4a51-9d55-2d1f4b7c9a10'
+
+type FakeDelivery = { key: string; purpose: string; claimDigest: string; state: string }
+type FakeReply = {
+  id: string
+  deliveryKey: string
+  replyId: string
+  sealed: unknown
+  late: boolean
+}
+
+/** Adea's relay, as far as the device sees it. */
+function fakeRelay() {
+  const relay = {
+    signedIn: true,
+    recipientKey: '',
+    revoked: false,
+    deliveries: new Map<string, FakeDelivery>(),
+    replies: [] as FakeReply[],
+    acknowledged: [] as string[],
+    calls: [] as string[],
+  }
+  const cloud: ExternalAgentCloud = async (method, path, body) => {
+    relay.calls.push(`${method} ${path}`)
+    const input = (body ?? {}) as Record<string, any>
+    if (method === 'POST' && path === '/api/v1/account/external-agents') {
+      relay.recipientKey = input.recipientKey
+      return {
+        status: 201,
+        body: {
+          connection: { id: CONNECTION, provider: input.provider, state: 'pending' },
+          token: `xat_${'t'.repeat(43)}`,
+          mcpUrl: 'https://adea.test/api/mcp/external-agents',
+        },
+      }
+    }
+    const prefix = `/api/v1/account/external-agents/${CONNECTION}`
+    if (relay.revoked && method !== 'DELETE') return { status: 404, body: { code: 'not_found' } }
+    if (method === 'DELETE' && path === prefix) {
+      relay.revoked = true
+      return { status: 200, body: { connection: { id: CONNECTION, state: 'revoked' } } }
+    }
+    if (method === 'POST' && path === `${prefix}/deliveries`) {
+      const known = relay.deliveries.get(input.deliveryKey)
+      if (known && known.claimDigest !== input.claimDigest) return { status: 409, body: {} }
+      relay.deliveries.set(input.deliveryKey, {
+        key: input.deliveryKey,
+        purpose: input.purpose,
+        claimDigest: input.claimDigest,
+        state: known?.state ?? 'queued',
+      })
+      return { status: 200, body: { delivery: {} } }
+    }
+    if (method === 'POST' && path.startsWith(`${prefix}/deliveries/`)) {
+      const key = decodeURIComponent(path.slice(`${prefix}/deliveries/`.length))
+      relay.deliveries.get(key)!.state = input.state
+      return { status: 200, body: { delivery: {} } }
+    }
+    if (method === 'GET' && path === `${prefix}/replies`)
+      return { status: 200, body: { replies: relay.replies } }
+    if (method === 'POST' && path === `${prefix}/replies/ack`) {
+      relay.acknowledged.push(...input.replyIds)
+      relay.replies = relay.replies.filter((reply) => !input.replyIds.includes(reply.id))
+      return { status: 200, body: { removed: input.replyIds.length } }
+    }
+    return { status: 404, body: {} }
+  }
+  /** The agent calls `reply` with the claim it was handed: the relay seals it to the device. */
+  async function answer(claim: string, text: string, replyId: string, late = false) {
+    const digest = await sha256Hex(claim)
+    const delivery = [...relay.deliveries.values()].find((entry) => entry.claimDigest === digest)
+    if (!delivery) throw new Error('claim_unknown')
+    delivery.state = 'answered'
+    relay.replies.push({
+      id: crypto.randomUUID(),
+      deliveryKey: delivery.key,
+      replyId,
+      late,
+      sealed: await sealExternalAgentReply({
+        recipientKey: relay.recipientKey,
+        connectionId: CONNECTION,
+        deliveryKey: delivery.key,
+        reply: {
+          schemaVersion: 'external-agent-reply/v1',
+          text,
+          replyId,
+          receivedAt: new Date().toISOString(),
+        },
+      }),
+    })
+  }
+  return { relay, cloud, answer }
+}
+
+/** A Grok routine's webhook: what it was sent, and how it answers. */
+function fakeWebhook() {
+  const hook = {
+    status: 200,
+    received: [] as { authorization: string | null; body: any }[],
+  }
+  const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+    expect(String(url)).toBe('https://grok.test/routines/abc/webhook')
+    hook.received.push({
+      authorization: new Headers(init?.headers).get('authorization'),
+      body: JSON.parse(String(init?.body)),
+    })
+    return new Response('{}', { status: hook.status })
+  }) as typeof fetch
+  return { hook, fetchImpl }
+}
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'local-agent-external-'))
+  dirs.push(dir)
+  const { relay, cloud, answer } = fakeRelay()
+  const { hook, fetchImpl } = fakeWebhook()
+  const credentialStore = createInMemoryVaultKeyStore()
+  const realFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  stops.push(() => {
+    globalThis.fetch = realFetch
+  })
+  const local = createDeviceLocalAgent({
+    dataDir: dir,
+    credentialStore,
+    host: () => undefined,
+    externalAgentCloud: () => (relay.signedIn ? cloud : undefined),
+  })
+  stops.push(() => local.externalAgents?.stop())
+  const call = async (method: string, path: string, body?: unknown) => {
+    const result = await local.request({
+      method,
+      path: `${base}${path}`,
+      ...(body === undefined ? {} : { body }),
+    })
+    if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
+    return result as { handled: true; status: number; body: any }
+  }
+  const settle = async () => {
+    await local.externalAgents!.tick()
+    await local.externalAgents!.tick()
+  }
+  return { local, call, settle, relay, answer, hook, credentialStore }
+}
+
+async function linkedGrok(
+  context: ReturnType<typeof setup>,
+  provider: ExternalAgentProvider = 'grok_bot'
+) {
+  const created = await context.call('POST', '/external-agents', {
+    provider,
+    label: 'Research Bot',
+  })
+  expect(created.status).toBe(201)
+  return created.body
+}
+
+describe('connecting an agent that lives with a provider', () => {
+  test('links a Grok Bot, shows its connector once, and reads ready only after a real round trip', async () => {
+    const context = setup()
+    const created = await linkedGrok(context)
+    expect(created.connector).toEqual({
+      url: 'https://adea.test/api/mcp/external-agents',
+      token: `xat_${'t'.repeat(43)}`,
+    })
+    expect(created.agent).toMatchObject({
+      name: 'Research Bot',
+      keepsMemory: false,
+      external: { provider: 'grok_bot', state: 'pending', webhookSet: false, sharedContext: true },
+    })
+    // The reply key went to the keychain; the relay holds only its public half.
+    expect(
+      context.credentialStore.get('com.adea.desktop.external-agents', `${CONNECTION}:reply-key`)
+    ).toBeDefined()
+    expect(context.relay.recipientKey).toMatch(/^[A-Za-z0-9_-]{43}$/)
+
+    const agentId = created.agent.id
+    expect(
+      (
+        await context.call('POST', `/external-agents/${agentId}/webhook`, {
+          url: 'http://x',
+          key: 'k',
+        })
+      ).status
+    ).toBe(400)
+    const saved = await context.call('POST', `/external-agents/${agentId}/webhook`, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    expect(saved.body.link).toMatchObject({ state: 'pending', webhookSet: true })
+    await context.settle()
+    // The ping went to the routine with its key and a claim, and Adea recorded only the claim's hash.
+    expect(context.hook.received).toHaveLength(1)
+    const ping = context.hook.received[0]!
+    expect(ping.authorization).toBe('Bearer routine-key')
+    expect(ping.body).toMatchObject({ from: 'adea', kind: 'ping' })
+    expect(ping.body.claim).toMatch(/^xac_/)
+    const [recorded] = [...context.relay.deliveries.values()]
+    expect(recorded!.claimDigest).toBe(await sha256Hex(ping.body.claim))
+    expect(recorded!.state).toBe('sent')
+    // Sent is not answered: still pending.
+    expect((await context.call('GET', `/external-agents/${agentId}`)).body.link.state).toBe(
+      'pending'
+    )
+
+    await context.answer(ping.body.claim, 'pong', 'r-ping')
+    await context.settle()
+    expect((await context.call('GET', `/external-agents/${agentId}`)).body.link.state).toBe('ready')
+    expect(context.relay.replies).toHaveLength(0)
+    expect(context.relay.acknowledged).toHaveLength(1)
+  })
+
+  test('is refused signed out, since replies come back through Adea', async () => {
+    const context = setup()
+    context.relay.signedIn = false
+    const refused = await context.call('POST', '/external-agents', {
+      provider: 'grok_bot',
+      label: 'Bot',
+    })
+    expect(refused).toMatchObject({ status: 409, body: { code: 'sign_in_required' } })
+    expect(
+      (await context.call('POST', '/external-agents', { provider: 'meta_muse', label: 'x' })).status
+    ).toBe(400)
+  })
+})
+
+describe('chatting with a linked agent', () => {
+  async function readyChat(context: ReturnType<typeof setup>) {
+    const created = await linkedGrok(context)
+    const agentId = created.agent.id
+    await context.call('POST', `/external-agents/${agentId}/webhook`, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    await context.settle()
+    await context.answer(context.hook.received[0]!.body.claim, 'pong', 'r-ping')
+    await context.settle()
+    const channel = (await context.call('POST', '/channels', { kind: 'direct_agent', agentId }))
+      .body.channel
+    return { agentId, channel }
+  }
+
+  async function post(
+    context: ReturnType<typeof setup>,
+    channelId: string,
+    id: string,
+    text: string
+  ) {
+    const bodySealed = await context.local.content.seal(id, 'prompt', text)
+    return context.call('POST', `/channels/${channelId}/messages`, {
+      messageId: id,
+      bodySealed,
+      leadTurn: true,
+    })
+  }
+
+  test('a message goes to the provider, not this machine, and its answer lands as the agent', async () => {
+    const context = setup()
+    const { agentId, channel } = await readyChat(context)
+    const posted = await post(context, channel.id, 'msg-1', 'What changed this week?')
+    expect(posted.status).toBe(201)
+    expect(posted.body.leadTurn).toBeUndefined()
+    expect(posted.body.externalDelivery).toMatchObject({ messageId: 'msg-1', state: 'queued' })
+    await context.settle()
+    const sent = context.hook.received[1]!.body
+    expect(sent).toMatchObject({
+      kind: 'message',
+      messageId: 'msg-1',
+      text: 'What changed this week?',
+    })
+    expect(sent.conversationRef).toMatch(/^conv_[a-f0-9]{64}$/)
+    let deliveries = (await context.call('GET', `/channels/${channel.id}/external-deliveries`)).body
+      .deliveries
+    expect(deliveries[0]).toMatchObject({ messageId: 'msg-1', state: 'sent' })
+
+    await context.answer(sent.claim, 'Two releases shipped.', 'r-1', true)
+    await context.answer(sent.claim, 'Two releases shipped.', 'r-1', true)
+    await context.settle()
+    const messages = (await context.call('GET', `/channels/${channel.id}/messages?limit=10`)).body
+      .messages
+    // The same reply id twice is one message.
+    expect(messages).toHaveLength(2)
+    expect(messages[1].sender).toEqual({ kind: 'agent', agentId })
+    expect(messages[1].replyToMessageId).toBe('msg-1')
+    expect(await context.local.content.open(messages[1].bodySealed)).toBe('Two releases shipped.')
+    deliveries = (await context.call('GET', `/channels/${channel.id}/external-deliveries`)).body
+      .deliveries
+    expect(deliveries[0]).toMatchObject({ state: 'answered', late: true })
+
+    // The next message carries the chat so far, since the provider keeps one memory for all chats.
+    await post(context, channel.id, 'msg-2', 'And next week?')
+    await context.settle()
+    expect(context.hook.received[2]!.body.recentHistory).toEqual([
+      { role: 'person', text: 'What changed this week?' },
+      { role: 'agent', text: 'Two releases shipped.' },
+    ])
+  })
+
+  test('a refused or rate-limited webhook fails the message with its reason, once', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    context.hook.status = 429
+    await post(context, channel.id, 'msg-1', 'hi')
+    await context.settle()
+    const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+      .body.deliveries
+    expect(delivery).toMatchObject({ state: 'failed', failureCode: 'RATE_LIMITED' })
+    expect(context.relay.deliveries.get('msg-1')!.state).toBe('failed')
+    expect(context.hook.received).toHaveLength(2)
+  })
+
+  test('unlinking stops replies and new messages, and keeps the chat', async () => {
+    const context = setup()
+    const { agentId, channel } = await readyChat(context)
+    await post(context, channel.id, 'msg-1', 'hi')
+    await context.settle()
+    const revoked = await context.call('DELETE', `/external-agents/${agentId}`)
+    expect(revoked.body.link.state).toBe('revoked')
+    expect(
+      context.credentialStore.get('com.adea.desktop.external-agents', `${CONNECTION}:webhook`)
+    ).toBeUndefined()
+    const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+      .body.deliveries
+    expect(delivery.state).toBe('cancelled')
+    expect((await post(context, channel.id, 'msg-2', 'still there?')).body).toEqual({
+      code: 'external_agent_revoked',
+    })
+    expect(
+      (await context.call('GET', `/channels/${channel.id}/messages?limit=10`)).body.messages
+    ).toHaveLength(1)
+  })
+})

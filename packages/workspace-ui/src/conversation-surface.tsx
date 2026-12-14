@@ -83,6 +83,9 @@ import { machineSelection } from './machine-selection'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
 
+const ExternalAgentChatStatus = lazy(() =>
+  import('./external-agent-chat').then((module) => ({ default: module.ExternalAgentChatStatus }))
+)
 const LeadTurnControls = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnControls }))
 )
@@ -354,6 +357,8 @@ export function ConversationSurface(props: {
     }
   )
   const [leadReceipt, setLeadReceipt] = createSignal<ApiLeadTurnStatus | null>(null)
+  // Bumped by every message posted to an agent that lives with a provider, so its status follows it.
+  const [externalSent, setExternalSent] = createSignal(0)
   // The lead turn the controls show, so a follow-up typed while it runs joins its run (#386).
   const [shownLeadTurn, setShownLeadTurn] = createSignal<ApiLeadTurnStatus | null>(null)
   // Addressed turns exist only in an active group conversation. The controller that reads them loads
@@ -921,6 +926,7 @@ export function ConversationSurface(props: {
           groupPayer
         )
       if (!stillCurrent()) return { clearDraft: false }
+      if (directAgent()?.external) setExternalSent((count) => count + 1)
       if (created.leadTurn)
         setLeadReceipt({
           schemaVersion: 'adea-lead-turn/v1',
@@ -1061,7 +1067,38 @@ export function ConversationSurface(props: {
                     </AlertDescription>
                   </Alert>
                 </Show>
-                <Show when={isWorkspaceLeadConversation(channel(), directAgent())}>
+                <Show
+                  when={
+                    isWorkspaceLeadConversation(channel(), directAgent()) &&
+                    props.client &&
+                    directAgent()?.external
+                      ? { client: props.client, agent: directAgent()! }
+                      : undefined
+                  }
+                >
+                  {(external) => (
+                    <Loading fallback={null}>
+                      <ExternalAgentChatStatus
+                        client={external().client}
+                        workspaceId={props.workspaceId}
+                        channelId={openChannelId()}
+                        agent={
+                          external().agent as AgentSummary & {
+                            external: NonNullable<AgentSummary['external']>
+                          }
+                        }
+                        sentKey={externalSent()}
+                        onTimelineChange={() => void messageQuery.refetch()}
+                      />
+                    </Loading>
+                  )}
+                </Show>
+                <Show
+                  when={
+                    isWorkspaceLeadConversation(channel(), directAgent()) &&
+                    !directAgent()?.external
+                  }
+                >
                   <Show
                     when={
                       props.showWorkspaceMachinePicker ? props.machineApprovalReview : undefined

@@ -46,6 +46,13 @@ import {
   type ProjectConversationAccess,
 } from './project-conversations'
 import { localTaskRequest } from './tasks'
+import {
+  createExternalAgentRelay,
+  ExternalAgentRefusal,
+  isExternalAgentWebhook,
+  type ExternalAgentRelayOptions,
+} from './external-agents'
+import { isExternalAgentProvider } from '@adea-ai/api-client/external-agents'
 import { createHomeBackup, type DeviceHomeHistory } from './home-backup'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
 import {
@@ -116,6 +123,11 @@ export type LocalAgentOptions = Readonly<{
   deviceHomeHistory?: DeviceHomeHistory
   now?: () => Date
   fetchImpl?: typeof fetch
+  /**
+   * Agents that live with a provider (#387): Adea's relay as the signed-in person, and the OS
+   * credential store for each link's keys. Absent, no external agent can be linked here.
+   */
+  externalAgents?: Pick<ExternalAgentRelayOptions, 'cloud' | 'secrets' | 'log' | 'fetchImpl'>
 }>
 
 /** The directly paired machine that runs turns, when one is chosen (local-agent/direct-host.ts). */
@@ -282,6 +294,59 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const principalId = () => options.scope().pairing.relay.principalId
   const userId = () => principalId().replace(/^user:/, '')
   const leadAgentId = () => uuidFrom(`octy-lead:${localWorkspace()}`)
+
+  // ---- agents that live with a provider (#387) ------------------------------------------------
+  const external = options.externalAgents
+    ? createExternalAgentRelay({
+        ...options.externalAgents,
+        store,
+        now,
+        workspaceId: localWorkspace,
+        messageText: async (messageId) => {
+          const message = store.message(messageId)
+          return message?.bodySealed ? openedText(message.bodySealed) : undefined
+        },
+        history: async (channelId, messageId) => {
+          const message = store.message(messageId)
+          if (!message) return []
+          const page = store.listMessages(channelId, {
+            beforeSequence: message.sequence,
+            limit: TURN_HISTORY_MESSAGES,
+          })
+          const entries: { role: 'person' | 'agent'; text: string }[] = []
+          for (const entry of page.messages) {
+            if (entry.deleted || !entry.bodySealed) continue
+            const text = await openedText(entry.bodySealed)
+            if (text)
+              entries.push({ role: entry.sender.kind === 'agent' ? 'agent' : 'person', text })
+          }
+          return entries
+        },
+        appendReply: async (delivery, text, replyId) => {
+          if (!delivery.channelId) return
+          const key = `external-reply:${replyId}`
+          if (store.messageByKey(delivery.channelId, key)) return
+          const id = crypto.randomUUID()
+          const binding = { workspaceId: localWorkspace(), messageId: id, field: 'body' as const }
+          const sealed = await sealContent(await contentKey(localWorkspace(), CKV), binding, text)
+          const stamp = iso()
+          store.appendMessage({
+            id,
+            channelId: delivery.channelId,
+            sender: { kind: 'agent', agentId: delivery.agentId },
+            bodySealed: { ...binding, ...sealed },
+            bodyStatus: null,
+            mentions: [],
+            replyToMessageId: delivery.messageId,
+            threadRootMessageId: null,
+            createdAt: stamp,
+            updatedAt: stamp,
+            idempotencyKey: key,
+          })
+        },
+      })
+    : undefined
+  external?.start()
 
   // Ciphertext retained by a renderer must not bypass the project route boundary.
   // Admission is repeated after crypto awaits, before returning any plaintext.
@@ -500,28 +565,42 @@ export function createLocalAgent(options: LocalAgentOptions) {
     workspaceId,
   })
 
-  const localAgentSummary = (workspaceId: string, agent: StoredAgent): AgentSummary => ({
-    id: agent.id,
-    runsLeadTurns: true,
-    keepsMemory: true,
-    name: agent.name,
-    ...(agent.roleSummary ? { roleSummary: agent.roleSummary } : {}),
-    lifecycleState: agent.lifecycleState,
-    presentationMetadata: {},
-    // Every agent on this machine runs on its Pi host under the lead's profile, introduced as
-    // itself (turn-prompt.ts): its profile is the one that answers.
-    profile: {
-      id: DEVICE_LEAD_PROFILE_PIN.profileId,
-      state: 'available',
-      version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
-      revision: 1,
-      checkedAt: iso(),
-    },
-    revision: agent.revision,
-    createdAt: agent.createdAt,
-    updatedAt: agent.updatedAt,
-    workspaceId,
-  })
+  const localAgentSummary = (workspaceId: string, agent: StoredAgent): AgentSummary => {
+    const link = external?.view(agent.id)
+    return {
+      id: agent.id,
+      runsLeadTurns: true,
+      // An agent that lives with a provider keeps its own memory there, never this machine's.
+      keepsMemory: !link,
+      ...(link
+        ? {
+            external: {
+              provider: link.provider,
+              state: link.state,
+              webhookSet: link.webhookSet,
+              sharedContext: link.capabilities.sharedContext,
+            },
+          }
+        : {}),
+      name: agent.name,
+      ...(agent.roleSummary ? { roleSummary: agent.roleSummary } : {}),
+      lifecycleState: agent.lifecycleState,
+      presentationMetadata: {},
+      // Every agent on this machine runs on its Pi host under the lead's profile, introduced as
+      // itself (turn-prompt.ts): its profile is the one that answers.
+      profile: {
+        id: DEVICE_LEAD_PROFILE_PIN.profileId,
+        state: 'available',
+        version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+        revision: 1,
+        checkedAt: iso(),
+      },
+      revision: agent.revision,
+      createdAt: agent.createdAt,
+      updatedAt: agent.updatedAt,
+      workspaceId,
+    }
+  }
 
   /** Every agent of this machine's workspace: the lead first, then the named ones. */
   const agentsOf = (workspaceId: string): AgentSummary[] => [
@@ -1092,6 +1171,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
       // The lead is always there and keeps its name; a named agent is archived as it is.
       if (!named) return ok(405, { code: 'method_not_allowed' })
       if (method === 'DELETE') {
+        // Archiving an agent that lives with a provider unlinks it too: it can no longer answer.
+        const link = external?.link(named.id)
+        if (link && link.state !== 'revoked')
+          await external!.revoke(named.id).catch(() => undefined)
         if (named.lifecycleState === 'active')
           store.updateAgent(named.id, named.revision, { lifecycleState: 'archived' }, iso())
         return ok(200, { archived: true })
@@ -1409,6 +1492,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
       // agents
       if (head === 'agents') return await agentRequest(workspaceId, segments, method, request)
+      if (head === 'external-agents')
+        return await externalAgentRequest(workspaceId, segments, method, request)
 
       // channels
       const localGroupRequest = (
@@ -1579,6 +1664,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
           }
           if (method === 'POST') return ok(...(await postMessage(workspaceId, channel, request)))
         }
+        if (third === 'external-deliveries' && segments.length === 3 && method === 'GET')
+          return ok(200, { deliveries: external?.deliveries(channel.id) ?? [] })
         if (third === 'lead-turn' && method === 'GET') {
           const [latest] = store.channelLeadTurns(channel.id, 1)
           return ok(200, { leadTurn: latest?.status ?? null })
@@ -1760,6 +1847,53 @@ export function createLocalAgent(options: LocalAgentOptions) {
   }
 
   /** A person's message. Sealed bodies only: this store never holds a plaintext chat body. */
+  /** Linking, checking and unlinking agents that live with a provider (#387). */
+  async function externalAgentRequest(
+    workspaceId: string,
+    segments: readonly string[],
+    method: string,
+    request: LocalAgentRequest
+  ): Promise<LocalAgentResponse> {
+    if (!external) return ok(501, { code: 'local_operation_unavailable' })
+    const [, agentId, action] = segments
+    const input = isRecord(request.body) ? request.body : {}
+    try {
+      if (segments.length === 1 && method === 'GET') return ok(200, { links: external.list() })
+      if (segments.length === 1 && method === 'POST') {
+        const label = typeof input.label === 'string' ? input.label.trim() : ''
+        if (!isExternalAgentProvider(input.provider) || !label || label.length > 80)
+          return ok(400, { code: 'invalid_request' })
+        if (store.listAgents().length >= LOCAL_AGENTS_MAX)
+          return ok(409, { code: 'agent_limit_reached' })
+        const created = await external.connect({ provider: input.provider, label })
+        const agent = store.agent(created.agentId)!
+        return ok(201, {
+          agent: localAgentSummary(workspaceId, agent),
+          link: created.link,
+          connector: { url: created.mcpUrl, token: created.token },
+        })
+      }
+      if (!agentId) return ok(404, { code: 'not_found' })
+      if (segments.length === 2 && method === 'GET') {
+        const link = external.view(agentId)
+        return link ? ok(200, { link }) : ok(404, { code: 'not_found' })
+      }
+      if (segments.length === 2 && method === 'DELETE')
+        return ok(200, { link: await external.revoke(agentId) })
+      if (action === 'webhook' && segments.length === 3 && method === 'POST') {
+        const webhook = { url: input.url, key: input.key }
+        if (!isExternalAgentWebhook(webhook)) return ok(400, { code: 'invalid_webhook' })
+        return ok(200, { link: external.saveWebhook(agentId, webhook) })
+      }
+      if (action === 'ping' && segments.length === 3 && method === 'POST')
+        return ok(200, { link: external.ping(agentId) })
+      return ok(405, { code: 'method_not_allowed' })
+    } catch (error) {
+      if (error instanceof ExternalAgentRefusal) return ok(error.status, { code: error.code })
+      throw error
+    }
+  }
+
   async function postMessage(
     workspaceId: string,
     channel: StoredChannel,
@@ -1801,6 +1935,32 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (!isSealedFor(input.bodySealed, messageId, leadTurn ? 'prompt' : 'body'))
       return [400, { code: 'body_must_be_sealed' }]
     if (leadTurn && channel.kind !== 'direct_agent') return [400, { code: 'invalid_request' }]
+    // A chat with an agent that lives with a provider: the message goes to the provider through
+    // Adea's relay, never to this machine's host, and no lead turn is taken.
+    const externalLink =
+      leadTurn && channel.agentId && channel.agentId !== leadAgentId()
+        ? external?.link(channel.agentId)
+        : undefined
+    if (externalLink) {
+      if (externalLink.state === 'revoked') return [409, { code: 'external_agent_revoked' }]
+      const stamp = iso()
+      const message = store.appendMessage({
+        id: messageId,
+        channelId: channel.id,
+        sender: { kind: 'user', userId: userId() },
+        bodySealed: input.bodySealed,
+        bodyStatus: null,
+        mentions: [],
+        replyToMessageId:
+          typeof input.replyToMessageId === 'string' ? input.replyToMessageId : null,
+        threadRootMessageId: null,
+        createdAt: stamp,
+        updatedAt: stamp,
+        idempotencyKey: key,
+      })
+      const delivery = external!.deliver(externalLink.agentId, channel.id, message.id)
+      return [201, { message: messageSummary(workspaceId, message), externalDelivery: delivery }]
+    }
     // The turn is bound to the host chosen now; a machine chosen but unavailable takes no turn.
     const choice: DirectChoice = (leadTurn ? options.direct?.chosen() : undefined) ?? {
       kind: 'local',
@@ -2041,6 +2201,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     invoke,
     available,
     localWorkspaceId: localWorkspace,
+    /** Agents that live with a provider (#387); absent when nothing reaches Adea's relay. */
+    externalAgents: external,
   }
 }
 

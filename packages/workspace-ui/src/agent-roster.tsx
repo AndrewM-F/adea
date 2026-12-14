@@ -1,6 +1,16 @@
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
-import { Bot, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
-import { createMemo, createSignal, For, onCleanup, Show, untrack, type Accessor } from 'solid-js'
+import { Bot, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
+import {
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  Loading,
+  onCleanup,
+  Show,
+  untrack,
+  type Accessor,
+} from 'solid-js'
 
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
@@ -14,6 +24,8 @@ import {
   type AgentProfileOption,
 } from './agent-profile-options'
 import { agentProfileIds, agentProfileLabel, agentProfileStateNotice } from './agent-profile-state'
+import type { ExternalAgentService } from './external-agent-connect'
+import { EXTERNAL_PROVIDER_LABELS } from './external-agent-labels'
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
 import { createClientRequestId } from './request-id'
@@ -89,7 +101,23 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
+  /** Agents that live with a provider, linked from this machine (#387); left out elsewhere. */
+  externalAgents?: ExternalAgentService
+  /** A linked agent was made or changed: the roster reads the agents again. */
+  onExternalAgentsChanged?: () => void
 }>
+
+const ExternalAgentConnectDialog = lazy(() =>
+  import('./external-agent-connect').then((module) => ({
+    default: module.ExternalAgentConnectDialog,
+  }))
+)
+
+const EXTERNAL_STATE_LABELS = {
+  pending: 'Waiting for its first answer',
+  ready: 'Connected',
+  revoked: 'Unlinked',
+} as const
 
 function AgentAvatar(props: {
   agent: Pick<AgentSummary, 'id' | 'avatarRef' | 'isWorkspaceLead'>
@@ -170,17 +198,40 @@ function AgentRosterCard(props: {
                 {project()}
               </dd>
             </div>
-            <div class="flex min-w-0 gap-3">
-              <dt class="min-w-14 shrink-0 text-muted-foreground">Profile</dt>
-              <dd
-                class="min-w-0 truncate"
-                title={`${profile()} (${agentProfileIds(agent().profile)})`}
-              >
-                {profile()}
-              </dd>
-            </div>
+            <Show
+              when={agent().external}
+              fallback={
+                <div class="flex min-w-0 gap-3">
+                  <dt class="min-w-14 shrink-0 text-muted-foreground">Profile</dt>
+                  <dd
+                    class="min-w-0 truncate"
+                    title={`${profile()} (${agentProfileIds(agent().profile)})`}
+                  >
+                    {profile()}
+                  </dd>
+                </div>
+              }
+            >
+              {(external) => (
+                <>
+                  <div class="flex min-w-0 gap-3">
+                    <dt class="min-w-14 shrink-0 text-muted-foreground">Lives in</dt>
+                    <dd class="min-w-0 truncate">
+                      {EXTERNAL_PROVIDER_LABELS[external().provider]}
+                    </dd>
+                  </div>
+                  <div class="flex min-w-0 gap-3">
+                    <dt class="min-w-14 shrink-0 text-muted-foreground">Link</dt>
+                    <dd class="min-w-0 truncate">{EXTERNAL_STATE_LABELS[external().state]}</dd>
+                  </div>
+                  <Show when={external().sharedContext}>
+                    <dd class="text-muted-foreground">Shares one memory across chats</dd>
+                  </Show>
+                </>
+              )}
+            </Show>
           </dl>
-          <Show when={agent().profile.state !== 'available'}>
+          <Show when={!agent().external && agent().profile.state !== 'available'}>
             <StatusChip
               tone="warning"
               label={profileProblem(agent().profile)}
@@ -290,6 +341,7 @@ function AgentRosterCard(props: {
 
 export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
+  const [connecting, setConnecting] = createSignal(false)
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
   const [error, setError] = createSignal<string | null>(null)
@@ -331,7 +383,29 @@ export function AgentRoster(props: Props) {
           <Plus aria-hidden="true" />
           New Agent
         </Button>
+        <Show when={props.externalAgents}>
+          <Button type="button" variant="outline" onClick={() => setConnecting(true)}>
+            <Link2 aria-hidden="true" />
+            Connect agent
+          </Button>
+        </Show>
       </header>
+      <Show when={connecting() ? props.externalAgents : undefined}>
+        {(service) => (
+          <Loading fallback={null}>
+            <ExternalAgentConnectDialog
+              open
+              service={service()}
+              onClose={() => {
+                setConnecting(false)
+                props.onExternalAgentsChanged?.()
+              }}
+              onConnected={() => props.onExternalAgentsChanged?.()}
+              onOpenChat={(agentId) => void props.onMessage(agentId)}
+            />
+          </Loading>
+        )}
+      </Show>
       <AgentCreateDialog
         open={creating()}
         busy={props.busy}

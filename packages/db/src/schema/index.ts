@@ -112,3 +112,12 @@ export { simLaunchCodes, simSessions } from './sim-launch'
 export { simAllowlistRevocations, simWorkspaceAllowlist } from './sim-allowlist'
 
 export { leadPublicationRefusals } from './lead-publication-refusals'
+export {
+  externalAgentConnections,
+  externalAgentConnectionState,
+  externalAgentDeliveries,
+  externalAgentDeliveryPurpose,
+  externalAgentDeliveryState,
+  externalAgentProvider,
+  externalAgentReplies,
+} from './external-agents'

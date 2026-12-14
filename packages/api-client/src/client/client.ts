@@ -58,6 +58,9 @@ import type {
   ApiAgentCreateInput,
   ApiAgentMemoryInput,
   ApiAgentMemoryResponse,
+  ApiExternalAgentConnected,
+  ApiExternalAgentDeliveryStatus,
+  ApiExternalAgentLink,
   ApiAgentPresentationInput,
   ApiAgentProfileInput,
   ApiAgentProjectInput,
@@ -1198,6 +1201,66 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}`,
       { method: 'DELETE' }
+    )
+  }
+
+  /** Links a provider's agent (a Grok Bot) from this machine; its connector token is shown once. */
+  async connectExternalAgent(
+    workspaceId: string,
+    input: Readonly<{ provider: ApiExternalAgentLink['provider']; label: string }>
+  ): Promise<ApiExternalAgentConnected> {
+    return this.postJson(`/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents`, input)
+  }
+
+  async externalAgentLink(
+    workspaceId: string,
+    agentId: string
+  ): Promise<Readonly<{ link: ApiExternalAgentLink }>> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}`
+    )
+  }
+
+  /** Saves the Grok routine's webhook on this machine and checks the link with a ping. */
+  async saveExternalAgentWebhook(
+    workspaceId: string,
+    agentId: string,
+    webhook: Readonly<{ url: string; key: string }>
+  ): Promise<Readonly<{ link: ApiExternalAgentLink }>> {
+    return this.postJson(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}/webhook`,
+      webhook
+    )
+  }
+
+  async pingExternalAgent(
+    workspaceId: string,
+    agentId: string
+  ): Promise<Readonly<{ link: ApiExternalAgentLink }>> {
+    return this.postJson(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}/ping`,
+      {}
+    )
+  }
+
+  /** Unlinks: the provider can no longer answer; the chat and its transcript stay. */
+  async unlinkExternalAgent(
+    workspaceId: string,
+    agentId: string
+  ): Promise<Readonly<{ link: ApiExternalAgentLink }>> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}`,
+      { method: 'DELETE' }
+    )
+  }
+
+  /** What became of the messages handed to a chat's external agent, newest first. */
+  async channelExternalDeliveries(
+    workspaceId: string,
+    channelId: string
+  ): Promise<Readonly<{ deliveries: readonly ApiExternalAgentDeliveryStatus[] }>> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/external-deliveries`
     )
   }
 

@@ -663,3 +663,28 @@ export {
   retainLeadPublicationRefusal,
   readLeadPublicationRefusals,
 } from './lead-publication-refusals'
+
+export {
+  acknowledgeExternalAgentReplies,
+  createExternalAgentConnection,
+  EXTERNAL_AGENT_CONNECTIONS_MAX,
+  ExternalAgentConnectionLimitError,
+  ExternalAgentDeliveryConflictError,
+  externalAgentConnectionForToken,
+  externalAgentReplyTarget,
+  listExternalAgentConnections,
+  listExternalAgentReplies,
+  recordExternalAgentDelivery,
+  revokeExternalAgentConnection,
+  settleExternalAgentDelivery,
+  storeExternalAgentReply,
+  type ExternalAgentConnectionRecord,
+  type ExternalAgentConnectionState,
+  type ExternalAgentDeliveryPurpose,
+  type ExternalAgentDeliveryRecord,
+  type ExternalAgentProvider,
+  type ExternalAgentReplyRecord,
+  type ExternalAgentReplyRefusal,
+  type ExternalAgentReplyTarget,
+  type ExternalAgentSeal,
+} from './external-agents'

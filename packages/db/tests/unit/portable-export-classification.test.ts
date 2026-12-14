@@ -35,6 +35,12 @@ const excluded: Readonly<Record<string, string>> = {
   desktop_authorization_codes: 'credentials',
   desktop_sessions: 'credentials',
   event_inbox: 'derived_and_personal_state',
+  // External agent links are per-person relay state, not workspace content: the link's token
+  // digest is a credential, and its deliveries and sealed replies are transient envelopes that
+  // live only until the person's device takes them (#387).
+  external_agent_connections: 'credentials',
+  external_agent_deliveries: 'runtime_execution_state',
+  external_agent_replies: 'runtime_execution_state',
   // Sender-bound admission outcomes reference nonportable runtime turns and
   // grants. Restoring them could imply authority that was not restored.
   group_address_requests: 'runtime_execution_state',
