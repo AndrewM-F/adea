@@ -176,6 +176,28 @@ request id, which Cloudflare keeps for its standard retention so an operator can
 failed. What the hosting providers log at the network edge is described in the
 [Privacy Policy](https://adea.dev/privacy-policy/).
 
+## Agents connected from a provider
+
+When you connect an agent that lives with a provider (a Grok Bot or an OpenAI dot), the provider
+can only reach Adea over the internet, so its replies pass through the Adea cloud. The cloud keeps
+only what the link needs (`packages/db/src/schema/external-agents.ts`):
+
+- The link: which provider, the name you gave it, a SHA-256 hash of the connector token you paste
+  into the provider (never the token), and a public key of your device.
+- For each message you send: a hash of the one-time claim that goes with it, the chat's opaque
+  reference, and whether it was sent and answered. Never the message text.
+- Each reply, sealed with HPKE (RFC 9180) to your device's key the moment it arrives, until your
+  device takes it; then it is deleted. The cloud never stores a reply readable, though it does
+  handle the text in memory while it seals it.
+
+Your computer sends each message straight to the provider (for a Grok Bot, to the routine
+webhook you pasted, with the last messages of that chat so the agent has the conversation). The
+webhook key and your device's private key stay in your computer's keychain
+(`apps/desktop/shell/src/local-agent/external-agents.ts`). The provider sees every message you send
+it and every reply it writes, as with any service you choose. These chats are not end-to-end encrypted between you and the agent. Disconnecting an agent
+stops its token at once; later replies are refused. Nothing here is sent unless you connect an
+agent.
+
 ## The idle update check
 
 Without an opt-in, Adea checks its release feed only when you open the version dialog. To let it

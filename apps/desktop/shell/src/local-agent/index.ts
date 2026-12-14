@@ -11,10 +11,14 @@ import type { DirectMachines } from '../pi-device/direct-machines'
 import type { DeviceHomeHistory } from './home-backup'
 import { directLeadHost } from './direct-host'
 import type { LocalHostTarget } from './host-session'
+import type { ExternalAgentCloud } from './external-agents'
 import { createLocalAgent, type LocalContentScope } from './service'
 import type { LocalProjectAuthorization } from './projects'
 import type { ProjectConversationAuthorization } from './project-conversations'
 import { openLocalAgentStore, type LocalAgentStore } from './store'
+
+/** The keychain service each external agent link's reply key and webhook key are kept under. */
+const EXTERNAL_AGENT_SECRETS_SERVICE = 'com.adea.desktop.external-agents'
 
 /** Where the personal workspace's conversations live on this machine. */
 const localAgentStorePath = (dataDir: string) =>
@@ -40,9 +44,15 @@ export function createDeviceLocalAgent(
     authorizeProjects?: LocalProjectAuthorization
     authorizeProjectConversations?: ProjectConversationAuthorization
     deviceHomeHistory?: DeviceHomeHistory
+    /** Adea as the signed-in person, for agents that live with a provider; undefined signed out. */
+    externalAgentCloud?: () => ExternalAgentCloud | undefined
+    /** The keychain service the links' keys are kept under. */
+    externalAgentSecretsService?: string
+    log?: (line: string) => void
     storePath?: string
   }>
 ) {
+  const secretsService = options.externalAgentSecretsService ?? EXTERNAL_AGENT_SECRETS_SERVICE
   let scope: LocalContentScope | undefined
   let opened: LocalAgentStore | undefined
   // Opened on first use, so a store that cannot open never stops the app from starting.
@@ -71,5 +81,20 @@ export function createDeviceLocalAgent(
     deviceHomeHistory: options.deviceHomeHistory,
     authorizeProjects: options.authorizeProjects,
     authorizeProjectConversations: options.authorizeProjectConversations,
+    ...(options.externalAgentCloud
+      ? {
+          externalAgents: {
+            cloud: options.externalAgentCloud,
+            secrets: {
+              get: (account) =>
+                options.credentialStore.get(secretsService, account)?.toString('utf8'),
+              set: (account, value) =>
+                options.credentialStore.set(secretsService, account, Buffer.from(value, 'utf8')),
+              delete: (account) => options.credentialStore.delete(secretsService, account),
+            },
+            ...(options.log ? { log: options.log } : {}),
+          },
+        }
+      : {}),
   })
 }

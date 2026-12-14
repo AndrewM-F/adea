@@ -126,6 +126,17 @@ export type AgentSummary = {
    * and in no other agent's (`/agents/<id>/memory`). Absent where nothing serves that route.
    */
   keepsMemory?: boolean
+  /**
+   * An agent that lives with a provider (a Grok Bot, an OpenAI dot), linked from this machine
+   * (#387). It answers in the provider, with the provider's one memory for every chat it is in
+   * (`sharedContext`); `state` is pending until it answered a check through Adea's relay.
+   */
+  external?: Readonly<{
+    provider: 'grok_bot' | 'openai_dot'
+    state: 'pending' | 'ready' | 'revoked'
+    webhookSet: boolean
+    sharedContext: boolean
+  }>
   avatarRef?: string
   characterRef?: string
   createdAt: string

@@ -755,6 +755,47 @@ export function ConventionalWorkspaceShell(props: {
                           })
                       }}
                       projects={controller.projects}
+                      externalAgents={
+                        controller.client.hasLocalAgent(controller.workspaceId!)
+                          ? {
+                              connect: (input) =>
+                                controller.client.connectExternalAgent(
+                                  controller.workspaceId!,
+                                  input
+                                ),
+                              saveWebhook: async (agentId, webhook) =>
+                                (
+                                  await controller.client.saveExternalAgentWebhook(
+                                    controller.workspaceId!,
+                                    agentId,
+                                    webhook
+                                  )
+                                ).link,
+                              link: async (agentId) =>
+                                (
+                                  await controller.client.externalAgentLink(
+                                    controller.workspaceId!,
+                                    agentId
+                                  )
+                                ).link,
+                              ping: async (agentId) =>
+                                (
+                                  await controller.client.pingExternalAgent(
+                                    controller.workspaceId!,
+                                    agentId
+                                  )
+                                ).link,
+                              unlink: async (agentId) =>
+                                (
+                                  await controller.client.unlinkExternalAgent(
+                                    controller.workspaceId!,
+                                    agentId
+                                  )
+                                ).link,
+                            }
+                          : undefined
+                      }
+                      onExternalAgentsChanged={() => void controller.refreshAgents()}
                       memory={{
                         list: async (agentId) =>
                           (

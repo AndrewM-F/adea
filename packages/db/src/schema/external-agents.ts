@@ -1,0 +1,141 @@
+import { sql } from 'drizzle-orm'
+import { boolean, check, index, jsonb, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+
+import { entityId, timestampColumns } from './conventions'
+import { users } from './identity'
+import { appSchema } from './schema'
+
+/**
+ * External durable agents (#387): an agent that lives with its provider (a Grok Bot, an OpenAI
+ * dot) and talks to one person's Adea chat. Adea's server is only the relay the provider can reach:
+ * it keeps the link, a short-lived claim per message, and each reply sealed to the person's device
+ * until that device takes it. It never keeps message or reply text readable, and it never holds a
+ * provider key. The chat, its transcript and the participant stay on the device.
+ */
+export const externalAgentProvider = appSchema.enum('external_agent_provider', [
+  'grok_bot',
+  'openai_dot',
+])
+
+export const externalAgentConnectionState = appSchema.enum('external_agent_connection_state', [
+  // Linked, but no reply has come back yet: not ready until a real round trip.
+  'pending',
+  'ready',
+  'revoked',
+])
+
+export const externalAgentDeliveryPurpose = appSchema.enum('external_agent_delivery_purpose', [
+  'message',
+  // The connect round trip: the agent answers it to prove the link works.
+  'ping',
+])
+
+export const externalAgentDeliveryState = appSchema.enum('external_agent_delivery_state', [
+  // Recorded before it is dispatched, so a retry is the same delivery.
+  'queued',
+  // The provider took the request (a 2xx); its agent has not answered yet.
+  'sent',
+  'failed',
+  'answered',
+  'cancelled',
+])
+
+export const externalAgentConnections = appSchema.table(
+  'external_agent_connections',
+  {
+    id: entityId(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: externalAgentProvider('provider').notNull(),
+    state: externalAgentConnectionState('state').default('pending').notNull(),
+    /** SHA-256 (hex) of the connector token the provider presents; the token itself is never kept. */
+    tokenDigest: text('token_digest').notNull(),
+    /** The device's X25519 public key (base64url) every reply is sealed to. */
+    recipientKey: text('recipient_key').notNull(),
+    /** Display only: what the provider calls its agent. Never authorizes anything. */
+    label: text('label').notNull(),
+    readyAt: timestamp('ready_at', { mode: 'date', withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { mode: 'date', withTimezone: true }),
+    ...timestampColumns(),
+  },
+  (table) => [
+    unique('external_agent_connections_token_unique').on(table.tokenDigest),
+    index('external_agent_connections_user_idx').on(table.userId),
+    check('external_agent_connections_token_digest', sql`${table.tokenDigest} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'external_agent_connections_recipient_key',
+      sql`${table.recipientKey} ~ '^[A-Za-z0-9_-]{43}$'`
+    ),
+    check('external_agent_connections_label', sql`char_length(${table.label}) between 1 and 80`),
+    check(
+      'external_agent_connections_revoked',
+      sql`(${table.state} = 'revoked') = (${table.revokedAt} is not null)`
+    ),
+  ]
+)
+
+export const externalAgentDeliveries = appSchema.table(
+  'external_agent_deliveries',
+  {
+    id: entityId(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => externalAgentConnections.id, { onDelete: 'cascade' }),
+    /** The device's own key for what it sends (its message id), so a retry is the same delivery. */
+    deliveryKey: text('delivery_key').notNull(),
+    purpose: externalAgentDeliveryPurpose('purpose').notNull(),
+    /** The chat's provider-neutral reference, `conv_` and 64 hex. */
+    conversationRef: text('conversation_ref').notNull(),
+    /** SHA-256 (hex) of the claim handed to the agent with the message; the claim is never kept. */
+    claimDigest: text('claim_digest').notNull(),
+    state: externalAgentDeliveryState('state').default('queued').notNull(),
+    failureCode: text('failure_code'),
+    /** After this a reply still lands, marked late; the claim itself dies at `claim_expires_at`. */
+    answerDueAt: timestamp('answer_due_at', { mode: 'date', withTimezone: true }).notNull(),
+    claimExpiresAt: timestamp('claim_expires_at', { mode: 'date', withTimezone: true }).notNull(),
+    ...timestampColumns(),
+  },
+  (table) => [
+    unique('external_agent_deliveries_key_unique').on(table.connectionId, table.deliveryKey),
+    unique('external_agent_deliveries_claim_unique').on(table.claimDigest),
+    check('external_agent_deliveries_key', sql`${table.deliveryKey} ~ '^[A-Za-z0-9._:-]{1,128}$'`),
+    check(
+      'external_agent_deliveries_conversation_ref',
+      sql`${table.conversationRef} ~ '^conv_[a-f0-9]{64}$'`
+    ),
+    check('external_agent_deliveries_claim_digest', sql`${table.claimDigest} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'external_agent_deliveries_failure',
+      sql`(${table.state} = 'failed') = (${table.failureCode} is not null)`
+    ),
+    check(
+      'external_agent_deliveries_due_order',
+      sql`${table.answerDueAt} <= ${table.claimExpiresAt}`
+    ),
+  ]
+)
+
+export const externalAgentReplies = appSchema.table(
+  'external_agent_replies',
+  {
+    id: entityId(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => externalAgentConnections.id, { onDelete: 'cascade' }),
+    deliveryId: uuid('delivery_id')
+      .notNull()
+      .references(() => externalAgentDeliveries.id, { onDelete: 'cascade' }),
+    /** The agent's own id for its reply; a repeat of the same id is the same reply. */
+    replyId: text('reply_id').notNull(),
+    /** HPKE-sealed to the connection's recipient key: `{enc, ciphertext}`, base64url. */
+    sealed: jsonb('sealed').$type<{ enc: string; ciphertext: string }>().notNull(),
+    late: boolean('late').default(false).notNull(),
+    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique('external_agent_replies_reply_unique').on(table.connectionId, table.replyId),
+    index('external_agent_replies_connection_idx').on(table.connectionId, table.createdAt),
+    check('external_agent_replies_reply_id', sql`${table.replyId} ~ '^[A-Za-z0-9._:-]{1,128}$'`),
+  ]
+)

@@ -74,6 +74,34 @@ export type ApiAgentMemoryEntry = Readonly<{
 }>
 export type ApiAgentMemoryResponse = Readonly<{ memory: readonly ApiAgentMemoryEntry[] }>
 export type ApiAgentMemoryInput = Readonly<{ text: string; sourceMessageId?: string }>
+/** An agent that lives with a provider, linked from this machine (#387). */
+export type ApiExternalAgentLink = Readonly<{
+  agentId: string
+  provider: 'grok_bot' | 'openai_dot'
+  state: 'pending' | 'ready' | 'revoked'
+  webhookSet: boolean
+  capabilities: Readonly<{
+    sharedContext: boolean
+    progress: boolean
+    cancel: boolean
+    multipleAgents: boolean
+    replyNeedsApproval: boolean
+    inbound: 'device_webhook' | 'mcp_events'
+  }>
+}>
+/** Shown once: what the person pastes into the provider's custom connector. */
+export type ApiExternalAgentConnected = Readonly<{
+  agent: AgentSummary
+  link: ApiExternalAgentLink
+  connector: Readonly<{ url: string; token: string }>
+}>
+/** What became of one message handed to an external agent. Sent is never answered. */
+export type ApiExternalAgentDeliveryStatus = Readonly<{
+  messageId: string | null
+  state: 'queued' | 'sent' | 'failed' | 'answered' | 'cancelled'
+  failureCode: string | null
+  late: boolean
+}>
 export type ApiWorkspaceLeadResponse = Readonly<{ lead: AgentSummary | null }>
 
 export type ApiArtifactCreateInput = Readonly<{

@@ -36,6 +36,11 @@
       "development": "./src/relay-device-fetch.ts",
       "import": "./dist/relay-device-fetch.js"
     },
+    "./external-agents": {
+      "types": "./dist/external-agents.d.ts",
+      "development": "./src/external-agents.ts",
+      "import": "./dist/external-agents.js"
+    },
     "./relay-lead": {
       "types": "./dist/relay-lead.d.ts",
       "development": "./src/relay-lead.ts",
@@ -96,7 +101,8 @@
   },
   "dependencies": {
     "@adea-ai/runtime-gateway-protocol": "1.20.0",
-    "@adea-ai/types": "workspace:*"
+    "@adea-ai/types": "workspace:*",
+    "@hpke/core": "1.10.1"
   },
   "devDependencies": {
     "fake-indexeddb": "6.2.8"

@@ -965,6 +965,33 @@ const localAgent = createDeviceLocalAgent({
   authorizeProjects: createLocalProjectAuthorization(identity, (workspaceId) =>
     Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
   ),
+  // Agents that live with a provider (#387) reach Adea's relay as the signed-in person.
+  externalAgentCloud: () => {
+    const session = loadDesktopSession()
+    if (!session) return undefined
+    return async (method, path, body) => {
+      const response = await fetch(`${CLOUD_ORIGIN}${path}`, {
+        method,
+        headers: {
+          accept: 'application/json',
+          authorization: `Desktop ${session.credential}`,
+          origin: SHELL_ORIGIN,
+          'x-adea-client': 'desktop',
+          'x-adea-desktop-session': session.sessionId,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      })
+      return { status: response.status, body: await response.json().catch(() => null) }
+    }
+  },
+  externalAgentSecretsService: isolatedCredentialServiceName(
+    'com.adea.desktop.external-agents',
+    ACTIVE_DESKTOP_PROFILE
+  ),
+  log: shellLog,
 })
 // Home's Usage left: each subscription's plan usage, read from the sign-ins already on this Mac.
 // Pasted keys (OpenCode, a Cursor cookie) live in the OS credential store, never in a file. An
