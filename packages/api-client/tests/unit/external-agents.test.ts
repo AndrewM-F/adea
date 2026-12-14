@@ -1,6 +1,12 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import {
   EXTERNAL_AGENT_CLAIM,
+  EXTERNAL_AGENT_EVENT_NAME,
+  isWebhookSigningSecret,
+  mcpEventHeaders,
+  openExternalAgentSubscription,
+  sealExternalAgentSubscription,
+  standardWebhookSignature,
   EXTERNAL_AGENT_TOKEN,
   externalAgentConversationRef,
   newExternalAgentClaim,
@@ -75,4 +81,80 @@ test('a reply sealed to the device opens only there, for that link, delivery and
     },
   ])
     await expect(openExternalAgentReply(attempt)).rejects.toThrow()
+})
+
+describe('MCP Events signing and subscription seals (OpenAI dots)', () => {
+  test('signs like Standard Webhooks (the published test vector)', async () => {
+    expect(
+      await standardWebhookSignature({
+        secret: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw',
+        id: 'msg_p5jXN8AQM9LWM0D4loKWxJek',
+        timestamp: 1614265330,
+        body: '{"test": 2432232314}',
+      })
+    ).toBe('v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=')
+  })
+
+  test('accepts only whsec_ secrets of 24 to 64 bytes', () => {
+    expect(isWebhookSigningSecret('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw')).toBe(true)
+    expect(isWebhookSigningSecret(`whsec_${btoa('x'.repeat(23))}`)).toBe(false)
+    expect(isWebhookSigningSecret(`whsec_${btoa('x'.repeat(65))}`)).toBe(false)
+    expect(isWebhookSigningSecret('MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw')).toBe(false)
+    expect(isWebhookSigningSecret('whsec_not base64!')).toBe(false)
+  })
+
+  test('headers carry the id, timestamp, signature and subscription', async () => {
+    const headers = await mcpEventHeaders({
+      secret: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw',
+      id: 'msg_p5jXN8AQM9LWM0D4loKWxJek',
+      subscriptionId: 'sub_1',
+      body: '{"test": 2432232314}',
+      now: new Date(1614265330_000),
+    })
+    expect(headers).toEqual({
+      'content-type': 'application/json',
+      'webhook-id': 'msg_p5jXN8AQM9LWM0D4loKWxJek',
+      'webhook-timestamp': '1614265330',
+      'webhook-signature': 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=',
+      'x-mcp-subscription-id': 'sub_1',
+    })
+  })
+
+  test('a subscription seal opens only for its link and subscription', async () => {
+    const keys = await newExternalAgentRecipientKeyPair()
+    const subscription = {
+      schemaVersion: 'external-agent-subscription/v1',
+      subscriptionId: `sub_${'a'.repeat(40)}`,
+      eventName: EXTERNAL_AGENT_EVENT_NAME,
+      url: 'https://chatgpt.com/mcp-events/callback_1',
+      secret: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw',
+    } as const
+    const sealed = await sealExternalAgentSubscription({
+      recipientKey: keys.publicKey,
+      connectionId: 'conn-1',
+      subscription,
+    })
+    expect(JSON.stringify(sealed)).not.toContain('chatgpt.com')
+    expect(
+      await openExternalAgentSubscription({
+        privateKey: keys.privateKey,
+        connectionId: 'conn-1',
+        subscription: { id: subscription.subscriptionId, sealed },
+      })
+    ).toEqual(subscription)
+    await expect(
+      openExternalAgentSubscription({
+        privateKey: keys.privateKey,
+        connectionId: 'conn-2',
+        subscription: { id: subscription.subscriptionId, sealed },
+      })
+    ).rejects.toThrow()
+    await expect(
+      openExternalAgentSubscription({
+        privateKey: keys.privateKey,
+        connectionId: 'conn-1',
+        subscription: { id: `sub_${'b'.repeat(40)}`, sealed },
+      })
+    ).rejects.toThrow()
+  })
 })

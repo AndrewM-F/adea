@@ -41,6 +41,9 @@ const excluded: Readonly<Record<string, string>> = {
   external_agent_connections: 'credentials',
   external_agent_deliveries: 'runtime_execution_state',
   external_agent_replies: 'runtime_execution_state',
+  external_agent_oauth_clients: 'credentials',
+  external_agent_oauth_grants: 'credentials',
+  external_agent_subscriptions: 'credentials',
   // Sender-bound admission outcomes reference nonportable runtime turns and
   // grants. Restoring them could imply authority that was not restored.
   group_address_requests: 'runtime_execution_state',

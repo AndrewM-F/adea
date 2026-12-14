@@ -189,9 +189,18 @@ only what the link needs (`packages/db/src/schema/external-agents.ts`):
 - Each reply, sealed with HPKE (RFC 9180) to your device's key the moment it arrives, until your
   device takes it; then it is deleted. The cloud never stores a reply readable, though it does
   handle the text in memory while it seals it.
+- For an OpenAI dot: the dot's subscription to Adea messages, whose callback address and signing
+  key ChatGPT gives the cloud. The cloud checks the callback once with a challenge, then keeps
+  them only sealed to your device's key, with a hash of the callback and when the subscription
+  ends.
+- If the provider signs in to Adea with OAuth (a dot's plugin does), the client it registered (its
+  name and return addresses) and SHA-256 hashes of the codes and tokens it was given. Never the
+  tokens. You approve that sign-in by pasting the connection key; disconnecting deletes them.
 
-Your computer sends each message straight to the provider (for a Grok Bot, to the routine
-webhook you pasted, with the last messages of that chat so the agent has the conversation). The
+Your computer sends each message straight to the provider, with the last messages of that chat so
+the agent has the conversation: for a Grok Bot, to the routine webhook you pasted; for an OpenAI
+dot, to its ChatGPT callback, signed with the key it opens from the sealed subscription. Message
+text never passes through the Adea cloud. The
 webhook key and your device's private key stay in your computer's keychain
 (`apps/desktop/shell/src/local-agent/external-agents.ts`). The provider sees every message you send
 it and every reply it writes, as with any service you choose. These chats are not end-to-end encrypted between you and the agent. Disconnecting an agent

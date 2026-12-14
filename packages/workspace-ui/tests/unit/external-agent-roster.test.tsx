@@ -120,3 +120,82 @@ describe('an agent that lives with a provider', () => {
     expect(externalDeliveryText(undefined)).toBeUndefined()
   })
 })
+
+describe('connecting an OpenAI dot', () => {
+  test('gives the plugin URL, the key for the sign-in page and the line to ask the dot', async () => {
+    const { ExternalAgentConnectDialog, DOT_SUBSCRIBE_PROMPT } =
+      await import('../../src/external-agent-connect')
+    const asked: unknown[] = []
+    const dotService = {
+      ...service,
+      connect: async (input: unknown) => {
+        asked.push(input)
+        return {
+          agent: { ...grok, id: 'agent-dot', name: 'My dot' },
+          link: {
+            agentId: 'agent-dot',
+            provider: 'openai_dot' as const,
+            state: 'pending' as const,
+            webhookSet: false,
+            capabilities: {
+              sharedContext: true,
+              progress: false,
+              cancel: false,
+              multipleAgents: true,
+              replyNeedsApproval: true,
+              inbound: 'mcp_events' as const,
+            },
+          },
+          connector: {
+            url: 'https://adea.test/api/mcp/external-agents',
+            token: `xat_${'k'.repeat(43)}`,
+          },
+        }
+      },
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    mounted.push(
+      render(
+        () => (
+          <ExternalAgentConnectDialog
+            open
+            service={dotService}
+            onClose={() => undefined}
+            onConnected={() => undefined}
+            onOpenChat={() => undefined}
+          />
+        ),
+        root
+      )
+    )
+    await until(() => document.body.textContent?.includes('OpenAI dot') ?? false)
+    const dot = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((radio) =>
+      document
+        .getElementById(radio.getAttribute('aria-describedby') ?? '')
+        ?.textContent?.includes('A dot in ChatGPT')
+    )!
+    dot.click()
+    await until(() =>
+      [...document.querySelectorAll('button')].some((b) => b.textContent?.includes('Connect dot'))
+    )
+    const name = document.querySelector<HTMLInputElement>('input[name="label"]')!
+    name.value = 'My dot'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    const submit = [...document.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Connect dot')
+    )!
+    submit.click()
+    await until(() => document.body.textContent?.includes('Plugin URL') ?? false)
+    expect(asked).toEqual([{ provider: 'openai_dot', label: 'My dot' }])
+    const values = [...document.querySelectorAll<HTMLInputElement>('input[readonly]')].map(
+      (input) => input.value
+    )
+    expect(values).toEqual([
+      'https://adea.test/api/mcp/external-agents',
+      `xat_${'k'.repeat(43)}`,
+      DOT_SUBSCRIBE_PROMPT,
+    ])
+    expect(document.body.textContent).toContain("Adea's server never sees the message")
+  })
+})

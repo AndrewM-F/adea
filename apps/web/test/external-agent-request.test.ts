@@ -2,17 +2,28 @@
 // token and a claim only as hashes, and a reply only sealed to the person's device.
 import { expect, test } from 'bun:test'
 import {
+  EXTERNAL_AGENT_EVENT_NAME,
   newExternalAgentClaim,
   newExternalAgentRecipientKeyPair,
   openExternalAgentReply,
+  openExternalAgentSubscription,
   sha256Hex,
+  standardWebhookSignature,
 } from '@adea-ai/api-client/external-agents'
 import type {
   ExternalAgentConnectionRecord,
   ExternalAgentDeliveryRecord,
   ExternalAgentReplyRecord,
+  ExternalAgentSubscriptionRecord,
 } from '@adea-ai/db'
 
+import {
+  externalAgentAuthorizeResponse,
+  type ExternalAgentOAuthStore,
+  externalAgentRegisterResponse,
+  externalAgentTokenResponse,
+  externalAgentWellKnownResponse,
+} from '../src/server/external-agent-oauth'
 import {
   externalAgentAcknowledgeResponse,
   externalAgentCreateResponse,
@@ -22,6 +33,8 @@ import {
   externalAgentRepliesResponse,
   externalAgentRevokeResponse,
   type ExternalAgentStore,
+  externalAgentSubscriptionsResponse,
+  isPublicCallbackUrl,
 } from '../src/server/external-agent-request'
 import type { WorkspacePrincipalResolution } from '../src/server/workspace-principal'
 
@@ -43,6 +56,12 @@ function memoryStore() {
   const links: (ExternalAgentConnectionRecord & { userId: string; tokenDigest: string })[] = []
   const deliveries: (ExternalAgentDeliveryRecord & { claimDigest: string })[] = []
   const replies: (ExternalAgentReplyRecord & { connectionId: string })[] = []
+  const subscriptions: (ExternalAgentSubscriptionRecord & {
+    connectionId: string
+    callbackDigest: string
+    verifiedAt: Date
+  })[] = []
+  const accessTokens = new Map<string, { connectionId: string; expiresAt: Date }>()
   const owned = (userId: string, linkId: string) =>
     links.find((link) => link.id === linkId && link.userId === userId)
   const store: ExternalAgentStore = {
@@ -125,11 +144,45 @@ function memoryStore() {
       }
       return before - replies.length
     },
-    async connection(tokenDigest) {
-      return links.find((link) => link.tokenDigest === tokenDigest)
+    async subscriptions(principal, linkId, now) {
+      if (!owned(principal.userId, linkId)) return undefined
+      return subscriptions.filter((row) => row.connectionId === linkId && row.refreshBefore > now)
     },
-    async target({ tokenDigest, claimDigest, now }) {
-      const link = links.find((row) => row.tokenDigest === tokenDigest)
+    async link(digest, now) {
+      const direct = links.find((link) => link.tokenDigest === digest)
+      if (direct) return direct
+      const granted = accessTokens.get(digest)
+      if (!granted || granted.expiresAt <= now) return undefined
+      return links.find((link) => link.id === granted.connectionId)
+    },
+    async callbackVerified({ connectionId, callbackDigest, since }) {
+      return subscriptions.some(
+        (row) =>
+          row.connectionId === connectionId &&
+          row.callbackDigest === callbackDigest &&
+          row.verifiedAt > since
+      )
+    },
+    async saveSubscription(input) {
+      const found = subscriptions.find((row) => row.id === input.id)
+      const row = {
+        ...input,
+        verifiedAt:
+          found && found.verifiedAt > input.verifiedAt ? found.verifiedAt : input.verifiedAt,
+        updatedAt: new Date(),
+      }
+      if (found) Object.assign(found, row)
+      else subscriptions.push(row)
+      return row
+    },
+    async deleteSubscription({ connectionId, id: subscriptionId }) {
+      const index = subscriptions.findIndex(
+        (row) => row.id === subscriptionId && row.connectionId === connectionId
+      )
+      if (index >= 0) subscriptions.splice(index, 1)
+    },
+    async target({ connectionId, claimDigest, now }) {
+      const link = links.find((row) => row.id === connectionId)
       if (!link) return { refused: 'connection_unknown' }
       if (link.state === 'revoked') return { refused: 'connection_revoked' }
       const delivery = deliveries.find(
@@ -174,7 +227,7 @@ function memoryStore() {
       return 'stored'
     },
   }
-  return { store, links, deliveries, replies }
+  return { store, links, deliveries, replies, subscriptions, accessTokens }
 }
 
 const json = (path: string, body: unknown) =>
@@ -195,11 +248,14 @@ const mcp = (token: string | null, body: unknown) =>
     body: JSON.stringify(body),
   })
 
-async function connect(memory: ReturnType<typeof memoryStore>) {
+async function connect(
+  memory: ReturnType<typeof memoryStore>,
+  provider: 'grok_bot' | 'openai_dot' = 'grok_bot'
+) {
   const device = await newExternalAgentRecipientKeyPair()
   const created = await externalAgentCreateResponse(
     json('/api/v1/account/external-agents', {
-      provider: 'grok_bot',
+      provider,
       label: 'Research Bot',
       recipientKey: device.publicKey,
     }),
@@ -467,4 +523,466 @@ test('a claim from another link never matches, and a revoked link refuses its re
   ).toEqual({
     refused: 'connection_revoked',
   })
+})
+
+// ---- OpenAI dots: MCP Events, and OAuth sign-in for connectors -------------------------------
+
+const SECRET = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw'
+const CALLBACK = 'https://chatgpt.com/mcp-events/callback_123'
+
+/** A callback that echoes the challenge, checking the signature like ChatGPT would. */
+function echoingCallback(seen: Request[] = []) {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    seen.push(request.clone())
+    const body = (await request.json()) as { type: string; challenge: string }
+    const headers = request.headers
+    const expected = await standardWebhookSignature({
+      secret: SECRET,
+      id: headers.get('webhook-id')!,
+      timestamp: Number(headers.get('webhook-timestamp')),
+      body: JSON.stringify(body),
+    })
+    if (headers.get('webhook-signature') !== expected) return new Response('bad', { status: 401 })
+    return Response.json({ challenge: body.challenge })
+  }) as typeof fetch
+}
+
+const subscribeBody = (url = CALLBACK, extra: Record<string, unknown> = {}) => ({
+  jsonrpc: '2.0',
+  id: 7,
+  method: 'events/subscribe',
+  params: {
+    name: EXTERNAL_AGENT_EVENT_NAME,
+    arguments: {},
+    delivery: { mode: 'webhook', url, secret: SECRET },
+    cursor: null,
+    ...extra,
+  },
+})
+
+test('a dot subscribes after its callback echoes a signed challenge; only the device can open it', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory, 'openai_dot')
+  const init = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      memory.store
+    )
+  ).json()) as { result: { capabilities: Record<string, unknown> } }
+  expect(init.result.capabilities.events).toEqual({})
+  const listed = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, { jsonrpc: '2.0', id: 2, method: 'events/list' }),
+      memory.store
+    )
+  ).json()) as { result: { events: { name: string; delivery: string[] }[] } }
+  expect(listed.result.events.map((event) => event.name)).toEqual([EXTERNAL_AGENT_EVENT_NAME])
+
+  const seen: Request[] = []
+  const at = new Date('2026-12-14T15:00:00Z')
+  const subscribed = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, subscribeBody()),
+      memory.store,
+      () => at,
+      echoingCallback(seen)
+    )
+  ).json()) as { result: { id: string; refreshBefore: string; truncated: boolean } }
+  expect(subscribed.result.id).toMatch(/^sub_[a-f0-9]{40}$/)
+  expect(subscribed.result.truncated).toBe(false)
+  expect(new Date(subscribed.result.refreshBefore).getTime()).toBe(
+    at.getTime() + 7 * 24 * 60 * 60 * 1000
+  )
+  expect(seen).toHaveLength(1)
+  expect(seen[0]!.headers.get('x-mcp-subscription-id')).toBe(subscribed.result.id)
+  // The relay keeps only the seal and the callback's hash: never the URL or the secret.
+  expect(JSON.stringify(memory.subscriptions)).not.toContain('chatgpt.com')
+  expect(JSON.stringify(memory.subscriptions)).not.toContain(SECRET.slice(6))
+
+  const forDevice = await externalAgentSubscriptionsResponse(
+    new Request('https://adea.test/x'),
+    memory.store,
+    owner,
+    link.connection.id,
+    at
+  )
+  const { subscriptions } = (await forDevice.json()) as {
+    subscriptions: { id: string; sealed: { enc: string; ciphertext: string } }[]
+  }
+  expect(subscriptions).toHaveLength(1)
+  expect(
+    await openExternalAgentSubscription({
+      privateKey: link.device.privateKey,
+      connectionId: link.connection.id,
+      subscription: subscriptions[0]!,
+    })
+  ).toMatchObject({ url: CALLBACK, secret: SECRET, eventName: EXTERNAL_AGENT_EVENT_NAME })
+  const strangers = await externalAgentSubscriptionsResponse(
+    new Request('https://adea.test/x'),
+    memory.store,
+    stranger,
+    link.connection.id,
+    at
+  )
+  expect(strangers.status).toBe(404)
+
+  // A refresh is the same subscription, and a callback checked recently is not challenged again.
+  const refreshed = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, subscribeBody(CALLBACK, { ttlMs: 3_600_000 })),
+      memory.store,
+      () => new Date(at.getTime() + 60_000),
+      echoingCallback(seen)
+    )
+  ).json()) as { result: { id: string; refreshBefore: string } }
+  expect(refreshed.result.id).toBe(subscribed.result.id)
+  expect(seen).toHaveLength(1)
+  expect(memory.subscriptions).toHaveLength(1)
+
+  // Unsubscribing ends it.
+  await externalAgentMcpResponse(
+    mcp(link.token, {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'events/unsubscribe',
+      params: {
+        name: EXTERNAL_AGENT_EVENT_NAME,
+        arguments: {},
+        delivery: { mode: 'webhook', url: CALLBACK },
+      },
+    }),
+    memory.store
+  )
+  expect(memory.subscriptions).toHaveLength(0)
+})
+
+test('a subscription is refused for a callback that fails the challenge or is not public', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory, 'openai_dot')
+  const wrongEcho = (async () => Response.json({ challenge: 'not-it' })) as unknown as typeof fetch
+  const failed = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, subscribeBody()),
+      memory.store,
+      undefined,
+      wrongEcho
+    )
+  ).json()) as { error: { code: number; data: { reason: string } } }
+  expect(failed.error.code).toBe(-32015)
+  expect(failed.error.data.reason).toBe('challenge_failed')
+  const redirected = (async () =>
+    new Response(null, {
+      status: 302,
+      headers: { location: 'https://x.test' },
+    })) as unknown as typeof fetch
+  const moved = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, subscribeBody()),
+      memory.store,
+      undefined,
+      redirected
+    )
+  ).json()) as { error: { code: number } }
+  expect(moved.error.code).toBe(-32015)
+  let called = 0
+  const counting = (async () => {
+    called += 1
+    return Response.json({})
+  }) as unknown as typeof fetch
+  for (const url of [
+    'http://chatgpt.com/cb',
+    'https://localhost/cb',
+    'https://127.0.0.1/cb',
+    'https://10.0.0.8/cb',
+    'https://192.168.1.2/cb',
+    'https://169.254.169.254/latest',
+    'https://[::1]/cb',
+    'https://user:pw@chatgpt.com/cb',
+  ]) {
+    const refused = (await (
+      await externalAgentMcpResponse(
+        mcp(link.token, subscribeBody(url)),
+        memory.store,
+        undefined,
+        counting
+      )
+    ).json()) as { error: { code: number } }
+    expect(refused.error.code).toBe(-32602)
+  }
+  expect(called).toBe(0)
+  expect(isPublicCallbackUrl(CALLBACK)).toBe(true)
+  // A Grok link has no events.
+  const grok = await connect(memory, 'grok_bot')
+  const grokRefused = (await (
+    await externalAgentMcpResponse(
+      mcp(grok.token, subscribeBody()),
+      memory.store,
+      undefined,
+      counting
+    )
+  ).json()) as { error: { code: number } }
+  expect(grokRefused.error.code).toBe(-32602)
+  expect(memory.subscriptions).toHaveLength(0)
+})
+
+function oauthStore(memory: ReturnType<typeof memoryStore>) {
+  const clients = new Map<
+    string,
+    { clientId: string; clientName: string; redirectUris: string[] }
+  >()
+  const codes = new Map<
+    string,
+    {
+      connectionId: string
+      clientId: string
+      redirectUri: string
+      codeChallenge: string
+      expiresAt: Date
+      used: boolean
+    }
+  >()
+  const refresh = new Map<string, { connectionId: string; clientId: string; expiresAt: Date }>()
+  const store: ExternalAgentOAuthStore = {
+    async registerClient(input) {
+      if (!clients.has(input.clientId)) clients.set(input.clientId, input)
+      return clients.get(input.clientId)!
+    },
+    async client(clientId) {
+      return clients.get(clientId)
+    },
+    async issueCode(input) {
+      const link = memory.links.find((row) => row.tokenDigest === input.connectionTokenDigest)
+      if (!link || link.state === 'revoked') return undefined
+      codes.set(input.codeDigest, { ...input, connectionId: link.id, used: false })
+      return { connectionId: link.id, label: link.label }
+    },
+    async redeemCode({ codeDigest, clientId, now }) {
+      const code = codes.get(codeDigest)
+      if (!code || code.used || code.clientId !== clientId || code.expiresAt <= now)
+        return undefined
+      code.used = true
+      return code
+    },
+    async issueTokens(input) {
+      memory.accessTokens.set(input.accessDigest, {
+        connectionId: input.connectionId,
+        expiresAt: input.accessExpiresAt,
+      })
+      refresh.set(input.refreshDigest, {
+        connectionId: input.connectionId,
+        clientId: input.clientId,
+        expiresAt: input.refreshExpiresAt,
+      })
+    },
+    async rotate({ refreshDigest, clientId, now, next }) {
+      const spent = refresh.get(refreshDigest)
+      refresh.delete(refreshDigest)
+      if (!spent || spent.clientId !== clientId || spent.expiresAt <= now) return undefined
+      await store.issueTokens({ connectionId: spent.connectionId, clientId, ...next })
+      return { connectionId: spent.connectionId }
+    },
+  }
+  return store
+}
+
+const form = (path: string, values: Record<string, string>) =>
+  new Request(`https://adea.test${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(values).toString(),
+  })
+
+async function pkce() {
+  const verifier = 'v'.repeat(20) + crypto.randomUUID().replaceAll('-', '')
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  )
+  const challenge = btoa(String.fromCharCode(...digest))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/, '')
+  return { verifier, challenge }
+}
+
+test('a connector signs in with OAuth: discovery, registration, the key page, PKCE and refresh', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory, 'openai_dot')
+  const oauth = oauthStore(memory)
+
+  const unauthorized = await externalAgentMcpResponse(
+    mcp(null, { jsonrpc: '2.0', id: 1, method: 'initialize' }),
+    memory.store
+  )
+  expect(unauthorized.headers.get('www-authenticate')).toContain(
+    'resource_metadata="https://adea.test/.well-known/oauth-protected-resource/api/mcp/external-agents"'
+  )
+  const resource = (await externalAgentWellKnownResponse(
+    new Request('https://adea.test/.well-known/oauth-protected-resource/api/mcp/external-agents')
+  )!.json()) as { resource: string; authorization_servers: string[] }
+  expect(resource).toMatchObject({
+    resource: 'https://adea.test/api/mcp/external-agents',
+    authorization_servers: ['https://adea.test'],
+  })
+  const server = (await externalAgentWellKnownResponse(
+    new Request('https://adea.test/.well-known/oauth-authorization-server')
+  )!.json()) as Record<string, unknown>
+  expect(server).toMatchObject({
+    issuer: 'https://adea.test',
+    code_challenge_methods_supported: ['S256'],
+    token_endpoint_auth_methods_supported: ['none'],
+  })
+  expect(
+    externalAgentWellKnownResponse(new Request('https://adea.test/.well-known/other'))
+  ).toBeNull()
+
+  const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect'
+  const registered = await externalAgentRegisterResponse(
+    json('/api/oauth/external-agents/register', {
+      client_name: 'ChatGPT',
+      redirect_uris: [redirectUri],
+      token_endpoint_auth_method: 'none',
+    }),
+    oauth
+  )
+  expect(registered.status).toBe(201)
+  const { client_id: clientId } = (await registered.json()) as { client_id: string }
+  const again = (await (
+    await externalAgentRegisterResponse(
+      json('/x', { client_name: 'ChatGPT', redirect_uris: [redirectUri] }),
+      oauth
+    )
+  ).json()) as { client_id: string }
+  expect(again.client_id).toBe(clientId)
+  for (const body of [
+    { redirect_uris: ['http://evil.test/cb'] },
+    { redirect_uris: [] },
+    { redirect_uris: [redirectUri], token_endpoint_auth_method: 'client_secret_basic' },
+  ])
+    expect((await externalAgentRegisterResponse(json('/x', body), oauth)).status).toBe(400)
+
+  const { verifier, challenge } = await pkce()
+  const query = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    state: 'st-1',
+    resource: 'https://adea.test/api/mcp/external-agents',
+  })
+  const pageResponse = await externalAgentAuthorizeResponse(
+    new Request(`https://adea.test/api/oauth/external-agents/authorize?${query}`),
+    oauth
+  )
+  expect(pageResponse.status).toBe(200)
+  expect(pageResponse.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+  expect(await pageResponse.text()).toContain('Connection key')
+  // An unregistered return address is shown, never redirected to.
+  const elsewhere = await externalAgentAuthorizeResponse(
+    new Request(
+      `https://adea.test/api/oauth/external-agents/authorize?${new URLSearchParams({ ...Object.fromEntries(query), redirect_uri: 'https://evil.test/cb' })}`
+    ),
+    oauth
+  )
+  expect(elsewhere.status).toBe(400)
+  expect(elsewhere.headers.get('location')).toBeNull()
+
+  const wrongKey = await externalAgentAuthorizeResponse(
+    form('/api/oauth/external-agents/authorize', {
+      ...Object.fromEntries(query),
+      decision: 'allow',
+      connection_key: `xat_${'B'.repeat(43)}`,
+    }),
+    oauth
+  )
+  expect(wrongKey.status).toBe(400)
+  const denied = await externalAgentAuthorizeResponse(
+    form('/api/oauth/external-agents/authorize', {
+      ...Object.fromEntries(query),
+      decision: 'deny',
+    }),
+    oauth
+  )
+  expect(new URL(denied.headers.get('location')!).searchParams.get('error')).toBe('access_denied')
+  const allowed = await externalAgentAuthorizeResponse(
+    form('/api/oauth/external-agents/authorize', {
+      ...Object.fromEntries(query),
+      decision: 'allow',
+      connection_key: link.token,
+    }),
+    oauth
+  )
+  expect(allowed.status).toBe(302)
+  const back = new URL(allowed.headers.get('location')!)
+  expect(back.origin + back.pathname).toBe(redirectUri)
+  expect(back.searchParams.get('state')).toBe('st-1')
+  const code = back.searchParams.get('code')!
+
+  const tokenRequest = (values: Record<string, string>) =>
+    externalAgentTokenResponse(form('/api/oauth/external-agents/token', values), oauth)
+  const badVerifier = await tokenRequest({
+    grant_type: 'authorization_code',
+    client_id: clientId,
+    code,
+    redirect_uri: redirectUri,
+    code_verifier: 'x'.repeat(50),
+  })
+  expect(badVerifier.status).toBe(400)
+  // A code is good once: the failed try above spent it.
+  const { verifier: v2, challenge: c2 } = await pkce()
+  const second = await externalAgentAuthorizeResponse(
+    form('/api/oauth/external-agents/authorize', {
+      ...Object.fromEntries(query),
+      code_challenge: c2,
+      decision: 'allow',
+      connection_key: link.token,
+    }),
+    oauth
+  )
+  const code2 = new URL(second.headers.get('location')!).searchParams.get('code')!
+  const issued = await tokenRequest({
+    grant_type: 'authorization_code',
+    client_id: clientId,
+    code: code2,
+    redirect_uri: redirectUri,
+    code_verifier: v2,
+    resource: 'https://adea.test/api/mcp/external-agents',
+  })
+  expect(issued.status).toBe(200)
+  const tokens = (await issued.json()) as {
+    access_token: string
+    refresh_token: string
+    token_type: string
+  }
+  expect(tokens.token_type).toBe('Bearer')
+  expect(tokens.access_token).toMatch(/^xoa_/)
+  expect(verifier).not.toBe(v2)
+  const replay = await tokenRequest({
+    grant_type: 'authorization_code',
+    client_id: clientId,
+    code: code2,
+    redirect_uri: redirectUri,
+    code_verifier: v2,
+  })
+  expect(replay.status).toBe(400)
+
+  // The access token opens the MCP endpoint for this link.
+  const withAccess = await externalAgentMcpResponse(
+    mcp(tokens.access_token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    memory.store
+  )
+  expect(withAccess.status).toBe(200)
+  const refreshed = await tokenRequest({
+    grant_type: 'refresh_token',
+    client_id: clientId,
+    refresh_token: tokens.refresh_token,
+  })
+  expect(refreshed.status).toBe(200)
+  const reused = await tokenRequest({
+    grant_type: 'refresh_token',
+    client_id: clientId,
+    refresh_token: tokens.refresh_token,
+  })
+  expect(reused.status).toBe(400)
 })

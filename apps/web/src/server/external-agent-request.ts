@@ -14,30 +14,40 @@ import {
   type ApiExternalAgentConnectionCreated,
   type ApiExternalAgentDelivery,
   type ApiExternalAgentReply,
+  type ApiExternalAgentSubscription,
+  EXTERNAL_AGENT_ACCESS_TOKEN,
   EXTERNAL_AGENT_ANSWER_WITHIN_MAX_SECONDS,
   EXTERNAL_AGENT_CLAIM,
   EXTERNAL_AGENT_CLAIM_LIFETIME_MS,
   EXTERNAL_AGENT_CONVERSATION_REF,
   EXTERNAL_AGENT_DELIVERY_KEY,
+  EXTERNAL_AGENT_EVENT,
+  EXTERNAL_AGENT_EVENT_NAME,
   EXTERNAL_AGENT_LABEL_MAX_CHARS,
   EXTERNAL_AGENT_REPLY_ID,
   EXTERNAL_AGENT_REPLY_MAX_CHARS,
   EXTERNAL_AGENT_REPLY_TOOL,
+  EXTERNAL_AGENT_SUBSCRIPTION_TTL_MS,
   EXTERNAL_AGENT_TOKEN,
   isExternalAgentProvider,
   isExternalAgentRecipientKey,
   isSha256Hex,
+  isWebhookSigningSecret,
+  mcpEventHeaders,
   newExternalAgentToken,
   sealExternalAgentReply,
+  sealExternalAgentSubscription,
   sha256Hex,
 } from '@adea-ai/api-client/external-agents'
 import type {
+  ExternalAgentBearerLink,
   ExternalAgentConnectionRecord,
   ExternalAgentDeliveryRecord,
   ExternalAgentReplyRecord,
   ExternalAgentReplyRefusal,
   ExternalAgentReplyTarget,
   ExternalAgentSeal,
+  ExternalAgentSubscriptionRecord,
 } from '@adea-ai/db'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
@@ -89,17 +99,42 @@ export type ExternalAgentStore = Readonly<{
     connectionId: string,
     replyIds: readonly string[]
   ): Promise<number | undefined>
-  connection(
-    tokenDigest: string
-  ): Promise<Readonly<{ id: string; state: 'pending' | 'ready' | 'revoked' }> | undefined>
+  subscriptions(
+    principal: UserPrincipalRef,
+    connectionId: string,
+    now: Date
+  ): Promise<ExternalAgentSubscriptionRecord[] | undefined>
+  /** The link a bearer names: its connector token, or an unexpired OAuth access token. */
+  link(digest: string, now: Date): Promise<ExternalAgentBearerLink | undefined>
   target(
-    input: Readonly<{ tokenDigest: string; claimDigest: string; now: Date }>
+    input: Readonly<{ connectionId: string; claimDigest: string; now: Date }>
   ): Promise<ExternalAgentReplyTarget | { refused: ExternalAgentReplyRefusal }>
   store(
     target: ExternalAgentReplyTarget,
     input: Readonly<{ replyId: string; sealed: ExternalAgentSeal }>
   ): Promise<'stored' | 'duplicate'>
+  callbackVerified(
+    input: Readonly<{ connectionId: string; callbackDigest: string; since: Date }>
+  ): Promise<boolean>
+  saveSubscription(
+    input: Readonly<{
+      id: string
+      connectionId: string
+      eventName: string
+      callbackDigest: string
+      sealed: ExternalAgentSeal
+      refreshBefore: Date
+      verifiedAt: Date
+    }>
+  ): Promise<ExternalAgentSubscriptionRecord>
+  deleteSubscription(input: Readonly<{ connectionId: string; id: string }>): Promise<void>
 }>
+
+/** What the MCP endpoint needs of the store. */
+export type ExternalAgentMcpStore = Pick<
+  ExternalAgentStore,
+  'link' | 'target' | 'store' | 'callbackVerified' | 'saveSubscription' | 'deleteSubscription'
+>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BODY_MAX_BYTES = 65_536
@@ -393,13 +428,43 @@ export async function externalAgentAcknowledgeResponse(
   return answer(resolution, request, 200, { removed })
 }
 
+/**
+ * GET /api/v1/account/external-agents/:connectionId/subscriptions: an OpenAI dot's live MCP Events
+ * subscriptions, each only as the relay's seal of its callback and signing key to the device.
+ */
+export async function externalAgentSubscriptionsResponse(
+  request: Request,
+  store: ExternalAgentStore,
+  resolution: WorkspacePrincipalResolution,
+  connectionId: string,
+  now: Date = new Date()
+): Promise<Response> {
+  if (!UUID.test(connectionId)) return missing(resolution, request)
+  const rows = await store.subscriptions(resolution.principal, connectionId, now)
+  if (!rows) return missing(resolution, request)
+  const subscriptions: ApiExternalAgentSubscription[] = rows.map((row) => ({
+    id: row.id,
+    eventName: row.eventName,
+    sealed: row.sealed,
+    refreshBefore: row.refreshBefore.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }))
+  return answer(resolution, request, 200, { subscriptions })
+}
+
 // ---- MCP (Streamable HTTP, JSON responses) -------------------------------------------------
 
 const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const MCP_INSTRUCTIONS =
   'Adea is a chat app. When a message from Adea reaches you, it comes with a claim (xac_...). ' +
   'Answer it by calling the reply tool with that claim, your full answer, and a unique reply_id. ' +
-  'Each claim belongs to one Adea chat; never reuse it for another conversation.'
+  'Each claim belongs to one Adea chat; never reuse it for another conversation. Agents reached ' +
+  `by events subscribe to ${EXTERNAL_AGENT_EVENT_NAME}.`
+/** A callback that answered a challenge is trusted again for this long. */
+const CALLBACK_VERIFIED_FOR_MS = 24 * 60 * 60 * 1000
+const CALLBACK_TIMEOUT_MS = 10_000
+const SUBSCRIPTION_MIN_TTL_MS = 60_000
+const CALLBACK_URL_MAX_CHARS = 2048
 
 type JsonRpcId = string | number | null
 
@@ -431,7 +496,13 @@ const REFUSAL_TEXT: Record<ExternalAgentReplyRefusal, string> = {
   delivery_cancelled: 'The person withdrew that message.',
 }
 
-function unauthorized() {
+/** Where an MCP client finds how to sign in to this endpoint (RFC 9728). */
+function externalAgentResourceMetadataUrl(origin: string): string {
+  return `${origin}/.well-known/oauth-protected-resource/api/mcp/external-agents`
+}
+
+function unauthorized(request: Request) {
+  const metadata = externalAgentResourceMetadataUrl(new URL(request.url).origin)
   return new Response(
     JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized' } }),
     {
@@ -439,10 +510,195 @@ function unauthorized() {
       headers: {
         'content-type': 'application/json',
         'cache-control': 'no-store',
-        'www-authenticate': 'Bearer realm="adea"',
+        'www-authenticate': `Bearer realm="adea", resource_metadata="${metadata}"`,
       },
     }
   )
+}
+
+const BEARER = /^Bearer ((?:xat|xoa)_[A-Za-z0-9_-]{43})$/
+
+/** A callback ChatGPT may name: https, no credentials, not a loopback or private literal. */
+export function isPublicCallbackUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > CALLBACK_URL_MAX_CHARS) return false
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash) return false
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal'))
+    return false
+  if (host.endsWith('.local') || (!host.includes('.') && !host.includes(':'))) return false
+  // IP literals: only public ranges. Names are resolved by the platform, which reaches only
+  // public addresses (Workers' `global_fetch_strictly_public`).
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])]
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    )
+      return false
+  }
+  if (host.includes(':')) return false
+  return true
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
+  const a = new TextEncoder().encode(left)
+  const b = new TextEncoder().encode(right)
+  let difference = a.length ^ b.length
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1)
+    difference |= (a[index] ?? 0) ^ (b[index] ?? 0)
+  return difference === 0
+}
+
+function randomId(bytes = 16): string {
+  return [...crypto.getRandomValues(new Uint8Array(bytes))]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+type CallbackOutcome = 'verified' | 'challenge_failed' | 'timeout' | 'unreachable'
+
+/**
+ * MCP Events' callback check: a single-use challenge, signed with the subscription's secret, that
+ * the callback must echo. Redirects are refused.
+ */
+async function verifyCallback(
+  input: Readonly<{ url: string; secret: string; subscriptionId: string }>,
+  fetchImpl: typeof fetch
+): Promise<CallbackOutcome> {
+  const challenge = randomId(32)
+  const body = JSON.stringify({ type: 'verification', challenge })
+  let response: Response
+  try {
+    response = await fetchImpl(input.url, {
+      method: 'POST',
+      headers: await mcpEventHeaders({
+        secret: input.secret,
+        id: `msg_verification_${randomId()}`,
+        subscriptionId: input.subscriptionId,
+        body,
+      }),
+      body,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(CALLBACK_TIMEOUT_MS),
+    })
+  } catch (error) {
+    return error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'unreachable'
+  }
+  if (response.status < 200 || response.status >= 300) {
+    await response.body?.cancel().catch(() => undefined)
+    return 'challenge_failed'
+  }
+  try {
+    const text = await response.text()
+    if (text.length > 4096) return 'challenge_failed'
+    const parsed: unknown = JSON.parse(text)
+    return isRecord(parsed) &&
+      typeof parsed.challenge === 'string' &&
+      constantTimeEqual(parsed.challenge, challenge)
+      ? 'verified'
+      : 'challenge_failed'
+  } catch {
+    return 'challenge_failed'
+  }
+}
+
+/** A subscription's id: from the link, its callback, the event and its (empty) arguments. */
+async function subscriptionIdOf(connectionId: string, url: string, name: string) {
+  return `sub_${(await sha256Hex(`${connectionId}\n${url}\n${name}\n{}`)).slice(0, 40)}`
+}
+
+const isEmptyArguments = (value: unknown) =>
+  value === undefined || value === null || (isRecord(value) && Object.keys(value).length === 0)
+
+async function subscribe(
+  id: JsonRpcId,
+  params: Record<string, unknown>,
+  link: ExternalAgentBearerLink,
+  store: ExternalAgentMcpStore,
+  at: Date,
+  fetchImpl: typeof fetch
+): Promise<Response> {
+  const delivery = isRecord(params.delivery) ? params.delivery : {}
+  if (params.name !== EXTERNAL_AGENT_EVENT_NAME)
+    return rpcError(id, -32602, `Unknown event; Adea offers ${EXTERNAL_AGENT_EVENT_NAME}`)
+  if (!isEmptyArguments(params.arguments))
+    return rpcError(id, -32602, `${EXTERNAL_AGENT_EVENT_NAME} takes no arguments`)
+  if (delivery.mode !== 'webhook') return rpcError(id, -32602, 'Only webhook delivery is offered')
+  if (!isPublicCallbackUrl(delivery.url))
+    return rpcError(id, -32602, 'The callback must be a public https URL')
+  if (!isWebhookSigningSecret(delivery.secret))
+    return rpcError(id, -32602, 'The secret must be whsec_ and 24 to 64 bytes of base64')
+  if (link.provider !== 'openai_dot')
+    return rpcError(id, -32602, 'This connector reaches its agent by webhook, not events')
+  const url = delivery.url
+  const subscriptionId = await subscriptionIdOf(link.id, url, EXTERNAL_AGENT_EVENT_NAME)
+  const callbackDigest = await sha256Hex(url)
+  const known = await store.callbackVerified({
+    connectionId: link.id,
+    callbackDigest,
+    since: new Date(at.getTime() - CALLBACK_VERIFIED_FOR_MS),
+  })
+  if (!known) {
+    const outcome = await verifyCallback(
+      { url, secret: delivery.secret, subscriptionId },
+      fetchImpl
+    )
+    if (outcome !== 'verified')
+      return Response.json(
+        {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32015, message: 'CallbackEndpointError', data: { reason: outcome } },
+        },
+        { headers: { 'cache-control': 'no-store' } }
+      )
+  }
+  const asked = params.ttlMs
+  const ttl =
+    typeof asked === 'number' && Number.isFinite(asked)
+      ? Math.min(Math.max(asked, SUBSCRIPTION_MIN_TTL_MS), EXTERNAL_AGENT_SUBSCRIPTION_TTL_MS)
+      : EXTERNAL_AGENT_SUBSCRIPTION_TTL_MS
+  const refreshBefore = new Date(at.getTime() + ttl)
+  const sealed = await sealExternalAgentSubscription({
+    recipientKey: link.recipientKey,
+    connectionId: link.id,
+    subscription: {
+      schemaVersion: 'external-agent-subscription/v1',
+      subscriptionId,
+      eventName: EXTERNAL_AGENT_EVENT_NAME,
+      url,
+      secret: delivery.secret,
+    },
+  })
+  await store.saveSubscription({
+    id: subscriptionId,
+    connectionId: link.id,
+    eventName: EXTERNAL_AGENT_EVENT_NAME,
+    callbackDigest,
+    sealed,
+    refreshBefore,
+    // A callback trusted from the cache keeps the time it was last checked.
+    verifiedAt: known ? new Date(0) : at,
+  })
+  return rpc(id, {
+    id: subscriptionId,
+    refreshBefore: refreshBefore.toISOString(),
+    cursor: null,
+    truncated: false,
+  })
 }
 
 /**
@@ -451,13 +707,13 @@ function unauthorized() {
  */
 export async function externalAgentMcpResponse(
   request: Request,
-  store: Pick<ExternalAgentStore, 'connection' | 'target' | 'store'>,
-  now: () => Date = () => new Date()
+  store: ExternalAgentMcpStore,
+  now: () => Date = () => new Date(),
+  fetchImpl: typeof fetch = fetch
 ): Promise<Response> {
-  const bearer = /^Bearer (xat_[A-Za-z0-9_-]{43})$/.exec(
-    request.headers.get('authorization') ?? ''
-  )?.[1]
-  if (!bearer || !EXTERNAL_AGENT_TOKEN.test(bearer)) return unauthorized()
+  const bearer = BEARER.exec(request.headers.get('authorization') ?? '')?.[1]
+  if (!bearer || !(EXTERNAL_AGENT_TOKEN.test(bearer) || EXTERNAL_AGENT_ACCESS_TOKEN.test(bearer)))
+    return unauthorized(request)
   const tokenDigest = await sha256Hex(bearer)
   let message: unknown
   try {
@@ -474,15 +730,17 @@ export async function externalAgentMcpResponse(
   // A notification gets no answer.
   if (!('id' in message)) return new Response(null, { status: 202 })
   const params = isRecord(message.params) ? message.params : {}
+  // Every call is the bearer's link's own: an unknown or expired one signs in again. A revoked
+  // link's reply gets the typed refusal, so its agent can tell the person why.
+  const link = await store.link(tokenDigest, now())
+  if (!link || (link.state === 'revoked' && message.method !== 'tools/call'))
+    return unauthorized(request)
   switch (message.method) {
     case 'initialize': {
-      // The token is checked once here as well, so a wrong connector fails at setup, not at reply.
-      const known = await store.connection(tokenDigest)
-      if (!known || known.state === 'revoked') return unauthorized()
       const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : ''
       return rpc(id, {
         protocolVersion: MCP_PROTOCOL_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSIONS[0],
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false }, events: {} },
         serverInfo: { name: 'adea', title: 'Adea', version: '1.0.0' },
         instructions: MCP_INSTRUCTIONS,
       })
@@ -491,6 +749,19 @@ export async function externalAgentMcpResponse(
       return rpc(id, {})
     case 'tools/list':
       return rpc(id, { tools: [EXTERNAL_AGENT_REPLY_TOOL] })
+    case 'events/list':
+      return rpc(id, { events: link.provider === 'openai_dot' ? [EXTERNAL_AGENT_EVENT] : [] })
+    case 'events/subscribe':
+      return subscribe(id, params, link, store, now(), fetchImpl)
+    case 'events/unsubscribe': {
+      const delivery = isRecord(params.delivery) ? params.delivery : {}
+      if (typeof params.name === 'string' && typeof delivery.url === 'string')
+        await store.deleteSubscription({
+          connectionId: link.id,
+          id: await subscriptionIdOf(link.id, delivery.url, params.name),
+        })
+      return rpc(id, {})
+    }
     case 'tools/call': {
       if (params.name !== EXTERNAL_AGENT_REPLY_TOOL.name)
         return rpcError(id, -32602, 'Unknown tool')
@@ -520,12 +791,12 @@ export async function externalAgentMcpResponse(
         )
       const at = now()
       const target = await store.target({
-        tokenDigest,
+        connectionId: link.id,
         claimDigest: await sha256Hex(claim),
         now: at,
       })
       if ('refused' in target) {
-        if (target.refused === 'connection_unknown') return unauthorized()
+        if (target.refused === 'connection_unknown') return unauthorized(request)
         return rpc(id, toolText(REFUSAL_TEXT[target.refused], true, { refused: target.refused }))
       }
       const sealed = await sealExternalAgentReply({

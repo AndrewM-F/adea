@@ -1,8 +1,15 @@
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
-import { externalAgentConnections, externalAgentDeliveries, externalAgentReplies } from './schema'
+import {
+  externalAgentConnections,
+  externalAgentDeliveries,
+  externalAgentOAuthClients,
+  externalAgentOAuthGrants,
+  externalAgentReplies,
+  externalAgentSubscriptions,
+} from './schema'
 
 /**
  * The relay behind external durable agents (#387). Every read and write here is scoped to the
@@ -190,6 +197,12 @@ export async function revokeExternalAgentConnection(
       .returning(connectionColumns)
     if (!row) return undefined
     await transaction
+      .delete(externalAgentOAuthGrants)
+      .where(eq(externalAgentOAuthGrants.connectionId, connectionId))
+    await transaction
+      .delete(externalAgentSubscriptions)
+      .where(eq(externalAgentSubscriptions.connectionId, connectionId))
+    await transaction
       .update(externalAgentDeliveries)
       .set({ state: 'cancelled' })
       .where(
@@ -315,7 +328,9 @@ export type ExternalAgentReplyTarget = Readonly<{
  */
 export async function externalAgentReplyTarget(
   database: AgentHqDatabase,
-  input: Readonly<{ tokenDigest: string; claimDigest: string; now: Date }>
+  input: Readonly<
+    ({ tokenDigest: string } | { connectionId: string }) & { claimDigest: string; now: Date }
+  >
 ): Promise<ExternalAgentReplyTarget | { refused: ExternalAgentReplyRefusal }> {
   const [connection] = await database
     .select({
@@ -324,7 +339,11 @@ export async function externalAgentReplyTarget(
       recipientKey: externalAgentConnections.recipientKey,
     })
     .from(externalAgentConnections)
-    .where(eq(externalAgentConnections.tokenDigest, input.tokenDigest))
+    .where(
+      'tokenDigest' in input
+        ? eq(externalAgentConnections.tokenDigest, input.tokenDigest)
+        : eq(externalAgentConnections.id, input.connectionId)
+    )
     .limit(1)
   if (!connection) return { refused: 'connection_unknown' }
   if (connection.state === 'revoked') return { refused: 'connection_revoked' }
@@ -449,4 +468,369 @@ export async function acknowledgeExternalAgentReplies(
     )
     .returning({ id: externalAgentReplies.id })
   return deleted.length
+}
+
+// ---- OAuth for provider connectors, and OpenAI dots' MCP Events subscriptions -------------
+
+/** The link a bearer names: its connector token, or a live OAuth access token issued for it. */
+export type ExternalAgentBearerLink = Readonly<{
+  id: string
+  provider: ExternalAgentProvider
+  state: ExternalAgentConnectionState
+  recipientKey: string
+}>
+
+const bearerColumns = {
+  id: externalAgentConnections.id,
+  provider: externalAgentConnections.provider,
+  state: externalAgentConnections.state,
+  recipientKey: externalAgentConnections.recipientKey,
+}
+
+/**
+ * Resolves what a provider presents to Adea's MCP server: the link's own connector token (Grok's
+ * static header), or an access token the OAuth flow issued for the link that has not expired.
+ */
+export async function externalAgentLinkForBearer(
+  database: AgentHqDatabase,
+  digest: string,
+  now: Date
+): Promise<ExternalAgentBearerLink | undefined> {
+  const [direct] = await database
+    .select(bearerColumns)
+    .from(externalAgentConnections)
+    .where(eq(externalAgentConnections.tokenDigest, digest))
+    .limit(1)
+  if (direct) return direct
+  const [granted] = await database
+    .select(bearerColumns)
+    .from(externalAgentOAuthGrants)
+    .innerJoin(
+      externalAgentConnections,
+      eq(externalAgentConnections.id, externalAgentOAuthGrants.connectionId)
+    )
+    .where(
+      and(
+        eq(externalAgentOAuthGrants.tokenDigest, digest),
+        eq(externalAgentOAuthGrants.kind, 'access'),
+        gt(externalAgentOAuthGrants.expiresAt, now)
+      )
+    )
+    .limit(1)
+  return granted
+}
+
+export type ExternalAgentOAuthClientRecord = Readonly<{
+  clientId: string
+  clientName: string
+  redirectUris: string[]
+}>
+
+/** Registers a public OAuth client; registering the same redirect URIs again is the same client. */
+export async function registerExternalAgentOAuthClient(
+  database: AgentHqDatabase,
+  input: ExternalAgentOAuthClientRecord
+): Promise<ExternalAgentOAuthClientRecord> {
+  await database.insert(externalAgentOAuthClients).values(input).onConflictDoNothing()
+  const [row] = await database
+    .select({
+      clientId: externalAgentOAuthClients.clientId,
+      clientName: externalAgentOAuthClients.clientName,
+      redirectUris: externalAgentOAuthClients.redirectUris,
+    })
+    .from(externalAgentOAuthClients)
+    .where(eq(externalAgentOAuthClients.clientId, input.clientId))
+    .limit(1)
+  return row!
+}
+
+export async function externalAgentOAuthClient(
+  database: AgentHqDatabase,
+  clientId: string
+): Promise<ExternalAgentOAuthClientRecord | undefined> {
+  const [row] = await database
+    .select({
+      clientId: externalAgentOAuthClients.clientId,
+      clientName: externalAgentOAuthClients.clientName,
+      redirectUris: externalAgentOAuthClients.redirectUris,
+    })
+    .from(externalAgentOAuthClients)
+    .where(eq(externalAgentOAuthClients.clientId, clientId))
+    .limit(1)
+  return row
+}
+
+/**
+ * Issues a one-time authorization code for the link the person's connector token names. Undefined
+ * when the token names no live link.
+ */
+export async function issueExternalAgentAuthorizationCode(
+  database: AgentHqDatabase,
+  input: Readonly<{
+    connectionTokenDigest: string
+    clientId: string
+    codeDigest: string
+    redirectUri: string
+    codeChallenge: string
+    expiresAt: Date
+  }>
+): Promise<Readonly<{ connectionId: string; label: string }> | undefined> {
+  const [connection] = await database
+    .select({
+      id: externalAgentConnections.id,
+      state: externalAgentConnections.state,
+      label: externalAgentConnections.label,
+    })
+    .from(externalAgentConnections)
+    .where(eq(externalAgentConnections.tokenDigest, input.connectionTokenDigest))
+    .limit(1)
+  if (!connection || connection.state === 'revoked') return undefined
+  await database.insert(externalAgentOAuthGrants).values({
+    connectionId: connection.id,
+    clientId: input.clientId,
+    kind: 'code',
+    tokenDigest: input.codeDigest,
+    redirectUri: input.redirectUri,
+    codeChallenge: input.codeChallenge,
+    expiresAt: input.expiresAt,
+  })
+  return { connectionId: connection.id, label: connection.label }
+}
+
+/**
+ * Spends an authorization code, once: the caller checks PKCE against the returned challenge. A
+ * code for another client, a used or expired code, or one whose link was revoked is undefined.
+ */
+export async function redeemExternalAgentAuthorizationCode(
+  database: AgentHqDatabase,
+  input: Readonly<{ codeDigest: string; clientId: string; now: Date }>
+): Promise<
+  Readonly<{ connectionId: string; redirectUri: string; codeChallenge: string }> | undefined
+> {
+  const [row] = await database
+    .update(externalAgentOAuthGrants)
+    .set({ usedAt: input.now })
+    .where(
+      and(
+        eq(externalAgentOAuthGrants.tokenDigest, input.codeDigest),
+        eq(externalAgentOAuthGrants.kind, 'code'),
+        eq(externalAgentOAuthGrants.clientId, input.clientId),
+        isNull(externalAgentOAuthGrants.usedAt),
+        gt(externalAgentOAuthGrants.expiresAt, input.now)
+      )
+    )
+    .returning({
+      connectionId: externalAgentOAuthGrants.connectionId,
+      redirectUri: externalAgentOAuthGrants.redirectUri,
+      codeChallenge: externalAgentOAuthGrants.codeChallenge,
+    })
+  if (!row?.redirectUri || !row.codeChallenge) return undefined
+  const [connection] = await database
+    .select({ state: externalAgentConnections.state })
+    .from(externalAgentConnections)
+    .where(eq(externalAgentConnections.id, row.connectionId))
+    .limit(1)
+  if (!connection || connection.state === 'revoked') return undefined
+  return {
+    connectionId: row.connectionId,
+    redirectUri: row.redirectUri,
+    codeChallenge: row.codeChallenge,
+  }
+}
+
+export type ExternalAgentIssuedTokens = Readonly<{
+  accessDigest: string
+  accessExpiresAt: Date
+  refreshDigest: string
+  refreshExpiresAt: Date
+}>
+
+/** Stores an access and refresh token pair for a link, by their digests. */
+export async function issueExternalAgentOAuthTokens(
+  database: AgentHqDatabase,
+  input: Readonly<{ connectionId: string; clientId: string }> & ExternalAgentIssuedTokens
+): Promise<void> {
+  await database.insert(externalAgentOAuthGrants).values([
+    {
+      connectionId: input.connectionId,
+      clientId: input.clientId,
+      kind: 'access',
+      tokenDigest: input.accessDigest,
+      expiresAt: input.accessExpiresAt,
+    },
+    {
+      connectionId: input.connectionId,
+      clientId: input.clientId,
+      kind: 'refresh',
+      tokenDigest: input.refreshDigest,
+      expiresAt: input.refreshExpiresAt,
+    },
+  ])
+}
+
+/**
+ * Trades a refresh token for a new pair; the old refresh token is gone either way. Undefined when
+ * it is unknown, expired, another client's, or its link was revoked.
+ */
+export async function rotateExternalAgentRefreshToken(
+  database: AgentHqDatabase,
+  input: Readonly<{ refreshDigest: string; clientId: string; now: Date }> &
+    Readonly<{ next: ExternalAgentIssuedTokens }>
+): Promise<Readonly<{ connectionId: string }> | undefined> {
+  return database.transaction(async (transaction) => {
+    const [spent] = await transaction
+      .delete(externalAgentOAuthGrants)
+      .where(
+        and(
+          eq(externalAgentOAuthGrants.tokenDigest, input.refreshDigest),
+          eq(externalAgentOAuthGrants.kind, 'refresh')
+        )
+      )
+      .returning({
+        connectionId: externalAgentOAuthGrants.connectionId,
+        clientId: externalAgentOAuthGrants.clientId,
+        expiresAt: externalAgentOAuthGrants.expiresAt,
+      })
+    if (!spent || spent.clientId !== input.clientId) return undefined
+    if (spent.expiresAt.getTime() <= input.now.getTime()) return undefined
+    const [connection] = await transaction
+      .select({ state: externalAgentConnections.state })
+      .from(externalAgentConnections)
+      .where(eq(externalAgentConnections.id, spent.connectionId))
+      .limit(1)
+    if (!connection || connection.state === 'revoked') return undefined
+    // Spent codes and expired tokens of this link go with the rotation.
+    await transaction
+      .delete(externalAgentOAuthGrants)
+      .where(
+        and(
+          eq(externalAgentOAuthGrants.connectionId, spent.connectionId),
+          or(
+            lte(externalAgentOAuthGrants.expiresAt, input.now),
+            isNotNull(externalAgentOAuthGrants.usedAt)
+          )
+        )
+      )
+    await transaction.insert(externalAgentOAuthGrants).values([
+      {
+        connectionId: spent.connectionId,
+        clientId: input.clientId,
+        kind: 'access',
+        tokenDigest: input.next.accessDigest,
+        expiresAt: input.next.accessExpiresAt,
+      },
+      {
+        connectionId: spent.connectionId,
+        clientId: input.clientId,
+        kind: 'refresh',
+        tokenDigest: input.next.refreshDigest,
+        expiresAt: input.next.refreshExpiresAt,
+      },
+    ])
+    return { connectionId: spent.connectionId }
+  })
+}
+
+export type ExternalAgentSubscriptionRecord = Readonly<{
+  id: string
+  eventName: string
+  sealed: ExternalAgentSeal
+  refreshBefore: Date
+  updatedAt: Date
+}>
+
+const subscriptionColumns = {
+  id: externalAgentSubscriptions.id,
+  eventName: externalAgentSubscriptions.eventName,
+  sealed: externalAgentSubscriptions.sealed,
+  refreshBefore: externalAgentSubscriptions.refreshBefore,
+  updatedAt: externalAgentSubscriptions.updatedAt,
+}
+
+/** Whether this link already proved it owns a callback (by its hash) since `since`. */
+export async function externalAgentCallbackVerified(
+  database: AgentHqDatabase,
+  input: Readonly<{ connectionId: string; callbackDigest: string; since: Date }>
+): Promise<boolean> {
+  const [row] = await database
+    .select({ id: externalAgentSubscriptions.id })
+    .from(externalAgentSubscriptions)
+    .where(
+      and(
+        eq(externalAgentSubscriptions.connectionId, input.connectionId),
+        eq(externalAgentSubscriptions.callbackDigest, input.callbackDigest),
+        gt(externalAgentSubscriptions.verifiedAt, input.since)
+      )
+    )
+    .limit(1)
+  return Boolean(row)
+}
+
+/** Creates or refreshes a subscription; the same id is the same subscription, with a new seal. */
+export async function saveExternalAgentSubscription(
+  database: AgentHqDatabase,
+  input: Readonly<{
+    id: string
+    connectionId: string
+    eventName: string
+    callbackDigest: string
+    sealed: ExternalAgentSeal
+    refreshBefore: Date
+    verifiedAt: Date
+  }>
+): Promise<ExternalAgentSubscriptionRecord> {
+  const [row] = await database
+    .insert(externalAgentSubscriptions)
+    .values(input)
+    .onConflictDoUpdate({
+      target: externalAgentSubscriptions.id,
+      set: {
+        sealed: input.sealed,
+        refreshBefore: input.refreshBefore,
+        verifiedAt: sql`greatest(${externalAgentSubscriptions.verifiedAt}, ${input.verifiedAt.toISOString()}::timestamptz)`,
+        updatedAt: sql`now()`,
+      },
+      where: eq(externalAgentSubscriptions.connectionId, input.connectionId),
+    })
+    .returning(subscriptionColumns)
+  if (!row) throw new Error('External agent subscription belongs to another link')
+  return row
+}
+
+/** Ends a subscription of this link; ending one that is gone is fine. */
+export async function deleteExternalAgentSubscription(
+  database: AgentHqDatabase,
+  input: Readonly<{ connectionId: string; id: string }>
+): Promise<void> {
+  await database
+    .delete(externalAgentSubscriptions)
+    .where(
+      and(
+        eq(externalAgentSubscriptions.connectionId, input.connectionId),
+        eq(externalAgentSubscriptions.id, input.id)
+      )
+    )
+}
+
+/** The live subscriptions of one of the person's links, newest first, for their device. */
+export async function listExternalAgentSubscriptions(
+  database: AgentHqDatabase,
+  principal: UserPrincipalRef,
+  connectionId: string,
+  now: Date
+): Promise<ExternalAgentSubscriptionRecord[] | undefined> {
+  const connection = await ownedConnection(database, principal, connectionId)
+  if (!connection) return undefined
+  if (connection.state === 'revoked') return []
+  return database
+    .select(subscriptionColumns)
+    .from(externalAgentSubscriptions)
+    .where(
+      and(
+        eq(externalAgentSubscriptions.connectionId, connectionId),
+        gt(externalAgentSubscriptions.refreshBefore, now)
+      )
+    )
+    .orderBy(desc(externalAgentSubscriptions.updatedAt))
+    .limit(10)
 }

@@ -139,3 +139,97 @@ export const externalAgentReplies = appSchema.table(
     check('external_agent_replies_reply_id', sql`${table.replyId} ~ '^[A-Za-z0-9._:-]{1,128}$'`),
   ]
 )
+
+/**
+ * OAuth clients a provider registered for itself (RFC 7591) to sign in to Adea's MCP server: an
+ * OpenAI dot's plugin, or a Grok connector that uses OAuth. Public clients only (PKCE, no secret).
+ * The id is derived from the redirect URIs, so the same client registering again is the same row.
+ */
+export const externalAgentOAuthClients = appSchema.table(
+  'external_agent_oauth_clients',
+  {
+    clientId: text('client_id').primaryKey(),
+    clientName: text('client_name').notNull(),
+    redirectUris: jsonb('redirect_uris').$type<string[]>().notNull(),
+    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check('external_agent_oauth_clients_id', sql`${table.clientId} ~ '^xcl_[a-f0-9]{40}$'`),
+    check(
+      'external_agent_oauth_clients_name',
+      sql`char_length(${table.clientName}) between 1 and 120`
+    ),
+  ]
+)
+
+export const externalAgentOAuthGrantKind = appSchema.enum('external_agent_oauth_grant_kind', [
+  // A one-time authorization code, good for minutes.
+  'code',
+  'access',
+  'refresh',
+])
+
+/**
+ * What the OAuth flow issued for one link: codes, access and refresh tokens, each kept only as its
+ * SHA-256. Revoking the link deletes them.
+ */
+export const externalAgentOAuthGrants = appSchema.table(
+  'external_agent_oauth_grants',
+  {
+    id: entityId(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => externalAgentConnections.id, { onDelete: 'cascade' }),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => externalAgentOAuthClients.clientId, { onDelete: 'cascade' }),
+    kind: externalAgentOAuthGrantKind('kind').notNull(),
+    tokenDigest: text('token_digest').notNull(),
+    /** A code only: the redirect URI and PKCE challenge it was issued for. */
+    redirectUri: text('redirect_uri'),
+    codeChallenge: text('code_challenge'),
+    expiresAt: timestamp('expires_at', { mode: 'date', withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { mode: 'date', withTimezone: true }),
+    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique('external_agent_oauth_grants_token_unique').on(table.tokenDigest),
+    index('external_agent_oauth_grants_connection_idx').on(table.connectionId),
+    check('external_agent_oauth_grants_digest', sql`${table.tokenDigest} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'external_agent_oauth_grants_code_fields',
+      sql`(${table.kind} = 'code') = (${table.redirectUri} is not null and ${table.codeChallenge} is not null)`
+    ),
+  ]
+)
+
+/**
+ * An OpenAI dot's MCP Events subscription. The relay checked its callback with a challenge, then
+ * sealed the callback URL and signing secret to the person's device: only that device can open
+ * them and post an event. The relay keeps the seal, the callback's hash (to know a callback it
+ * already checked) and when the subscription ends.
+ */
+export const externalAgentSubscriptions = appSchema.table(
+  'external_agent_subscriptions',
+  {
+    /** `sub_` and 40 hex, derived from the link, callback, event and its arguments. */
+    id: text('id').primaryKey(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => externalAgentConnections.id, { onDelete: 'cascade' }),
+    eventName: text('event_name').notNull(),
+    callbackDigest: text('callback_digest').notNull(),
+    sealed: jsonb('sealed').$type<{ enc: string; ciphertext: string }>().notNull(),
+    refreshBefore: timestamp('refresh_before', { mode: 'date', withTimezone: true }).notNull(),
+    verifiedAt: timestamp('verified_at', { mode: 'date', withTimezone: true }).notNull(),
+    ...timestampColumns(),
+  },
+  (table) => [
+    index('external_agent_subscriptions_connection_idx').on(table.connectionId),
+    check('external_agent_subscriptions_id', sql`${table.id} ~ '^sub_[a-f0-9]{40}$'`),
+    check(
+      'external_agent_subscriptions_callback_digest',
+      sql`${table.callbackDigest} ~ '^[0-9a-f]{64}$'`
+    ),
+  ]
+)
