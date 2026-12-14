@@ -2128,6 +2128,8 @@ describe('Pi device manager', () => {
               : {}),
             // A pinned host that takes the Octy machines bridge gets it too.
             ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
+            // And the Pi runtime it embeds, recorded before it opens a store.
+            ...(PI_HOST_BUNDLE_PIN.piRuntime ? { piRuntime: PI_HOST_BUNDLE_PIN.piRuntime } : {}),
           }
         : undefined
     )

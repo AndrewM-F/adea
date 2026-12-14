@@ -91,6 +91,16 @@ bundled by `electrobun.config.ts`) and quits; the helper swaps the staged tree i
 after the app exits and relaunches it. On the next start the shell reports what
 the helper did and cleans up after it.
 
+Before anything downloads, an install is held when the target's Pi host could not
+reopen this machine's agent data (`update-pi-runtime-guard.ts`). Each host launch
+records the newest Pi runtime its pin embeds (`piRuntime` in `pi-host-pin.json`) in
+`<dataDir>/components/pi-host/runtime.json`; the target's runtime is read from the
+`pi-host-pin.json` asset its `release.json` lists, checked against the listed size and
+sha256. A release that lists none counts as Pi 1.6.0, the runtime of every release
+published before. An older target is not installed: the dialog reports `failed` with
+the reason while that version is on offer, and the running version and its data stay
+as they are.
+
 On Linux, another launch of the same application and channel first asks the
 running window to activate when its profile answers on the local socket. A
 relaunch during shutdown waits for the old process to release the launcher lock
@@ -218,6 +228,8 @@ same commit as the update to this page (see `../../CONTRIBUTING.md`).
   descriptor and the trust key. Platform mapping, install tree, the single
   status-started check, phase mapping, install approval, restart hand-off and
   the unavailable build are pinned by the framework's `desktop-updater` tests.
+- `apps/desktop/tests/update-pi-runtime-guard.test.ts`: the Pi runtime hold, the
+  store record and the feed pin read.
 - `apps/desktop/tests/shell-commands.test.ts`: the `desktop_update_*` commands
   served from the injected updater.
 - `apps/desktop/tests/release-config.test.ts`: release identity, installer asset

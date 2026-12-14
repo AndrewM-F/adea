@@ -106,6 +106,7 @@ import {
   type RelayRecoveryKeyStatus,
   type RelayRecoveryKeyUse,
 } from './relay-recovery-key'
+import { parsePiRuntime } from './pi-runtime'
 import { pinRelayPrimary } from './relay-pin'
 import type { startPiDeviceSync } from './sync'
 import type { HarnessSessionAccess } from './sync/harness-sessions'
@@ -130,12 +131,14 @@ export function readPiHostBundlePin(value: unknown): Readonly<{
   sha256: string
   storeOwnershipProtocol?: 1
   octyMachines?: 1
+  piRuntime?: string
 }> | null {
-  const { release, sha256, storeOwnershipProtocol, octyMachines } = (value ?? {}) as {
+  const { release, sha256, storeOwnershipProtocol, octyMachines, piRuntime } = (value ?? {}) as {
     release?: unknown
     sha256?: unknown
     storeOwnershipProtocol?: unknown
     octyMachines?: unknown
+    piRuntime?: unknown
   }
   if (
     typeof release !== 'string' ||
@@ -143,7 +146,8 @@ export function readPiHostBundlePin(value: unknown): Readonly<{
     typeof sha256 !== 'string' ||
     !/^[0-9a-f]{64}$/.test(sha256) ||
     (storeOwnershipProtocol !== undefined && storeOwnershipProtocol !== 1) ||
-    (octyMachines !== undefined && octyMachines !== 1)
+    (octyMachines !== undefined && octyMachines !== 1) ||
+    (piRuntime !== undefined && !parsePiRuntime(piRuntime))
   )
     return null
   return Object.freeze({
@@ -151,6 +155,7 @@ export function readPiHostBundlePin(value: unknown): Readonly<{
     sha256,
     ...(storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 as const } : {}),
     ...(octyMachines === 1 ? { octyMachines: 1 as const } : {}),
+    ...(typeof piRuntime === 'string' ? { piRuntime } : {}),
   })
 }
 
@@ -1369,6 +1374,7 @@ export function resolvePiHostBundle(
       release: PI_HOST_BUNDLE_PIN.release,
       ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 } : {}),
       ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
+      ...(PI_HOST_BUNDLE_PIN.piRuntime ? { piRuntime: PI_HOST_BUNDLE_PIN.piRuntime } : {}),
     }
   return undefined
 }

@@ -52,6 +52,8 @@ import {
 import { ADEA_REPOSITORY, createCommandSurface, type BridgeResult } from '../commands'
 import { createDesktopUpdater, createUpdater } from '@adea-ai/app-framework/desktop-updater'
 import { migrateRetiredUpdateChannel } from '../update-channel-migration'
+import { guardPiRuntimeUpdates, releaseFeedPiRuntime } from '../update-pi-runtime-guard'
+import { readPiStoreRuntime } from '../pi-device/pi-store-runtime'
 import { readPackagedVersion } from '@adea-ai/app-framework/app-bundle'
 import desktopPackage from '../../../package.json'
 import releaseConfig from '../../../release-config.json' with { type: 'json' }
@@ -802,34 +804,44 @@ function installedChangelog(entryDirectory: string): string {
 // A choice of the retired dev channel moves to Daily before the updater reads it.
 migrateRetiredUpdateChannel(join(DATA_DIR, 'desktop-state'))
 // An updater that cannot start must not stop the shell: it reports updates as
-// unavailable for this run instead.
-const updates = await createDesktopUpdater({
-  release: releaseConfig,
-  repository: ADEA_REPOSITORY,
-  renderer: desktopRendererFor(process.platform),
-  entryDirectory: import.meta.dir,
-  dataDirectory: DATA_DIR,
-  // The channel lives with the shell's other file-backed state (commands.ts).
-  stateDirectory: join(DATA_DIR, 'desktop-state'),
-  currentVersion: APP_VERSION,
-  changelog: installedChangelog(import.meta.dir),
-  // Where electrobun.config.ts ships the framework's update helper, under `Resources/app`.
-  helperScript: 'update-helper.js',
-  // Startup asks the release feed nothing: the idle check is opt-in (../network-policy.ts), and the
-  // version dialog still checks when it is opened.
-  checkWhenIdle: idleUpdateCheckAllowed(),
-  quit: () => Utils.quit(),
-  log: (line) => console.error(`desktop shell: ${line}`),
-}).catch((error: unknown) => {
-  console.error(`desktop shell: updates unavailable: ${String(error)}`)
-  return createUpdater({
-    appName: releaseConfig.appName,
+// unavailable for this run instead. An update whose Pi host cannot reopen this machine's agent
+// data (the runtime its hosts recorded, pi-device/pi-store-runtime.ts) is held before it downloads.
+const updates = guardPiRuntimeUpdates(
+  await createDesktopUpdater({
+    release: releaseConfig,
     repository: ADEA_REPOSITORY,
+    renderer: desktopRendererFor(process.platform),
+    entryDirectory: import.meta.dir,
+    dataDirectory: DATA_DIR,
+    // The channel lives with the shell's other file-backed state (commands.ts).
+    stateDirectory: join(DATA_DIR, 'desktop-state'),
     currentVersion: APP_VERSION,
-    manager: null,
-    restart: async () => {},
-  })
-})
+    changelog: installedChangelog(import.meta.dir),
+    // Where electrobun.config.ts ships the framework's update helper, under `Resources/app`.
+    helperScript: 'update-helper.js',
+    // Startup asks the release feed nothing: the idle check is opt-in (../network-policy.ts), and the
+    // version dialog still checks when it is opened.
+    checkWhenIdle: idleUpdateCheckAllowed(),
+    quit: () => Utils.quit(),
+    log: (line) => console.error(`desktop shell: ${line}`),
+  }).catch((error: unknown) => {
+    console.error(`desktop shell: updates unavailable: ${String(error)}`)
+    return createUpdater({
+      appName: releaseConfig.appName,
+      repository: ADEA_REPOSITORY,
+      currentVersion: APP_VERSION,
+      manager: null,
+      restart: async () => {},
+    })
+  }),
+  {
+    storeRuntime: () => readPiStoreRuntime(join(DATA_DIR, 'components', 'pi-host')),
+    targetRuntime: releaseFeedPiRuntime(
+      `${releaseConfig.releaseFeed.base}${releaseConfig.releaseFeed.app}/`
+    ),
+    log: (line) => console.error(`desktop shell: ${line}`),
+  }
+)
 // Members' sessions waiting for this machine's approval; the app window lists and answers them.
 startupMark('updater')
 const relayApprovals = createRelayApprovalQueue()
