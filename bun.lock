@@ -133,7 +133,7 @@
     },
     "packages/app-sdk": {
       "name": "@adea-ai/app-sdk",
-      "version": "0.157.0",
+      "version": "0.158.0",
       "dependencies": {
         "@adea-ai/ui": "0.180.18",
         "@lucide/solid": "1.88.0",
