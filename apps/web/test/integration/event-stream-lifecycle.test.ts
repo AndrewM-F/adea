@@ -19,6 +19,7 @@
 // condition):
 //   bun test --conditions=react-server apps/web/test/integration/event-stream-lifecycle.test.ts
 
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 
 import { sseBodyProblems } from '../contracts/event-stream-encoded'
@@ -119,20 +120,26 @@ mock.module('@adea-ai/db', () => ({
 }))
 
 const { applicationDatabase } = await import('../../src/server/database')
-mock.module('../../src/server/workspace-principal', () => ({
-  resolveWorkspacePrincipal: async () => {
-    // Like the production resolver, it reads through the request's client.
-    track('principal', applicationDatabase())
-    return (ctl.behavior.principal ?? (async () => principal()))()
-  },
-}))
-mock.module('../../src/server/workspace-authorization', () => ({
-  authorizeWorkspace: async () => {
-    track('authorize', applicationDatabase())
-    ctl.authorizeCalls += 1
-    return (ctl.behavior.authorize ?? (async () => ({ allowed: true })))(ctl.authorizeCalls)
-  },
-}))
+mock.module(
+  '../../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveWorkspacePrincipal: async () => {
+      // Like the production resolver, it reads through the request's client.
+      track('principal', applicationDatabase())
+      return (ctl.behavior.principal ?? (async () => principal()))()
+    },
+  }))
+)
+mock.module(
+  '../../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    authorizeWorkspace: async () => {
+      track('authorize', applicationDatabase())
+      ctl.authorizeCalls += 1
+      return (ctl.behavior.authorize ?? (async () => ({ allowed: true })))(ctl.authorizeCalls)
+    },
+  }))
+)
 const realStream = await import('../../src/server/workspace-event-stream')
 mock.module('../../src/server/workspace-event-stream', () => ({
   ...realStream,

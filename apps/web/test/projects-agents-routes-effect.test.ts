@@ -3,6 +3,7 @@
 // request boundary (adea#286). The DB store calls, the management operations and the principal and
 // authorization seams are replaced; the route modules, the request scope, the desktop guard and the
 // response helpers are the real ones.
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { Effect } from 'effect'
 import type { AgentHqDatabase } from '@adea-ai/db'
@@ -139,29 +140,35 @@ mock.module('../src/server/database', () => ({
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
-mock.module('../src/server/workspace-principal', () => ({
-  ...actualPrincipal,
-  resolveWorkspacePrincipal: async (_request: Request) => {
-    record('resolveWorkspacePrincipal', [])
-    if (principalMode === 'outage') throw new Error('session store down')
-    if (principalMode === 'none') return null
-    return {
-      clearTemporaryCredential: false,
-      principal: PRINCIPAL,
-      sessionRotated: false,
-      temporary: false,
-    }
-  },
-}))
+mock.module(
+  '../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    ...actualPrincipal,
+    resolveWorkspacePrincipal: async (_request: Request) => {
+      record('resolveWorkspacePrincipal', [])
+      if (principalMode === 'outage') throw new Error('session store down')
+      if (principalMode === 'none') return null
+      return {
+        clearTemporaryCredential: false,
+        principal: PRINCIPAL,
+        sessionRotated: false,
+        temporary: false,
+      }
+    },
+  }))
+)
 
 const actualAuthorization = await import('../src/server/workspace-authorization')
-mock.module('../src/server/workspace-authorization', () => ({
-  ...actualAuthorization,
-  authorizeWorkspace: async (_principal: unknown, permission: string, workspaceId: string) => {
-    record('authorizeWorkspace', [permission, workspaceId])
-    return { allowed: !deniedPermissions.has(permission) }
-  },
-}))
+mock.module(
+  '../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    ...actualAuthorization,
+    authorizeWorkspace: async (_principal: unknown, permission: string, workspaceId: string) => {
+      record('authorizeWorkspace', [permission, workspaceId])
+      return { allowed: !deniedPermissions.has(permission) }
+    },
+  }))
+)
 
 const actualComposition = await import('../src/server/management-composition')
 const operations = {
@@ -209,21 +216,27 @@ function outcome(name: string, value: unknown) {
     return { ok: false as const, failure: { code: mode.failure, message: 'refused' } }
   return { ok: true as const, value }
 }
-mock.module('../src/server/management-composition', () => ({
-  ...actualComposition,
-  applicationManagementOperations: () => operations,
-}))
+mock.module(
+  '../src/server/management-composition',
+  withNativeAuthorityPorts(() => ({
+    ...actualComposition,
+    applicationManagementOperations: () => operations,
+  }))
+)
 
 const actualProjectState = await import('../src/server/control-plane-project-state')
 const projectStateCalls: unknown[] = []
 let projectStateFailure: Error | null = null
-mock.module('../src/server/control-plane-project-state', () => ({
-  ...actualProjectState,
-  initializeControlPlaneProjectState: async (scope: unknown) => {
-    projectStateCalls.push(scope)
-    if (projectStateFailure) throw projectStateFailure
-  },
-}))
+mock.module(
+  '../src/server/control-plane-project-state',
+  withNativeAuthorityPorts(() => ({
+    ...actualProjectState,
+    initializeControlPlaneProjectState: async (scope: unknown) => {
+      projectStateCalls.push(scope)
+      if (projectStateFailure) throw projectStateFailure
+    },
+  }))
+)
 
 type Handler = (context: { request: Request; params: Record<string, string> }) => Promise<Response>
 type Handlers = Record<string, Handler>

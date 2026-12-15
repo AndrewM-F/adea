@@ -9,6 +9,7 @@
 // the credential signer and the Control Plane client are the production code. No database is used.
 //
 //   bun test --conditions=react-server apps/web/test/integration/device-sync-route.test.ts
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { describe, expect, mock, test } from 'bun:test'
 import {
   generateRelaySigningKeyPair,
@@ -30,23 +31,26 @@ const CANARY = 'canary-sync-5d1e'
 const OBJECT = `sob_${'c'.repeat(32)}`
 const SHA = `sha256:${'b'.repeat(64)}`
 
-mock.module('../../src/server/pi-device-relay-routes', () => ({
-  ...relayRoutes,
-  relayAccess: async (_request: Request, workspaceId: string) =>
-    workspaceId === ADEA_WORKSPACE
-      ? {
-          resolution: {
-            clearTemporaryCredential: false,
-            principal: { kind: 'user', userId: PRINCIPAL.slice('user:'.length) },
-            sessionRotated: false,
-            temporary: false,
-          },
-          namespace: {},
-          workspaceId: CP_WORKSPACE,
-          principalId: PRINCIPAL,
-        }
-      : Response.json({ code: 'workspace_unavailable' }, { status: 404 }),
-}))
+mock.module(
+  '../../src/server/pi-device-relay-routes',
+  withNativeAuthorityPorts(() => ({
+    ...relayRoutes,
+    relayAccess: async (_request: Request, workspaceId: string) =>
+      workspaceId === ADEA_WORKSPACE
+        ? {
+            resolution: {
+              clearTemporaryCredential: false,
+              principal: { kind: 'user', userId: PRINCIPAL.slice('user:'.length) },
+              sessionRotated: false,
+              temporary: false,
+            },
+            namespace: {},
+            workspaceId: CP_WORKSPACE,
+            principalId: PRINCIPAL,
+          }
+        : Response.json({ code: 'workspace_unavailable' }, { status: 404 }),
+  }))
+)
 
 const { handleDeviceSync } = await import('../../src/server/device-sync-routes')
 

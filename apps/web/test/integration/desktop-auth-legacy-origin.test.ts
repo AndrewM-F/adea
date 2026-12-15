@@ -4,6 +4,7 @@
 // shell's fixed loopback page origin. These tests drive the real route handlers with requests
 // shaped like that old build, over in-memory stores, so the authorize redirect and the desktop
 // session lane are proven on the legacy origin and not only through the URL helper.
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { createHash } from 'node:crypto'
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
@@ -68,9 +69,12 @@ mock.module('../../src/server/database', () => ({
 mock.module('../../src/server/auth-database', () => ({
   authDatabaseConnectionForRequest: () => undefined,
 }))
-mock.module('../../src/server/desktop-principal', () => ({
-  resolveOrProvisionDesktopPrincipal: async () => ({ userId: 'user-1' }),
-}))
+mock.module(
+  '../../src/server/desktop-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveOrProvisionDesktopPrincipal: async () => ({ userId: 'user-1' }),
+  }))
+)
 // Counted together: the authorize route reads the durable session (`refreshSession`).
 const readAccountSession = async () => {
   calls.getSession += 1

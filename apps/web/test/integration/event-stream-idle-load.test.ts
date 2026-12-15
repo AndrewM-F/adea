@@ -22,6 +22,7 @@
 // No database is needed. Lane: apps/web/test/integration (react-server condition):
 //   bun test --conditions=react-server apps/web/test/integration/event-stream-idle-load.test.ts
 
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 
 mock.module('@tanstack/solid-router', () => ({
@@ -77,18 +78,24 @@ mock.module('@adea-ai/db', () => ({
     ctl.log.mark += 1
   },
 }))
-mock.module('../../src/server/workspace-principal', () => ({
-  resolveWorkspacePrincipal: async () => {
-    ctl.log.principal += 1
-    return ctl.principalGone ? null : { principal: { kind: 'user', userId: USER } }
-  },
-}))
-mock.module('../../src/server/workspace-authorization', () => ({
-  authorizeWorkspace: async () => {
-    ctl.log.authorize += 1
-    return { allowed: !ctl.membershipGone }
-  },
-}))
+mock.module(
+  '../../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveWorkspacePrincipal: async () => {
+      ctl.log.principal += 1
+      return ctl.principalGone ? null : { principal: { kind: 'user', userId: USER } }
+    },
+  }))
+)
+mock.module(
+  '../../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    authorizeWorkspace: async () => {
+      ctl.log.authorize += 1
+      return { allowed: !ctl.membershipGone }
+    },
+  }))
+)
 
 // The real codec signs with WebCrypto, which settles on a real macrotask and cannot be paced
 // by a fake clock. Its own tests live in event-stream.test.ts; here a transparent codec keeps

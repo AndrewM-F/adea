@@ -4,6 +4,7 @@
 // and Control Plane proxy seams are replaced by switchable doubles that pass through to the real
 // module whenever a test is not running; the route modules, the desktop guard, the body readers and
 // the response helpers are the real ones.
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 import type { AgentHqDatabase } from '@adea-ai/db'
@@ -90,45 +91,51 @@ mock.module('../src/server/database', () => ({
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
-mock.module('../src/server/workspace-principal', () => ({
-  ...actualPrincipal,
-  resolveWorkspacePrincipal: async (request: Request, options?: unknown) => {
-    if (!fake)
-      return (actualPrincipal.resolveWorkspacePrincipal as (...a: unknown[]) => unknown)(
-        request,
-        options
-      )
-    record(`resolveWorkspacePrincipal:${options ? 'temporary' : 'plain'}`)
-    if (fake.principal === 'outage') throw new Error('session store down')
-    if (fake.principal === 'none') return null
-    const temporary = fake.principal === 'temporary'
-    return {
-      clearTemporaryCredential: false,
-      ...(temporary
-        ? { createdCredential: 'created-credential', expiresAt: new Date('2031-01-01T00:00:00Z') }
-        : {}),
-      principal: PRINCIPAL,
-      sessionRotated: false,
-      temporary,
-    }
-  },
-}))
+mock.module(
+  '../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    ...actualPrincipal,
+    resolveWorkspacePrincipal: async (request: Request, options?: unknown) => {
+      if (!fake)
+        return (actualPrincipal.resolveWorkspacePrincipal as (...a: unknown[]) => unknown)(
+          request,
+          options
+        )
+      record(`resolveWorkspacePrincipal:${options ? 'temporary' : 'plain'}`)
+      if (fake.principal === 'outage') throw new Error('session store down')
+      if (fake.principal === 'none') return null
+      const temporary = fake.principal === 'temporary'
+      return {
+        clearTemporaryCredential: false,
+        ...(temporary
+          ? { createdCredential: 'created-credential', expiresAt: new Date('2031-01-01T00:00:00Z') }
+          : {}),
+        principal: PRINCIPAL,
+        sessionRotated: false,
+        temporary,
+      }
+    },
+  }))
+)
 
 const actualAuthorization = await import('../src/server/workspace-authorization')
-mock.module('../src/server/workspace-authorization', () => ({
-  ...actualAuthorization,
-  authorizeWorkspace: async (principal: unknown, permission: string, workspaceId: string) => {
-    if (!fake)
-      return (actualAuthorization.authorizeWorkspace as (...a: unknown[]) => unknown)(
-        principal,
-        permission,
-        workspaceId
-      )
-    record(`authorizeWorkspace:${permission}:${workspaceId}`)
-    if (fake.authorize === 'throw') throw new Error('authorization store down')
-    return { allowed: fake.authorize === 'allow' }
-  },
-}))
+mock.module(
+  '../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    ...actualAuthorization,
+    authorizeWorkspace: async (principal: unknown, permission: string, workspaceId: string) => {
+      if (!fake)
+        return (actualAuthorization.authorizeWorkspace as (...a: unknown[]) => unknown)(
+          principal,
+          permission,
+          workspaceId
+        )
+      record(`authorizeWorkspace:${permission}:${workspaceId}`)
+      if (fake.authorize === 'throw') throw new Error('authorization store down')
+      return { allowed: fake.authorize === 'allow' }
+    },
+  }))
+)
 
 const actualProxy = await import('../src/server/marketplace-proxy')
 const proxied = (name: string, body: unknown = { ok: true }) => {
@@ -154,43 +161,50 @@ const seam =
   <A extends unknown[]>(name: string, real: (...args: A) => Promise<Response>, body?: unknown) =>
   async (...args: A) =>
     fake ? proxied(name, body) : real(...args)
-mock.module('../src/server/marketplace-proxy', () => ({
-  ...actualProxy,
-  proxyMarketplaceCatalog: seam('proxyMarketplaceCatalog', actualProxy.proxyMarketplaceCatalog, {}),
-  proxyMarketplaceInstallations: seam(
-    'proxyMarketplaceInstallations',
-    actualProxy.proxyMarketplaceInstallations,
-    { installations: [] }
-  ),
-  // The Control Plane install answer, in the shape ApiMarketplaceInstallResponse names.
-  proxyMarketplaceInstall: seam('proxyMarketplaceInstall', actualProxy.proxyMarketplaceInstall, {
-    canonicalContentDigest: DIGEST,
-    installationId: INSTALLATION_ID,
-    pluginId: 'plugin:acme:tool',
-    releaseId: RELEASE,
-    requiredConnectors: [],
-    requiredCredentials: [],
-    state: 'installed',
-  }),
-  proxyMarketplaceInstallationGet: seam(
-    'proxyMarketplaceInstallationGet',
-    actualProxy.proxyMarketplaceInstallationGet,
-    { installation: WIRE_INSTALLATION }
-  ),
-  proxyMarketplaceUninstall: seam(
-    'proxyMarketplaceUninstall',
-    actualProxy.proxyMarketplaceUninstall,
-    {
-      installation: {
-        ...WIRE_INSTALLATION,
-        state: 'uninstalled',
-        uninstalledAt: '2026-01-02T00:00:00.000Z',
-        uninstalledBy: 'user_1',
-      },
-      replayed: false,
-    }
-  ),
-}))
+mock.module(
+  '../src/server/marketplace-proxy',
+  withNativeAuthorityPorts(() => ({
+    ...actualProxy,
+    proxyMarketplaceCatalog: seam(
+      'proxyMarketplaceCatalog',
+      actualProxy.proxyMarketplaceCatalog,
+      {}
+    ),
+    proxyMarketplaceInstallations: seam(
+      'proxyMarketplaceInstallations',
+      actualProxy.proxyMarketplaceInstallations,
+      { installations: [] }
+    ),
+    // The Control Plane install answer, in the shape ApiMarketplaceInstallResponse names.
+    proxyMarketplaceInstall: seam('proxyMarketplaceInstall', actualProxy.proxyMarketplaceInstall, {
+      canonicalContentDigest: DIGEST,
+      installationId: INSTALLATION_ID,
+      pluginId: 'plugin:acme:tool',
+      releaseId: RELEASE,
+      requiredConnectors: [],
+      requiredCredentials: [],
+      state: 'installed',
+    }),
+    proxyMarketplaceInstallationGet: seam(
+      'proxyMarketplaceInstallationGet',
+      actualProxy.proxyMarketplaceInstallationGet,
+      { installation: WIRE_INSTALLATION }
+    ),
+    proxyMarketplaceUninstall: seam(
+      'proxyMarketplaceUninstall',
+      actualProxy.proxyMarketplaceUninstall,
+      {
+        installation: {
+          ...WIRE_INSTALLATION,
+          state: 'uninstalled',
+          uninstalledAt: '2026-01-02T00:00:00.000Z',
+          uninstalledBy: 'user_1',
+        },
+        replayed: false,
+      }
+    ),
+  }))
+)
 
 type Handler = (context: { request: Request; params: Record<string, string> }) => Promise<Response>
 type Handlers = Record<string, Handler>

@@ -10,6 +10,7 @@
 // Lane: bun test --conditions=react-server apps/web/test/integration/route-family-live.test.ts
 // (DATABASE_URL). Skipped without a database.
 
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { Effect } from 'effect'
@@ -38,19 +39,22 @@ let connection: DatabaseConnection | undefined
 mock.module('@tanstack/solid-router', () => ({
   createFileRoute: () => (options: unknown) => options,
 }))
-mock.module('../../src/server/workspace-principal', () => ({
-  resolveWorkspacePrincipal: async (request: Request) => {
-    const userId = request.headers.get('x-test-user-id')
-    if (!userId) return null
-    return {
-      clearTemporaryCredential: false,
-      email: request.headers.get('x-test-email') ?? undefined,
-      principal: { kind: 'user' as const, userId },
-      sessionRotated: false,
-      temporary: request.headers.get('x-test-signed-in') !== '1',
-    }
-  },
-}))
+mock.module(
+  '../../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveWorkspacePrincipal: async (request: Request) => {
+      const userId = request.headers.get('x-test-user-id')
+      if (!userId) return null
+      return {
+        clearTemporaryCredential: false,
+        email: request.headers.get('x-test-email') ?? undefined,
+        principal: { kind: 'user' as const, userId },
+        sessionRotated: false,
+        temporary: request.headers.get('x-test-signed-in') !== '1',
+      }
+    },
+  }))
+)
 mock.module('../../src/server/database', () => ({
   applicationDatabase: () => connection?.db,
   provideRequestDatabase: <A, E, R>(program: Effect.Effect<A, E, R>) =>

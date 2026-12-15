@@ -1,6 +1,7 @@
 // A desktop API call whose session store cannot answer must not read as "no principal": the
 // desktop signs out on a 401 and keeps its session through a 5xx. These tests drive a real
 // workspace route with a desktop credential over an in-memory session store that can fail.
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { requestDatabaseLayer } from '../../src/server/effect/database'
 import { Effect } from 'effect'
@@ -47,9 +48,12 @@ mock.module('../../src/server/database', () => ({
 mock.module('../../src/server/auth-database', () => ({
   authDatabaseConnectionForRequest: () => undefined,
 }))
-mock.module('../../src/server/workspace-authorization', () => ({
-  authorizeWorkspace: async () => ({ allowed: true }),
-}))
+mock.module(
+  '../../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    authorizeWorkspace: async () => ({ allowed: true }),
+  }))
+)
 const readAccountSession = async () => {
   if (accountOutage) throw accountOutage
   return accountSignedIn ? ACCOUNT_SESSION : null
@@ -62,9 +66,12 @@ mock.module('@adea-ai/auth/server', () => ({
     refreshSession: readAccountSession,
   }),
 }))
-mock.module('../../src/server/desktop-principal', () => ({
-  resolveOrProvisionDesktopPrincipal: async () => ({ kind: 'user', userId: 'account-user' }),
-}))
+mock.module(
+  '../../src/server/desktop-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveOrProvisionDesktopPrincipal: async () => ({ kind: 'user', userId: 'account-user' }),
+  }))
+)
 mock.module('@adea-ai/db', () => ({
   ...actualDb,
   listTasksForUser: async () => [],
