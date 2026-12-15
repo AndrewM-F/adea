@@ -5250,8 +5250,10 @@ own scope, `channel_unauthorized` otherwise).
 - The desktop Files section follows the selected paired session's exact checkout. A full grant
   can browse, search and edit bounded text files in Local and Worktree sessions. Files above
   the paired save limit are read-only previews. Leaving an edited file or changing the
-  selected session asks before discarding unsaved changes. When the mode is unknown or Sandbox, the section reports
-  that state and does not read the base checkout.
+  selected session asks before discarding unsaved changes. In a paired Sandbox session, Files,
+  search and Source Control inspect the session's guest through the existing sandbox bridge.
+  The panes wait for a matching guest report and never read the base checkout. Opening file
+  content and staging inside a guest require separate provider contracts.
 - A full grant can stage and unstage on a paired checkout using its current worktree
   generation. The paired stage and unstage
   replies include up to six status entries and the updated index fingerprint. Controllers can

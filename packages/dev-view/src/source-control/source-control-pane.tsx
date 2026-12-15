@@ -146,6 +146,8 @@ export type SourceControlPaneProps = Readonly<{
   branchLine?: boolean
   /** Paired checkouts support diff, history and whole-file index operations. */
   indexOnly?: boolean
+  /** Some environments expose Git inspection but cannot mutate the index. */
+  stageFiles?: boolean
 }>
 
 /** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
@@ -579,7 +581,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       buttons[moveChangeFocus(buttons.length, index, event.key === 'ArrowDown' ? 1 : -1)]?.focus()
-    } else if (row && matchShortcut(event, 'focus.changes-stage')) {
+    } else if (props.stageFiles !== false && row && matchShortcut(event, 'focus.changes-stage')) {
       event.preventDefault()
       void toggleStage(row)
     } else if (
@@ -777,18 +779,20 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 <p class="dev-sc__empty">{status() ? 'No changes' : 'Status unavailable'}</p>
               }
             >
-              <div class="dev-sc__stage-all">
-                <Checkbox
-                  aria-label={
-                    listCheck() === 'checked' ? 'Unstage all changes' : 'Stage all changes'
-                  }
-                  checked={listCheck() === 'checked'}
-                  indeterminate={listCheck() === 'indeterminate'}
-                  disabled={busy() === 'stage'}
-                  onChange={() => void toggleAll()}
-                />
-                <span>{listCheck() === 'checked' ? 'All staged' : 'Stage all'}</span>
-              </div>
+              <Show when={props.stageFiles !== false}>
+                <div class="dev-sc__stage-all">
+                  <Checkbox
+                    aria-label={
+                      listCheck() === 'checked' ? 'Unstage all changes' : 'Stage all changes'
+                    }
+                    checked={listCheck() === 'checked'}
+                    indeterminate={listCheck() === 'indeterminate'}
+                    disabled={busy() === 'stage'}
+                    onChange={() => void toggleAll()}
+                  />
+                  <span>{listCheck() === 'checked' ? 'All staged' : 'Stage all'}</span>
+                </div>
+              </Show>
               <ul
                 class="dev-sc__rows"
                 aria-label="Changed files"
@@ -804,7 +808,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                       selected={diffTarget() === row.path}
                       busy={busy() === 'stage'}
                       onDiff={() => void showDiff(row.path, row.diffMode)}
-                      onToggleStage={() => void toggleStage(row)}
+                      onToggleStage={
+                        props.stageFiles === false ? undefined : () => void toggleStage(row)
+                      }
                       onDiscard={props.indexOnly ? undefined : () => setDiscardTarget(row)}
                     />
                   )}
@@ -1061,7 +1067,7 @@ function ChangeRow(props: {
   selected: boolean
   busy: boolean
   onDiff(): void
-  onToggleStage(): void
+  onToggleStage?(): void
   onDiscard?(): void
 }): JSX.Element {
   const staged = () => props.row.check === 'checked'
@@ -1106,26 +1112,30 @@ function ChangeRow(props: {
           <span class="dev-sc__status" aria-hidden="true">
             {props.row.code}
           </span>
-          <Checkbox
-            aria-label={`${staged() ? 'Unstage' : 'Stage'} ${props.row.path}`}
-            checked={staged()}
-            indeterminate={props.row.check === 'indeterminate'}
-            disabled={props.busy}
-            onChange={() => props.onToggleStage()}
-          />
+          <Show when={props.onToggleStage}>
+            <Checkbox
+              aria-label={`${staged() ? 'Unstage' : 'Stage'} ${props.row.path}`}
+              checked={staged()}
+              indeterminate={props.row.check === 'indeterminate'}
+              disabled={props.busy}
+              onChange={() => props.onToggleStage?.()}
+            />
+          </Show>
         </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuItem onSelect={() => props.onDiff()}>
             <FileDiff aria-hidden="true" />
             Open diff
           </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem disabled={props.busy} onSelect={() => props.onToggleStage()}>
-            <Show when={staged()} fallback={<Plus aria-hidden="true" />}>
-              <Minus aria-hidden="true" />
-            </Show>
-            {staged() ? 'Unstage' : 'Stage'}
-          </ContextMenuItem>
+          <Show when={props.onToggleStage}>
+            <ContextMenuSeparator />
+            <ContextMenuItem disabled={props.busy} onSelect={() => props.onToggleStage?.()}>
+              <Show when={staged()} fallback={<Plus aria-hidden="true" />}>
+                <Minus aria-hidden="true" />
+              </Show>
+              {staged() ? 'Unstage' : 'Stage'}
+            </ContextMenuItem>
+          </Show>
           <Show when={props.row.discardable && props.onDiscard}>
             <ContextMenuItem variant="destructive" onSelect={() => props.onDiscard?.()}>
               <Undo2 aria-hidden="true" />

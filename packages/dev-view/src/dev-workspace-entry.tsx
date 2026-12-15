@@ -23,6 +23,7 @@ import '@adea-ai/app-ui/dev-view.css'
 import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PEER_FILE_MAX_WRITE_BYTES } from '@adea-ai/types/peer-dev'
+import { isSandboxGuestOperation } from '@adea-ai/types/sandbox-guest-operations'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -2444,6 +2445,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const opened = peerFile()
     if (
       peer &&
+      peer.session.executionMode !== 'sandbox' &&
       (peer.access === 'full' || peerFileDirty()) &&
       opened?.leafId === peer.leafId &&
       opened.file.worktreeId === peer.session.worktreeId
@@ -3507,7 +3509,68 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       const current = selectedPeer()
                       return current?.leafId === leafId ? current : initial
                     }
-                    const runtime = peerFilesRuntime(initial.scope)
+                    const hostRuntime = peerFilesRuntime(initial.scope)
+                    const guest = createRuntimeGuestBridge(hostRuntime, () => initial.scope)
+                    const inSandbox = () => peer().session.executionMode === 'sandbox'
+                    const [guestContext, setGuestContext] =
+                      createCurrentSignal<SessionExecutionContext>()
+                    const resolver = createSessionContextResolver(setGuestContext)
+                    onCleanup(() => resolver.dispose())
+                    const authority = (): SessionRoutingAuthority => ({
+                      runtimeHostId: deviceFolderHostId(initial.scope.runtimeNodeId),
+                      granted: peer().access === 'full',
+                      guest,
+                    })
+                    createEffect(
+                      () => ({
+                        session: peer().session,
+                        projectId: peer().projectId,
+                        canRead: inSandbox() && peer().access === 'full',
+                      }),
+                      ({ session, projectId, canRead }) => {
+                        resolver.select(
+                          canRead
+                            ? {
+                                key: `${session.id}\u0000${session.generation}\u0000${session.state}`,
+                                sessionId: session.id,
+                                resolve: () =>
+                                  readSessionExecutionContext(
+                                    hostRuntime,
+                                    initial.scope,
+                                    projectId,
+                                    session
+                                  ),
+                              }
+                            : undefined
+                        )
+                      }
+                    )
+                    const guestPath = () => {
+                      const context = guestContext()
+                      return context?.state === 'ready' && context.resource.kind === 'sandbox'
+                        ? context.resource.guestPath
+                        : undefined
+                    }
+                    const runtime: DevRuntimeService = {
+                      ...hostRuntime,
+                      execute: (command) => {
+                        if (!inSandbox() || command.operation === 'dev.worktree.list')
+                          return hostRuntime.execute(command)
+                        if (isSandboxGuestOperation(command.operation))
+                          return guest.reply(command, initial.session.id)
+                        return Promise.resolve({
+                          schemaVersion: 1,
+                          operation: command.operation,
+                          requestId: command.requestId,
+                          ok: false,
+                          error: {
+                            code: 'unsupported_capability',
+                            retryable: false,
+                            message: 'Unavailable in Sandbox',
+                          },
+                        })
+                      },
+                    }
                     return (
                       <FileSourceControlSlot
                         panes={panesOfSide('left')}
@@ -3516,18 +3579,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         manageFileEntries={false}
                         splitEditor={false}
                         indexOnly
+                        stageFiles={!inSandbox()}
                         runtimeSessionId={peer().session.id}
                         sessionWorktreeId={peer().session.worktreeId}
-                        sessionToolLabel={() => {
+                        sessionToolLabel={(tool) => {
                           if (peer().access !== 'full')
                             return 'Full access is required to browse this machine’s files.'
-                          if (peer().session.executionMode === 'sandbox')
-                            return 'Open this Sandbox on its owning machine to browse its guest files.'
                           if (!peer().session.executionMode)
                             return 'Files are unavailable until this session’s execution mode is known.'
+                          const context = guestContext()
+                          if (inSandbox() && context) {
+                            const availability = sessionToolAvailability(context, tool, authority())
+                            if (availability.state === 'unavailable') return availability.label
+                          }
                           return undefined
                         }}
-                        guestPending={peer().session.executionMode === 'sandbox'}
+                        guestPending={inSandbox() && !guestPath()}
+                        guestPath={guestPath()}
                         location={undefined}
                         scope={initial.scope}
                         openPath={activePeerFile()?.file.relativePath}
@@ -3539,10 +3607,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             setFilesSection({ pane })
                           showPane(pane)
                         }}
-                        onOpenFile={(file) => {
-                          if (activePeerFile()?.file.relativePath === file.relativePath) return
-                          changePeerFile(() => setPeerFile({ leafId, file, runtime }))
-                        }}
+                        onOpenFile={
+                          inSandbox()
+                            ? undefined
+                            : (file) => {
+                                if (activePeerFile()?.file.relativePath === file.relativePath)
+                                  return
+                                changePeerFile(() => setPeerFile({ leafId, file, runtime }))
+                              }
+                        }
                         onCollapse={() => setFilesSection({ open: false })}
                         parts={fileSourceControlParts}
                       />
