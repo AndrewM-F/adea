@@ -449,7 +449,12 @@ export function createSessionRoutedRuntime(
     const result = sessionToolAvailability(context, tool, authority)
     if (result.state === 'unavailable') return refusal(command, result)
     const guest = authority.guest as Partial<GuestReplier> | undefined
-    if (isSandboxGuestOperation(command.operation) && guest?.reply)
+    // The paired preview has its own read-only editor surface.
+    if (
+      command.operation !== 'dev.files.read' &&
+      isSandboxGuestOperation(command.operation) &&
+      guest?.reply
+    )
       return guest.reply(command, sessionId, context.generation)
     if (tool === 'terminal' || tool === 'dev_server') return runtime.execute(command)
     // A CLI agent in its terminal runs in the sandbox (the host starts it in a guest shell). A

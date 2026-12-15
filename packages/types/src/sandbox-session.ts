@@ -7,7 +7,9 @@
  * whose sandbox is starting, stopped, failed or gone reads as that state, never as ready, and a
  * stopped sandbox carries the `restart` action the person can take.
  */
+import { decodeDevStreamRelayBase64 } from './dev-runtime-video'
 import type { ExecutionContextState } from './execution-mode'
+import { SANDBOX_FILE_WINDOW_MAX_BYTES } from './sandbox-guest-operations'
 import {
   exactKeys,
   fail,
@@ -16,6 +18,18 @@ import {
   record,
   stringValue,
 } from './dev-runtime-validation-internal'
+
+/** Restores bytes from the Sandbox reply, which stays JSON-safe on both host transports. */
+export function decodeSandboxFileWindow(value: unknown): Record<string, unknown> {
+  const item = record(value, 'reply.value.value')
+  return {
+    ...item,
+    bytes:
+      item.bytes === ''
+        ? new Uint8Array()
+        : decodeDevStreamRelayBase64(item.bytes, SANDBOX_FILE_WINDOW_MAX_BYTES),
+  }
+}
 
 /** The Sandbox settings, kept free of decoder dependencies for the workspace startup graph. */
 export {

@@ -2,7 +2,7 @@
 // Source control need, answered from inside the session's sandbox through `sbx exec`. The guest's
 // working folder comes from the session's record (the provider asked the guest for it); nothing
 // here reads the base checkout or any other host path, and a sandbox that is not running is
-// refused rather than started. Writes, staging, commits and file bytes are not served: those stay
+// refused rather than started. Writes, staging and commits stay
 // "Unavailable in Sandbox".
 //
 // Every script gets the guest folder as `$1` and its inputs as further arguments, never as shell
@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import type {
   DiffHunk,
   FileEntry,
+  FileReadResult,
   GitCommit,
   GitStatus,
   SearchMatch,
@@ -21,6 +22,9 @@ import {
   SANDBOX_GUEST_ROOT_IDENTITY,
   type SandboxGuestOperation,
 } from '../../../../../../../packages/types/src/sandbox-session'
+import { decodeDevStreamRelayBase64 } from '../../../../../../../packages/types/src/dev-runtime-video'
+import { SANDBOX_FILE_WINDOW_MAX_BYTES } from '../../../../../../../packages/types/src/sandbox-guest-operations'
+import { analyzeBytes } from '../../files/content-analysis'
 import { parseBranchLine, parsePorcelainZ, parseUnifiedDiff } from '../../git/register'
 import type { SbxResult } from './sbx'
 
@@ -31,6 +35,8 @@ export type SandboxGuestRequest = Readonly<{
   /** The worktree id the client's pane names; echoed in every path, never resolved on the host. */
   worktreeId: string
   path?: string
+  offset?: string
+  length?: number
   query?: string
   mode?: 'worktree' | 'staged' | 'commit'
   ref?: string
@@ -48,7 +54,7 @@ export type GuestRun = (
 
 export class SandboxGuestError extends Error {
   constructor(
-    readonly code: 'invalid_state' | 'not_found' | 'path_escape' | 'unavailable',
+    readonly code: 'invalid_state' | 'not_found' | 'path_escape' | 'file_changed' | 'unavailable',
     message: string
   ) {
     super(message)
@@ -70,13 +76,14 @@ const ENTER_GUEST_DIRECTORY = [
   'root=$(pwd -P)',
   '{ [ "$root" = "$1" ] || exit 73; }',
   'cd -P -- "./$2"',
-  'directory=$(pwd -P)',
+  'directory=$(pwd -P && printf .)',
+  'directory=${directory%??}',
   'case "$directory" in "$root"|"${root%/}"/*) ;; *) exit 73 ;; esac',
 ].join(' && ')
 
 /** A normalized worktree-relative path: `.` for the root, never absolute, never `..`. */
 export function guestRelativePath(value: string | undefined): string {
-  const path = (value ?? '.').trim()
+  const path = value ?? '.'
   if (path === '' || path === '.') return '.'
   if (
     path.includes('\0') ||
@@ -86,6 +93,79 @@ export function guestRelativePath(value: string | undefined): string {
   )
     throw new SandboxGuestError('path_escape', 'the path is outside the session folder')
   return path
+}
+
+function guestFilePath(target: string): { parent: string; name: string } {
+  const slash = target.lastIndexOf('/')
+  return { parent: slash < 0 ? '.' : target.slice(0, slash), name: target.slice(slash + 1) }
+}
+
+// Verify the open file descriptor before reading and use it for both the bytes and file facts.
+// The path cannot be swapped after this check to point dd at a different file.
+const READ_GUEST_FILE = [
+  ENTER_GUEST_DIRECTORY,
+  'file="./$3"',
+  '{ [ ! -L "$file" ] || exit 73; }',
+  '{ [ -f "$file" ] || exit 74; }',
+  'exec 3< "$file"',
+  'opened=$(readlink -n /proc/self/fd/3 && printf .)',
+  '{ [ "$opened" = "${directory%/}/$3." ] || exit 73; }',
+  '{ [ -f /proc/self/fd/3 ] || exit 74; }',
+  "find -L /proc/self/fd/3 -maxdepth 0 -printf '%s\\t%T@\\n'",
+  '{ dd iflag=skip_bytes,count_bytes skip="$4" count="$5" status=none <&3 | base64 -w 0; }',
+  "printf '\\n'",
+  "find -L /proc/self/fd/3 -maxdepth 0 -printf '%s\\t%T@\\n'",
+].join(' && ')
+
+async function readGuestFileWindow(
+  run: GuestRun,
+  request: SandboxGuestRequest,
+  observedAt: string
+): Promise<Omit<FileReadResult, 'bytes'> & { bytes: string }> {
+  const target = guestRelativePath(request.path)
+  if (target === '.') throw new SandboxGuestError('not_found', 'Choose a file in the sandbox.')
+  const { parent, name } = guestFilePath(target)
+  const offset = BigInt(request.offset ?? '0')
+  const length = Math.min(
+    request.length ?? SANDBOX_FILE_WINDOW_MAX_BYTES,
+    SANDBOX_FILE_WINDOW_MAX_BYTES
+  )
+  const pastSeekLimit = offset > 0x7fff_ffff_ffff_ffffn
+  const stdout = checked(
+    await run(
+      READ_GUEST_FILE,
+      [parent, name, pastSeekLimit ? '0' : offset.toString(), String(pastSeekLimit ? 0 : length)],
+      5_000
+    ),
+    'reading the file'
+  )
+  const [before, encoded, after, tail, ...extra] = stdout.split('\n')
+  if (!before || encoded === undefined || after === undefined || tail !== '' || extra.length > 0)
+    throw new SandboxGuestError('unavailable', 'The guest returned an invalid file window.')
+  if (before !== after)
+    throw new SandboxGuestError('file_changed', 'The file changed during the read.')
+  const [size, mtime] = before.split('\t')
+  if (!size || !mtime || !/^\d+$/.test(size) || !/^\d+(?:\.\d+)?$/.test(mtime))
+    throw new SandboxGuestError('unavailable', 'The guest returned invalid file metadata.')
+  const bytes = encoded === '' ? new Uint8Array() : decodeDevStreamRelayBase64(encoded, length)
+  const fileSize = BigInt(size)
+  const remaining = fileSize > offset ? fileSize - offset : 0n
+  const expected = remaining < BigInt(length) ? remaining : BigInt(length)
+  if (BigInt(bytes.length) !== expected)
+    throw new SandboxGuestError('unavailable', 'The guest returned an incomplete file window.')
+  return {
+    entry: {
+      path: workspacePath(request.worktreeId, target),
+      identity: { mtimeNs: secondsToNs(mtime), size },
+      kind: 'file',
+      size,
+      observedAt,
+    },
+    offset: offset.toString(),
+    bytes: encoded,
+    eof: offset + BigInt(bytes.byteLength) >= fileSize,
+    ...analyzeBytes(bytes),
+  }
 }
 
 /** A ref that is one git name and cannot be read as an option. */
@@ -177,6 +257,8 @@ function page<T>(items: readonly T[], start: number, limit: number, observedAt: 
 function checked(result: SbxResult, what: string): string {
   if (result.exitCode === 73)
     throw new SandboxGuestError('path_escape', 'the path is outside the session folder')
+  if (result.exitCode === 74)
+    throw new SandboxGuestError('not_found', 'Only regular files in the sandbox can be opened.')
   if (result.exitCode !== 0) {
     const tail = result.stderr.trim().split(/\r?\n/).at(-1)?.slice(0, 300) ?? ''
     throw new SandboxGuestError(
@@ -196,6 +278,8 @@ export async function answerGuestRead(
   const observedAt = now().toISOString()
   const { worktreeId } = request
   switch (request.operation) {
+    case 'dev.files.read':
+      return readGuestFileWindow(run, request, observedAt)
     case 'dev.files.list': {
       const parent = guestRelativePath(request.path)
       const stdout = checked(
@@ -215,9 +299,7 @@ export async function answerGuestRead(
     }
     case 'dev.files.stat': {
       const target = guestRelativePath(request.path)
-      const slash = target.lastIndexOf('/')
-      const parent = slash < 0 ? '.' : target.slice(0, slash)
-      const name = target.slice(slash + 1)
+      const { parent, name } = guestFilePath(target)
       const stdout = checked(
         await run(
           `${ENTER_GUEST_DIRECTORY} && find "./$3" -maxdepth 0 -printf '%y\\t%s\\t%T@\\t%f\\0'`,

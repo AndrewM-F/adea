@@ -5265,7 +5265,9 @@ own scope, `channel_unauthorized` otherwise).
   checkout belongs to that session and rejects reads from an older guest generation. The
   pane requests a fresh guest report when the host reports a stale generation.
   File listing and metadata stay within the guest checkout even when a directory is a
-  symlink. Opening file content and staging inside a guest require separate provider contracts.
+  symlink. Paired Files can open a read-only preview from the guest. Each byte window carries at
+  most 96 KiB and binds to the same checkout and guest generation as metadata reads. File editing
+  and staging in the guest require separate provider contracts.
 - A full grant can stage and unstage on a paired checkout using its current worktree
   generation. The paired stage and unstage
   replies include up to six status entries and the updated index fingerprint. Controllers can

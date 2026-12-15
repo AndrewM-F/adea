@@ -4,8 +4,8 @@
  * control read through.
  *
  * The bridge serves the session's terminals and CLI agents (the host runs them as panes in the
- * guest) and the guest reads in `SANDBOX_GUEST_OPERATIONS`. Writes, staging, commits, opening a
- * file's bytes, watchers, chat-view agents, dev-server previews and port forwarding stay
+ * guest) and the guest reads in `SANDBOX_GUEST_OPERATIONS`. Writes, staging, commits,
+ * watchers, chat-view agents, dev-server previews and port forwarding stay
  * "Unavailable in Sandbox": none of them is ever served from the host instead.
  */
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -227,6 +227,8 @@ function guestBody(
     read: operation,
     worktreeId: body.worktreeId,
     ...pick('path', relativePath),
+    ...pick('offset', body.offset),
+    ...pick('length', body.length),
     ...pick('query', body.query),
     ...pick('mode', body.mode),
     ...pick('ref', body.ref),
@@ -234,6 +236,14 @@ function guestBody(
     ...pick('cursor', body.cursor),
     ...pick('limit', body.limit),
   }
+}
+
+async function readGuestValue<T>(operation: SandboxGuestOperation, value: unknown): Promise<T> {
+  const answer = value as { operation?: unknown; value: unknown }
+  if (operation !== 'dev.files.read') return answer.value as T
+  if (answer.operation !== operation) throw new Error('The guest did not return a file window.')
+  const { decodeSandboxFileWindow } = await import('@adea-ai/types/sandbox-session')
+  return decodeSandboxFileWindow(answer.value) as T
 }
 
 /**
@@ -265,6 +275,7 @@ export function createRuntimeGuestBridge(
       })
     )
   }
+
   return {
     available: true,
     supports: (tool: SessionTool, resource: SandboxResource) =>
@@ -280,7 +291,7 @@ export function createRuntimeGuestBridge(
         throw new Error('Unavailable in Sandbox')
       const answer = await send(activeScope, sessionId, operation, body)
       if (!answer.ok) throw answer
-      return (answer.value as { value: T }).value
+      return readGuestValue<T>(operation, answer.value)
     },
     /** A Dev read for the session, answered from the guest as that read's own reply. */
     async reply(command, sessionId, generation) {
@@ -299,7 +310,7 @@ export function createRuntimeGuestBridge(
         operation,
         requestId: command.requestId,
         ok: true,
-        value: (answer.value as { value: unknown }).value,
+        value: await readGuestValue(operation, answer.value),
         observedAt: answer.observedAt,
       }
     },

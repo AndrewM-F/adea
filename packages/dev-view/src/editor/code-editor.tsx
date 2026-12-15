@@ -61,6 +61,8 @@ export type CodeEditorProps = Readonly<{
   identity: FileIdentity
   /** A bounded control-only host can save at most this many text bytes. */
   maxInlineWriteBytes?: number
+  /** Forces the bounded preview surface even for a small text file. */
+  previewOnlyReason?: string | undefined
   /** The paired machine that owns this file. */
   machineLabel?: string
   /** Shows a close button; the tabbed editor closes from its tab instead. */
@@ -268,7 +270,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       const read =
         size > CONTROL_INLINE_MAX &&
         size <= FILE_STREAM_MAX &&
-        props.maxInlineWriteBytes === undefined
+        props.maxInlineWriteBytes === undefined &&
+        props.previewOnlyReason === undefined
           ? await streamOpen(identity)
           : await onFile<FileReadReply>('dev.files.read')
       if (!current()) return
@@ -294,9 +297,11 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       const readiness = editingReadiness(read)
       const tooLargeToSave =
         props.maxInlineWriteBytes !== undefined && read.bytes.byteLength > props.maxInlineWriteBytes
-      if (!readiness.editable || tooLargeToSave) {
+      if (!readiness.editable || tooLargeToSave || props.previewOnlyReason) {
         setReadOnlyReason(
-          readiness.editable ? 'file exceeds this machine’s save limit' : readiness.reason
+          readiness.editable
+            ? (props.previewOnlyReason ?? 'file exceeds this machine’s save limit')
+            : readiness.reason
         )
         setPreviewText(new TextDecoder('utf-8', { fatal: false }).decode(read.bytes))
         setStatus('ready')
@@ -521,7 +526,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
             <ToggleGroupItem value="source">Source</ToggleGroupItem>
           </ToggleGroup>
         </Show>
-        <Show when={!isMediaPreview(previewKind)}>
+        <Show when={!isMediaPreview(previewKind) && !props.previewOnlyReason}>
           <ActionButton
             type="button"
             variant="outline"
