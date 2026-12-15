@@ -223,7 +223,9 @@ import type { WorkspaceSearch } from '../start/routes/__root'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import { bindDesktopChatPresentation } from '../lib/desktop-chat-presentation'
 import {
+  desktopWindowOpenFailure,
   isDesktopRuntime,
+  openDesktopWindow,
   openExternalUrl,
   pickDesktopFiles,
   pickDesktopFolder,
@@ -883,6 +885,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const openInEditor = isDesktopRuntime() ? defaultEditorChoice : undefined
   const openInTerminal = isDesktopRuntime() ? defaultTerminalChoice : undefined
   const externalOpen = isDesktopRuntime() ? { openerFor: openerForPath } : undefined
+  // Projects and sessions open in native windows of their own only on the desktop (adea#404).
+  const openInNewWindow = isDesktopRuntime()
+    ? (target: Parameters<typeof openDesktopWindow>[0]) =>
+        void openDesktopWindow(target).catch((caught: unknown) =>
+          notify('error', desktopWindowOpenFailure(caught))
+        )
+    : undefined
   // The composers send on Enter; a person who chose ⌘/Ctrl+Enter in Settings has that applied here.
   onSettled(() => installComposerSendKey())
   onSettled(() => {
@@ -1980,6 +1989,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         },
         openInEditor,
         openInTerminal,
+        openInNewWindow,
         externalOpen,
         openExternalUrl: openExternal,
         get renderSessionChat() {

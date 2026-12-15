@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import {
+  AppWindow,
   Archive,
   Check,
   CheckCheck,
@@ -89,6 +90,7 @@ export const NAV_MENU_ICONS: Readonly<Record<NavMenuItemId, LucideIcon>> = {
   'remove-folder': FolderMinus,
   'new-session-in': Plus,
   'restart-session': RotateCw,
+  'open-in-new-window': AppWindow,
 }
 
 /** A row's ⋯ menu, rendered from the adapter's menu data. */

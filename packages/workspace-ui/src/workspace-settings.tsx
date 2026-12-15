@@ -6,6 +6,7 @@ import { FileOpenersSetting } from './file-openers-setting'
 import { ComposerSendKeySetting } from './composer-send-key-setting'
 import { PaneFocusSetting } from './pane-focus-setting'
 import { LoginItemSetting } from './login-item-setting'
+import { WindowCaptureSetting } from './window-capture-setting'
 import { NotificationPermissionSetting } from './notification-permission-setting'
 import { CompletionSoundSetting } from './completion-sound-setting'
 import { AppIconSetting } from './app-icon-picker'
@@ -509,6 +510,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           </Show>
           <Show when={props.services?.loginItem}>
             {(loginItem) => <LoginItemSetting service={loginItem()} />}
+          </Show>
+          <Show when={props.services?.windowCapture}>
+            {(windowCapture) => <WindowCaptureSetting service={windowCapture()} />}
           </Show>
           <Show when={props.services?.settings && props.services.appIcon}>
             {(appIcon) => (

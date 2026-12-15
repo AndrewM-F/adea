@@ -33,6 +33,7 @@ import { createChannelProofVerifier } from '@adea-ai/app-framework/channel-proof
 import { matchesLoopbackOrigin, type LoopbackPolicy } from '@adea-ai/app-framework/loopback-policy'
 
 import { ChannelRejection } from './rejection'
+import { MAX_APP_WINDOWS } from '../../app-windows'
 
 export const LEGACY_INVOKE_PROOF_CONTEXT = 'adea-invoke-v1'
 
@@ -70,7 +71,8 @@ const CHANNEL_LIFETIME_MS = 12 * 60 * 60_000
 export const MAX_CONTROL_BYTES = 256 * 1024
 const NONCE_RETENTION_MS = 30_000
 const MAX_NONCES_PER_KEY = 4096
-const MAX_ACTIVE_CHANNELS = 4
+/** The main window's page loads, plus one live channel per pop-out window (app-windows.ts). */
+const MAX_ACTIVE_CHANNELS = 4 + MAX_APP_WINDOWS
 const MAX_AUDIT_RECORDS = 512
 
 export { ChannelRejection }
@@ -127,6 +129,8 @@ type ChannelRecord = {
    * earlier ones, and those subscriptions were refused (401) and never delivered anything.
    */
   eventsTokens?: Map<string, { event: string; expiresAt: number }>
+  /** The pop-out window whose page opened it (app-windows.ts); absent for the main window. */
+  windowId?: string
 }
 
 type GrantRecord = {
@@ -246,6 +250,11 @@ export function createChannelAuthority(options?: {
   const policy: LoopbackPolicy = { host: options!.shellHost, origin: options!.shellOrigin }
 
   let bootstrap: { value: string; consumed: boolean } | undefined
+  /**
+   * Pop-out windows' single-use bootstraps, one per window: each window's document load mints its
+   * own, so two windows loading at once never race for the main window's single token.
+   */
+  const windowBootstraps = new Map<string, string>()
   const channels = new Map<string, ChannelRecord>()
   const nonces = new Map<string, Map<string, number>>()
   const grants = new Map<string, GrantRecord>()
@@ -356,6 +365,55 @@ export function createChannelAuthority(options?: {
     return bootstrap.value
   }
 
+  /**
+   * A pop-out window's single-use bootstrap, minted for each of its document loads. A newer load
+   * of the same window replaces an unused one; at most MAX_APP_WINDOWS are outstanding, the oldest
+   * dropped first. The channel it opens remembers the window, so the window's next load (a reload)
+   * supersedes it and closing the window revokes it.
+   */
+  function issueWindowBootstrap(windowId: string): string {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(windowId)) throw new Error('invalid window id')
+    windowBootstraps.delete(windowId)
+    while (windowBootstraps.size >= MAX_APP_WINDOWS) {
+      const oldest = windowBootstraps.keys().next().value
+      if (oldest === undefined) break
+      windowBootstraps.delete(oldest)
+    }
+    const value = randomBytes(32).toString('base64url')
+    windowBootstraps.set(windowId, value)
+    return value
+  }
+
+  /** The bootstrap's owner: `main` for the launch bootstrap, a window id, or undefined. */
+  function matchBootstrap(presented: string): { windowId?: string } | undefined {
+    let matched: { windowId?: string } | undefined
+    // Every candidate is compared, so the match's position does not show in the timing.
+    if (bootstrap && !bootstrap.consumed && constantTimeEqualString(presented, bootstrap.value))
+      matched = {}
+    for (const [windowId, value] of windowBootstraps)
+      if (constantTimeEqualString(presented, value) && !matched) matched = { windowId }
+    return matched
+  }
+
+  /** Revokes the channels a pop-out window's pages opened (the window closed). */
+  function revokeWindowChannels(windowId: string): number {
+    windowBootstraps.delete(windowId)
+    let revoked = 0
+    for (const [channelId, channel] of channels)
+      if (channel.windowId === windowId) {
+        channels.delete(channelId)
+        for (const [grantId, record] of grants)
+          if (record.grant.channelId === channelId) grants.delete(grantId)
+        revoked += 1
+      }
+    return revoked
+  }
+
+  /** The pop-out window a channel belongs to; undefined for the main window or an unknown channel. */
+  function channelWindowId(channelId: string): string | undefined {
+    return channels.get(channelId)?.windowId
+  }
+
   function handshake(raw: unknown, context: { trusted: boolean }): DevChannelHandshakeReply {
     try {
       requireTrusted(context, 'handshake_refused')
@@ -363,11 +421,8 @@ export function createChannelAuthority(options?: {
       const at = now()
       const issuedAt = Date.parse(request.issuedAt)
       const expiresAt = Date.parse(request.expiresAt)
-      if (
-        !bootstrap ||
-        bootstrap.consumed ||
-        !constantTimeEqualString(request.bootstrap, bootstrap.value)
-      ) {
+      const owner = matchBootstrap(request.bootstrap)
+      if (!owner) {
         counters.handshakeRefused += 1
         counters.channelUnauthenticated += 1
         audit({
@@ -387,14 +442,18 @@ export function createChannelAuthority(options?: {
         audit({ at: iso(at), kind: 'handshake_refused', errorCode: 'token_expired' })
         throw new ChannelRejection('token_expired', 'handshake window is invalid', 401)
       }
-      bootstrap.consumed = true
+      if (owner.windowId === undefined) bootstrap!.consumed = true
+      else {
+        windowBootstraps.delete(owner.windowId)
+        // A pop-out window's new page load supersedes its previous one.
+        revokeWindowChannels(owner.windowId)
+      }
       if (channels.size >= MAX_ACTIVE_CHANNELS) {
-        // The app has one window: every handshake supersedes an older page
-        // load, so the oldest channel is the stale one. Evict it instead of
-        // wedging the product behind a reload cap.
-        const oldest = [...channels.entries()].toSorted(
-          (a, b) => a[1].createdAt - b[1].createdAt
-        )[0]
+        // Every main-window handshake supersedes an older page load of that window, so its oldest
+        // channel is the stale one; a pop-out's channel goes only when no main-window one is left.
+        // Evict instead of wedging the product behind a reload cap.
+        const ordered = [...channels.entries()].toSorted((a, b) => a[1].createdAt - b[1].createdAt)
+        const oldest = ordered.find(([, channel]) => channel.windowId === undefined) ?? ordered[0]
         if (oldest) channels.delete(oldest[0])
       }
       const channelId = randomUUID()
@@ -405,6 +464,7 @@ export function createChannelAuthority(options?: {
         generation: 1,
         createdAt: at,
         expiresAt: at + CHANNEL_LIFETIME_MS,
+        ...(owner.windowId === undefined ? {} : { windowId: owner.windowId }),
       }
       channels.set(channelId, channel)
       audit({
@@ -1140,6 +1200,8 @@ export function createChannelAuthority(options?: {
     const count = channels.size
     channels.clear()
     grants.clear()
+    // Pop-out windows reload after a scope change and mint fresh ones (app-windows.ts).
+    windowBootstraps.clear()
     if (count > 0) {
       audit({ at: iso(now()), kind: 'handshake_refused', errorCode: 'channel_unauthenticated' })
     }
@@ -1176,6 +1238,9 @@ export function createChannelAuthority(options?: {
 
   return {
     issueLaunchBootstrap,
+    issueWindowBootstrap,
+    revokeWindowChannels,
+    channelWindowId,
     handshake,
     authenticateLegacyRequest,
     execute,

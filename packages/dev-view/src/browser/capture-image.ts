@@ -74,6 +74,36 @@ function drawMarks(
 const QUALITIES = [0.85, 0.75, 0.62, 0.5] as const
 
 /**
+ * Encodes what `draw` paints as JPEG under `maxBytes`, smaller each round: lower quality first,
+ * then four fifths of the size. `draw` paints at the round's size.
+ */
+async function encodeUnder(
+  bitmap: ImageBitmap,
+  draw: (context: CanvasRenderingContext2D, width: number, height: number) => void,
+  maxBytes: number,
+  failure: string
+): Promise<Readonly<{ bytes: Uint8Array; width: number; height: number }>> {
+  let width = bitmap.width
+  let height = bitmap.height
+  for (let round = 0; round < 5; round += 1) {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('This view cannot draw images.')
+    draw(context, width, height)
+    for (const quality of QUALITIES) {
+      const blob = await canvasBlob(canvas, 'image/jpeg', quality)
+      if (blob.size <= maxBytes)
+        return { bytes: new Uint8Array(await blob.arrayBuffer()), width, height }
+    }
+    width = Math.max(1, Math.round(width * 0.8))
+    height = Math.max(1, Math.round(height * 0.8))
+  }
+  throw new Error(failure)
+}
+
+/**
  * Draws numbered marks into a capture and encodes it as JPEG under `maxBytes`, smaller each
  * round. Marks are drawn at the image's own size, so `scale` sizes their lines for it.
  */
@@ -84,28 +114,37 @@ export async function burnMarks(
 ): Promise<Readonly<{ bytes: Uint8Array; width: number; height: number }>> {
   const bitmap = await bitmapOf(capture)
   try {
-    let width = bitmap.width
-    let height = bitmap.height
-    for (let round = 0; round < 5; round += 1) {
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('This view cannot draw images.')
-      context.drawImage(bitmap, 0, 0, width, height)
-      drawMarks(context, marks(width, height), Math.max(1, width / 1200))
-      for (const quality of QUALITIES) {
-        const blob = await canvasBlob(canvas, 'image/jpeg', quality)
-        if (blob.size <= maxBytes)
-          return { bytes: new Uint8Array(await blob.arrayBuffer()), width, height }
-      }
-      width = Math.max(1, Math.round(width * 0.8))
-      height = Math.max(1, Math.round(height * 0.8))
-    }
+    return await encodeUnder(
+      bitmap,
+      (context, width, height) => {
+        context.drawImage(bitmap, 0, 0, width, height)
+        drawMarks(context, marks(width, height), Math.max(1, width / 1200))
+      },
+      maxBytes,
+      'The annotated image does not fit the chat limit.'
+    )
   } finally {
     bitmap.close()
   }
-  throw new Error('The annotated image does not fit the chat limit.')
+}
+
+/** Any image as a JPEG under `maxBytes` (a window capture headed for a chat draft). */
+export async function fitImageUnder(
+  bytes: Uint8Array,
+  contentType: string,
+  maxBytes: number
+): Promise<Readonly<{ bytes: Uint8Array; width: number; height: number }>> {
+  const bitmap = await createImageBitmap(blobOf(bytes, contentType))
+  try {
+    return await encodeUnder(
+      bitmap,
+      (context, width, height) => context.drawImage(bitmap, 0, 0, width, height),
+      maxBytes,
+      'The image does not fit the chat limit.'
+    )
+  } finally {
+    bitmap.close()
+  }
 }
 
 /** A capture as a PNG, the one image type every clipboard takes. */

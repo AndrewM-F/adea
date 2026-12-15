@@ -24,6 +24,12 @@
       "development": "./src/sidebar/fixture-scale.ts",
       "import": "./dist/sidebar/fixture-scale.js"
     },
+    "./window-capture": {
+      "types": "./dist/window-capture/index.d.ts",
+      "solid": "./src/window-capture/index.ts",
+      "development": "./src/window-capture/index.ts",
+      "import": "./dist/window-capture/index.js"
+    },
     "./browser": {
       "types": "./dist/browser/index.d.ts",
       "solid": "./src/browser/index.ts",

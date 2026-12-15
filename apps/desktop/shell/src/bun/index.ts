@@ -26,6 +26,7 @@ import { constructPartitionedWindow } from '@adea-ai/app-framework/partitioned-w
 import { createWindowOptions } from '@adea-ai/app-framework/window-options'
 import { isDeveloperApp } from '@adea-ai/app-framework/developer-app'
 import { app, ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
+import * as electrobunBun from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
@@ -38,6 +39,11 @@ import {
   resolveCloudOrigin,
   shellRouteIdleTimeoutSeconds,
 } from '../cloud-proxy'
+import { appWindowIdOf, createAppWindows, type AppWindowFrame } from '../app-windows'
+import { createWindowCaptureHost } from '../window-capture'
+import { electrobunDisplays, electrobunGlobalShortcuts } from '../app-window-native'
+import { createHostCommandRunner, createMacPermissionService } from '../desktop-permissions'
+import { envPath } from '../env-path'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
 import { installStandardApplicationMenu, menuActionHandler, menuVariantFrom } from '../native-menu'
 import { createShellLog } from '../shell-log'
@@ -86,7 +92,11 @@ import {
   createIdentityCommandSurface,
   type DevRuntimeStatus,
 } from '../dev-runtime/channel/identity-commands'
-import { createChannelAuthority, INTERNAL_DISPATCH_MARKER } from '../dev-runtime/channel/authority'
+import {
+  createChannelAuthority,
+  INTERNAL_DISPATCH_MARKER,
+  type ChannelIdentity,
+} from '../dev-runtime/channel/authority'
 import {
   DEV_CONTROL_CLI_ENV,
   DEV_CONTROL_FULL_RESTART_EXIT_CODE,
@@ -357,6 +367,8 @@ const bootReady = new Promise<void>((resolve) => {
 // Electrobun activates a BrowserWindow by default. Focus events keep this
 // presentation signal current without polling or querying the OS.
 let desktopWindowFocused = true
+// The ADEA window used last: `main` or a pop-out's id (app-windows.ts). A window capture goes there.
+let lastFocusedAppWindow = 'main'
 // Set once the Pi device manager exists; the window can be focused before it does.
 let wakeRelayApprovals: () => void = () => undefined
 
@@ -550,6 +562,7 @@ const windowOpacity = createWindowOpacityHost({
 })
 void windowOpacity.refresh()
 nativeWindow.on('focus', () => {
+  lastFocusedAppWindow = 'main'
   desktopWindowFocused = true
   windowOpacity.setFocused(true)
   // A session waiting on this machine's approval shows as soon as the person is back (adea#292).
@@ -561,6 +574,8 @@ nativeWindow.on('blur', () => {
 })
 // Expose the window to the deep-link receiver so a callback surfaces it.
 desktopShellWindow = nativeWindow
+// The main window closing ends the app's windows: pop-outs close too and reopen at the next start.
+nativeWindow.on('close', () => appWindows.closeAllForQuit())
 startupMark('window-created')
 // The developer app's launcher keeps its progress window up until this line reaches its log.
 if (process.env.ADEA_CLIENT_DEV_URL) console.error(DEVELOPER_WINDOW_UP_LINE)
@@ -1032,7 +1047,94 @@ const shellVoice = createShellVoice({
   bundleDir: import.meta.dir,
   log: (message) => console.error(`desktop shell: ${message}`),
 })
+// Pop-out windows (adea#404): the same origin and chrome as the main window, with a Dev deep link.
+const appWindows = createAppWindows({
+  shellOrigin: SHELL_ORIGIN,
+  stateFile: join(DATA_DIR, 'desktop-state', 'app-windows.json'),
+  displays: () => electrobunDisplays(electrobunBun),
+  workspaceId: () => identity.currentScope().workspaceId,
+  log: shellLog,
+  onClosed: (id) => {
+    authority.revokeWindowChannels(id)
+    if (lastFocusedAppWindow === id) lastFocusedAppWindow = 'main'
+  },
+  construct: ({ id, url, title, frame }) => {
+    const window = constructPartitionedWindow({
+      BrowserView,
+      partition: nativeAcceptanceProfile?.partition,
+      construct: () =>
+        new BrowserWindow({
+          ...createWindowOptions({
+            title,
+            url,
+            frame,
+            platform: process.platform,
+            renderer: desktopRendererFor(process.platform),
+          }),
+          ...nativeWindowProfileOptions(nativeAcceptanceProfile),
+        }),
+    })
+    // Any ADEA window in front counts as the app being in front (notification suppression).
+    window.on('focus', () => {
+      lastFocusedAppWindow = id
+      desktopWindowFocused = true
+      wakeRelayApprovals()
+    })
+    window.on('blur', () => {
+      desktopWindowFocused = false
+    })
+    window.on('close', () => appWindows.closed(id))
+    // Electrobun reports moves and resizes with the new frame where it can; a shell that does not
+    // keeps the frame the window opened with.
+    const observable = window as unknown as {
+      on(event: 'resize' | 'move', handler: (event: unknown) => void): unknown
+    }
+    for (const event of ['resize', 'move'] as const) {
+      try {
+        observable.on(event, (payload) => {
+          const data = (payload as { data?: Partial<AppWindowFrame> } | undefined)?.data
+          if (data && typeof data.x === 'number' && typeof data.y === 'number')
+            appWindows.recordFrame(id, {
+              x: data.x,
+              y: data.y,
+              width: typeof data.width === 'number' ? data.width : frame.width,
+              height: typeof data.height === 'number' ? data.height : frame.height,
+            })
+        })
+      } catch {
+        // No such event in this Electrobun.
+      }
+    }
+    return {
+      activate: () => window.activate(),
+      close: () => window.close(),
+      reload: (next) => window.webview.loadURL(next),
+    }
+  },
+})
+// Settings › Permissions and window capture share one probe of this app's macOS grants.
+const macPermissions = createMacPermissionService({})
+const windowCapture = createWindowCaptureHost({
+  platform: process.platform,
+  env: process.env,
+  which: (command) =>
+    Bun.which(command, { PATH: envPath(process.env, process.platform) }) ?? undefined,
+  run: (argv, { timeoutMs }) => createHostCommandRunner({ timeoutMs })(argv),
+  tempDir: join(DATA_DIR, 'desktop-state', 'window-capture'),
+  settingsFile: join(DATA_DIR, 'desktop-state', 'window-capture.json'),
+  screenRecording: async () => {
+    const report = await macPermissions.probe('screen_recording')
+    return report.state === 'unavailable' ? 'unknown' : report.state
+  },
+  workspaceId: () => identity.currentScope().workspaceId,
+  targetWindow: () => lastFocusedAppWindow,
+  publish: (event, payload) => gateway.publish(event, payload),
+  shortcuts: electrobunGlobalShortcuts(electrobunBun),
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
+  macPermissions,
+  appWindows,
+  windowCapture,
   usageLimits,
   authStore,
   appVersion: APP_VERSION,
@@ -1156,8 +1258,29 @@ const identityCommands = createIdentityCommandSurface({
           ...(bootCredentialStore.problem ? { keyringProblem: bootCredentialStore.problem } : {}),
         },
 })
-async function invoke(cmd: string, args?: Record<string, unknown>): Promise<BridgeResult> {
-  if (identityCommands.handles(cmd)) return identityCommands.invoke(cmd, args)
+async function invoke(
+  cmd: string,
+  args?: Record<string, unknown>,
+  caller?: ChannelIdentity
+): Promise<BridgeResult> {
+  if (identityCommands.handles(cmd)) {
+    const result = await identityCommands.invoke(cmd, args)
+    // A scope change made in a pop-out revoked the main window's channel too, and only the caller
+    // received the next bootstrap: the main window loads again under the new scope. (Pop-outs
+    // reload on every scope change, below.)
+    if (
+      'rehandshake' in result &&
+      caller &&
+      authority.channelWindowId(caller.channelId) !== undefined
+    ) {
+      try {
+        nativeWindow.webview.loadURL(`${SHELL_ORIGIN}/`)
+      } catch {
+        shellLog('desktop shell: could not reload the main window after a scope change')
+      }
+    }
+    return result
+  }
   const relayHandler = streamRelayCommands[cmd]
   if (relayHandler) {
     try {
@@ -1807,6 +1930,9 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
 }
 installShellExit({
   stopOwned: () => {
+    // Pop-outs are remembered for the next start; the capture shortcut is released.
+    appWindows.closeAllForQuit()
+    windowCapture.dispose()
     // A quitting shell stops answering later launches first, so an update's relaunch waits for
     // the port instead of exiting on this window.
     devControlServer?.close()
@@ -1851,6 +1977,8 @@ void cortanaAddOn
 // Cortana activation can take a while; the Pi host does not wait on it for longer than this.
 setTimeout(() => void piDevice.reconcile(), PI_HOST_BOOT_FALLBACK_MS).unref?.()
 identity.onBindingChanged(() => {
+  // Every channel was revoked: each pop-out loads again and handshakes under the new scope.
+  appWindows.reloadAll()
   recomposeHost()
   queueBootSteps()
   void piDevice.reconcile()
@@ -1878,8 +2006,13 @@ function injectBridge(html: string, request: Request): string {
   // The one-time launch bootstrap rides only this injected script tag: it is
   // the trusted window's handshake capability (the bridge script itself
   // carries no secrets).
+  // A pop-out's document load earns that window's own bootstrap, and tells the page its window.
+  const popOut = appWindowIdOf(request.url)
+  const windowId = popOut !== undefined && appWindows.isOpen(popOut) ? popOut : undefined
   const bootstrap = shouldInjectBootstrap(request)
-    ? `<script>window.__ADEA_LAUNCH_BOOTSTRAP__=${JSON.stringify(gateway.bootstrapToken())}</script>`
+    ? windowId
+      ? `<script>window.__ADEA_LAUNCH_BOOTSTRAP__=${JSON.stringify(gateway.windowBootstrapToken(windowId))};window.__ADEA_APP_WINDOW__=${JSON.stringify(windowId)}</script>`
+      : `<script>window.__ADEA_LAUNCH_BOOTSTRAP__=${JSON.stringify(gateway.bootstrapToken())}</script>`
     : ''
   // The page starts sign-in with this app's own callback (see AUTH_CALLBACK_URL).
   const callback = `<script>window.__ADEA_DESKTOP_AUTH_CALLBACK__=${JSON.stringify(AUTH_CALLBACK_URL)}</script>`
@@ -1888,3 +2021,5 @@ function injectBridge(html: string, request: Request): string {
 
 bootComplete()
 startupMark('boot-ready')
+// The pop-outs open at the last quit, in this workspace, come back beside the main window.
+if (appWindows.restore() > 0) shellLog('desktop shell: reopened the windows from the last session')

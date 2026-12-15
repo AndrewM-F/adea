@@ -11,6 +11,7 @@
  * See NOTICE and docs/research/dev-view-donor-audit.md.
  */
 import type { TerminalAgentTools } from './terminal/adea-view'
+import type { DevWindowTarget } from './open-window'
 import { useWorkspaceState, workspaceStore, wideViewportAtLoad } from '@adea-ai/state'
 import type {
   DevCapability,
@@ -310,6 +311,8 @@ export type DevWorkspaceEntryProps = Readonly<{
   openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
   /** The person's chosen terminal app on this machine; see `DevWorkspaceSidebarProps.openInTerminal`. */
   openInTerminal?: () => Readonly<{ id: string; label: string }> | undefined
+  /** Shows a project or session in a native window; see `DevWorkspaceSidebarProps.openInNewWindow`. */
+  openInNewWindow?: (target: DevWindowTarget) => void
   /** Offers "Open externally" on Files rows (desktop); see `FilesExternalOpen`. */
   externalOpen?: FilesExternalOpen
   /**
@@ -3628,6 +3631,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           pickFolder={props.pickFolder}
           openInEditor={props.openInEditor}
           openInTerminal={props.openInTerminal}
+          openInNewWindow={props.openInNewWindow}
           onSelectSession={selectSession}
           pendingStarts={fixtureMode() ? undefined : pendingStarts}
           selectedLocationId={selectedLocation()?.leafId}

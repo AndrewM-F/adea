@@ -17,7 +17,14 @@ import type {
   NotificationTestResult,
   SyncedBridge,
   SyncedBridgeContent,
+  WindowCaptureOutcome,
+  WindowCaptureService,
+  WindowCaptureStatus,
 } from '@adea-ai/workspace-ui/platform'
+import type {
+  WindowCaptureImage,
+  WindowCaptureReviewService,
+} from '@adea-ai/dev-view/window-capture'
 
 import {
   registerWindowOpacityService,
@@ -52,6 +59,29 @@ export const desktopAppIconService: AppIconService = Object.freeze({
 export const desktopLoginItemService: LoginItemService = Object.freeze({
   status: () => invoke<LoginItemStatus>('login_item_status'),
   setEnabled: (enabled: boolean) => invoke<LoginItemStatus>('login_item_set', { enabled }),
+})
+
+/**
+ * Settings › App › Capture a window over the shell's `desktop_window_capture_*` commands
+ * (adea#406). The Screen Recording pane opens through the shared permissions command.
+ */
+export const desktopWindowCaptureService: WindowCaptureService = Object.freeze({
+  status: () => invoke<WindowCaptureStatus>('desktop_window_capture_status'),
+  setSettings: (settings) =>
+    invoke<WindowCaptureStatus>('desktop_window_capture_settings_set', settings),
+  captureNow: () => invoke<WindowCaptureOutcome>('desktop_window_capture_start'),
+  openPermissionSettings: async () => {
+    await invoke('desktop_permissions_open_settings', { permissionId: 'screen_recording' })
+  },
+})
+
+/** The capture review's one-time handover and its discard. */
+export const desktopWindowCaptureReviewService: WindowCaptureReviewService = Object.freeze({
+  take: (captureId: string) =>
+    invoke<WindowCaptureImage>('desktop_window_capture_take', { captureId }),
+  discard: async (captureId: string) => {
+    await invoke('desktop_window_capture_discard', { captureId })
+  },
 })
 
 /** Settings › Notifications: the OS permission, its pane and Send test, over `notifications_*`. */
