@@ -381,7 +381,8 @@ release, which Settings › Machines › Your machines shows as an `Adea Server 
   (the machine's Dev scope and label), project, worktree, session and terminal lists and reads, and
   `peer.terminal.read` for `view`. Starting, renaming, launching, resuming, archiving, restoring or
   deleting sessions requires `full`, as does creating, resizing, signalling or writing to a
-  terminal. Anything else, an unknown
+  terminal. File metadata, text search and Git reads from a checkout or sandbox also require
+  `full`. Anything else, an unknown
   key, or a body over 64 KiB is 400 `PEER_DEV_INVALID`. One paired key holds at most six requests
   open at once, from however many addresses (429 `RATE_LIMITED`). With `--dev-runtime`, admitted
   requests go to the server-owned Dev Runtime in process. Otherwise admitted requests go to the

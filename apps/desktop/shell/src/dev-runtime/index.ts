@@ -11,9 +11,11 @@ import { registerChatAttachmentRuntime } from './attachments/register'
 // Ownership: browser/device internals (#422), terminal internals (#396),
 // worktree internals (#397), and supervision (#185) are other slices' code —
 // this file only composes their existing registration seams.
-import { rmdirSync } from 'node:fs'
+import { realpathSync, rmdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+
+import { isPathInside } from '../path-contains'
 
 import {
   devOperationDefinitions,
@@ -1412,6 +1414,17 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         return (projectFolders?.folders(ref.id) ?? []).map((folder) => folder.hostId)
       })
       .filter((host): host is FolderHostId => host !== undefined)
+  let serveDataRoot = input.serveDataDir
+  if (serveDataRoot) {
+    try {
+      serveDataRoot = realpathSync(serveDataRoot)
+    } catch {
+      // A desktop may start before the operator has ever run the CLI.
+    }
+  }
+  const servePrivateRoots = serveDataRoot
+    ? ['cli', 'components', 'secrets'].map((directory) => join(serveDataRoot!, directory))
+    : []
   const peerReach = {
     hostsOf: peerRefHosts,
     access: async (peerId: string, host: FolderHostId) => {
@@ -1454,6 +1467,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               grant.peerId === peerId && grant.target === undefined && grant.revokedAt === undefined
           ),
       reach: peerReach,
+      peerGitCheckoutAllowed(worktreeId) {
+        const checkout = lookupWorktree(worktreeId)?.canonicalRoot
+        return (
+          !checkout ||
+          !servePrivateRoots.some(
+            (root) => isPathInside(root, checkout) || isPathInside(checkout, root)
+          )
+        )
+      },
       ...(folderSyncPeer ? { folderSync: folderSyncPeer } : {}),
       audit: (line) => console.info(`[peer-dev] ${line}`),
     })
@@ -1726,7 +1748,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         authority: input.authority,
         scope: input.scope,
         // Adea's own authority directories are never exposed to grants (#622).
-        protectedRoots: [join(input.dataDir, 'local-content'), join(input.dataDir, 'dev-runtime')],
+        protectedRoots: [
+          join(input.dataDir, 'local-content'),
+          join(input.dataDir, 'dev-runtime'),
+          ...servePrivateRoots,
+        ],
         // The bulk file-bytes-v1 stream registers on the gateway when the
         // shell composed one; without it those operations stay
         // typed-unavailable through the composition fallback.
