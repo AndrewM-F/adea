@@ -2172,6 +2172,7 @@ export type PeerMachine = Readonly<{
   /** The install of Adea it runs and its version, when the machine reported them. */
   install?: AdeaInstall
   worktreeSessions?: true
+  sandboxSessions?: true
 }> &
   MachineDescription
 
@@ -5590,6 +5591,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'direction',
         'install',
         'worktreeSessions',
+        'sandboxSessions',
       ],
       path
     )
@@ -5602,6 +5604,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.scope !== undefined) decodeScope(item.scope, `${path}.scope`)
     if (item.worktreeSessions !== undefined && item.worktreeSessions !== true)
       fail(`${path}.worktreeSessions`, 'expected true')
+    if (item.sandboxSessions !== undefined && item.sandboxSessions !== true)
+      fail(`${path}.sandboxSessions`, 'expected true')
     if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 128)
     if (item.checkedAt !== undefined) timestamp(item.checkedAt, `${path}.checkedAt`)
     if (item.nickname !== undefined)

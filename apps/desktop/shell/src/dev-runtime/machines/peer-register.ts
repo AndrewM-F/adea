@@ -159,6 +159,7 @@ export function registerPeerRuntime(input: {
               scope: state.hello.scope,
               label: state.hello.label,
               ...(state.hello.worktreeSessions ? { worktreeSessions: true as const } : {}),
+              ...(state.hello.sandboxSessions ? { sandboxSessions: true as const } : {}),
             }
           : {}),
         // Which install answers there stays shown while the machine is out of reach.

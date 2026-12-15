@@ -178,6 +178,7 @@ export function createPeerDevRuntimeHost(input: {
   /** What this machine calls itself to the peer. */
   label: () => string
   worktreeSessions?: () => boolean
+  sandboxSessions?: () => Promise<boolean>
   /** The terminal runtime's peer viewer; absent, terminal reads and writes are unavailable. */
   openViewer?: OpenViewer
   /**
@@ -414,6 +415,9 @@ export function createPeerDevRuntimeHost(input: {
           label: input.label(),
           access: caller.access,
           ...(input.worktreeSessions?.() ? { worktreeSessions: true } : {}),
+          ...(caller.access === 'full' && (await input.sandboxSessions?.())
+            ? { sandboxSessions: true }
+            : {}),
         },
       }
     if (request.operation === 'peer.terminal.read' || request.operation === 'peer.terminal.write')

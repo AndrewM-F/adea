@@ -1450,6 +1450,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       dispatch: (command) => input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
       label: () => directPairLabel(),
       worktreeSessions: () => worktreeRuntime !== undefined,
+      sandboxSessions: async () => (await sandboxSessions?.readiness())?.state === 'ready',
       ...(terminal
         ? {
             openViewer: terminal.openPeerViewer,

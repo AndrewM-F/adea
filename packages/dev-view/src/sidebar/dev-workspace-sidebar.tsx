@@ -771,11 +771,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!production() || project.machine) return undefined
     const peer = source().peerProjects.get(project.id)
     if (peer) {
-      if (peer.access !== 'full' || !peer.worktreeSessions) return undefined
+      if (peer.access !== 'full' || (!peer.worktreeSessions && !peer.sandboxSessions))
+        return undefined
       return {
         modes: [
           { mode: 'local', state: 'ready' },
-          { mode: 'worktree', state: 'ready' },
+          ...(peer.worktreeSessions ? [{ mode: 'worktree', state: 'ready' } as const] : []),
+          ...(peer.sandboxSessions ? [{ mode: 'sandbox', state: 'ready' } as const] : []),
         ],
         defaultMode: 'local',
         onStart: (mode) => newSession(project, undefined, mode),
@@ -2213,7 +2215,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       fail(`${peer.machineTitle} lets this computer look, not start sessions.`)
       return true
     }
-    if (mode === 'sandbox' || (mode === 'worktree' && !peer.worktreeSessions)) {
+    if (
+      (mode === 'sandbox' && !peer.sandboxSessions) ||
+      (mode === 'worktree' && !peer.worktreeSessions)
+    ) {
       fail(`${EXECUTION_MODE_LABELS[mode]} is unavailable on ${peer.machineTitle}.`)
       return true
     }
