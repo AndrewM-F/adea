@@ -16,12 +16,13 @@ export const ADEA_CORE_SESSION = activeCoreSessionName(ACTIVE_DESKTOP_PROFILE)
 export function spawnCoreTransport(options: {
   binary: string
   env: Readonly<Record<string, string>>
+  sessionName?: string | undefined
 }): CoreTransport {
   const child = Bun.spawn([options.binary, 'connect'], {
     stdin: 'pipe',
     stdout: 'pipe',
     stderr: 'ignore',
-    env: { ...options.env, HC_SESSION: ADEA_CORE_SESSION },
+    env: { ...options.env, HC_SESSION: options.sessionName ?? ADEA_CORE_SESSION },
   })
   let dataCallback: ((bytes: Uint8Array) => void) | undefined
   const closeCallbacks: (() => void)[] = []

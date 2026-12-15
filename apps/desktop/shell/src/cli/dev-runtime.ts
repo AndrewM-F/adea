@@ -1,0 +1,143 @@
+import { chmodSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { createDevRuntimeHost } from '../dev-runtime'
+import { createOwnerApprovalVerifier } from '../dev-runtime/authority'
+import { createChannelAuthority } from '../dev-runtime/channel/authority'
+import {
+  createCloudIdentityVerifier,
+  createDesktopIdentityAuthority,
+} from '../dev-runtime/channel/identity'
+import { createChannelGateway } from '../dev-runtime/channel/server'
+import { harnessFamilySpecs } from '../dev-runtime/discovery/families'
+import { createLocalExecutableDiscoverySource } from '../dev-runtime/discovery/source'
+import { createStdioAcpDriver } from '../dev-runtime/harness/acp-stdio-driver'
+import {
+  createClaudeStreamDriver,
+  createFamilyDriver,
+} from '../dev-runtime/harness/claude-stream-driver'
+import type { VaultKeyStore } from '../dev-runtime/vault'
+import { dataDirCoreSessionName } from '../desktop-profile'
+import { createAppCoreHost } from '../herdr-core'
+import type { PeerDevHost } from '../pi-device/direct-dev'
+import { windowsOwnerAcl } from '../windows-owner-acl'
+import { CLI_SHELL_ORIGIN } from './sign-in'
+
+export type HeadlessDevRuntime = Readonly<{
+  dispatch: PeerDevHost
+  stop(): Promise<void>
+}>
+
+/** Composes the same host as the desktop, under the server's durable guest identity. */
+export function startHeadlessDevRuntime(input: {
+  serveDataDir: string
+  entryDir: string
+  cloudOrigin: string
+  credentialStore: VaultKeyStore
+  env: Readonly<Record<string, string | undefined>>
+  log: (line: string) => void
+}): HeadlessDevRuntime {
+  // The serve lock serializes writers. This child directory keeps desktop and
+  // server Dev state separate even when they share the direct-pair grant store.
+  const dataDir = join(realpathSync.native(input.serveDataDir), 'dev-host')
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+  if (!lstatSync(dataDir).isDirectory())
+    throw new Error('the headless Dev Runtime root must be a directory')
+  if (process.platform === 'win32') windowsOwnerAcl().restrict(dataDir, 'directory')
+  else chmodSync(dataDir, 0o700)
+  const identity = createDesktopIdentityAuthority({
+    dataDir,
+    verifier: createCloudIdentityVerifier({
+      cloudOrigin: input.cloudOrigin,
+      shellOrigin: CLI_SHELL_ORIGIN,
+    }),
+    readSession: () => null,
+  })
+  const scope = identity.currentScope()
+  identity.assertLocalNodeEligible()
+
+  // This gateway registers stream providers in memory. No listener or desktop
+  // invoke surface is mounted. The signed, admitted peer request is the entry.
+  const authority = createChannelAuthority({
+    shellHost: new URL(CLI_SHELL_ORIGIN).host,
+    shellOrigin: CLI_SHELL_ORIGIN,
+    authorizeCommand(command) {
+      identity.assertCommandScope(command.scope)
+      identity.assertLocalNodeEligible()
+    },
+  })
+  const gateway = createChannelGateway({
+    authority,
+    shellOrigin: CLI_SHELL_ORIGIN,
+    invoke: () => ({ ok: false, error: 'desktop bridge is unavailable in adea serve' }),
+  })
+  const core = createAppCoreHost({
+    entryDir: input.entryDir,
+    bundledDir: join(input.entryDir, 'herdr-core'),
+    sessionName: dataDirCoreSessionName(dataDir),
+    env: input.env,
+  })
+  const unsubscribe = core.onState((state) => {
+    if (state.status === 'ready' || state.status === 'unavailable')
+      input.log(
+        `Dev Runtime Herdr Core: ${state.status === 'ready' ? state.version : state.message}`
+      )
+  })
+  try {
+    const host = createDevRuntimeHost({
+      authority,
+      gateway,
+      identity,
+      scope,
+      core,
+      dataDir,
+      serveDataDir: input.serveDataDir,
+      peerDevBridge: false,
+      sshMachines: false,
+      approvalVerifier: createOwnerApprovalVerifier({ dataDir }),
+      credentialStore: input.credentialStore,
+      runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
+      discoverySources: [
+        createLocalExecutableDiscoverySource({ specs: harnessFamilySpecs, env: input.env }),
+      ],
+      acpDriver: createFamilyDriver(
+        { 'claude-code': createClaudeStreamDriver() },
+        createStdioAcpDriver()
+      ),
+    })
+    const peer = host.directPeerDev
+    if (!peer) {
+      host.dispose()
+      throw new Error('the headless Dev Runtime could not register direct peer execution')
+    }
+    const inFlight = new Set<Promise<unknown>>()
+    let stopping: Promise<void> | undefined
+    return {
+      async dispatch(request, caller) {
+        if (stopping) return { status: 503, body: { code: 'PEER_DEV_HOST_OFFLINE' } }
+        const operation = peer(request, caller)
+        inFlight.add(operation)
+        try {
+          return await operation
+        } finally {
+          inFlight.delete(operation)
+        }
+      },
+      stop() {
+        stopping ??= Promise.allSettled(inFlight).then(() => {
+          try {
+            host.dispose()
+          } finally {
+            unsubscribe()
+            core.close()
+          }
+        })
+        return stopping
+      },
+    }
+  } catch (error) {
+    unsubscribe()
+    core.close()
+    throw error
+  }
+}

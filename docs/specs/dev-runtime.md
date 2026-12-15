@@ -5193,6 +5193,13 @@ and the directory joins the routes on one row.
 
 #### Dev work on machines this app controls
 
+A signed-out Adea Server started with `adea serve --listen --dev-runtime` owns a durable
+Dev scope of its own. The direct listener admits paired requests under the usual grant checks.
+The server submits them to the shared runtime composition in process. Herdr Core runs in a
+session specific to this server. A server started without the flag can hand admitted requests
+to its co-located desktop app, which owns the Dev scope in that configuration. See the
+[headless CLI](./adea-cli.md#headless-dev-runtime) for lifecycle and platform behavior.
+
 A machine this app paired directly (above) runs Dev work for it when its grant allows (adea#315,
 `dev-runtime/machines/peer-register.ts`). The work, its folders, sessions and terminals stay on that
 machine; this app only sends sealed requests and reads the answers (`dev.peer.*`, all in this app's

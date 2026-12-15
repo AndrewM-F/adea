@@ -8,6 +8,7 @@
 //     lib/bun (bun.exe)                     the runtime the Pi host also runs on
 //     lib/adea.js                           the CLI
 //     lib/chunks/adea.*.js                  the CLI's per-command modules, loaded on use
+//     lib/herdr-core/                       the pinned terminal Core and companion files
 //     lib/pi-host/pi-host.js                the pinned pi-host bundle (absent while unpinned)
 //     lib/adea-desktop-target.json          release | local | hosted-dev, and the cloud origin
 //     manifest.json                         sha256 of every file above
@@ -32,6 +33,7 @@ import { dirname, join, relative } from 'node:path'
 import { isReleaseVersion } from '@adea-ai/app-framework/release-version'
 
 import { DESKTOP_TARGET_FILE, desktopBuildTarget, serializeDesktopTarget } from './cloud-config.ts'
+import { coreTarget, readCorePin, stageHerdrCore } from './herdr-core.ts'
 import { shellRoot, stagePiHostBundle } from './stage-shell.ts'
 
 const desktopRoot = dirname(import.meta.dir)
@@ -133,6 +135,12 @@ export async function buildCliArtifact({
   const piHost = await stagePiHost({ directory: join(lib, 'pi-host') })
   if (release && !piHost)
     throw new Error('A release adea CLI needs the pinned pi-host bundle; the pin is empty')
+
+  await stageHerdrCore({
+    pin: readCorePin(shellRoot),
+    target: coreTarget(platform, arch),
+    directory: join(lib, 'herdr-core'),
+  })
 
   const bundled = spawnSync(
     runtime,
