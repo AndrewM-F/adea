@@ -41,13 +41,16 @@ export function FixtureTerminalPane(props: FixtureTerminalPaneProps) {
   const [searchInput, setSearchInput] = createSignal<HTMLInputElement>()
   const [surface, setSurface] = createSignal<HTMLElement>()
 
+  let paneDisposed = false
   const transport = createTerminalTransport({
     connect: props.connect,
     onOutput: (_sequence, bytes, parsed) => {
-      setOutput((current) => current + new TextDecoder().decode(bytes))
+      if (!paneDisposed) setOutput((current) => current + new TextDecoder().decode(bytes))
       parsed()
     },
-    onConnectionState: setConnection,
+    onConnectionState: (state) => {
+      if (!paneDisposed) setConnection(state)
+    },
   })
 
   const cwd = createMemo(() => {
@@ -94,7 +97,11 @@ export function FixtureTerminalPane(props: FixtureTerminalPaneProps) {
     return unsubscribe
   })
 
-  onCleanup(() => transport.dispose())
+  onCleanup(() => {
+    // The transport still closes and acknowledges buffered output. The dead pane cannot render it.
+    paneDisposed = true
+    transport.dispose()
+  })
 
   return (
     <section
