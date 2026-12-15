@@ -22,6 +22,17 @@ import type {
 import '@adea-ai/app-ui/dev-view.css'
 import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { PEER_FILE_MAX_WRITE_BYTES } from '@adea-ai/types/peer-dev'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@adea-ai/ui/components/ui/alert-dialog'
 import { TerminalSquare, PanelRightClose, PanelRightOpen, ArrowRight } from '@lucide/solid'
 import {
   For,
@@ -477,7 +488,7 @@ const SourceControlPane = lazy(() =>
 const EditorDeck = lazy(() =>
   import('./editor/editor-deck').then((module) => ({ default: module.EditorDeck }))
 )
-const PeerFilePreview = lazy(() =>
+const PeerFileEditor = lazy(() =>
   import('./editor/code-editor').then((module) => ({ default: module.CodeEditor }))
 )
 const LocationFilesPane = lazy(() =>
@@ -2422,11 +2433,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     file: FilesOpenRequest
     runtime: DevRuntimeService
   }>()
+  const [peerFileDirty, setPeerFileDirty] = createCurrentSignal(false)
+  const [discardPeerFile, setDiscardPeerFile] = createCurrentSignal<{ run: () => void }>()
+  function changePeerFile(run: () => void) {
+    if (peerFileDirty()) setDiscardPeerFile({ run })
+    else run()
+  }
   const activePeerFile = () => {
     const peer = selectedPeer()
     const opened = peerFile()
     if (
-      peer?.access === 'full' &&
+      peer &&
+      (peer.access === 'full' || peerFileDirty()) &&
       opened?.leafId === peer.leafId &&
       opened.file.worktreeId === peer.session.worktreeId
     )
@@ -2451,7 +2469,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         executionMode?: ExecutionMode
       }>
     }>
-  ) => {
+  ): void => {
+    if (peerFileDirty()) {
+      changePeerFile(() => selectSession(projectId, sessionId, options))
+      return
+    }
     setSelectedLocation(undefined)
     setSelectedPeer(undefined)
     setPeerFile(undefined)
@@ -3518,7 +3540,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             setFilesSection({ pane })
                           showPane(pane)
                         }}
-                        onOpenFile={(file) => setPeerFile({ leafId, file, runtime })}
+                        onOpenFile={(file) => {
+                          if (activePeerFile()?.file.relativePath === file.relativePath) return
+                          changePeerFile(() => setPeerFile({ leafId, file, runtime }))
+                        }}
                         onCollapse={() => setFilesSection({ open: false })}
                         parts={fileSourceControlParts}
                       />
@@ -3534,11 +3559,28 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           onSelectSession={selectSession}
           pendingStarts={fixtureMode() ? undefined : pendingStarts}
           selectedLocationId={selectedLocation()?.leafId}
-          onSelectLocation={setSelectedLocation}
+          onSelectLocation={(location) => {
+            if (!location) {
+              setSelectedLocation(undefined)
+              return
+            }
+            changePeerFile(() => {
+              setPeerFile(undefined)
+              setSelectedPeer(undefined)
+              setSelectedLocation(location)
+            })
+          }}
           selectedPeerLeafId={selectedPeer()?.leafId}
           onSelectPeer={(peer) => {
-            if (peer?.leafId !== selectedPeer()?.leafId) setPeerFile(undefined)
-            setSelectedPeer(peer)
+            if (peer?.leafId === selectedPeer()?.leafId) {
+              setSelectedPeer(peer)
+              return
+            }
+            if (!peer && peerFileDirty()) return
+            changePeerFile(() => {
+              setPeerFile(undefined)
+              setSelectedPeer(peer)
+            })
           }}
           onBindingsChanged={() => loadProjection()}
           onSelectedLeafChange={setSelectedBreadcrumb}
@@ -3759,7 +3801,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     }
                   >
                     {({ file, runtime }) => (
-                      <PeerFilePreview
+                      <PeerFileEditor
                         runtime={runtime}
                         worktree={{
                           worktreeId: file.worktreeId,
@@ -3768,8 +3810,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         }}
                         relativePath={file.relativePath}
                         identity={file.identity}
-                        readOnly
-                        onClose={() => setPeerFile(undefined)}
+                        machineLabel={peer().machineTitle}
+                        maxInlineWriteBytes={PEER_FILE_MAX_WRITE_BYTES}
+                        onDirtyChange={setPeerFileDirty}
+                        onClose={() => changePeerFile(() => setPeerFile(undefined))}
                       />
                     )}
                   </Show>
@@ -3794,6 +3838,37 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       <p class="sr-only" aria-live="polite">
         {announcement()}
       </p>
+      <AlertDialog
+        open={discardPeerFile() !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setDiscardPeerFile(undefined)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+            <AlertDialogDescription>{peerFile()?.file.relativePath}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel as={Button} type="button" variant="outline">
+              Keep editing
+            </AlertDialogCancel>
+            <AlertDialogAction
+              as={Button}
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const pending = discardPeerFile()
+                setDiscardPeerFile(undefined)
+                setPeerFileDirty(false)
+                pending?.run()
+              }}
+            >
+              Discard changes
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <Show when={leafById(renamingPaneId())}>
         {(leaf) => (
           <Loading>

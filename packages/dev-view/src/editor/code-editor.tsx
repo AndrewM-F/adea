@@ -59,8 +59,10 @@ export type CodeEditorProps = Readonly<{
   relativePath: string
   /** The identity the file had when it was opened (the first CAS pin). */
   identity: FileIdentity
-  /** The host only offers a bounded file preview in this surface. */
-  readOnly?: boolean
+  /** A bounded control-only host can save at most this many text bytes. */
+  maxInlineWriteBytes?: number
+  /** The paired machine that owns this file. */
+  machineLabel?: string
   /** Shows a close button; the tabbed editor closes from its tab instead. */
   onClose?(): void
   /** Reports unsaved edits, so the tab can mark them and pin itself. */
@@ -132,7 +134,10 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   }
 
   // The same file open in another pane is the same document (editor-sync.ts).
-  const documentKey = `${props.worktree.worktreeId}\u0000${props.relativePath}`
+  const documentScope = props.runtime.preferenceScope?.()
+  const documentKey =
+    `${documentScope?.accountId ?? ''}\u0000${documentScope?.workspaceId ?? ''}\u0000` +
+    `${documentScope?.runtimeNodeId ?? ''}\u0000${props.worktree.worktreeId}\u0000${props.relativePath}`
   let membership: DocumentMembership<FileIdentity> | undefined
   const peer: DocumentPeer<FileIdentity> = {
     text: () => mirror()?.getText(),
@@ -261,7 +266,9 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       setStatus('loading')
       const size = Number(identity.size)
       const read =
-        size > CONTROL_INLINE_MAX && size <= FILE_STREAM_MAX && !props.readOnly
+        size > CONTROL_INLINE_MAX &&
+        size <= FILE_STREAM_MAX &&
+        props.maxInlineWriteBytes === undefined
           ? await streamOpen(identity)
           : await onFile<FileReadReply>('dev.files.read')
       if (!current()) return
@@ -285,8 +292,12 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         return
       }
       const readiness = editingReadiness(read)
-      if (!readiness.editable || props.readOnly) {
-        setReadOnlyReason(readiness.editable ? 'file preview' : readiness.reason)
+      const tooLargeToSave =
+        props.maxInlineWriteBytes !== undefined && read.bytes.byteLength > props.maxInlineWriteBytes
+      if (!readiness.editable || tooLargeToSave) {
+        setReadOnlyReason(
+          readiness.editable ? 'file exceeds this machine’s save limit' : readiness.reason
+        )
         setPreviewText(new TextDecoder('utf-8', { fatal: false }).decode(read.bytes))
         setStatus('ready')
         return
@@ -390,13 +401,16 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   }
 
   async function save(): Promise<void> {
-    if (props.readOnly) return
     const currentDocument = document()
     const handle = mirror()
     const scope = props.runtime.preferenceScope?.()
     if (!currentDocument || !handle || !scope) return
     const text = handle.getText()
     const content = documentToBytes(currentDocument, text, 'preserve')
+    if (props.maxInlineWriteBytes !== undefined && content.byteLength > props.maxInlineWriteBytes) {
+      setNotice(`This machine can save files up to ${props.maxInlineWriteBytes / 1024} KiB.`)
+      return
+    }
     try {
       let savedIdentity: FileIdentity | undefined
       if (content.byteLength > CONTROL_INLINE_MAX && streamTransportOf(props.runtime)) {
@@ -487,6 +501,9 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       <div class="dev-editor__banner">
         <FileTypeIcon path={props.relativePath} class="dev-files__icon" />
         <span class="dev-files__name">{props.relativePath}</span>
+        <Show when={props.machineLabel}>
+          {(label) => <span class="dev-terminal-muted">on {label()}</span>}
+        </Show>
         <Show when={dirty() && !props.onDirtyChange}>
           <span class="dev-files__badge">edited</span>
         </Show>
