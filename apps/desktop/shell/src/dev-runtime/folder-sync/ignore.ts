@@ -176,6 +176,15 @@ function matchTokens(tokens: readonly Token[], path: string): boolean {
   return seen[count] === path.length
 }
 
+/**
+ * Whether one path segment (a name, no `/`) matches a glob, with the same linear-time matcher:
+ * for globs read from untrusted files where a regex would risk catastrophic backtracking.
+ */
+export function segmentMatches(glob: string, name: string): boolean {
+  const tokens = compileGlob(glob)
+  return tokens !== undefined && matchTokens(tokens, name)
+}
+
 /** The line with trailing whitespace dropped, unless the last of it is escaped with `\`. */
 function trimTrailing(line: string): string {
   let end = line.length
@@ -212,16 +221,22 @@ export function parseGitignore(text: string, base: string): IgnoreRule[] {
   return rules
 }
 
+/**
+ * Whether one rule's pattern matches `path` (relative to the folder), ignoring its `negate` flag.
+ * A path outside the rule's base never matches.
+ */
+export function ruleMatches(rule: IgnoreRule, path: string, directory: boolean): boolean {
+  if (rule.directoryOnly && !directory) return false
+  let relative: string
+  if (rule.base === '') relative = path
+  else if (path.startsWith(`${rule.base}/`)) relative = path.slice(rule.base.length + 1)
+  else return false
+  return matchTokens(rule.tokens, relative)
+}
+
 /** Whether `path` (relative to the folder) is ignored by `rules`, read in order. */
 export function isIgnored(rules: readonly IgnoreRule[], path: string, directory: boolean): boolean {
   let ignored = false
-  for (const rule of rules) {
-    if (rule.directoryOnly && !directory) continue
-    let relative: string
-    if (rule.base === '') relative = path
-    else if (path.startsWith(`${rule.base}/`)) relative = path.slice(rule.base.length + 1)
-    else continue
-    if (matchTokens(rule.tokens, relative)) ignored = !rule.negate
-  }
+  for (const rule of rules) if (ruleMatches(rule, path, directory)) ignored = !rule.negate
   return ignored
 }
