@@ -72,6 +72,10 @@ describe('adea CLI artifact', () => {
         'lib/adea-desktop-target.json',
         'lib/adea.js',
         'lib/bun',
+        'lib/herdr-core/LICENSE',
+        'lib/herdr-core/THIRD-PARTY-NOTICES',
+        'lib/herdr-core/herdr-core',
+        'lib/herdr-core/herdr-core.json',
         'lib/pi-host/pi-host.js',
       ].toSorted()
     )
