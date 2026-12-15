@@ -755,7 +755,7 @@ db-proof-built-worker:
 mr-smoke:
   extends: .adea-linux
   stage: test
-  # Source-only parser/config checks need no build output.
+  # Parser/config checks need workspace dependencies, but no build output.
   needs: []
   timeout: 5m
   rules:
@@ -767,6 +767,7 @@ mr-smoke:
     ADEA_MR_SMOKE: '1'
   script:
     - bun scripts/checks/check-provenance.mjs
+    - bun install --frozen-lockfile
     - bun test --timeout=5000 apps/web/test/bounded-json-body.test.ts
     - node --test scripts/ci/mr-qualification-split.test.mjs
 
