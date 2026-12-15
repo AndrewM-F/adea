@@ -202,6 +202,7 @@ export async function readSessionExecutionContext(
       // Loaded here, for a Sandbox session only, so it stays out of the Dev view entry (adea#364).
       const { readSandboxReport, sandboxContextOf } = await import('./sandbox-session')
       const report = await readSandboxReport(runtime, scope, session.id)
+      if (report.runtimeSessionId !== session.id) throw new SessionContextChangedError()
       return sandboxContextOf(report, { id: session.id, projectId, hostId })
     } catch {
       return sessionExecutionContextOf({

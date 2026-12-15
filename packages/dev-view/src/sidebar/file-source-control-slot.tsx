@@ -93,6 +93,7 @@ export function FileSourceControlSlot(props: {
   manageFileEntries?: boolean
   splitEditor?: boolean
   indexOnly?: boolean
+  stageFiles?: boolean
   runtimeSessionId: string | undefined
   /**
    * The selected session's own worktree, so the Files and Source Control
@@ -134,7 +135,7 @@ export function FileSourceControlSlot(props: {
   externalOpen: FilesExternalOpen | undefined
   capabilityOf(pane: DevUtilityPane): { granted: boolean; reason?: string } | undefined
   onShow(pane: DevUtilityPane): void
-  onOpenFile(file: FilesOpenRequest): void
+  onOpenFile?(file: FilesOpenRequest): void
   /** Minimizes the section to its bar at the sidebar's foot. */
   onCollapse(): void
   /**
@@ -277,6 +278,7 @@ export function FileSourceControlSlot(props: {
           worktreeId={props.sessionWorktreeId}
           branchLine={false}
           indexOnly={props.indexOnly}
+          stageFiles={props.stageFiles}
         />
       ) : (
         <PaneProviderState title="Source control" state={props.capabilityOf(pane)} />
