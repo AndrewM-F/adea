@@ -268,7 +268,15 @@ export const workspaceStore = {
    * tracked. For code that records the state rather than reacting to it (persistence, a fence
    * check); reactive readers use `useWorkspaceState` or read `getState()` in a tracking scope.
    */
-  snapshot: (): WorkspaceState => snapshot(state),
+  snapshot(): WorkspaceState {
+    // Solid 2 exposes pending writes in the setter's draft, not the committed proxy.
+    // Reading the draft here stages no writes and keeps the snapshot untracked.
+    let current!: WorkspaceState
+    setStore((draft) => {
+      current = snapshot(draft)
+    })
+    return current
+  },
   setState(next: Partial<WorkspaceState>, replace = false): void {
     setStore((draft) => {
       if (replace) reconcile(next as WorkspaceState, null)(draft)
