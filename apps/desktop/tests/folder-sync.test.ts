@@ -292,6 +292,84 @@ describe('gitignore rules', () => {
   ])('%s (dir %p) ignored: %p', (path, directory, ignored) => {
     expect(isIgnored(rules, path, directory)).toBe(ignored)
   })
+
+  // Each row: one .gitignore line, a path, whether it is a directory, and git's answer
+  // (checked against `git check-ignore --no-index`).
+  test.each([
+    ['**/foo', 'foo', false, true],
+    ['**/foo', 'a/b/foo', false, true],
+    ['**/foo/bar', 'x/foo/bar', false, true],
+    ['a/**/b', 'a/b', false, true],
+    ['a/**/b', 'a/x/y/b', false, true],
+    ['a/**/b', 'ab', false, false],
+    ['a/**', 'a/x/y', false, true],
+    ['a/**', 'a', true, false],
+    ['a**b', 'axxb', false, true],
+    ['a**b', 'a/b', false, false],
+    ['/top.txt', 'top.txt', false, true],
+    ['/top.txt', 'sub/top.txt', false, false],
+    ['doc/*.md', 'doc/a.md', false, true],
+    ['doc/*.md', 'doc/x/a.md', false, false],
+    ['f?o', 'foo', false, true],
+    ['f?o', 'f/o', false, false],
+    ['*.[ch]', 'x/main.c', false, true],
+    ['*.[!ch]', 'main.c', false, false],
+    ['*.[!ch]', 'main.o', false, true],
+    ['[a-c]x', 'bx', false, true],
+    ['[a-c]x', 'dx', false, false],
+    ['[]]x', ']x', false, true],
+    ['[!]]x', 'ax', false, true],
+    ['[!]]x', ']x', false, false],
+    ['a[/]b', 'a/b', false, false],
+    ['[x', '[x', false, false],
+    ['\\*.txt', '*.txt', false, true],
+    ['\\*.txt', 'a.txt', false, false],
+    ['\\#hash', '#hash', false, true],
+    ['\\!bang', '!bang', false, true],
+    ['trail\\ ', 'trail ', false, true],
+    ['trail   ', 'trail', false, true],
+    ['out/', 'x/out', true, true],
+    ['out/', 'x/out', false, false],
+    ['*', 'any/thing', false, true],
+  ] as const)('%p vs %s (dir %p): %p', (line, path, directory, ignored) => {
+    expect(isIgnored(parseGitignore(`${line}\r\n`, ''), path, directory)).toBe(ignored)
+  })
+
+  test('negation re-includes and the last matching rule wins', () => {
+    const negated = parseGitignore('*.log\n!important.log\nimportant.log\n!*/keep/*.log\n', '')
+    expect(isIgnored(negated, 'important.log', false)).toBe(true)
+    expect(isIgnored(negated, 'a/keep/x.log', false)).toBe(false)
+    expect(isIgnored(negated, 'a/b/keep/x.log', false)).toBe(true)
+  })
+
+  // The .gitignore text can come from the paired machine, so a hostile pattern must not stall
+  // the walk. These patterns backtrack exponentially or polynomially in a regex engine.
+  test('pathological patterns stay fast', () => {
+    const hostile = [
+      '**/'.repeat(200) + 'x',
+      '*a'.repeat(200) + '*b',
+      '/' + '*a'.repeat(200) + '/b',
+      'a/' + '**/a/'.repeat(100) + 'z',
+      '[a]*'.repeat(200) + 'b',
+      '?*'.repeat(300) + '!',
+      'x' + ' '.repeat(50_000) + 'y',
+      ' '.repeat(50_000) + '\\',
+    ].join('\n')
+    const paths = [
+      'a'.repeat(4_000),
+      'a/'.repeat(2_000) + 'b',
+      'a'.repeat(2_000) + '/' + 'a'.repeat(2_000),
+      'a/'.repeat(1_000) + 'y',
+    ]
+    const started = performance.now()
+    const parsed = parseGitignore(hostile, '')
+    for (const path of paths) expect(isIgnored(parsed, path, false)).toBe(false)
+    // Long patterns still match when they should.
+    expect(isIgnored(parseGitignore('*a'.repeat(200), ''), 'a'.repeat(4_000), false)).toBe(true)
+    // A regex engine needs longer than the test timeout here; this matcher needs well under 2s
+    // even on a slow runner (about 0.3s on a laptop).
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
 })
 
 describe('the peer.sync contract', () => {

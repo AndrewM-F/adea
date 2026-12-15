@@ -6,22 +6,78 @@
 // `.gitignore`'s directory, `*` and `?` stay inside one segment, `**` spans segments, `[...]` is a
 // class, and the last matching rule wins. A directory that is ignored is never entered, so a file
 // inside it cannot be re-included (git's rule too).
+//
+// The `.gitignore` text can come from the paired machine's copy of the folder, so it is untrusted:
+// no regular expression is ever built from it. A pattern is compiled into a short list of tokens
+// and matched by stepping every live token position forward one character at a time (an NFA
+// simulation, no backtracking), so a match costs at most pattern tokens x path length whatever the
+// pattern looks like.
+
+type Token =
+  | Readonly<{ kind: 'char'; char: string }>
+  /** `?`: one character other than `/`. */
+  | Readonly<{ kind: 'one' }>
+  /** `[...]`: one character other than `/` that is (or with `negate`, is not) in the class. */
+  | Readonly<{ kind: 'class'; negate: boolean; chars: string; ranges: readonly string[] }>
+  /** `*`: any run of characters other than `/`. */
+  | Readonly<{ kind: 'star' }>
+  /** `**` then `/`: zero or more whole directories (nothing, or anything that ends in `/`). */
+  | Readonly<{ kind: 'dirs' }>
+  /** A trailing `**`: anything at all. */
+  | Readonly<{ kind: 'all' }>
 
 export type IgnoreRule = Readonly<{
   /** The directory the `.gitignore` sits in, relative to the folder ('' for the folder itself). */
   base: string
-  regex: RegExp
+  tokens: readonly Token[]
   negate: boolean
   directoryOnly: boolean
 }>
 
-/** Turns one glob into a regular expression over a path relative to the rule's base. */
-function globSource(glob: string): string {
-  let out = ''
+/** Reads a `[...]` class starting at `open`; undefined when it never closes. */
+function readClass(glob: string, open: number): { token: Token; end: number } | undefined {
+  let index = open + 1
+  let negate = false
+  if (glob[index] === '!' || glob[index] === '^') {
+    negate = true
+    index++
+  }
+  let chars = ''
+  const ranges: string[] = []
+  let first = true
+  while (index < glob.length) {
+    let char = glob[index]!
+    if (char === ']' && !first)
+      return { token: { kind: 'class', negate, chars, ranges }, end: index }
+    first = false
+    if (char === '\\' && index + 1 < glob.length) char = glob[++index]!
+    if (glob[index + 1] === '-' && index + 2 < glob.length && glob[index + 2] !== ']') {
+      let to = glob[index + 2]!
+      index += 2
+      if (to === '\\' && index + 1 < glob.length) to = glob[++index]!
+      ranges.push(char + to)
+    } else chars += char
+    index++
+  }
+  return undefined
+}
+
+/**
+ * Turns one glob into tokens over a path relative to the rule's base. Undefined for a pattern
+ * with a `[` that never closes: git's matcher fails such a pattern against every path.
+ */
+function compileGlob(glob: string): Token[] | undefined {
+  const tokens: Token[] = []
+  const push = (token: Token) => {
+    // Runs of `*`, or of `**` then `/`, collapse to one: they match the same paths.
+    const last = tokens.at(-1)
+    if ((token.kind === 'star' || token.kind === 'dirs') && last?.kind === token.kind) return
+    tokens.push(token)
+  }
   for (let index = 0; index < glob.length; index++) {
     const char = glob[index]!
     if (char === '\\' && index + 1 < glob.length) {
-      out += escapeRegex(glob[++index]!)
+      push({ kind: 'char', char: glob[++index]! })
       continue
     }
     if (char === '*') {
@@ -31,48 +87,108 @@ function globSource(glob: string): string {
         if (before && after) {
           index++
           if (glob[index + 1] === '/') {
-            // `**/`: zero or more whole directories.
             index++
-            out += '(?:.*/)?'
-          } else {
-            // A trailing `**`: everything inside.
-            out += '.*'
-          }
+            push({ kind: 'dirs' })
+          } else push({ kind: 'all' })
           continue
         }
       }
-      out += '[^/]*'
+      push({ kind: 'star' })
       continue
     }
     if (char === '?') {
-      out += '[^/]'
+      push({ kind: 'one' })
       continue
     }
     if (char === '[') {
-      const close = glob.indexOf(']', index + 2)
-      if (close !== -1) {
-        let body = glob.slice(index + 1, close)
-        if (body.startsWith('!')) body = `^${body.slice(1)}`
-        out += `[${body.replace(/\\/g, '\\\\')}]`
-        index = close
-        continue
-      }
+      const read = readClass(glob, index)
+      if (!read) return undefined
+      push(read.token)
+      index = read.end
+      continue
     }
-    out += escapeRegex(char)
+    push({ kind: 'char', char })
   }
-  return out
+  return tokens
 }
 
-function escapeRegex(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+function inClass(token: Extract<Token, { kind: 'class' }>, char: string): boolean {
+  let found = token.chars.includes(char)
+  for (const range of token.ranges) {
+    if (found) break
+    found = char >= range[0]! && char <= range[1]!
+  }
+  return found !== token.negate
+}
+
+/**
+ * Whether `tokens` match all of `path`. Keeps the list of token positions reachable after each
+ * character, each position at most once, so the work is bounded by tokens x path length.
+ */
+function matchTokens(tokens: readonly Token[], path: string): boolean {
+  const count = tokens.length
+  // `seen[position] === step` marks a position already in the list for this step.
+  const seen = new Int32Array(count + 1).fill(-1)
+  let current: number[] = []
+  let next: number[] = []
+  // Adds a position and every position after it that the optional tokens let it skip to.
+  const add = (list: number[], from: number, step: number) => {
+    for (let position = from; position <= count && seen[position] !== step; position++) {
+      seen[position] = step
+      list.push(position)
+      const kind = tokens[position]?.kind
+      if (kind !== 'star' && kind !== 'dirs' && kind !== 'all') break
+    }
+  }
+  add(current, 0, 0)
+  for (let index = 0; index < path.length; index++) {
+    const char = path[index]!
+    const step = index + 1
+    next.length = 0
+    for (const position of current) {
+      const token = tokens[position]
+      if (!token) continue
+      switch (token.kind) {
+        case 'char':
+          if (char === token.char) add(next, position + 1, step)
+          break
+        case 'one':
+          if (char !== '/') add(next, position + 1, step)
+          break
+        case 'class':
+          if (char !== '/' && inClass(token, char)) add(next, position + 1, step)
+          break
+        case 'star':
+          if (char !== '/') add(next, position, step)
+          break
+        case 'dirs':
+          add(next, position, step)
+          if (char === '/') add(next, position + 1, step)
+          break
+        case 'all':
+          add(next, position, step)
+          break
+      }
+    }
+    if (next.length === 0) return false
+    ;[current, next] = [next, current]
+  }
+  return seen[count] === path.length
+}
+
+/** The line with trailing whitespace dropped, unless the last of it is escaped with `\`. */
+function trimTrailing(line: string): string {
+  let end = line.length
+  while (end > 0 && /\s/.test(line[end - 1]!)) end--
+  if (end < line.length && end > 0 && line[end - 1] === '\\') end++
+  return line.slice(0, end)
 }
 
 /** The rules of one `.gitignore`, read from its text. */
 export function parseGitignore(text: string, base: string): IgnoreRule[] {
   const rules: IgnoreRule[] = []
-  for (const raw of text.split(/\r?\n/)) {
-    // Trailing spaces are dropped unless escaped.
-    let line = raw.replace(/(?<!\\)\s+$/, '')
+  for (const raw of text.split('\n')) {
+    let line = trimTrailing(raw)
     if (line === '' || line.startsWith('#')) continue
     let negate = false
     if (line.startsWith('!')) {
@@ -87,13 +203,11 @@ export function parseGitignore(text: string, base: string): IgnoreRule[] {
     if (line === '') continue
     const anchored = line.includes('/')
     if (line.startsWith('/')) line = line.slice(1)
-    const source = globSource(line)
-    rules.push({
-      base,
-      regex: new RegExp(anchored ? `^${source}$` : `^(?:.*/)?${source}$`),
-      negate,
-      directoryOnly,
-    })
+    const tokens = compileGlob(line)
+    if (!tokens) continue
+    // An unanchored pattern matches at any depth: as if it began with `**/`.
+    if (!anchored && tokens[0]?.kind !== 'dirs') tokens.unshift({ kind: 'dirs' })
+    rules.push({ base, tokens, negate, directoryOnly })
   }
   return rules
 }
@@ -107,7 +221,7 @@ export function isIgnored(rules: readonly IgnoreRule[], path: string, directory:
     if (rule.base === '') relative = path
     else if (path.startsWith(`${rule.base}/`)) relative = path.slice(rule.base.length + 1)
     else continue
-    if (rule.regex.test(relative)) ignored = !rule.negate
+    if (matchTokens(rule.tokens, relative)) ignored = !rule.negate
   }
   return ignored
 }
