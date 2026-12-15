@@ -5286,6 +5286,12 @@ own scope, `channel_unauthorized` otherwise).
   returns only its identity, mode and revision. When either the identity or revision changes, the
   pane reloads from that checkout. The probe runs no Git status command, and the host applies
   the same full grant and checkout checks as a paired status read.
+- Close terminal ends the selected terminal and its programs on the paired machine after
+  confirmation. The owning runtime checks the full grant, terminal identity and generation.
+  A terminal on an SSH machine behind the peer also requires that machine's full grant.
+  The host uses Herdr Core to turn off recovery, end the process and remove the terminal.
+  If the close reply is lost, the controller checks the session's terminal list before offering
+  another action. New terminal opens a fresh shell on the selected host.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests

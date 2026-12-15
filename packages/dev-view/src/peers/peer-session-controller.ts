@@ -12,12 +12,13 @@ import {
   devOperationMetadataFor_dev_worktree_create,
   devOperationMetadataFor_dev_worktree_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
-import { createEffect, createSignal, untrack } from 'solid-js'
+import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 
 import {
   buildDevCommandFromMetadata,
   type BoundDevOperationMetadata,
 } from '../browser/command-core'
+import { createCurrentSignal } from '../current-signal'
 import { reconcileTerminals } from '../locations/location-controller'
 import type { DevRuntimeService } from '../platform'
 import { createLatest, createPoll } from '../polling'
@@ -31,7 +32,15 @@ export type PeerSessionRef = Readonly<{
 }>
 
 const POLL_MS = 4_000
-const key = (ref: PeerSessionRef) => `${ref.machineId}\u0000${ref.sessionId}`
+const key = (ref: PeerSessionRef) =>
+  JSON.stringify([
+    ref.machineId,
+    ref.scope.accountId,
+    ref.scope.workspaceId,
+    ref.scope.runtimeNodeId,
+    ref.sessionId,
+    ref.worktreeId,
+  ])
 const INITIAL_SIZE = { cols: 100, rows: 30 } as const
 
 function failureMessage(error: unknown, fallback: string): string {
@@ -157,12 +166,16 @@ export function createPeerSessionController(input: {
 }) {
   const [terminals, setTerminals] = createSignal<readonly TerminalRecord[]>([])
   const [selectedId, setSelectedId] = createSignal<string | undefined>()
-  const [busy, setBusy] = createSignal(false)
+  const [busy, setBusy] = createCurrentSignal(false)
   const [error, setError] = createSignal<string | undefined>()
   const [readError, setReadError] = createSignal<string | undefined>()
 
   // A reply for a session the person has since left is dropped.
-  const stillHere = (ref: PeerSessionRef) => key(input.session()) === key(ref)
+  let active = true
+  onCleanup(() => {
+    active = false
+  })
+  const stillHere = (ref: PeerSessionRef) => active && key(input.session()) === key(ref)
   const terminalRead = createLatest()
 
   async function refresh(): Promise<void> {
@@ -232,6 +245,44 @@ export function createPeerSessionController(input: {
     }
   }
 
+  async function closeTerminal(terminal: TerminalRecord, canOperate: () => boolean) {
+    if (busy() || !canOperate()) return
+    const ref = input.session()
+    if (terminal.runtimeSessionId !== ref.sessionId || terminal.worktreeId !== ref.worktreeId)
+      return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const { terminateSessionTerminal } = await import('../terminal/open-terminal')
+      if (!stillHere(ref) || !canOperate()) return
+      const closed = await terminateSessionTerminal({
+        execute: (command) => input.runtime.execute(command),
+        scope: ref.scope,
+        runtimeSessionId: ref.sessionId,
+        worktreeId: ref.worktreeId,
+        terminalId: terminal.id,
+        expectedGeneration: terminal.generation,
+        stillWanted: () => stillHere(ref) && canOperate(),
+      })
+      if (!stillHere(ref)) return
+      if (closed) {
+        terminalRead.invalidate()
+        const remaining = untrack(terminals).filter((record) => record.id !== terminal.id)
+        setTerminals(remaining)
+        if (selectedId() === terminal.id) setSelectedId(remaining.at(-1)?.id)
+      }
+      await refresh()
+      if (!closed && stillHere(ref) && terminals().some((record) => record.id === terminal.id))
+        setError(
+          'Could not confirm that the terminal closed. Check the selected terminal before trying again.'
+        )
+    } catch (caught) {
+      if (stillHere(ref)) setError(failureMessage(caught, 'Could not close the terminal.'))
+    } finally {
+      if (active) setBusy(false)
+    }
+  }
+
   return {
     terminals,
     selectedId,
@@ -240,5 +291,6 @@ export function createPeerSessionController(input: {
     error: () => error() ?? readError(),
     refresh,
     newTerminal,
+    closeTerminal,
   }
 }

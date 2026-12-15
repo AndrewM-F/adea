@@ -4,9 +4,21 @@
  * the session runs, so a terminal here is never mistaken for one on this computer.
  */
 import '@adea-ai/app-ui/dev-view.css'
+import type { TerminalRecord } from '@adea-ai/types/dev-runtime'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@adea-ai/ui/components/ui/alert-dialog'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
-import { For, Show, Loading, lazy } from 'solid-js'
+import { For, Show, Loading, createSignal, lazy } from 'solid-js'
 
 import { DevEmptyView } from '../dev-empty-view'
 import { terminalStatusLabel } from '../locations/location-controller'
@@ -43,6 +55,9 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
     }),
   })
   const operate = () => props.target.access === 'full'
+  const selected = () =>
+    controller.terminals().find((terminal) => terminal.id === controller.selectedId())
+  const [closeTarget, setCloseTarget] = createSignal<TerminalRecord>()
 
   return (
     <section class="dev-location" aria-label={peerSessionTitle(props.target)}>
@@ -88,7 +103,52 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
         >
           New terminal
         </ToolbarButton>
+        <Show when={operate()}>
+          <ToolbarButton
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!selected() || controller.busy()}
+            onClick={() => setCloseTarget(selected())}
+          >
+            Close terminal
+          </ToolbarButton>
+        </Show>
       </Toolbar>
+
+      <AlertDialog
+        open={closeTarget() !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setCloseTarget(undefined)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close terminal?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This ends the programs running in the selected terminal on {props.target.machineTitle}
+              .
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel as={Button} type="button" variant="outline">
+              Keep terminal open
+            </AlertDialogCancel>
+            <AlertDialogAction
+              as={Button}
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const terminal = closeTarget()
+                setCloseTarget(undefined)
+                if (terminal) void controller.closeTerminal(terminal, operate)
+              }}
+            >
+              Close terminal
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Show when={controller.error()}>
         <p role="alert" class="px-3 text-xs">

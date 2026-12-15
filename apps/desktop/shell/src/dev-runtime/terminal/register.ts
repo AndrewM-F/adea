@@ -1080,7 +1080,7 @@ export function registerTerminalRuntime(
         throw devError('invalid_state', 'terminate requires an explicit confirmation id')
       }
       try {
-        await backend.end(entry.terminalId)
+        await backend.end(entry.terminalId, entry.generation)
       } catch (error) {
         throw await failureOn(error, machineOfTerminal(body.terminalId as string))
       }

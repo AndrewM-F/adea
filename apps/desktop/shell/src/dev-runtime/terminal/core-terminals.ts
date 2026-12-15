@@ -160,7 +160,7 @@ export type TerminalBackend = {
    * then terminate, then kill), then the terminal removed from Core. A kept shell is never given a
    * fresh one and nothing of it is left to adopt.
    */
-  end(terminalId: string): Promise<void>
+  end(terminalId: string, expectedGeneration?: number): Promise<void>
   /** The screen and up to `lines` lines of history, as text. */
   read(terminalId: string, lines: number): Promise<string>
   onExit(callback: (exit: TerminalExit) => void): () => void
@@ -195,6 +195,7 @@ export function mapCoreError(error: unknown): { code: string; message: string } 
         unavailable: 'unavailable',
         timeout: 'timeout',
         spawn_failed: 'spawn_failed',
+        stale_generation: 'stale_generation',
         incompatible: 'unavailable',
         binary_missing: 'unavailable',
         invalid_params: 'invalid_state',
@@ -253,18 +254,23 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   }
 
   /** Ends a Core terminal for good: restart off, Core's kill, then removed. */
-  async function endRecord(record: CoreTerminal): Promise<void> {
+  async function endRecord(
+    record: CoreTerminal,
+    stillCurrent: () => boolean = () => true
+  ): Promise<void> {
     const connection = core.connection()
     const address = record.address
     if (record.state === 'live') {
       // Core closes a kept terminal on an explicit kill, but a program that dies of a signal first
       // would get a shell in its place: restart goes off before the kill.
       if (record.keep) await connection.request('terminal.keep', { terminal: address, keep: false })
+      if (!stillCurrent()) return
       await connection.request('terminal.kill', { terminal: address }).catch((error: unknown) => {
         // It finished on its own meanwhile; anything else is a kill that did not happen.
         if (!(error instanceof CoreError && error.kind === 'finished')) throw error
       })
     }
+    if (!stillCurrent()) return
     await connection.request('terminal.rm', { terminal: address }).catch((error: unknown) => {
       if (!(error instanceof CoreError && error.kind === 'not_found')) throw error
     })
@@ -631,10 +637,21 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       const terminal = requireTerminal(terminalId)
       await core.connection().request('terminal.kill', { terminal: terminal.core.address })
     },
-    async end(terminalId) {
+    async end(terminalId, expectedGeneration) {
       const terminal = backend.get(terminalId)
       if (!terminal) return
-      await endRecord(terminal.core)
+      const stillCurrent = () => {
+        const current = backend.get(terminalId)
+        if (!current) return false
+        if (current.generation !== expectedGeneration)
+          throw new CoreError(
+            'stale_generation',
+            'The terminal changed. Confirm the current terminal.'
+          )
+        return true
+      }
+      if (expectedGeneration !== undefined && !stillCurrent()) return
+      await endRecord(terminal.core, expectedGeneration === undefined ? undefined : stillCurrent)
       forgetTerminal(terminalId)
       listed.delete(terminalId)
       viewers.delete(terminalId)
