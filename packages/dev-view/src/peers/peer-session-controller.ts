@@ -21,6 +21,7 @@ import {
 import { reconcileTerminals } from '../locations/location-controller'
 import type { DevRuntimeService } from '../platform'
 import { createLatest, createPoll } from '../polling'
+import { runtimePrerequisitePort } from '../prerequisites/client'
 
 export type PeerSessionRef = Readonly<{
   machineId: string
@@ -59,7 +60,7 @@ export async function startPeerSession(
   runtime: Pick<DevRuntimeService, 'execute'>,
   scope: Scope,
   projectId: string,
-  mode?: 'local' | 'worktree'
+  mode?: 'local' | 'worktree' | 'sandbox'
 ): Promise<
   | Readonly<{ ok: true; sessionId: string; worktreeId: string; terminalId: string }>
   | Readonly<{ ok: false; message: string }>
@@ -74,6 +75,22 @@ export async function startPeerSession(
       primary ?? (mode === undefined ? page.items.find((item) => !item.archived) : undefined)
     if (!checkout || typeof checkout.id !== 'string' || typeof checkout.repoId !== 'string')
       return { ok: false, message: 'That project has no folder on the machine yet.' }
+    if (mode === 'sandbox') {
+      const prerequisites = await runtimePrerequisitePort({
+        execute: (command) => runtime.execute(command),
+        scope: () => scope,
+      }).status()
+      const readiness = prerequisites.modes.find((entry) => entry.mode === 'sandbox')
+      if (readiness?.readiness !== 'ready') {
+        const prerequisite = prerequisites.prerequisites.find(
+          (entry) => entry.id === 'docker-sandboxes'
+        )
+        return {
+          ok: false,
+          message: prerequisite?.message ?? 'Docker Sandboxes is unavailable on that machine.',
+        }
+      }
+    }
     let worktreeId = checkout.id
     if (mode === 'worktree') {
       if (!checkout.headSha)
@@ -100,7 +117,24 @@ export async function startPeerSession(
       repoId: checkout.repoId,
       worktreeId,
       ...(mode === undefined ? {} : { executionMode: mode }),
-    })) as { id: string; worktreeId: string }
+    })) as { id: string; worktreeId: string; generation: number; executionMode?: string }
+    if (mode === 'sandbox') {
+      if (session.executionMode !== 'sandbox' || session.worktreeId !== worktreeId)
+        return { ok: false, message: 'The machine did not return the requested Sandbox session.' }
+      const { waitForSandbox, sandboxReportLine } = await import('../execution/sandbox-session')
+      const report = await waitForSandbox(runtime, scope, session.id)
+      if (report.runtimeSessionId !== session.id)
+        return { ok: false, message: 'The machine returned the status of a different session.' }
+      if (report.state !== 'ready') {
+        if (report.state === 'failed') {
+          const { discardFailedSession } = await import('../sidebar/dev-nav-actions')
+          await discardFailedSession(runtime, scope, session)
+        }
+        return { ok: false, message: sandboxReportLine(report) }
+      }
+      if (!report.guestPath)
+        return { ok: false, message: 'The Sandbox did not provide a guest working folder.' }
+    }
     const terminal = (await send(runtime, scope, devOperationMetadataFor_dev_terminal_create, {
       runtimeSessionId: session.id,
       worktreeId: session.worktreeId,

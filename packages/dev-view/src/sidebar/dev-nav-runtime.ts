@@ -534,6 +534,7 @@ export async function listDevPeers(
         access: machine.access as 'full' | 'view',
         scope: machine.scope as Scope,
         ...(machine.worktreeSessions === true ? { worktreeSessions: true } : {}),
+        ...(machine.sandboxSessions === true ? { sandboxSessions: true } : {}),
         projects: peerProjects,
       }
     })

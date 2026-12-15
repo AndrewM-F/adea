@@ -5232,6 +5232,11 @@ own scope, `channel_unauthorized` otherwise).
   and terminal on the returned checkout. Missing support or a rejected create stops the
   action. Local remains the default for paired projects. Lightweight SSH keeps its existing
   execution capabilities.
+- A paired host with a ready Sandbox provider advertises `sandboxSessions` to full grants.
+  The controller checks Docker Sandboxes readiness on that host before requesting Sandbox mode
+  and waits for that session's own guest to be ready before opening a terminal. An unavailable
+  provider or missing guest folder prevents terminal creation. The host still enforces its checks
+  at session creation. Sandbox status requires the full grant.
 - A controller with `full` access can list and inspect files, find paths, search text, and read
   Git status, diffs and history in a checkout the peer owns. The owning runtime authorizes
   the worktree binding before reading. A Sandbox pane uses the owning session's guest bridge

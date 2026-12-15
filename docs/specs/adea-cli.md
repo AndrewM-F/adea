@@ -385,7 +385,10 @@ release, which Settings › Machines › Your machines shows as an `Adea Server 
   reading Git status, diffs or history from a checkout or sandbox also require `full`. File windows
   carry at most 96 KiB of bytes as base64 inside the sealed reply. Saving text requires
   `full` and carries up to 32 KiB as base64 in the sealed request. The host uses its
-  existing checks for file identity and atomic replacement. Anything else, an unknown
+  existing checks for file identity and atomic replacement. When the Sandbox provider is ready,
+  the peer hello advertises Sandbox sessions to full grants. The controlling desktop
+  checks the server's prerequisites and waits for the session's guest before opening its terminal.
+  Sandbox status requires `full`. Anything else, an unknown
   key, or a body over 64 KiB is 400 `PEER_DEV_INVALID`. One paired key holds at most six requests
   open at once, from however many addresses (429 `RATE_LIMITED`). With `--dev-runtime`, admitted
   requests go to the server-owned Dev Runtime in process. Otherwise admitted requests go to the

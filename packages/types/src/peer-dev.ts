@@ -109,6 +109,7 @@ export const PEER_DEV_OPERATIONS = {
   'dev.session.launchDefault': 'operate',
   'dev.session.launchHarness': 'operate',
   'dev.session.resumeHarness': 'operate',
+  'dev.sandbox.status': 'operate',
   'dev.terminal.create': 'operate',
   'dev.terminal.resize': 'operate',
   'dev.terminal.signal': 'operate',
@@ -272,6 +273,8 @@ export type PeerHello = Readonly<{
   install?: AdeaInstall
   /** The owning host has a provider for new Worktree sessions. */
   worktreeSessions?: true
+  /** The owning host reports its Sandbox provider ready to start sessions. */
+  sandboxSessions?: true
 }>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -295,6 +298,7 @@ export function parsePeerHello(value: unknown): PeerHello | undefined {
     access: value.access,
     ...(install ? { install } : {}),
     ...(value.worktreeSessions === true ? { worktreeSessions: true as const } : {}),
+    ...(value.sandboxSessions === true ? { sandboxSessions: true as const } : {}),
   }
 }
 
