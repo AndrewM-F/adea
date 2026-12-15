@@ -1,0 +1,109 @@
+import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+
+import {
+  desktopDependencySignature,
+  isDesktopBudgetMergeRequest,
+  needsDesktopDependencyBudget,
+} from './check-desktop-dependency-budget.ts'
+
+function fixture(
+  ui = '0.180.15',
+  lucide = '1.86.0',
+  unrelated = '3.2.1',
+  owner = '@adea-ai/ui'
+): string {
+  return JSON.stringify({
+    workspaces: { 'apps/web': { dependencies: { '@adea-ai/ui': ui } } },
+    packages: {
+      '@adea-ai/ui': [`@adea-ai/ui@${ui}`, '', { dependencies: { '@lucide/solid': lucide } }],
+      [`${owner}/@lucide/solid`]: [`@lucide/solid@${lucide}`, '', {}, 'sha512-lucide'],
+      other: [`other@${unrelated}`, '', {}],
+    },
+  })
+}
+
+test('detects both known UI regressions and transitive Lucide changes', () => {
+  for (const next of [fixture('0.180.16'), fixture('0.180.17'), fixture(undefined, '1.88.0')]) {
+    expect(
+      needsDesktopDependencyBudget(
+        () => ['bun.lock'],
+        (side) => (side === 'base' ? fixture() : next)
+      )
+    ).toBe(true)
+  }
+})
+
+test('retains placement, aliased resolutions, and integrity in the signature', () => {
+  const original = fixture()
+  for (const changed of [
+    fixture(undefined, undefined, undefined, 'a-nested-package'),
+    original.replace('sha512-lucide', 'sha512-changed'),
+    original.replace('other@3.2.1', 'npm:@adea-ai/ui@0.180.17'),
+  ]) {
+    expect(desktopDependencySignature(changed)).not.toBe(desktopDependencySignature(original))
+  }
+})
+
+test('does not rebuild for unrelated lock changes and runs the guard on its own change', () => {
+  expect(
+    needsDesktopDependencyBudget(
+      () => ['bun.lock'],
+      (side) => (side === 'base' ? fixture() : fixture(undefined, undefined, '9.0.0'))
+    )
+  ).toBe(false)
+  expect(
+    needsDesktopDependencyBudget(
+      () => ['scripts/checks/check-desktop-dependency-budget.ts'],
+      (side) => side
+    )
+  ).toBe(true)
+  expect(
+    needsDesktopDependencyBudget(
+      () => ['README.md'],
+      () => 'unused'
+    )
+  ).toBe(false)
+})
+
+test('runs a real check if change detection or lock parsing is unavailable', () => {
+  expect(
+    needsDesktopDependencyBudget(
+      () => {
+        throw new Error('missing exact revision')
+      },
+      () => fixture()
+    )
+  ).toBe(true)
+  expect(
+    needsDesktopDependencyBudget(
+      () => ['bun.lock'],
+      () => '{}'
+    )
+  ).toBe(true)
+  expect(
+    desktopDependencySignature(readFileSync(new URL('../../bun.lock', import.meta.url), 'utf8'))
+  ).toContain('@adea-ai/ui')
+})
+
+test('only selects ordinary ready same-project Adea merge requests', () => {
+  const env = {
+    CI_PIPELINE_SOURCE: 'merge_request_event',
+    CI_MERGE_REQUEST_EVENT_TYPE: 'detached',
+    CI_PROJECT_ID: '88672280',
+    CI_MERGE_REQUEST_SOURCE_PROJECT_ID: '88672280',
+    CI_MERGE_REQUEST_PROJECT_ID: '88672280',
+    CI_DEFAULT_BRANCH: 'main',
+    CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
+  }
+  expect(isDesktopBudgetMergeRequest(env)).toBe(true)
+  for (const override of [
+    { CI_MERGE_REQUEST_DRAFT: 'true' },
+    { CI_PIPELINE_SOURCE: 'pipeline' },
+    { CI_MERGE_REQUEST_EVENT_TYPE: 'merge_train' },
+    { CI_MERGE_REQUEST_SOURCE_PROJECT_ID: '1234' },
+    { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'draft' },
+  ]) {
+    expect(isDesktopBudgetMergeRequest({ ...env, ...override })).toBe(false)
+  }
+})
