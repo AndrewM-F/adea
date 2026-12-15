@@ -1,3 +1,4 @@
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 // Pins the status, headers and JSON body (success and each error path) of the relay and lead-turn
 // routes before they move onto the Effect request boundary (adea#286). The DB store calls, the
 // principal and authorization seams, the device relay objects and the lead-turn product are
@@ -205,66 +206,75 @@ mock.module('../src/server/database', () => ({
 
 const actualPrincipal = await import('../src/server/workspace-principal')
 const realPrincipal = { ...actualPrincipal }
-mock.module('../src/server/workspace-principal', () => ({
-  ...actualPrincipal,
-  resolveWorkspacePrincipal: through(
-    realPrincipal,
-    'resolveWorkspacePrincipal',
-    async (...args: unknown[]) => {
-      record('resolveWorkspacePrincipal', [])
-      if (principalMode === 'outage') throw new Error('session store down')
-      if (principalMode === 'none') return null
-      void args
-      return {
-        clearTemporaryCredential: false,
-        principal: PRINCIPAL,
-        sessionRotated: false,
-        temporary: false,
+mock.module(
+  '../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    ...actualPrincipal,
+    resolveWorkspacePrincipal: through(
+      realPrincipal,
+      'resolveWorkspacePrincipal',
+      async (...args: unknown[]) => {
+        record('resolveWorkspacePrincipal', [])
+        if (principalMode === 'outage') throw new Error('session store down')
+        if (principalMode === 'none') return null
+        void args
+        return {
+          clearTemporaryCredential: false,
+          principal: PRINCIPAL,
+          sessionRotated: false,
+          temporary: false,
+        }
       }
-    }
-  ),
-}))
+    ),
+  }))
+)
 
 const actualAuthorization = await import('../src/server/workspace-authorization')
 const realAuthorization = { ...actualAuthorization }
-mock.module('../src/server/workspace-authorization', () => ({
-  ...actualAuthorization,
-  authorizeWorkspace: through(
-    realAuthorization,
-    'authorizeWorkspace',
-    async (...args: unknown[]) => {
-      const [, permission, workspaceId] = args as [unknown, string, string]
-      record('authorizeWorkspace', [permission, workspaceId])
-      if (has('authorize')) return { allowed: false }
-      if (permission === 'workspace.update' && has('denyUpdate')) return { allowed: false }
-      return { allowed: true }
-    }
-  ),
-}))
+mock.module(
+  '../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    ...actualAuthorization,
+    authorizeWorkspace: through(
+      realAuthorization,
+      'authorizeWorkspace',
+      async (...args: unknown[]) => {
+        const [, permission, workspaceId] = args as [unknown, string, string]
+        record('authorizeWorkspace', [permission, workspaceId])
+        if (has('authorize')) return { allowed: false }
+        if (permission === 'workspace.update' && has('denyUpdate')) return { allowed: false }
+        return { allowed: true }
+      }
+    ),
+  }))
+)
 
 const actualRelay = await import('../src/server/pi-device-relay')
 const realRelay = { ...actualRelay }
-mock.module('../src/server/pi-device-relay', () => ({
-  ...actualRelay,
-  publishRelayKeyring: through(realRelay, 'publishRelayKeyring', async (...args: unknown[]) => {
-    record('publishRelayKeyring', [args[1], args[2]])
-    return keyringReply()
-  }),
-  relayEnvelope: through(realRelay, 'relayEnvelope', async (...args: unknown[]) => {
-    const [, workspaceId, input] = args as [
-      unknown,
-      string,
-      { queue: boolean; targetDeviceId: string },
-    ]
-    record('relayEnvelope', [workspaceId, input.targetDeviceId, input.queue])
-    return envelopeReply(input)
-  }),
-  relayObject: through(realRelay, 'relayObject', (...args: unknown[]) => {
-    const [, workspaceId, path, init] = args as [unknown, string, string, RequestInit | undefined]
-    record('relayObject', [workspaceId, path, init?.method ?? 'GET'])
-    return Promise.resolve(objectReply(path, init))
-  }),
-}))
+mock.module(
+  '../src/server/pi-device-relay',
+  withNativeAuthorityPorts(() => ({
+    ...actualRelay,
+    publishRelayKeyring: through(realRelay, 'publishRelayKeyring', async (...args: unknown[]) => {
+      record('publishRelayKeyring', [args[1], args[2]])
+      return keyringReply()
+    }),
+    relayEnvelope: through(realRelay, 'relayEnvelope', async (...args: unknown[]) => {
+      const [, workspaceId, input] = args as [
+        unknown,
+        string,
+        { queue: boolean; targetDeviceId: string },
+      ]
+      record('relayEnvelope', [workspaceId, input.targetDeviceId, input.queue])
+      return envelopeReply(input)
+    }),
+    relayObject: through(realRelay, 'relayObject', (...args: unknown[]) => {
+      const [, workspaceId, path, init] = args as [unknown, string, string, RequestInit | undefined]
+      record('relayObject', [workspaceId, path, init?.method ?? 'GET'])
+      return Promise.resolve(objectReply(path, init))
+    }),
+  }))
+)
 
 const NAMESPACE = { get: () => undefined, idFromName: () => undefined }
 const actualBindings = await import('../src/server/worker-bindings')
@@ -292,19 +302,26 @@ mock.module('../src/server/lead-product-reader', () => ({
 
 const actualAttested = await import('../src/server/lead-turn-relay')
 const realAttested = { ...actualAttested }
-mock.module('../src/server/lead-turn-relay', () => ({
-  ...actualAttested,
-  attestedLeadAnswers: through(realAttested, 'attestedLeadAnswers', async (...args: unknown[]) => {
-    const input = args[0] as { workspaceId: string }
-    record('attestedLeadAnswers', [input.workspaceId])
-    if (has('unattested')) return undefined
-    return {
-      answers: attestedAnswers,
-      deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
-      evidence: attestedEvidence,
-    }
-  }),
-}))
+mock.module(
+  '../src/server/lead-turn-relay',
+  withNativeAuthorityPorts(() => ({
+    ...actualAttested,
+    attestedLeadAnswers: through(
+      realAttested,
+      'attestedLeadAnswers',
+      async (...args: unknown[]) => {
+        const input = args[0] as { workspaceId: string }
+        record('attestedLeadAnswers', [input.workspaceId])
+        if (has('unattested')) return undefined
+        return {
+          answers: attestedAnswers,
+          deviceId: 'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+          evidence: attestedEvidence,
+        }
+      }
+    ),
+  }))
+)
 
 const actualComposition = await import('../src/server/lead-turn-composition')
 const realComposition = { ...actualComposition }
@@ -360,15 +377,18 @@ function fakeService() {
     status: op('status', () => ({ state: 'status' })),
   }
 }
-mock.module('../src/server/lead-turn-product', () => ({
-  ...actualProduct,
-  createLeadTurnProduct: through(realProduct, 'createLeadTurnProduct', (...args: unknown[]) => {
-    record('createLeadTurnProduct', [
-      args[1] && (args[1] as { runtimeNodeRefId?: string }).runtimeNodeRefId,
-    ])
-    return fakeService()
-  }),
-}))
+mock.module(
+  '../src/server/lead-turn-product',
+  withNativeAuthorityPorts(() => ({
+    ...actualProduct,
+    createLeadTurnProduct: through(realProduct, 'createLeadTurnProduct', (...args: unknown[]) => {
+      record('createLeadTurnProduct', [
+        args[1] && (args[1] as { runtimeNodeRefId?: string }).runtimeNodeRefId,
+      ])
+      return fakeService()
+    }),
+  }))
+)
 
 type Handler = (context: { request: Request; params: Record<string, string> }) => Promise<Response>
 type Handlers = Record<string, Handler>

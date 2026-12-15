@@ -1,3 +1,4 @@
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 // Pins the status, headers and JSON body (success and each error path) of the runtime-node routes
 // before the runtime-node, relay and lead-turn family moves onto the Effect request boundary
 // (adea#286). The DB store calls, the principal and authorization seams, the proof check and the
@@ -128,6 +129,20 @@ const actualDiscovery = await import('../src/server/control-plane-discovery')
 const realDiscovery = { ...actualDiscovery }
 mock.module('../src/server/control-plane-discovery', () => ({
   ...actualDiscovery,
+  listNodeRuntimeConnectionsEffect: (...args: unknown[]) =>
+    Effect.suspend(() => {
+      if (!pinning)
+        return callActual(
+          realDiscovery,
+          'listNodeRuntimeConnectionsEffect',
+          args
+        ) as Effect.Effect<unknown>
+      return Effect.sync(() => {
+        record('listNodeRuntimeConnections', args)
+        failing('connections')
+        return { connections: [{ state: 'connected' }], nextCursor: null }
+      })
+    }),
   listNodeRuntimeConnections: async (...args: unknown[]) => {
     if (!pinning) return callActual(realDiscovery, 'listNodeRuntimeConnections', args)
     record('listNodeRuntimeConnections', args)
@@ -156,33 +171,39 @@ mock.module('../src/server/database', () => ({
 
 const actualPrincipal = await import('../src/server/workspace-principal')
 const realPrincipal = { ...actualPrincipal }
-mock.module('../src/server/workspace-principal', () => ({
-  ...actualPrincipal,
-  resolveWorkspacePrincipal: async (...args: unknown[]) => {
-    if (!pinning) return callActual(realPrincipal, 'resolveWorkspacePrincipal', args)
-    record('resolveWorkspacePrincipal', [])
-    if (principalMode === 'outage') throw new Error('session store down')
-    if (principalMode === 'none') return null
-    return {
-      clearTemporaryCredential: false,
-      principal: PRINCIPAL,
-      sessionRotated: false,
-      temporary: false,
-    }
-  },
-}))
+mock.module(
+  '../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    ...actualPrincipal,
+    resolveWorkspacePrincipal: async (...args: unknown[]) => {
+      if (!pinning) return callActual(realPrincipal, 'resolveWorkspacePrincipal', args)
+      record('resolveWorkspacePrincipal', [])
+      if (principalMode === 'outage') throw new Error('session store down')
+      if (principalMode === 'none') return null
+      return {
+        clearTemporaryCredential: false,
+        principal: PRINCIPAL,
+        sessionRotated: false,
+        temporary: false,
+      }
+    },
+  }))
+)
 
 const actualAuthorization = await import('../src/server/workspace-authorization')
 const realAuthorization = { ...actualAuthorization }
-mock.module('../src/server/workspace-authorization', () => ({
-  ...actualAuthorization,
-  authorizeWorkspace: async (...args: unknown[]) => {
-    if (!pinning) return callActual(realAuthorization, 'authorizeWorkspace', args)
-    const [, permission, workspaceId] = args as [unknown, string, string]
-    record('authorizeWorkspace', [permission, workspaceId])
-    return { allowed: !failures.has('authorize') }
-  },
-}))
+mock.module(
+  '../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    ...actualAuthorization,
+    authorizeWorkspace: async (...args: unknown[]) => {
+      if (!pinning) return callActual(realAuthorization, 'authorizeWorkspace', args)
+      const [, permission, workspaceId] = args as [unknown, string, string]
+      record('authorizeWorkspace', [permission, workspaceId])
+      return { allowed: !failures.has('authorize') }
+    },
+  }))
+)
 
 const actualProof = await import('../src/server/runtime-node-proof')
 const realProof = { ...actualProof }
