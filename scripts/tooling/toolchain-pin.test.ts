@@ -32,15 +32,20 @@ function miseTools(): Record<string, string> {
 /** Every version a workflow installs, with the file it came from. */
 function workflowPins(): { file: string; name: string; version: string }[] {
   const pins: { file: string; name: string; version: string }[] = []
-  for (const base of ['.github/workflows', 'scripts/fixtures/retired-github-workflows']) {
+  for (const base of ['.github/workflows']) {
     const directory = join(root, base)
     if (!existsSync(directory)) continue
     for (const name of readdirSync(directory).filter((entry) => entry.endsWith('.yml'))) {
       const file = base + '/' + name
-      for (const match of read(file).matchAll(
+      const source = read(file)
+      for (const match of source.matchAll(
         /^\s*(bun|node)-version:\s*['"]?([0-9][^'"\s]*)['"]?\s*$/gm
       )) {
         pins.push({ file, name: match[1], version: match[2] })
+      }
+      for (const match of source.matchAll(/^\s*node-version-file:\s*['"]?([^'"\s]+)['"]?\s*$/gm)) {
+        const version = match[1] === 'package.json' ? manifest.engines?.node : undefined
+        pins.push({ file, name: 'node', version: version ?? match[1] })
       }
     }
   }

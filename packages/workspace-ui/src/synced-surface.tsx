@@ -113,26 +113,27 @@ function Preview(props: {
   const [opened, setOpened] = createSignal<Opened>({ state: 'opening' })
   const [imageUrl, setImageUrl] = createSignal<string>()
   let live = 0
+  let activeImageUrl: string | undefined
   const revoke = () => {
-    const url = untrack(imageUrl)
-    if (url) URL.revokeObjectURL(url)
-    setImageUrl(undefined)
+    if (activeImageUrl) URL.revokeObjectURL(activeImageUrl)
+    activeImageUrl = undefined
   }
   const open = () => {
     const attempt = ++live
     revoke()
+    setImageUrl(undefined)
     setOpened({ state: 'opening' })
     // The item as it is now: open runs from the effect below and from Retry.
     const { library, item } = untrack(() => ({ library: props.library, item: props.item }))
     void library.open(item).then(
       (content) => {
         if (attempt !== live) return
-        if (content.kind === 'image')
-          setImageUrl(
-            URL.createObjectURL(
-              new Blob([content.bytes as BlobPart], { type: content.contentType })
-            )
+        if (content.kind === 'image') {
+          activeImageUrl = URL.createObjectURL(
+            new Blob([content.bytes as BlobPart], { type: content.contentType })
           )
+          setImageUrl(activeImageUrl)
+        }
         setOpened({ state: 'ready', content })
       },
       () => {

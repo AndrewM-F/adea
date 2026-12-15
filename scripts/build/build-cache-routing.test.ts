@@ -92,7 +92,8 @@ describe('qualified cache publication for validation', () => {
     expect(readFileSync(join(root, '.github/code-foundry.yml'), 'utf8')).toMatch(
       /^runtime_ref: a8fcac90f8c96e1f294aecc7f3a2e874803b9c2b$/m
     )
-    const prefix = `vite-plus-v1-\${{ runner.os }}-\${{ runner.arch }}-nodev${manifest.engines.node}-bun${manifest.packageManager.replace('bun@', '')}-vp${manifest.devDependencies['vite-plus']}-`
+    // This workflow is a frozen fixture, not the current build toolchain.
+    const prefix = 'vite-plus-v1-${{ runner.os }}-${{ runner.arch }}-nodev26.14.0-bun1.4.5-vp1.8.0-'
     expect(publication).toContain(`key: ${prefix}qualified-`)
     expect(publication).toContain("${{ hashFiles('bun.lock', 'vite.config.ts') }}")
     expect(publication).toContain('${{ github.run_id }}-${{ github.run_attempt }}')

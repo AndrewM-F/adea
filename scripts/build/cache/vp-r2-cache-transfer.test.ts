@@ -690,7 +690,10 @@ describe('the qualification helpers', () => {
   })
 
   test('the fixture clients and namespaces are the ones the qualification names', () => {
-    expect(PINNED_CLIENT).toBe('1.8.0')
+    const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
+    expect(PINNED_CLIENT).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(PINNED_CLIENT).toBe(manifest.devDependencies['vite-plus'])
+    if (client) expect(client.version).toBe(PINNED_CLIENT)
     expect(OTHER_CLIENT).not.toBe(PINNED_CLIENT)
     expect(OTHER_NAMESPACE).not.toBe(NAMESPACE)
   })

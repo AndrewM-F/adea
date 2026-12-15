@@ -303,6 +303,34 @@ describe('Synced section', () => {
     }
   })
 
+  test('closing an image preview revokes its URL exactly once without writing during teardown', async () => {
+    const create = spyOn(URL, 'createObjectURL').mockReturnValue('blob:synced-preview')
+    const revoke = spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+    try {
+      mount(
+        fakeLibrary(async () => snapshot(), {
+          kind: 'image',
+          bytes: new Uint8Array([1, 2, 3]),
+          contentType: 'image/png',
+        }).library
+      )
+      await waitFor(() => button('plan.md') !== undefined, 'the rows')
+      button('plan.md')!.click()
+      await waitFor(
+        () => document.querySelector('img[src="blob:synced-preview"]') !== null,
+        'the image preview'
+      )
+      disposers.pop()?.()
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(revoke.mock.calls.filter(([url]) => url === 'blob:synced-preview')).toEqual([
+        ['blob:synced-preview'],
+      ])
+    } finally {
+      create.mockRestore()
+      revoke.mockRestore()
+    }
+  })
+
   test('a file that cannot be previewed says so and still downloads', async () => {
     mount(
       fakeLibrary(async () => snapshot(), {
