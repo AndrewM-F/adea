@@ -185,12 +185,14 @@ describe('routes moved onto RequestDatabase', () => {
 
   test('projects POST admits the workspace before it resolves Control Plane scope', () => {
     const source = routeAndPrograms(join(routes, 'api/v1/workspaces/$workspaceId/projects.ts'))
-    const admitted = source.indexOf('admitWorkspaceRoute(request')
+    const admitted = source.indexOf("yield* admitWorkspaceRoute(request, 'workspace.update'")
+    const created = source.indexOf('}).projectCreate(')
     const scoped = source.indexOf(
-      'controlPlaneScopeResolver(workspaceId, projectId, Effect.succeed(client))'
+      'controlPlaneScopeResolver(workspaceId, projectId, backgroundDatabase.client)'
     )
     expect(admitted).toBeGreaterThan(-1)
-    expect(scoped).toBeGreaterThan(admitted)
+    expect(created).toBeGreaterThan(admitted)
+    expect(scoped).toBeGreaterThan(created)
   })
 })
 
