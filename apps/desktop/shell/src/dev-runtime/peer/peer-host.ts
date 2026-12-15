@@ -173,6 +173,7 @@ export function createPeerDevRuntimeHost(input: {
   dispatch: (command: DevCommand) => Promise<DevReply>
   /** What this machine calls itself to the peer. */
   label: () => string
+  worktreeSessions?: () => boolean
   /** The terminal runtime's peer viewer; absent, terminal reads and writes are unavailable. */
   openViewer?: OpenViewer
   /**
@@ -404,7 +405,12 @@ export function createPeerDevRuntimeHost(input: {
     if (request.operation === 'peer.hello')
       return {
         status: 200,
-        body: { scope: input.scope, label: input.label(), access: caller.access },
+        body: {
+          scope: input.scope,
+          label: input.label(),
+          access: caller.access,
+          ...(input.worktreeSessions?.() ? { worktreeSessions: true } : {}),
+        },
       }
     if (request.operation === 'peer.terminal.read' || request.operation === 'peer.terminal.write')
       return terminal(request, caller)

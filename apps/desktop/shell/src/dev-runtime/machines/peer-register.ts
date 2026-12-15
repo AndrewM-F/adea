@@ -154,7 +154,12 @@ export function registerPeerRuntime(input: {
         state: item.state,
         grant,
         ...(grant === 'live' && state?.hello
-          ? { access: state.hello.access, scope: state.hello.scope, label: state.hello.label }
+          ? {
+              access: state.hello.access,
+              scope: state.hello.scope,
+              label: state.hello.label,
+              ...(state.hello.worktreeSessions ? { worktreeSessions: true as const } : {}),
+            }
           : {}),
         // Which install answers there stays shown while the machine is out of reach.
         ...(state?.hello?.install ? { install: state.hello.install } : {}),
