@@ -628,9 +628,20 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // measured). The badge, buttons and dialogs load with the lazy section's chunk; what stays in the
 // route is the page's state, the lazy wrapper and the section's new props. The cap grows by that
 // delta.
+//
+// Re-measured Dec 15 2026 for @adea-ai/ui 0.180.18, which brings @lucide/solid 1.88.0. Lucide 1.88
+// compiles every icon to Solid templates with a reactive vector-effect binding per SVG element,
+// where 1.86 shipped each icon as a static node list, so the same icons cost more raw bytes and
+// almost nothing more gzipped. Against main ad97f35 in the same local build:
+//   startup    1,377,931 -> 1,429,245 raw (+51,314) / 492,100 -> 497,415 gzip (+5,315)
+//   total      8,278,533 -> 8,351,600 raw (+73,067) / 2,794,101 -> 2,802,955 gzip (+8,854)
+// Almost all of it is the icon chunks (startup-shell-icons +20,382, shared-lazy-icons +11,323,
+// shell-icons +9,928); every route grows by at most 4,042 raw and stays under its cap. The startup
+// raw cap and the total raw and gzip caps grow by exactly those deltas, so the headroom stays what
+// it was; startup gzip and every route cap are unchanged.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_312_000, gzipBytes: 2_806_000, fileCount: 692 },
-  startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
+  total: { rawBytes: 8_385_100, gzipBytes: 2_814_900, fileCount: 692 },
+  startup: { rawBytes: 1_471_500, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
