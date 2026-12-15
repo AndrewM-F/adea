@@ -5270,7 +5270,10 @@ own scope, `channel_unauthorized` otherwise).
   generation. The paired stage and unstage
   replies include up to six status entries and the updated index fingerprint. Controllers can
   request a fresh status page to refresh their view. The paired Source Control pane shows
-  status, diffs, history and whole-file staging controls.
+  status, diffs, history and whole-file staging controls. Full access can commit staged
+  changes on that checkout. The host pins the observed index and branch state, holds Git's
+  index lock during the commit, and runs the checkout's normal Git hooks. If the index or
+  branch changed, refresh Source Control before committing again.
 - A full grant can read supervised processes and their metric history for a named Local or
   Worktree session on the paired host. The host dispatches the query to its existing resource
   provider, which filters by that session before paging. Empty pages mean the provider has no

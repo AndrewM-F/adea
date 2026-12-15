@@ -16,8 +16,9 @@
 // restore is an explicit plan/commit pair, never automatic.
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { chmod, copyFile, lstat, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import type {
   DevCommand,
@@ -37,7 +38,7 @@ import { devOperationDecoders } from '../../../../../../packages/types/src/dev-r
 import type { ChannelAuthority } from '../channel/authority'
 import { classifyPushFailure } from '../github/register'
 import { gitChildEnv, GIT_CHILD_TIMEOUT_MS, runGit, runGitChecked } from '../worktrees/git-run'
-import type { FileIdentityValue } from '../worktrees/identity'
+import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 import {
   createWorktreeStatusWatcher,
   type OpenWatcher,
@@ -960,9 +961,13 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   /** Deterministic staged-state fingerprint for compare-and-swap commits:
    *  the sha256 of `git ls-files --stage -z` (locks nothing, represents
    *  conflicts through their stage entries). */
-  async function indexShaOf(canonicalRoot: string): Promise<string> {
-    const listing = await runGit([...PATHSAFE_CONFIG, 'ls-files', '--stage', '-z'], {
+  async function indexShaOf(
+    canonicalRoot: string,
+    env?: Readonly<Record<string, string>>
+  ): Promise<string> {
+    const listing = await runGitChecked([...PATHSAFE_CONFIG, 'ls-files', '--stage', '-z'], {
       cwd: canonicalRoot,
+      ...(env ? { env } : {}),
     })
     return sha256Text(listing.stdout)
   }
@@ -1375,29 +1380,101 @@ export function registerGitRuntime(input: GitRegistrarInput): {
 
     'dev.git.commit': async (command) => {
       const body = devOperationDecoders['dev.git.commit'].request(command.body)
-      const { worktreeId, canonicalRoot } = requireLiveWorktree(command)
+      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
       input.gitButlerGuard?.('commit', canonicalRoot)
       const message = String(body.message)
       if (message.length === 0 || message.length > COMMIT_MESSAGE_MAX)
         throw devError('invalid_state', 'commit message must be 1..10000 characters')
-      // CAS: the caller pins the staged-state fingerprint they saw.
-      const liveIndexSha = await indexShaOf(canonicalRoot)
-      if (liveIndexSha !== String(body.expectedIndexSha))
+
+      if (!sameIdentity(directoryIdentity(canonicalRoot).identity, rootIdentity))
+        throw devError('unauthorized_root', 'The checkout root changed. Reopen the worktree.')
+      const indexPath = (
+        await runGitChecked(['rev-parse', '--path-format=absolute', '--git-path', 'index'], {
+          cwd: canonicalRoot,
+        })
+      ).stdout.replace(/\r?\n$/, '')
+      if (!isAbsolute(indexPath) || basename(indexPath) !== 'index')
+        throw devError('invalid_state', 'Git could not locate the checkout index.')
+      const lockPath = `${indexPath}.lock`
+      let locked = false
+      let tempDir: string | undefined
+      let receipt: string
+      try {
+        const handle = await open(lockPath, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'EEXIST')
+            throw devError('invalid_state', 'The Git index is busy. Refresh and retry.', true)
+          throw error
+        })
+        locked = true
+        await handle.close()
+        // Hold Git's own lock while normal git commit works on a private copy. Concurrent Git
+        // writers cannot replace the staged entries, and commit hooks still run against the copy.
+        tempDir = await mkdtemp(join(dirname(indexPath), '.adea-commit-'))
+        const tempIndex = join(tempDir, 'index')
+        const index = await lstat(indexPath).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return undefined
+          throw error
+        })
+        if (index && !index.isFile())
+          throw devError('invalid_state', 'The Git index must be a regular file.')
+        if (index) await copyFile(indexPath, tempIndex)
+        const env = { GIT_INDEX_FILE: tempIndex }
+        if ((await indexShaOf(canonicalRoot, env)) !== body.expectedIndexSha)
+          throw devError(
+            'stale_version',
+            'The index changed. Refresh the staged files before committing.'
+          )
+        if (body.expectedHeadSha !== undefined || body.expectedHeadRef !== undefined) {
+          const head = await headOf(canonicalRoot)
+          if (
+            (body.expectedHeadSha !== undefined &&
+              (head.headSha ?? 'unborn') !== body.expectedHeadSha) ||
+            (body.expectedHeadRef !== undefined && (head.headRef ?? '') !== body.expectedHeadRef)
+          )
+            throw devError(
+              'stale_version',
+              'The checkout branch changed. Refresh before committing.'
+            )
+        }
+        requireLiveWorktree(command)
+        if (!sameIdentity(directoryIdentity(canonicalRoot).identity, rootIdentity))
+          throw devError('unauthorized_root', 'The checkout root changed. Reopen the worktree.')
+
+        const args = ['commit', '-q', '-m', message]
+        if (body.sign === true) args.push('-S')
+        const committed = await runGit(args, { cwd: canonicalRoot, env })
+        if (committed.exitCode !== 0)
+          throw devError('invalid_state', redactCredentials(committed.stderr.trim().slice(0, 512)))
+        invalidateStatusWatcher(worktreeId)
+        // Read the commit while ordinary competing Git writers still face the index lock.
+        const log = await runGit(['log', '-1', '--format=%H%x00%P%x00%an%x00%aI%x00%s%x00%b'], {
+          cwd: canonicalRoot,
+        }).catch(() => undefined)
+        receipt = log?.exitCode === 0 ? log.stdout : ''
+        try {
+          await copyFile(tempIndex, lockPath)
+          if (index) await chmod(lockPath, index.mode & 0o777)
+          await rename(lockPath, indexPath)
+          locked = false
+        } catch {
+          throw devError(
+            'corrupt_state',
+            'Git committed, but the updated index could not be saved. Inspect the checkout before retrying.'
+          )
+        }
+      } finally {
+        try {
+          if (tempDir) await rm(tempDir, { recursive: true, force: true })
+        } finally {
+          if (locked) await rm(lockPath, { force: true })
+        }
+      }
+      const fields = receipt.replace(/\n$/, '').split(NUL)
+      if (fields.length < 5)
         throw devError(
-          'stale_version',
-          'the index moved on since the caller observed it; re-status before committing'
+          'corrupt_state',
+          'Git committed, but its receipt could not be read. Refresh before retrying.'
         )
-      const args = ['commit', '-q', '-m', message]
-      if (body.sign === true) args.push('-S')
-      const committed = await runGit(args, { cwd: canonicalRoot })
-      if (committed.exitCode !== 0)
-        throw devError('invalid_state', redactCredentials(committed.stderr.trim().slice(0, 512)))
-      invalidateStatusWatcher(worktreeId)
-      const log = await runGit(['log', '-1', '--format=%H%x00%P%x00%an%x00%aI%x00%s%x00%b'], {
-        cwd: canonicalRoot,
-      })
-      const fields = log.stdout.replace(/\n$/, '').split(NUL)
-      if (fields.length < 5) throw devError('corrupt_state', 'commit output did not parse')
       return {
         sha: fields[0] as string,
         parents: (fields[1] ?? '').length > 0 ? (fields[1] as string).split(' ') : [],

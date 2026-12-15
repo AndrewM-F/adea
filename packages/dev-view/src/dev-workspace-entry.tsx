@@ -3643,6 +3643,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         manageFileEntries={false}
                         splitEditor={false}
                         indexOnly
+                        allowStagedCommit={!inSandbox() && peer().access === 'full'}
                         stageFiles={!inSandbox()}
                         runtimeSessionId={peer().session.id}
                         sessionWorktreeId={peer().session.worktreeId}

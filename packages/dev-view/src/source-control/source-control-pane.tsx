@@ -146,6 +146,8 @@ export type SourceControlPaneProps = Readonly<{
   branchLine?: boolean
   /** Paired checkouts support diff, history and whole-file index operations. */
   indexOnly?: boolean
+  /** A paired checkout can commit staged files without exposing local-only actions. */
+  allowStagedCommit?: boolean
   /** Some environments expose Git inspection but cannot mutate the index. */
   stageFiles?: boolean
 }>
@@ -393,6 +395,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         worktreeId: context.worktreeId,
         message: trimmed,
         expectedIndexSha: current.indexSha,
+        ...(props.indexOnly
+          ? { expectedHeadSha: current.headSha ?? 'unborn', expectedHeadRef: current.headRef ?? '' }
+          : {}),
       })
       setMessage('')
       setNotice(undefined)
@@ -545,8 +550,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const rows = (): readonly ChangeEntry[] => rowItems
   const stagedCount = () => rows().filter((row) => row.check !== 'unchecked').length
   const listCheck = () => listCheckState(rows())
+  const showsCommit = () => !props.indexOnly || props.allowStagedCommit === true
   const canCommit = () =>
-    !props.indexOnly && stagedCount() > 0 && message().trim().length > 0 && !busy()
+    showsCommit() && stagedCount() > 0 && message().trim().length > 0 && !busy()
 
   const toggleStage = (row: ChangeEntry) =>
     run('stage', () =>
@@ -670,7 +676,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
             open={sections().changes}
             onToggle={() => toggleSection('changes')}
           >
-            <Show when={!props.indexOnly}>
+            <Show when={showsCommit()}>
               <ActionButton
                 type="button"
                 variant="ghost"
@@ -729,7 +735,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           <Show when={sections().changes}>
             {/* One line: a longer message scrolls inside the field. Enter or the submit shortcut
                 commits. */}
-            <Show when={!props.indexOnly}>
+            <Show when={showsCommit()}>
               <div class="dev-sc__commit">
                 <Input
                   type="text"
