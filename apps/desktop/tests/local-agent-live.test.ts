@@ -78,12 +78,109 @@ test('Pi host readiness summary does not include raw diagnostic detail', () => {
   )
 })
 
+function telegramFixture() {
+  const textUpdates: { update_id: number; message: object }[] = []
+  const replies: number[] = []
+  const replyAttempts: number[] = []
+  let acknowledgedOffset = 0
+  let lostReplyResponse: number | undefined
+  const token = ['123456789', 'x'.repeat(35)].join(':')
+  const keys = new Map<string, string>()
+  return {
+    token,
+    replies,
+    replyAttempts,
+    get acknowledgedOffset() {
+      return acknowledgedOffset
+    },
+    loseReplyResponse(messageId: number) {
+      lostReplyResponse = messageId
+    },
+    secrets: {
+      get: (id: string) => keys.get(id),
+      set: (id: string, value: string) => {
+        keys.set(id, value)
+      },
+      delete: (id: string) => {
+        keys.delete(id)
+      },
+    },
+    send(
+      updateId: number,
+      messageId: number,
+      senderId: number,
+      text: string,
+      type = 'private',
+      date = Math.floor(Date.now() / 1000)
+    ) {
+      textUpdates.push({
+        update_id: updateId,
+        message: {
+          message_id: messageId,
+          date,
+          text,
+          from: { id: senderId, is_bot: false },
+          chat: { id: senderId, type },
+        },
+      })
+    },
+    fetchImpl: (async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.origin !== 'https://api.telegram.org') return fetch(input, init)
+      const method = url.pathname.split('/').at(-1)
+      if (method === 'getMe')
+        return Response.json({
+          ok: true,
+          result: {
+            id: 123456789,
+            username: 'adea_fixture_bot',
+            is_bot: true,
+            can_join_groups: false,
+          },
+        })
+      if (method === 'getWebhookInfo') return Response.json({ ok: true, result: { url: '' } })
+      if (method === 'getUpdates') {
+        await Bun.sleep(25)
+        const { offset = 0 } = JSON.parse(String(init?.body))
+        acknowledgedOffset = Math.max(acknowledgedOffset, offset)
+        return Response.json({
+          ok: true,
+          result: textUpdates.filter((update) => update.update_id >= offset),
+        })
+      }
+      if (method === 'sendMessage') {
+        const body = JSON.parse(String(init?.body))
+        expect(body.chat_id).toBe(77)
+        expect(body.text).toContain(LEAD_ANSWER)
+        const id: number = body.reply_parameters.message_id
+        replyAttempts.push(id)
+        if (id === lostReplyResponse) {
+          lostReplyResponse = undefined
+          throw new Error('Telegram response lost after sending')
+        }
+        replies.push(id)
+        return Response.json({
+          ok: true,
+          result: {
+            message_id: 500 + replies.length,
+            chat: { id: 77 },
+            reply_to_message: { message_id: id },
+          },
+        })
+      }
+      throw new Error('Unexpected Telegram operation')
+    }) as typeof fetch,
+  }
+}
+
 live('a durable lead turn on the real Pi host, with no account', () => {
   let dir = ''
   let stop = () => {}
   let agent: ReturnType<typeof createLocalAgent>
   let workspace = ''
   let channelId = ''
+  const telegram = telegramFixture()
+  let simulateOffline = false
 
   const request = async (method: string, path: string, body?: unknown, headers = {}) =>
     (await agent.request({ method, path, headers, ...(body === undefined ? {} : { body }) })) as {
@@ -140,7 +237,7 @@ live('a durable lead turn on the real Pi host, with no account', () => {
       hostOrigin: `http://127.0.0.1:${PORT}`,
       pairing,
       identity,
-      ready: () => host.ready(),
+      ready: () => !simulateOffline && host.ready(),
       recheck: () => host.recheck(),
     }
     agent = createLocalAgent({
@@ -148,10 +245,14 @@ live('a durable lead turn on the real Pi host, with no account', () => {
       scope: () => ({ identity, pairing }),
       host: () => running,
       keyHost: () => running,
+      messagingSecrets: telegram.secrets,
+      authorizeMessaging: (id) => id === workspace,
+      fetchImpl: telegram.fetchImpl,
     })
   }, 60_000)
 
   afterAll(() => {
+    agent?.messaging?.close()
     stop()
     if (dir) rmSync(dir, { recursive: true, force: true })
   })
@@ -226,6 +327,87 @@ live('a durable lead turn on the real Pi host, with no account', () => {
     const listed = await request('GET', `${v1()}/channels/${channelId}/messages?limit=20`)
     const answer = listed.body.messages.find((message: any) => message.sender.kind === 'agent')
     expect(await agent.content.open(answer.bodySealed)).toContain(LEAD_ANSWER)
+  }, 60_000)
+
+  test('a paired private messaging account reaches its named agent in order and revokes cleanly', async () => {
+    const named = (await request('POST', `${v1()}/agents`, { name: 'Channel Agent' })).body.agent
+    const path = `${v1()}/messaging-connections/${named.id}`
+    const connected = await request('POST', path, { provider: 'telegram', token: telegram.token })
+    if (!(await request('GET', path)).body.telegramAvailable) {
+      expect(connected.status).toBe(409)
+      expect(connected.body).toEqual({ code: 'messaging_host_unsupported' })
+      return
+    }
+    expect(connected.status).toBe(201)
+    const id = connected.body.id
+    const code = new URL(connected.body.link).searchParams.get('start')
+    const lead = (await request('GET', `${v1()}/agents/lead`)).body.lead
+    expect(await request('DELETE', `${v1()}/messaging-connections/${lead.id}/${id}`)).toMatchObject(
+      {
+        status: 409,
+        body: { code: 'binding_not_found' },
+      }
+    )
+    expect(await request('POST', path, { message: { from: { id: 77 } } })).toMatchObject({
+      status: 409,
+      body: { code: 'unsupported_provider' },
+    })
+    telegram.send(1, 1, 77, `/start ${code}`)
+    telegram.send(2, 90, 88, 'Wrong account')
+    telegram.send(3, 90, 77, 'Wrong chat', 'group')
+    telegram.send(4, 2, 77, 'Expired', 'private', Math.floor(Date.now() / 1000) - 3601)
+    telegram.send(5, 3, 77, 'First private message')
+    telegram.send(6, 3, 77, 'Duplicate private message')
+    telegram.send(7, 1, 77, 'Late private message')
+    telegram.send(8, 4, 77, 'Second private message')
+    const deadline = Date.now() + 30_000
+    while (telegram.replies.length < 2 && Date.now() < deadline) await Bun.sleep(100)
+    expect(telegram.replies).toEqual([3, 4])
+    expect((await request('GET', path)).body).toMatchObject({
+      bindings: [{ activity: 'ready', paired: true, provedAt: expect.any(Number) }],
+    })
+    try {
+      simulateOffline = true
+      telegram.send(9, 5, 77, 'Accepted when the same host returns')
+      const offlineDeadline = Date.now() + 10_000
+      let activity: string | undefined
+      while (activity !== 'offline' && Date.now() < offlineDeadline) {
+        activity = (await request('GET', path)).body.bindings[0]?.activity
+        if (activity !== 'offline') await Bun.sleep(50)
+      }
+      expect(activity).toBe('offline')
+      expect(telegram.replies).toEqual([3, 4])
+    } finally {
+      simulateOffline = false
+    }
+    const onlineDeadline = Date.now() + 15_000
+    while (telegram.replies.length < 3 && Date.now() < onlineDeadline) await Bun.sleep(100)
+    expect(telegram.replies).toEqual([3, 4, 5])
+
+    const waitUntil = async (condition: () => boolean | Promise<boolean>) => {
+      const waitDeadline = Date.now() + 10_000
+      while (!(await condition()) && Date.now() < waitDeadline) await Bun.sleep(50)
+      expect(await condition()).toBe(true)
+    }
+    telegram.loseReplyResponse(6)
+    telegram.send(10, 6, 77, 'Reply whose Telegram response is lost')
+    await waitUntil(
+      async () => (await request('GET', path)).body.bindings[0]?.activity === 'delivery_uncertain'
+    )
+
+    expect((await request('PATCH', `${path}/${id}`, { read: true, post: false })).status).toBe(204)
+    telegram.send(11, 7, 77, 'Posting is paused')
+    await waitUntil(() => telegram.acknowledgedOffset > 11)
+    expect(telegram.replyAttempts).toEqual([3, 4, 5, 6])
+
+    expect((await request('PATCH', `${path}/${id}`, { read: true, post: true })).status).toBe(204)
+    telegram.send(12, 8, 77, 'Posting is enabled again')
+    await waitUntil(() => telegram.replies.includes(8))
+    expect(telegram.replyAttempts).toEqual([3, 4, 5, 6, 8])
+    expect(telegram.replies).toEqual([3, 4, 5, 8])
+    expect((await request('DELETE', `${path}/${id}`)).status).toBe(204)
+    expect((await request('GET', path)).body.bindings).toEqual([])
+    expect(telegram.secrets.get(id)).toBeUndefined()
   }, 60_000)
 
   test('a question the lead asks is answered from the Agent view and the turn resumes', async () => {

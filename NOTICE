@@ -61,6 +61,9 @@ ships a NOTICE file, its attribution is reproduced in Appendix B.
      apps/desktop/shell/src/dev-runtime/computeruse/capability.ts,
      apps/desktop/shell/src/dev-runtime/computeruse/engine.ts
      apps/desktop/shell/src/desktop-permissions.ts
+     apps/desktop/shell/src/local-agent/messaging/telegram.ts
+       Telegram JSON transport, adapted from src/main/telegram/telegram-http-transport.ts
+       at b0b4b139335be1bc59772489a8d8a05f66baca5d
 
 2. bb                MIT
    https://github.com/get-bb/bb

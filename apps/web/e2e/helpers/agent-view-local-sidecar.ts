@@ -100,11 +100,47 @@ const running = {
   ready: () => host.ready(),
   recheck: () => host.recheck(),
 }
+const messagingKeys = new Map<string, string>()
+const messagingFetch = (async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input)
+  if (url.origin !== 'https://api.telegram.org') return fetch(input, init)
+  switch (url.pathname.split('/').at(-1)) {
+    case 'getMe':
+      return Response.json({
+        ok: true,
+        result: {
+          id: 123456789,
+          is_bot: true,
+          username: 'adea_fixture_bot',
+          can_join_groups: false,
+        },
+      })
+    case 'getWebhookInfo':
+      return Response.json({ ok: true, result: { url: '' } })
+    case 'getUpdates':
+      await Bun.sleep(125)
+      return Response.json({ ok: true, result: [] })
+    default:
+      return Response.json({ ok: false }, { status: 400 })
+  }
+}) as typeof fetch
+
 const agent = createLocalAgent({
   store: openLocalAgentStore(':memory:'),
   scope: () => ({ identity, pairing }),
   host: () => running,
   keyHost: () => running,
+  fetchImpl: messagingFetch,
+  authorizeMessaging: (id) => id === workspaceId,
+  messagingSecrets: {
+    get: (id) => messagingKeys.get(id),
+    set: (id, token) => {
+      messagingKeys.set(id, token)
+    },
+    delete: (id) => {
+      messagingKeys.delete(id)
+    },
+  },
   machineKeys: createMachineProviderKeys({
     path: join(dir, 'machine-provider-keys.json'),
     key: () => deriveMachineProviderKeysKey(seed),
@@ -115,6 +151,7 @@ const agent = createLocalAgent({
 })
 
 const stop = () => {
+  agent.messaging?.close()
   host.stop()
   rmSync(dir, { recursive: true, force: true })
 }

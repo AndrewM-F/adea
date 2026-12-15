@@ -485,6 +485,22 @@ admission and recheck the original scope, cleanup fence and project lifecycle. A
 optimistic message that becomes project-owned during crypto fails closed and must
 retry under its new binding. Retained ciphertext alone grants no later access.
 
+## External messaging conversations (#408)
+
+The shell reads the paired account's private Telegram chat over the official Bot API. The
+OS keychain holds the bot token. SQLite holds the binding, delivery metadata and sealed
+conversation bodies. A one-time pairing link binds the bot, Telegram sender and chat to
+one owned agent in the device workspace. The connector sends only plain-text replies to
+that binding. It checks read and post consent separately. It expires updates after one
+hour, ignores attachments and group messages, and retains an in-flight send receipt
+before calling Telegram. An ambiguous send is reported and is never retried automatically.
+
+A connection has its own durable Pi session. Messaging intents use a reserved scope and
+conversation namespace, admitted only by a Pi host that advertises the message-only
+capability. They omit agent memory and private profile instructions. The Pi host omits
+retrieved context and host tools. Each turn uses the existing model and budget authority.
+Removing the binding prevents new admission and withholds replies still in flight.
+
 ## Device-local Home backup
 
 Home backup is admitted by the native Home workspace scope and rechecks that

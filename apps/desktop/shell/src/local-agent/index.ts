@@ -2,6 +2,7 @@
 import { join } from 'node:path'
 
 import type { Project } from '../../../../../packages/types/src/dev-runtime'
+import type { DesktopAuthKeychainPort } from '../desktop-auth-store'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
@@ -33,6 +34,8 @@ export function createDeviceLocalAgent(
   options: Readonly<{
     dataDir: string
     credentialStore: VaultKeyStore
+    messagingSecrets?: DesktopAuthKeychainPort
+    authorizeMessaging?: (workspaceId: string) => boolean
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
     /** The host's manager: why it is not serving, and Settings › Providers' Start. */
     hostControl?: PiHostControl
@@ -64,6 +67,8 @@ export function createDeviceLocalAgent(
   })
   return createLocalAgent({
     store,
+    messagingSecrets: options.messagingSecrets,
+    authorizeMessaging: options.authorizeMessaging,
     scope: () => {
       if (!scope) {
         const seed = loadPiDeviceSeed(options.credentialStore)

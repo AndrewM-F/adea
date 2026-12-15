@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = 'd94b1ce59571da09836eb132cc35f6fa162c1520c359b55b37812b54ff0fc692'
+export const SOURCE_SHA256 = 'a9b5809f68014783f80ffe57ef7421125424ebfb43530dc01ac133fca8c7eb06'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -39,6 +39,23 @@ export function acceptanceEntryFrom(source: string): string {
     result,
     'const usageLimitKeys = await createPlatformKeychainPort({',
     'const usageLimitKeys = Object.assign(createAcceptanceMemoryKeychainPort(), { problem: null }, {'
+  )
+  // Acceptance has no Telegram bot or OS credential store.
+  result = replaceExactlyOnce(result, '  createSystemKeychainPort,\n', '')
+  result = replaceExactlyOnce(
+    result,
+    `  ...(process.platform === 'darwin'
+    ? {
+        messagingSecrets: createSystemKeychainPort({
+          service: isolatedCredentialServiceName(
+            'com.adea.desktop.messaging',
+            ACTIVE_DESKTOP_PROFILE
+          ),
+        }),
+      }
+    : {}),
+`,
+    ''
   )
   result = replaceExactlyOnce(
     result,

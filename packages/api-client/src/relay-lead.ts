@@ -500,6 +500,7 @@ export type RelayDeviceFeatures = Readonly<{
    * its conversation's own durable session on the host, with the agent's instructions.
    */
   leadIntentConversationSession: boolean
+  leadIntentExternalMessaging?: boolean
 }>
 
 /** A machine's answer to `GET /v1/device`, inside a sealed envelope. */
@@ -521,6 +522,9 @@ export function relayDeviceFeatures(body: unknown): RelayDeviceFeatures {
       isRecord(features) && features.leadIntentConversationProject === true,
     leadIntentConversationSession:
       isRecord(features) && features.leadIntentConversationSession === true,
+    ...(isRecord(features) && features.leadIntentExternalMessaging === true
+      ? { leadIntentExternalMessaging: true }
+      : {}),
   }
 }
 

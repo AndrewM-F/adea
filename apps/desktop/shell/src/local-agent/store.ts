@@ -6,6 +6,7 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import type { MessagingActivity, MessagingBinding, MessagingReceipt } from './messaging/contract'
 import type { Scope } from '../../../../../packages/types/src/dev-runtime'
 
 import type {
@@ -284,6 +285,20 @@ CREATE TABLE IF NOT EXISTS agent_memory (
   UNIQUE (agent_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS agent_memory_by_agent ON agent_memory (agent_id, created_at);
+-- Channel authority is device-local. Bot credentials are kept separately in the OS vault.
+CREATE TABLE IF NOT EXISTS messaging_bindings (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL UNIQUE,
+  bot_id INTEGER NOT NULL UNIQUE,
+  body TEXT NOT NULL,
+  activity TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messaging_receipts (
+  binding_id TEXT NOT NULL REFERENCES messaging_bindings(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (binding_id, message_id)
+);
 -- An agent that lives with a provider, linked through Adea's relay (#387); keys are in the keychain.
 CREATE TABLE IF NOT EXISTS external_agent_links (
   agent_id TEXT PRIMARY KEY REFERENCES agents(id),
@@ -663,6 +678,60 @@ export function openLocalAgentStore(path: string) {
       })()
     },
 
+    messagingBindings(): MessagingBinding[] {
+      return all('SELECT body FROM messaging_bindings').map(
+        (row) => JSON.parse(row.body as string) as MessagingBinding
+      )
+    },
+    messagingBinding(id: string): MessagingBinding | undefined {
+      const row = one('SELECT body FROM messaging_bindings WHERE id = ?', id)
+      return row ? (JSON.parse(row.body as string) as MessagingBinding) : undefined
+    },
+    insertMessagingBinding(binding: MessagingBinding): void {
+      db.query(
+        "INSERT INTO messaging_bindings (id, agent_id, bot_id, body, activity) VALUES (?, ?, ?, ?, 'waiting_for_pairing')"
+      ).run(binding.id, binding.agentId, binding.botId, JSON.stringify(binding))
+    },
+    updateMessagingBinding(binding: MessagingBinding): void {
+      db.query('UPDATE messaging_bindings SET body = ? WHERE id = ?').run(
+        JSON.stringify(binding),
+        binding.id
+      )
+    },
+    messagingActivity(id: string): MessagingActivity | undefined {
+      return one('SELECT activity FROM messaging_bindings WHERE id = ?', id)?.activity as
+        | MessagingActivity
+        | undefined
+    },
+    saveMessagingActivity(id: string, activity: MessagingActivity): void {
+      db.query('UPDATE messaging_bindings SET activity = ? WHERE id = ?').run(activity, id)
+    },
+    removeMessagingBinding(id: string): void {
+      db.query('DELETE FROM messaging_bindings WHERE id = ?').run(id)
+    },
+    messagingReceipt(bindingId: string, messageId: number): MessagingReceipt | undefined {
+      const row = one(
+        'SELECT state FROM messaging_receipts WHERE binding_id = ? AND message_id = ?',
+        bindingId,
+        messageId
+      )
+      return row
+        ? { bindingId, messageId, state: row.state as MessagingReceipt['state'] }
+        : undefined
+    },
+    saveMessagingReceipt(receipt: MessagingReceipt): void {
+      db.query(
+        `INSERT INTO messaging_receipts (binding_id, message_id, state) VALUES (?, ?, ?)
+         ON CONFLICT (binding_id, message_id) DO UPDATE SET state = excluded.state`
+      ).run(receipt.bindingId, receipt.messageId, receipt.state)
+    },
+    pruneMessagingReceipts(bindingId: string, through: number): void {
+      db.query('DELETE FROM messaging_receipts WHERE binding_id = ? AND message_id <= ?').run(
+        bindingId,
+        through
+      )
+    },
+
     // ---- channels -------------------------------------------------------------------------
     listChannels(): StoredChannel[] {
       return all(
@@ -917,6 +986,19 @@ export function openLocalAgentStore(path: string) {
     leadTurn(intentId: string): StoredLeadTurn | undefined {
       const row = one('SELECT * FROM lead_turns WHERE intent_id = ?', intentId)
       return row ? turnOf(row) : undefined
+    },
+    /** Turns from a previous Telegram binding can finish after a reconnect. */
+    openMessagingTurns(agentId: string, except: string): StoredLeadTurn[] {
+      return all(
+        `SELECT t.* FROM lead_turns t JOIN channels c ON c.id = t.channel_id
+         WHERE c.agent_id = ? AND c.idempotency_key GLOB 'messaging:*' AND t.intent_id <> ?
+         AND (json_extract(t.status, '$.dispatchId') IS NOT NULL
+           OR json_extract(t.status, '$.state') IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling'))
+         AND json_extract(t.status, '$.state') NOT IN ('completed', 'failed', 'cancelled', 'timed_out')
+         ORDER BY t.created_seq`,
+        agentId,
+        except
+      ).map(turnOf)
     },
     leadTurnForMessage(messageId: string): StoredLeadTurn | undefined {
       const row = one(

@@ -86,6 +86,7 @@ import {
   createDesktopSessionLoader,
   prepareDesktopAuthStore,
   createPlatformKeychainPort,
+  createSystemKeychainPort,
   describeSavedSignIn,
 } from '../desktop-auth-store'
 import {
@@ -969,6 +970,19 @@ const machineProviderKeys = createDeviceMachineProviderKeys(DATA_DIR, credential
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
+  ...(process.platform === 'darwin'
+    ? {
+        messagingSecrets: createSystemKeychainPort({
+          service: isolatedCredentialServiceName(
+            'com.adea.desktop.messaging',
+            ACTIVE_DESKTOP_PROFILE
+          ),
+        }),
+      }
+    : {}),
+  authorizeMessaging: (workspaceId) =>
+    identity.currentScope().workspaceId === workspaceId &&
+    !workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }),
   host: () => piDevice.localHost(),
   hostControl: piHostControl,
   machineKeys: machineProviderKeys,
@@ -1020,6 +1034,12 @@ const localAgent = createDeviceLocalAgent({
   ),
   log: shellLog,
 })
+// Restart the connector from durable opt-ins. A locked vault cannot block desktop startup.
+try {
+  localAgent.messaging?.start()
+} catch {
+  shellLog('desktop shell: messaging connections unavailable')
+}
 // Home's Usage left: each subscription's plan usage, read from the sign-ins already on this Mac.
 // Pasted keys (OpenCode, a Cursor cookie) live in the OS credential store, never in a file. An
 // isolated run (a named profile or its own data directory) keeps them under its own service, so it
@@ -1938,6 +1958,7 @@ installShellExit({
     devControlServer?.close()
     devControlUiBridge?.close()
     instanceActivation?.close()
+    localAgent.messaging?.close()
     return stopDesktopOwnedProcesses(
       () => {
         // App sidecars go with the add-on: both are synchronous kills of processes this shell owns.
