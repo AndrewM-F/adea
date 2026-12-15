@@ -5239,7 +5239,9 @@ own scope, `channel_unauthorized` otherwise).
   query or request a smaller page. `dev.files.read` on a paired checkout returns a window of at
   most 96 KiB from the requested offset. The peer reply carries base64 bytes and the desktop
   router restores the normal byte array. `eof` tells callers whether to request another window.
-  File byte streams and writes have separate contracts.
+  `dev.files.write` on a paired checkout sends up to 32 KiB of text as canonical base64.
+  The owning runtime saves it using the same expected file identity, root and generation
+  checks as a local save. Byte streams use a separate contract.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests

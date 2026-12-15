@@ -9,6 +9,7 @@ import type {
   PeerMachine,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import { PEER_FILE_MAX_WRITE_BYTES } from '@adea-ai/types/peer-dev'
 import type { AccountPeerMachine } from '@adea-ai/workspace-ui/account-peer-link'
 
 import { createPeerRouter } from '../src/lib/desktop-peer-router'
@@ -136,6 +137,39 @@ describe('commands for machines this app controls', () => {
       ok: false,
       error: { code: 'invalid_state', retryable: false },
     })
+  })
+
+  test('seals a paired text save as bounded bytes and keeps its resource binding', async () => {
+    const host = shell(() => [machine('live')])
+    const router = createPeerRouter({ execute: host.execute, self: () => SELF })
+    const worktreeId = crypto.randomUUID()
+    const expectedIdentity = { mtimeNs: '1', size: '3' }
+    const path = { worktreeId, rootIdentity: expectedIdentity, relativePath: 'note.txt' }
+    const resource = { kind: 'workspace_root', id: worktreeId, generation: 1 } as const
+    const body = { worktreeId, path, expectedIdentity, eolPolicy: 'preserve' }
+    const save = (content: Uint8Array) =>
+      router.execute(
+        buildDevCommand({
+          operation: 'dev.files.write',
+          scope: PEER,
+          resource,
+          body: { ...body, content },
+        })
+      )
+    await save(new TextEncoder().encode('Ä\n'))
+    expect(host.peerCalls).toEqual([
+      {
+        machineId: 'm1',
+        peerOperation: 'dev.files.write',
+        binding: resource,
+        body: { ...body, content: 'w4QK' },
+      },
+    ])
+    expect(await save(new Uint8Array(PEER_FILE_MAX_WRITE_BYTES + 1))).toMatchObject({
+      ok: false,
+      error: { code: 'limit_exceeded', retryable: false },
+    })
+    expect(host.peerCalls).toHaveLength(1)
   })
 
   test('a harness install for a controlled machine runs there, never here (#332)', async () => {

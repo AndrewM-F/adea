@@ -19,6 +19,7 @@ import {
   type FileReadResult,
   type Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
+import { decodeDevStreamRelayBase64 } from '../../../../../../packages/types/src/dev-runtime-video'
 import {
   parseFolderHostId,
   type FolderHostId,
@@ -26,6 +27,7 @@ import {
 import {
   PEER_DEV_MAX_ENVELOPE,
   PEER_FILE_MAX_READ_BYTES,
+  PEER_FILE_MAX_WRITE_BYTES,
   PEER_TERMINAL_MAX_WRITE_BYTES,
   isPeerRepositoryRead,
   peerJsonBytes,
@@ -435,6 +437,29 @@ export function createPeerDevRuntimeHost(input: {
         return devRefusal(request, 'limit_exceeded', 'Request a file window of at most 96 KiB.')
       if (length === undefined)
         command = { ...command, body: { ...request.body, length: PEER_FILE_MAX_READ_BYTES } }
+    }
+    if (request.operation === 'dev.files.write') {
+      const encoded = request.body.content
+      const maxGroups = Math.ceil(PEER_FILE_MAX_WRITE_BYTES / 3)
+      const maxEncodedLength = maxGroups * 4
+      if (typeof encoded === 'string' && encoded.length > maxEncodedLength)
+        return devRefusal(request, 'limit_exceeded', 'Save at most 32 KiB to a paired host.')
+      try {
+        const content =
+          encoded === '' ? new Uint8Array() : decodeDevStreamRelayBase64(encoded, maxGroups * 3)
+        if (content.byteLength > PEER_FILE_MAX_WRITE_BYTES)
+          return devRefusal(request, 'limit_exceeded', 'Save at most 32 KiB to a paired host.')
+        // Buffer stays a Uint8Array for the provider and keeps the authority's
+        // JSON size check proportional to bytes without one object key per byte.
+        const buffered = Buffer.from(content.buffer, content.byteOffset, content.byteLength)
+        command = { ...command, body: { ...request.body, content: buffered } }
+      } catch {
+        return devRefusal(
+          request,
+          'invalid_state',
+          'The file content must be bounded canonical base64.'
+        )
+      }
     }
     let reply = await reachFilter(request, caller, await input.dispatch(command))
     if (reply.ok && request.operation === 'dev.files.read') {
