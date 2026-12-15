@@ -283,6 +283,8 @@ export type DevRuntimeHost = Readonly<{
    * (adea#315); present with a verified scope. pi-device/index.ts hands it each admitted request.
    */
   accountPeerDev?: PeerDevHost
+  /** Direct-pair host, using the serve grant store; also available without a loopback bridge. */
+  directPeerDev?: PeerDevHost
   registration: DevRuntimeHostRegistration
   /**
    * Releases what this composition holds on longer-lived objects: its binding listener, its
@@ -345,8 +347,8 @@ export type CreateDevRuntimeHostInput = {
    */
   serveDataDir?: string
   /**
-   * Whether machines that paired with `adea serve` here may run Dev work in this app (adea#315):
-   * serve hands their admitted requests over a loopback bridge. Default on with `serveDataDir`.
+   * Whether `adea serve` hands admitted Dev requests over a loopback bridge (adea#315).
+   * Default on with `serveDataDir`; co-located callers can disable it and use `directPeerDev`.
    */
   peerDevBridge?: boolean
   /** Owner-only runtime root (harness credential launch pipes live beneath it). */
@@ -1455,15 +1457,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     })
   }
 
-  // Machines paired with this machine's `adea serve`: serve opens and gates each request, then
-  // hands it here over the loopback bridge.
+  // Serve authenticates and admits requests before dispatching to this host. A co-located
+  // headless runtime can use it directly; the desktop still uses the loopback bridge.
+  const directPeerDev =
+    input.serveDataDir && input.scope ? peerDevHostFor(input.scope, input.serveDataDir) : undefined
   const peerBridge: PeerDevBridge | undefined =
-    input.serveDataDir && input.scope && input.peerDevBridge !== false
+    input.serveDataDir && directPeerDev && input.peerDevBridge !== false
       ? (() => {
-          const host = peerDevHostFor(input.scope!, input.serveDataDir!)
           try {
-            const bridge = startPeerDevBridge({ serveDataDir: input.serveDataDir!, host })
-            return { port: bridge.port, stop: () => (host.detach(), bridge.stop()) }
+            return startPeerDevBridge({ serveDataDir: input.serveDataDir!, host: directPeerDev })
           } catch (error) {
             console.warn('[peer-dev] bridge did not start', error)
             return undefined
@@ -2203,6 +2205,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(cleanupPolicies ? { cleanupPolicies } : {}),
     ...(usage ? { usage } : {}),
     ...(accountPeerDev ? { accountPeerDev } : {}),
+    ...(directPeerDev ? { directPeerDev } : {}),
     registration: Object.freeze({
       matrix: Object.freeze(matrix),
       providers: Object.freeze(providers),
@@ -2212,6 +2215,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     dispose: () => {
       stopRevokingOnRebind()
       git?.statusWatchers.stopAll()
+      directPeerDev?.detach()
       peerBridge?.stop()
       accountPeerDev?.detach()
       folderSync?.stop()
