@@ -5220,6 +5220,12 @@ own scope, `channel_unauthorized` otherwise).
   operation (`peerOperation`, its `body` and an optional resource `binding`); an operation off the
   list is `unsupported_capability` and is never sent. The reply is the machine's own reply value,
   or its own `DevError`.
+- A controller with `full` access can archive, restore or delete a Dev session on its owning
+  runtime. The binding names that session and its generation. The owning runtime applies the same
+  archive rules as its desktop, checks the current generation before restore or delete, and
+  deletes only archived sessions. Its existing execution provider handles any worktree or sandbox
+  cleanup. When the session lives on an SSH machine behind the peer, these operations also require
+  an `operate` grant for that SSH machine.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests
