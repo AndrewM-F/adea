@@ -30,6 +30,7 @@ import {
   PEER_FILE_MAX_WRITE_BYTES,
   PEER_TERMINAL_MAX_WRITE_BYTES,
   isPeerRepositoryRead,
+  isPeerSessionResourceRead,
   peerJsonBytes,
   peerAccessAllows,
   peerDevTier,
@@ -181,6 +182,7 @@ export function createPeerDevRuntimeHost(input: {
   label: () => string
   worktreeSessions?: () => boolean
   sandboxSessions?: () => Promise<boolean>
+  sessionResourceMode?: (runtimeSessionId: string) => 'host' | 'external' | undefined
   /** The terminal runtime's peer viewer; absent, terminal reads and writes are unavailable. */
   openViewer?: OpenViewer
   /**
@@ -436,6 +438,24 @@ export function createPeerDevRuntimeHost(input: {
       input.peerGitCheckoutAllowed?.(request.body.worktreeId) === false
     )
       return devRefusal(request, 'path_denied', 'The checkout overlaps private server data.')
+    const sessionResourceRead = isPeerSessionResourceRead(request.operation)
+    if (sessionResourceRead) {
+      const id = request.body.runtimeSessionId
+      if (typeof id !== 'string' || id.length === 0)
+        return devRefusal(
+          request,
+          'invalid_state',
+          'Select a Dev session to inspect its resources.'
+        )
+      const mode = input.sessionResourceMode?.(id)
+      if (!mode) return devRefusal(request, 'not_found', 'No such Dev session on this machine.')
+      if (mode === 'external')
+        return devRefusal(
+          request,
+          'capability_unavailable',
+          'Process and metric reads for this session require a provider on its execution host.'
+        )
+    }
     let command = peerCommand(input.scope, request, now())
     if (request.operation === 'dev.git.stage' || request.operation === 'dev.git.unstage') {
       const limit = request.body.statusLimit
@@ -488,7 +508,7 @@ export function createPeerDevRuntimeHost(input: {
     }
     if (
       reply.ok &&
-      isPeerRepositoryRead(request.operation) &&
+      (isPeerRepositoryRead(request.operation) || sessionResourceRead) &&
       peerJsonBytes(reply.value) > PEER_DEV_MAX_ENVELOPE
     )
       return devRefusal(

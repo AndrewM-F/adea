@@ -1451,6 +1451,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       label: () => directPairLabel(),
       worktreeSessions: () => worktreeRuntime !== undefined,
       sandboxSessions: async () => (await sandboxSessions?.readiness())?.state === 'ready',
+      sessionResourceMode(runtimeSessionId) {
+        const session = projectSession?.getSession(runtimeSessionId)
+        if (!session || !sameScope(session.scope, scope)) return undefined
+        return session.executionMode === 'sandbox' ||
+          (session.hostId !== undefined &&
+            session.hostId !== 'local' &&
+            session.hostId !== deviceFolderHostId(scope.runtimeNodeId))
+          ? 'external'
+          : 'host'
+      },
       ...(terminal
         ? {
             openViewer: terminal.openPeerViewer,

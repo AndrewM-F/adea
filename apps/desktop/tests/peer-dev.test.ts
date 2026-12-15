@@ -216,6 +216,8 @@ describe('Dev work on a directly paired machine', () => {
     for (const operation of [
       'dev.session.create',
       'dev.session.launchHarness',
+      'dev.resources.processes',
+      'dev.resources.metrics',
       'dev.terminal.create',
       'peer.terminal.write',
     ] as const)
