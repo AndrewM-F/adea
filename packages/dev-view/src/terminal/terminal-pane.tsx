@@ -698,6 +698,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       terminal.write(bytes, parsed)
     },
     onConnectionState: (state) => {
+      // Disposal closes the transport synchronously while this pane is being removed.
+      if (terminalDisposed) return
       setConnection(state)
       if (state === 'open') setConnectionError(null)
       if (state === 'closed') props.onConnectionClosed?.()

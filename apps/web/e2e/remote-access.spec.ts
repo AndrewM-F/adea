@@ -136,6 +136,11 @@ async function open(page: Page, path: string, machine?: Record<string, unknown[]
 
 /** This page as a browser the workspace's main machine approved. */
 async function approved(page: Page) {
+  // This harness models the same active account as the approved relay session.
+  // Leave the real signed-out worker gate and separate auth fixtures unchanged.
+  await page.route('**/api/auth/get-session', (route) =>
+    route.fulfill(json({ user: { id: userId }, session: { id: 'remote-approval-fixture' } }))
+  )
   await approveBrowser(page, {
     workspaceId: workspace.id,
     userId,

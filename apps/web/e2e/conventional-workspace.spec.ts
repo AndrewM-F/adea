@@ -2225,9 +2225,12 @@ test('navigates direct, group, and thread surfaces', async ({ page }) => {
       .getByRole('button', { name: 'Research Agent · Work' })
   ).toBeVisible()
   await expect(
-    page.getByText('Agents only answer when addressed. Pick them here or type @ and a name.', {
-      exact: true,
-    })
+    page
+      .getByRole('region', { name: 'Address Agents' })
+      .getByRole('status')
+      .filter({
+        hasText: /Agents only answer when addressed[.] Pick them here or type @ and a name[.]$/,
+      })
   ).toBeVisible()
   await expect(page).toHaveScreenshot('workspace-group.png', { animations: 'disabled' })
 
