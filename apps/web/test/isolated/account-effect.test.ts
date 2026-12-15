@@ -3,6 +3,7 @@
 // database and the @adea-ai/db directory queries are controlled by this file, so every status and
 // body below is decided here. This file runs in the integration lane's own process because it
 // replaces shared modules; it needs no database.
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 
@@ -24,18 +25,21 @@ const fixtures = {
 
 const sentinelDatabase = { sentinel: 'account-directory-db' }
 
-mock.module('../../src/server/workspace-principal', () => ({
-  resolveWorkspacePrincipal: async (_request: Request) => {
-    if (fixtures.throwPrincipal) throw new Error('principal store down')
-    if (!fixtures.principal) return null
-    return {
-      clearTemporaryCredential: false,
-      principal: { kind: 'user' as const, userId: 'user-one' },
-      sessionRotated: false,
-      temporary: false,
-    }
-  },
-}))
+mock.module(
+  '../../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveWorkspacePrincipal: async (_request: Request) => {
+      if (fixtures.throwPrincipal) throw new Error('principal store down')
+      if (!fixtures.principal) return null
+      return {
+        clearTemporaryCredential: false,
+        principal: { kind: 'user' as const, userId: 'user-one' },
+        sessionRotated: false,
+        temporary: false,
+      }
+    },
+  }))
+)
 
 mock.module('../../src/server/database', () => ({
   applicationDatabase: () => sentinelDatabase,

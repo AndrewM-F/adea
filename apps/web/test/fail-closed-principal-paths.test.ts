@@ -5,6 +5,7 @@
 // the REAL resolver, authorization and production request authority, with only the storage below
 // them replaced (the request database client and the `@adea-ai/db` reads), and prove that an
 // authorized request is answered, not refused with 503 `session_unavailable`.
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 
@@ -93,49 +94,52 @@ mock.module('../src/server/desktop-auth', () => ({
 }))
 
 const actualProxy = await import('../src/server/marketplace-proxy')
-mock.module('../src/server/marketplace-proxy', () => ({
-  ...actualProxy,
-  proxyMarketplaceCatalog: async (
-    _input: unknown,
-    _inbound: unknown,
-    dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
-  ) => {
-    state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
-    return Response.json({})
-  },
-  proxyMarketplaceInstallations: async (
-    _input: unknown,
-    _inbound: unknown,
-    dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
-  ) => {
-    state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
-    return Response.json({ installations: [] })
-  },
-  proxyMarketplaceInstall: async (
-    _input: unknown,
-    _inbound: unknown,
-    dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
-  ) => {
-    state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
-    return Response.json({ installationId: INSTALLATION_ID, state: 'installed' })
-  },
-  proxyMarketplaceInstallationGet: async (
-    _input: unknown,
-    _inbound: unknown,
-    dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
-  ) => {
-    state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
-    return Response.json({ installation: { installationId: INSTALLATION_ID } })
-  },
-  proxyMarketplaceUninstall: async (
-    _input: unknown,
-    _inbound: unknown,
-    dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
-  ) => {
-    state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
-    return Response.json({ installation: { installationId: INSTALLATION_ID }, replayed: false })
-  },
-}))
+mock.module(
+  '../src/server/marketplace-proxy',
+  withNativeAuthorityPorts(() => ({
+    ...actualProxy,
+    proxyMarketplaceCatalog: async (
+      _input: unknown,
+      _inbound: unknown,
+      dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
+    ) => {
+      state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
+      return Response.json({})
+    },
+    proxyMarketplaceInstallations: async (
+      _input: unknown,
+      _inbound: unknown,
+      dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
+    ) => {
+      state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
+      return Response.json({ installations: [] })
+    },
+    proxyMarketplaceInstall: async (
+      _input: unknown,
+      _inbound: unknown,
+      dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
+    ) => {
+      state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
+      return Response.json({ installationId: INSTALLATION_ID, state: 'installed' })
+    },
+    proxyMarketplaceInstallationGet: async (
+      _input: unknown,
+      _inbound: unknown,
+      dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
+    ) => {
+      state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
+      return Response.json({ installation: { installationId: INSTALLATION_ID } })
+    },
+    proxyMarketplaceUninstall: async (
+      _input: unknown,
+      _inbound: unknown,
+      dependencies: { resolveControlPlaneScope?: () => Promise<unknown> }
+    ) => {
+      state.scopeSeen.push(await dependencies.resolveControlPlaneScope?.())
+      return Response.json({ installation: { installationId: INSTALLATION_ID }, replayed: false })
+    },
+  }))
+)
 
 type Handler = (context: { request: Request; params: Record<string, string> }) => Promise<Response>
 const load = async (path: string) =>

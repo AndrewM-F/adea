@@ -13,6 +13,7 @@
 //
 //   DATABASE_URL=... bun test --conditions=react-server \
 //     apps/web/test/integration/group-member-relay-routes.test.ts
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { and, eq } from 'drizzle-orm'
 import {
@@ -49,30 +50,36 @@ let attestedDevice = ''
 mock.module('@tanstack/solid-router', () => ({
   createFileRoute: (path: string) => (options: unknown) => ({ path, options }),
 }))
-mock.module('../../src/server/workspace-principal', () => ({
-  resolveWorkspacePrincipal: async () =>
-    signedIn
-      ? {
-          clearTemporaryCredential: false,
-          principal: { kind: 'user', userId: signedIn },
-          sessionRotated: false,
-          temporary: false,
-        }
-      : null,
-}))
-mock.module('../../src/server/lead-turn-relay', () => ({
-  ...relay,
-  attestedLeadAnswers: async (input: { answers: unknown }) => ({
-    deviceId: attestedDevice,
-    answers: new Map(
-      (input.answers as { operation: string; status: number; body: unknown }[]).map((answer) => [
-        answer.operation,
-        { status: answer.status, body: answer.body },
-      ])
-    ),
-    evidence: new Map(),
-  }),
-}))
+mock.module(
+  '../../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveWorkspacePrincipal: async () =>
+      signedIn
+        ? {
+            clearTemporaryCredential: false,
+            principal: { kind: 'user', userId: signedIn },
+            sessionRotated: false,
+            temporary: false,
+          }
+        : null,
+  }))
+)
+mock.module(
+  '../../src/server/lead-turn-relay',
+  withNativeAuthorityPorts(() => ({
+    ...relay,
+    attestedLeadAnswers: async (input: { answers: unknown }) => ({
+      deviceId: attestedDevice,
+      answers: new Map(
+        (input.answers as { operation: string; status: number; body: unknown }[]).map((answer) => [
+          answer.operation,
+          { status: answer.status, body: answer.body },
+        ])
+      ),
+      evidence: new Map(),
+    }),
+  }))
+)
 
 const { handleLeadTurnRelay, handlePiDeviceRelayEnvelope, handlePiDeviceRelayLeadIntent } =
   await import('../../src/server/pi-device-relay-routes')

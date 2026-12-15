@@ -2,6 +2,7 @@
 // W-tasks family moves onto the Effect request boundary (adea#286). The DB commands and the
 // principal/authorization seams are replaced; the route modules, the request scope, the desktop
 // guard and the response helpers are the real ones.
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 
@@ -74,33 +75,39 @@ mock.module('../src/server/database', () => ({
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
-mock.module('../src/server/workspace-principal', () => ({
-  ...actualPrincipal,
-  resolveWorkspacePrincipal: async (request: Request) => {
-    const mode = request.headers.get('x-test-principal') ?? 'user'
-    if (mode === 'none') return null
-    if (mode === 'outage') throw new Error('session store down')
-    const temporary = mode === 'temporary'
-    return {
-      clearTemporaryCredential: false,
-      ...(temporary
-        ? { createdCredential: 'created-credential', expiresAt: new Date('2031-01-01T00:00:00Z') }
-        : {}),
-      principal: PRINCIPAL,
-      sessionRotated: false,
-      temporary,
-    }
-  },
-}))
+mock.module(
+  '../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    ...actualPrincipal,
+    resolveWorkspacePrincipal: async (request: Request) => {
+      const mode = request.headers.get('x-test-principal') ?? 'user'
+      if (mode === 'none') return null
+      if (mode === 'outage') throw new Error('session store down')
+      const temporary = mode === 'temporary'
+      return {
+        clearTemporaryCredential: false,
+        ...(temporary
+          ? { createdCredential: 'created-credential', expiresAt: new Date('2031-01-01T00:00:00Z') }
+          : {}),
+        principal: PRINCIPAL,
+        sessionRotated: false,
+        temporary,
+      }
+    },
+  }))
+)
 
 const actualAuthorization = await import('../src/server/workspace-authorization')
-mock.module('../src/server/workspace-authorization', () => ({
-  ...actualAuthorization,
-  authorizeWorkspace: async (_principal: unknown, permission: string, workspaceId: string) => {
-    calls.push({ args: [permission, workspaceId], name: 'authorizeWorkspace' })
-    return { allowed: !failures.has('authorizeWorkspace') }
-  },
-}))
+mock.module(
+  '../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    ...actualAuthorization,
+    authorizeWorkspace: async (_principal: unknown, permission: string, workspaceId: string) => {
+      calls.push({ args: [permission, workspaceId], name: 'authorizeWorkspace' })
+      return { allowed: !failures.has('authorizeWorkspace') }
+    },
+  }))
+)
 
 type Handler = (context: { request: Request; params: Record<string, string> }) => Promise<Response>
 type Handlers = Record<string, Handler>

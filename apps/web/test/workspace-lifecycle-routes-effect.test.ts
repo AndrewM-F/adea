@@ -5,6 +5,7 @@
 // Effect request boundary (adea#286). The DB store calls, the management operations and the
 // principal/authorization seams are replaced; the route modules, the request scope, the desktop
 // guard and the response helpers are the real ones.
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { requestDatabaseLayer } from '../src/server/effect/database'
 import { Effect } from 'effect'
@@ -153,67 +154,76 @@ mock.module('../src/server/database', () => ({
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
-mock.module('../src/server/workspace-principal', () => ({
-  ...actualPrincipal,
-  resolveWorkspacePrincipal: async (_request: Request, options?: unknown) => {
-    record('resolveWorkspacePrincipal', [options])
-    if (principalMode === 'outage') throw new Error('session store down')
-    if (principalMode === 'none') return null
-    const temporary = principalMode === 'temporary'
-    return {
-      clearTemporaryCredential: false,
-      ...(temporary
-        ? { createdCredential: 'created-credential', expiresAt: new Date('2031-01-01T00:00:00Z') }
-        : {}),
-      email: 'ada@example.test',
-      principal: PRINCIPAL,
-      sessionRotated: false,
-      temporary,
-    }
-  },
-}))
+mock.module(
+  '../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    ...actualPrincipal,
+    resolveWorkspacePrincipal: async (_request: Request, options?: unknown) => {
+      record('resolveWorkspacePrincipal', [options])
+      if (principalMode === 'outage') throw new Error('session store down')
+      if (principalMode === 'none') return null
+      const temporary = principalMode === 'temporary'
+      return {
+        clearTemporaryCredential: false,
+        ...(temporary
+          ? { createdCredential: 'created-credential', expiresAt: new Date('2031-01-01T00:00:00Z') }
+          : {}),
+        email: 'ada@example.test',
+        principal: PRINCIPAL,
+        sessionRotated: false,
+        temporary,
+      }
+    },
+  }))
+)
 
 const actualAuthorization = await import('../src/server/workspace-authorization')
-mock.module('../src/server/workspace-authorization', () => ({
-  ...actualAuthorization,
-  authorizeWorkspace: async (_principal: unknown, permission: string, workspaceId: unknown) => {
-    record('authorizeWorkspace', [permission, workspaceId])
-    if (failures.has('authorizeThrows')) throw failures.get('authorizeThrows')
-    return { allowed: !failures.has('authorize') }
-  },
-}))
+mock.module(
+  '../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    ...actualAuthorization,
+    authorizeWorkspace: async (_principal: unknown, permission: string, workspaceId: unknown) => {
+      record('authorizeWorkspace', [permission, workspaceId])
+      if (failures.has('authorizeThrows')) throw failures.get('authorizeThrows')
+      return { allowed: !failures.has('authorize') }
+    },
+  }))
+)
 
 const actualComposition = await import('../src/server/management-composition')
-mock.module('../src/server/management-composition', () => ({
-  ...actualComposition,
-  applicationManagementOperations: () => {
-    record('applicationManagementOperations', [])
-    return {
-      workspaceArchive: async (input: unknown) => {
-        record('workspaceArchive', [input])
-        failIf('archiveThrows')
-        return failures.has('archiveOutcome')
-          ? { failure: failures.get('archiveOutcome'), ok: false }
-          : { ok: true }
-      },
-      workspaceReopen: async (input: unknown) => {
-        record('workspaceReopen', [input])
-        failIf('reopenThrows')
-        return failures.has('reopenUnavailable')
-          ? { failure: { code: 'unavailable' }, ok: false }
-          : { ok: true, value: WORKSPACE }
-      },
-      workspaceUpdate: async (input: unknown) => {
-        record('workspaceUpdate', [input])
-        failIf('updateThrows')
-        if (failures.has('updateStale')) return { failure: { code: 'stale_revision' }, ok: false }
-        if (failures.has('updateUnavailable'))
-          return { failure: { code: 'unavailable' }, ok: false }
-        return { ok: true, value: { ...WORKSPACE, name: 'Renamed' } }
-      },
-    }
-  },
-}))
+mock.module(
+  '../src/server/management-composition',
+  withNativeAuthorityPorts(() => ({
+    ...actualComposition,
+    applicationManagementOperations: () => {
+      record('applicationManagementOperations', [])
+      return {
+        workspaceArchive: async (input: unknown) => {
+          record('workspaceArchive', [input])
+          failIf('archiveThrows')
+          return failures.has('archiveOutcome')
+            ? { failure: failures.get('archiveOutcome'), ok: false }
+            : { ok: true }
+        },
+        workspaceReopen: async (input: unknown) => {
+          record('workspaceReopen', [input])
+          failIf('reopenThrows')
+          return failures.has('reopenUnavailable')
+            ? { failure: { code: 'unavailable' }, ok: false }
+            : { ok: true, value: WORKSPACE }
+        },
+        workspaceUpdate: async (input: unknown) => {
+          record('workspaceUpdate', [input])
+          failIf('updateThrows')
+          if (failures.has('updateStale')) return { failure: { code: 'stale_revision' }, ok: false }
+          if (failures.has('updateUnavailable'))
+            return { failure: { code: 'unavailable' }, ok: false }
+          return { ok: true, value: { ...WORKSPACE, name: 'Renamed' } }
+        },
+      }
+    },
+  }))
+)
 
 type Handler = (context: { request: Request; params: Record<string, string> }) => Promise<Response>
 type Handlers = Record<string, Handler>

@@ -11,6 +11,7 @@
 //
 //   DATABASE_URL=... bun test --conditions=react-server \
 //     apps/web/test/integration/lead-turn-relay-repin-route.test.ts
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -35,37 +36,43 @@ import { sealedMessage } from '../fixtures/sealed-body'
 const url = process.env.DATABASE_URL
 let signedIn: string | null = null
 
-mock.module('../../src/server/workspace-principal', () => ({
-  resolveWorkspacePrincipal: async () =>
-    signedIn
-      ? {
-          clearTemporaryCredential: false,
-          principal: { kind: 'user', userId: signedIn },
-          sessionRotated: false,
-          temporary: false,
-        }
-      : null,
-}))
+mock.module(
+  '../../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveWorkspacePrincipal: async () =>
+      signedIn
+        ? {
+            clearTemporaryCredential: false,
+            principal: { kind: 'user', userId: signedIn },
+            sessionRotated: false,
+            temporary: false,
+          }
+        : null,
+  }))
+)
 // The session relays the machine's answers as `{ operation, status, body }`; the signature check is
 // its own suite's, so here every answer is the machine's.
-mock.module('../../src/server/lead-turn-relay', () => ({
-  ...relay,
-  attestedLeadAnswers: async (input: { answers: unknown }) => ({
-    deviceId: `rnr_${'2'.repeat(26)}`,
-    answers: new Map(
-      (input.answers as { operation: string; status: number; body: unknown }[]).map((answer) => [
-        answer.operation,
-        { status: answer.status, body: answer.body },
-      ])
-    ),
-    evidence: new Map(
-      (input.answers as { operation: string }[]).map((answer) => [
-        answer.operation,
-        { result: { fixtureAttested: true }, plaintext: 'fixture' },
-      ])
-    ),
-  }),
-}))
+mock.module(
+  '../../src/server/lead-turn-relay',
+  withNativeAuthorityPorts(() => ({
+    ...relay,
+    attestedLeadAnswers: async (input: { answers: unknown }) => ({
+      deviceId: `rnr_${'2'.repeat(26)}`,
+      answers: new Map(
+        (input.answers as { operation: string; status: number; body: unknown }[]).map((answer) => [
+          answer.operation,
+          { status: answer.status, body: answer.body },
+        ])
+      ),
+      evidence: new Map(
+        (input.answers as { operation: string }[]).map((answer) => [
+          answer.operation,
+          { result: { fixtureAttested: true }, plaintext: 'fixture' },
+        ])
+      ),
+    }),
+  }))
+)
 
 const { handleLeadTurnRelay, handlePiDeviceRelayLeadIntent } =
   await import('../../src/server/pi-device-relay-routes')

@@ -4,6 +4,7 @@
 // That cached copy outlives the durable session row, so a cookie replayed after sign-out still
 // resolved the account and read workspaces. The resolver therefore reads the durable row
 // (`refreshSession`) on the path that grants workspace access, and never the cacheable read.
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 
 const ACCOUNT_SESSION = {
@@ -41,9 +42,12 @@ mock.module('@adea-ai/auth/server', () => ({
   }),
 }))
 // The principal is provisioned by its own tested path; only the session read is under test here.
-mock.module('../src/server/desktop-principal', () => ({
-  resolveOrProvisionDesktopPrincipal: async () => ({ kind: 'user', userId: 'account-user' }),
-}))
+mock.module(
+  '../src/server/desktop-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveOrProvisionDesktopPrincipal: async () => ({ kind: 'user', userId: 'account-user' }),
+  }))
+)
 
 const { resolveWorkspacePrincipal } = await import('../src/server/workspace-principal')
 

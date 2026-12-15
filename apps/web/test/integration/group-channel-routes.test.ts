@@ -16,6 +16,7 @@
 //     bun test --conditions=react-server --timeout 60000 \
 //     apps/web/test/integration/group-channel-routes.test.ts
 
+import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
@@ -55,18 +56,21 @@ mock.module('@tanstack/solid-router', () => ({
   createFileRoute: () => (options: unknown) => options,
 }))
 
-mock.module('../../src/server/workspace-principal', () => ({
-  resolveWorkspacePrincipal: async (request: Request) => {
-    const userId = request.headers.get('x-test-user-id')
-    if (!userId) return null
-    return {
-      clearTemporaryCredential: false,
-      principal: { kind: 'user' as const, userId },
-      sessionRotated: false,
-      temporary: true,
-    }
-  },
-}))
+mock.module(
+  '../../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    resolveWorkspacePrincipal: async (request: Request) => {
+      const userId = request.headers.get('x-test-user-id')
+      if (!userId) return null
+      return {
+        clearTemporaryCredential: false,
+        principal: { kind: 'user' as const, userId },
+        sessionRotated: false,
+        temporary: true,
+      }
+    },
+  }))
+)
 
 type Handler = (input: { request: Request; params: Record<string, string> }) => Promise<Response>
 type RouteModule = { server: { handlers: Record<'GET' | 'POST' | 'PATCH', Handler> } }

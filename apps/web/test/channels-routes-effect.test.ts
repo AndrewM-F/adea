@@ -3,6 +3,7 @@
 // and the principal/authorization seams are replaced; the route modules, the request scope, the
 // desktop guard and the response helpers are the real ones. A store call that throws is pinned too:
 // the route either answers it (conversation error table) or lets it reject (a defect).
+import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 
@@ -97,41 +98,47 @@ mock.module('../src/server/database', () => ({
 }))
 
 const actualPrincipal = await import('../src/server/workspace-principal')
-mock.module('../src/server/workspace-principal', () => ({
-  ...actualPrincipal,
-  resolveWorkspacePrincipal: async (_request: Request) => {
-    calls.push({ args: [], name: 'resolveWorkspacePrincipal' })
-    if (principalMode === 'outage') throw new Error('session store down')
-    if (principalMode === 'none') return null
-    const temporary = principalMode === 'temporary'
-    return {
-      clearTemporaryCredential: false,
-      ...(temporary
-        ? { createdCredential: 'created-credential', expiresAt: new Date('2031-01-01T00:00:00Z') }
-        : {}),
-      principal: PRINCIPAL,
-      sessionRotated: false,
-      temporary,
-    }
-  },
-}))
+mock.module(
+  '../src/server/workspace-principal',
+  withNativeAuthorityPorts(() => ({
+    ...actualPrincipal,
+    resolveWorkspacePrincipal: async (_request: Request) => {
+      calls.push({ args: [], name: 'resolveWorkspacePrincipal' })
+      if (principalMode === 'outage') throw new Error('session store down')
+      if (principalMode === 'none') return null
+      const temporary = principalMode === 'temporary'
+      return {
+        clearTemporaryCredential: false,
+        ...(temporary
+          ? { createdCredential: 'created-credential', expiresAt: new Date('2031-01-01T00:00:00Z') }
+          : {}),
+        principal: PRINCIPAL,
+        sessionRotated: false,
+        temporary,
+      }
+    },
+  }))
+)
 
 const actualAuthorization = await import('../src/server/workspace-authorization')
-mock.module('../src/server/workspace-authorization', () => ({
-  ...actualAuthorization,
-  authorizeConversationWrite: async (
-    _principal: unknown,
-    workspaceId: string,
-    target: Record<string, string>
-  ) => {
-    calls.push({ args: [workspaceId, target], name: 'authorizeConversationWrite' })
-    return writeAllowed
-  },
-  authorizeWorkspace: async (_principal: unknown, permission: string, workspaceId: string) => {
-    calls.push({ args: [permission, workspaceId], name: 'authorizeWorkspace' })
-    return { allowed: !failures.has('authorize') }
-  },
-}))
+mock.module(
+  '../src/server/workspace-authorization',
+  withNativeAuthorityPorts(() => ({
+    ...actualAuthorization,
+    authorizeConversationWrite: async (
+      _principal: unknown,
+      workspaceId: string,
+      target: Record<string, string>
+    ) => {
+      calls.push({ args: [workspaceId, target], name: 'authorizeConversationWrite' })
+      return writeAllowed
+    },
+    authorizeWorkspace: async (_principal: unknown, permission: string, workspaceId: string) => {
+      calls.push({ args: [permission, workspaceId], name: 'authorizeWorkspace' })
+      return { allowed: !failures.has('authorize') }
+    },
+  }))
+)
 
 type Handler = (context: { request: Request; params: Record<string, string> }) => Promise<Response>
 type Handlers = Record<string, Handler>
