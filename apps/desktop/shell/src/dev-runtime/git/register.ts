@@ -748,6 +748,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   type StatusFlight = { run?: Promise<StatusObservation> }
   type WatcherEntry = {
     watcher: WorktreeStatusWatcher
+    watcherId: string
     generation: number
     canonicalRoot: string
     flight: StatusFlight
@@ -801,6 +802,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     watcher.start()
     watchers.set(worktreeId, {
       watcher,
+      watcherId: randomUUID(),
       generation: record.generation,
       canonicalRoot: record.canonicalRoot,
       flight,
@@ -1073,6 +1075,14 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       // A degraded watcher (no native events) checks its fingerprint on reads, at most once a minute.
       watchers.get(worktreeId)?.watcher.check()
       return statusFromPorcelain(worktreeId, canonicalRoot, rootIdentity, limit, body.cursor)
+    },
+
+    'dev.git.watch': (command) => {
+      const { worktreeId } = requireLiveWorktree(command)
+      const entry = watchers.get(worktreeId)
+      if (!entry) throw devError('unavailable', 'The worktree watcher is unavailable.')
+      entry.watcher.check()
+      return { ...entry.watcher.snapshot(), watcherId: entry.watcherId }
     },
 
     'dev.git.history': async (command) => {

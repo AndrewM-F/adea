@@ -6,17 +6,79 @@
  * worktree is still being prepared, and consume the watcher lane's
  * `git.statusInvalidated` pushes through the shared decision.
  */
+import type { DevReply, GitWatchSnapshot, Scope } from '@adea-ai/types/dev-runtime'
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 'solid-js'
 
 import { createCurrentSignal } from '../current-signal'
 import type { DevGitStatusInvalidated, DevRuntimeService } from '../platform'
 import { createLatest } from '../polling'
 import { pushInvalidationDecision } from './status-cache'
-import { resolveWorktreeContext, type WorktreeContext } from './worktree-context'
+import { executeOperation, resolveWorktreeContext, type WorktreeContext } from './worktree-context'
 
 /** First re-check while the selected worktree is not ready yet; doubles up to the cap. */
 const NOT_READY_RETRY_MS = 1_500
 const NOT_READY_RETRY_MAX_MS = 15_000
+
+const PEER_WATCH_INTERVAL_MS = 2_000
+const PEER_WATCH_RETRY_MS = 15_000
+
+function watchPeerWorktree(
+  runtime: DevRuntimeService,
+  scope: Scope,
+  context: WorktreeContext,
+  invalidate: (event: DevGitStatusInvalidated) => void,
+  refence: () => void
+): () => void {
+  const { worktreeId, generation } = context
+  let active = true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let previous: GitWatchSnapshot | undefined
+  async function poll() {
+    let delay = PEER_WATCH_INTERVAL_MS
+    try {
+      const snapshot = await executeOperation<GitWatchSnapshot>(
+        runtime,
+        scope,
+        'dev.git.watch',
+        { worktreeId },
+        { kind: 'worktree', id: worktreeId, generation }
+      )
+      if (!active || snapshot.worktreeId !== worktreeId || snapshot.generation !== generation)
+        return
+      if (snapshot.mode === 'stopped') return
+      if (snapshot.mode === 'degraded') delay = PEER_WATCH_RETRY_MS
+      // The host can restart and report a lower revision for the same worktree generation.
+      if (
+        snapshot.revision !== (previous?.revision ?? 0) ||
+        (previous && previous.watcherId !== snapshot.watcherId)
+      ) {
+        invalidate({
+          worktreeId,
+          generation,
+          revision: snapshot.revision,
+          reason: 'tree_changed',
+          directories: 'all',
+        })
+      }
+      previous = snapshot
+    } catch (failure) {
+      if (!active) return
+      const reply = failure as Extract<DevReply, { ok: false }> | undefined
+      if (reply?.error?.code === 'stale_generation') {
+        timer = setTimeout(refence, PEER_WATCH_INTERVAL_MS)
+        return
+      }
+      if (reply?.error && !reply.error.retryable) return
+      delay = PEER_WATCH_RETRY_MS
+    }
+    if (active) timer = setTimeout(() => void poll(), delay)
+  }
+  void poll()
+  return () => {
+    active = false
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
 
 export type WorktreePaneContextOptions = Readonly<{
   runtime: DevRuntimeService
@@ -178,6 +240,18 @@ export function createWorktreePaneContext(
     await started
     await currentLoad
   }
+
+  createEffect(
+    () => ({
+      context: worktree(),
+      scope: runtime.preferenceScope?.(),
+      enabled: runtime.peerWorktreeWatch?.() === true && runtime.state().status === 'ready',
+    }),
+    ({ context, scope, enabled }) => {
+      if (!enabled || !context || !scope) return
+      return watchPeerWorktree(runtime, scope, context, options.onInvalidate, () => void refresh())
+    }
+  )
 
   return { worktree, refresh }
 }

@@ -153,6 +153,7 @@ export const devOperationMetadata = {
   'dev.git.stage': { capabilities: capabilities16, resource: resource6 },
   'dev.git.status': { capabilities: capabilities17, resource: resource6 },
   'dev.git.unstage': { capabilities: capabilities16, resource: resource6 },
+  'dev.git.watch': { capabilities: capabilities17, resource: resource6 },
   'dev.gitbutler.cancelInstall': { capabilities: capabilities11, resource: null },
   'dev.gitbutler.install': { capabilities: capabilities11, resource: null },
   'dev.gitbutler.openApp': { capabilities: capabilities11, resource: null },
