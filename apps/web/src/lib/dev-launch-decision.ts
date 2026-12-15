@@ -11,6 +11,7 @@ import {
   type DecisionResolutionRequest,
 } from '@adea-ai/dev-view/chat/composer'
 import type {
+  AgentChoices,
   ChatConversation,
   ChatConversationModel,
   ConversationLaunchInput,
@@ -318,6 +319,23 @@ export function effectiveLaunchFamily(
  * for the harness in effect; it is only ever offered, and only ever sent, for a harness whose CLI
  * takes one.
  */
+/** This machine's agents as Switch agent, Fork from turn and Compare offer them (adea#399, #402). */
+export function agentChoicesFromFacts(facts: LaunchFacts): AgentChoices {
+  return {
+    agentProfile: { id: facts.agent.profileId, version: facts.agent.profileVersion },
+    harnesses: facts.installations.map((installation) => ({
+      installationId: installation.id,
+      family: installation.family,
+      name: installation.name,
+      acp: installation.acp,
+      models: installation.models.map((model) => ({
+        id: model.id,
+        displayName: model.displayName,
+      })),
+    })),
+  }
+}
+
 export type LaunchSelection = Readonly<{ harnessId?: string; modelId?: string; effort?: string }>
 
 export function launchCustomization(

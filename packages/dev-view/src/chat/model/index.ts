@@ -58,6 +58,7 @@ export * from './follow-ups'
 export * from './checkpoint-restore'
 export * from './attachments'
 export type { TerminalHandoff } from './conversation-handoff'
+export type { AgentChoices, AgentHarnessChoice } from './agent-switch'
 
 const lifecycleByEvent: Readonly<Record<string, ChatConversationStatus>> = {
   'session.starting': 'preparing',

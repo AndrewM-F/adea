@@ -40,6 +40,7 @@ import { useOutputDetail } from './output-detail'
 import { createFollowUpsBinding } from './chat-follow-ups'
 import { createAttachmentsBinding, type AttachmentsBinding } from './chat-attachments'
 import { DirectSessionHandoffControls } from './handoff-controls'
+import { createAgentActions, type AgentActionsHost } from './agent-actions'
 import {
   deriveDirectSessionHandoff,
   deriveHandoffInputFromConversation,
@@ -164,6 +165,9 @@ export type ChatViewProps = Readonly<{
         | 'handoffToChat'
         | 'handoffToTerminal'
         | 'answerApproval'
+        | 'create'
+        | 'attach'
+        | 'archive'
       >
     >
   /**
@@ -261,6 +265,14 @@ export type ChatViewProps = Readonly<{
   isHandoffOutcomeUnknown?: (error: unknown) => boolean
   /** Whether a failed handoff action lost a race with another tab or host; the lead facts are re-read. */
   isHandoffConflict?: (error: unknown) => boolean
+  /**
+   * This machine's agents, for Switch agent, Fork from turn and Compare (adea#399, adea#402), with
+   * `runtime` for the worktree reads and creates they need. Without both, none is offered.
+   */
+  agentChoices?: AgentActionsHost['agentChoices']
+  runtime?: AgentActionsHost['runtime']
+  /** A switch, fork or comparison made or opened another conversation: the host shows it. */
+  onOpenConversation?: AgentActionsHost['onOpenConversation']
   readingPosition?: ChatTranscriptProps['readingPosition']
   onReadingPositionChange?: (
     identity: Readonly<{ runtimeSessionId: string; generation: number }>,
@@ -386,6 +398,19 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     return events === window.events ? window : { ...window, events }
   })
   const paneChat = () => props.terminalId !== undefined
+  const agentActions = createAgentActions({
+    host: () => ({
+      ...(props.agentChoices ? { agentChoices: props.agentChoices } : {}),
+      ...(props.runtime ? { runtime: props.runtime } : {}),
+      ...(props.onOpenConversation ? { onOpenConversation: props.onOpenConversation } : {}),
+    }),
+    model: () => props.model,
+    conversation,
+    events: () => transcript().events,
+    historyComplete: () => transcript().retention.complete,
+    draft: () => conversation().draft,
+    paneChat,
+  })
   const [streamState, setStreamState] = createSignal<StreamState>(
     untrack(() => (props.connected === false ? 'disconnected' : 'idle'))
   )
@@ -1078,12 +1103,14 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   Continue in CLI
                 </Button>
               </Show>
+              {agentActions.header()}
             </>
           }
         />
       }
       notices={
         <>
+          {agentActions.notice()}
           <Show when={streamError() || needsReconnect()}>
             <ChatNotice
               tone="warning"
@@ -1356,6 +1383,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 awaitingApproval={props.awaitingApproval}
                 onResolveApproval={resolveApproval()}
                 onResolveQuestion={props.onResolveQuestion}
+                onForkFromTurn={agentActions.available() ? agentActions.forkFromTurn : undefined}
                 onRestoreCheckpoint={
                   restoreCheckpoint
                     ? (checkpoint) => restoreCheckpoint(checkpoint.checkpointEventId)
@@ -1372,6 +1400,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               <Show when={cliQuestion()}>
                 {(screen) => <TuiPromptPanel screen={screen()} onPress={tui.press} />}
               </Show>
+              {agentActions.dialogs()}
             </Show>
           )
         }}

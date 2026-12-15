@@ -10,12 +10,14 @@ import {
   type OutputDetail,
 } from './chat-preferences'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { GitFork } from '@lucide/solid'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
 import { Marker } from '@adea-ai/ui/components/ui/marker'
 import {
   Message,
+  MessageAction,
   MessageActions,
   MessageContent,
   MessageCopyAction,
@@ -146,6 +148,11 @@ export type ChatTranscriptProps = Readonly<{
     checkpointEventId: string
   }) => void | Promise<void>
   onJumpToTerminal?: () => void
+  /**
+   * Forks the conversation after a finished turn (adea#399), by the turn's prompt event id.
+   * Absent, turns offer no fork.
+   */
+  onForkFromTurn?: (turnId: string) => void
   /** There are earlier turns the host can load; absent or false draws no control. */
   hasOlder?: boolean
   loadingOlder?: boolean
@@ -731,6 +738,17 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
                 <MessageActions>
                   <MessageCopyAction text={text()} />
                   {readAloud?.(text)}
+                  <Show when={props.chat.onForkFromTurn ? props.turn().user?.id : undefined}>
+                    {(turnId) => (
+                      <MessageAction
+                        label="Fork from here"
+                        data-chat-fork-turn={turnId()}
+                        onClick={() => props.chat.onForkFromTurn?.(turnId())}
+                      >
+                        <GitFork />
+                      </MessageAction>
+                    )}
+                  </Show>
                 </MessageActions>
               </MessageFooter>
             )}
