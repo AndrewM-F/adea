@@ -560,7 +560,10 @@ export type SandboxExecutionProvider = ExecutionProvider &
     hasHarness(sessionId: string, family: string | undefined): boolean | undefined
     status(context: SessionExecutionContext): Promise<SandboxSessionStatus>
     /** Starts a stopped sandbox again; its panes start fresh. */
-    restart(context: SessionExecutionContext): Promise<SessionExecutionContext>
+    restart(
+      context: SessionExecutionContext,
+      expectedGeneration?: number
+    ): Promise<SessionExecutionContext>
     /** A restored session's sandbox: no longer archived, still stopped until it is restarted. */
     unarchive(context: SessionExecutionContext): Promise<SessionExecutionContext>
     /** The `sbx exec -it … <login shell>` a pane runs, without ADEA's wrapper. */
@@ -721,8 +724,23 @@ export function createSandboxExecutionProvider(
   const hostId = ownHostId(input.scope)
   const now = input.now ?? (() => new Date())
   const freePort = input.freePort ?? defaultFreePort
-  /** Sessions whose create is running in this process: reconcile leaves their records alone. */
+  /** Sessions with a local create or lifecycle mutation in progress. */
   const inFlight = new Set<string>()
+
+  async function withLifecycle<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    if (inFlight.has(sessionId))
+      throw new ExecutionError(
+        'context_unavailable',
+        'Another sandbox operation is in progress.',
+        true
+      )
+    inFlight.add(sessionId)
+    try {
+      return await run()
+    } finally {
+      inFlight.delete(sessionId)
+    }
+  }
 
   /** The services whose approval this process already made sure of in sbx's credentials. */
   const signInAllowed = new Set<string>()
@@ -1289,7 +1307,10 @@ export function createSandboxExecutionProvider(
     })
   }
 
-  async function resume(context: SessionExecutionContext): Promise<SessionExecutionContext> {
+  async function resume(
+    context: SessionExecutionContext,
+    ownsLifecycle = false
+  ): Promise<SessionExecutionContext> {
     let record: SandboxRecord
     try {
       record = requireRecord(context)
@@ -1299,8 +1320,14 @@ export function createSandboxExecutionProvider(
       throw error
     }
     if (record.archived) return contextOf(record, 'archived')
+    if (!ownsLifecycle && inFlight.has(context.sessionId)) return contextOf(record, 'preparing')
     if (record.state === 'creating') return contextOf(record, 'failed')
     const entry = await listed(record.name)
+    if (!ownsLifecycle) {
+      const current = requireRecord(context)
+      if (inFlight.has(context.sessionId)) return contextOf(current, 'preparing')
+      if (current.generation !== record.generation) return contextOf(current, 'unknown')
+    }
     if (entry === 'unknown') return contextOf(record, 'unknown')
     if (entry === 'missing')
       return contextOf(save(record, { generation: record.generation + 1 }), 'failed')
@@ -1746,58 +1773,91 @@ export function createSandboxExecutionProvider(
       return { state: 'running', lostPanes: [] }
     },
 
-    async restart(context): Promise<SessionExecutionContext> {
-      let record = requireRecord(context)
-      if (record.archived)
-        throw new ExecutionError('context_unavailable', 'the session is archived')
-      const started = await sbx(['run', '-d', '--name', record.name], 300_000)
-      if (started.exitCode !== 0)
-        throw failure(classifySbxFailure(outputOf(started)), outputOf(started))
-      await awaitSandboxRemote(record)
-      record = save(running(record), { panes: [], generation: record.generation + 1 })
-      return resume(contextOf(record, 'unknown'))
-    },
-
-    async stop(context): Promise<SessionExecutionContext> {
-      const record = requireRecord(context)
-      if (record.state !== 'running')
-        return contextOf(record, record.archived ? 'archived' : 'stopped')
-      return contextOf(await stopSandbox(record), 'stopped')
-    },
-
-    async unarchive(context): Promise<SessionExecutionContext> {
-      const record = requireRecord(context)
-      if (!record.archived) return resume(contextOf(record, 'unknown'))
-      return resume(
-        contextOf(save(record, { archived: false, generation: record.generation + 1 }), 'unknown')
-      )
-    },
-
-    async archive(context): Promise<SessionExecutionContext> {
-      let record = requireRecord(context)
-      if (record.state === 'running') record = await stopSandbox(record)
-      record = save(record, { archived: true, generation: record.generation + 1 })
-      return contextOf(record, 'archived')
-    },
-
-    async remove(context): Promise<void> {
-      let record = requireRecord(context)
-      // `sbx stop` drops the `sandbox-<name>` remote and `sbx run -d` restores it (device run,
-      // sbx 0.55.0): start a stopped sandbox so its branch can be fetched before it goes.
-      if (record.state === 'stopped' && record.source === 'clone') {
-        const started = await sbx(['run', '-d', '--name', record.name], 300_000)
-        if (started.exitCode === 0) {
-          await awaitSandboxRemote(record)
-          record = save(record, {})
+    restart(context, expectedGeneration) {
+      return withLifecycle(context.sessionId, async () => {
+        let record = requireRecord(context)
+        if (record.generation !== (expectedGeneration ?? context.generation))
+          throw new ExecutionError(
+            'stale_context',
+            'The sandbox changed. Refresh before restarting.'
+          )
+        if (record.archived)
+          throw new ExecutionError('context_unavailable', 'the session is archived')
+        if (expectedGeneration !== undefined) {
+          const current = await resume(context, true)
+          if (current.generation !== expectedGeneration)
+            throw new ExecutionError(
+              'stale_context',
+              'The sandbox changed. Refresh before restarting.'
+            )
+          if (current.state !== 'stopped')
+            throw new ExecutionError(
+              'context_unavailable',
+              'Only a stopped sandbox can be restarted.'
+            )
+          record = requireRecord(current)
         }
-      }
-      await exportWork(record)
-      const removed = await sbx(['rm', '--force', record.name], 300_000)
-      if (removed.exitCode !== 0 && (await listed(record.name)) !== 'missing')
-        throw failure(classifySbxFailure(outputOf(removed)), outputOf(removed))
-      save(record, { state: 'removed', panes: [], ports: [] })
-      await cleanBaseRefs(record)
-      input.store.delete(record.sessionId)
+        const started = await sbx(['run', '-d', '--name', record.name], 300_000)
+        if (started.exitCode !== 0)
+          throw failure(classifySbxFailure(outputOf(started)), outputOf(started))
+        await awaitSandboxRemote(record)
+        record = save(running(record), { panes: [], generation: record.generation + 1 })
+        return resume(contextOf(record, 'unknown'), true)
+      })
+    },
+
+    stop(context) {
+      return withLifecycle(context.sessionId, async () => {
+        const record = requireRecord(context)
+        if (record.state !== 'running')
+          return contextOf(record, record.archived ? 'archived' : 'stopped')
+        return contextOf(await stopSandbox(record), 'stopped')
+      })
+    },
+
+    unarchive(context) {
+      return withLifecycle(context.sessionId, async () => {
+        const record = requireRecord(context)
+        if (!record.archived) return resume(contextOf(record, 'unknown'), true)
+        return resume(
+          contextOf(
+            save(record, { archived: false, generation: record.generation + 1 }),
+            'unknown'
+          ),
+          true
+        )
+      })
+    },
+
+    archive(context) {
+      return withLifecycle(context.sessionId, async () => {
+        let record = requireRecord(context)
+        if (record.state === 'running') record = await stopSandbox(record)
+        record = save(record, { archived: true, generation: record.generation + 1 })
+        return contextOf(record, 'archived')
+      })
+    },
+
+    remove(context) {
+      return withLifecycle(context.sessionId, async () => {
+        let record = requireRecord(context)
+        // `sbx stop` drops the `sandbox-<name>` remote and `sbx run -d` restores it (device run,
+        // sbx 0.55.0): start a stopped sandbox so its branch can be fetched before it goes.
+        if (record.state === 'stopped' && record.source === 'clone') {
+          const started = await sbx(['run', '-d', '--name', record.name], 300_000)
+          if (started.exitCode === 0) {
+            await awaitSandboxRemote(record)
+            record = save(record, {})
+          }
+        }
+        await exportWork(record)
+        const removed = await sbx(['rm', '--force', record.name], 300_000)
+        if (removed.exitCode !== 0 && (await listed(record.name)) !== 'missing')
+          throw failure(classifySbxFailure(outputOf(removed)), outputOf(removed))
+        save(record, { state: 'removed', panes: [], ports: [] })
+        await cleanBaseRefs(record)
+        input.store.delete(record.sessionId)
+      })
     },
 
     paneLaunch: launchPane,
@@ -1865,11 +1925,11 @@ export function createSandboxExecutionProvider(
         )
       if (entry === 'missing' || entry.state !== 'running')
         throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
-      if (requireRecord(context).generation !== context.generation)
-        throw new ExecutionError(
-          'context_unavailable',
-          'the session sandbox changed during the read'
-        )
+      if (
+        inFlight.has(context.sessionId) ||
+        requireRecord(context).generation !== context.generation
+      )
+        throw new ExecutionError('stale_context', 'the session sandbox changed during the read')
       return guest(record.name, script, [record.guestPath, ...args], timeoutMs)
     },
 
@@ -1918,31 +1978,33 @@ export function createSandboxExecutionProvider(
       return state
     },
 
-    async workBeforeDelete(context): Promise<SessionWorkState | undefined> {
-      let record = requireRecord(context)
-      if (!record.guestPath) return undefined
-      const entry = await listed(record.name)
-      // Gone already: nothing in it to lose.
-      if (entry === 'missing')
-        return { dirty: false, unpushed: false, uncommitted: 0, untracked: 0, commits: 0 }
-      if (entry === 'unknown') return undefined
-      const wasRunning = entry.state === 'running'
-      // Exec starts a stopped sandbox; it is stopped again after the read.
-      const result = await guest(
-        record.name,
-        WORK_STATUS_SCRIPT,
-        [record.guestPath, record.baseSha ?? ''],
-        300_000
-      )
-      if (!wasRunning) {
-        record = requireRecord(context)
-        await stopSandbox(record).catch(() => undefined)
-      }
-      if (result.exitCode !== 0) return undefined
-      const work = parseWorkStatus(result.stdout)
-      if (!work) return undefined
-      const { untrackedPaths: _paths, ...state } = work
-      return state
+    workBeforeDelete(context) {
+      return withLifecycle(context.sessionId, async () => {
+        let record = requireRecord(context)
+        if (!record.guestPath) return undefined
+        const entry = await listed(record.name)
+        // Gone already: nothing in it to lose.
+        if (entry === 'missing')
+          return { dirty: false, unpushed: false, uncommitted: 0, untracked: 0, commits: 0 }
+        if (entry === 'unknown') return undefined
+        const wasRunning = entry.state === 'running'
+        // Exec starts a stopped sandbox; it is stopped again after the read.
+        const result = await guest(
+          record.name,
+          WORK_STATUS_SCRIPT,
+          [record.guestPath, record.baseSha ?? ''],
+          300_000
+        )
+        if (!wasRunning) {
+          record = requireRecord(context)
+          await stopSandbox(record).catch(() => undefined)
+        }
+        if (result.exitCode !== 0) return undefined
+        const work = parseWorkStatus(result.stdout)
+        if (!work) return undefined
+        const { untrackedPaths: _paths, ...state } = work
+        return state
+      })
     },
 
     async handoff(context): Promise<SandboxHandoff> {

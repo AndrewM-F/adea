@@ -88,7 +88,7 @@ export type SandboxSessions = Readonly<{
   /** Resolves once the session's sandbox is made or failed (tests, and a terminal asked early). */
   settled(sessionId: string): Promise<void>
   status(sessionId: string): Promise<SandboxSessionReport>
-  restart(sessionId: string): Promise<SandboxSessionReport>
+  restart(sessionId: string, expectedGeneration?: number): Promise<SandboxSessionReport>
   /** The host PTY a new terminal of the session runs; refuses unless the sandbox is ready. */
   terminalLaunch(
     sessionId: string,
@@ -130,7 +130,11 @@ export function sandboxDevError(error: unknown): DevError {
     )
   if (error instanceof ExecutionError)
     return devError(
-      error.code === 'host_offline' ? 'runtime_node_unavailable' : 'invalid_state',
+      error.code === 'host_offline'
+        ? 'runtime_node_unavailable'
+        : error.code === 'stale_context'
+          ? 'stale_generation'
+          : 'invalid_state',
       error.message,
       error.retryable
     )
@@ -296,12 +300,12 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
 
     status,
 
-    async restart(sessionId) {
+    async restart(sessionId, expectedGeneration) {
       sandboxSession(sessionId)
       const context = input.provider.storedContext(sessionId)
       if (!context) throw devError('not_found', 'the session sandbox is gone')
       try {
-        await input.provider.restart(context)
+        await input.provider.restart(context, expectedGeneration)
       } catch (error) {
         throw sandboxDevError(error)
       }

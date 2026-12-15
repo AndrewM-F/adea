@@ -105,6 +105,7 @@ import {
   restartSandbox,
   sandboxGuestPending as sandboxGuestPendingFor,
   sandboxTerminalEndedOnItsOwn,
+  waitForSandbox,
 } from './execution/sandbox-session'
 import {
   createSessionContextResolver,
@@ -3519,6 +3520,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       createCurrentSignal<SessionExecutionContext>()
                     const resolver = createSessionContextResolver(setGuestContext)
                     const [guestEpoch, setGuestEpoch] = createCurrentSignal(0)
+                    const [restartingGuest, setRestartingGuest] = createCurrentSignal(false)
                     let lastStaleGuest: string | undefined
                     onCleanup(() => resolver.dispose())
                     const authority = (): SessionRoutingAuthority => ({
@@ -3556,6 +3558,42 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       return context?.state === 'ready' && context.resource.kind === 'sandbox'
                         ? context.resource.guestPath
                         : undefined
+                    }
+                    const restartPeerGuest = async (context: SessionExecutionContext) => {
+                      if (restartingGuest() || selectedPeer()?.leafId !== leafId) return
+                      const { sessionId, generation } = context
+                      setRestartingGuest(true)
+                      setAnnouncement('Restarting the sandbox…')
+                      try {
+                        await restartSandbox(hostRuntime, initial.scope, sessionId, generation)
+                      } catch (failure) {
+                        if (selectedPeer()?.leafId !== leafId) return
+                        const error = (
+                          failure as { error?: { message?: string; retryable?: boolean } } | null
+                        )?.error
+                        if (error?.retryable) {
+                          const report = await waitForSandbox(
+                            hostRuntime,
+                            initial.scope,
+                            sessionId,
+                            {
+                              timeoutMs: 30_000,
+                            }
+                          ).catch(() => undefined)
+                          if (report?.state === 'ready') return
+                        }
+                        if (selectedPeer()?.leafId === leafId) {
+                          const message =
+                            error?.message ?? 'The sandbox restart could not be confirmed.'
+                          setAnnouncement(message)
+                          notifyError(message, { key: 'dev-sandbox-restart' })
+                        }
+                      } finally {
+                        if (selectedPeer()?.leafId === leafId) {
+                          setRestartingGuest(false)
+                          setGuestEpoch((epoch) => epoch + 1)
+                        }
+                      }
                     }
                     const runtime: DevRuntimeService = {
                       ...hostRuntime,
@@ -3613,12 +3651,24 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             return 'Full access is required to browse this machine’s files.'
                           if (!peer().session.executionMode)
                             return 'Files are unavailable until this session’s execution mode is known.'
+                          if (restartingGuest()) return 'Restarting the sandbox…'
                           const context = guestContext()
                           if (inSandbox() && context) {
                             const availability = sessionToolAvailability(context, tool, authority())
                             if (availability.state === 'unavailable') return availability.label
                           }
                           return undefined
+                        }}
+                        sessionToolAction={() => {
+                          const context = guestContext()
+                          if (
+                            context?.mode !== 'sandbox' ||
+                            context.state !== 'stopped' ||
+                            peer().access !== 'full' ||
+                            restartingGuest()
+                          )
+                            return undefined
+                          return { label: 'Restart', run: () => void restartPeerGuest(context) }
                         }}
                         guestPending={inSandbox() && !guestPath()}
                         guestPath={guestPath()}

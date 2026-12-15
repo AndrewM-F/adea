@@ -1428,7 +1428,7 @@
     "dev.sandbox.restart": {
       "capabilities": ["dev.session.manage"],
       "resource": null,
-      "body": "{ runtimeSessionId: string(1..256) }",
+      "body": "{ runtimeSessionId: string(1..256); expectedGeneration?: integer(0..2147483647) }",
       "reply": "SandboxSessionReport"
     },
     "dev.sandbox.guest": {

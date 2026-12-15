@@ -123,6 +123,7 @@ export const PEER_DEV_OPERATIONS = {
   'dev.session.launchHarness': 'operate',
   'dev.session.resumeHarness': 'operate',
   'dev.sandbox.status': 'operate',
+  'dev.sandbox.restart': 'operate',
   'dev.terminal.create': 'operate',
   'dev.terminal.resize': 'operate',
   'dev.terminal.signal': 'operate',

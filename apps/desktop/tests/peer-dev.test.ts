@@ -217,6 +217,7 @@ describe('Dev work on a directly paired machine', () => {
       'dev.session.create',
       'dev.session.launchHarness',
       'dev.git.watch',
+      'dev.sandbox.restart',
       'dev.resources.processes',
       'dev.resources.metrics',
       'dev.terminal.create',
@@ -779,6 +780,21 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     })
     expect(commands).toHaveLength(1)
     expect(commands[0]!.body).toEqual(pinned)
+
+    const restart = { runtimeSessionId: body.runtimeSessionId }
+    expect(
+      await host({ v: 1, operation: 'dev.sandbox.restart', body: restart }, caller)
+    ).toMatchObject({
+      body: { ok: false, error: { code: 'stale_generation' } },
+    })
+    expect(commands).toHaveLength(1)
+    const restartPinned = { ...restart, expectedGeneration: 6 }
+    expect(
+      await host({ v: 1, operation: 'dev.sandbox.restart', body: restartPinned }, caller)
+    ).toMatchObject({
+      body: { ok: true },
+    })
+    expect(commands[1]!.body).toEqual(restartPinned)
   })
 
   test('harness discovery and installs run in this machine’s scope; bindings stay here', async () => {

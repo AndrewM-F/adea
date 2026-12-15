@@ -438,7 +438,10 @@ export function createPeerDevRuntimeHost(input: {
       input.peerGitCheckoutAllowed?.(request.body.worktreeId) === false
     )
       return devRefusal(request, 'path_denied', 'The checkout overlaps private server data.')
-    if (request.operation === 'dev.sandbox.guest' && request.body.expectedGeneration === undefined)
+    if (
+      (request.operation === 'dev.sandbox.guest' || request.operation === 'dev.sandbox.restart') &&
+      request.body.expectedGeneration === undefined
+    )
       return devRefusal(
         request,
         'stale_generation',

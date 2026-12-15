@@ -17,7 +17,10 @@ export function registerSandboxRuntime(
     },
     'dev.sandbox.restart': async (body) => {
       const decoded = devOperationDecoders['dev.sandbox.restart'].request(body)
-      return input.sessions.restart(decoded.runtimeSessionId as string)
+      return input.sessions.restart(
+        decoded.runtimeSessionId as string,
+        typeof decoded.expectedGeneration === 'number' ? decoded.expectedGeneration : undefined
+      )
     },
     'dev.sandbox.guest': async (body) => {
       const decoded = devOperationDecoders['dev.sandbox.guest'].request(body)
