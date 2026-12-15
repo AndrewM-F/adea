@@ -477,6 +477,9 @@ const SourceControlPane = lazy(() =>
 const EditorDeck = lazy(() =>
   import('./editor/editor-deck').then((module) => ({ default: module.EditorDeck }))
 )
+const PeerFilePreview = lazy(() =>
+  import('./editor/code-editor').then((module) => ({ default: module.CodeEditor }))
+)
 const LocationFilesPane = lazy(() =>
   import('./locations/folder-panel').then((module) => ({ default: module.LocationFilesPane }))
 )
@@ -2414,6 +2417,28 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   >()
   // A session on a machine this computer controls directly (adea#315); any other selection leaves it.
   const [selectedPeer, setSelectedPeer] = createCurrentSignal<DevNavPeerTarget | undefined>()
+  const [peerFile, setPeerFile] = createCurrentSignal<{
+    leafId: string
+    file: FilesOpenRequest
+    runtime: DevRuntimeService
+  }>()
+  const activePeerFile = () => {
+    const peer = selectedPeer()
+    const opened = peerFile()
+    if (
+      peer?.access === 'full' &&
+      opened?.leafId === peer.leafId &&
+      opened.file.worktreeId === peer.session.worktreeId
+    )
+      return opened
+    return undefined
+  }
+  const peerFilesRuntime = (scope: Scope): DevRuntimeService => ({
+    state: () => props.runtime.state(),
+    preferenceScope: () => scope,
+    execute: (command) => props.runtime.execute(command),
+    capabilitySnapshot: () => props.runtime.capabilitySnapshot(scope),
+  })
   const selectSession = (
     projectId: string,
     sessionId: string | null,
@@ -2429,6 +2454,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   ) => {
     setSelectedLocation(undefined)
     setSelectedPeer(undefined)
+    setPeerFile(undefined)
     // A session picked (or just created) shows again in place of the project's failed start.
     if (sessionId) pendingStarts.clearFailure(projectId)
     // A session just created is drawn and selected before the projection lists it, so its pane and
@@ -3411,39 +3437,94 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                   </section>
                 }
               >
-                <FileSourceControlSlot
-                  panes={panesOfSide('left')}
-                  visiblePane={filesPane()}
-                  runtime={routedRuntime}
-                  runtimeSessionId={browseCheckoutId() ? undefined : selectedSession() || undefined}
-                  sessionToolLabel={(tool) => {
-                    if (browseCheckoutId() || fixtureMode()) return undefined
-                    const result = sessionTool(tool)
-                    return result?.state === 'unavailable' ? result.label : undefined
-                  }}
-                  sessionToolAction={() =>
-                    browseCheckoutId() || fixtureMode() ? undefined : sessionToolAction()
+                <Show
+                  when={selectedPeer()?.leafId}
+                  keyed
+                  fallback={
+                    <FileSourceControlSlot
+                      panes={panesOfSide('left')}
+                      visiblePane={filesPane()}
+                      runtime={routedRuntime}
+                      runtimeSessionId={
+                        browseCheckoutId() ? undefined : selectedSession() || undefined
+                      }
+                      sessionToolLabel={(tool) => {
+                        if (browseCheckoutId() || fixtureMode()) return undefined
+                        const result = sessionTool(tool)
+                        return result?.state === 'unavailable' ? result.label : undefined
+                      }}
+                      sessionToolAction={() =>
+                        browseCheckoutId() || fixtureMode() ? undefined : sessionToolAction()
+                      }
+                      guestPath={browseCheckoutId() ? undefined : sandboxGuestPath()}
+                      guestPending={!browseCheckoutId() && sandboxGuestPending()}
+                      sessionWorktreeId={filesWorktreeId()}
+                      location={browseCheckoutId() ? undefined : selectedLocation()}
+                      scope={activeScope()}
+                      openPath={openEditorPathFor(filesWorktreeId())}
+                      followFolder={browseCheckoutId() ? undefined : focusedTerminalFolder()}
+                      externalOpen={props.externalOpen}
+                      capabilityOf={capabilityOf}
+                      onShow={(pane) => {
+                        if (pane === 'files' || pane === 'source_control') setFilesSection({ pane })
+                        showPane(pane)
+                      }}
+                      onOpenFile={openFileInEditorLeaf}
+                      onCollapse={() => setFilesSection({ open: false })}
+                      parts={fileSourceControlParts}
+                      recentPaths={recentFiles().get(filesWorktreeId() ?? '') ?? []}
+                      registerQuickOpen={registerQuickOpen}
+                      onAddToAgent={addPathToAgent}
+                    />
                   }
-                  guestPath={browseCheckoutId() ? undefined : sandboxGuestPath()}
-                  guestPending={!browseCheckoutId() && sandboxGuestPending()}
-                  sessionWorktreeId={filesWorktreeId()}
-                  location={browseCheckoutId() ? undefined : selectedLocation()}
-                  scope={activeScope()}
-                  openPath={openEditorPathFor(filesWorktreeId())}
-                  followFolder={browseCheckoutId() ? undefined : focusedTerminalFolder()}
-                  externalOpen={props.externalOpen}
-                  capabilityOf={capabilityOf}
-                  onShow={(pane) => {
-                    if (pane === 'files' || pane === 'source_control') setFilesSection({ pane })
-                    showPane(pane)
+                >
+                  {(leafId) => {
+                    const initial = untrack(selectedPeer)
+                    if (!initial || initial.leafId !== leafId) return null
+                    const peer = () => {
+                      const current = selectedPeer()
+                      return current?.leafId === leafId ? current : initial
+                    }
+                    const runtime = peerFilesRuntime(initial.scope)
+                    return (
+                      <FileSourceControlSlot
+                        panes={panesOfSide('left')}
+                        visiblePane={filesPane()}
+                        runtime={runtime}
+                        manageFileEntries={false}
+                        splitEditor={false}
+                        runtimeSessionId={peer().session.id}
+                        sessionWorktreeId={peer().session.worktreeId}
+                        sessionToolLabel={(tool) => {
+                          if (peer().access !== 'full')
+                            return 'Full access is required to browse this machine’s files.'
+                          if (peer().session.executionMode === 'sandbox')
+                            return 'Open this Sandbox on its owning machine to browse its guest files.'
+                          if (!peer().session.executionMode)
+                            return 'Files are unavailable until this session’s execution mode is known.'
+                          if (tool === 'source_control')
+                            return 'Source control is unavailable in this paired session.'
+                          return undefined
+                        }}
+                        guestPending={peer().session.executionMode === 'sandbox'}
+                        location={undefined}
+                        scope={initial.scope}
+                        openPath={activePeerFile()?.file.relativePath}
+                        followFolder={undefined}
+                        externalOpen={undefined}
+                        capabilityOf={capabilityOf}
+                        onShow={(pane) => {
+                          if (pane === 'files' || pane === 'source_control')
+                            setFilesSection({ pane })
+                          showPane(pane)
+                        }}
+                        onOpenFile={(file) => setPeerFile({ leafId, file, runtime })}
+                        onCollapse={() => setFilesSection({ open: false })}
+                        parts={fileSourceControlParts}
+                      />
+                    )
                   }}
-                  onOpenFile={openFileInEditorLeaf}
-                  onCollapse={() => setFilesSection({ open: false })}
-                  parts={fileSourceControlParts}
-                  recentPaths={recentFiles().get(filesWorktreeId() ?? '') ?? []}
-                  registerQuickOpen={registerQuickOpen}
-                  onAddToAgent={addPathToAgent}
-                />
+                </Show>
               </Loading>
             </Show>
           }
@@ -3455,7 +3536,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           selectedLocationId={selectedLocation()?.leafId}
           onSelectLocation={setSelectedLocation}
           selectedPeerLeafId={selectedPeer()?.leafId}
-          onSelectPeer={setSelectedPeer}
+          onSelectPeer={(peer) => {
+            if (peer?.leafId !== selectedPeer()?.leafId) setPeerFile(undefined)
+            setSelectedPeer(peer)
+          }}
           onBindingsChanged={() => loadProjection()}
           onSelectedLeafChange={setSelectedBreadcrumb}
           announce={setAnnouncement}
@@ -3663,11 +3747,32 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             >
               {(peer) => (
                 <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
-                  <PeerSessionPane
-                    runtime={props.runtime}
-                    target={peer()}
-                    capabilityStatus={capabilitySnapshotStatus()}
-                  />
+                  <Show
+                    when={activePeerFile()}
+                    keyed
+                    fallback={
+                      <PeerSessionPane
+                        runtime={props.runtime}
+                        target={peer()}
+                        capabilityStatus={capabilitySnapshotStatus()}
+                      />
+                    }
+                  >
+                    {({ file, runtime }) => (
+                      <PeerFilePreview
+                        runtime={runtime}
+                        worktree={{
+                          worktreeId: file.worktreeId,
+                          generation: file.generation,
+                          rootIdentity: file.rootIdentity,
+                        }}
+                        relativePath={file.relativePath}
+                        identity={file.identity}
+                        readOnly
+                        onClose={() => setPeerFile(undefined)}
+                      />
+                    )}
+                  </Show>
                 </Loading>
               )}
             </Show>

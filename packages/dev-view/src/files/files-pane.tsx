@@ -96,6 +96,10 @@ export type FilesExternalOpen = Readonly<{
 
 export type FilesPaneProps = Readonly<{
   runtime: DevRuntimeService
+  /** File-tree mutations are unavailable on this host. File selection still works. */
+  manageEntries?: boolean
+  /** A single preview surface cannot open a second editor beside itself. */
+  splitEditor?: boolean
   /** Offers "Open externally" on each file row; absent on the web, which cannot open a local file. */
   externalOpen?: FilesExternalOpen
   /**
@@ -1030,7 +1034,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             Add to agent
           </Item>
         </Show>
-        <Show when={props.onOpenFile && !folder}>
+        <Show when={props.onOpenFile && props.splitEditor !== false && !folder}>
           <Item onSelect={() => openFile(node, { side: true })}>
             <Columns2 aria-hidden="true" />
             Open to the side
@@ -1046,30 +1050,32 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           <Copy aria-hidden="true" />
           Copy path
         </Item>
-        <Separator />
-        <Item onSelect={() => void beginCreate('file', node)}>
-          <FilePlus aria-hidden="true" />
-          New file
-        </Item>
-        <Item onSelect={() => void beginCreate('directory', node)}>
-          <FolderPlus aria-hidden="true" />
-          New folder
-        </Item>
-        <Separator />
-        <Item shortcut="F2" keyshortcuts="F2" onSelect={() => beginRename(node)}>
-          <Pencil aria-hidden="true" />
-          Rename
-        </Item>
-        <Show when={folder}>
-          <Item onSelect={() => void planTreeCopy(node)}>
-            <CopyPlus aria-hidden="true" />
-            Duplicate
+        <Show when={props.manageEntries !== false}>
+          <Separator />
+          <Item onSelect={() => void beginCreate('file', node)}>
+            <FilePlus aria-hidden="true" />
+            New file
+          </Item>
+          <Item onSelect={() => void beginCreate('directory', node)}>
+            <FolderPlus aria-hidden="true" />
+            New folder
+          </Item>
+          <Separator />
+          <Item shortcut="F2" keyshortcuts="F2" onSelect={() => beginRename(node)}>
+            <Pencil aria-hidden="true" />
+            Rename
+          </Item>
+          <Show when={folder}>
+            <Item onSelect={() => void planTreeCopy(node)}>
+              <CopyPlus aria-hidden="true" />
+              Duplicate
+            </Item>
+          </Show>
+          <Item variant="destructive" onSelect={() => void deleteFile(node)}>
+            <Trash2 aria-hidden="true" />
+            Delete
           </Item>
         </Show>
-        <Item variant="destructive" onSelect={() => void deleteFile(node)}>
-          <Trash2 aria-hidden="true" />
-          Delete
-        </Item>
       </>
     )
   }
@@ -1534,6 +1540,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   /** F2 renames; Delete (Cmd+Backspace on a Mac) deletes the focused row: the first press arms
    *  it, the second confirms, as the row's own Delete button does. Both follow the person's keys. */
   function treeKeyDown(event: KeyboardEvent): void {
+    if (props.manageEntries === false) return
     const deleteChord = matchShortcut(event, 'focus.files-delete')
     const renameChord = matchShortcut(event, 'focus.files-rename')
     if (event.defaultPrevented || (!deleteChord && !renameChord)) return
@@ -1687,28 +1694,30 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         >
           <Search aria-hidden="true" />
         </ActionButton>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="New file"
-          aria-label="New file"
-          disabled={!worktree()}
-          onClick={() => void beginCreate('file')}
-        >
-          <FilePlus aria-hidden="true" />
-        </ActionButton>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="New folder"
-          aria-label="New folder"
-          disabled={!worktree()}
-          onClick={() => void beginCreate('directory')}
-        >
-          <FolderPlus aria-hidden="true" />
-        </ActionButton>
+        <Show when={props.manageEntries !== false}>
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            tooltip="New file"
+            aria-label="New file"
+            disabled={!worktree()}
+            onClick={() => void beginCreate('file')}
+          >
+            <FilePlus aria-hidden="true" />
+          </ActionButton>
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            tooltip="New folder"
+            aria-label="New folder"
+            disabled={!worktree()}
+            onClick={() => void beginCreate('directory')}
+          >
+            <FolderPlus aria-hidden="true" />
+          </ActionButton>
+        </Show>
         <ActionButton
           type="button"
           variant="ghost"
