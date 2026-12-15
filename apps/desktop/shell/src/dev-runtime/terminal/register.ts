@@ -254,6 +254,7 @@ export type TerminalRuntimeRegistration = {
    * resolving empty: a census that cannot observe cannot prove absence.
    */
   census(): Promise<readonly TerminalCensusEntry[]>
+  observeSessionProcesses: TerminalBackend['observeSessionProcesses']
   /** Every terminal of this scope Core holds right now, live or finished, with its binding. */
   terminals(): readonly TerminalCensusEntry[]
   /**
@@ -2076,6 +2077,13 @@ export function registerTerminalRuntime(
     terminalStatus,
     terminalAlive,
     census,
+    async observeSessionProcesses(runtimeSessionId, worktreeId) {
+      try {
+        return await backend.observeSessionProcesses(runtimeSessionId, worktreeId)
+      } catch (error) {
+        throw coreFailure(error)
+      }
+    },
     openPeerViewer,
     peerMaySee,
     isDevSession,

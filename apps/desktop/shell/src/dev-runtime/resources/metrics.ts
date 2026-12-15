@@ -44,6 +44,7 @@ type MetricOwner = Readonly<{
   runtimeSessionId?: string
   worktreeId?: string
   generation?: number
+  startIdentity?: string
 }>
 
 export type MetricsHistoryInput = Readonly<{
@@ -57,7 +58,9 @@ type OwnerHistory = {
   /** Epoch millis parallel to `points` — the sampler clock at record time —
    * so pruning and filtered scans never re-parse the ISO `observedAt`. */
   atMs: number[]
-  lastSample: { at: number; cpuSeconds: number } | undefined
+  lastSample:
+    | { at: number; cpuSeconds: number; pid: number; generation?: number; startIdentity?: string }
+    | undefined
 }
 
 export type MetricsHistory = Readonly<{
@@ -230,6 +233,9 @@ export function createMetricsHistory(input: MetricsHistoryInput = {}): MetricsHi
       if (
         sample.cpuSeconds !== undefined &&
         history.lastSample !== undefined &&
+        history.lastSample.pid === sample.pid &&
+        history.lastSample.generation === owner.generation &&
+        history.lastSample.startIdentity === owner.startIdentity &&
         at > history.lastSample.at
       ) {
         const deltaSeconds = sample.cpuSeconds - history.lastSample.cpuSeconds
@@ -238,7 +244,15 @@ export function createMetricsHistory(input: MetricsHistoryInput = {}): MetricsHi
           cpuPercent = (deltaSeconds / elapsedSeconds) * 100
       }
       history.lastSample =
-        sample.cpuSeconds !== undefined ? { at, cpuSeconds: sample.cpuSeconds } : history.lastSample
+        sample.cpuSeconds !== undefined
+          ? {
+              at,
+              cpuSeconds: sample.cpuSeconds,
+              pid: sample.pid,
+              generation: owner.generation,
+              startIdentity: owner.startIdentity,
+            }
+          : history.lastSample
       const point: ResourceMetric = {
         ownerId: owner.ownerId,
         ...(cpuPercent !== undefined ? { cpuPercent } : {}),

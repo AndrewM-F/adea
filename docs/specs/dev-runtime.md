@@ -5276,11 +5276,16 @@ own scope, `channel_unauthorized` otherwise).
   changes on that checkout. The host pins the observed index and branch state, holds Git's
   index lock during the commit, and runs the checkout's normal Git hooks. If the index or
   branch changed, refresh Source Control before committing again.
-- A full grant can read supervised processes and their metric history for a named Local or
-  Worktree session on the paired host. The host dispatches the query to its existing resource
-  provider, which filters by that session before paging. Empty pages mean the provider has no
-  matching records. Host-wide inventory is private. SSH and Sandbox sessions report that they
-  require a provider on their execution host.
+- A full grant can inspect a named Local or Worktree session's processes and metrics. On macOS
+  and Linux, the provider includes the session's live Herdr terminal processes. It checks the
+  session and checkout labels, local terminal address, generation and PID against Core and
+  verifies from one OS row that the PID still belongs to an active Core PTY holder. Terminal
+  rows expose a fingerprint of the observed executable, CPU and resident memory without
+  arguments or paths. A metrics request samples on demand, and CPU deltas start over when
+  the launch changes. Close terminal is the lifecycle action for these processes. The
+  supervision stop and restart plans still require a supervision journal record. Host-wide
+  inventory is private. SSH and Sandbox sessions require a provider on their execution host.
+  Windows reports terminal process inventory unavailable.
 - On a paired Local or Worktree checkout, the Files and Source Control panes query
   `dev.git.watch` for the current worktree generation. The host reads its existing watcher and
   returns only its identity, mode and revision. When either the identity or revision changes, the

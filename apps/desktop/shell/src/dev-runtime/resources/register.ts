@@ -1,12 +1,10 @@
 // Production registrar for the #424 runtime resource surface: process/port/
 // metrics/retained-data/usage listing plus the SAFE stop path.
 //
-// Ownership bar (spec "Process, port, metrics, and usage"): a process is
-// listed as Adea-owned — and therefore stoppable — only when a durable launch
-// record exists AND the live supervision snapshot still matches it (component,
-// generation, PID, PID start identity, executable identity). OS inspection
-// never grants authority; unknown listeners are `unknown` and carry no stop
-// path. Every destructive operation is a plan/commit pair bound to the
+// Supervised stop/restart requires a durable launch record and matching live
+// supervision identity. The session inventory can also show read-only Herdr
+// observations: Core retains sole authority for ending its terminals.
+// Every supervised destructive operation is a plan/commit pair bound to the
 // envelope resource `{kind:'process', id: processRecordId, generation}`; the
 // commit re-checks the binding, the live generation, and the plan digest, and
 // then goes through the supervision engine's own public API — the engine
@@ -51,6 +49,7 @@ import type { ForeignStopAuthority } from './foreign-stop'
 import type { MachineInventory } from './machine-inventory'
 import { createMetricsHistory, type MetricsHistory, type ResourceSample } from './metrics'
 import { createMemoryResourcePreferenceStore, type ResourcePreferenceStore } from './preferences'
+import type { TerminalProcessObservation } from './terminal-processes'
 import type { WorktreeStorage } from './worktree-storage'
 
 const PLAN_TTL_MS = 10 * 60_000
@@ -109,6 +108,10 @@ export type RegisterResourcesRuntimeInput = {
   sampleProcesses?: (
     pids: readonly number[]
   ) => Promise<readonly ResourceSample[]> | readonly ResourceSample[]
+  terminalProcesses?: (
+    runtimeSessionId: string,
+    worktreeId?: string
+  ) => Promise<readonly TerminalProcessObservation[]>
   metrics?: MetricsHistory
   /** Machine-wide foreign inventory (`machine` coverage); absent lists none. */
   machine?: MachineInventory
@@ -407,6 +410,20 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
     )
   }
 
+  function recordSample(record: ProcessRecord, sample: ResourceSample): void {
+    metrics.recordSample(
+      {
+        ownerId: record.id,
+        processRecordId: record.id,
+        runtimeSessionId: record.runtimeSessionId,
+        worktreeId: record.worktreeId,
+        generation: record.generation,
+        startIdentity: record.startIdentity,
+      },
+      sample
+    )
+  }
+
   async function sampleIntoHistory(): Promise<void> {
     if (!input.sampleProcesses) return
     const records = inventory().records.filter((record) => record.state === 'running')
@@ -422,18 +439,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
     for (const record of records) {
       const sample = byPid.get(record.pid)
       if (!sample) continue
-      metrics.recordSample(
-        {
-          ownerId: record.id,
-          processRecordId: record.id,
-          ...(record.runtimeSessionId !== undefined
-            ? { runtimeSessionId: record.runtimeSessionId }
-            : {}),
-          ...(record.worktreeId !== undefined ? { worktreeId: record.worktreeId } : {}),
-          generation: record.generation,
-        },
-        sample
-      )
+      recordSample(record, sample)
     }
   }
 
@@ -457,14 +463,21 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
       return snapshot
     },
 
-    'dev.resources.processes': (command) => {
+    'dev.resources.processes': async (command) => {
       const body = devOperationDecoders['dev.resources.processes'].request(command.body)
-      const records = inventory().records.filter(
-        (record) =>
-          (body.runtimeSessionId === undefined ||
-            record.runtimeSessionId === (body.runtimeSessionId as string)) &&
-          (body.worktreeId === undefined || record.worktreeId === (body.worktreeId as string))
-      )
+      const runtimeSessionId = body.runtimeSessionId as string | undefined
+      const worktreeId = body.worktreeId as string | undefined
+      const terminals =
+        runtimeSessionId === undefined
+          ? []
+          : ((await input.terminalProcesses?.(runtimeSessionId, worktreeId)) ?? [])
+      const records = [...inventory().records, ...terminals.map(({ record }) => record)]
+        .filter(
+          (record) =>
+            (runtimeSessionId === undefined || record.runtimeSessionId === runtimeSessionId) &&
+            (worktreeId === undefined || record.worktreeId === worktreeId)
+        )
+        .toSorted((left, right) => left.id.localeCompare(right.id))
       const { slice, nextCursor } = paginate(
         records,
         body.cursor as string | undefined,
@@ -494,8 +507,19 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
       })()
     },
 
-    'dev.resources.metrics': (command) => {
+    'dev.resources.metrics': async (command) => {
       const body = devOperationDecoders['dev.resources.metrics'].request(command.body)
+      if (
+        input.terminalProcesses &&
+        typeof body.runtimeSessionId === 'string' &&
+        body.cursor === undefined
+      ) {
+        const observations = await input.terminalProcesses(
+          body.runtimeSessionId,
+          body.worktreeId as string | undefined
+        )
+        for (const { record, sample } of observations) recordSample(record, sample)
+      }
       const points = metrics.list({
         ...(body.runtimeSessionId !== undefined
           ? { runtimeSessionId: body.runtimeSessionId as string }
