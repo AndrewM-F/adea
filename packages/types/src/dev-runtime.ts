@@ -2037,6 +2037,11 @@ export type AskpassPrompt = Readonly<{
 /** Where a directly paired machine stands, as Adea last saw it. */
 export type DirectMachineState = 'paired' | 'reachable' | 'unreachable' | 'revoked'
 
+export type DirectConnection = Readonly<{
+  route?: Readonly<{ address: string; roundTripMs: number; observedAt: string; current: boolean }>
+  lastError?: 'unreachable' | 'identity' | 'revoked' | 'outcome_unknown'
+}>
+
 /**
  * A machine paired directly with `adea serve --listen` and a one-time code, without an account.
  * Its session keys stay in the shell; this is everything the window sees.
@@ -2044,7 +2049,7 @@ export type DirectMachineState = 'paired' | 'reachable' | 'unreachable' | 'revok
 export type DirectMachine = Readonly<{
   id: string
   name: string
-  /** `ip:port` routes, tried in order. */
+  /** `ip:port` routes supplied by pairing. */
   addresses: readonly string[]
   /** Full digest of the primary key authenticated by direct pairing. */
   adeaHostKeySha256?: string
@@ -2055,6 +2060,7 @@ export type DirectMachine = Readonly<{
   pairedAt: string
   state: DirectMachineState
   checkedAt?: string
+  connection?: DirectConnection
   /** This app runs its agent turns on this machine instead of its own Pi host. */
   runsAgents?: boolean
 }> &
@@ -5533,7 +5539,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['id', 'name', 'addresses', 'machineCode', 'sessionCode', 'pairedAt', 'state'],
-      ['checkedAt', 'runsAgents', 'adeaHostKeySha256', ...MACHINE_DESCRIPTION_KEYS],
+      ['checkedAt', 'connection', 'runsAgents', 'adeaHostKeySha256', ...MACHINE_DESCRIPTION_KEYS],
       path
     )
     if (item.adeaHostKeySha256 !== undefined && !isAdeaHostKeySha256(item.adeaHostKeySha256))
@@ -5552,6 +5558,32 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (!['paired', 'reachable', 'unreachable', 'revoked'].includes(item.state as string))
       fail(`${path}.state`, 'expected a direct machine state')
     if (item.checkedAt !== undefined) stringValue(item.checkedAt, `${path}.checkedAt`, 1, 64)
+    if (item.connection !== undefined) {
+      const connectionPath = `${path}.connection`
+      const connection = record(item.connection, connectionPath)
+      exactKeys(connection, [], ['route', 'lastError'], connectionPath)
+      if (connection.route !== undefined) {
+        const routePath = `${connectionPath}.route`
+        const route = record(connection.route, routePath)
+        exactKeys(route, ['address', 'roundTripMs', 'observedAt', 'current'], [], routePath)
+        stringValue(route.address, `${routePath}.address`, 1, 64)
+        timestamp(route.observedAt, `${routePath}.observedAt`)
+        if (typeof route.current !== 'boolean') fail(`${routePath}.current`, 'expected a boolean')
+        if (
+          typeof route.roundTripMs !== 'number' ||
+          !Number.isSafeInteger(route.roundTripMs) ||
+          route.roundTripMs < 0
+        )
+          fail(`${routePath}.roundTripMs`, 'expected a nonnegative integer')
+      }
+      if (
+        connection.lastError !== undefined &&
+        !['unreachable', 'identity', 'revoked', 'outcome_unknown'].includes(
+          connection.lastError as string
+        )
+      )
+        fail(`${connectionPath}.lastError`, 'expected a direct connection error')
+    }
     if (item.runsAgents !== undefined && item.runsAgents !== true)
       fail(`${path}.runsAgents`, 'expected true when present')
     return value

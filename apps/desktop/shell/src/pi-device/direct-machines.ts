@@ -12,6 +12,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 
 import type {
+  DirectConnection,
   DirectMachine,
   DirectMachineState,
   MachineControlLink,
@@ -127,7 +128,7 @@ function seal(key: Buffer, value: unknown): string {
   return sealJson(key, value)
 }
 
-function open(key: Buffer, text: string): unknown {
+function unsealMachines(key: Buffer, text: string): unknown {
   try {
     return openJson(key, text)
   } catch {
@@ -135,13 +136,20 @@ function open(key: Buffer, text: string): unknown {
   }
 }
 
-function summary(stored: Stored): DirectMachine {
+function summary(stored: Stored, connection?: DirectConnection): DirectMachine {
   const key = stored.record.primarySigningPublicKey
   const bytes = typeof key === 'string' ? Buffer.from(key, 'base64url') : undefined
   const hostKeySha256 =
     bytes?.byteLength === 32 && bytes.toString('base64url') === key
       ? createHash('sha256').update(bytes).digest('hex')
       : undefined
+  let state = stored.state
+  if (state !== 'revoked' && connection) {
+    if (connection.route?.current) state = 'reachable'
+    else if (connection.lastError === 'unreachable' || connection.lastError === 'identity')
+      state = 'unreachable'
+    else if (connection.route) state = 'paired'
+  }
   return {
     id: stored.id,
     name: stored.name,
@@ -150,8 +158,9 @@ function summary(stored: Stored): DirectMachine {
     ...(hostKeySha256 ? { adeaHostKeySha256: hostKeySha256 } : {}),
     sessionCode: stored.sessionCode,
     pairedAt: stored.pairedAt,
-    state: stored.state,
+    state,
     ...(stored.checkedAt ? { checkedAt: stored.checkedAt } : {}),
+    ...(connection && (connection.route || connection.lastError) ? { connection } : {}),
     ...(stored.runsAgents ? { runsAgents: true } : {}),
   }
 }
@@ -224,7 +233,11 @@ export function createDirectMachines(options: {
   // One open session per machine for Dev requests, dropped when its record changes.
   const devSessions = new Map<
     string,
-    { record: DirectMachineRecord; session: ReturnType<typeof openSession> }
+    {
+      record: DirectMachineRecord
+      session: ReturnType<typeof openSession>
+      connection?: () => DirectConnection
+    }
   >()
   const devSlots = new Map<string, { open: number; waiting: Array<() => void> }>()
   const slot = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
@@ -253,7 +266,7 @@ export function createDirectMachines(options: {
   const read = (): Stored[] => {
     if (cache) return cache
     if (!existsSync(options.path)) return (cache = [])
-    const value = open(options.key(), readFileSync(options.path, 'utf8'))
+    const value = unsealMachines(options.key(), readFileSync(options.path, 'utf8'))
     if (!Array.isArray(value))
       throw new DirectMachineError('store_corrupt', 'the paired machines file cannot be read')
     return (cache = value as Stored[])
@@ -269,6 +282,14 @@ export function createDirectMachines(options: {
       })
     }
     cache = [...machines]
+  }
+
+  function summarize(current: Stored): DirectMachine {
+    const cached = devSessions.get(current.id)
+    return summary(
+      current,
+      cached && sameSession(current.record, cached.record) ? cached.connection?.() : undefined
+    )
   }
 
   function startSession(current: Stored): ReturnType<typeof openSession> {
@@ -294,10 +315,19 @@ export function createDirectMachines(options: {
     const cached = devSessions.get(current.id)
     if (cached && sameSession(current.record, cached.record)) return cached.session
     const session = startSession(current)
-    devSessions.set(current.id, { record: current.record, session })
-    void session.catch(() => {
-      if (devSessions.get(current.id)?.session === session) devSessions.delete(current.id)
-    })
+    const entry: NonNullable<ReturnType<typeof devSessions.get>> = {
+      record: current.record,
+      session,
+    }
+    devSessions.set(current.id, entry)
+    void session.then(
+      (open) => {
+        entry.connection = open.connection
+      },
+      () => {
+        if (devSessions.get(current.id) === entry) devSessions.delete(current.id)
+      }
+    )
     return session
   }
 
@@ -337,7 +367,7 @@ export function createDirectMachines(options: {
 
   return {
     list(): DirectMachine[] {
-      return read().map(summary)
+      return read().map(summarize)
     },
 
     /** This app's links to the machines it controls, with which way each goes. */
@@ -456,7 +486,7 @@ export function createDirectMachines(options: {
     /** Reads the machine's signed keyring: reachable, unreachable, or revoked for good. */
     async check(id: string): Promise<DirectMachine> {
       const current = find(read(), id)
-      if (current.state === 'revoked') return summary(current)
+      if (current.state === 'revoked') return summarize(current)
       let state: DirectMachineState
       try {
         const session = await sessionFor(current)
@@ -469,15 +499,14 @@ export function createDirectMachines(options: {
         const machines = read()
         const latest = find(machines, id)
         if (!sameSession(latest.record, current.record) || latest.state === 'revoked')
-          return summary(latest)
+          return summarize(latest)
         const next: Stored = {
           ...latest,
           state,
           checkedAt: now().toISOString(),
         }
         write(replace(machines, next))
-        if (state === 'revoked') devSessions.delete(id)
-        return summary(next)
+        return summarize(next)
       })
     },
 
@@ -529,7 +558,7 @@ export function createDirectMachines(options: {
           return machine.id === id ? { ...rest, runsAgents: true } : rest
         })
         write(next)
-        return next.map(summary)
+        return next.map(summarize)
       })
     },
 
@@ -560,7 +589,6 @@ export function createDirectMachines(options: {
           if (!latest || latest.state === 'revoked' || !sameSession(current.record, latest.record))
             return
           write(replace(machines, { ...latest, state: 'revoked', checkedAt: now().toISOString() }))
-          devSessions.delete(id)
         }).catch(() => undefined)
       return slot(id, async () => {
         try {

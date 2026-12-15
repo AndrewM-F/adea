@@ -5235,6 +5235,10 @@ across all of its addresses. Once the client attempts a command, it never
 automatically sends that command again. It reports an unknown outcome when it
 cannot verify the reply. The next independent command can use another verified
 address for the same host.
+Settings shows the most recently verified direct address, the verification
+round-trip time, and any recent connection error. A route whose verification
+expired is labelled as the last verified route. Reconnect checks the routes for
+that machine again.
 
 A machine this app paired directly (above) runs Dev work for it when its grant allows (adea#315,
 `dev-runtime/machines/peer-register.ts`). The work, its folders, sessions and terminals stay on that

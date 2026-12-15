@@ -30,6 +30,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { CpaceAbort, startCpace } from '../../../../../packages/types/src/cpace'
+import type { DirectConnection } from '../../../../../packages/types/src/dev-runtime'
 import {
   canonicalDirectPairCode,
   DIRECT_CONTENT_KEYS_PATH,
@@ -314,6 +315,8 @@ export async function openDirectMachineSession(
   type Failure = { count: number; retryAt: number; error: unknown }
   const failed = new Map<string, Failure>()
   let selected: Route | undefined
+  let lastVerified: Route | undefined
+  let lastError: DirectConnection['lastError']
   let probing: Promise<Route> | undefined
   let revoked: DirectPairSessionRevokedError | undefined
 
@@ -374,18 +377,23 @@ export async function openDirectMachineSession(
       }
       if (revocation && (revocation.revision ?? revision) >= revision) {
         selected = undefined
+        lastError = 'revoked'
         revoked = revocation
         throw revocation
       }
       const best = verified
         .filter((candidate) => candidate.keyring.revision === revision)
         .toSorted((left, right) => left.rttMs - right.rttMs)[0]
-      if (best) return (selected = best)
+      if (best) {
+        lastVerified = best
+        return (selected = best)
+      }
       selected = undefined
       const invalid = [...failed.values()].find(
         ({ error }) =>
           error instanceof DirectPairError && error.code === 'DIRECT_PAIR_KEYRING_INVALID'
       )
+      lastError = invalid ? 'identity' : 'unreachable'
       throw invalid?.error ?? new DirectPairError('DIRECT_PAIR_UNREACHABLE')
     })().finally(() => {
       probing = undefined
@@ -422,11 +430,13 @@ export async function openDirectMachineSession(
       })
     } catch (error) {
       failRoute(address, error)
+      lastError = 'outcome_unknown'
       throw new RelayDeviceError('RELAY_OUTCOME_UNKNOWN', 0)
     }
     if (response.status >= 500 || (response.status >= 300 && response.status < 400)) {
       await response.body?.cancel().catch(() => undefined)
       failRoute(address, new DirectPairError('DIRECT_PAIR_UNREACHABLE'))
+      lastError = 'outcome_unknown'
       throw new RelayDeviceError('RELAY_OUTCOME_UNKNOWN', response.status)
     }
     return response
@@ -508,6 +518,19 @@ export async function openDirectMachineSession(
   return {
     call,
     content,
+    connection: (): DirectConnection => ({
+      ...(lastVerified
+        ? {
+            route: {
+              address: lastVerified.address,
+              roundTripMs: Math.round(lastVerified.rttMs),
+              observedAt: new Date(lastVerified.at).toISOString(),
+              current: selected !== undefined && now() - lastVerified.at < KEYRING_REFRESH_MS,
+            },
+          }
+        : {}),
+      ...(lastError ? { lastError } : {}),
+    }),
     lead: createRelayLeadClient({
       call,
       workspaceId: record.workspaceId,
