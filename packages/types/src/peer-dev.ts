@@ -65,6 +65,7 @@ const PEER_REPOSITORY_READ_OPERATIONS = {
   'dev.files.find': 'operate',
   'dev.files.search': 'operate',
   'dev.git.status': 'operate',
+  'dev.git.watch': 'operate',
   'dev.git.diff': 'operate',
   'dev.git.history': 'operate',
   'dev.sandbox.guest': 'operate',

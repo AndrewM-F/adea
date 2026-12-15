@@ -5269,6 +5269,11 @@ own scope, `channel_unauthorized` otherwise).
   provider, which filters by that session before paging. Empty pages mean the provider has no
   matching records. Host-wide inventory is private. SSH and Sandbox sessions report that they
   require a provider on their execution host.
+- On a paired Local or Worktree checkout, the Files and Source Control panes query
+  `dev.git.watch` for the current worktree generation. The host reads its existing watcher and
+  returns only its identity, mode and revision. When either the identity or revision changes, the
+  pane reloads from that checkout. The probe runs no Git status command, and the host applies
+  the same full grant and checkout checks as a paired status read.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests

@@ -501,6 +501,14 @@ export type ExternalOpenResult = Readonly<{
 
 // ─── Local git / diff DTOs (#399) ───────────────────────────────────────────
 
+export type GitWatchSnapshot = Readonly<{
+  worktreeId: string
+  generation: number
+  watcherId: string
+  revision: number
+  mode: 'watching' | 'degraded' | 'stopped'
+}>
+
 export type GitStatusEntry = Readonly<{
   path: WorkspacePath
   staged: string
@@ -6439,6 +6447,17 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.files.copyTreeCommit': (value) => namedType('FileTreeMutationResult', value, 'reply.value'),
   // Local git slice (#399).
   'dev.git.status': (value) => namedType('GitStatus', value, 'reply.value'),
+  'dev.git.watch': (value) => {
+    const path = 'reply.value'
+    const item = record(value, path)
+    exactKeys(item, ['worktreeId', 'generation', 'watcherId', 'revision', 'mode'], [], path)
+    stringValue(item.worktreeId, `${path}.worktreeId`, 1, 256)
+    integerValue(item.generation, `${path}.generation`, 0)
+    stringValue(item.watcherId, `${path}.watcherId`, 1, 128)
+    integerValue(item.revision, `${path}.revision`, 0)
+    literal(item.mode, ['watching', 'degraded', 'stopped'], `${path}.mode`)
+    return value as GitWatchSnapshot
+  },
   'dev.git.history': (value) =>
     decodeDevRuntimePage((item, path) => namedType('GitCommit', item, path), value, 'reply.value'),
   'dev.git.diff': (value) =>

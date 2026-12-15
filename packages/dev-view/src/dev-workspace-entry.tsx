@@ -3556,6 +3556,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     }
                     const runtime: DevRuntimeService = {
                       ...hostRuntime,
+                      peerWorktreeWatch: () => !inSandbox() && peer().access === 'full',
                       execute: (command) => {
                         if (!inSandbox() || command.operation === 'dev.worktree.list')
                           return hostRuntime.execute(command)

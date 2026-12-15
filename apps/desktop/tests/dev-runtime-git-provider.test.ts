@@ -903,9 +903,10 @@ describe('local git provider', () => {
         'dev.git.stage',
         'dev.git.status',
         'dev.git.unstage',
+        'dev.git.watch',
       ].toSorted()
     )
-    expect(registered.registeredCommands).toBe(17)
+    expect(registered.registeredCommands).toBe(18)
   })
   test('a checkpoint prune keeps the newest snapshots and never touches the branch', async () => {
     const { authority } = runtime()

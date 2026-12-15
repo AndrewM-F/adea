@@ -191,6 +191,8 @@ export interface DevRuntimeService {
    *  runtime). Absent — e.g. a web non-desktop runtime — keeps every consumer
    *  on generation-fenced pull; pull is always the correctness fallback. */
   events?(): DevEventSubscription | undefined
+  /** The selected peer can answer a checkout watcher probe through its authenticated lane. */
+  peerWorktreeWatch?(): boolean
 }
 
 export function createUnavailableDevRuntimeService(options?: {

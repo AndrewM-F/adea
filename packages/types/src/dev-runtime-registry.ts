@@ -631,6 +631,13 @@ export const devOperationDefinitions = {
     resource: { kind: 'worktree', idField: 'worktreeId' },
     stream: null,
   },
+  'dev.git.watch': {
+    body: '{ worktreeId: string }',
+    capabilities: ['dev.git.read'],
+    reply: 'GitWatchSnapshot',
+    resource: { kind: 'worktree', idField: 'worktreeId' },
+    stream: null,
+  },
   'dev.gitbutler.cancelInstall': {
     body: '{}',
     capabilities: ['dev.resources.configure'],

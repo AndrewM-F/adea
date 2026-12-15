@@ -578,6 +578,12 @@
       "body": "{ worktreeId: string; paths: WorkspacePath[]<=1000; statusLimit?: integer(1..500) }",
       "reply": "GitStatus"
     },
+    "dev.git.watch": {
+      "capabilities": ["dev.git.read"],
+      "resource": "worktree:required",
+      "body": "{ worktreeId: string }",
+      "reply": "GitWatchSnapshot"
+    },
     "dev.gitbutler.cancelInstall": {
       "capabilities": ["dev.resources.configure"],
       "resource": null,
