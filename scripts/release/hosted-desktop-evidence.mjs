@@ -26,6 +26,36 @@ function requireCondition(value, message) {
   if (!value) throw new Error(message)
 }
 
+// Hosted runners have had a GitLab API read stall until the client gave up, after a long
+// desktop build, and one bare TimeoutError then failed the whole release. A read that times
+// out, loses its connection, or gets 429 or a 5xx is retried with backoff; any other answer is
+// final, and the last failure names the request it was for.
+const GITLAB_READ_TIMEOUT_MS = 30_000
+const GITLAB_READ_BACKOFF_MS = [2_000, 5_000, 15_000, 30_000]
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+
+export async function readGitlab(url, refusal, request = fetch, wait = sleep) {
+  for (let attempt = 1; ; attempt++) {
+    let reason
+    try {
+      const response = await request(url, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(GITLAB_READ_TIMEOUT_MS),
+      })
+      if (response.ok) return await response.text()
+      requireCondition(response.status === 429 || response.status >= 500, refusal)
+      reason = 'answered HTTP ' + response.status
+      await response.body?.cancel().catch(() => {})
+    } catch (error) {
+      if (!(error instanceof TypeError) && error?.name !== 'TimeoutError') throw error
+      reason = error.name === 'TimeoutError' ? 'timed out' : 'connection failed'
+    }
+    if (attempt > GITLAB_READ_BACKOFF_MS.length)
+      throw new Error(`${refusal}: GitLab ${reason} after ${attempt} attempts (${url})`)
+    await wait(GITLAB_READ_BACKOFF_MS[attempt - 1])
+  }
+}
+
 export function readDispatch(env) {
   const { RELEASE_TAG: tag, SOURCE_SHA: sourceSha, GITLAB_PIPELINE_ID: gitlabPipelineId } = env
   requireCondition(
@@ -45,27 +75,23 @@ export function readDispatch(env) {
   return { tag, sourceSha, gitlabPipelineId }
 }
 
-export async function verifyGitlabTag(identity, request = fetch) {
+export async function verifyGitlabTag(identity, request = fetch, wait = sleep) {
   const url = 'https://gitlab.com/api/v4/projects/88672280/repository/tags/' + identity.tag
-  const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
-  requireCondition(response.ok, 'Cannot verify the GitLab release ref')
-  const tag = await response.json()
+  const tag = JSON.parse(
+    await readGitlab(url, 'Cannot verify the GitLab release ref', request, wait)
+  )
   requireCondition(
     tag.name === identity.tag && tag.protected === true && tag.commit?.id === identity.sourceSha,
     'GitLab protected tag does not match source'
   )
 }
 
-export async function verifyGitlabAdmission(identity, request = fetch) {
+export async function verifyGitlabAdmission(identity, request = fetch, wait = sleep) {
   const base = 'https://gitlab.com/api/v4/projects/88672280/pipelines/' + identity.gitlabPipelineId
-  const get = async (suffix) => {
-    const response = await request(base + suffix, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(15_000),
-    })
-    requireCondition(response.ok, 'Cannot verify the GitLab admission pipeline')
-    return response.json()
-  }
+  const get = async (suffix) =>
+    JSON.parse(
+      await readGitlab(base + suffix, 'Cannot verify the GitLab admission pipeline', request, wait)
+    )
   const pipeline = await get('')
   requireCondition(
     String(pipeline.id) === identity.gitlabPipelineId &&
@@ -88,14 +114,14 @@ export async function verifyGitlabAdmission(identity, request = fetch) {
     'Required GitLab release admission did not produce evidence'
   )
   requireCondition(Number.isSafeInteger(job.id) && job.id > 0, 'Invalid GitLab admission job ID')
-  const response = await request(
+  const body = await readGitlab(
     'https://gitlab.com/api/v4/projects/88672280/jobs/' +
       job.id +
       '/artifacts/desktop-release-admission.json',
-    { redirect: 'error', signal: AbortSignal.timeout(15_000) }
+    'Cannot read exact GitLab admission receipt',
+    request,
+    wait
   )
-  requireCondition(response.ok, 'Cannot read exact GitLab admission receipt')
-  const body = await response.text()
   requireCondition(body.length <= 16_384, 'Oversized GitLab admission receipt')
   const receipt = JSON.parse(body)
   requireCondition(

@@ -6,6 +6,7 @@ import {
   assertReleasePlan,
   expectedAssets,
   readDispatch,
+  readGitlab,
   seal,
   verifyGitlabTag,
   verifyGitlabAdmission,
@@ -150,6 +151,59 @@ test('only the completed required admission job can start a hosted build', async
   await expect(
     verifyGitlabAdmission(identity, fake([job], { ...pipeline, ref: 'main' }))
   ).rejects.toThrow('is not the admitted')
+})
+
+const timedOut = () => new DOMException('The operation timed out.', 'TimeoutError')
+
+test('a stalled or busy GitLab read is retried, and only a final failure names its request', async () => {
+  const url = 'https://gitlab.com/api/v4/projects/88672280/repository/tags/v1.2.3'
+  const waits = []
+  const wait = async (ms) => {
+    waits.push(ms)
+  }
+  let calls = 0
+  const flaky = async (_url, options) => {
+    calls++
+    expect(options.redirect).toBe('error')
+    expect(options.signal).toBeInstanceOf(AbortSignal)
+    if (calls === 1) throw timedOut()
+    if (calls === 2) throw new TypeError('fetch failed')
+    if (calls === 3) return new Response(null, { status: 503 })
+    if (calls === 4) return new Response(null, { status: 429 })
+    return Response.json({ answered: true })
+  }
+  expect(JSON.parse(await readGitlab(url, 'Cannot verify', flaky, wait))).toEqual({
+    answered: true,
+  })
+  expect(waits).toEqual([2_000, 5_000, 15_000, 30_000])
+
+  calls = 0
+  const missing = async () => {
+    calls++
+    return new Response(null, { status: 404 })
+  }
+  await expect(readGitlab(url, 'Cannot verify', missing, wait)).rejects.toThrow('Cannot verify')
+  expect(calls).toBe(1)
+
+  calls = 0
+  const stalled = async () => {
+    calls++
+    throw timedOut()
+  }
+  await expect(readGitlab(url, 'Cannot verify', stalled, wait)).rejects.toThrow(
+    'Cannot verify: GitLab timed out after 5 attempts (' + url + ')'
+  )
+  expect(calls).toBe(5)
+  await expect(
+    readGitlab(url, 'Cannot verify', async () => Promise.reject(new Error('unexpected')), wait)
+  ).rejects.toThrow('unexpected')
+
+  const identity = readDispatch(env)
+  const tag = { name: identity.tag, protected: true, commit: { id: identity.sourceSha } }
+  calls = 0
+  const recovers = async () => (++calls === 1 ? Promise.reject(timedOut()) : Response.json(tag))
+  await verifyGitlabTag(identity, recovers, wait)
+  expect(calls).toBe(2)
 })
 
 function testVoicePin(platform) {
