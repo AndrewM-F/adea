@@ -28,6 +28,8 @@ import type {
   PeerMachine,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import { devOperationDecoders } from '@adea-ai/types/dev-runtime'
+import { decodeDevStreamRelayBase64 } from '@adea-ai/types/dev-runtime-video'
 import type { AccountPeerLink } from '@adea-ai/workspace-ui/account-peer-link'
 import { peerRefusalError, unwrapPeerAnswer } from '@adea-ai/types/peer-dev-answer'
 import {
@@ -35,6 +37,7 @@ import {
   type PeerDevRequest,
   type PeerHello,
   PEER_DEV_OPERATIONS,
+  PEER_FILE_MAX_READ_BYTES,
   PEER_TERMINAL_MAX_READ_BYTES,
   PEER_TERMINAL_MAX_WAIT_MS,
   PEER_TERMINAL_MAX_WRITE_BYTES,
@@ -517,7 +520,22 @@ export function createPeerRouter(input: {
         retryable: false,
         message: 'that is not available on another machine yet',
       })
-    return exec(self, known.machine.machineId, command)
+    const reply = await exec(self, known.machine.machineId, command)
+    if (!reply.ok || command.operation !== 'dev.files.read') return reply
+    try {
+      const value = reply.value as { bytes?: unknown }
+      const bytes =
+        value.bytes === ''
+          ? new Uint8Array()
+          : decodeDevStreamRelayBase64(value.bytes, PEER_FILE_MAX_READ_BYTES)
+      return devOperationDecoders['dev.files.read'].reply({ ...reply, value: { ...value, bytes } })
+    } catch {
+      return refusal(command, {
+        code: 'invalid_state',
+        retryable: false,
+        message: 'The machine returned an invalid file window.',
+      })
+    }
   }
 
   const peerSocket = (
