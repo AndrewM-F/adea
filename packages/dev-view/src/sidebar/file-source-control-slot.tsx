@@ -92,6 +92,7 @@ export function FileSourceControlSlot(props: {
   runtime: DevRuntimeService
   manageFileEntries?: boolean
   splitEditor?: boolean
+  indexOnly?: boolean
   runtimeSessionId: string | undefined
   /**
    * The selected session's own worktree, so the Files and Source Control
@@ -275,6 +276,7 @@ export function FileSourceControlSlot(props: {
           runtimeSessionId={props.runtimeSessionId}
           worktreeId={props.sessionWorktreeId}
           branchLine={false}
+          indexOnly={props.indexOnly}
         />
       ) : (
         <PaneProviderState title="Source control" state={props.capabilityOf(pane)} />

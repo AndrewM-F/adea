@@ -563,7 +563,7 @@
     "dev.git.stage": {
       "capabilities": ["dev.git.write"],
       "resource": "worktree:required",
-      "body": "{ worktreeId: string; paths: WorkspacePath[]<=1000 }",
+      "body": "{ worktreeId: string; paths: WorkspacePath[]<=1000; statusLimit?: integer(1..500) }",
       "reply": "GitStatus"
     },
     "dev.git.status": {
@@ -575,7 +575,7 @@
     "dev.git.unstage": {
       "capabilities": ["dev.git.write"],
       "resource": "worktree:required",
-      "body": "{ worktreeId: string; paths: WorkspacePath[]<=1000 }",
+      "body": "{ worktreeId: string; paths: WorkspacePath[]<=1000; statusLimit?: integer(1..500) }",
       "reply": "GitStatus"
     },
     "dev.gitbutler.cancelInstall": {

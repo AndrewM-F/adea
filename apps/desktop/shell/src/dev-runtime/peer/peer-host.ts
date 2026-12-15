@@ -44,6 +44,8 @@ import { createPeerTerminalPump, PeerTerminalError, type OpenViewer } from './te
 
 const UINT64 = /^(0|[1-9][0-9]{0,19})$/
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+// A bounded post-mutation index snapshot fits even with long, JSON-escaped paths.
+const PEER_GIT_MUTATION_STATUS_LIMIT = 6
 
 type Answer = Readonly<{ status: number; body: unknown }>
 
@@ -435,6 +437,20 @@ export function createPeerDevRuntimeHost(input: {
     )
       return devRefusal(request, 'path_denied', 'The checkout overlaps private server data.')
     let command = peerCommand(input.scope, request, now())
+    if (request.operation === 'dev.git.stage' || request.operation === 'dev.git.unstage') {
+      const limit = request.body.statusLimit
+      if (
+        limit === undefined ||
+        (typeof limit === 'number' &&
+          Number.isInteger(limit) &&
+          limit > PEER_GIT_MUTATION_STATUS_LIMIT &&
+          limit <= 500)
+      )
+        command = {
+          ...command,
+          body: { ...request.body, statusLimit: PEER_GIT_MUTATION_STATUS_LIMIT },
+        }
+    }
     if (request.operation === 'dev.files.read') {
       const length = request.body.length
       if (typeof length === 'number' && length > PEER_FILE_MAX_READ_BYTES)
@@ -507,8 +523,8 @@ export function createPeerDevRuntimeHost(input: {
         reply = { ...reply, value: { ...connections, gitHosting: [], harnessAccounts: [] } }
     }
     if (
-      devOperationDefinitions[request.operation as DevOperation].capabilities.some((c) =>
-        c.endsWith('.manage')
+      devOperationDefinitions[request.operation as DevOperation].capabilities.some(
+        (c) => c.endsWith('.manage') || c.endsWith('.write')
       )
     )
       input.audit?.(

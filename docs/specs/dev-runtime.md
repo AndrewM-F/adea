@@ -5252,6 +5252,11 @@ own scope, `channel_unauthorized` otherwise).
   the paired save limit are read-only previews. Leaving an edited file or changing the
   selected session asks before discarding unsaved changes. When the mode is unknown or Sandbox, the section reports
   that state and does not read the base checkout.
+- A full grant can stage and unstage on a paired checkout using its current worktree
+  generation. The paired stage and unstage
+  replies include up to six status entries and the updated index fingerprint. Controllers can
+  request a fresh status page to refresh their view. The paired Source Control pane shows
+  status, diffs, history and whole-file staging controls.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests
