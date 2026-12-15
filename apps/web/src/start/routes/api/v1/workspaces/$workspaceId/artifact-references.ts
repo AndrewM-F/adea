@@ -3,8 +3,8 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { Effect } from 'effect'
 
 import {
-  publishArtifactReferenceResponse,
-  retrieveArtifactReferenceResponse,
+  publishArtifactReferenceResponseEffect,
+  retrieveArtifactReferenceResponseEffect,
 } from '../../../../../../server/artifact-reference-request'
 import { provideRequestDatabase } from '../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../server/effect/database'
@@ -19,7 +19,7 @@ import {
   resolveWorkspaceRoutePrincipal,
   type WorkspaceRouteFailure,
 } from '../../../../../../server/effect/workspace-route'
-import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
+import { authorizeWorkspaceEffect } from '../../../../../../server/workspace-authorization'
 
 type Context = { params: { workspaceId: string } }
 
@@ -37,17 +37,15 @@ function get(request: Request, { params }: Context) {
     provideRequestDatabase(
       Effect.gen(function* () {
         const database = yield* RequestDatabase
-        const { workspaceId } = yield* Effect.promise(async () => params)
+        const { workspaceId } = params
         yield* guardWorkspaceRoute(request)
         const resolution = yield* resolveWorkspaceRoutePrincipal(request)
-        return yield* database.use((db) =>
-          retrieveArtifactReferenceResponse(
-            request,
-            db,
-            resolution,
-            workspaceId,
-            authorizeWorkspace
-          )
+        return yield* retrieveArtifactReferenceResponseEffect(
+          request,
+          yield* database.client,
+          resolution,
+          workspaceId,
+          authorizeWorkspaceEffect
         )
       })
     ),
@@ -60,11 +58,15 @@ function post(request: Request, { params }: Context) {
     provideRequestDatabase(
       Effect.gen(function* () {
         const database = yield* RequestDatabase
-        const { workspaceId } = yield* Effect.promise(async () => params)
+        const { workspaceId } = params
         yield* guardWorkspaceRoute(request)
         const resolution = yield* resolveWorkspaceRoutePrincipal(request)
-        return yield* database.use((db) =>
-          publishArtifactReferenceResponse(request, db, resolution, workspaceId, authorizeWorkspace)
+        return yield* publishArtifactReferenceResponseEffect(
+          request,
+          yield* database.client,
+          resolution,
+          workspaceId,
+          authorizeWorkspaceEffect
         )
       })
     ),

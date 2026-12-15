@@ -1,5 +1,8 @@
 import type { SimSurface } from '../lib/sim-host-contract'
 import type { SimWorkerStores } from './sim-worker-composition'
+import { Effect } from 'effect'
+import { keepAliveUntil } from './background-task'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 /**
  * The app's `SimAuthority` entrypoint as the hosted Sim Worker sees it through its Service Binding.
@@ -39,6 +42,34 @@ export function isSimAuthorityBinding(value: unknown): value is SimAuthorityBind
  * flight (membership removal, allowlist withdrawal, archive or deletion) still refuses the asset.
  */
 export function openSimAuthorityStores(authority: SimAuthorityBinding): SimWorkerStores {
+  const withSessionAssetEffect: NonNullable<SimWorkerStores['withSessionAssetEffect']> = (
+    value,
+    scope,
+    read
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (!(yield* settledStep(() => authority.sessionLive(value, scope)))) return null
+        const owned = yield* Effect.acquireRelease(
+          Effect.map(read, (asset) => ({ asset, transferred: false })),
+          (lease) =>
+            Effect.sync(() => {
+              if (lease.asset && !lease.transferred) {
+                try {
+                  const cancelled = new Response(lease.asset.body).body?.cancel()
+                  if (cancelled) keepAliveUntil(cancelled.catch(() => undefined))
+                } catch {
+                  // A refused asset cannot replace the authority failure during cleanup.
+                }
+              }
+            })
+        )
+        if (!owned.asset || !(yield* settledStep(() => authority.sessionLive(value, scope))))
+          return null
+        owned.transferred = true
+        return owned.asset
+      })
+    )
   return {
     store: {
       issue() {
@@ -52,12 +83,9 @@ export function openSimAuthorityStores(authority: SimAuthorityBinding): SimWorke
     },
     sessions: (value) => authority.sessionContext(value),
     allowlist: (scope) => authority.allowlisted(scope),
-    withSessionAsset: async (value, scope, read) => {
-      if (!(await authority.sessionLive(value, scope))) return null
-      const asset = await read()
-      if (!asset) return null
-      return (await authority.sessionLive(value, scope)) ? asset : null
-    },
+    withSessionAssetEffect,
+    withSessionAsset: (value, scope, read) =>
+      runEffectPromise(withSessionAssetEffect(value, scope, settledStep(read))),
     close: () => undefined,
   }
 }

@@ -1,4 +1,6 @@
 import { runtimeEnvironment } from './effect/runtime-config'
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 /**
  * Per-request Control Plane service credentials (ADR 0013).
  *
@@ -90,54 +92,58 @@ export function controlPlaneCredentialMode(
  * it throws `unconfigured`; a partially configured signer or an unmapped
  * workspace throws too, so every caller fails closed.
  */
-export async function controlPlaneCredential(
+export function controlPlaneCredentialEffect(
   request: ControlPlaneCredentialRequest,
   environment: Environment = runtimeEnvironment(),
   now: number = Date.now()
-): Promise<ControlPlaneCredential> {
-  const signingKey = environment.CONTROL_PLANE_SIGNING_KEY?.trim()
-  if (!signingKey) throw new ControlPlaneCredentialError('unconfigured')
+): Effect.Effect<ControlPlaneCredential> {
+  return Effect.gen(function* () {
+    const signingKey = environment.CONTROL_PLANE_SIGNING_KEY?.trim()
+    if (!signingKey) throw new ControlPlaneCredentialError('unconfigured')
 
-  const keyId = environment.CONTROL_PLANE_SIGNING_KEY_ID?.trim() ?? ''
-  const issuer = environment.CONTROL_PLANE_SIGNING_ISSUER?.trim() ?? ''
-  if (!KEY_ID_PATTERN.test(keyId) || !isIssuer(issuer, environment))
-    throw new ControlPlaneCredentialError('misconfigured')
-  const scope = request.resolveScope ? await request.resolveScope() : null
-  if (
-    !scope ||
-    !WORKSPACE_ID_PATTERN.test(scope.workspaceId) ||
-    (scope.projectId !== undefined && !PROJECT_ID_PATTERN.test(scope.projectId))
-  )
-    throw new ControlPlaneCredentialError('unmapped')
+    const keyId = environment.CONTROL_PLANE_SIGNING_KEY_ID?.trim() ?? ''
+    const issuer = environment.CONTROL_PLANE_SIGNING_ISSUER?.trim() ?? ''
+    if (!KEY_ID_PATTERN.test(keyId) || !isIssuer(issuer, environment))
+      throw new ControlPlaneCredentialError('misconfigured')
+    const scope = request.resolveScope ? yield* settledStep(request.resolveScope) : null
+    if (
+      !scope ||
+      !WORKSPACE_ID_PATTERN.test(scope.workspaceId) ||
+      (scope.projectId !== undefined && !PROJECT_ID_PATTERN.test(scope.projectId))
+    )
+      throw new ControlPlaneCredentialError('unmapped')
 
-  let privateKey: CryptoKey
-  try {
-    privateKey = await importSigningKey(signingKey)
-  } catch {
-    throw new ControlPlaneCredentialError('misconfigured')
-  }
-  if (
-    request.scopes.some((requestedScope) =>
-      ['marketplace:install', 'marketplace:uninstall', 'project-state:initialize'].includes(
-        requestedScope
+    const privateKey = yield* settledStep(() => importSigningKey(signingKey)).pipe(
+      Effect.catchDefect(() => Effect.die(new ControlPlaneCredentialError('misconfigured')))
+    )
+    if (
+      scope.beforeMutation &&
+      request.scopes.some((requestedScope) =>
+        ['marketplace:install', 'marketplace:uninstall', 'project-state:initialize'].includes(
+          requestedScope
+        )
       )
     )
-  )
-    await scope.beforeMutation?.()
-  const token = await mintControlPlaneServiceJwt({
-    issuer,
-    keyId,
-    now,
-    privateKey,
-    projectIds: scope.projectId ? [scope.projectId] : [],
-    scopes: request.scopes,
-    workspaceIds: [scope.workspaceId],
+      yield* settledStep(scope.beforeMutation)
+    const token = yield* mintControlPlaneServiceJwtEffect({
+      issuer,
+      keyId,
+      now,
+      privateKey,
+      projectIds: scope.projectId ? [scope.projectId] : [],
+      scopes: request.scopes,
+      workspaceIds: [scope.workspaceId],
+    })
+    return Object.freeze({
+      token,
+      workspaceId: scope.workspaceId,
+      ...(scope.projectId ? { projectId: scope.projectId } : {}),
+    })
   })
-  return Object.freeze({
-    token,
-    workspaceId: scope.workspaceId,
-    ...(scope.projectId ? { projectId: scope.projectId } : {}),
-  })
+}
+
+export function controlPlaneCredential(...args: Parameters<typeof controlPlaneCredentialEffect>) {
+  return runEffectPromise(controlPlaneCredentialEffect(...args))
 }
 
 function isIssuer(value: string, environment: Environment): boolean {
@@ -173,48 +179,56 @@ export type ServiceJwtInput = Readonly<{
  * requires. Each mint gets its own `credentialId` so a single credential can
  * be revoked or traced.
  */
-export async function mintControlPlaneServiceJwt(input: ServiceJwtInput): Promise<string> {
-  const lifetime = input.lifetimeSeconds ?? DEFAULT_CREDENTIAL_LIFETIME_SECONDS
-  if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > MAX_CREDENTIAL_LIFETIME_SECONDS)
-    throw new ControlPlaneCredentialError('misconfigured')
-  const scopes = [...new Set(input.scopes)]
-  const workspaceIds = [...new Set(input.workspaceIds)]
-  const projectIds = [...new Set(input.projectIds ?? [])]
-  if (
-    scopes.length < 1 ||
-    scopes.length > 64 ||
-    !scopes.every((scope) => SCOPE_PATTERN.test(scope)) ||
-    workspaceIds.length < 1 ||
-    workspaceIds.length > 256 ||
-    !workspaceIds.every((id) => WORKSPACE_ID_PATTERN.test(id)) ||
-    projectIds.length > 256 ||
-    !projectIds.every((id) => PROJECT_ID_PATTERN.test(id)) ||
-    !KEY_ID_PATTERN.test(input.keyId)
-  )
-    throw new ControlPlaneCredentialError('misconfigured')
+function mintControlPlaneServiceJwtEffect(input: ServiceJwtInput): Effect.Effect<string> {
+  return Effect.gen(function* () {
+    const lifetime = input.lifetimeSeconds ?? DEFAULT_CREDENTIAL_LIFETIME_SECONDS
+    if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > MAX_CREDENTIAL_LIFETIME_SECONDS)
+      throw new ControlPlaneCredentialError('misconfigured')
+    const scopes = [...new Set(input.scopes)]
+    const workspaceIds = [...new Set(input.workspaceIds)]
+    const projectIds = [...new Set(input.projectIds ?? [])]
+    if (
+      scopes.length < 1 ||
+      scopes.length > 64 ||
+      !scopes.every((scope) => SCOPE_PATTERN.test(scope)) ||
+      workspaceIds.length < 1 ||
+      workspaceIds.length > 256 ||
+      !workspaceIds.every((id) => WORKSPACE_ID_PATTERN.test(id)) ||
+      projectIds.length > 256 ||
+      !projectIds.every((id) => PROJECT_ID_PATTERN.test(id)) ||
+      !KEY_ID_PATTERN.test(input.keyId)
+    )
+      throw new ControlPlaneCredentialError('misconfigured')
 
-  const issuedAt = Math.floor(input.now ?? Date.now())
-  const header = { alg: 'EdDSA', kid: input.keyId, typ: 'JWT' }
-  const claims = {
-    audience: CONTROL_PLANE_AUDIENCE,
-    credentialId: input.credentialId ?? `adea-web:${crypto.randomUUID()}`,
-    credentialKind: 'service',
-    expiresAt: new Date(issuedAt + lifetime * 1000).toISOString(),
-    issuedAt: new Date(issuedAt).toISOString(),
-    issuer: input.issuer,
-    keyId: input.keyId,
-    principalId: CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
-    projectIds,
-    scopes,
-    workspaceIds,
-  }
-  const signingInput = `${base64UrlJson(header)}.${base64UrlJson(claims)}`
-  const signature = await crypto.subtle.sign(
-    { name: 'Ed25519' },
-    input.privateKey,
-    new TextEncoder().encode(signingInput)
-  )
-  return `${signingInput}.${base64Url(new Uint8Array(signature))}`
+    const issuedAt = Math.floor(input.now ?? Date.now())
+    const header = { alg: 'EdDSA', kid: input.keyId, typ: 'JWT' }
+    const claims = {
+      audience: CONTROL_PLANE_AUDIENCE,
+      credentialId: input.credentialId ?? `adea-web:${crypto.randomUUID()}`,
+      credentialKind: 'service',
+      expiresAt: new Date(issuedAt + lifetime * 1000).toISOString(),
+      issuedAt: new Date(issuedAt).toISOString(),
+      issuer: input.issuer,
+      keyId: input.keyId,
+      principalId: CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
+      projectIds,
+      scopes,
+      workspaceIds,
+    }
+    const signingInput = `${base64UrlJson(header)}.${base64UrlJson(claims)}`
+    const signature = yield* settledStep(() =>
+      crypto.subtle.sign(
+        { name: 'Ed25519' },
+        input.privateKey,
+        new TextEncoder().encode(signingInput)
+      )
+    )
+    return `${signingInput}.${base64Url(new Uint8Array(signature))}`
+  })
+}
+
+export function mintControlPlaneServiceJwt(input: ServiceJwtInput): Promise<string> {
+  return runEffectPromise(mintControlPlaneServiceJwtEffect(input))
 }
 
 let cachedKey: Readonly<{ source: string; key: Promise<CryptoKey> }> | undefined

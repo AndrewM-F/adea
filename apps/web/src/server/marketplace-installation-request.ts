@@ -8,14 +8,15 @@ import {
   inboundCorrelation,
   MARKETPLACE_INSTALLATION_ID_PATTERN,
   MarketplaceProxyError,
-  proxyMarketplaceInstallationGet,
-  proxyMarketplaceUninstall,
+  proxyMarketplaceInstallationGetEffect,
+  proxyMarketplaceUninstallEffect,
   type InboundCorrelation,
   type MarketplaceProxyDependencies,
 } from './marketplace-proxy'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
-import { readJsonRequest } from './bounded-request-body'
+import { readJsonRequestEffect } from './bounded-request-body'
+import { readHttpResponseJsonEffect } from './effect/http-response'
 import { provideRequestDatabase } from './database'
 import { runRequest, runWriteRequest, settledStep } from './effect/boundary'
 import { requestDatabaseOpener } from './effect/database'
@@ -51,13 +52,15 @@ export type MarketplaceInstallationRequestDependencies = Readonly<{
   resolvePrincipal: (
     request: Request,
     options: Readonly<{ database: () => AgentHqDatabase; environment: RuntimeEnvironment }>
-  ) => Promise<WorkspacePrincipalResolution | null>
+  ) =>
+    | Promise<WorkspacePrincipalResolution | null>
+    | Effect.Effect<WorkspacePrincipalResolution | null>
   authorize: (
     principal: UserPrincipalRef,
     permission: WorkspacePermission,
     workspaceId: string,
     options: Readonly<{ database: () => AgentHqDatabase }>
-  ) => Promise<Readonly<{ allowed: boolean }>>
+  ) => Promise<Readonly<{ allowed: boolean }>> | Effect.Effect<Readonly<{ allowed: boolean }>>
   scopeResolver: (
     workspaceId: string,
     client: Effect.Effect<AgentHqDatabase>
@@ -70,9 +73,9 @@ const permissions = {
   uninstall: 'workspace.update',
 } as const satisfies Record<MarketplaceInstallationOperation, WorkspacePermission>
 
-const proxies: Record<MarketplaceInstallationOperation, Proxy> = {
-  get: proxyMarketplaceInstallationGet,
-  uninstall: proxyMarketplaceUninstall,
+const proxies = {
+  get: proxyMarketplaceInstallationGetEffect,
+  uninstall: proxyMarketplaceUninstallEffect,
 }
 
 export type MarketplaceInstallationInput = Readonly<{
@@ -110,40 +113,55 @@ export function marketplaceInstallationProgram(
       if (rejected) return yield* Effect.fail(new InstallationRouteRefused({ response: rejected }))
       const database = yield* requestDatabaseOpener
       const { environment } = yield* RuntimeConfig
-      const resolution = yield* settledStep(() =>
-        dependencies.resolvePrincipal(request, { database, environment })
-      )
-      if (!resolution) return yield* Effect.fail(new InstallationRouteUnauthenticated())
-      const body = yield* Effect.tryPromise({
-        try: () => readJsonRequest(request),
-        catch: () => new InstallationRouteInvalidRequest(),
+      const resolution = yield* Effect.suspend(() => {
+        const program = dependencies.resolvePrincipal(request, { database, environment })
+        return Effect.isEffect(program) ? program : settledStep(() => program)
       })
+      if (!resolution) return yield* Effect.fail(new InstallationRouteUnauthenticated())
+      const body = yield* readJsonRequestEffect(request).pipe(
+        Effect.mapError(() => new InstallationRouteInvalidRequest())
+      )
       const input = parseMarketplaceInstallationInput(body)
       if (!input) return yield* Effect.fail(new InstallationRouteInvalidRequest())
-      const authorization = yield* Effect.promise(() =>
-        dependencies.authorize(resolution.principal, permissions[operation], input.workspaceId, {
-          database,
-        })
-      )
-      if (!authorization.allowed) return yield* Effect.fail(new InstallationRouteForbidden())
-      return yield* Effect.tryPromise({
-        try: async () => {
-          const response = await (dependencies.proxy ?? proxies[operation])(
-            { installationId: input.installationId, userId: resolution.principal.userId },
-            inboundCorrelation(request),
-            {
-              resolveControlPlaneScope: dependencies.scopeResolver(
-                input.workspaceId,
-                Effect.sync(database)
-              ),
-            }
-          )
-          return workspaceJsonResponse(await response.json(), resolution, request, {
-            headers: { 'cache-control': 'no-store' },
-          })
-        },
-        catch: (cause) => new InstallationRouteProxyFailed({ cause }),
+      const authorization = yield* Effect.suspend(() => {
+        const program = dependencies.authorize(
+          resolution.principal,
+          permissions[operation],
+          input.workspaceId,
+          {
+            database,
+          }
+        )
+        return Effect.isEffect(program) ? program : settledStep(() => program)
       })
+      if (!authorization.allowed) return yield* Effect.fail(new InstallationRouteForbidden())
+      return yield* Effect.gen(function* () {
+        const proxy = dependencies.proxy
+        const execute = proxy
+          ? (...args: Parameters<Proxy>) => settledStep(() => proxy(...args))
+          : proxies[operation]
+        const response = yield* execute(
+          { installationId: input.installationId, userId: resolution.principal.userId },
+          inboundCorrelation(request),
+          {
+            resolveControlPlaneScope: dependencies.scopeResolver(
+              input.workspaceId,
+              Effect.sync(database)
+            ),
+          }
+        )
+        return workspaceJsonResponse(
+          yield* readHttpResponseJsonEffect(response),
+          resolution,
+          request,
+          {
+            headers: { 'cache-control': 'no-store' },
+          }
+        )
+      }).pipe(
+        Effect.mapError((cause) => new InstallationRouteProxyFailed({ cause })),
+        Effect.catchDefect((cause) => Effect.fail(new InstallationRouteProxyFailed({ cause })))
+      )
     })
   )
 }

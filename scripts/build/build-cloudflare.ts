@@ -1,52 +1,63 @@
-import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
+import { hostCommandEffect, type HostCommandOptions } from '../tooling/host-command.ts'
+import { hostSync, runHostEffect, runHostMain } from '../tooling/host-effect.ts'
 
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
-const webRoot = resolve(repositoryRoot, 'apps/web')
-
-function run(
-  args: readonly string[],
-  cwd?: string,
-  env: Readonly<Record<string, string | undefined>> = process.env
-): void {
-  const result = spawnSync('bun', args, { cwd, env, stdio: 'inherit' })
-  if (result.error) throw result.error
-  if (result.status !== 0) process.exit(result.status ?? 1)
+export interface CloudflareBuildOptions {
+  root?: string
+  env?: NodeJS.ProcessEnv
+  spawnProcess?: HostCommandOptions['spawnProcess']
+  signal?: AbortSignal
 }
 
-// Cloudflare Workers deployment build for the TanStack Start host.
-//
-// Frozen install + workspace dependency builds mirror the previous OpenNext
-// lane (the `orch:*` task graph covers every other lane, but the deploy
-// workflow invokes this script directly). `vite build` then produces the
-// Worker entry and client assets under apps/web/dist. The repository ships manifests only;
-// the spatial engine lives in the private agent-sim repo and is delivered
-// through the entitlement-gated engine remote, so this lane needs no asset
-// credentials.
-run(['install', '--frozen-lockfile'], repositoryRoot)
-
-// Only the workspace builds the bundle reads: Vite compiles the Solid packages from source.
-run(['run', 'build:web-bundle-deps'], repositoryRoot)
-
-// Stamp the deployment commit SHA into the bundle so the page can name its
-// release without a hosting provider (the old platform's commit-SHA variable
-// is gone). The client bundle reads it through the
-// build-time public-env allowlist (ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA; see
-// vite.config.ts and start/client-policy.mjs), and DEPLOY_GIT_COMMIT_SHA
-// remains available to the worker at runtime. An explicit value always
-// wins; when git is unavailable the variables stay unset and the page simply
-// names no release.
-if (!process.env.DEPLOY_GIT_COMMIT_SHA) {
-  const revision = spawnSync('git', ['rev-parse', 'HEAD'], {
-    cwd: repositoryRoot,
-    encoding: 'utf8',
+// The deploy workflow invokes this build directly. It installs the locked tree,
+// builds the workspace inputs, then emits the Worker and public client assets.
+export function buildCloudflareEffect({
+  root = repositoryRoot,
+  env = process.env,
+  spawnProcess,
+}: CloudflareBuildOptions = {}) {
+  return Effect.gen(function* () {
+    const childEnv = { ...env }
+    const run = (args: readonly string[], cwd = root) =>
+      hostCommandEffect('bun', args, { cwd, env: childEnv, spawnProcess })
+    for (const args of [
+      ['install', '--frozen-lockfile'],
+      ['run', 'build:web-bundle-deps'],
+    ]) {
+      const result = yield* run(args)
+      if (result.status !== 0) return result.status
+    }
+    // Explicit deployment identities win; a missing Git checkout simply leaves
+    // the optional release label unset, as in the previous build entrypoint.
+    if (!childEnv.DEPLOY_GIT_COMMIT_SHA) {
+      const revision = yield* hostCommandEffect('git', ['rev-parse', 'HEAD'], {
+        cwd: root,
+        env: childEnv,
+        capture: true,
+        spawnProcess,
+      }).pipe(Effect.orElseSucceed(() => ({ status: 1, stdout: '', stderr: '' })))
+      if (revision.status === 0 && revision.stdout.trim())
+        childEnv.DEPLOY_GIT_COMMIT_SHA = revision.stdout.trim()
+    }
+    if (childEnv.DEPLOY_GIT_COMMIT_SHA && !childEnv.ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA)
+      childEnv.ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA = childEnv.DEPLOY_GIT_COMMIT_SHA
+    const result = yield* run(['run', '--cwd', resolve(root, 'apps/web'), 'build'])
+    return result.status
   })
-  const sha = revision.error || revision.status !== 0 ? '' : revision.stdout.trim()
-  if (sha) process.env.DEPLOY_GIT_COMMIT_SHA = sha
 }
-if (process.env.DEPLOY_GIT_COMMIT_SHA && !process.env.ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA) {
-  process.env.ADEA_PUBLIC_DEPLOY_GIT_COMMIT_SHA = process.env.DEPLOY_GIT_COMMIT_SHA
+export const buildCloudflare = (options: CloudflareBuildOptions = {}) =>
+  runHostEffect(buildCloudflareEffect(options), options.signal)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runHostMain(
+    buildCloudflareEffect().pipe(
+      Effect.flatMap((code) =>
+        hostSync(() => {
+          process.exitCode = code
+        })
+      )
+    )
+  )
 }
-
-run(['run', '--cwd', webRoot, 'build'])

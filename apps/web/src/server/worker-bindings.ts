@@ -11,6 +11,8 @@
  */
 import type { PasswordHasherNamespace } from './password-hasher'
 import type { RelayNamespace } from './pi-device-relay'
+import { Data, Effect } from 'effect'
+import { runEffectPromise } from './effect/promise-boundary'
 
 export interface WorkerBindings {
   AUTH_HYPERDRIVE?: Pick<Hyperdrive, 'connectionString'>
@@ -56,7 +58,9 @@ function isSecretsStoreBinding(value: unknown): value is SecretsStoreBinding {
 /** Bound secret rotation staleness while avoiding a store read on every request. */
 export const SECRET_BINDING_CACHE_MS = 30_000
 
-export function createSecretBindingHydrator(now: () => number = Date.now) {
+class SecretBindingReadFailure extends Data.TaggedError('SecretBindingReadFailure')<{}> {}
+
+export function createSecretBindingHydratorEffect(now: () => number = Date.now) {
   // Only resolved configuration strings are shared. Request-owned I/O promises
   // must not be retained across Worker invocations. A new binding object gets a
   // new entry, and a rejected/expired read never falls back to a cached value.
@@ -67,34 +71,56 @@ export function createSecretBindingHydrator(now: () => number = Date.now) {
   // Latest-started read wins each binding's cache; latest-started hydration
   // wins each environment name, even if its binding object was replaced.
   // Only counters and resolved strings survive an invocation, never promises.
-  return async (env: unknown): Promise<void> => {
-    if (typeof env !== 'object' || env === null) return
-    await Promise.all(
-      Object.entries(env as Record<string, unknown>).map(async ([name, binding]) => {
-        if (!isSecretsStoreBinding(binding)) return
-        const current = ++generation
-        latestHydration.set(name, current)
-        try {
-          const cached = cache.get(binding)
-          if (cached && cached.expiresAt > now()) {
-            process.env[name] = cached.value
-            return
-          }
-          latestRead.set(binding, current)
-          const value = await binding.get()
-          if (typeof value !== 'string') throw new TypeError('Invalid secret binding result')
-          if (latestRead.get(binding) === current)
-            cache.set(binding, { value, expiresAt: now() + SECRET_BINDING_CACHE_MS })
-          if (latestHydration.get(name) === current) process.env[name] = value
-        } catch {
-          if (latestRead.get(binding) === current) cache.delete(binding)
-          if (latestHydration.get(name) === current) delete process.env[name]
-          // The consuming guard returns its existing "not configured" response;
-          // no store error or secret value enters a log or response.
-        }
-      })
-    )
-  }
+  return (env: unknown): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (typeof env !== 'object' || env === null) return Effect.void
+      return Effect.forEach(
+        Object.entries(env as Record<string, unknown>),
+        ([name, binding]) =>
+          Effect.suspend(() => {
+            if (!isSecretsStoreBinding(binding)) return Effect.void
+            const current = ++generation
+            latestHydration.set(name, current)
+            const invalidate = Effect.sync(() => {
+              if (latestRead.get(binding) === current) cache.delete(binding)
+              if (latestHydration.get(name) === current) delete process.env[name]
+            })
+            return Effect.gen(function* () {
+              const cached = cache.get(binding)
+              if (cached && cached.expiresAt > now()) {
+                process.env[name] = cached.value
+                return
+              }
+              latestRead.set(binding, current)
+              // Secrets Store has no abort port; its accepted read settles before this invocation closes.
+              const value = yield* Effect.uninterruptible(
+                Effect.tryPromise({
+                  try: () => binding.get(),
+                  catch: () => new SecretBindingReadFailure(),
+                })
+              )
+              if (typeof value !== 'string') return yield* new SecretBindingReadFailure()
+              if (latestRead.get(binding) === current)
+                cache.set(binding, { value, expiresAt: now() + SECRET_BINDING_CACHE_MS })
+              if (latestHydration.get(name) === current) process.env[name] = value
+            }).pipe(
+              // The consuming guard returns its existing "not configured" response;
+              // no store error or secret value enters a log or response.
+              Effect.onInterrupt(() => invalidate),
+              Effect.catch(() => invalidate),
+              Effect.catchDefect(() => invalidate)
+            )
+          }),
+        { concurrency: 'unbounded', discard: true }
+      )
+    })
 }
 
-export const hydrateSecretStoreBindings = createSecretBindingHydrator()
+export function createSecretBindingHydrator(now: () => number = Date.now) {
+  const hydrate = createSecretBindingHydratorEffect(now)
+  return (env: unknown): Promise<void> => runEffectPromise(hydrate(env))
+}
+
+export const hydrateSecretStoreBindingsEffect = createSecretBindingHydratorEffect()
+export const hydrateSecretStoreBindings = (env: unknown): Promise<void> =>
+  runEffectPromise(hydrateSecretStoreBindingsEffect(env))

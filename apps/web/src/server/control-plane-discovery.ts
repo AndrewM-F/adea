@@ -13,14 +13,13 @@ import type {
 import { Data, Effect } from 'effect'
 import {
   ControlPlaneProxyError,
-  controlPlanePromise,
-  controlPlaneRead,
   postControlPlane,
   readEnvelope,
-  scopedAdminCredential,
+  scopedAdminCredentialEffect,
   type AdminCorrelation,
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 type RegisteredRuntimeNode = Omit<ApiRuntimeNodeConnectionsResponse['node'], 'deviceOnline'>
 
@@ -55,189 +54,195 @@ function unavailable() {
 class RuntimeNodeUnregistered extends Data.TaggedError('RuntimeNodeUnregistered')<{}> {}
 
 /**
- * The node's runtime connections as an Effect. An unregistered node is the typed failure; a
- * cancelled request and any other fault are defects.
+ * Owns registration, credential and SDK discovery in the caller's Effect scope. Native DB and
+ * signing operations settle before interruption; the SDK HTTP operation receives its abort signal.
  */
-function listNodeRuntimeConnectionsEffect(
+export function listNodeRuntimeConnectionsEffect(
   input: Readonly<{ cursor?: string }>,
   correlation: AdminCorrelation,
   dependencies: RuntimeDiscoveryDependencies
-): Effect.Effect<ApiRuntimeNodeConnectionsResponse, RuntimeNodeUnregistered> {
-  return controlPlaneRead(
-    () => listNodeRuntimeConnectionsCore(input, correlation, dependencies),
-    (cause) =>
-      cause instanceof ControlPlaneProxyError && cause.code === 'workspace_unavailable'
-        ? new RuntimeNodeUnregistered()
-        : undefined
+): Effect.Effect<ApiRuntimeNodeConnectionsResponse> {
+  return Effect.gen(function* () {
+    throwIfRequestAborted(dependencies.requestSignal)
+    const registered = yield* settledStep(() => dependencies.readRegisteredNode()).pipe(
+      Effect.catchDefect((cause) =>
+        cause instanceof ControlPlaneProxyError && cause.code === 'workspace_unavailable'
+          ? Effect.fail(new RuntimeNodeUnregistered())
+          : Effect.die(cause)
+      )
+    )
+    if (!registered) return yield* Effect.fail(new RuntimeNodeUnregistered())
+    // Explicit projection: never forward public keys, trust metadata or future native fields.
+    const node = {
+      id: registered.id,
+      controlPlaneRuntimeNodeRefId: registered.controlPlaneRuntimeNodeRefId,
+      kind: registered.kind,
+      displayName: registered.displayName,
+      health: registered.health,
+      pairingState: registered.pairingState,
+      lastProofAt: registered.lastProofAt,
+      deviceOnline: runtimeNodeDeviceOnline(),
+    }
+    const controlPlaneReadiness = {
+      state: 'unknown',
+      dependency: runtimeConnectionDiscoveryUnknownDependencies.controlPlaneReadiness,
+    } as const
+    const now = dependencies.now()
+    const observedAt = new Date(now).toISOString()
+    return yield* Effect.gen(function* () {
+      throwIfRequestAborted(dependencies.requestSignal)
+      const credential = yield* scopedAdminCredentialEffect(['runtime:read'], dependencies)
+      const operation = 'runtime-connection.list'
+      // The SDK owns one native HTTP operation. Its timeout, request cancellation and
+      // owning fiber share the same abort signal, so interruption reaches the transport.
+      const data = (yield* Effect.promise((signal) => {
+        const requestSignal = dependencies.requestSignal
+          ? AbortSignal.any([dependencies.requestSignal, signal])
+          : signal
+        const fetchWithRequestSignal = ((requestInfo: RequestInfo | URL, init?: RequestInit) => {
+          throwIfRequestAborted(requestSignal)
+          const combined = init?.signal
+            ? AbortSignal.any([requestSignal, init.signal])
+            : requestSignal
+          return (dependencies.fetch ?? globalThis.fetch)(requestInfo, {
+            ...init,
+            signal: combined,
+          })
+        }) as typeof fetch
+        // postControlPlane validates this exact operation with the pinned public SDK.
+        return postControlPlane(
+          credential,
+          '/v1/runtime-connections/list',
+          readEnvelope(
+            credential,
+            correlation,
+            operation,
+            {
+              limit: 100,
+              runtimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
+              ...(input.cursor ? { cursor: input.cursor } : {}),
+            },
+            now
+          ),
+          { ...dependencies, fetch: fetchWithRequestSignal },
+          operation
+        )
+      })) as RuntimeConnectionListResponse['data']
+      // A fetch implementation can resolve at the same time cancellation
+      // arrives. Do not project that raced response into the caller's cache.
+      throwIfRequestAborted(dependencies.requestSignal)
+      const identities = new Set<string>()
+      const connections = data.runtimeConnections.map((model): ApiRuntimeConnection => {
+        if (
+          !model.node ||
+          model.node.runtimeNodeRefId !== node.controlPlaneRuntimeNodeRefId ||
+          model.node.location !== node.kind ||
+          identities.has(model.runtimeConnectionId)
+        )
+          throw unavailable()
+        identities.add(model.runtimeConnectionId)
+        return {
+          id: model.runtimeConnectionId,
+          runtimeDefinitionId: model.runtimeDefinitionId,
+          family: model.family,
+          connectionType: model.connectionType,
+          location: node.kind,
+          status: model.status,
+          node: {
+            runtimeNodeRefId: model.node.runtimeNodeRefId,
+            location: node.kind,
+            status: model.node.status,
+            health: model.node.health,
+            deviceOnline: runtimeNodeDeviceOnline(model.node.status),
+            observedAt: model.node.observedAt,
+          },
+          connection: {
+            status: model.connection.status,
+            health: model.connection.health,
+            availability: model.connection.availability,
+          },
+          freshness: effectiveFreshness(model.freshness, now, model.observedAt),
+          versions: {
+            adapter: model.versions.adapter,
+            driver: model.versions.driver,
+            harness: model.versions.harness,
+            ...(model.versions.protocol ? { protocol: model.versions.protocol } : {}),
+          },
+          capabilities: model.capabilities,
+          capabilityDetails: model.capabilityDetails.map((detail) => ({
+            name: detail.name,
+            support: detail.support,
+            ...(detail.limitations ? { limitations: detail.limitations } : {}),
+          })),
+          compatibility: {
+            state: model.compatibility.state,
+            limitations: model.compatibility.limitations,
+          },
+          access: {
+            localProjectGrant: {
+              required: model.access.localProjectGrant.required,
+              state: model.access.localProjectGrant.state,
+            },
+            entitlement: { state: model.access.entitlement.state },
+          },
+          eligibility: {
+            state: model.eligibility.state,
+            reasons: model.eligibility.reasons,
+            degradations: model.eligibility.degradations,
+            remediation: model.eligibility.remediation.map((item) => item.code),
+          },
+          transport: {
+            state: 'unknown',
+            dependency: runtimeConnectionDiscoveryUnknownDependencies.transport,
+          },
+          sessionOperations: {
+            state: 'unknown',
+            dependency: runtimeConnectionDiscoveryUnknownDependencies.sessionOperations,
+          },
+          observedAt: model.observedAt,
+          limitations: model.limitations,
+        }
+      })
+      return {
+        node,
+        observedAt,
+        discovery: { state: 'available' as const },
+        controlPlaneReadiness,
+        connections,
+        ...(data.page.nextCursor ? { nextCursor: data.page.nextCursor } : {}),
+      }
+    }).pipe(
+      Effect.catchDefect((error) =>
+        Effect.sync(() => {
+          throwIfRequestAborted(dependencies.requestSignal)
+          if (!(error instanceof ControlPlaneProxyError)) throw error
+          return {
+            node,
+            observedAt,
+            discovery: {
+              state: 'unavailable' as const,
+              code: 'CONTROL_PLANE_UNAVAILABLE' as const,
+            },
+            controlPlaneReadiness,
+            connections: [],
+          }
+        })
+      )
+    )
+  }).pipe(
+    Effect.catch(() =>
+      Effect.die(new ControlPlaneProxyError('workspace_unavailable', 'Workspace unavailable', 404))
+    )
   )
 }
 
-/** Lists one node's runtime connections; the Promise facade over the Effect read. */
+/** Lists one node's runtime connections; the native Promise compatibility boundary. */
 export function listNodeRuntimeConnections(
   input: Readonly<{ cursor?: string }>,
   correlation: AdminCorrelation,
   dependencies: RuntimeDiscoveryDependencies
 ): Promise<ApiRuntimeNodeConnectionsResponse> {
-  return controlPlanePromise(
-    listNodeRuntimeConnectionsEffect(input, correlation, dependencies),
-    () => new ControlPlaneProxyError('workspace_unavailable', 'Workspace unavailable', 404)
-  )
-}
-
-async function listNodeRuntimeConnectionsCore(
-  input: Readonly<{ cursor?: string }>,
-  correlation: AdminCorrelation,
-  dependencies: RuntimeDiscoveryDependencies
-): Promise<ApiRuntimeNodeConnectionsResponse> {
-  throwIfRequestAborted(dependencies.requestSignal)
-  const registered = await dependencies.readRegisteredNode()
-  if (!registered)
-    throw new ControlPlaneProxyError('workspace_unavailable', 'Workspace unavailable', 404)
-  // Explicit projection: never forward public keys, trust metadata or future native fields.
-  const node = {
-    id: registered.id,
-    controlPlaneRuntimeNodeRefId: registered.controlPlaneRuntimeNodeRefId,
-    kind: registered.kind,
-    displayName: registered.displayName,
-    health: registered.health,
-    pairingState: registered.pairingState,
-    lastProofAt: registered.lastProofAt,
-    deviceOnline: runtimeNodeDeviceOnline(),
-  }
-  const controlPlaneReadiness = {
-    state: 'unknown',
-    dependency: runtimeConnectionDiscoveryUnknownDependencies.controlPlaneReadiness,
-  } as const
-  const now = dependencies.now()
-  const observedAt = new Date(now).toISOString()
-  try {
-    throwIfRequestAborted(dependencies.requestSignal)
-    const credential = await scopedAdminCredential(['runtime:read'], dependencies)
-    const operation = 'runtime-connection.list'
-    const fetchWithRequestSignal = dependencies.requestSignal
-      ? (((requestInfo: RequestInfo | URL, init?: RequestInit) => {
-          throwIfRequestAborted(dependencies.requestSignal)
-          const signal = init?.signal
-            ? AbortSignal.any([dependencies.requestSignal!, init.signal])
-            : dependencies.requestSignal!
-          return (dependencies.fetch ?? globalThis.fetch)(requestInfo, { ...init, signal })
-        }) as typeof fetch)
-      : dependencies.fetch
-    const hopDependencies = dependencies.requestSignal
-      ? { ...dependencies, fetch: fetchWithRequestSignal! }
-      : dependencies
-    // postControlPlane validates this exact operation with the pinned public SDK.
-    const data = (await postControlPlane(
-      credential,
-      '/v1/runtime-connections/list',
-      readEnvelope(
-        credential,
-        correlation,
-        operation,
-        {
-          limit: 100,
-          runtimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
-          ...(input.cursor ? { cursor: input.cursor } : {}),
-        },
-        now
-      ),
-      hopDependencies,
-      operation
-    )) as RuntimeConnectionListResponse['data']
-    // A fetch implementation can resolve at the same time cancellation
-    // arrives. Do not project that raced response into the caller's cache.
-    throwIfRequestAborted(dependencies.requestSignal)
-    const identities = new Set<string>()
-    const connections = data.runtimeConnections.map((model): ApiRuntimeConnection => {
-      if (
-        !model.node ||
-        model.node.runtimeNodeRefId !== node.controlPlaneRuntimeNodeRefId ||
-        model.node.location !== node.kind ||
-        identities.has(model.runtimeConnectionId)
-      )
-        throw unavailable()
-      identities.add(model.runtimeConnectionId)
-      return {
-        id: model.runtimeConnectionId,
-        runtimeDefinitionId: model.runtimeDefinitionId,
-        family: model.family,
-        connectionType: model.connectionType,
-        location: node.kind,
-        status: model.status,
-        node: {
-          runtimeNodeRefId: model.node.runtimeNodeRefId,
-          location: node.kind,
-          status: model.node.status,
-          health: model.node.health,
-          deviceOnline: runtimeNodeDeviceOnline(model.node.status),
-          observedAt: model.node.observedAt,
-        },
-        connection: {
-          status: model.connection.status,
-          health: model.connection.health,
-          availability: model.connection.availability,
-        },
-        freshness: effectiveFreshness(model.freshness, now, model.observedAt),
-        versions: {
-          adapter: model.versions.adapter,
-          driver: model.versions.driver,
-          harness: model.versions.harness,
-          ...(model.versions.protocol ? { protocol: model.versions.protocol } : {}),
-        },
-        capabilities: model.capabilities,
-        capabilityDetails: model.capabilityDetails.map((detail) => ({
-          name: detail.name,
-          support: detail.support,
-          ...(detail.limitations ? { limitations: detail.limitations } : {}),
-        })),
-        compatibility: {
-          state: model.compatibility.state,
-          limitations: model.compatibility.limitations,
-        },
-        access: {
-          localProjectGrant: {
-            required: model.access.localProjectGrant.required,
-            state: model.access.localProjectGrant.state,
-          },
-          entitlement: { state: model.access.entitlement.state },
-        },
-        eligibility: {
-          state: model.eligibility.state,
-          reasons: model.eligibility.reasons,
-          degradations: model.eligibility.degradations,
-          remediation: model.eligibility.remediation.map((item) => item.code),
-        },
-        transport: {
-          state: 'unknown',
-          dependency: runtimeConnectionDiscoveryUnknownDependencies.transport,
-        },
-        sessionOperations: {
-          state: 'unknown',
-          dependency: runtimeConnectionDiscoveryUnknownDependencies.sessionOperations,
-        },
-        observedAt: model.observedAt,
-        limitations: model.limitations,
-      }
-    })
-    return {
-      node,
-      observedAt,
-      discovery: { state: 'available' },
-      controlPlaneReadiness,
-      connections,
-      ...(data.page.nextCursor ? { nextCursor: data.page.nextCursor } : {}),
-    }
-  } catch (error) {
-    throwIfRequestAborted(dependencies.requestSignal)
-    if (!(error instanceof ControlPlaneProxyError)) throw error
-    return {
-      node,
-      observedAt,
-      discovery: { state: 'unavailable', code: 'CONTROL_PLANE_UNAVAILABLE' },
-      controlPlaneReadiness,
-      connections: [],
-    }
-  }
+  return runEffectPromise(listNodeRuntimeConnectionsEffect(input, correlation, dependencies))
 }
 
 function effectiveFreshness(

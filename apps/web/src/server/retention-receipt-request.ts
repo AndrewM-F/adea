@@ -10,7 +10,7 @@ import { Effect } from 'effect'
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
 import { withDesktopWorkspaceCors } from './desktop-workspace'
-import { readBoundedJsonBody } from './bounded-request-body'
+import { readBoundedJsonEffect } from './bounded-request-body'
 import { runWriteRequest } from './effect/boundary'
 import {
   routeFailureResponse,
@@ -103,7 +103,8 @@ export function handleRuntimeNodeRetentionReceipt(
         }
         if (!isUuid(params.workspaceId) || !isUuid(params.runtimeNodeId))
           return yield* Effect.fail(unavailable())
-        const value = yield* Effect.promise(() => readBoundedJsonBody(request, RECEIPT_BODY_LIMIT))
+        const read = yield* readBoundedJsonEffect(request, RECEIPT_BODY_LIMIT)
+        const value = read.ok ? read.value : null
         if (value === null) return yield* Effect.fail(invalidRequest())
         const database = yield* (yield* RequestDatabase).client
         return yield* Effect.tryPromise({

@@ -23,7 +23,7 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 import { Effect } from 'effect'
 
 import { runRequest, runWriteRequest } from './effect/boundary'
-import { readBoundedJson } from './bounded-request-body'
+import { readBoundedJsonEffect } from './bounded-request-body'
 import { isConversationUuid } from './conversation-request'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
@@ -153,7 +153,7 @@ export function portableImportEffect(
   return Effect.gen(function* () {
     const allowed = yield* Effect.promise(() => mayCreateWorkspace(resolution.principal))
     if (!allowed) return yield* new WorkspaceRouteUnavailable()
-    const read = yield* Effect.promise(() => readBoundedJson(request, PORTABLE_API_MAX_BYTES))
+    const read = yield* readBoundedJsonEffect(request, PORTABLE_API_MAX_BYTES)
     if (!read.ok)
       return yield* read.reason === 'too_large'
         ? new WorkspaceRoutePortableTooLarge({ maxBytes: PORTABLE_API_MAX_BYTES })

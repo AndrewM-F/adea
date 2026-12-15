@@ -1,62 +1,100 @@
-import { cp, mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../../tooling/host-effect.ts'
 
-// Stages the public scene manifests (tracked in
-// packages/spatial/data, mirrored from the private agent-sim
-// engine) into the ignored Next public-assets directory.
-//
-// The engine (models, textures, audio, runtime catalogs) lives in the
-// private agent-sim repo and is never synced here: this step emits manifests
-// only, so plain checkouts, CI lanes, and public builds stay green without
-// credentials. The entitlement-gated engine remote resolves these same-origin
-// manifest URLs at runtime (see @adea-ai/spatial manifests).
-
-const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)))
-const publicAssets = resolve(repoRoot, 'apps/web/public/assets')
-const webRoot = resolve(repoRoot, 'apps/web')
-// Build into a staging directory and swap it over the live tree with one
-// rename(2). Staging MUST live outside apps/web/public: the desktop vite
-// build sets publicDir to ../web/public and walks it recursively while the
-// web build syncs, so a staging sibling inside public/ gets enumerated and
-// then renamed away mid-copy (ENOENT). A same-directory rename is atomic,
-// so concurrent readers only ever resolve public/assets to a complete old
-// or complete new tree and never observe the staging names at all.
-const stagingAssets = resolve(webRoot, `.assets.staging-${process.pid}`)
-const backupAssets = resolve(webRoot, `.assets.backup-${process.pid}`)
-
-// Reap staging/backup droppings orphaned by previously interrupted runs.
-for (const entry of await readdir(webRoot).catch((): string[] => [])) {
-  if (/^\.assets\.(staging|backup)-\d+$/.test(entry)) {
-    await rm(resolve(webRoot, entry), { recursive: true, force: true })
-  }
-}
-
-const protocolData = resolve(repoRoot, 'packages/spatial/data')
-
-await rm(stagingAssets, { recursive: true, force: true })
-await mkdir(stagingAssets, { recursive: true })
-
-const scenes: readonly (readonly [string, string])[] = [
+const repositoryRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)))
+const scenes = [
   ['hq-home', 'home'],
   ['hq-work', 'work'],
-]
-for (const [scene, assetDirectory] of scenes) {
-  await cp(resolve(protocolData, assetDirectory), resolve(stagingAssets, 'worlds', scene), {
-    recursive: true,
-    force: true,
-  })
+] as const
+const missing = (failure: HostOperationFailure) =>
+  typeof failure.original === 'object' &&
+  failure.original !== null &&
+  'code' in failure.original &&
+  failure.original.code === 'ENOENT'
+export interface SyncAssetsOptions {
+  root?: string
+  signal?: AbortSignal
+  renamePath?: typeof rename
+  copyDirectory?: typeof cp
 }
 
-// Swap the complete staging tree over the live one. Readers concurrent with
-// the sync only ever observe a complete tree (old or new).
-await rm(backupAssets, { recursive: true, force: true })
-try {
-  await rename(publicAssets, backupAssets)
-} catch (error) {
-  if ((error as { code?: string }).code !== 'ENOENT') throw error
+// Only public manifests are copied. A private, scoped staging directory sits
+// outside public/, where simultaneous web/desktop builds cannot enumerate it.
+export function syncAssetsEffect({
+  root = repositoryRoot,
+  renamePath = rename,
+  copyDirectory = cp,
+}: SyncAssetsOptions = {}) {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const webRoot = resolve(root, 'apps/web')
+      const publicAssets = resolve(webRoot, 'public/assets')
+      const protocolData = resolve(root, 'packages/spatial/data')
+      const owner = yield* Effect.acquireRelease(
+        hostNative(() => mkdtemp(resolve(webRoot, '.assets.sync-'))).pipe(
+          Effect.map((directory) => ({ directory, preserveBackup: false }))
+        ),
+        (owned) =>
+          owned.preserveBackup
+            ? Effect.void
+            : Effect.promise(() => rm(owned.directory, { recursive: true, force: true }))
+      )
+      const ownedRoot = owner.directory
+      const staging = resolve(ownedRoot, 'staged')
+      const backup = resolve(ownedRoot, 'previous')
+      yield* hostNative(() => mkdir(staging))
+      yield* Effect.forEach(
+        scenes,
+        ([scene, directory]) =>
+          hostNative(() =>
+            copyDirectory(resolve(protocolData, directory), resolve(staging, 'worlds', scene), {
+              recursive: true,
+              force: true,
+            })
+          ),
+        { discard: true }
+      )
+      // Keep the replacement and rollback indivisible with respect to interruption.
+      // Never reap another live build's staging tree or overwrite its publication.
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const hadPrevious = yield* hostNative(() => renamePath(publicAssets, backup)).pipe(
+            Effect.as(true),
+            Effect.catchIf(missing, () => Effect.succeed(false))
+          )
+          owner.preserveBackup = hadPrevious
+          yield* hostNative(() => renamePath(staging, publicAssets)).pipe(
+            Effect.catch((error) =>
+              (hadPrevious
+                ? Effect.gen(function* () {
+                    const current = yield* hostNative(() => lstat(publicAssets)).pipe(
+                      Effect.catchIf(missing, () => Effect.succeed(undefined))
+                    )
+                    if (current) return
+                    yield* hostNative(() => renamePath(backup, publicAssets))
+                    owner.preserveBackup = false
+                  }).pipe(Effect.orElseSucceed(() => undefined))
+                : Effect.void
+              ).pipe(Effect.andThen(Effect.fail(error)))
+            )
+          )
+          owner.preserveBackup = false
+        })
+      )
+      yield* hostSync(() => console.log(`Synced HQ scene manifests to ${publicAssets}`))
+    })
+  )
 }
-await rename(stagingAssets, publicAssets)
-await rm(backupAssets, { recursive: true, force: true })
-
-console.log(`Synced HQ scene manifests to ${publicAssets}`)
+export const syncAssets = (options: SyncAssetsOptions = {}) =>
+  runHostEffect(syncAssetsEffect(options), options.signal)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await runHostMain(syncAssetsEffect())

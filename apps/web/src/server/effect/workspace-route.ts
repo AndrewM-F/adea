@@ -2,16 +2,20 @@ import 'server-only'
 
 import { resolveDesktopSessionWithMembershipAndScope } from '@adea-ai/db'
 import { parseWorkspaceId } from '@adea-ai/types'
-import { Effect } from 'effect'
+import { Cause, Effect } from 'effect'
 
 import type { DesktopSessionRead } from '../desktop-auth'
 import { desktopSessionCompanion } from '../desktop-session-companion'
 import { isUuidV1ToV8 } from '../uuid-input'
 import type { WorkspaceMembership } from '../workspace-authorization'
 import type { WorkspacePrincipalResolution } from '../workspace-principal'
-import { settledStep } from './boundary'
+import { effectFailure } from './promise-boundary'
 import { requestDatabaseClient } from './database'
-import { RequestAuthority } from './request-authority'
+import {
+  RequestAuthority,
+  requestAuthorizationEffect,
+  requestPrincipalEffect,
+} from './request-authority'
 import {
   type CommandFailureTable,
   routeFailureResponse,
@@ -59,12 +63,10 @@ export const resolveWorkspaceRoutePrincipal = (
   Effect.gen(function* () {
     const authority = yield* RequestAuthority
     const database = yield* requestDatabaseClient
-    const resolution = yield* settledStep(() =>
-      authority.resolvePrincipal(request, {
-        database,
-        ...(desktopSessionRead ? { desktopSessionRead } : {}),
-      })
-    )
+    const resolution = yield* requestPrincipalEffect(authority, request, {
+      database,
+      ...(desktopSessionRead ? { desktopSessionRead } : {}),
+    })
     if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     return resolution
   })
@@ -85,11 +87,15 @@ export const authorizeWorkspaceRoute = (
     // The route edge: a path id becomes a WorkspaceId here, before any authority check. An empty
     // id is no workspace, so it is the same unavailable answer a denied id gets.
     if (workspaceId.length === 0) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-    const decision = yield* Effect.promise(() =>
-      authority.authorize(resolution.principal, permission, parseWorkspaceId(workspaceId), {
+    const decision = yield* requestAuthorizationEffect(
+      authority,
+      resolution.principal,
+      permission,
+      parseWorkspaceId(workspaceId),
+      {
         database,
         ...(membership !== undefined ? { membership } : {}),
-      })
+      }
     )
     if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
   })
@@ -144,3 +150,16 @@ export const workspaceRouteCommandStep = <A>(
     try: async () => await run(),
     catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
   })
+
+/** Native owned commands use the same failure mapping without starting a nested Promise runtime. */
+export const workspaceRouteCommandEffect = <A, R>(
+  resolution: WorkspacePrincipalResolution,
+  program: Effect.Effect<A, never, R>
+) =>
+  program.pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause)
+        ? Effect.failCause(cause)
+        : Effect.fail(new WorkspaceRouteCommandFailed({ cause: effectFailure(cause), resolution }))
+    )
+  )

@@ -1,13 +1,15 @@
 import 'server-only'
 
 import type { AgentHqDatabase } from '@adea-ai/db'
+import { Effect } from 'effect'
+import { runEffectPromise } from './effect/promise-boundary'
 
 import { readAuthConnectionString } from './effect/auth-database'
 import type { DesktopSessionRead } from './desktop-auth'
 import type { RuntimeEnvironment } from './effect/runtime-config'
 import type { EntryAccessDependencies } from './workspace-entry-access'
 import {
-  resolveWorkspacePrincipal,
+  resolveWorkspacePrincipalEffect,
   type WorkspacePrincipalDependencies,
   type WorkspacePrincipalResolution,
 } from './workspace-principal'
@@ -32,7 +34,7 @@ function productionWorkspacePrincipalDependencies(
 }
 
 /** The principal of a request, with the production dependencies provided at the edge. */
-export function resolveWorkspacePrincipalAtEdge(
+export function resolveWorkspacePrincipalAtEdgeEffect(
   request: Request,
   options: Readonly<{
     createTemporary?: boolean
@@ -40,8 +42,8 @@ export function resolveWorkspacePrincipalAtEdge(
     desktopSessionRead?: DesktopSessionRead
     environment: RuntimeEnvironment
   }>
-): Promise<WorkspacePrincipalResolution | null> {
-  return resolveWorkspacePrincipal(request, {
+): Effect.Effect<WorkspacePrincipalResolution | null> {
+  return resolveWorkspacePrincipalEffect(request, {
     createTemporary: options.createTemporary,
     desktopSessionRead: options.desktopSessionRead,
     dependencies: productionWorkspacePrincipalDependencies({
@@ -49,6 +51,12 @@ export function resolveWorkspacePrincipalAtEdge(
       environment: options.environment,
     }),
   })
+}
+
+export function resolveWorkspacePrincipalAtEdge(
+  ...args: Parameters<typeof resolveWorkspacePrincipalAtEdgeEffect>
+): Promise<WorkspacePrincipalResolution | null> {
+  return runEffectPromise(resolveWorkspacePrincipalAtEdgeEffect(...args))
 }
 
 /** The entry access dependencies at the Worker entry and the entry route, read at the edge. */

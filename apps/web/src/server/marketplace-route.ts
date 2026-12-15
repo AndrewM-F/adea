@@ -6,7 +6,7 @@ import { Data, Effect } from 'effect'
 
 import { guardDesktopWorkspaceRequest, withDesktopWorkspaceCors } from './desktop-workspace'
 import { MarketplaceProxyError } from './marketplace-proxy'
-import { readJsonRequest } from './bounded-request-body'
+import { readJsonRequestEffect } from './bounded-request-body'
 import { workspaceUnavailableResponse } from './workspace-response'
 
 /** A non-array object, for reading untrusted request JSON. */
@@ -93,7 +93,4 @@ export const guardMarketplaceRoute = (request: Request) =>
 
 /** A JSON body the route reads; an unreadable one is the route's invalid request. */
 export const readMarketplaceJson = (request: Request) =>
-  Effect.tryPromise({
-    try: () => readJsonRequest(request),
-    catch: () => new MarketplaceRouteInvalidRequest(),
-  })
+  readJsonRequestEffect(request).pipe(Effect.mapError(() => new MarketplaceRouteInvalidRequest()))

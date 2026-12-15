@@ -1,12 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-import { Cause, Data, Effect, Exit, Option } from 'effect'
+import { Data, Effect, Result } from 'effect'
 
 import { RuntimeConfig, runtimeConfigLayer } from './effect/runtime-config'
+import { runEffectPromise } from './effect/promise-boundary'
+import { readHttpResponseJsonEffect, scopedHttpResponse } from './effect/http-response'
 
 import {
   CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
-  controlPlaneCredential,
+  controlPlaneCredentialEffect,
   type ControlPlaneCredential,
   type ControlPlaneScopeIds,
   type ControlPlaneServiceScope,
@@ -124,7 +126,7 @@ export function catalogIfNoneMatch(request: Request | undefined): string | undef
     : undefined
 }
 
-export async function proxyMarketplaceCatalog(
+export function proxyMarketplaceCatalogEffect(
   input: Readonly<
     {
       workspaceId: string
@@ -136,46 +138,48 @@ export async function proxyMarketplaceCatalog(
   >,
   inbound: InboundCorrelation = {},
   dependencies: MarketplaceProxyDependencies = {}
-): Promise<Response> {
-  const credential = await marketplaceCredential('marketplace:read', dependencies)
-  const requestId = inbound.requestId ?? identifier('req')
-  const traceId = inbound.traceId ?? identifier('trc')
-  return proxyControlPlane(
-    credential,
-    '/v1/marketplace/catalog',
-    {
-      caller: { servicePrincipalId },
-      contractVersion,
-      correlation: { traceId },
-      operation: 'marketplace.catalog.read',
-      // Control Plane scopes every marketplace identity to the authenticated
-      // service workspace: the caller's Adea workspace id never crosses
-      // this boundary, and an identity outside the envelope workspace is
-      // rejected before any catalog read.
-      // A Control Plane that does not know `knownCatalogId` ignores it and
-      // answers in full. The cursor and limit page installations on a Control
-      // Plane before `installations/list`; a later one ignores them.
-      parameters: {
-        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-        ...(input.limit === undefined ? {} : { limit: input.limit }),
-        ...(input.knownCatalogId === undefined ? {} : { knownCatalogId: input.knownCatalogId }),
-        workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
+): Effect.Effect<Response, MarketplaceProxyError> {
+  return Effect.gen(function* () {
+    const credential = yield* marketplaceCredentialEffect('marketplace:read', dependencies)
+    const requestId = inbound.requestId ?? identifier('req')
+    const traceId = inbound.traceId ?? identifier('trc')
+    return yield* proxyControlPlaneEffect(
+      credential,
+      '/v1/marketplace/catalog',
+      {
+        caller: { servicePrincipalId },
+        contractVersion,
+        correlation: { traceId },
+        operation: 'marketplace.catalog.read',
+        // Control Plane scopes every marketplace identity to the authenticated
+        // service workspace: the caller's Adea workspace id never crosses
+        // this boundary, and an identity outside the envelope workspace is
+        // rejected before any catalog read.
+        // A Control Plane that does not know `knownCatalogId` ignores it and
+        // answers in full. The cursor and limit page installations on a Control
+        // Plane before `installations/list`; a later one ignores them.
+        parameters: {
+          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+          ...(input.limit === undefined ? {} : { limit: input.limit }),
+          ...(input.knownCatalogId === undefined ? {} : { knownCatalogId: input.knownCatalogId }),
+          workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
+        },
+        requestId,
+        requestedAt: new Date().toISOString(),
+        workspaceId: credential.workspaceId,
       },
       requestId,
-      requestedAt: new Date().toISOString(),
-      workspaceId: credential.workspaceId,
-    },
-    requestId,
-    // The catalog is tens of megabytes; buffer-free streaming keeps the
-    // worker under Cloudflare's resource limits. The Control Plane tags each
-    // answer with a weak ETag and answers a matching `If-None-Match` with an
-    // empty 304, which passes through.
-    {
-      streamThrough: true,
-      forwardsContentEncoding: dependencies.forwardsContentEncoding ?? runsOnWorkers(),
-      ...(input.ifNoneMatch === undefined ? {} : { ifNoneMatch: input.ifNoneMatch }),
-    }
-  )
+      // The catalog is tens of megabytes; buffer-free streaming keeps the
+      // worker under Cloudflare's resource limits. The Control Plane tags each
+      // answer with a weak ETag and answers a matching `If-None-Match` with an
+      // empty 304, which passes through.
+      {
+        streamThrough: true,
+        forwardsContentEncoding: dependencies.forwardsContentEncoding ?? runsOnWorkers(),
+        ...(input.ifNoneMatch === undefined ? {} : { ifNoneMatch: input.ifNoneMatch }),
+      }
+    )
+  })
 }
 
 /**
@@ -183,37 +187,39 @@ export async function proxyMarketplaceCatalog(
  * (`marketplace.installation.list`). A Control Plane before this read answers
  * 404, which the caller takes as "page the catalog read instead".
  */
-export async function proxyMarketplaceInstallations(
+export function proxyMarketplaceInstallationsEffect(
   input: Readonly<{ workspaceId: string; userId: string } & MarketplaceInstallationsPage>,
   inbound: InboundCorrelation = {},
   dependencies: MarketplaceProxyDependencies = {}
-): Promise<Response> {
-  const credential = await marketplaceCredential('marketplace:read', dependencies)
-  const requestId = inbound.requestId ?? identifier('req')
-  const traceId = inbound.traceId ?? identifier('trc')
-  return proxyControlPlane(
-    credential,
-    '/v1/marketplace/installations/list',
-    {
-      caller: { servicePrincipalId },
-      contractVersion,
-      correlation: { traceId },
-      operation: 'marketplace.installation.list',
-      // As for the catalog: the identity names the authenticated scope.
-      parameters: {
-        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-        ...(input.limit === undefined ? {} : { limit: input.limit }),
-        workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
+): Effect.Effect<Response, MarketplaceProxyError> {
+  return Effect.gen(function* () {
+    const credential = yield* marketplaceCredentialEffect('marketplace:read', dependencies)
+    const requestId = inbound.requestId ?? identifier('req')
+    const traceId = inbound.traceId ?? identifier('trc')
+    return yield* proxyControlPlaneEffect(
+      credential,
+      '/v1/marketplace/installations/list',
+      {
+        caller: { servicePrincipalId },
+        contractVersion,
+        correlation: { traceId },
+        operation: 'marketplace.installation.list',
+        // As for the catalog: the identity names the authenticated scope.
+        parameters: {
+          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+          ...(input.limit === undefined ? {} : { limit: input.limit }),
+          workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
+        },
+        requestId,
+        requestedAt: new Date().toISOString(),
+        workspaceId: credential.workspaceId,
       },
-      requestId,
-      requestedAt: new Date().toISOString(),
-      workspaceId: credential.workspaceId,
-    },
-    requestId
-  )
+      requestId
+    )
+  })
 }
 
-export async function proxyMarketplaceInstall(
+export function proxyMarketplaceInstallEffect(
   input: Readonly<{
     canonicalContentDigest: string
     idempotencyKey: string
@@ -225,56 +231,58 @@ export async function proxyMarketplaceInstall(
   }>,
   inbound: InboundCorrelation = {},
   dependencies: MarketplaceProxyDependencies = {}
-): Promise<Response> {
-  const credential = await marketplaceCredential('marketplace:install', dependencies)
-  const requestId = inbound.requestId ?? identifier('req')
-  const traceId = inbound.traceId ?? identifier('trc')
-  const commandId = identifier('cmd')
-  // Installations are tracked under the authenticated scope, so the identity
-  // in the payload names the same workspace as the envelope. The Control
-  // Plane keys idempotency by (envelope workspace, key), so a scoped request
-  // already replays only within its own workspace.
-  const payload = {
-    ...input,
-    workspaceIdentity: {
-      userId: input.workspaceIdentity.userId,
-      workspaceId: credential.workspaceId,
-    },
-  }
-  // The Control Plane never replays an uninstalled installation: a reinstall
-  // needs a new idempotency key. The client key is deterministic, so each
-  // uninstall/reinstall cycle moves to the next derived key. Every probe is
-  // itself idempotent, so a retried reinstall still lands on the same
-  // installation.
-  for (let generation = 0; ; generation += 1) {
-    try {
-      return await proxyControlPlane(
-        credential,
-        '/v1/marketplace/install',
-        {
-          caller: { servicePrincipalId },
-          commandId: generation === 0 ? commandId : identifier('cmd'),
-          contractVersion,
-          correlation: { traceId },
-          idempotencyKey: reinstallIdempotencyKey(input.idempotencyKey, generation),
-          issuedAt: new Date().toISOString(),
-          operation: 'marketplace.install.request',
-          payload,
-          payloadHash: sha256(canonicalJson(payload)),
-          requestId,
-          workspaceId: credential.workspaceId,
-        },
-        requestId
+): Effect.Effect<Response, MarketplaceProxyError> {
+  return Effect.gen(function* () {
+    const credential = yield* marketplaceCredentialEffect('marketplace:install', dependencies)
+    const requestId = inbound.requestId ?? identifier('req')
+    const traceId = inbound.traceId ?? identifier('trc')
+    const commandId = identifier('cmd')
+    // Installations are tracked under the authenticated scope, so the identity
+    // in the payload names the same workspace as the envelope. The Control
+    // Plane keys idempotency by (envelope workspace, key), so a scoped request
+    // already replays only within its own workspace.
+    const payload = {
+      ...input,
+      workspaceIdentity: {
+        userId: input.workspaceIdentity.userId,
+        workspaceId: credential.workspaceId,
+      },
+    }
+    // The Control Plane never replays an uninstalled installation: a reinstall
+    // needs a new idempotency key. The client key is deterministic, so each
+    // uninstall/reinstall cycle moves to the next derived key. Every probe is
+    // itself idempotent, so a retried reinstall still lands on the same
+    // installation.
+    for (let generation = 0; ; generation += 1) {
+      const result = yield* Effect.result(
+        proxyControlPlaneEffect(
+          credential,
+          '/v1/marketplace/install',
+          {
+            caller: { servicePrincipalId },
+            commandId: generation === 0 ? commandId : identifier('cmd'),
+            contractVersion,
+            correlation: { traceId },
+            idempotencyKey: reinstallIdempotencyKey(input.idempotencyKey, generation),
+            issuedAt: new Date().toISOString(),
+            operation: 'marketplace.install.request',
+            payload,
+            payloadHash: sha256(canonicalJson(payload)),
+            requestId,
+            workspaceId: credential.workspaceId,
+          },
+          requestId
+        )
       )
-    } catch (error) {
+      if (Result.isSuccess(result)) return result.success
+      const error = result.failure
       if (
-        !(error instanceof MarketplaceProxyError) ||
         error.upstreamCode !== 'MARKETPLACE_INSTALLATION_UNINSTALLED' ||
         generation + 1 >= MAX_REINSTALL_GENERATIONS
       )
-        throw error
+        return yield* Effect.fail(error)
     }
-  }
+  })
 }
 
 /** Bounds the reinstall probe; each step is one Control Plane round trip. */
@@ -291,101 +299,111 @@ export function reinstallIdempotencyKey(key: string, generation: number): string
 /** The Control Plane installation handle grammar (`ins_…`). */
 export const MARKETPLACE_INSTALLATION_ID_PATTERN = /^ins_[a-z0-9]{1,124}$/u
 
-export async function proxyMarketplaceInstallationGet(
+export function proxyMarketplaceInstallationGetEffect(
   input: Readonly<{ installationId: string; userId: string }>,
   inbound: InboundCorrelation = {},
   dependencies: MarketplaceProxyDependencies = {}
-): Promise<Response> {
-  if (!MARKETPLACE_INSTALLATION_ID_PATTERN.test(input.installationId))
-    throw new MarketplaceProxyError(
-      'MARKETPLACE_REQUEST_REJECTED',
-      'Invalid marketplace installation',
-      400
-    )
-  const credential = await marketplaceCredential('marketplace:read', dependencies)
-  const requestId = inbound.requestId ?? identifier('req')
-  const traceId = inbound.traceId ?? identifier('trc')
-  return proxyControlPlane(
-    credential,
-    '/v1/marketplace/installations/get',
-    {
-      caller: { servicePrincipalId },
-      contractVersion,
-      correlation: { traceId },
-      operation: 'marketplace.installation.get',
-      // As for the catalog: the identity names the authenticated scope, so a
-      // workspace can only ever read its own installations.
-      parameters: {
-        installationId: input.installationId,
-        workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
+): Effect.Effect<Response, MarketplaceProxyError> {
+  return Effect.gen(function* () {
+    if (!MARKETPLACE_INSTALLATION_ID_PATTERN.test(input.installationId))
+      return yield* Effect.fail(
+        new MarketplaceProxyError(
+          'MARKETPLACE_REQUEST_REJECTED',
+          'Invalid marketplace installation',
+          400
+        )
+      )
+    const credential = yield* marketplaceCredentialEffect('marketplace:read', dependencies)
+    const requestId = inbound.requestId ?? identifier('req')
+    const traceId = inbound.traceId ?? identifier('trc')
+    return yield* proxyControlPlaneEffect(
+      credential,
+      '/v1/marketplace/installations/get',
+      {
+        caller: { servicePrincipalId },
+        contractVersion,
+        correlation: { traceId },
+        operation: 'marketplace.installation.get',
+        // As for the catalog: the identity names the authenticated scope, so a
+        // workspace can only ever read its own installations.
+        parameters: {
+          installationId: input.installationId,
+          workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
+        },
+        requestId,
+        requestedAt: new Date().toISOString(),
+        workspaceId: credential.workspaceId,
       },
-      requestId,
-      requestedAt: new Date().toISOString(),
-      workspaceId: credential.workspaceId,
-    },
-    requestId
-  )
+      requestId
+    )
+  })
 }
 
-export async function proxyMarketplaceUninstall(
+export function proxyMarketplaceUninstallEffect(
   input: Readonly<{ installationId: string; userId: string }>,
   inbound: InboundCorrelation = {},
   dependencies: MarketplaceProxyDependencies = {}
-): Promise<Response> {
-  if (!MARKETPLACE_INSTALLATION_ID_PATTERN.test(input.installationId))
-    throw new MarketplaceProxyError(
-      'MARKETPLACE_REQUEST_REJECTED',
-      'Invalid marketplace installation',
-      400
+): Effect.Effect<Response, MarketplaceProxyError> {
+  return Effect.gen(function* () {
+    if (!MARKETPLACE_INSTALLATION_ID_PATTERN.test(input.installationId))
+      return yield* Effect.fail(
+        new MarketplaceProxyError(
+          'MARKETPLACE_REQUEST_REJECTED',
+          'Invalid marketplace installation',
+          400
+        )
+      )
+    const credential = yield* marketplaceCredentialEffect('marketplace:uninstall', dependencies)
+    const requestId = inbound.requestId ?? identifier('req')
+    const traceId = inbound.traceId ?? identifier('trc')
+    const payload = {
+      installationId: input.installationId,
+      workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
+    }
+    // Uninstall is terminal, so one key per (scope, installation, user) is
+    // enough: a retry replays the original transition, and a second user's
+    // uninstall of the same installation reports it as already uninstalled.
+    // The Control Plane keys idempotency by (envelope workspace, key).
+    const idempotencyKey = `marketplace-uninstall:${sha256(canonicalJson(payload))}`
+    return yield* proxyControlPlaneEffect(
+      credential,
+      '/v1/marketplace/installations/uninstall',
+      {
+        caller: { servicePrincipalId },
+        commandId: identifier('cmd'),
+        contractVersion,
+        correlation: { traceId },
+        idempotencyKey,
+        issuedAt: new Date().toISOString(),
+        operation: 'marketplace.installation.uninstall',
+        payload,
+        payloadHash: sha256(canonicalJson(payload)),
+        requestId,
+        workspaceId: credential.workspaceId,
+      },
+      requestId
     )
-  const credential = await marketplaceCredential('marketplace:uninstall', dependencies)
-  const requestId = inbound.requestId ?? identifier('req')
-  const traceId = inbound.traceId ?? identifier('trc')
-  const payload = {
-    installationId: input.installationId,
-    workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
-  }
-  // Uninstall is terminal, so one key per (scope, installation, user) is
-  // enough: a retry replays the original transition, and a second user's
-  // uninstall of the same installation reports it as already uninstalled.
-  // The Control Plane keys idempotency by (envelope workspace, key).
-  const idempotencyKey = `marketplace-uninstall:${sha256(canonicalJson(payload))}`
-  return proxyControlPlane(
-    credential,
-    '/v1/marketplace/installations/uninstall',
-    {
-      caller: { servicePrincipalId },
-      commandId: identifier('cmd'),
-      contractVersion,
-      correlation: { traceId },
-      idempotencyKey,
-      issuedAt: new Date().toISOString(),
-      operation: 'marketplace.installation.uninstall',
-      payload,
-      payloadHash: sha256(canonicalJson(payload)),
-      requestId,
-      workspaceId: credential.workspaceId,
-    },
-    requestId
-  )
+  })
 }
 
 /**
  * The credential for one marketplace hop: a per-request signed JWT for the
  * active workspace's mapped scope. Without one the hop fails closed.
  */
-async function marketplaceCredential(
+function marketplaceCredentialEffect(
   scope: ControlPlaneServiceScope,
   dependencies: MarketplaceProxyDependencies
-): Promise<ControlPlaneCredential> {
-  try {
-    return await controlPlaneCredential({
-      resolveScope: dependencies.resolveControlPlaneScope,
-      scopes: [scope],
-    })
-  } catch {
-    throw new MarketplaceProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is not configured')
-  }
+): Effect.Effect<ControlPlaneCredential, MarketplaceProxyError> {
+  return controlPlaneCredentialEffect({
+    resolveScope: dependencies.resolveControlPlaneScope,
+    scopes: [scope],
+  }).pipe(
+    Effect.catchDefect(() =>
+      Effect.fail(
+        new MarketplaceProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is not configured')
+      )
+    )
+  )
 }
 
 /** One Control Plane hop's options: how the answer is read, and the caller's cache validator. */
@@ -425,21 +443,21 @@ function controlPlaneHop(
   requestId: string,
   options: HopOptions = {}
 ): Effect.Effect<Response, MarketplaceHopFailure, RuntimeConfig> {
-  return Effect.gen(function* () {
-    const { environment } = yield* RuntimeConfig
-    const origin = environment.CONTROL_PLANE_ORIGIN?.trim()
-    const token = credential.token
-    if (!origin || !token) return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
-    const url = yield* Effect.try({
-      try: () => new URL(path, origin.endsWith('/') ? origin : `${origin}/`),
-      catch: () => new MarketplaceControlPlaneNotConfigured(),
-    })
-    if (url.protocol !== 'https:' && environment.NODE_ENV === 'production')
-      return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
-    const unavailable = () =>
-      new MarketplaceControlPlaneUnavailable({ message: 'Control Plane is unavailable' })
-    const response = yield* Effect.tryPromise({
-      try: () =>
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const { environment } = yield* RuntimeConfig
+      const origin = environment.CONTROL_PLANE_ORIGIN?.trim()
+      const token = credential.token
+      if (!origin || !token) return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
+      const url = yield* Effect.try({
+        try: () => new URL(path, origin.endsWith('/') ? origin : `${origin}/`),
+        catch: () => new MarketplaceControlPlaneNotConfigured(),
+      })
+      if (url.protocol !== 'https:' && environment.NODE_ENV === 'production')
+        return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
+      const unavailable = () =>
+        new MarketplaceControlPlaneUnavailable({ message: 'Control Plane is unavailable' })
+      const owned = yield* scopedHttpResponse((signal) =>
         fetch(url, {
           body: JSON.stringify(body),
           headers: {
@@ -450,69 +468,68 @@ function controlPlaneHop(
             ...(options.ifNoneMatch === undefined ? {} : { 'If-None-Match': options.ifNoneMatch }),
           },
           method: 'POST',
-        }),
-      catch: unavailable,
-    })
-    if (response.status === 304 && options.ifNoneMatch !== undefined) {
-      // The caller's copy is current: answer with no body so it keeps it.
-      yield* Effect.tryPromise({
-        try: () => response.body?.cancel() ?? Promise.resolve(),
-        catch: unavailable,
-      })
-      return new Response(null, {
-        status: 304,
-        headers: {
-          ...entityTagHeader(response),
-          'cache-control': 'private, no-cache',
-          'x-request-id': requestId,
-        },
-      })
-    }
-    if (!response.ok) {
-      const status = response.status >= 500 ? 503 : response.status
-      if (status === 503) return yield* Effect.fail(unavailable())
-      const upstreamCode = yield* Effect.promise(() => upstreamErrorCode(response))
-      return yield* Effect.fail(new MarketplaceRequestRejected({ status, upstreamCode }))
-    }
-    // Large reads (the marketplace catalog is tens of megabytes) stream
-    // through unparsed: buffering + re-serializing them in the worker
-    // exceeds Cloudflare's resource limits. The request id rides back on the
-    // response either way, so a caller can correlate its retry with the hop
-    // that is already in flight.
-    //
-    // On Workers the unread body keeps its upstream `Content-Encoding`: the
-    // runtime passes the gzip bytes through as they are instead of
-    // decompressing and compressing them again. Anywhere else `fetch` hands
-    // back a decoded body, so the header (and `content-length`) would
-    // describe bytes it no longer has, and it is dropped.
-    if (options.streamThrough) {
-      const encoding = options.forwardsContentEncoding
-        ? response.headers.get('content-encoding')
-        : null
-      const vary = response.headers.get('vary')
-      return new Response(response.body, {
-        headers: {
-          'content-type': response.headers.get('content-type') ?? 'application/json',
-          'cache-control': 'private, no-cache',
-          'x-request-id': requestId,
-          ...entityTagHeader(response),
-          ...(encoding ? { 'content-encoding': encoding } : {}),
-          ...(vary ? { vary } : {}),
-        },
-      })
-    }
-    const envelope = yield* Effect.tryPromise({
-      try: () => response.json() as Promise<{ data?: unknown } | null>,
-      catch: unavailable,
-    })
-    if (!envelope || !('data' in envelope))
-      return yield* Effect.fail(
-        new MarketplaceControlPlaneUnavailable({
-          message: 'Control Plane returned an invalid response',
+          signal,
         })
-      )
-    return Response.json(envelope.data)
-  })
+      ).pipe(Effect.mapError(unavailable))
+      const { response } = owned
+      if (response.status === 304 && options.ifNoneMatch !== undefined) {
+        // The caller's copy is current: answer with no body so it keeps it.
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ...entityTagHeader(response),
+            'cache-control': 'private, no-cache',
+            'x-request-id': requestId,
+          },
+        })
+      }
+      if (!response.ok) {
+        const status = response.status >= 500 ? 503 : response.status
+        if (status === 503) return yield* Effect.fail(unavailable())
+        const upstreamCode = yield* upstreamErrorCodeEffect(response)
+        return yield* Effect.fail(new MarketplaceRequestRejected({ status, upstreamCode }))
+      }
+      // Large reads (the marketplace catalog is tens of megabytes) stream
+      // through unparsed: buffering + re-serializing them in the worker
+      // exceeds Cloudflare's resource limits. The request id rides back on the
+      // response either way, so a caller can correlate its retry with the hop
+      // that is already in flight.
+      //
+      // On Workers the unread body keeps its upstream `Content-Encoding`: the
+      // runtime passes the gzip bytes through as they are instead of
+      // decompressing and compressing them again. Anywhere else `fetch` hands
+      // back a decoded body, so the header (and `content-length`) would
+      // describe bytes it no longer has, and it is dropped.
+      if (options.streamThrough) {
+        const encoding = options.forwardsContentEncoding
+          ? response.headers.get('content-encoding')
+          : null
+        const vary = response.headers.get('vary')
+        const streamed = new Response(response.body, {
+          headers: {
+            'content-type': response.headers.get('content-type') ?? 'application/json',
+            'cache-control': 'private, no-cache',
+            'x-request-id': requestId,
+            ...entityTagHeader(response),
+            ...(encoding ? { 'content-encoding': encoding } : {}),
+            ...(vary ? { vary } : {}),
+          },
+        })
+        owned.transfer()
+        return streamed
+      }
+      const envelope = (yield* readHttpResponseJsonEffect(response).pipe(
+        Effect.mapError(unavailable)
+      )) as { data?: unknown } | null
+      if (!envelope || !('data' in envelope))
+        return yield* Effect.fail(
+          new MarketplaceControlPlaneUnavailable({
+            message: 'Control Plane returned an invalid response',
+          })
+        )
+      return Response.json(envelope.data)
+    })
+  )
 }
 
 /** The one mapping from a hop failure to the Promise error the proxy callers have always thrown. */
@@ -536,23 +553,17 @@ function hopFailureError(failure: MarketplaceHopFailure): MarketplaceProxyError 
   }
 }
 
-async function proxyControlPlane(
+function proxyControlPlaneEffect(
   credential: ControlPlaneCredential,
   path: string,
   body: Record<string, unknown>,
   requestId: string,
   options: HopOptions = {}
-): Promise<Response> {
-  // The Promise facade supplies the runtime configuration the request boundary would provide.
-  const exit = await Effect.runPromiseExit(
-    controlPlaneHop(credential, path, body, requestId, options).pipe(
-      Effect.provide(runtimeConfigLayer())
-    )
+): Effect.Effect<Response, MarketplaceProxyError> {
+  return controlPlaneHop(credential, path, body, requestId, options).pipe(
+    Effect.provide(runtimeConfigLayer()),
+    Effect.mapError(hopFailureError)
   )
-  if (Exit.isSuccess(exit)) return exit.value
-  const expected = Cause.findErrorOption(exit.cause)
-  if (Option.isSome(expected)) throw hopFailureError(expected.value)
-  throw Cause.squash(exit.cause)
 }
 
 export class MarketplaceProxyError extends Error {
@@ -577,14 +588,15 @@ function entityTagHeader(response: Response): Record<string, string> {
   return tag && ENTITY_TAG_PATTERN.test(tag) ? { etag: tag } : {}
 }
 
-async function upstreamErrorCode(response: Response): Promise<string | undefined> {
-  try {
-    const body = (await response.json()) as { error?: { code?: unknown } } | null
-    const code = body?.error?.code
-    return typeof code === 'string' && /^[A-Z0-9_]{1,96}$/u.test(code) ? code : undefined
-  } catch {
-    return undefined
-  }
+function upstreamErrorCodeEffect(response: Response): Effect.Effect<string | undefined> {
+  return readHttpResponseJsonEffect(response).pipe(
+    Effect.map((value) => {
+      const body = value as { error?: { code?: unknown } } | null
+      const code = body?.error?.code
+      return typeof code === 'string' && /^[A-Z0-9_]{1,96}$/u.test(code) ? code : undefined
+    }),
+    Effect.catch(() => Effect.succeed(undefined))
+  )
 }
 
 function identifier(prefix: 'cmd' | 'req' | 'trc'): string {
@@ -603,4 +615,34 @@ function canonicalJson(value: unknown): string {
     .toSorted()
     .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
     .join(',')}}`
+}
+
+export function proxyMarketplaceCatalog(
+  ...args: Parameters<typeof proxyMarketplaceCatalogEffect>
+): Promise<Response> {
+  return runEffectPromise(proxyMarketplaceCatalogEffect(...args))
+}
+
+export function proxyMarketplaceInstallations(
+  ...args: Parameters<typeof proxyMarketplaceInstallationsEffect>
+): Promise<Response> {
+  return runEffectPromise(proxyMarketplaceInstallationsEffect(...args))
+}
+
+export function proxyMarketplaceInstall(
+  ...args: Parameters<typeof proxyMarketplaceInstallEffect>
+): Promise<Response> {
+  return runEffectPromise(proxyMarketplaceInstallEffect(...args))
+}
+
+export function proxyMarketplaceInstallationGet(
+  ...args: Parameters<typeof proxyMarketplaceInstallationGetEffect>
+): Promise<Response> {
+  return runEffectPromise(proxyMarketplaceInstallationGetEffect(...args))
+}
+
+export function proxyMarketplaceUninstall(
+  ...args: Parameters<typeof proxyMarketplaceUninstallEffect>
+): Promise<Response> {
+  return runEffectPromise(proxyMarketplaceUninstallEffect(...args))
 }

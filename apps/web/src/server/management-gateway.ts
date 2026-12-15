@@ -13,6 +13,8 @@
  * No `server-only` marker: Bun-run unit tests import this module directly.
  */
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 import {
   managementOperationSupport,
   managementOperations,
@@ -59,11 +61,24 @@ type ManagementRunInput = Readonly<{
 }>
 
 export type ManagementGateway = Readonly<{
+  effect?: ManagementGatewayEffect
   run<T>(
     operation: ManagementOperationId,
     input: ManagementRunInput,
     execute: () => Promise<T>
   ): Promise<ManagementOutcome<T>>
+}>
+
+export type ManagementGatewayEffect = Readonly<{
+  run<T>(
+    operation: ManagementOperationId,
+    input: ManagementRunInput,
+    execute: () => Effect.Effect<T>
+  ): Effect.Effect<ManagementOutcome<T>>
+}>
+
+type NativeManagementGatewayDependencies = Readonly<{
+  authorize(input: ManagementAuthorizationInput): Effect.Effect<boolean>
 }>
 
 const KNOWN_REVISIONS = new Set(['Workspace version conflict', 'Workspace order conflict'])
@@ -163,48 +178,74 @@ function unsupportedFailure(
   })
 }
 
+export function createManagementGatewayEffect(
+  dependencies: NativeManagementGatewayDependencies
+): ManagementGatewayEffect {
+  return Object.freeze({
+    run<T>(
+      operation: ManagementOperationId,
+      input: ManagementRunInput,
+      execute: () => Effect.Effect<T>
+    ): Effect.Effect<ManagementOutcome<T>> {
+      return Effect.gen(function* () {
+        const support = managementOperationSupport(operation, 'web')
+        if (support.state === 'unsupported')
+          return Object.freeze({
+            failure: unsupportedFailure(operation, support.reason),
+            ok: false,
+          })
+
+        const permission = permissionFor(operation)
+        const first = yield* checkAuthorityEffect(dependencies, input, permission)
+        if ('failed' in first) return failureOutcome<T>(operation, first.failed)
+        if (!first.allowed)
+          return failureOutcome<T>(operation, {
+            code: 'forbidden',
+            message: 'Management operation is forbidden',
+          })
+
+        // Late authority recheck after the awaited authorize: a membership
+        // revocation that lands during that wait must stop the effect.
+        const late = yield* checkAuthorityEffect(dependencies, input, permission)
+        if ('failed' in late) return failureOutcome<T>(operation, late.failed)
+        if (!late.allowed)
+          return failureOutcome<T>(operation, {
+            code: 'forbidden',
+            message: 'Management operation is forbidden',
+          })
+
+        return yield* Effect.suspend(execute).pipe(
+          Effect.map((value) =>
+            Object.freeze({
+              ok: true as const,
+              operation,
+              value,
+            })
+          ),
+          Effect.catchDefect((error) =>
+            Effect.succeed(
+              Object.freeze({ failure: managementFailure(operation, error), ok: false as const })
+            )
+          )
+        )
+      })
+    },
+  })
+}
+
 export function createManagementGateway(
   dependencies: ManagementGatewayDependencies
 ): ManagementGateway {
+  const effect = createManagementGatewayEffect({
+    authorize: (input) => settledStep(() => dependencies.authorize(input)),
+  })
   return Object.freeze({
-    async run<T>(
+    effect,
+    run: <T>(
       operation: ManagementOperationId,
       input: ManagementRunInput,
       execute: () => Promise<T>
-    ): Promise<ManagementOutcome<T>> {
-      const support = managementOperationSupport(operation, 'web')
-      if (support.state === 'unsupported')
-        return Object.freeze({ failure: unsupportedFailure(operation, support.reason), ok: false })
-
-      const permission = permissionFor(operation)
-      const first = await checkAuthority(dependencies, input, permission)
-      if ('failed' in first) return failureOutcome<T>(operation, first.failed)
-      if (!first.allowed)
-        return failureOutcome<T>(operation, {
-          code: 'forbidden',
-          message: 'Management operation is forbidden',
-        })
-
-      // Late authority recheck after the awaited authorize: a membership
-      // revocation that lands during that wait must stop the effect.
-      const late = await checkAuthority(dependencies, input, permission)
-      if ('failed' in late) return failureOutcome<T>(operation, late.failed)
-      if (!late.allowed)
-        return failureOutcome<T>(operation, {
-          code: 'forbidden',
-          message: 'Management operation is forbidden',
-        })
-
-      try {
-        return Object.freeze({
-          ok: true as const,
-          operation,
-          value: await execute(),
-        })
-      } catch (error) {
-        return Object.freeze({ failure: managementFailure(operation, error), ok: false })
-      }
-    },
+    ) => runEffectPromise(effect.run(operation, input, () => settledStep(execute))),
   })
 }
 
@@ -212,28 +253,31 @@ type AuthorityCheck =
   | Readonly<{ allowed: boolean }>
   | Readonly<{ failed: Readonly<{ code: 'unavailable'; message: string }> }>
 
-async function checkAuthority(
-  dependencies: ManagementGatewayDependencies,
+function checkAuthorityEffect(
+  dependencies: NativeManagementGatewayDependencies,
   input: ManagementRunInput,
   permission: WorkspacePermission
-): Promise<AuthorityCheck> {
-  try {
-    return Object.freeze({
-      allowed: await dependencies.authorize({
-        ...(input.includeArchived ? { includeArchived: true } : {}),
-        permission,
-        principal: input.principal,
-        workspaceId: input.workspaceId,
-      }),
+): Effect.Effect<AuthorityCheck> {
+  return Effect.suspend(() =>
+    dependencies.authorize({
+      ...(input.includeArchived ? { includeArchived: true } : {}),
+      permission,
+      principal: input.principal,
+      workspaceId: input.workspaceId,
     })
-  } catch {
-    return Object.freeze({
-      failed: Object.freeze({
-        code: 'unavailable' as const,
-        message: 'Management authorization is unavailable',
-      }),
-    })
-  }
+  ).pipe(
+    Effect.map((allowed) => Object.freeze({ allowed })),
+    Effect.catchDefect(() =>
+      Effect.succeed(
+        Object.freeze({
+          failed: Object.freeze({
+            code: 'unavailable' as const,
+            message: 'Management authorization is unavailable',
+          }),
+        })
+      )
+    )
+  )
 }
 
 function failureOutcome<T>(

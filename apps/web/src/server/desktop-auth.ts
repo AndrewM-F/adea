@@ -27,6 +27,7 @@ import type { AgentHqDatabase, DesktopSessionLookup, StoredDesktopSession } from
 import { provideRequestDatabase } from './database'
 import { desktopTrustedOrigins } from './desktop-workspace'
 import { runWriteRequest } from './effect/boundary'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 import { requestDatabaseOpener } from './effect/database'
 import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
 import { Effect } from 'effect'
@@ -51,12 +52,19 @@ export function runDesktopAuthRequest(
   request: Request,
   handle: (ports: DesktopAuthPorts) => Promise<Response> | Response
 ): Promise<Response> {
+  return runDesktopAuthEffectRequest(request, (ports) => Effect.promise(async () => handle(ports)))
+}
+
+export function runDesktopAuthEffectRequest(
+  request: Request,
+  handle: (ports: DesktopAuthPorts) => Effect.Effect<Response>
+): Promise<Response> {
   return runWriteRequest(
     provideRequestDatabase(
       Effect.gen(function* () {
         const database = yield* requestDatabaseOpener
         const { environment } = yield* RuntimeConfig
-        return yield* Effect.promise(async () => handle({ database, environment }))
+        return yield* handle({ database, environment })
       })
     ),
     { request, mapping: (error: never): Response => error }
@@ -157,19 +165,39 @@ export function desktopCorsPreflight(request: Request, environment: RuntimeEnvir
   })
 }
 
-export async function desktopExchangeResponse(request: Request, ports: DesktopAuthPorts) {
-  const origin = request.headers.get('origin') ?? ''
-  const trustedOrigins = desktopTrustedOrigins(ports.environment)
-  try {
-    const exchange = await parseDesktopExchangeRequest(request, trustedOrigins)
-    const session = await desktopAuthorizationBroker(ports.database()).exchange(exchange)
-    return Response.json(session, { headers: desktopCorsHeaders(origin, trustedOrigins) })
-  } catch {
-    return Response.json(
-      { error: 'Desktop authorization exchange failed' },
-      { headers: desktopCorsHeaders(origin, trustedOrigins), status: 400 }
+export function desktopExchangeResponseEffect(
+  request: Request,
+  ports: DesktopAuthPorts
+): Effect.Effect<Response> {
+  return Effect.suspend(() => {
+    const origin = request.headers.get('origin') ?? ''
+    const trustedOrigins = desktopTrustedOrigins(ports.environment)
+    return Effect.gen(function* () {
+      const exchange = yield* Effect.promise(() =>
+        parseDesktopExchangeRequest(request, trustedOrigins)
+      )
+      const session = yield* settledStep(() =>
+        desktopAuthorizationBroker(ports.database()).exchange(exchange)
+      )
+      return Response.json(session, { headers: desktopCorsHeaders(origin, trustedOrigins) })
+    }).pipe(
+      Effect.catchDefect(() =>
+        Effect.sync(() =>
+          Response.json(
+            { error: 'Desktop authorization exchange failed' },
+            { headers: desktopCorsHeaders(origin, trustedOrigins), status: 400 }
+          )
+        )
+      )
     )
-  }
+  })
+}
+
+export function desktopExchangeResponse(
+  request: Request,
+  ports: DesktopAuthPorts
+): Promise<Response> {
+  return runEffectPromise(desktopExchangeResponseEffect(request, ports))
 }
 
 /**

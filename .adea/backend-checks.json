@@ -8,6 +8,13 @@
       "runtime": "worker",
       "tsconfig": "apps/web/tsconfig.json",
       "effect": true
+    },
+    {
+      "id": "sim-host-preflight",
+      "root": "scripts/build",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
     }
   ],
   "protected": [
@@ -97,7 +104,7 @@
       "reason": "Native mobile shell; the Adea server runtime must not enter the shell's dependency graph."
     }
   ],
-  "commands": ["typecheck", "check:effect-closure"],
+  "commands": ["typecheck", "typecheck:host", "check:effect-closure"],
   "server": [
     {
       "id": "db",

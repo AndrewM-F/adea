@@ -34,10 +34,11 @@ import {
   resolveWorkspaceRoutePrincipal,
   workspaceRouteCommandStep,
 } from './effect/workspace-route'
-import { initializeControlPlaneProjectState } from './control-plane-project-state'
+import { initializeControlPlaneProjectStateEffect } from './control-plane-project-state'
+import { runEffectPromise } from './effect/promise-boundary'
 import { controlPlaneScopeResolver } from './control-plane-scope'
 import {
-  applicationManagementOperations,
+  applicationManagementOperationsEffect,
   requestManagementOperations,
 } from './management-composition'
 import { workspaceJsonResponse } from './workspace-response'
@@ -77,16 +78,16 @@ export function projectCreateProgram(
       const background = yield* BackgroundWork
       const requestDatabase = yield* RequestDatabase
       const client = yield* requestDatabase.client
-      const outcome = yield* Effect.promise(() =>
-        applicationManagementOperations({ database: () => client }).projectCreate({
-          iconKey: input.iconKey,
-          ...(input.id ? { id: input.id } : {}),
-          name: input.name,
-          principal: resolution.principal,
-          ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}),
-          workspaceId,
-        })
-      )
+      const outcome = yield* applicationManagementOperationsEffect({
+        database: () => client,
+      }).projectCreate({
+        iconKey: input.iconKey,
+        ...(input.id ? { id: input.id } : {}),
+        name: input.name,
+        principal: resolution.principal,
+        ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}),
+        workspaceId,
+      })
       if (!outcome.ok) {
         if (outcome.failure.code === 'conflict')
           return yield* Effect.fail(new WorkspaceRouteProjectConflict())
@@ -106,12 +107,16 @@ export function projectCreateProgram(
         'control-plane-project-state',
         Effect.promise(() =>
           runRequestStep(() =>
-            initializeControlPlaneProjectState(
-              controlPlaneScopeResolver(workspaceId, projectId, Effect.succeed(client)),
-              {
-                environment: config.environment,
-                now: () => now,
-              }
+            runEffectPromise(
+              provideRequestDatabase(
+                Effect.gen(function* () {
+                  const backgroundDatabase = yield* RequestDatabase
+                  return yield* initializeControlPlaneProjectStateEffect(
+                    controlPlaneScopeResolver(workspaceId, projectId, backgroundDatabase.client),
+                    { environment: config.environment, now: () => now }
+                  )
+                })
+              )
             )
           )
         )
@@ -155,13 +160,11 @@ export function projectUpdateProgram(
       yield* guardWorkspaceRoute(request)
       const resolution = yield* resolveWorkspaceRoutePrincipal(request)
       const operations = yield* requestManagementOperations
-      const outcome = yield* Effect.promise(() =>
-        operations.projectArchive({
-          principal: resolution.principal,
-          projectId,
-          workspaceId,
-        })
-      )
+      const outcome = yield* operations.projectArchive({
+        principal: resolution.principal,
+        projectId,
+        workspaceId,
+      })
       if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       return workspaceJsonResponse({ archived: true as const }, resolution, request)
     })
@@ -179,13 +182,11 @@ export function projectDeleteProgram(
       yield* guardWorkspaceRoute(request)
       const resolution = yield* resolveWorkspaceRoutePrincipal(request)
       const operations = yield* requestManagementOperations
-      const outcome = yield* Effect.promise(() =>
-        operations.projectDelete({
-          principal: resolution.principal,
-          projectId,
-          workspaceId,
-        })
-      )
+      const outcome = yield* operations.projectDelete({
+        principal: resolution.principal,
+        projectId,
+        workspaceId,
+      })
       if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const payload: ApiProjectDeleteResponse = { deleted: true }
       return workspaceJsonResponse(payload, resolution, request)
@@ -254,15 +255,13 @@ export function projectMemberSetProgram(
       )
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const operations = yield* requestManagementOperations
-      const outcome = yield* Effect.promise(() =>
-        operations.projectMemberSet({
-          principal: resolution.principal,
-          projectId: params.projectId,
-          role,
-          userId: params.userId,
-          workspaceId: params.workspaceId,
-        })
-      )
+      const outcome = yield* operations.projectMemberSet({
+        principal: resolution.principal,
+        projectId: params.projectId,
+        role,
+        userId: params.userId,
+        workspaceId: params.workspaceId,
+      })
       if (!outcome.ok) {
         if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
           return yield* Effect.fail(new WorkspaceRouteUnavailable())
@@ -282,14 +281,12 @@ export function projectMemberRemoveProgram(
     Effect.gen(function* () {
       const resolution = yield* authorized(request, params)
       const operations = yield* requestManagementOperations
-      const outcome = yield* Effect.promise(() =>
-        operations.projectMemberRemove({
-          principal: resolution.principal,
-          projectId: params.projectId,
-          userId: params.userId,
-          workspaceId: params.workspaceId,
-        })
-      )
+      const outcome = yield* operations.projectMemberRemove({
+        principal: resolution.principal,
+        projectId: params.projectId,
+        userId: params.userId,
+        workspaceId: params.workspaceId,
+      })
       if (!outcome.ok) {
         if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
           return yield* Effect.fail(new WorkspaceRouteUnavailable())
@@ -325,14 +322,12 @@ export function projectVisibilityProgram(
       )
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const operations = yield* requestManagementOperations
-      const outcome = yield* Effect.promise(() =>
-        operations.projectVisibilitySet({
-          principal: resolution.principal,
-          projectId,
-          visibility,
-          workspaceId,
-        })
-      )
+      const outcome = yield* operations.projectVisibilitySet({
+        principal: resolution.principal,
+        projectId,
+        visibility,
+        workspaceId,
+      })
       if (!outcome.ok) {
         if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
           return yield* Effect.fail(new WorkspaceRouteUnavailable())
@@ -363,13 +358,11 @@ export function projectReorderProgram(
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       }
       const operations = yield* requestManagementOperations
-      const outcome = yield* Effect.promise(() =>
-        operations.projectReorder({
-          principal: resolution.principal,
-          projectIds,
-          workspaceId,
-        })
-      )
+      const outcome = yield* operations.projectReorder({
+        principal: resolution.principal,
+        projectIds,
+        workspaceId,
+      })
       if (!outcome.ok) {
         if (outcome.failure.code === 'stale_revision')
           return yield* Effect.fail(new WorkspaceRouteInvalidRequest())

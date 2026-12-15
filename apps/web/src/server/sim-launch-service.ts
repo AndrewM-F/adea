@@ -6,6 +6,7 @@ import {
 } from '@adea-ai/spatial/sim-bridge'
 import type { createSimIssuerStores } from '@adea-ai/db'
 import { isUserPrincipalRef, type UserPrincipalRef } from '@adea-ai/types'
+import { Effect } from 'effect'
 
 import { createSimAllowlistPolicy, type SimAllowlistLookup } from './sim-allowlist'
 import { createSimApi } from './sim-http'
@@ -15,6 +16,7 @@ import {
   type SimPrincipalResolver,
   type SimWorkspaceAuthorizer,
 } from './sim-entitlement'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 /**
  * The approved Adea-side launch composition.
@@ -58,42 +60,62 @@ export type SimLaunchServiceOptions<TPrincipal> = Readonly<{
  * The launch service: a request and a body in, a grant or a closed refusal out. It never answers
  * `granted` on its own; the entitlement composition does, and every failure there stays closed.
  */
+function createSimLaunchServiceEffect<TPrincipal>(
+  options: SimLaunchServiceOptions<TPrincipal>
+): (request: Request, body: unknown) => Effect.Effect<SimLaunchIssueResult> {
+  const now = options.now ?? Date.now
+  return (request, body) =>
+    Effect.gen(function* () {
+      // The workspace is taken from the parsed request and re-verified by the entitlement
+      // composition below. The store is bound to that same workspace, so the stored code and the
+      // entitlement decision can never describe different workspaces.
+      const parsed = parseSimLaunchRequest(body)
+      if (!parsed) return { status: 'invalid_request' }
+      let principal: TPrincipal | null | undefined
+      const store: SimLaunchCodeStore = {
+        issue: (code, binding, expiresAt) => {
+          if (principal === null || principal === undefined)
+            throw new Error('Sim principal missing')
+          return options.createStore(parsed.workspaceId, principal).issue(code, binding, expiresAt)
+        },
+        redeem: () => {
+          throw new Error('Issuer cannot redeem')
+        },
+      }
+      const issuer = createSimLaunchIssuer({
+        frameOrigin: options.frameOrigin,
+        allowLoopbackHttp: options.allowLoopbackHttp === true,
+        entitlement: bindSimLaunchEntitlement(request, {
+          ...options.ports,
+          resolvePrincipal: (incoming) =>
+            Effect.suspend(() => {
+              const resolved = options.ports.resolvePrincipal(incoming)
+              return (
+                Effect.isEffect(resolved) ? resolved : settledStep(async () => resolved)
+              ).pipe(
+                Effect.tap((value) =>
+                  Effect.sync(() => {
+                    principal = value
+                  })
+                )
+              )
+            }),
+        }),
+        store,
+        codeTtlMs: options.codeTtlMs,
+        now,
+      })
+      // The spatial package owns this SDK contract and calls the Promise entitlement callback.
+      // Issuing the single-use code is atomic from the request's point of view.
+      return yield* settledStep(() => issuer(body))
+    })
+}
+
 export function createSimLaunchService<TPrincipal>(
   options: SimLaunchServiceOptions<TPrincipal>
 ): (request: Request, body: unknown) => Promise<SimLaunchIssueResult> {
-  const now = options.now ?? Date.now
-  return async (request, body) => {
-    // The workspace is taken from the parsed request and re-verified by the entitlement
-    // composition below. The store is bound to that same workspace, so the stored code and the
-    // entitlement decision can never describe different workspaces.
-    const parsed = parseSimLaunchRequest(body)
-    if (!parsed) return { status: 'invalid_request' }
-    let principal: TPrincipal | null | undefined
-    const store: SimLaunchCodeStore = {
-      issue: (code, binding, expiresAt) => {
-        if (principal === null || principal === undefined) throw new Error('Sim principal missing')
-        return options.createStore(parsed.workspaceId, principal).issue(code, binding, expiresAt)
-      },
-      redeem: () => {
-        throw new Error('Issuer cannot redeem')
-      },
-    }
-    const issuer = createSimLaunchIssuer({
-      frameOrigin: options.frameOrigin,
-      allowLoopbackHttp: options.allowLoopbackHttp === true,
-      entitlement: bindSimLaunchEntitlement(request, {
-        ...options.ports,
-        resolvePrincipal: async (incoming) => {
-          principal = await options.ports.resolvePrincipal(incoming)
-          return principal
-        },
-      }),
-      store,
-      codeTtlMs: options.codeTtlMs,
-      now,
-    })
-    return issuer(body)
-  }
+  const issue = createSimLaunchServiceEffect(options)
+  return (request, body) => runEffectPromise(issue(request, body))
 }
 
 /** Explicit application composition; missing ports leave the HTTP boundary unconfigured. */
@@ -161,38 +183,51 @@ function launchAllowlistLookup(
   emailAllowlisted: (() => boolean) | undefined
 ): SimAllowlistLookup {
   const lookup = adapters.createSimAllowlistLookup(database)
-  return async (scope) => {
-    if ((await lookup(scope)) === true) return true
-    if (emailAllowlisted?.() !== true) return false
-    try {
-      if ((await adapters.grantSimAllowlistForEmail(database, scope)) !== true) return false
-    } catch (error) {
-      if (error instanceof Error && error.name === 'SimAllowlistWorkspaceUnavailableError')
-        return false
-      throw error
-    }
-    return (await lookup(scope)) === true
-  }
+  return (scope) =>
+    runEffectPromise(
+      Effect.gen(function* () {
+        if ((yield* settledStep(async () => lookup(scope))) === true) return true
+        if (emailAllowlisted?.() !== true) return false
+        const granted = yield* settledStep(() =>
+          adapters.grantSimAllowlistForEmail(database, scope)
+        ).pipe(
+          Effect.catchDefect((error) =>
+            error instanceof Error && error.name === 'SimAllowlistWorkspaceUnavailableError'
+              ? Effect.succeed(false)
+              : Effect.die(error)
+          )
+        )
+        if (granted !== true) return false
+        return (yield* settledStep(async () => lookup(scope))) === true
+      })
+    )
 }
 
 /** Resolve the production adapters only when an admitted request needs to issue a code. */
-export async function createSimDatabaseLaunchIssuer(options: SimDatabaseIssuerOptions) {
-  const adapters = options.adapters ?? (await import('@adea-ai/db'))
-  const { createSimMembershipIssuerStores } = adapters
-  return createSimLaunchService({
-    frameOrigin: options.frameOrigin,
-    ports: {
-      resolvePrincipal: options.resolvePrincipal,
-      authorizeWorkspace: options.authorizeWorkspace,
-      policy: createSimAllowlistPolicy(
-        launchAllowlistLookup(adapters, options.database, options.emailAllowlisted)
-      ),
-    },
-    createStore: (workspaceId, principal) => {
-      if (!isUserPrincipalRef(principal)) throw new Error('Sim user principal required')
-      return createSimMembershipIssuerStores(options.database, principal.userId)(workspaceId)
-    },
+export function createSimDatabaseLaunchIssuerEffect(options: SimDatabaseIssuerOptions) {
+  return Effect.gen(function* () {
+    const adapters = options.adapters ?? (yield* settledStep(() => import('@adea-ai/db')))
+    const { createSimMembershipIssuerStores } = adapters
+    return createSimLaunchServiceEffect({
+      frameOrigin: options.frameOrigin,
+      ports: {
+        resolvePrincipal: options.resolvePrincipal,
+        authorizeWorkspace: options.authorizeWorkspace,
+        policy: createSimAllowlistPolicy(
+          launchAllowlistLookup(adapters, options.database, options.emailAllowlisted)
+        ),
+      },
+      createStore: (workspaceId, principal) => {
+        if (!isUserPrincipalRef(principal)) throw new Error('Sim user principal required')
+        return createSimMembershipIssuerStores(options.database, principal.userId)(workspaceId)
+      },
+    })
   })
+}
+
+async function createSimDatabaseLaunchIssuer(options: SimDatabaseIssuerOptions) {
+  const issue = await runEffectPromise(createSimDatabaseLaunchIssuerEffect(options))
+  return (request: Request, body: unknown) => runEffectPromise(issue(request, body))
 }
 
 export async function createSimDatabaseApplicationApi(

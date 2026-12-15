@@ -2,7 +2,7 @@ import type { RequestContext } from '@adea-ai/auth/start'
 import { Effect, Layer } from 'effect'
 
 import { provideRequestDatabase } from '../../../../../server/database'
-import { runWriteRequest } from '../../../../../server/effect/boundary'
+import { runWriteRequest, settledStep } from '../../../../../server/effect/boundary'
 import { requestDatabaseOpener } from '../../../../../server/effect/database'
 import { RuntimeConfig } from '../../../../../server/effect/runtime-config'
 import { AuthDatabase, authDatabaseLayer } from '../../../../../server/effect/auth-database'
@@ -26,14 +26,14 @@ import {
   createDesktopErrorCompletionUrl,
   createDesktopSignInUrl,
 } from '../../../../../lib/desktop-auth-navigation'
-import { resolveOrProvisionDesktopPrincipal } from '../../../../../server/desktop-principal'
-async function get(
+import { resolveOrProvisionDesktopPrincipalEffect } from '../../../../../server/desktop-principal'
+function getEffect(
   request: Request,
   databaseConnectionString: string | undefined,
   requestContext: RequestContext,
   ports: DesktopAuthPorts
 ) {
-  try {
+  return Effect.gen(function* () {
     const authorization = parseDesktopAuthorizationRequest(request)
     // An installed build that predates the product's move still opens the old
     // host in the browser. Continue on the canonical origin, where the sign-in
@@ -48,12 +48,14 @@ async function get(
         headers: { 'cache-control': 'no-store', location: canonical.toString() },
       })
     }
-    const authentication = await createAuthServerAdapter(() => requestContext, undefined, {
-      registerCleanup: registerRequestCleanup,
-      databaseConnectionString,
-      // A desktop session outlives the browser one, so it is issued only from the durable session
-      // row, never from the session-data cookie cache.
-    }).refreshSession()
+    const authentication = yield* settledStep(() =>
+      createAuthServerAdapter(() => requestContext, undefined, {
+        registerCleanup: registerRequestCleanup,
+        databaseConnectionString,
+        // A desktop session outlives the browser one, so it is issued only from the durable session
+        // row, never from the session-data cookie cache.
+      }).refreshSession()
+    )
     if (!authentication) {
       const signIn = createDesktopSignInUrl(new URL(request.url))
       return new Response(null, {
@@ -79,23 +81,25 @@ async function get(
         },
       })
     }
-    const principal = await resolveOrProvisionDesktopPrincipal(
+    const principal = yield* resolveOrProvisionDesktopPrincipalEffect(
       authentication,
       desktopPrincipalMapping(ports.database)
     )
     if (!principal) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
-    const callback = await desktopAuthorizationBroker(ports.database()).issue({
-      ...authorization,
-      // Carried onto the session so the allowlist can be re-checked when the
-      // session is RESOLVED, not only when it is issued. Without it, tightening
-      // ADEA_ALLOWED_EMAILS left every already-issued desktop session working
-      // until it expired.
-      email: authentication.profile.email ?? null,
-      providerExpiresAt: Date.parse(authentication.session.expiresAt),
-      providerSessionId: authentication.session.id,
-      userId: principal.userId,
-    })
+    const callback = yield* settledStep(() =>
+      desktopAuthorizationBroker(ports.database()).issue({
+        ...authorization,
+        // Carried onto the session so the allowlist can be re-checked when the
+        // session is RESOLVED, not only when it is issued. Without it, tightening
+        // ADEA_ALLOWED_EMAILS left every already-issued desktop session working
+        // until it expired.
+        email: authentication.profile.email ?? null,
+        providerExpiresAt: Date.parse(authentication.session.expiresAt),
+        providerSessionId: authentication.session.id,
+        userId: principal.userId,
+      })
+    )
     const completion = createDesktopCompletionUrl(new URL(request.url), callback)
     return new Response(null, {
       status: 303,
@@ -105,9 +109,13 @@ async function get(
         'referrer-policy': 'no-referrer',
       },
     })
-  } catch {
-    return Response.json({ error: 'Invalid desktop authorization request' }, { status: 400 })
-  }
+  }).pipe(
+    Effect.catchDefect(() =>
+      Effect.succeed(
+        Response.json({ error: 'Invalid desktop authorization request' }, { status: 400 })
+      )
+    )
+  )
 }
 export const Route = createFileRoute('/api/auth/desktop/authorize')({
   server: {
@@ -121,9 +129,10 @@ export const Route = createFileRoute('/api/auth/desktop/authorize')({
               const requestContext = yield* (yield* AuthRequestContext).create
               const database = yield* requestDatabaseOpener
               const { environment } = yield* RuntimeConfig
-              return yield* Effect.promise(() =>
-                get(request, connection, requestContext, { database, environment })
-              )
+              return yield* getEffect(request, connection, requestContext, {
+                database,
+                environment,
+              })
             }).pipe(Effect.provide(Layer.mergeAll(authDatabaseLayer, authRequestContextLayer)))
           ),
           { request, mapping: (error: never): Response => error }

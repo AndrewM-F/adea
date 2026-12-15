@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
   copyFileSync,
-  createReadStream,
-  createWriteStream,
   existsSync,
   linkSync,
   lstatSync,
@@ -14,10 +12,19 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { link, mkdtemp, open, rm } from 'node:fs/promises'
+import { Effect } from 'effect'
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
+import { checkedHostCommandEffect } from '../tooling/host-command.ts'
+import { scopedHostReader, scopedHostResponse } from '../tooling/host-http.ts'
 import { spawnSync } from 'node:child_process'
-import { pipeline } from 'node:stream/promises'
-import { Readable } from 'node:stream'
 import { performance } from 'node:perf_hooks'
 
 export const ELECTROBUN_VERSION = '2.0.5'
@@ -82,14 +89,14 @@ export type RunCommand = (command: string, args: string[], options?: RunOptions)
 /** What a pinned download answer must carry. */
 export type PinnedDownloadAnswer = {
   ok: boolean
-  body: unknown
+  body: ReadableStream<Uint8Array> | null
   url: string
 }
 
 /** The `fetch` this download uses; a test answers with the three fields it reads. */
 export type PinnedDownloadFetch = (
   url: string,
-  init: { redirect: 'follow' }
+  init: { redirect: 'follow'; signal: AbortSignal }
 ) => Promise<PinnedDownloadAnswer>
 
 /** A patched core's identity, as the installer records it. */
@@ -101,6 +108,7 @@ export interface PatchedExtractorIdentity {
 
 /** Everything `buildPatchedWindowsInstaller` takes; every default is the production one. */
 export interface PatchedInstallerOptions {
+  signal?: AbortSignal
   repositoryRoot?: string
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
@@ -152,11 +160,25 @@ export function assertWindowsX64GuiExecutable(bytes: unknown): void {
   }
 }
 
-export async function sha256File(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest('hex')
+export function sha256FileEffect(path: string) {
+  return Effect.acquireUseRelease(
+    hostNative(() => open(path, 'r')),
+    (file) =>
+      Effect.gen(function* () {
+        const hash = createHash('sha256')
+        const buffer = Buffer.alloc(64 * 1024)
+        for (;;) {
+          const { bytesRead } = yield* hostNative(() => file.read(buffer, 0, buffer.length, null))
+          if (!bytesRead) break
+          hash.update(buffer.subarray(0, bytesRead))
+        }
+        return hash.digest('hex')
+      }),
+    (file) => Effect.promise(() => file.close())
+  )
 }
+export const sha256File = (path: string, signal?: AbortSignal): Promise<string> =>
+  runHostEffect(sha256FileEffect(path), signal)
 
 /** The errno a failed system call carries, when it carries one. */
 function errnoCode(error: unknown): unknown {
@@ -176,69 +198,110 @@ function hardlinkOrCopy(source: string, destination: string): void {
   }
 }
 
-function copyDirectoryWithHardlinks(source: string, destination: string): void {
-  for (const entry of readdirSync(source, { withFileTypes: true })) {
-    const sourcePath = join(source, entry.name)
-    const destinationPath = join(destination, entry.name)
-    const info = lstatSync(sourcePath)
-    if (info.isSymbolicLink()) throw new Error('Electrobun core must not contain symbolic links')
-    if (info.isDirectory()) {
-      mkdirSync(destinationPath)
-      copyDirectoryWithHardlinks(sourcePath, destinationPath)
-    } else if (info.isFile()) {
-      hardlinkOrCopy(sourcePath, destinationPath)
-    } else {
-      throw new Error('Electrobun core contains an unsupported filesystem object')
-    }
-  }
+function copyDirectoryWithHardlinksEffect(
+  source: string,
+  destination: string
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const entries = yield* hostSync(() => readdirSync(source, { withFileTypes: true }))
+    yield* Effect.forEach(
+      entries,
+      (entry) =>
+        Effect.gen(function* () {
+          const sourcePath = join(source, entry.name)
+          const destinationPath = join(destination, entry.name)
+          const info = yield* hostSync(() => lstatSync(sourcePath))
+          if (info.isSymbolicLink())
+            return yield* Effect.fail(
+              new HostOperationFailure(new Error('Electrobun core must not contain symbolic links'))
+            )
+          if (info.isDirectory()) {
+            yield* hostSync(() => mkdirSync(destinationPath))
+            yield* copyDirectoryWithHardlinksEffect(sourcePath, destinationPath)
+          } else if (info.isFile())
+            yield* hostSync(() => hardlinkOrCopy(sourcePath, destinationPath))
+          else
+            return yield* Effect.fail(
+              new HostOperationFailure(
+                new Error('Electrobun core contains an unsupported filesystem object')
+              )
+            )
+        }),
+      { discard: true }
+    )
+  })
 }
-
-function copyTreeWithHardlinks(sourceRoot: string, destinationRoot: string): void {
-  if (existsSync(destinationRoot)) {
-    throw new Error('Patched Electrobun core destination already exists')
-  }
-  mkdirSync(destinationRoot, { recursive: true })
-  copyDirectoryWithHardlinks(sourceRoot, destinationRoot)
-}
-
-export async function installPatchedExtractor({
-  officialCoreRoot,
-  patchedCoreRoot,
-  builtExtractor,
-}: {
+interface InstallExtractorOptions {
   officialCoreRoot: string
   patchedCoreRoot: string
   builtExtractor: string
-}): Promise<PatchedExtractorIdentity> {
-  const manifest = JSON.parse(
-    readFileSync(join(officialCoreRoot, 'native-devkit.json'), 'utf8')
-  ) as WindowsDevkitManifest
-  const extractorName = validateWindowsDevkitManifest(manifest)
-  const officialExtractor = join(officialCoreRoot, extractorName)
-  const patchedExtractor = join(patchedCoreRoot, extractorName)
-  if (!lstatSync(officialExtractor).isFile()) {
-    throw new Error('Pinned Electrobun core extractor is missing')
-  }
-
-  const builtBytes = readFileSync(builtExtractor)
-  assertWindowsX64GuiExecutable(builtBytes)
-  const officialSha256Before = await sha256File(officialExtractor)
-  const builtSha256 = createHash('sha256').update(builtBytes).digest('hex')
-
-  copyTreeWithHardlinks(officialCoreRoot, patchedCoreRoot)
-  unlinkSync(patchedExtractor)
-  copyFileSync(builtExtractor, patchedExtractor)
-
-  if ((await sha256File(officialExtractor)) !== officialSha256Before) {
-    throw new Error(
-      'Building the patched core modified Hutch’s official cached Electrobun extractor'
-    )
-  }
-  if ((await sha256File(patchedExtractor)) !== builtSha256) {
-    throw new Error('Patched Electrobun core does not contain the built extractor bytes')
-  }
-  return { extractorName, officialSha256Before, builtSha256 }
+  signal?: AbortSignal
 }
+export function installPatchedExtractorEffect({
+  officialCoreRoot,
+  patchedCoreRoot,
+  builtExtractor,
+}: InstallExtractorOptions): Effect.Effect<PatchedExtractorIdentity, HostOperationFailure> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const manifest = yield* hostSync(
+        () =>
+          JSON.parse(
+            readFileSync(join(officialCoreRoot, 'native-devkit.json'), 'utf8')
+          ) as WindowsDevkitManifest
+      )
+      const extractorName = yield* hostSync(() => validateWindowsDevkitManifest(manifest))
+      const officialExtractor = join(officialCoreRoot, extractorName)
+      const patchedExtractor = join(patchedCoreRoot, extractorName)
+      yield* hostSync(() => {
+        if (!lstatSync(officialExtractor).isFile())
+          throw new Error('Pinned Electrobun core extractor is missing')
+      })
+      const builtBytes = yield* hostSync(() => readFileSync(builtExtractor))
+      yield* hostSync(() => assertWindowsX64GuiExecutable(builtBytes))
+      const officialSha256Before = yield* sha256FileEffect(officialExtractor)
+      const builtSha256 = createHash('sha256').update(builtBytes).digest('hex')
+      const owner = yield* Effect.acquireRelease(
+        hostSync(() => {
+          if (existsSync(patchedCoreRoot))
+            throw new Error('Patched Electrobun core destination already exists')
+          mkdirSync(dirname(patchedCoreRoot), { recursive: true })
+          mkdirSync(patchedCoreRoot)
+          return { complete: false }
+        }),
+        (owned) =>
+          Effect.sync(() => {
+            if (!owned.complete) rmSync(patchedCoreRoot, { recursive: true, force: true })
+          })
+      )
+      yield* copyDirectoryWithHardlinksEffect(officialCoreRoot, patchedCoreRoot)
+      yield* hostSync(() => {
+        unlinkSync(patchedExtractor)
+        copyFileSync(builtExtractor, patchedExtractor)
+      })
+      if ((yield* sha256FileEffect(officialExtractor)) !== officialSha256Before)
+        return yield* Effect.fail(
+          new HostOperationFailure(
+            new Error(
+              'Building the patched core modified Hutch’s official cached Electrobun extractor'
+            )
+          )
+        )
+      if ((yield* sha256FileEffect(patchedExtractor)) !== builtSha256)
+        return yield* Effect.fail(
+          new HostOperationFailure(
+            new Error('Patched Electrobun core does not contain the built extractor bytes')
+          )
+        )
+      owner.complete = true
+      return { extractorName, officialSha256Before, builtSha256 }
+    })
+  )
+}
+export const installPatchedExtractor = (
+  options: InstallExtractorOptions
+): Promise<PatchedExtractorIdentity> =>
+  runHostEffect(installPatchedExtractorEffect(options), options.signal)
 
 export function run(
   command: string,
@@ -260,45 +323,116 @@ export function run(
   return capture ? (result.stdout ?? '').trim() : ''
 }
 
-export async function downloadPinnedZig(
+export interface PinnedZigOptions {
+  fetchImpl?: PinnedDownloadFetch
+  expectedSize?: number
+  expectedSha256?: string
+  signal?: AbortSignal
+}
+export function downloadPinnedZigEffect(
   archivePath: string,
   {
     fetchImpl = fetch,
     expectedSize = ZIG_WINDOWS_X64_SIZE,
     expectedSha256 = ZIG_WINDOWS_X64_SHA256,
-  }: {
-    fetchImpl?: PinnedDownloadFetch
-    expectedSize?: number
-    expectedSha256?: string
-  } = {}
-): Promise<void> {
-  const response = await fetchImpl(ZIG_WINDOWS_X64_URL, { redirect: 'follow' })
-  if (!response.ok || !response.body) {
-    throw new Error(`Could not download pinned Zig ${ZIG_VERSION}`)
-  }
-  if (new URL(response.url).hostname !== 'ziglang.org') {
-    throw new Error('Pinned Zig download redirected away from ziglang.org')
-  }
-  // The body arrives as a `fetch` stream, which is the readable stream `fromWeb` takes.
-  const body = response.body as Parameters<typeof Readable.fromWeb>[0]
-  await pipeline(Readable.fromWeb(body), createWriteStream(archivePath, { flags: 'wx' }))
-  if (statSync(archivePath).size !== expectedSize) {
-    throw new Error('Pinned Zig Windows archive has an unexpected size')
-  }
-  if ((await sha256File(archivePath)) !== expectedSha256) {
-    throw new Error('Pinned Zig Windows archive failed its official SHA-256 check')
-  }
+  }: PinnedZigOptions = {}
+) {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const { response, abort } = yield* scopedHostResponse((signal) =>
+        fetchImpl(ZIG_WINDOWS_X64_URL, { redirect: 'follow', signal })
+      )
+      const body = yield* hostSync(() => {
+        if (!response.ok || !response.body)
+          throw new Error(`Could not download pinned Zig ${ZIG_VERSION}`)
+        if (new URL(response.url).hostname !== 'ziglang.org')
+          throw new Error('Pinned Zig download redirected away from ziglang.org')
+        if (typeof response.body !== 'object' || !('getReader' in response.body))
+          throw new Error('Pinned Zig download did not return a readable body')
+        return response.body as ReadableStream<Uint8Array>
+      })
+      const reader = yield* scopedHostReader(body, abort)
+      const directory = yield* Effect.acquireRelease(
+        hostNative(() => mkdtemp(join(dirname(archivePath), '.zig-download-'))),
+        (path) => Effect.promise(() => rm(path, { recursive: true, force: true }))
+      )
+      const temporary = join(directory, 'archive.zip')
+      const file = yield* Effect.acquireRelease(
+        hostNative(() => open(temporary, 'wx')),
+        (owned) => Effect.promise(() => owned.close())
+      )
+      const hash = createHash('sha256')
+      let size = 0
+      for (;;) {
+        const chunk = yield* Effect.tryPromise({
+          try: () => reader.read(),
+          catch: (error) => new HostOperationFailure(error),
+        })
+        if (chunk.done) break
+        size += chunk.value.byteLength
+        if (size > expectedSize)
+          return yield* Effect.fail(
+            new HostOperationFailure(new Error('Pinned Zig Windows archive has an unexpected size'))
+          )
+        hash.update(chunk.value)
+        let offset = 0
+        while (offset < chunk.value.byteLength) {
+          const { bytesWritten } = yield* hostNative(() =>
+            file.write(chunk.value, offset, chunk.value.byteLength - offset, null)
+          )
+          if (!bytesWritten)
+            return yield* Effect.fail(
+              new HostOperationFailure(new Error('Pinned Zig archive write made no progress'))
+            )
+          offset += bytesWritten
+        }
+      }
+      if (size !== expectedSize)
+        return yield* Effect.fail(
+          new HostOperationFailure(new Error('Pinned Zig Windows archive has an unexpected size'))
+        )
+      if (hash.digest('hex') !== expectedSha256)
+        return yield* Effect.fail(
+          new HostOperationFailure(
+            new Error('Pinned Zig Windows archive failed its official SHA-256 check')
+          )
+        )
+      // Publish verified bytes exclusively; an existing caller-owned path survives.
+      yield* Effect.uninterruptible(hostNative(() => link(temporary, archivePath)))
+    })
+  )
 }
+export const downloadPinnedZig = (
+  archivePath: string,
+  options: PinnedZigOptions = {}
+): Promise<void> => runHostEffect(downloadPinnedZigEffect(archivePath, options), options.signal)
 
-function ensurePinnedUpstream(sourceRoot: string, runCommand: RunCommand = run): void {
-  runCommand('git', ['init', sourceRoot])
-  runCommand('git', ['-C', sourceRoot, 'remote', 'add', 'origin', ELECTROBUN_SOURCE_URL])
-  runCommand('git', ['-C', sourceRoot, 'fetch', '--depth=1', 'origin', ELECTROBUN_SOURCE_COMMIT])
-  runCommand('git', ['-C', sourceRoot, 'checkout', '--detach', 'FETCH_HEAD'])
-  const actual = runCommand('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { capture: true })
-  if (actual !== ELECTROBUN_SOURCE_COMMIT) {
-    throw new Error('Fetched Electrobun source does not match the pinned upstream commit')
-  }
+type EffectCommand = (
+  command: string,
+  args: string[],
+  options?: RunOptions
+) => Effect.Effect<string, HostOperationFailure>
+function ensurePinnedUpstreamEffect(sourceRoot: string, command: EffectCommand) {
+  return Effect.gen(function* () {
+    yield* command('git', ['init', sourceRoot])
+    yield* command('git', ['-C', sourceRoot, 'remote', 'add', 'origin', ELECTROBUN_SOURCE_URL])
+    yield* command('git', [
+      '-C',
+      sourceRoot,
+      'fetch',
+      '--depth=1',
+      'origin',
+      ELECTROBUN_SOURCE_COMMIT,
+    ])
+    yield* command('git', ['-C', sourceRoot, 'checkout', '--detach', 'FETCH_HEAD'])
+    const actual = yield* command('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { capture: true })
+    if (actual !== ELECTROBUN_SOURCE_COMMIT)
+      return yield* Effect.fail(
+        new HostOperationFailure(
+          new Error('Fetched Electrobun source does not match the pinned upstream commit')
+        )
+      )
+  })
 }
 
 // Declared, dedicated GitLab Windows build hosts have no developer installation.
@@ -326,169 +460,197 @@ export function disposableRunnerTemp(env: NodeJS.ProcessEnv): string | undefined
   return undefined
 }
 
-export async function buildPatchedWindowsInstaller({
+export function buildPatchedWindowsInstallerEffect({
   repositoryRoot = resolve(import.meta.dirname, '../..'),
   env = process.env,
   platform = process.platform,
   arch = process.arch,
-  runCommand = run,
+  runCommand,
   fetchImpl = fetch,
   zigArchiveSize = ZIG_WINDOWS_X64_SIZE,
   zigArchiveSha256 = ZIG_WINDOWS_X64_SHA256,
   now = () => performance.now(),
   logStage = (message: string) => console.log(message),
-}: PatchedInstallerOptions = {}): Promise<void> {
-  if (platform !== 'win32' || arch !== 'x64') {
-    throw new Error('The patched Electrobun installer build requires a native Windows x64 runner')
-  }
-  const runnerTemp = disposableRunnerTemp(env)
-  if (!runnerTemp) {
-    throw new Error(
-      'The patched Electrobun installer build requires a GitHub Actions runner or a declared GitLab CI build host'
-    )
-  }
+}: PatchedInstallerOptions = {}): Effect.Effect<void, HostOperationFailure> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      if (platform !== 'win32' || arch !== 'x64')
+        return yield* Effect.fail(
+          new HostOperationFailure(
+            new Error('The patched Electrobun installer build requires a native Windows x64 runner')
+          )
+        )
+      const runnerTemp = yield* hostSync(() => disposableRunnerTemp(env))
+      if (!runnerTemp)
+        return yield* Effect.fail(
+          new HostOperationFailure(
+            new Error(
+              'The patched Electrobun installer build requires a GitHub Actions runner or a declared GitLab CI build host'
+            )
+          )
+        )
+      const command: EffectCommand = runCommand
+        ? (name, args, options) => hostSync(() => runCommand(name, args, options))
+        : (name, args, options) =>
+            checkedHostCommandEffect(name, args, {
+              cwd: options?.cwd,
+              env: options?.env,
+              capture: options?.capture,
+            })
+      const bunExecutable = process.execPath
+      const scratch = yield* Effect.acquireRelease(
+        hostSync(() => mkdtempSync(join(runnerTemp, 'adea-electrobun-shortcut-'))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true }))
+      )
+      const shellRoot = join(repositoryRoot, 'apps', 'desktop', 'shell')
+      let stage: { name: string; startedAt: number } | undefined
+      function finishStage() {
+        if (stage)
+          logStage(
+            `Windows installer stage ${stage.name}: ${Math.round(now() - stage.startedAt)} ms`
+          )
+      }
+      function startStage(name: string) {
+        finishStage()
+        stage = { name, startedAt: now() }
+      }
+      yield* Effect.gen(function* () {
+        yield* hostSync(() => startStage('hutch-prepare'))
+        const hutchHome = yield* Effect.acquireRelease(
+          hostSync(() => mkdtempSync(join(runnerTemp, 'adea-hutch-'))),
+          (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true }))
+        )
+        const childEnv = { ...env, HUTCH_HOME: hutchHome }
+        yield* command(bunExecutable, ['x', '--bun', 'electrobun', 'prepare'], {
+          cwd: shellRoot,
+          env: childEnv,
+        })
 
-  const bunExecutable = process.execPath
-  const scratch = mkdtempSync(join(runnerTemp, 'adea-electrobun-shortcut-'))
-  let hutchHome: string | undefined
-  const shellRoot = join(repositoryRoot, 'apps', 'desktop', 'shell')
-  let stage: { name: string; startedAt: number } | undefined
-  function startStage(name: string) {
-    if (stage) {
-      logStage(`Windows installer stage ${stage.name}: ${Math.round(now() - stage.startedAt)} ms`)
-    }
-    stage = { name, startedAt: now() }
-  }
-  function finishStage() {
-    if (stage) {
-      logStage(`Windows installer stage ${stage.name}: ${Math.round(now() - stage.startedAt)} ms`)
-    }
-  }
+        yield* hostSync(() => startStage('source-and-patch'))
+        const sourceRoot = join(scratch, 'electrobun-source')
+        const archivePath = join(scratch, 'zig-windows-x64.zip')
+        const zigRoot = join(scratch, 'zig-toolchain')
+        yield* hostSync(() => mkdirSync(zigRoot))
+        yield* ensurePinnedUpstreamEffect(sourceRoot, command)
 
-  try {
-    startStage('hutch-prepare')
-    hutchHome = mkdtempSync(join(runnerTemp, 'adea-hutch-'))
-    const childEnv = { ...env, HUTCH_HOME: hutchHome }
-    runCommand(bunExecutable, ['x', '--bun', 'electrobun', 'prepare'], {
-      cwd: shellRoot,
-      env: childEnv,
-    })
+        // The framework's command (linked by the desktop package) verifies the checkout,
+        // the patch and every patched file against their pinned digests.
+        yield* command(bunExecutable, ['x', 'adea-patch-electrobun-shortcuts', sourceRoot], {
+          cwd: join(repositoryRoot, 'apps', 'desktop'),
+          env: childEnv,
+        })
 
-    startStage('source-and-patch')
-    const sourceRoot = join(scratch, 'electrobun-source')
-    const archivePath = join(scratch, 'zig-windows-x64.zip')
-    const zigRoot = join(scratch, 'zig-toolchain')
-    mkdirSync(zigRoot)
-    ensurePinnedUpstream(sourceRoot, runCommand)
+        yield* hostSync(() => startStage('zig-download-and-verification'))
+        yield* downloadPinnedZigEffect(archivePath, {
+          fetchImpl,
+          expectedSize: zigArchiveSize,
+          expectedSha256: zigArchiveSha256,
+        })
+        yield* hostSync(() => startStage('zig-extraction-and-verification'))
+        const systemRoot = env.SystemRoot ?? env.WINDIR
+        if (!systemRoot)
+          return yield* Effect.fail(
+            new HostOperationFailure(new Error('Windows system directory is unavailable'))
+          )
+        const bsdtar = join(systemRoot, 'System32', 'tar.exe')
+        if (!/^bsdtar\s/i.test(yield* command(bsdtar, ['--version'], { capture: true }))) {
+          return yield* Effect.fail(
+            new HostOperationFailure(
+              new Error('Windows extractor build requires the qualified system bsdtar')
+            )
+          )
+        }
+        yield* command(bsdtar, ['-xf', archivePath, '-C', zigRoot])
+        const zig = join(zigRoot, `zig-x86_64-windows-${ZIG_VERSION}`, 'zig.exe')
+        if ((yield* command(zig, ['version'], { capture: true })) !== ZIG_VERSION) {
+          return yield* Effect.fail(
+            new HostOperationFailure(
+              new Error('Downloaded Zig executable does not report the pinned version')
+            )
+          )
+        }
 
-    // The framework's command (linked by the desktop package) verifies the checkout,
-    // the patch and every patched file against their pinned digests.
-    runCommand(bunExecutable, ['x', 'adea-patch-electrobun-shortcuts', sourceRoot], {
-      cwd: join(repositoryRoot, 'apps', 'desktop'),
-      env: childEnv,
-    })
+        const extractorRoot = join(sourceRoot, 'package', 'src', 'extractor')
+        const zigEnv = {
+          ...childEnv,
+          ZIG_LOCAL_CACHE_DIR: join(scratch, 'zig-local-cache'),
+          ZIG_GLOBAL_CACHE_DIR: join(scratch, 'zig-global-cache'),
+        }
+        yield* hostSync(() => startStage('shortcut-helper'))
+        const shortcutTestHelper = join(scratch, 'shortcut-test-helper.exe')
+        yield* command(
+          zig,
+          [
+            'cc',
+            '-target',
+            'x86_64-windows-gnu',
+            '-mcpu=x86_64_v2',
+            '-O2',
+            '-municode',
+            '-DELECTROBUN_WINDOWS_SHORTCUT_TESTING=1',
+            '-Werror=incompatible-pointer-types',
+            'windows_shortcut.c',
+            'windows_shortcut_test_helper.c',
+            '-lole32',
+            '-o',
+            shortcutTestHelper,
+          ],
+          { cwd: extractorRoot, env: zigEnv }
+        )
+        yield* hostSync(() => {
+          if (!existsSync(shortcutTestHelper))
+            throw new Error('Windows shortcut test helper was not built')
+        })
+        yield* hostSync(() => startStage('shortcut-tests'))
+        yield* command(zig, ['build', 'test', '-Doptimize=ReleaseFast', ...ZIG_WINDOWS_TARGET], {
+          cwd: extractorRoot,
+          env: { ...zigEnv, ELECTROBUN_WINDOWS_SHORTCUT_TEST_HELPER: shortcutTestHelper },
+        })
+        yield* hostSync(() => startStage('extractor-build'))
+        yield* command(zig, ['build', '-Doptimize=ReleaseFast', ...ZIG_WINDOWS_TARGET], {
+          cwd: extractorRoot,
+          env: zigEnv,
+        })
+        const builtExtractor = join(extractorRoot, 'zig-out', 'bin', 'extractor.exe')
+        yield* hostSync(() => assertWindowsX64GuiExecutable(readFileSync(builtExtractor)))
 
-    startStage('zig-download-and-verification')
-    await downloadPinnedZig(archivePath, {
-      fetchImpl,
-      expectedSize: zigArchiveSize,
-      expectedSha256: zigArchiveSha256,
+        yield* hostSync(() => startStage('patched-core'))
+        const officialCoreRoot = join(
+          hutchHome,
+          'releases',
+          'electrobun',
+          ELECTROBUN_VERSION,
+          'windows-x64'
+        )
+        const patchedCoreRoot = join(scratch, 'patched-electrobun-core')
+        const patchedIdentity = yield* installPatchedExtractorEffect({
+          officialCoreRoot,
+          patchedCoreRoot,
+          builtExtractor,
+        })
+        yield* hostSync(() => startStage('installer-package'))
+        const buildEnv = { ...childEnv, HUTCH_ELECTROBUN_DEVKIT_ROOT: patchedCoreRoot }
+        yield* command(bunExecutable, ['x', '--bun', 'electrobun', 'build', '--env=stable'], {
+          cwd: shellRoot,
+          env: buildEnv,
+        })
+        yield* hostSync(() => {
+          if (!existsSync(join(shellRoot, 'artifacts', 'win-x64-Adea-Setup.zip')))
+            throw new Error('Patched Electrobun build did not produce the Windows installer ZIP')
+        })
+        console.log(
+          `Built Electrobun ${ELECTROBUN_VERSION} source ${ELECTROBUN_SOURCE_COMMIT}; ` +
+            `Zig ${ZIG_VERSION}; extractor SHA-256 ${patchedIdentity.builtSha256}`
+        )
+      }).pipe(Effect.ensuring(hostSync(finishStage).pipe(Effect.orDie)))
     })
-    startStage('zig-extraction-and-verification')
-    const systemRoot = env.SystemRoot ?? env.WINDIR
-    if (!systemRoot) throw new Error('Windows system directory is unavailable')
-    const bsdtar = join(systemRoot, 'System32', 'tar.exe')
-    if (!/^bsdtar\s/i.test(runCommand(bsdtar, ['--version'], { capture: true }))) {
-      throw new Error('Windows extractor build requires the qualified system bsdtar')
-    }
-    runCommand(bsdtar, ['-xf', archivePath, '-C', zigRoot])
-    const zig = join(zigRoot, `zig-x86_64-windows-${ZIG_VERSION}`, 'zig.exe')
-    if (runCommand(zig, ['version'], { capture: true }) !== ZIG_VERSION) {
-      throw new Error('Downloaded Zig executable does not report the pinned version')
-    }
-
-    const extractorRoot = join(sourceRoot, 'package', 'src', 'extractor')
-    const zigEnv = {
-      ...childEnv,
-      ZIG_LOCAL_CACHE_DIR: join(scratch, 'zig-local-cache'),
-      ZIG_GLOBAL_CACHE_DIR: join(scratch, 'zig-global-cache'),
-    }
-    startStage('shortcut-helper')
-    const shortcutTestHelper = join(scratch, 'shortcut-test-helper.exe')
-    runCommand(
-      zig,
-      [
-        'cc',
-        '-target',
-        'x86_64-windows-gnu',
-        '-mcpu=x86_64_v2',
-        '-O2',
-        '-municode',
-        '-DELECTROBUN_WINDOWS_SHORTCUT_TESTING=1',
-        '-Werror=incompatible-pointer-types',
-        'windows_shortcut.c',
-        'windows_shortcut_test_helper.c',
-        '-lole32',
-        '-o',
-        shortcutTestHelper,
-      ],
-      { cwd: extractorRoot, env: zigEnv }
-    )
-    if (!existsSync(shortcutTestHelper))
-      throw new Error('Windows shortcut test helper was not built')
-    startStage('shortcut-tests')
-    runCommand(zig, ['build', 'test', '-Doptimize=ReleaseFast', ...ZIG_WINDOWS_TARGET], {
-      cwd: extractorRoot,
-      env: { ...zigEnv, ELECTROBUN_WINDOWS_SHORTCUT_TEST_HELPER: shortcutTestHelper },
-    })
-    startStage('extractor-build')
-    runCommand(zig, ['build', '-Doptimize=ReleaseFast', ...ZIG_WINDOWS_TARGET], {
-      cwd: extractorRoot,
-      env: zigEnv,
-    })
-    const builtExtractor = join(extractorRoot, 'zig-out', 'bin', 'extractor.exe')
-    assertWindowsX64GuiExecutable(readFileSync(builtExtractor))
-
-    startStage('patched-core')
-    const officialCoreRoot = join(
-      hutchHome,
-      'releases',
-      'electrobun',
-      ELECTROBUN_VERSION,
-      'windows-x64'
-    )
-    const patchedCoreRoot = join(scratch, 'patched-electrobun-core')
-    const patchedIdentity = await installPatchedExtractor({
-      officialCoreRoot,
-      patchedCoreRoot,
-      builtExtractor,
-    })
-    startStage('installer-package')
-    const buildEnv = { ...childEnv, HUTCH_ELECTROBUN_DEVKIT_ROOT: patchedCoreRoot }
-    runCommand(bunExecutable, ['x', '--bun', 'electrobun', 'build', '--env=stable'], {
-      cwd: shellRoot,
-      env: buildEnv,
-    })
-    if (!existsSync(join(shellRoot, 'artifacts', 'win-x64-Adea-Setup.zip'))) {
-      throw new Error('Patched Electrobun build did not produce the Windows installer ZIP')
-    }
-    console.log(
-      `Built Electrobun ${ELECTROBUN_VERSION} source ${ELECTROBUN_SOURCE_COMMIT}; ` +
-        `Zig ${ZIG_VERSION}; extractor SHA-256 ${patchedIdentity.builtSha256}`
-    )
-  } finally {
-    try {
-      finishStage()
-    } finally {
-      if (hutchHome) rmSync(hutchHome, { recursive: true, force: true })
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  }
+  )
 }
-
+export const buildPatchedWindowsInstaller = (
+  options: PatchedInstallerOptions = {}
+): Promise<void> => runHostEffect(buildPatchedWindowsInstallerEffect(options), options.signal)
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  if (process.platform === 'win32' && !process.versions.bun) {
+  if (process.platform === 'win32' && !process.versions.bun)
     throw new Error('Run the Windows Electrobun installer builder with the pinned Bun executable')
-  }
-  await buildPatchedWindowsInstaller()
+  await runHostMain(buildPatchedWindowsInstallerEffect())
 }

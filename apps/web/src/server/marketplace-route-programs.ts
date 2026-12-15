@@ -4,18 +4,22 @@
  */
 import { controlPlaneScopeResolver } from './control-plane-scope'
 import { provideRequestDatabase } from './database'
-import { settledStep } from './effect/boundary'
 import { RequestDatabase } from './effect/database'
-import { RequestAuthority } from './effect/request-authority'
+import {
+  RequestAuthority,
+  requestPrincipalEffect,
+  requestAuthorizationEffect,
+} from './effect/request-authority'
+import { readHttpResponseJsonEffect } from './effect/http-response'
 import type { MarketplaceRouteFailure } from './marketplace-route'
 import {
   catalogIfNoneMatch,
   inboundCorrelation,
   marketplaceInstallationsPage,
   marketplaceKnownCatalogId,
-  proxyMarketplaceCatalog,
-  proxyMarketplaceInstall,
-  proxyMarketplaceInstallations,
+  proxyMarketplaceCatalogEffect,
+  proxyMarketplaceInstallEffect,
+  proxyMarketplaceInstallationsEffect,
 } from './marketplace-proxy'
 import {
   MarketplaceRouteForbidden,
@@ -38,9 +42,10 @@ export function marketplaceCatalogProgram(
       const authority = yield* RequestAuthority
       const { client } = yield* RequestDatabase
       const database = yield* client
-      const resolution = yield* settledStep(() =>
-        authority.resolvePrincipal(request, { createTemporary: true, database })
-      )
+      const resolution = yield* requestPrincipalEffect(authority, request, {
+        createTemporary: true,
+        database,
+      })
       if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
       const body = yield* readMarketplaceJson(request)
       const workspaceId =
@@ -52,14 +57,18 @@ export function marketplaceCatalogProgram(
       const knownCatalogId = isRecord(body) ? marketplaceKnownCatalogId(body) : null
       if (!page || knownCatalogId === null)
         return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
-      const authorization = yield* Effect.promise(() =>
-        authority.authorize(resolution.principal, 'workspace.read', workspaceId, { database })
+      const authorization = yield* requestAuthorizationEffect(
+        authority,
+        resolution.principal,
+        'workspace.read',
+        workspaceId,
+        { database }
       )
       if (!authorization.allowed) return yield* Effect.fail(new MarketplaceRouteForbidden())
       const ifNoneMatch = catalogIfNoneMatch(request)
-      return yield* Effect.tryPromise({
-        try: async () => {
-          const response = await proxyMarketplaceCatalog(
+      return yield* marketplaceProxyStep(
+        Effect.gen(function* () {
+          const response = yield* proxyMarketplaceCatalogEffect(
             {
               ...page,
               userId: resolution.principal.userId,
@@ -88,9 +97,8 @@ export function marketplaceCatalogProgram(
               ...(etag ? { 'access-control-expose-headers': 'ETag' } : {}),
             },
           })
-        },
-        catch: (cause) => new MarketplaceRouteProxyFailed({ cause }),
-      })
+        })
+      )
     })
   )
 }
@@ -104,9 +112,10 @@ export function marketplaceInstallationsListProgram(
       const authority = yield* RequestAuthority
       const { client } = yield* RequestDatabase
       const database = yield* client
-      const resolution = yield* settledStep(() =>
-        authority.resolvePrincipal(request, { createTemporary: true, database })
-      )
+      const resolution = yield* requestPrincipalEffect(authority, request, {
+        createTemporary: true,
+        database,
+      })
       if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
       const body = yield* readMarketplaceJson(request)
       const workspaceId =
@@ -115,23 +124,31 @@ export function marketplaceInstallationsListProgram(
         return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
       const page = isRecord(body) ? marketplaceInstallationsPage(body) : null
       if (!page) return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
-      const authorization = yield* Effect.promise(() =>
-        authority.authorize(resolution.principal, 'workspace.read', workspaceId, { database })
+      const authorization = yield* requestAuthorizationEffect(
+        authority,
+        resolution.principal,
+        'workspace.read',
+        workspaceId,
+        { database }
       )
       if (!authorization.allowed) return yield* Effect.fail(new MarketplaceRouteForbidden())
-      return yield* Effect.tryPromise({
-        try: async () => {
-          const response = await proxyMarketplaceInstallations(
+      return yield* marketplaceProxyStep(
+        Effect.gen(function* () {
+          const response = yield* proxyMarketplaceInstallationsEffect(
             { ...page, userId: resolution.principal.userId, workspaceId },
             inboundCorrelation(request),
             { resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId, undefined, client) }
           )
-          return workspaceJsonResponse(await response.json(), resolution, request, {
-            headers: { 'cache-control': 'private, no-store' },
-          })
-        },
-        catch: (cause) => new MarketplaceRouteProxyFailed({ cause }),
-      })
+          return workspaceJsonResponse(
+            yield* readHttpResponseJsonEffect(response),
+            resolution,
+            request,
+            {
+              headers: { 'cache-control': 'private, no-store' },
+            }
+          )
+        })
+      )
     })
   )
 }
@@ -182,20 +199,25 @@ export function marketplaceInstallProgram(
       const authority = yield* RequestAuthority
       const { client } = yield* RequestDatabase
       const database = yield* client
-      const resolution = yield* settledStep(() =>
-        authority.resolvePrincipal(request, { createTemporary: true, database })
-      )
+      const resolution = yield* requestPrincipalEffect(authority, request, {
+        createTemporary: true,
+        database,
+      })
       if (!resolution) return yield* Effect.fail(new MarketplaceRouteUnauthenticated())
       const body = yield* readMarketplaceJson(request)
       if (!isInstallInput(body)) return yield* Effect.fail(new MarketplaceRouteInvalidRequest())
       const workspaceId = body.workspaceIdentity.workspaceId
-      const authorization = yield* Effect.promise(() =>
-        authority.authorize(resolution.principal, 'workspace.update', workspaceId, { database })
+      const authorization = yield* requestAuthorizationEffect(
+        authority,
+        resolution.principal,
+        'workspace.update',
+        workspaceId,
+        { database }
       )
       if (!authorization.allowed) return yield* Effect.fail(new MarketplaceRouteForbidden())
-      return yield* Effect.tryPromise({
-        try: async () => {
-          const response = await proxyMarketplaceInstall(
+      return yield* marketplaceProxyStep(
+        Effect.gen(function* () {
+          const response = yield* proxyMarketplaceInstallEffect(
             {
               ...body,
               workspaceIdentity: { ...body.workspaceIdentity, userId: resolution.principal.userId },
@@ -203,12 +225,25 @@ export function marketplaceInstallProgram(
             inboundCorrelation(request),
             { resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId, undefined, client) }
           )
-          return workspaceJsonResponse(await response.json(), resolution, request, {
-            headers: { 'cache-control': 'no-store' },
-          })
-        },
-        catch: (cause) => new MarketplaceRouteProxyFailed({ cause }),
-      })
+          return workspaceJsonResponse(
+            yield* readHttpResponseJsonEffect(response),
+            resolution,
+            request,
+            {
+              headers: { 'cache-control': 'no-store' },
+            }
+          )
+        })
+      )
     })
+  )
+}
+
+function marketplaceProxyStep<A, E>(
+  program: Effect.Effect<A, E>
+): Effect.Effect<A, MarketplaceRouteProxyFailed> {
+  return program.pipe(
+    Effect.mapError((cause) => new MarketplaceRouteProxyFailed({ cause })),
+    Effect.catchDefect((cause) => Effect.fail(new MarketplaceRouteProxyFailed({ cause })))
   )
 }

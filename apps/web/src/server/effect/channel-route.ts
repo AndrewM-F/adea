@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 
 import { requestDatabaseClient } from './database'
 import { conversationErrorResponse } from '../conversation-response'
-import { authorizeConversationWrite } from '../workspace-authorization'
+import { authorizeConversationWriteEffect } from '../workspace-authorization'
 import {
   routeFailureResponse,
   type WorkspaceRouteFailure,
@@ -61,8 +61,11 @@ export const admitConversationWriteRoute = (
     yield* guardWorkspaceRoute(request)
     const resolution = yield* resolveWorkspaceRoutePrincipal(request)
     const database = yield* requestDatabaseClient
-    const allowed = yield* Effect.promise(() =>
-      authorizeConversationWrite(resolution.principal, workspaceId, target, database)
+    const allowed = yield* authorizeConversationWriteEffect(
+      resolution.principal,
+      workspaceId,
+      target,
+      database
     )
     if (!allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     return resolution

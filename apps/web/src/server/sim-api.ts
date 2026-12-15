@@ -1,11 +1,11 @@
 import { Effect } from 'effect'
 
-import { runRequest, runWriteRequest } from './effect/boundary'
+import { runRequest, runWriteRequest, settledStep } from './effect/boundary'
 import { runtimeEnvironment } from './effect/runtime-config'
 import { applyDesktopWorkspaceCors, desktopTrustedOrigins } from './desktop-workspace'
-import { createSimDatabaseLaunchIssuer } from './sim-launch-service'
+import { createSimDatabaseLaunchIssuerEffect } from './sim-launch-service'
 import { isSimAllowedEmail } from './sim-email-allowlist'
-import { createSimApi } from './sim-http'
+import { createSimApiEffect } from './sim-http'
 import type { SimLaunchIssueResult } from '@adea-ai/spatial/sim-bridge'
 
 type SimApiIssuer = (
@@ -15,46 +15,54 @@ type SimApiIssuer = (
 ) => Promise<SimLaunchIssueResult>
 
 /** Production adapters are loaded only after createSimApi admits the request. */
-async function issueConfiguredSimLaunch(
+function issueConfiguredSimLaunchEffect(
   request: Request,
   body: unknown,
   frameOrigin: string | null | undefined
-): Promise<SimLaunchIssueResult> {
-  const [
-    { provideRequestDatabase },
-    { requestDatabaseClient },
-    { resolveWorkspacePrincipalAtEdge },
-    { authorizeWorkspace },
-  ] = await Promise.all([
-    import('./database'),
-    import('./effect/database'),
-    import('./workspace-principal-edge'),
-    import('./workspace-authorization'),
-  ])
-  // The launch's client is the request's RequestDatabase service: a launch runs inside
-  // runWriteRequest, so the scope the client is closed with is the request's.
-  const database = await Effect.runPromise(provideRequestDatabase(requestDatabaseClient))
-  const environment = runtimeEnvironment()
-  // The verified email of the principal this request resolved; null until it resolves.
-  let email: string | null = null
-  const issue = await createSimDatabaseLaunchIssuer({
-    frameOrigin,
-    database,
-    resolvePrincipal: async (incoming) => {
-      const resolution = await resolveWorkspacePrincipalAtEdge(incoming, {
-        createTemporary: false,
-        database,
-        environment,
-      })
-      if (!resolution || resolution.temporary) return null
-      email = resolution.email ?? null
-      return resolution.principal
-    },
-    authorizeWorkspace: async (principal, action, workspaceId) =>
-      (await authorizeWorkspace(principal, action, workspaceId, { database })).allowed,
-    emailAllowlisted: () => isSimAllowedEmail(email, environment),
+): Effect.Effect<SimLaunchIssueResult> {
+  return Effect.gen(function* () {
+    const [
+      { provideRequestDatabase },
+      { requestDatabaseClient },
+      { resolveWorkspacePrincipalAtEdgeEffect },
+      { authorizeWorkspaceEffect },
+    ] = yield* Effect.all(
+      [
+        settledStep(() => import('./database')),
+        settledStep(() => import('./effect/database')),
+        settledStep(() => import('./workspace-principal-edge')),
+        settledStep(() => import('./workspace-authorization')),
+      ],
+      { concurrency: 'unbounded' }
+    )
+    // The launch's client is the request's RequestDatabase service: a launch runs inside
+    // runWriteRequest, so the scope the client is closed with is the request's.
+    const database = yield* provideRequestDatabase(requestDatabaseClient)
+    const environment = runtimeEnvironment()
+    // The verified email of the principal this request resolved; null until it resolves.
+    let email: string | null = null
+    const issue = yield* createSimDatabaseLaunchIssuerEffect({
+      frameOrigin,
+      database,
+      resolvePrincipal: (incoming) =>
+        Effect.gen(function* () {
+          const resolution = yield* resolveWorkspacePrincipalAtEdgeEffect(incoming, {
+            createTemporary: false,
+            database,
+            environment,
+          })
+          if (!resolution || resolution.temporary) return null
+          email = resolution.email ?? null
+          return resolution.principal
+        }),
+      authorizeWorkspace: (principal, action, workspaceId) =>
+        authorizeWorkspaceEffect(principal, action, workspaceId, { database }).pipe(
+          Effect.map((decision) => decision.allowed)
+        ),
+      emailAllowlisted: () => isSimAllowedEmail(email, environment),
+    })
+    return yield* issue(request, body)
   })
-  return issue(request, body)
 }
 
 /**
@@ -64,7 +72,7 @@ async function issueConfiguredSimLaunch(
 const noTypedFailure = (error: never): Response => error
 
 /** Request handlers for the browser launch boundary, with authority kept behind an injected composition. */
-export function createSimApiRouteHandlers(options: {
+type SimApiRouteOptions = {
   frameOrigin: () => string | null | undefined
   trustedHostOrigins: (request: Request) => readonly string[]
   /** The desktop origins whose CORS echo is allowed. Read at the boundary, before any program runs. */
@@ -72,13 +80,23 @@ export function createSimApiRouteHandlers(options: {
   issue: SimApiIssuer
   /** Only disposable loopback fixtures may set this. Production leaves it false. */
   allowLoopbackHttp?: boolean
-}) {
+}
+
+function createSimApiRouteHandlersEffect(
+  options: Omit<SimApiRouteOptions, 'issue'> & {
+    issue: (
+      request: Request,
+      body: unknown,
+      frameOrigin: string | null | undefined
+    ) => Effect.Effect<SimLaunchIssueResult>
+  }
+) {
   // Every environment read happens here, synchronously, before the request's program starts.
   const boundary = (request: Request) => {
     const frameOrigin = options.frameOrigin()
     const trustedHostOrigins = options.trustedHostOrigins(request)
     const corsOrigins = (options.desktopOrigins ?? (() => desktopTrustedOrigins()))()
-    const api = createSimApi({
+    const api = createSimApiEffect({
       frameOrigin,
       allowLoopbackHttp: options.allowLoopbackHttp === true,
       trustedHostOrigins,
@@ -95,22 +113,29 @@ export function createSimApiRouteHandlers(options: {
       )
       return runRequest(program, { request, mapping: noTypedFailure })
     },
-    async launch(request: Request): Promise<Response> {
+    launch(request: Request): Promise<Response> {
       const { api, corsOrigins } = boundary(request)
       // A launch stores a single-use code, so it runs to its end even if the client goes away.
-      const program: Effect.Effect<Response, never, never> = Effect.promise(async () =>
-        applyDesktopWorkspaceCors(await api.launch(request), request, corsOrigins)
-      )
+      const program = api
+        .launch(request)
+        .pipe(Effect.map((answer) => applyDesktopWorkspaceCors(answer, request, corsOrigins)))
       return runWriteRequest(program, { request, mapping: noTypedFailure })
     },
   }
 }
 
-const productionRoutes = createSimApiRouteHandlers({
+export function createSimApiRouteHandlers(options: SimApiRouteOptions) {
+  return createSimApiRouteHandlersEffect({
+    ...options,
+    issue: (request, body, origin) => settledStep(() => options.issue(request, body, origin)),
+  })
+}
+
+const productionRoutes = createSimApiRouteHandlersEffect({
   frameOrigin: () => runtimeEnvironment().ADEA_SIM_ORIGIN,
   trustedHostOrigins: (request) => [new URL(request.url).origin, ...desktopTrustedOrigins()],
   desktopOrigins: () => desktopTrustedOrigins(),
-  issue: issueConfiguredSimLaunch,
+  issue: issueConfiguredSimLaunchEffect,
 })
 
 export const simConfiguration = productionRoutes.configuration

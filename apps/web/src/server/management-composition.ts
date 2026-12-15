@@ -30,9 +30,17 @@ import { managementOperations, type ManagementOperationId } from '@adea-ai/types
 import { Effect } from 'effect'
 
 import { RequestDatabase } from './effect/database'
-import { createManagementGateway, type ManagementAuthorizationInput } from './management-gateway'
-import { createManagementOperations, type ManagementOperations } from './management-operations'
-import { authorizeWorkspace } from './workspace-authorization'
+import {
+  createManagementGatewayEffect,
+  type ManagementAuthorizationInput,
+} from './management-gateway'
+import {
+  createManagementOperationsEffect,
+  managementOperationsPromise,
+  type ManagementOperationsEffect,
+} from './management-operations'
+import { authorizeWorkspaceEffect } from './workspace-authorization'
+import { settledStep } from './effect/promise-boundary'
 
 export type ApplicationManagementComposition = Readonly<{
   /** The request's database (RequestDatabase); a caller that has none cannot compose the operations. */
@@ -47,26 +55,22 @@ export type ApplicationManagementComposition = Readonly<{
 export const requestManagementOperations = Effect.gen(function* () {
   const { client } = yield* RequestDatabase
   const database = yield* client
-  return applicationManagementOperations({ database: () => database })
+  return applicationManagementOperationsEffect({ database: () => database })
 })
 
-export function applicationManagementOperations(
+export function applicationManagementOperationsEffect(
   composition: ApplicationManagementComposition
-): ManagementOperations {
+): ManagementOperationsEffect {
   const getDatabase = composition.database
-  const authorize =
-    composition.authorize ??
-    (async (input: ManagementAuthorizationInput) => {
-      const decision = await authorizeWorkspace(
-        input.principal,
-        input.permission,
-        input.workspaceId,
-        { database: getDatabase(), ...(input.includeArchived ? { includeArchived: true } : {}) }
-      )
-      return decision.allowed
-    })
-  const gateway = createManagementGateway({ authorize })
-  return createManagementOperations({
+  const authorize = (input: ManagementAuthorizationInput) =>
+    composition.authorize
+      ? settledStep(() => composition.authorize!(input))
+      : authorizeWorkspaceEffect(input.principal, input.permission, input.workspaceId, {
+          database: getDatabase(),
+          ...(input.includeArchived ? { includeArchived: true } : {}),
+        }).pipe(Effect.map((decision) => decision.allowed))
+  const gateway = createManagementGatewayEffect({ authorize })
+  return createManagementOperationsEffect({
     database: getDatabase,
     executors: {
       archiveWorkspace: (database, workspaceId, principal) =>
@@ -142,6 +146,10 @@ export function applicationManagementOperations(
     },
     gateway,
   })
+}
+
+export function applicationManagementOperations(composition: ApplicationManagementComposition) {
+  return managementOperationsPromise(applicationManagementOperationsEffect(composition))
 }
 
 function executeAuthorized<T>(

@@ -4,18 +4,18 @@ import { Effect } from 'effect'
 
 import { provideRequestDatabase } from './database'
 import { isConversationUuid } from './conversation-request'
-import { runRequest } from './effect/boundary'
+import { runRequest, settledStep } from './effect/boundary'
 import type { RequestAuthority } from './effect/request-authority'
 import { RequestDatabase } from './effect/database'
 import {
   type WorkspaceRouteFailure,
   admitWorkspaceRoute,
   WorkspaceRouteInvalidRequest,
-  workspaceRouteCommandStep,
+  workspaceRouteCommandEffect,
   workspaceRouteResponse,
 } from './effect/workspace-route'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
-import { createLeadTurnProduct } from './lead-turn-product'
+import { createLeadTurnProductEffect } from './lead-turn-product'
 
 export type LeadTurnOperation = 'status' | 'latest' | 'recent' | 'awaiting'
 /**
@@ -64,52 +64,58 @@ export const handleLeadTurnRequestProgram = (
     // No canonical body or query detail enters the public error: every failure of the product
     // reads answers the same unavailable response, as the Promise handler always did.
     const database = yield* (yield* RequestDatabase).client
-    return yield* workspaceRouteCommandStep(resolution, async () => {
-      const userId = resolution.principal.userId
-      if (operation === 'awaiting')
-        return workspaceJsonResponse(
-          {
-            leadTurns: await listAwaitingLeadTurnsForUser(
-              database,
-              params.workspaceId,
-              resolution.principal
-            ),
-          },
-          resolution,
-          request,
-          { headers: { 'cache-control': 'private, no-store' } }
-        )
-      const service = createLeadTurnProduct(database)
-      if (operation === 'recent')
-        return workspaceJsonResponse(
-          {
-            leadTurns: await service.recent(params.workspaceId, params.channelId!, userId, limit),
-          },
-          resolution,
-          request,
-          { headers: { 'cache-control': 'private, no-store' } }
-        )
-      const payload = {
-        leadTurn:
-          operation === 'status'
-            ? await service.status({
-                workspaceId: params.workspaceId,
-                intentId: params.intentId!,
+    return yield* workspaceRouteCommandEffect(
+      resolution,
+      Effect.gen(function* () {
+        const userId = resolution.principal.userId
+        if (operation === 'awaiting')
+          return workspaceJsonResponse(
+            {
+              leadTurns: yield* settledStep(() =>
+                listAwaitingLeadTurnsForUser(database, params.workspaceId, resolution.principal)
+              ),
+            },
+            resolution,
+            request,
+            { headers: { 'cache-control': 'private, no-store' } }
+          )
+        const service = createLeadTurnProductEffect(database)
+        if (operation === 'recent')
+          return workspaceJsonResponse(
+            {
+              leadTurns: yield* service.recent(
+                params.workspaceId,
+                params.channelId!,
                 userId,
-              })
-            : targetSessionId === undefined
-              ? await service.latest(params.workspaceId, params.channelId!, userId)
-              : await service.latestForTarget(
-                  params.workspaceId,
-                  params.channelId!,
-                  targetSessionId.trim(),
-                  userId
-                ),
-      }
-      return workspaceJsonResponse(payload, resolution, request, {
-        headers: { 'cache-control': 'private, no-store' },
+                limit
+              ),
+            },
+            resolution,
+            request,
+            { headers: { 'cache-control': 'private, no-store' } }
+          )
+        const payload = {
+          leadTurn:
+            operation === 'status'
+              ? yield* service.status({
+                  workspaceId: params.workspaceId,
+                  intentId: params.intentId!,
+                  userId,
+                })
+              : targetSessionId === undefined
+                ? yield* service.latest(params.workspaceId, params.channelId!, userId)
+                : yield* service.latestForTarget(
+                    params.workspaceId,
+                    params.channelId!,
+                    targetSessionId.trim(),
+                    userId
+                  ),
+        }
+        return workspaceJsonResponse(payload, resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
       })
-    })
+    )
   })
 }
 

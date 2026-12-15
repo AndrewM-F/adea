@@ -15,7 +15,7 @@ import {
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import {
-  readJsonBody,
+  readJsonBodyEffect,
   runtimeNodeRefusalResponse,
 } from '../../../../../../../../server/runtime-node-route'
 
@@ -29,9 +29,7 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
     provideRequestDatabase(
       Effect.gen(function* () {
         const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
-        const body = (yield* Effect.promise(() => readJsonBody(request))) as
-          | Record<string, unknown>
-          | undefined
+        const body = (yield* readJsonBodyEffect(request)) as Record<string, unknown> | undefined
         const purpose = body?.purpose
         if (purpose !== 'rotate' && purpose !== 'proof')
           return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
