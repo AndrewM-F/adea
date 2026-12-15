@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.161.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.160.0...v0.161.0) (2026-12-15)
+
+
+### Features
+
+* **agents:** group conversations with several agents and coworkers ([#388](https://gitlab.com/adea-ai/ade/adea/issues/388)) ([9683a0b](https://gitlab.com/adea-ai/ade/adea/commit/9683a0bca467cb4da794a0f09b068cff4ab545de))
+* **dev:** browse the paired sandbox guest ([4dff1af](https://gitlab.com/adea-ai/ade/adea/commit/4dff1af4ff9ddaa8de4bf10f79a850045ed87188))
+* **dev:** edit files on paired hosts ([32bdbdd](https://gitlab.com/adea-ai/ade/adea/commit/32bdbdd34a3fc04fc1c43a8ee4edce0238abd4b0))
+* **dev:** show files from the selected paired session ([4ed4e76](https://gitlab.com/adea-ai/ade/adea/commit/4ed4e76b49edb0add009f2d72d197d363432906b))
+* **pi-device:** pin Pi host workspace-v10.7.0 (prompt caching per chat) ([bc72854](https://gitlab.com/adea-ai/ade/adea/commit/bc7285405dcc288500405a82f7fdc839f6777ce6))
+* **runtime:** browse repositories on paired hosts ([33e4cac](https://gitlab.com/adea-ai/ade/adea/commit/33e4cac412d5982e9f05f176c769ab1baf8dd743))
+* **runtime:** launch sandbox sessions on paired hosts ([0606ad8](https://gitlab.com/adea-ai/ade/adea/commit/0606ad8c5cb8e64d3294a599b8d0da1c3d01f6cf))
+* **runtime:** launch worktree sessions on paired hosts ([6595efc](https://gitlab.com/adea-ai/ade/adea/commit/6595efc3433dfcb8f202d19b9b980eaf29eb8a84))
+* **runtime:** read bounded file content on paired hosts ([b043ce6](https://gitlab.com/adea-ai/ade/adea/commit/b043ce6ff263d26bd5fd95cf0c30b989c0ab3fbc))
+* **runtime:** route peer session lifecycle to the owning host ([72d4428](https://gitlab.com/adea-ai/ade/adea/commit/72d44282f060044c7842cefce12623510df7f319))
+* **runtime:** run the Dev Runtime in Adea Server ([b284ceb](https://gitlab.com/adea-ai/ade/adea/commit/b284cebf8c1fb29ae1aeac6774bb0a521d5a25d3))
+* **runtime:** save bounded text on paired hosts ([b382a6e](https://gitlab.com/adea-ai/ade/adea/commit/b382a6e715ed497ef4b2e234c13a3a806676af16))
+* **runtime:** stage files in paired git checkouts ([74db124](https://gitlab.com/adea-ai/ade/adea/commit/74db124866489fae5a4226c33a3c892afef96c35))
+* **sync:** per-folder sync between paired machines ([40888ef](https://gitlab.com/adea-ai/ade/adea/commit/40888eff4251f99a664d523e285c12e0784d95b0)), refs [#317](https://gitlab.com/adea-ai/ade/adea/issues/317)
+
+
+### Bug Fixes
+
+* **build:** keep Adea within the desktop startup budget ([542b7e9](https://gitlab.com/adea-ai/ade/adea/commit/542b7e9b39f3e7954a7dbbe1f43150ccb6558731))
+* **build:** keep desktop client within the gzip budget ([3e956f4](https://gitlab.com/adea-ai/ade/adea/commit/3e956f408b5e63697de2801fd592b5dbb8395609))
+* **build:** keep the verified UI pin for the desktop bundle ([41dc7b7](https://gitlab.com/adea-ai/ade/adea/commit/41dc7b7bf4a0ce3ec4088c2f4df3451f44d5494d))
+* **ci:** check the desktop budget before shared UI upgrades merge ([42e5c99](https://gitlab.com/adea-ai/ade/adea/commit/42e5c99cee762a9b5a04484f717e69f1a349dc20)), refs [#393](https://gitlab.com/adea-ai/ade/adea/issues/393)
+* **ci:** install workspace dependencies before qualification smoke ([1498ff5](https://gitlab.com/adea-ai/ade/adea/commit/1498ff5eb191d532c68a31ef44add3a1077df8ae))
+* **ci:** restore Adea browser qualification ([07b3b5b](https://gitlab.com/adea-ai/ade/adea/commit/07b3b5beaae6ecc5f87f2a1a97a7c5a4539e8884))
+* **ci:** restore Adea unit qualification ([ef5737f](https://gitlab.com/adea-ai/ade/adea/commit/ef5737f18fe86c8a1b607e8873eebb586086975e))
+* **deps:** update adea-ai design system ([20be7e0](https://gitlab.com/adea-ai/ade/adea/commit/20be7e0acc1707482bf43d727682e4915f0a1e6d))
+* **deps:** update adea-ai design system ([1f07520](https://gitlab.com/adea-ai/ade/adea/commit/1f0752062ede19d4da6ec215f23477c56168dcc3))
+* **deps:** update adea-ai design system ([8816b6d](https://gitlab.com/adea-ai/ade/adea/commit/8816b6d224d071844b2dcdfd52af149e544ccfae))
+* **deps:** update adea-ai design system ([f72caa4](https://gitlab.com/adea-ai/ade/adea/commit/f72caa4761f35e9cc1b4ab965e4c408096d8d56c))
+* **deps:** update external non-major dependencies ([80e31af](https://gitlab.com/adea-ai/ade/adea/commit/80e31af584643ec754a2cb4d43d777d347e48f23))
+* **desktop:** hold an update whose Pi host cannot reopen the agent data ([770593c](https://gitlab.com/adea-ai/ade/adea/commit/770593c07e36ce386d4acad9d24a2479a5e25e87)), refs [#295](https://gitlab.com/adea-ai/ade/adea/issues/295)
+* **dev:** restore hosted desktop bundle budgets ([ad97f35](https://gitlab.com/adea-ai/ade/adea/commit/ad97f35dba6a150633cdc562fcaebbf13932ce90))
+* **local-agent:** fail a lead turn its Pi host can never serve again ([9fbe726](https://gitlab.com/adea-ai/ade/adea/commit/9fbe7262d0922c9179ff03f3693acbc7c48b2ad1)), refs [#392](https://gitlab.com/adea-ai/ade/adea/issues/392)
+* **projects:** read scanned .gitignore and workspace globs without regexes ([4c07d4b](https://gitlab.com/adea-ai/ade/adea/commit/4c07d4bb143b9a4bdf6a73732c2a5abeb2fcfbc4))
+* **release:** move the adea.dev Daily channel after the GitHub publication ([eca29d3](https://gitlab.com/adea-ai/ade/adea/commit/eca29d33226fc23ee9f8fe3b96e12b0e23170766))
+* **release:** restore qualified desktop dependency pins and budgets ([5818307](https://gitlab.com/adea-ai/ade/adea/commit/5818307e85a4e2611914b38d686480d3556297f8))
+* **release:** retry stalled GitLab reads in the hosted desktop build ([0499e29](https://gitlab.com/adea-ai/ade/adea/commit/0499e29221c3b2d6576673ff9811e7a5164ff6b8))
+* **state:** preserve pending writes in workspace snapshots ([b27f950](https://gitlab.com/adea-ai/ade/adea/commit/b27f95099d1dc29b8594083ef025c1d944af5b5c))
+* **sync:** match .gitignore patterns without building regexes ([2aed325](https://gitlab.com/adea-ai/ade/adea/commit/2aed325011bbf9c8b2730903a9b7c7d0ff002ad8))
+* **workspace:** dispose reactive leases from settled callbacks ([181bb04](https://gitlab.com/adea-ai/ade/adea/commit/181bb049a44c245b0437bcb4b8cc86c2f81f6ecb))
+* **workspace:** settle sidebar DOM refs during teardown ([88c5a0c](https://gitlab.com/adea-ai/ade/adea/commit/88c5a0ca4b51574ba90d4528a5dbca1e24e25fcb))
+
+
+### Performance
+
+* **build:** compress desktop icon chunks by load group ([c759290](https://gitlab.com/adea-ai/ade/adea/commit/c759290715163af254e3b41eab8420e389426c09))
+* **dev-view:** keep the Dev View entry under its bundle cap ([6b409fd](https://gitlab.com/adea-ai/ade/adea/commit/6b409fd54c8530acbbdb34ac261f23c0cc0c5e52)), refs [#389](https://gitlab.com/adea-ai/ade/adea/issues/389)
+
+
+### Tests
+
+* **ci:** cover Adea qualification boundary paths ([65565fb](https://gitlab.com/adea-ai/ade/adea/commit/65565fbc99264a558cd7b68e9805946b78d2ad7b))
+* **ci:** run real Pi host cases in their qualification lane ([cab9298](https://gitlab.com/adea-ai/ade/adea/commit/cab9298cbc4a24d694f8d12ad40647f3b40fcd75))
+* **relay:** exercise the Effect route ports ([326bca3](https://gitlab.com/adea-ai/ade/adea/commit/326bca317ab4e41ae239a7fa3b81524cb1ce66e4))
+* **release:** verify current server owners and CLI layout ([e62a450](https://gitlab.com/adea-ai/ade/adea/commit/e62a450f029e361f182afbb069df84cf8900bb0a))
+* **web:** align route fixtures with native authority ports ([89aa9d7](https://gitlab.com/adea-ai/ade/adea/commit/89aa9d7ca1c7ab91850832f4cc3e0d327c4cb409))
+* **web:** verify admission before background project work ([c33293b](https://gitlab.com/adea-ai/ade/adea/commit/c33293bff82a73646ea924aa6296c3e7250edbe9))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.7.5 ([6fe4690](https://gitlab.com/adea-ai/ade/adea/commit/6fe4690b426e94fcee6c9262336ce2dd7739abec))
+* **effect:** complete server and build workflow migration ([834cbec](https://gitlab.com/adea-ai/ade/adea/commit/834cbecfa04c87b1eb4ef8d250ad9735b2bc4fef))
+* **runtime:** separate direct peer host from loopback bridge ([d798a26](https://gitlab.com/adea-ai/ade/adea/commit/d798a26756761f55a9737ef321c09e450fa92de7))
+
 ## [0.160.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.159.2...v0.160.0) (2026-12-14)
 
 
