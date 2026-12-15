@@ -31,6 +31,8 @@ export function registerSandboxRuntime(
           : {}),
         worktreeId: decoded.worktreeId as string,
         ...(decoded.path !== undefined ? { path: decoded.path as string } : {}),
+        ...(typeof decoded.offset === 'string' ? { offset: decoded.offset } : {}),
+        ...(typeof decoded.length === 'number' ? { length: decoded.length } : {}),
         ...(decoded.query !== undefined ? { query: decoded.query as string } : {}),
         ...(decoded.mode !== undefined
           ? { mode: decoded.mode as 'worktree' | 'staged' | 'commit' }

@@ -178,7 +178,11 @@ import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-repo
 export * from './dev-runtime-usage-report'
 import { decodeGitButlerState } from './dev-runtime-gitbutler'
 import { decodeHostPrerequisiteReport } from './dev-runtime-prerequisites'
-import { decodeSandboxSessionReport, isSandboxGuestOperation } from './sandbox-session'
+import {
+  decodeSandboxFileWindow,
+  decodeSandboxSessionReport,
+  isSandboxGuestOperation,
+} from './sandbox-session'
 import { decodeDesignCanvas, decodeDesignConnection, decodeDesignState } from './dev-runtime-design'
 export * from './dev-runtime-design'
 export * from './dev-runtime-gitbutler'
@@ -6774,7 +6778,9 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
     exactKeys(item, ['operation', 'value'], [], 'reply.value')
     if (!isSandboxGuestOperation(item.operation))
       fail('reply.value.operation', 'expected a guest read')
-    devReplyValueDecoders[item.operation]!(item.value)
+    const payload =
+      item.operation === 'dev.files.read' ? decodeSandboxFileWindow(item.value) : item.value
+    devReplyValueDecoders[item.operation]!(payload)
     return value
   },
   // Skills installed on this machine, for Plugins › Skills.

@@ -50,6 +50,7 @@ const ok = (stdout: string): SbxResult => ({ exitCode: 0, stdout, stderr: '' })
 
 /** The guest's answers to the bridge's reads, as git and find print them there. */
 function guestReads(script: string): SbxResult | undefined {
+  if (script.includes('/proc/self/fd/3')) return ok('16\t1700000000.25\nYQpi\n16\t1700000000.25\n')
   if (script.includes('find . -mindepth 1'))
     return ok('d\t4096\t1700000000.5\tsrc\0f\t12\t1700000000.25\tREADME\0f\t3\t1\t.env\0')
   if (script.includes('-maxdepth 0')) return ok('f\t12\t1700000000.25\tREADME\0')
@@ -461,6 +462,43 @@ describe('the guest bridge', () => {
     expect(diffRead.args).toEqual([base, 'README', ''])
   })
 
+  test('file windows validate their offset, byte budget and guest snapshot', async () => {
+    const request = {
+      operation: 'dev.files.read' as const,
+      worktreeId: WORKTREE,
+      path: 'src/README',
+      offset: '10',
+      length: 3,
+    }
+    const metadata = '16\t1700000000.25'
+    const result = await answerGuestRead(async (_script, args) => {
+      expect(args).toEqual(['src', 'README', '10', '3'])
+      return ok(`${metadata}\nYQpi\n${metadata}\n`)
+    }, request)
+    expect(result).toMatchObject({
+      entry: { path: { worktreeId: WORKTREE, relativePath: 'src/README' }, size: '16' },
+      offset: '10',
+      bytes: 'YQpi',
+      eof: false,
+      encoding: 'utf8',
+      eol: 'lf',
+    })
+    const empty = await answerGuestRead(async () => ok(`${metadata}\n\n${metadata}\n`), {
+      ...request,
+      offset: '16',
+    })
+    expect(empty).toMatchObject({ bytes: '', eof: true, offset: '16' })
+    await expect(
+      answerGuestRead(async () => ok(`${metadata}\nYQpi\n16\t1700000001.25\n`), request)
+    ).rejects.toMatchObject({ code: 'file_changed' })
+    await expect(
+      answerGuestRead(async () => ok(`${metadata}\nYQ==\n${metadata}\n`), request)
+    ).rejects.toMatchObject({ code: 'unavailable' })
+    await expect(
+      answerGuestRead(async () => ok(`${metadata}\nYQpimA==\n${metadata}\n`), request)
+    ).rejects.toThrow()
+  })
+
   test('directory links cannot take a file query outside its guest checkout', async () => {
     const checkout = realpathSync(repo().base)
     const sibling = realpathSync(repo().base)
@@ -479,6 +517,13 @@ describe('the guest bridge', () => {
     await expect(
       answerGuestRead(run, {
         operation: 'dev.files.stat',
+        worktreeId: WORKTREE,
+        path: 'sibling/README',
+      })
+    ).rejects.toMatchObject({ code: 'path_escape' })
+    await expect(
+      answerGuestRead(run, {
+        operation: 'dev.files.read',
         worktreeId: WORKTREE,
         path: 'sibling/README',
       })
@@ -539,6 +584,18 @@ describe('dev.sandbox.*', () => {
       expectedGeneration: generation,
     })) as { operation: string }
     expect(guest.operation).toBe('dev.git.status')
+    const file = await call('dev.sandbox.guest', {
+      ...request,
+      read: 'dev.files.read',
+      path: 'README',
+      offset: '10',
+      length: 3,
+      expectedGeneration: generation,
+    })
+    expect(decodedReply('dev.sandbox.guest', file)).toMatchObject({
+      ok: true,
+      value: { operation: 'dev.files.read', value: { offset: '10', bytes: 'YQpi', eof: false } },
+    })
     await expect(
       call('dev.sandbox.guest', {
         runtimeSessionId: 'session-1',

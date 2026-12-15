@@ -1,7 +1,9 @@
 // The synchronous guest allowlist has no reply decoder dependencies.
+export const SANDBOX_FILE_WINDOW_MAX_BYTES = 96 * 1024
 export const SANDBOX_GUEST_OPERATIONS = [
   'dev.files.list',
   'dev.files.stat',
+  'dev.files.read',
   'dev.files.search',
   'dev.files.find',
   'dev.git.status',

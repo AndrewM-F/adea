@@ -2437,6 +2437,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     leafId: string
     file: FilesOpenRequest
     runtime: DevRuntimeService
+    guestStillCurrent?: () => boolean
   }>()
   const [peerFileDirty, setPeerFileDirty] = createCurrentSignal(false)
   const [discardPeerFile, setDiscardPeerFile] = createCurrentSignal<{ run: () => void }>()
@@ -2449,10 +2450,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const opened = peerFile()
     if (
       peer &&
-      peer.session.executionMode !== 'sandbox' &&
       (peer.access === 'full' || peerFileDirty()) &&
       opened?.leafId === peer.leafId &&
-      opened.file.worktreeId === peer.session.worktreeId
+      opened.file.worktreeId === peer.session.worktreeId &&
+      (peer.session.executionMode === 'sandbox'
+        ? opened.guestStillCurrent?.() === true
+        : opened.guestStillCurrent === undefined)
     )
       return opened
     return undefined
@@ -3684,15 +3687,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             setFilesSection({ pane })
                           showPane(pane)
                         }}
-                        onOpenFile={
-                          inSandbox()
-                            ? undefined
-                            : (file) => {
-                                if (activePeerFile()?.file.relativePath === file.relativePath)
-                                  return
-                                changePeerFile(() => setPeerFile({ leafId, file, runtime }))
-                              }
-                        }
+                        onOpenFile={(file) => {
+                          if (activePeerFile()?.file.relativePath === file.relativePath) return
+                          const context = guestContext()
+                          if (inSandbox() && context?.state !== 'ready') return
+                          changePeerFile(() =>
+                            setPeerFile({
+                              leafId,
+                              file,
+                              runtime,
+                              ...(context?.state === 'ready'
+                                ? { guestStillCurrent: () => guestContext() === context }
+                                : {}),
+                            })
+                          )
+                        }}
                         onCollapse={() => setFilesSection({ open: false })}
                         parts={fileSourceControlParts}
                       />
@@ -3950,7 +3959,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       />
                     }
                   >
-                    {({ file, runtime }) => (
+                    {({ file, runtime, guestStillCurrent }) => (
                       <PeerFileEditor
                         runtime={runtime}
                         worktree={{
@@ -3962,6 +3971,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         identity={file.identity}
                         machineLabel={peer().machineTitle}
                         maxInlineWriteBytes={PEER_FILE_MAX_WRITE_BYTES}
+                        previewOnlyReason={guestStillCurrent ? 'Sandbox file' : undefined}
                         onDirtyChange={setPeerFileDirty}
                         onClose={() => changePeerFile(() => setPeerFile(undefined))}
                       />
