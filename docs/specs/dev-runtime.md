@@ -5248,8 +5248,9 @@ own scope, `channel_unauthorized` otherwise).
   The owning runtime saves it using the same expected file identity, root and generation
   checks as a local save. Byte streams use a separate contract.
 - The desktop Files section follows the selected paired session's exact checkout. A full grant
-  can browse, search and open a bounded file preview in Local and Worktree sessions. File
-  previews do not change the file. When the mode is unknown or Sandbox, the section reports
+  can browse, search and edit bounded text files in Local and Worktree sessions. Files above
+  the paired save limit are read-only previews. Leaving an edited file or changing the
+  selected session asks before discarding unsaved changes. When the mode is unknown or Sandbox, the section reports
   that state and does not read the base checkout.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
