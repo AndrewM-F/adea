@@ -23,7 +23,10 @@ import {
   type FolderHostId,
 } from '../../../../../../packages/types/src/machine-host'
 import {
+  PEER_DEV_MAX_ENVELOPE,
   PEER_TERMINAL_MAX_WRITE_BYTES,
+  isPeerRepositoryRead,
+  peerJsonBytes,
   peerAccessAllows,
   peerDevTier,
   type PeerAccess,
@@ -208,6 +211,8 @@ export function createPeerDevRuntimeHost(input: {
       caller: PeerDevCaller
     ): Promise<Readonly<{ status: number; body: unknown }>>
   }>
+  /** Refuses Git access to registered checkouts that overlap private server state. */
+  peerGitCheckoutAllowed?: (worktreeId: string) => boolean
   audit?: (line: string) => void
   now?: () => Date
 }): PeerDevHost & Readonly<{ detach(peerId?: string): void; checkGrants(): void }> {
@@ -409,11 +414,27 @@ export function createPeerDevRuntimeHost(input: {
         : refused(404, 'unavailable', 'folder sync is not running on this machine')
     const outOfBounds = terminalBounds(request) ?? (await reachBounds(request, caller))
     if (outOfBounds) return outOfBounds
+    if (
+      request.operation.startsWith('dev.git.') &&
+      typeof request.body.worktreeId === 'string' &&
+      input.peerGitCheckoutAllowed?.(request.body.worktreeId) === false
+    )
+      return devRefusal(request, 'path_denied', 'The checkout overlaps private server data.')
     let reply = await reachFilter(
       request,
       caller,
       await input.dispatch(peerCommand(input.scope, request, now()))
     )
+    if (
+      reply.ok &&
+      isPeerRepositoryRead(request.operation) &&
+      peerJsonBytes(reply.value) > PEER_DEV_MAX_ENVELOPE
+    )
+      return devRefusal(
+        request,
+        'limit_exceeded',
+        'The remote result is too large. Request a smaller page or narrow the query.'
+      )
     // A terminal list shows only the terminals of Dev sessions.
     if (request.operation === 'dev.terminal.list' && reply.ok && terminalsSeam) {
       const page = reply.value as { items?: unknown } | null

@@ -52,12 +52,30 @@ export type PeerAccessTier = 'read' | 'operate'
 /** What the machine's grant gives the asking machine (control-grants.ts `ControlAccess`). */
 export type PeerAccess = 'full' | 'view'
 
+/** Repository content requires full access, like folder sync. Metadata about
+ * sessions and projects remains available under a view grant. */
+const PEER_REPOSITORY_READ_OPERATIONS = {
+  'dev.files.stat': 'operate',
+  'dev.files.list': 'operate',
+  'dev.files.find': 'operate',
+  'dev.files.search': 'operate',
+  'dev.git.status': 'operate',
+  'dev.git.diff': 'operate',
+  'dev.git.history': 'operate',
+  'dev.sandbox.guest': 'operate',
+} as const
+
+export function isPeerRepositoryRead(operation: string): boolean {
+  return Object.hasOwn(PEER_REPOSITORY_READ_OPERATIONS, operation)
+}
+
 /**
  * Every operation a paired machine may ask for, with its tier. `peer.*` entries are the listener's
  * own (who the machine is, terminal output and input); the rest are ordinary Dev Runtime
  * operations, run in the machine's own scope.
  */
 export const PEER_DEV_OPERATIONS = {
+  ...PEER_REPOSITORY_READ_OPERATIONS,
   'peer.hello': 'read',
   'peer.terminal.read': 'read',
   'peer.terminal.write': 'operate',

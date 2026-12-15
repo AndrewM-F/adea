@@ -5226,6 +5226,11 @@ own scope, `channel_unauthorized` otherwise).
   deletes only archived sessions. Its existing execution provider handles any worktree or sandbox
   cleanup. When the session lives on an SSH machine behind the peer, these operations also require
   an `operate` grant for that SSH machine.
+- A controller with `full` access can list and inspect files, find paths, search text, and read
+  Git status, diffs and history in a checkout the peer owns. The owning runtime authorizes
+  the worktree binding before reading. A Sandbox pane uses the owning session's guest bridge
+  for those reads. The host refuses results above 256 KiB and lets the controller narrow the
+  query or request a smaller page. File byte streams and writes have separate contracts.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests
