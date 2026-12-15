@@ -16,6 +16,7 @@ import type {
   GitHubRepository,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import type { SandboxGitIndexInput } from '@adea-ai/types/sandbox-guest-operations'
 import { chordCaps, matchShortcut } from '../shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
@@ -150,6 +151,7 @@ export type SourceControlPaneProps = Readonly<{
   allowStagedCommit?: boolean
   /** Some environments expose Git inspection but cannot mutate the index. */
   stageFiles?: boolean
+  changeGuestIndex?: (input: SandboxGitIndexInput) => Promise<void>
 }>
 
 /** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
@@ -320,35 +322,38 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     body: Record<string, unknown>
   ) => executeOperation<T>(props.runtime, activeScope, operation, body, worktreeTarget(context))
 
-  async function stagePaths(paths: readonly string[]): Promise<void> {
+  function guestIndexOf(current: GitStatusReply) {
+    return {
+      worktreeId: current.worktreeId,
+      expectedIndexSha: current.indexSha,
+      expectedHeadSha: current.headSha ?? 'unborn',
+      expectedHeadRef: current.headRef ?? '',
+    }
+  }
+
+  async function changeStage(action: 'stage' | 'unstage', paths: readonly string[]): Promise<void> {
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
     try {
-      await exec(context, activeScope, 'dev.git.stage', {
-        worktreeId: context.worktreeId,
-        paths: paths.map(toWorkspacePath(context)),
-      })
+      if (props.changeGuestIndex) {
+        const current = status()
+        if (!current || current.worktreeId !== context.worktreeId) return
+        await props.changeGuestIndex({ ...guestIndexOf(current), action, paths })
+      } else {
+        await exec(context, activeScope, action === 'stage' ? 'dev.git.stage' : 'dev.git.unstage', {
+          worktreeId: context.worktreeId,
+          paths: paths.map(toWorkspacePath(context)),
+        })
+      }
       await refreshStatus()
     } catch (reply) {
       setNotice(describeError(reply))
     }
   }
 
-  async function unstagePaths(paths: readonly string[]): Promise<void> {
-    const context = worktree()
-    const activeScope = scope()
-    if (!context || !activeScope) return
-    try {
-      await exec(context, activeScope, 'dev.git.unstage', {
-        worktreeId: context.worktreeId,
-        paths: paths.map(toWorkspacePath(context)),
-      })
-      await refreshStatus()
-    } catch (reply) {
-      setNotice(describeError(reply))
-    }
-  }
+  const stagePaths = (paths: readonly string[]) => changeStage('stage', paths)
+  const unstagePaths = (paths: readonly string[]) => changeStage('unstage', paths)
 
   /** Discards the confirmed row's worktree changes through the plan/commit pair. */
   async function discard(entry: ChangeEntry): Promise<void> {
@@ -391,14 +396,26 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       return
     }
     try {
-      await exec(context, activeScope, 'dev.git.commit', {
-        worktreeId: context.worktreeId,
-        message: trimmed,
-        expectedIndexSha: current.indexSha,
-        ...(props.indexOnly
-          ? { expectedHeadSha: current.headSha ?? 'unborn', expectedHeadRef: current.headRef ?? '' }
-          : {}),
-      })
+      if (props.changeGuestIndex) {
+        if (current.worktreeId !== context.worktreeId) return
+        await props.changeGuestIndex({
+          ...guestIndexOf(current),
+          action: 'commit',
+          message: trimmed,
+        })
+      } else {
+        await exec(context, activeScope, 'dev.git.commit', {
+          worktreeId: context.worktreeId,
+          message: trimmed,
+          expectedIndexSha: current.indexSha,
+          ...(props.indexOnly
+            ? {
+                expectedHeadSha: current.headSha ?? 'unborn',
+                expectedHeadRef: current.headRef ?? '',
+              }
+            : {}),
+        })
+      }
       setMessage('')
       setNotice(undefined)
       await Promise.all([refreshStatus(), loadHistory()])

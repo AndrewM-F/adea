@@ -6773,6 +6773,18 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   // stand for, decoded by that read's own decoder.
   'dev.sandbox.status': (value) => decodeSandboxSessionReport(value),
   'dev.sandbox.restart': (value) => decodeSandboxSessionReport(value),
+  'dev.sandbox.gitIndex': (value) => {
+    const item = record(value, 'reply.value')
+    exactKeys(item, ['indexSha'], ['headSha'], 'reply.value')
+    if (!sha256Pattern.test(stringValue(item.indexSha, 'reply.value.indexSha')))
+      fail('reply.value.indexSha', 'expected sha256')
+    if (
+      item.headSha !== undefined &&
+      !gitShaPattern.test(stringValue(item.headSha, 'reply.value.headSha'))
+    )
+      fail('reply.value.headSha', 'expected git sha')
+    return value
+  },
   'dev.sandbox.saveFile': (value) => namedType('FileWriteResult', value, 'reply.value'),
   'dev.sandbox.guest': (value) => {
     const item = record(value, 'reply.value')

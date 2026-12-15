@@ -10,6 +10,7 @@
  */
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import {
+  devOperationMetadataFor_dev_sandbox_gitIndex,
   devOperationMetadataFor_dev_sandbox_guest,
   devOperationMetadataFor_dev_sandbox_restart,
   devOperationMetadataFor_dev_sandbox_saveFile,
@@ -21,6 +22,7 @@ import type { FolderHostId } from '@adea-ai/types/machine-host'
 import {
   isSandboxGuestOperation,
   SANDBOX_FILE_SAVE_MAX_BYTES,
+  type SandboxGitIndexInput,
   type SandboxGuestOperation,
 } from '@adea-ai/types/sandbox-guest-operations'
 import type { SandboxSessionReport } from '@adea-ai/types/sandbox-session'
@@ -261,6 +263,7 @@ export function createRuntimeGuestBridge(
   Readonly<{
     reply(command: DevCommand, sessionId: string, generation: number): Promise<DevReply>
     save(command: DevCommand, sessionId: string, generation: number): Promise<DevReply>
+    gitIndex(sessionId: string, generation: number, input: SandboxGitIndexInput): Promise<void>
   }> {
   function send(
     activeScope: Scope,
@@ -296,6 +299,17 @@ export function createRuntimeGuestBridge(
       const answer = await send(activeScope, sessionId, operation, body)
       if (!answer.ok) throw answer
       return readGuestValue<T>(operation, answer.value)
+    },
+    async gitIndex(sessionId, generation, input) {
+      const activeScope = scope()
+      if (!activeScope) throw new Error('Select the Sandbox host before changing its index.')
+      const reply = await runtime.execute(
+        buildDevCommandFromMetadata(devOperationMetadataFor_dev_sandbox_gitIndex, {
+          scope: activeScope,
+          body: { ...input, runtimeSessionId: sessionId, expectedGeneration: generation },
+        })
+      )
+      if (!reply.ok) throw reply
     },
     async save(command, sessionId, generation) {
       const body = command.body as Record<string, unknown>

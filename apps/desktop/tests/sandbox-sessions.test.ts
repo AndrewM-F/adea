@@ -619,6 +619,7 @@ describe('dev.sandbox.*', () => {
       sessions,
     })
     expect([...operations].toSorted()).toEqual([
+      'dev.sandbox.gitIndex',
       'dev.sandbox.guest',
       'dev.sandbox.restart',
       'dev.sandbox.saveFile',
@@ -645,6 +646,31 @@ describe('dev.sandbox.*', () => {
       expectedGeneration: generation,
     })) as { operation: string }
     expect(guest.operation).toBe('dev.git.status')
+    const stage = {
+      runtimeSessionId: 'session-1',
+      worktreeId: WORKTREE,
+      expectedGeneration: generation,
+      action: 'stage',
+      expectedIndexSha: 'b'.repeat(64),
+      expectedHeadSha: 'c'.repeat(40),
+      expectedHeadRef: 'adea/x',
+      paths: ['README'],
+    }
+    await expect(
+      call('dev.sandbox.gitIndex', { ...stage, worktreeId: 'another' })
+    ).rejects.toMatchObject({
+      code: 'identity_mismatch',
+    })
+    await expect(
+      call('dev.sandbox.gitIndex', { ...stage, expectedGeneration: generation + 1 })
+    ).rejects.toMatchObject({
+      code: 'stale_generation',
+    })
+    await expect(
+      call('dev.sandbox.gitIndex', { ...stage, paths: ['../README'] })
+    ).rejects.toMatchObject({
+      code: 'path_escape',
+    })
     const file = await call('dev.sandbox.guest', {
       ...request,
       read: 'dev.files.read',

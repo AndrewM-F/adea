@@ -295,6 +295,7 @@ export const devOperationMetadata = {
   'dev.prerequisites.status': { capabilities: capabilities24, resource: null },
   'dev.sandbox.status': { capabilities: capabilities27, resource: null },
   'dev.sandbox.restart': { capabilities: capabilities28, resource: null },
+  'dev.sandbox.gitIndex': { capabilities: capabilities16, resource: null },
   'dev.sandbox.saveFile': { capabilities: capabilities14, resource: null },
   'dev.sandbox.guest': { capabilities: capabilities29, resource: null },
   'dev.project.archive': { capabilities: capabilities30, resource: resource11 },

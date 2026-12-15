@@ -2,8 +2,7 @@
 // Source control need, answered from inside the session's sandbox through `sbx exec`. The guest's
 // working folder comes from the session's record (the provider asked the guest for it); nothing
 // here reads the base checkout or any other host path, and a sandbox that is not running is
-// refused rather than started. Staging and commits stay
-// "Unavailable in Sandbox".
+// refused rather than started. Git mutations run through the separate index operation.
 //
 // Every script gets the guest folder as `$1` and its inputs as further arguments, never as shell
 // text. Paths are worktree-relative, normalized and checked before they reach the guest.
@@ -61,6 +60,8 @@ export class SandboxGuestError extends Error {
       | 'path_escape'
       | 'file_changed'
       | 'limit_exceeded'
+      | 'stale_version'
+      | 'corrupt_state'
       | 'unavailable',
     message: string
   ) {
