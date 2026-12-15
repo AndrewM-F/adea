@@ -4,7 +4,7 @@
  * control read through.
  *
  * The bridge serves the session's terminals and CLI agents (the host runs them as panes in the
- * guest) and the guest reads in `SANDBOX_GUEST_OPERATIONS`. Writes, staging, commits,
+ * guest) and the guest reads in `SANDBOX_GUEST_OPERATIONS`. Staging, commits,
  * watchers, chat-view agents, dev-server previews and port forwarding stay
  * "Unavailable in Sandbox": none of them is ever served from the host instead.
  */
@@ -12,12 +12,15 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_sandbox_guest,
   devOperationMetadataFor_dev_sandbox_restart,
+  devOperationMetadataFor_dev_sandbox_saveFile,
   devOperationMetadataFor_dev_sandbox_status,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
+import { encodeRelayBase64Portable } from '@adea-ai/types/dev-runtime-video'
 import type { SessionExecutionContext } from '@adea-ai/types/execution-mode'
 import type { FolderHostId } from '@adea-ai/types/machine-host'
 import {
   isSandboxGuestOperation,
+  SANDBOX_FILE_SAVE_MAX_BYTES,
   type SandboxGuestOperation,
 } from '@adea-ai/types/sandbox-guest-operations'
 import type { SandboxSessionReport } from '@adea-ai/types/sandbox-session'
@@ -257,6 +260,7 @@ export function createRuntimeGuestBridge(
 ): SandboxGuestBridge &
   Readonly<{
     reply(command: DevCommand, sessionId: string, generation: number): Promise<DevReply>
+    save(command: DevCommand, sessionId: string, generation: number): Promise<DevReply>
   }> {
   function send(
     activeScope: Scope,
@@ -292,6 +296,35 @@ export function createRuntimeGuestBridge(
       const answer = await send(activeScope, sessionId, operation, body)
       if (!answer.ok) throw answer
       return readGuestValue<T>(operation, answer.value)
+    },
+    async save(command, sessionId, generation) {
+      const body = command.body as Record<string, unknown>
+      const file = body.path as { worktreeId?: unknown; relativePath?: unknown } | undefined
+      const content = body.content
+      if (
+        command.operation !== 'dev.files.write' ||
+        !file ||
+        file.worktreeId !== body.worktreeId ||
+        typeof file.relativePath !== 'string' ||
+        !(content instanceof Uint8Array) ||
+        content.byteLength > SANDBOX_FILE_SAVE_MAX_BYTES
+      )
+        throw new Error('A sandbox save needs a file path and at most 32 KiB of text.')
+      const answer = await runtime.execute(
+        buildDevCommandFromMetadata(devOperationMetadataFor_dev_sandbox_saveFile, {
+          scope: scope() ?? command.scope,
+          body: {
+            runtimeSessionId: sessionId,
+            expectedGeneration: generation,
+            worktreeId: body.worktreeId,
+            path: file.relativePath,
+            expectedIdentity: body.expectedIdentity,
+            contentBase64: encodeRelayBase64Portable(content),
+            eolPolicy: body.eolPolicy,
+          },
+        })
+      )
+      return { ...answer, operation: command.operation, requestId: command.requestId }
     },
     /** A Dev read for the session, answered from the guest as that read's own reply. */
     async reply(command, sessionId, generation) {

@@ -2,7 +2,7 @@
 // Source control need, answered from inside the session's sandbox through `sbx exec`. The guest's
 // working folder comes from the session's record (the provider asked the guest for it); nothing
 // here reads the base checkout or any other host path, and a sandbox that is not running is
-// refused rather than started. Writes, staging and commits stay
+// refused rather than started. Staging and commits stay
 // "Unavailable in Sandbox".
 //
 // Every script gets the guest folder as `$1` and its inputs as further arguments, never as shell
@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import type {
   DiffHunk,
   FileEntry,
+  FileIdentity,
   FileReadResult,
   GitCommit,
   GitStatus,
@@ -54,7 +55,13 @@ export type GuestRun = (
 
 export class SandboxGuestError extends Error {
   constructor(
-    readonly code: 'invalid_state' | 'not_found' | 'path_escape' | 'file_changed' | 'unavailable',
+    readonly code:
+      | 'invalid_state'
+      | 'not_found'
+      | 'path_escape'
+      | 'file_changed'
+      | 'limit_exceeded'
+      | 'unavailable',
     message: string
   ) {
     super(message)
@@ -71,7 +78,7 @@ const HISTORY_MAX = 500
 
 // Both file commands operate from a physically resolved directory. A symlink in a relative
 // path may resolve inside the guest checkout, but must never lead to another guest folder.
-const ENTER_GUEST_DIRECTORY = [
+export const ENTER_GUEST_DIRECTORY = [
   'cd -P -- "$1"',
   'root=$(pwd -P)',
   '{ [ "$root" = "$1" ] || exit 73; }',
@@ -95,7 +102,7 @@ export function guestRelativePath(value: string | undefined): string {
   return path
 }
 
-function guestFilePath(target: string): { parent: string; name: string } {
+export function guestFilePath(target: string): { parent: string; name: string } {
   const slash = target.lastIndexOf('/')
   return { parent: slash < 0 ? '.' : target.slice(0, slash), name: target.slice(slash + 1) }
 }
@@ -111,10 +118,10 @@ const READ_GUEST_FILE = [
   'opened=$(readlink -n /proc/self/fd/3 && printf .)',
   '{ [ "$opened" = "${directory%/}/$3." ] || exit 73; }',
   '{ [ -f /proc/self/fd/3 ] || exit 74; }',
-  "find -L /proc/self/fd/3 -maxdepth 0 -printf '%s\\t%T@\\n'",
+  "find -L /proc/self/fd/3 -maxdepth 0 -printf '%D\\t%i\\t%s\\t%T@\\n'",
   '{ dd iflag=skip_bytes,count_bytes skip="$4" count="$5" status=none <&3 | base64 -w 0; }',
   "printf '\\n'",
-  "find -L /proc/self/fd/3 -maxdepth 0 -printf '%s\\t%T@\\n'",
+  "find -L /proc/self/fd/3 -maxdepth 0 -printf '%D\\t%i\\t%s\\t%T@\\n'",
 ].join(' && ')
 
 async function readGuestFileWindow(
@@ -144,11 +151,9 @@ async function readGuestFileWindow(
     throw new SandboxGuestError('unavailable', 'The guest returned an invalid file window.')
   if (before !== after)
     throw new SandboxGuestError('file_changed', 'The file changed during the read.')
-  const [size, mtime] = before.split('\t')
-  if (!size || !mtime || !/^\d+$/.test(size) || !/^\d+(?:\.\d+)?$/.test(mtime))
-    throw new SandboxGuestError('unavailable', 'The guest returned invalid file metadata.')
+  const identity = parseGuestFileFacts(before)
   const bytes = encoded === '' ? new Uint8Array() : decodeDevStreamRelayBase64(encoded, length)
-  const fileSize = BigInt(size)
+  const fileSize = BigInt(identity.size)
   const remaining = fileSize > offset ? fileSize - offset : 0n
   const expected = remaining < BigInt(length) ? remaining : BigInt(length)
   if (BigInt(bytes.length) !== expected)
@@ -156,9 +161,14 @@ async function readGuestFileWindow(
   return {
     entry: {
       path: workspacePath(request.worktreeId, target),
-      identity: { mtimeNs: secondsToNs(mtime), size },
+      identity: {
+        ...identity,
+        ...(offset === 0n && expected === fileSize
+          ? { contentSha256: createHash('sha256').update(bytes).digest('hex') }
+          : {}),
+      },
       kind: 'file',
-      size,
+      size: identity.size,
       observedAt,
     },
     offset: offset.toString(),
@@ -166,6 +176,14 @@ async function readGuestFileWindow(
     eof: offset + BigInt(bytes.byteLength) >= fileSize,
     ...analyzeBytes(bytes),
   }
+}
+
+export function parseGuestFileFacts(line: string): FileIdentity {
+  const match = /^(\d+)\t(\d+)\t(\d+)\t(\d+(?:\.\d+)?)$/.exec(line)
+  if (!match)
+    throw new SandboxGuestError('unavailable', 'The guest returned invalid file metadata.')
+  const [, device, inode, size, mtime] = match
+  return { device, inode, size: size!, mtimeNs: secondsToNs(mtime!) }
 }
 
 /** A ref that is one git name and cannot be read as an option. */
@@ -183,7 +201,7 @@ export function secondsToNs(value: string): string {
   return (BigInt(match[1]!) * 1_000_000_000n + BigInt(fraction)).toString()
 }
 
-function workspacePath(worktreeId: string, relativePath: string): WorkspacePath {
+export function workspacePath(worktreeId: string, relativePath: string): WorkspacePath {
   return { worktreeId, rootIdentity: { ...SANDBOX_GUEST_ROOT_IDENTITY }, relativePath }
 }
 

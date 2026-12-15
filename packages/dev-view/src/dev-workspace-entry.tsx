@@ -3691,14 +3691,45 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                           if (activePeerFile()?.file.relativePath === file.relativePath) return
                           const context = guestContext()
                           if (inSandbox() && context?.state !== 'ready') return
+                          const guestStillCurrent =
+                            context?.state === 'ready'
+                              ? () =>
+                                  selectedPeer()?.leafId === leafId && guestContext() === context
+                              : undefined
+                          const fileRuntime: DevRuntimeService =
+                            context?.state === 'ready' && guestStillCurrent
+                              ? {
+                                  ...runtime,
+                                  execute: (command) => {
+                                    if (command.operation !== 'dev.files.write')
+                                      return runtime.execute(command)
+                                    if (guestStillCurrent() && peer().access === 'full')
+                                      return guest.save(
+                                        command,
+                                        context.sessionId,
+                                        context.generation
+                                      )
+                                    return Promise.resolve({
+                                      schemaVersion: 1,
+                                      requestId: command.requestId,
+                                      operation: command.operation,
+                                      ok: false,
+                                      error: {
+                                        code: 'stale_generation',
+                                        retryable: false,
+                                        message:
+                                          'Reopen the file from the current Sandbox session.',
+                                      },
+                                    })
+                                  },
+                                }
+                              : runtime
                           changePeerFile(() =>
                             setPeerFile({
                               leafId,
                               file,
-                              runtime,
-                              ...(context?.state === 'ready'
-                                ? { guestStillCurrent: () => guestContext() === context }
-                                : {}),
+                              runtime: fileRuntime,
+                              ...(guestStillCurrent ? { guestStillCurrent } : {}),
                             })
                           )
                         }}
@@ -3971,7 +4002,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         identity={file.identity}
                         machineLabel={peer().machineTitle}
                         maxInlineWriteBytes={PEER_FILE_MAX_WRITE_BYTES}
-                        previewOnlyReason={guestStillCurrent ? 'Sandbox file' : undefined}
+                        requireContentIdentity={guestStillCurrent !== undefined}
                         onDirtyChange={setPeerFileDirty}
                         onClose={() => changePeerFile(() => setPeerFile(undefined))}
                       />
