@@ -4,7 +4,7 @@
 // explicit discard/restore plan-commit pairs. Filenames with leading dashes,
 // spaces, and Unicode stay representable end to end.
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -55,7 +55,7 @@ afterAll(() => {
   for (const dir of scratch) rmSync(dir, { recursive: true, force: true })
 })
 
-function runtime() {
+function runtime(checkout = repoPath, checkoutIdentity = rootIdentity) {
   const authority = createChannelAuthority({
     shellHost: '127.0.0.1',
     shellOrigin: 'https://127.0.0.1:4789',
@@ -66,8 +66,8 @@ function runtime() {
     resolveWorktree: (worktreeId) =>
       worktreeId === WORKTREE_ID
         ? {
-            canonicalRoot: repoPath,
-            rootIdentity,
+            canonicalRoot: checkout,
+            rootIdentity: checkoutIdentity,
             generation: 2,
             lifecycle: 'ready',
           }
@@ -251,6 +251,63 @@ describe('local git provider', () => {
       expect(commit.value.subject).toBe('feat: dash and unicode files')
       expect(commit.value.sha).toMatch(/^[0-9a-f]{40}$/)
     }
+  })
+
+  test('commit holds the real index lock through the hook and pins the selected branch', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-pinned-commit-'))
+    scratch.push(base)
+    const checkout = initRepo(join(base, 'checkout'))
+    const { authority } = runtime(checkout, directoryIdentity(checkout).identity as FileIdentity)
+    const channel = handshakeChannel(authority)
+    const request = (operation: DevOperation, body: Record<string, unknown> = {}) =>
+      execute(channel, authority, makeCommand(operation, { worktreeId: WORKTREE_ID, ...body }))
+
+    writeFileSync(join(checkout, 'kept.txt'), 'staged only by the caller')
+    writeFileSync(join(checkout, 'other.txt'), 'belongs to a competing writer')
+    expect(git(checkout, ['add', '--', 'kept.txt']).code).toBe(0)
+    const before = await request('dev.git.status')
+    expect(before.ok).toBe(true)
+    if (!before.ok) return
+    const pinned = {
+      expectedIndexSha: before.value.indexSha,
+      expectedHeadSha: before.value.headSha,
+      expectedHeadRef: before.value.headRef,
+      message: 'feat: commit only the pinned entries',
+    }
+    const head = git(checkout, ['rev-parse', 'HEAD']).stdout.trim()
+    const lock = join(checkout, '.git', 'index.lock')
+    writeFileSync(lock, 'owned by another writer')
+    expect(await request('dev.git.commit', pinned)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_state', retryable: true },
+    })
+    expect(readFileSync(lock, 'utf8')).toBe('owned by another writer')
+    rmSync(lock)
+    expect(
+      await request('dev.git.commit', { ...pinned, expectedHeadRef: 'different-branch' })
+    ).toMatchObject({ ok: false, error: { code: 'stale_version' } })
+    expect(git(checkout, ['rev-parse', 'HEAD']).stdout.trim()).toBe(head)
+    expect(existsSync(lock)).toBe(false)
+
+    expect(git(checkout, ['config', 'core.hooksPath', join(checkout, '.git', 'hooks')]).code).toBe(
+      0
+    )
+    writeFileSync(
+      join(checkout, '.git', 'hooks', 'pre-commit'),
+      '#!/bin/sh\n' +
+        'test "$(git diff --cached --name-only)" = kept.txt || exit 1\n' +
+        'if (unset GIT_INDEX_FILE; git add -- other.txt) 2>/dev/null; then exit 1; fi\n' +
+        'printf ran > hook-ran\n',
+      { mode: 0o755 }
+    )
+    const committed = await request('dev.git.commit', pinned)
+    expect(committed).toMatchObject({ ok: true, value: { subject: pinned.message } })
+    expect(readFileSync(join(checkout, 'hook-ran'), 'utf8')).toBe('ran')
+    expect(
+      git(checkout, ['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD']).stdout.trim()
+    ).toBe('kept.txt')
+    expect(git(checkout, ['diff', '--cached', '--name-only']).stdout.trim()).toBe('')
+    expect(existsSync(lock)).toBe(false)
   })
 
   test('history pages commits deterministically', async () => {

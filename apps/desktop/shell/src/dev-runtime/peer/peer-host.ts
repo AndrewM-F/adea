@@ -465,6 +465,11 @@ export function createPeerDevRuntimeHost(input: {
           'Process and metric reads for this session require a provider on its execution host.'
         )
     }
+    if (
+      request.operation === 'dev.git.commit' &&
+      (request.body.expectedHeadSha === undefined || request.body.expectedHeadRef === undefined)
+    )
+      return devRefusal(request, 'stale_version', 'Refresh the checkout before committing.')
     let command = peerCommand(input.scope, request, now())
     if (request.operation === 'dev.git.stage' || request.operation === 'dev.git.unstage') {
       const limit = request.body.statusLimit

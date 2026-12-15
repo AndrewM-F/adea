@@ -217,6 +217,7 @@ describe('Dev work on a directly paired machine', () => {
       'dev.session.create',
       'dev.session.launchHarness',
       'dev.git.watch',
+      'dev.git.commit',
       'dev.sandbox.restart',
       'dev.resources.processes',
       'dev.resources.metrics',

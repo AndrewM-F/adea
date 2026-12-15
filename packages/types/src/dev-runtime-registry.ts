@@ -527,7 +527,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.git.commit': {
-    body: '{ worktreeId: string; message: string(1..10000); expectedIndexSha: sha256; sign?: boolean }',
+    body: '{ worktreeId: string; message: string(1..10000); expectedIndexSha: sha256; expectedHeadSha?: string(1..64); expectedHeadRef?: string(0..1024); sign?: boolean }',
     capabilities: ['dev.git.write'],
     reply: 'GitCommit',
     resource: { kind: 'worktree', idField: 'worktreeId' },

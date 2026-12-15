@@ -93,6 +93,7 @@ export function FileSourceControlSlot(props: {
   manageFileEntries?: boolean
   splitEditor?: boolean
   indexOnly?: boolean
+  allowStagedCommit?: boolean
   stageFiles?: boolean
   runtimeSessionId: string | undefined
   /**
@@ -278,6 +279,7 @@ export function FileSourceControlSlot(props: {
           worktreeId={props.sessionWorktreeId}
           branchLine={false}
           indexOnly={props.indexOnly}
+          allowStagedCommit={props.allowStagedCommit}
           stageFiles={props.stageFiles}
         />
       ) : (

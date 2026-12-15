@@ -109,6 +109,7 @@ export const PEER_DEV_OPERATIONS = {
   'dev.worktree.list': 'read',
   'dev.worktree.create': 'operate',
   'dev.files.write': 'operate',
+  'dev.git.commit': 'operate',
   'dev.git.stage': 'operate',
   'dev.git.unstage': 'operate',
   'dev.session.list': 'read',
