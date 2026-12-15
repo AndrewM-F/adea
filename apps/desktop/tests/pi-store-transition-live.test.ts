@@ -13,8 +13,8 @@
 // host API differ); either defaults to this checkout.
 //
 // A newer app whose lead profile changed fences turns admitted under the old profile: observing
-// them answers PI_LEAD_UNAVAILABLE and the host logs PI_PRODUCTION_PRODUCT_CHANGED. That is the
-// product fence, not the store: the child's run is then read only from the conversation.
+// or answering them returns PI_LEAD_UNAVAILABLE and the host logs PI_PRODUCTION_PRODUCT_CHANGED.
+// The product fence does not erase the conversation or prevent a new turn.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { piHostBundleRuntime } from '../shell/src/pi-device/pi-runtime'
+import { piRuntimeHold } from '../shell/src/update-pi-runtime-guard'
 import type {
   TransitionAction,
   TransitionInput,
@@ -45,6 +46,7 @@ live('a Pi store crosses the Pi runtime upgrade on the real hosts', () => {
   const workspace = randomUUID()
   let persisted: TransitionState = { turns: [] }
   let upgraded: TransitionState = { turns: [] }
+  let changedProfile = false
 
   function run(
     shellSource: string,
@@ -90,17 +92,22 @@ live('a Pi store crosses the Pi runtime upgrade on the real hosts', () => {
     expect(result.outcomes.filter((outcome) => !outcome.ok)).toEqual([])
   /** Everything passed, except observations of pre-upgrade turns the product fence withholds. */
   const continued = (result: TransitionResult) => {
-    const fenced = result.codes.includes('PI_PRODUCTION_PRODUCT_CHANGED')
-    const failed = result.outcomes.filter(
-      (outcome) =>
-        !outcome.ok &&
-        !(
-          fenced &&
-          (outcome.action === 'child-run' || outcome.action === 'children') &&
-          /PI_LEAD_UNAVAILABLE|availability "unavailable"/.test(outcome.error ?? '')
-        )
+    if (!result.codes.includes('PI_PRODUCTION_PRODUCT_CHANGED')) {
+      passed(result)
+      return false
+    }
+    const refused = new Map([
+      ['child-run', 'PI_LEAD_UNAVAILABLE: PI_LEAD_UNAVAILABLE'],
+      ['children', 'children unavailable (lead turn availability "unavailable")'],
+      ['answer', 'PI_LEAD_UNAVAILABLE: PI_LEAD_UNAVAILABLE'],
+    ])
+    expect(result.outcomes).toEqual(
+      result.outcomes.map(({ action }) => {
+        const error = refused.get(action)
+        return error ? { action, ok: false, error } : { action, ok: true }
+      })
     )
-    expect(failed).toEqual([])
+    return true
   }
 
   beforeAll(() => {
@@ -137,17 +144,19 @@ live('a Pi store crosses the Pi runtime upgrade on the real hosts', () => {
       'verify',
       'child-run',
       'children',
-      // The older app's waiting turn resumes here: its session reopens under the newer runtime.
+      // An unchanged profile resumes its waiting turn. A changed profile must refuse that answer.
       'answer',
       'turn:hello again octy',
       // And a turn of the newer app's own is left waiting.
       'ask',
       'verify',
     ])
-    continued(opened)
+    changedProfile = continued(opened)
     upgraded = opened.state
-    expect(upgraded.turns).toHaveLength(4)
-    expect(upgraded.waiting).toBeDefined()
+    expect(upgraded.turns).toHaveLength(changedProfile ? 3 : 4)
+    expect(upgraded.turns.slice(0, persisted.turns.length)).toEqual(persisted.turns)
+    expect(upgraded.waiting?.messageId).toBeDefined()
+    expect(upgraded.waiting?.messageId).not.toBe(persisted.waiting?.messageId)
     // A second cold open of the upgraded store reads everything again.
     continued(run(newShell, NEW!, 'profile', upgraded, ['verify', 'child-run', 'children']))
   }, 240_000)
@@ -168,6 +177,28 @@ live('a Pi store crosses the Pi runtime upgrade on the real hosts', () => {
     // Resuming the newer app's waiting turn reopens a session the newer runtime recorded.
     const result = run(oldShell, OLD!, 'profile', upgraded, ['verify', 'answer'])
     const answer = result.outcomes.find((outcome) => outcome.action === 'answer')
+    if (changedProfile && answer?.error === 'PI_LEAD_UNAVAILABLE: PI_LEAD_UNAVAILABLE') {
+      // An older profile may fence the newer turn before it reaches the runtime. Prove
+      // that this earlier refusal did not consume its question or alter settled messages.
+      expect(answer).toEqual({
+        action: 'answer',
+        ok: false,
+        error: 'PI_LEAD_UNAVAILABLE: PI_LEAD_UNAVAILABLE',
+      })
+      expect(result.raised).toContain('PI_LEAD_UNAVAILABLE')
+      const olderRuntime = piHostBundleRuntime(readFileSync(OLD!, 'utf8'))
+      const newerRuntime = piHostBundleRuntime(readFileSync(NEW!, 'utf8'))
+      expect(olderRuntime).toBeDefined()
+      expect(newerRuntime).toBeDefined()
+      expect(piRuntimeHold('0.0.1', newerRuntime!, olderRuntime)).toContain(
+        "can't open your agent data"
+      )
+      const recovered = run(newShell, NEW!, 'profile', upgraded, ['verify', 'answer', 'verify'])
+      passed(recovered)
+      expect(recovered.state.turns).toHaveLength(upgraded.turns.length + 1)
+      expect(recovered.state.waiting).toBeUndefined()
+      return
+    }
     // The older runtime raises the mismatch without logging it, and the turn reads `unknown`.
     expect(answer?.ok).toBe(false)
     expect(answer?.error).toStartWith('turn unknown')
