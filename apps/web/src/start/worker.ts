@@ -75,18 +75,16 @@ export default createServerEntry({
     // The connect path's verifier pulls in the Control Plane contract schemas, which every other
     // request would otherwise evaluate at isolate startup; it loads on the first relay connect.
     if (new URL(request.url).pathname === PI_DEVICE_RELAY_CONNECT_PATH) {
-      const { handlePiDeviceRelayConnect } = await import('../server/pi-device-relay-connect')
+      const { handlePiDeviceRelayConnectEffect } = await import('../server/pi-device-relay-connect')
       // The trust read uses the request's database service, opened on the first read.
       return runWriteRequest(
         provideRequestDatabase(
           Effect.gen(function* () {
             const openDatabase = yield* requestDatabaseOpener
-            return yield* Effect.promise(() =>
-              handlePiDeviceRelayConnect(request, {
-                namespace: workerBindings()?.PI_DEVICE_RELAY,
-                readTrust: (keyId) => readRuntimeNodeServiceTrust(openDatabase(), keyId),
-              })
-            )
+            return yield* handlePiDeviceRelayConnectEffect(request, {
+              namespace: workerBindings()?.PI_DEVICE_RELAY,
+              readTrust: (keyId) => readRuntimeNodeServiceTrust(openDatabase(), keyId),
+            })
           })
         ),
         { request, mapping: (error: never): Response => error }

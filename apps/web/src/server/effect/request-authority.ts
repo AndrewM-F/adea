@@ -1,4 +1,5 @@
-import { Context, Layer } from 'effect'
+import { Context, Effect, Layer } from 'effect'
+import { runEffectPromise, settledStep } from './promise-boundary'
 
 import { guardDesktopWorkspaceRequest } from '../desktop-workspace'
 import type { authorizeWorkspace } from '../workspace-authorization'
@@ -36,32 +37,72 @@ export interface RequestAuthorityShape {
     }>
   ) => Promise<WorkspacePrincipalResolution | null>
   readonly authorize: typeof authorizeWorkspace
+  readonly resolvePrincipalEffect?: (
+    ...args: Parameters<RequestAuthorityShape['resolvePrincipal']>
+  ) => Effect.Effect<WorkspacePrincipalResolution | null>
+  readonly authorizeEffect?: (
+    ...args: Parameters<typeof authorizeWorkspace>
+  ) => Effect.Effect<Awaited<ReturnType<typeof authorizeWorkspace>>>
 }
 
 export class RequestAuthority extends Context.Service<RequestAuthority, RequestAuthorityShape>()(
   '@adea/web/RequestAuthority'
 ) {}
 
+const productionAuthorizationEffect: NonNullable<RequestAuthorityShape['authorizeEffect']> = (
+  ...args
+) =>
+  Effect.gen(function* () {
+    const authorization = yield* settledStep(() => import('../workspace-authorization'))
+    return yield* authorization.authorizeWorkspaceEffect(...args)
+  })
+
 /**
- * The production implementations: the existing helpers, unchanged, loaded on first call. The
- * environment is the request's `RuntimeConfig` environment, passed by the boundary that builds it.
+ * Production composes the native authority programs, loaded on first use. Promise methods remain
+ * adapters for external callers and injected legacy ports. The environment comes from the
+ * request's `RuntimeConfig`, passed by the boundary that builds it.
  */
 export function productionRequestAuthority(environment: RuntimeEnvironment): RequestAuthorityShape {
-  return {
-    guardDesktop: (request) => guardDesktopWorkspaceRequest(request, environment),
-    resolvePrincipal: async (request, options) =>
-      (await import('../workspace-principal-edge')).resolveWorkspacePrincipalAtEdge(request, {
+  const resolvePrincipalEffect: NonNullable<RequestAuthorityShape['resolvePrincipalEffect']> = (
+    request,
+    options
+  ) =>
+    Effect.gen(function* () {
+      const principal = yield* settledStep(() => import('../workspace-principal-edge'))
+      return yield* principal.resolveWorkspacePrincipalAtEdgeEffect(request, {
         ...options,
         environment,
-      }),
-    authorize: async (principal, permission, workspaceId, options) =>
-      (await import('../workspace-authorization')).authorizeWorkspace(
-        principal,
-        permission,
-        workspaceId,
-        options
-      ),
+      })
+    })
+  return {
+    guardDesktop: (request) => guardDesktopWorkspaceRequest(request, environment),
+    resolvePrincipalEffect,
+    authorizeEffect: productionAuthorizationEffect,
+    resolvePrincipal: (...args) => runEffectPromise(resolvePrincipalEffect(...args)),
+    authorize: (...args) => runEffectPromise(productionAuthorizationEffect(...args)),
   }
+}
+
+export function requestPrincipalEffect(
+  authority: RequestAuthorityShape,
+  ...args: Parameters<RequestAuthorityShape['resolvePrincipal']>
+) {
+  return Effect.suspend(() =>
+    authority.resolvePrincipalEffect
+      ? authority.resolvePrincipalEffect(...args)
+      : settledStep(() => authority.resolvePrincipal(...args))
+  )
+}
+
+export function requestAuthorizationEffect(
+  authority: RequestAuthorityShape,
+  ...args: Parameters<RequestAuthorityShape['authorize']>
+) {
+  return Effect.suspend(() =>
+    authority.authorizeEffect
+      ? authority.authorizeEffect(...args)
+      : settledStep(() => authority.authorize(...args))
+  )
 }
 
 export function requestAuthorityLayer(

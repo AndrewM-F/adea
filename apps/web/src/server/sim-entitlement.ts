@@ -3,8 +3,10 @@ import type {
   SimEntitlementQuery,
   SimEntitlementVerdict,
 } from '@adea-ai/spatial/sim-bridge'
+import { Effect } from 'effect'
 import { SIM_SURFACES, type SimSurface } from '../lib/sim-host-contract'
 import type { SimAssetContext } from './sim-host'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 /**
  * Fail-closed entitlement composition for hosted Agent Sim, written against injected ports.
@@ -29,7 +31,12 @@ export type SimEntitlementPolicy = (scope: SimEntitlementScope) => unknown
 
 export type SimPrincipalResolver<TPrincipal> = (
   request: Request
-) => TPrincipal | null | undefined | Promise<TPrincipal | null | undefined>
+) =>
+  | TPrincipal
+  | null
+  | undefined
+  | Promise<TPrincipal | null | undefined>
+  | Effect.Effect<TPrincipal | null | undefined>
 
 /** Only a literal `true` authorizes the read. Any other value denies. */
 export type SimWorkspaceAuthorizer<TPrincipal> = (
@@ -71,38 +78,42 @@ function wellFormed(scope: { workspaceId: unknown; surface: unknown }): boolean 
  * read is not entitled. Only after both does the explicit policy answer. A throwing port is
  * unavailable, and nothing is asked after a failure.
  */
+function bindSimLaunchEntitlementEffect<TPrincipal>(
+  request: Request,
+  ports: SimLaunchEntitlementPorts<TPrincipal>
+): (query: Parameters<SimEntitlementChecker>[0]) => Effect.Effect<SimEntitlementVerdict> {
+  return (query) =>
+    Effect.gen(function* () {
+      if (!wellFormed(query)) return 'unavailable'
+      const resolved = ports.resolvePrincipal(request)
+      const principal = yield* Effect.isEffect(resolved)
+        ? resolved
+        : settledStep(async () => resolved)
+      if (principal === null || principal === undefined) return 'unauthenticated'
+      const authorized = ports.authorizeWorkspace(principal, 'workspace.read', query.workspaceId)
+      const member = yield* Effect.isEffect(authorized)
+        ? (authorized as Effect.Effect<unknown>)
+        : settledStep(async () => authorized)
+      if (member !== true) return 'not_entitled'
+      return closed(
+        yield* settledStep(async () =>
+          ports.policy({
+            workspaceId: query.workspaceId,
+            surface: query.surface,
+            platform: query.platform,
+          })
+        )
+      )
+    }).pipe(Effect.catchDefect(() => Effect.succeed('unavailable' as const)))
+}
+
+/** The spatial SDK calls entitlement through its native Promise callback. */
 export function bindSimLaunchEntitlement<TPrincipal>(
   request: Request,
   ports: SimLaunchEntitlementPorts<TPrincipal>
 ): SimEntitlementChecker {
-  return async (query) => {
-    if (!wellFormed(query)) return 'unavailable'
-    let principal: TPrincipal | null | undefined
-    try {
-      principal = await ports.resolvePrincipal(request)
-    } catch {
-      return 'unavailable'
-    }
-    if (principal === null || principal === undefined) return 'unauthenticated'
-    let member: unknown
-    try {
-      member = await ports.authorizeWorkspace(principal, 'workspace.read', query.workspaceId)
-    } catch {
-      return 'unavailable'
-    }
-    if (member !== true) return 'not_entitled'
-    try {
-      return closed(
-        await ports.policy({
-          workspaceId: query.workspaceId,
-          surface: query.surface,
-          platform: query.platform,
-        })
-      )
-    } catch {
-      return 'unavailable'
-    }
-  }
+  const check = bindSimLaunchEntitlementEffect(request, ports)
+  return (query) => runEffectPromise(check(query))
 }
 
 /**
@@ -111,15 +122,23 @@ export function bindSimLaunchEntitlement<TPrincipal>(
  * must independently enforce membership-bound session revocation through the private read.
  * Every failure is closed.
  */
+export function createSimAssetEntitlementEffect(
+  policy: SimEntitlementPolicy
+): (context: SimAssetContext) => Effect.Effect<SimEntitlementVerdict> {
+  return (context) =>
+    Effect.gen(function* () {
+      if (!wellFormed(context)) return 'unavailable'
+      return closed(
+        yield* settledStep(async () =>
+          policy({ workspaceId: context.workspaceId, surface: context.surface })
+        )
+      )
+    }).pipe(Effect.catchDefect(() => Effect.succeed('unavailable' as const)))
+}
+
 export function createSimAssetEntitlement(
   policy: SimEntitlementPolicy
 ): (context: SimAssetContext) => Promise<SimEntitlementVerdict> {
-  return async (context) => {
-    if (!wellFormed(context)) return 'unavailable'
-    try {
-      return closed(await policy({ workspaceId: context.workspaceId, surface: context.surface }))
-    } catch {
-      return 'unavailable'
-    }
-  }
+  const check = createSimAssetEntitlementEffect(policy)
+  return (context) => runEffectPromise(check(context))
 }

@@ -1,6 +1,11 @@
+import { Effect } from 'effect'
+
 import { parseSimHostContract, type SimHostContract } from '../lib/sim-host-contract'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 import { createSimAllowlistPolicy } from './sim-allowlist'
+import { readSimAssetWithDeadlineEffect } from './sim-asset-read'
 import { createSimHostConfiguration } from './sim-host-config'
+import type { SimPrivateAsset } from './sim-host'
 import type { SimHostServiceOptions } from './sim-host-service'
 import type { SimHostWorkerComposition } from './sim-host-worker'
 import { createSimPrivateAssetReader, SIM_PRIVATE_ASSET_LOCATION } from './sim-private-assets'
@@ -57,6 +62,12 @@ export type SimWorkerStores = Readonly<{
     scope: { workspaceId: string; surface: import('../lib/sim-host-contract').SimSurface },
     read: () => Promise<import('./sim-host').SimPrivateAsset | null>
   ) => Promise<import('./sim-host').SimPrivateAsset | null>
+  /** Native private authority fence; database adapters keep their required Promise callback. */
+  withSessionAssetEffect?: (
+    value: string,
+    scope: { workspaceId: string; surface: import('../lib/sim-host-contract').SimSurface },
+    read: Effect.Effect<SimPrivateAsset | null>
+  ) => Effect.Effect<SimPrivateAsset | null>
   /** Releases what the stores hold. Called once the request has been answered. */
   close: () => Promise<void> | void
 }>
@@ -72,70 +83,20 @@ export type SimWorkerCompositionOptions = Readonly<{
   now?: () => number
 }>
 
-// Bound both memory and the time for which a private read holds the authorization fence.
-// Exports with larger individual files need an explicitly reviewed delivery design.
-export const SIM_ASSET_MAX_BYTES = 16 * 1024 * 1024
-const SIM_ASSET_READ_TIMEOUT_MS = 15_000
+export { SIM_ASSET_MAX_BYTES } from './sim-asset-read'
 
-export async function readSimAssetWithDeadline(
-  read: () => Promise<import('./sim-host').SimPrivateAsset | null>,
-  timeoutMs = SIM_ASSET_READ_TIMEOUT_MS
-): Promise<import('./sim-host').SimPrivateAsset | null> {
-  let expired = false
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      expired = true
-      if (reader) void reader.cancel().catch(() => undefined)
-      reject(new Error('Sim asset read timed out'))
-    }, timeoutMs)
-  })
-  const work = (async () => {
-    const asset = await read()
-    if (!asset) return null
-    const stream = new Response(asset.body).body
-    if (!stream) throw new Error('Sim asset has no body')
-    if (expired) {
-      void stream.cancel().catch(() => undefined)
-      throw new Error('Sim asset read timed out')
-    }
-    reader = stream.getReader()
-    const chunks: Uint8Array[] = []
-    let size = 0
-    try {
-      while (true) {
-        const result = await reader.read()
-        if (expired) throw new Error('Sim asset read timed out')
-        if (result.done) break
-        if (!(result.value instanceof Uint8Array)) throw new Error('Invalid Sim asset chunk')
-        size += result.value.byteLength
-        if (size > SIM_ASSET_MAX_BYTES) throw new Error('Sim asset exceeds size limit')
-        chunks.push(result.value)
-      }
-      const bytes = new Uint8Array(size)
-      let offset = 0
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset)
-        offset += chunk.byteLength
-      }
-      return { body: bytes, contentType: asset.contentType }
-    } finally {
-      // A blocked source may not resolve cancellation until its pull finishes.
-      void reader.cancel().catch(() => undefined)
-    }
-  })()
-  try {
-    return await Promise.race([work, timeout])
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-  }
+/** The service-binding port keeps its Promise contract. */
+export function readSimAssetWithDeadline(
+  read: () => Promise<SimPrivateAsset | null>,
+  timeoutMs?: number
+): Promise<SimPrivateAsset | null> {
+  return runEffectPromise(readSimAssetWithDeadlineEffect(read, timeoutMs))
 }
 
-export async function bufferSimAsset(
-  asset: import('./sim-host').SimPrivateAsset
-): Promise<import('./sim-host').SimPrivateAsset> {
-  return (await readSimAssetWithDeadline(async () => asset))!
+export function bufferSimAsset(asset: SimPrivateAsset): Promise<SimPrivateAsset> {
+  return runEffectPromise(
+    readSimAssetWithDeadlineEffect(async () => asset).pipe(Effect.map((buffered) => buffered!))
+  )
 }
 
 const DEFAULT_LOCATION = 'agent-sim-export'
@@ -219,7 +180,17 @@ export function createSimWorkerComposition(
       policy: createSimAllowlistPolicy(stores.allowlist),
       readAsset: (path) => reader(path),
       readAuthorizedAsset: (value, path, scope) =>
-        stores.withSessionAsset(value, scope, () => readSimAssetWithDeadline(() => reader(path))),
+        stores.withSessionAssetEffect
+          ? stores.withSessionAssetEffect(
+              value,
+              scope,
+              readSimAssetWithDeadlineEffect(() => reader(path)).pipe(Effect.orDie)
+            )
+          : settledStep(() =>
+              stores.withSessionAsset(value, scope, () =>
+                readSimAssetWithDeadline(() => reader(path))
+              )
+            ),
       frameScript: options.frameScript,
       ...(options.now ? { now: options.now } : {}),
       dispose: stores.close,

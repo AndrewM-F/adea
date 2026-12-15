@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "noEmit": true
+  },
+  "include": [
+    "scripts/build/verify-sim-host-deployment-prerequisites.ts",
+    "scripts/build/build-cloudflare.ts",
+    "scripts/build/assets/sync-assets.ts",
+    "scripts/build/build-sim-host.ts",
+    "scripts/build/write-sim-host-wrangler-config.ts",
+    "scripts/build/build-windows-electrobun-extractor.ts",
+    "scripts/tooling/host-effect.ts",
+    "scripts/tooling/host-command.ts",
+    "scripts/tooling/host-http.ts"
+  ]
+}

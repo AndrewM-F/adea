@@ -1,34 +1,61 @@
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
+import { hostNative, hostSync, runHostEffect, runHostMain } from '../tooling/host-effect.ts'
 
-// Build locally only. This writes a Worker module to the caller-selected output directory; it does
-// not choose bindings, credentials, an account, a route, or deploy anything.
-const outdir = process.argv[2]
-if (!outdir) throw new Error('Pass an output directory for the dedicated Sim Worker')
-const frame = await Bun.build({
-  entrypoints: ['apps/web/src/lib/sim-host-entry.ts'],
-  target: 'browser',
-})
-if (!frame.success || frame.outputs.length !== 1) throw new Error('Sim bootstrap build failed')
-const bootstrap = await frame.outputs[0]!.text()
-const worker = await Bun.build({
-  entrypoints: ['apps/web/src/server/sim-host-deployment.ts'],
-  outdir: resolve(outdir),
-  target: 'node',
-  conditions: ['react-server'],
-  plugins: [
-    {
-      name: 'sim-frame-bootstrap',
-      setup(build) {
-        build.onResolve({ filter: /^sim:frame-bootstrap$/ }, () => ({
-          path: 'bootstrap',
-          namespace: 'sim',
-        }))
-        build.onLoad({ filter: /.*/, namespace: 'sim' }, () => ({
-          contents: `export default ${JSON.stringify(bootstrap)}`,
-          loader: 'js',
-        }))
-      },
-    },
-  ],
-})
-if (!worker.success) throw new AggregateError(worker.logs, 'Sim Worker build failed')
+export interface SimHostBuildOptions {
+  build?: typeof Bun.build
+  signal?: AbortSignal
+}
+// The bundler is a native port. It cannot acknowledge cancellation until its
+// current build settles, so the next build never starts after interruption.
+export function buildSimHostEffect(
+  outdir: string | undefined,
+  { build = Bun.build }: SimHostBuildOptions = {}
+) {
+  return Effect.gen(function* () {
+    const output = yield* hostSync(() => {
+      if (!outdir) throw new Error('Pass an output directory for the dedicated Sim Worker')
+      return resolve(outdir)
+    })
+    const frame = yield* hostNative(() =>
+      build({ entrypoints: ['apps/web/src/lib/sim-host-entry.ts'], target: 'browser' })
+    )
+    const artifact = yield* hostSync(() => {
+      if (!frame.success || frame.outputs.length !== 1)
+        throw new Error('Sim bootstrap build failed')
+      return frame.outputs[0]!
+    })
+    const bootstrap = yield* hostNative(() => artifact.text())
+    const worker = yield* hostNative(() =>
+      build({
+        entrypoints: ['apps/web/src/server/sim-host-deployment.ts'],
+        outdir: output,
+        target: 'node',
+        conditions: ['react-server'],
+        plugins: [
+          {
+            name: 'sim-frame-bootstrap',
+            setup(builder) {
+              builder.onResolve({ filter: /^sim:frame-bootstrap$/ }, () => ({
+                path: 'bootstrap',
+                namespace: 'sim',
+              }))
+              builder.onLoad({ filter: /.*/, namespace: 'sim' }, () => ({
+                contents: `export default ${JSON.stringify(bootstrap)}`,
+                loader: 'js',
+              }))
+            },
+          },
+        ],
+      })
+    )
+    yield* hostSync(() => {
+      if (!worker.success) throw new AggregateError(worker.logs, 'Sim Worker build failed')
+    })
+  })
+}
+export const buildSimHost = (outdir: string | undefined, options: SimHostBuildOptions = {}) =>
+  runHostEffect(buildSimHostEffect(outdir, options), options.signal)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await runHostMain(buildSimHostEffect(process.argv[2]))

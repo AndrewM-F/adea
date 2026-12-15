@@ -1,5 +1,8 @@
 import 'server-only'
 
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
+
 import type { AgentHqDatabase, ArtifactReferenceGrantPresentation } from '@adea-ai/db'
 import { publishArtifactReference, retrieveArtifactReference } from '@adea-ai/db'
 import {
@@ -14,7 +17,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
-import { readJsonRequest } from './bounded-request-body'
+import { readJsonRequestEffect } from './bounded-request-body'
 
 /**
  * Request shaping for cross-workspace artifact-reference publication and
@@ -46,6 +49,10 @@ export type ArtifactReferenceAuthorizer = (
   workspaceId: string,
   options: Readonly<{ database: AgentHqDatabase }>
 ) => Promise<{ allowed: boolean }>
+
+export type ArtifactReferenceEffectAuthorizer = (
+  ...args: Parameters<ArtifactReferenceAuthorizer>
+) => Effect.Effect<{ allowed: boolean }>
 
 function parseTarget(value: unknown, audienceWorkspaceId?: string): ArtifactReferenceTarget | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -133,42 +140,44 @@ function parseArtifactReferenceQuery(
  * happens before the store is read; the decision carries only the exact
  * target, never a locator.
  */
-export async function publishArtifactReferenceResponse(
+export function publishArtifactReferenceResponseEffect(
   request: Request,
   database: AgentHqDatabase,
   caller: WorkspacePrincipalResolution,
   workspaceId: string,
-  authorize: ArtifactReferenceAuthorizer
-): Promise<Response> {
-  let body: unknown
-  try {
-    body = await readJsonRequest(request)
-  } catch {
-    return workspaceInvalidRequestResponse(request)
-  }
-  const input = parseArtifactReferenceBody(body)
-  if (!input) return workspaceInvalidRequestResponse(request)
-  // This route is the source workspace's publication route: the target's
-  // source must be the route workspace, so another workspace's artifact can
-  // never be announced through this workspace's access.
-  if (input.target.sourceWorkspaceId !== workspaceId)
-    return workspaceInvalidRequestResponse(request)
-  if (!(await authorize(caller.principal, 'workspace.read', workspaceId, { database })).allowed)
-    return workspaceUnavailableResponse(request)
-  const result = await publishArtifactReference(database, input, caller.principal)
-  if (!result.decision.ok)
-    return workspaceJsonResponse(
-      {
-        code: 'artifact_reference_held',
-        reason: result.decision.reason,
-        stage: result.decision.stage,
-      },
-      caller,
-      request,
-      { status: 403 }
+  authorize: ArtifactReferenceEffectAuthorizer
+): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const body = yield* readJsonRequestEffect(request).pipe(
+      Effect.catch(() => Effect.succeed(undefined)),
+      Effect.catchDefect(() => Effect.succeed(undefined))
     )
-  return workspaceJsonResponse({ reference: result.decision.target }, caller, request, {
-    status: 202,
+    const input = parseArtifactReferenceBody(body)
+    if (!input) return workspaceInvalidRequestResponse(request)
+    // This route is the source workspace's publication route: the target's
+    // source must be the route workspace, so another workspace's artifact can
+    // never be announced through this workspace's access.
+    if (input.target.sourceWorkspaceId !== workspaceId)
+      return workspaceInvalidRequestResponse(request)
+    if (!(yield* authorize(caller.principal, 'workspace.read', workspaceId, { database })).allowed)
+      return workspaceUnavailableResponse(request)
+    const result = yield* settledStep(() =>
+      publishArtifactReference(database, input, caller.principal)
+    )
+    if (!result.decision.ok)
+      return workspaceJsonResponse(
+        {
+          code: 'artifact_reference_held',
+          reason: result.decision.reason,
+          stage: result.decision.stage,
+        },
+        caller,
+        request,
+        { status: 403 }
+      )
+    return workspaceJsonResponse({ reference: result.decision.target }, caller, request, {
+      status: 202,
+    })
   })
 }
 
@@ -177,48 +186,81 @@ export async function publishArtifactReferenceResponse(
  * current evidence and the current registration; a denial carries only a
  * typed reason and a success carries only the sanitized identity fields.
  */
-export async function retrieveArtifactReferenceResponse(
+export function retrieveArtifactReferenceResponseEffect(
+  request: Request,
+  database: AgentHqDatabase,
+  caller: WorkspacePrincipalResolution,
+  workspaceId: string,
+  authorize: ArtifactReferenceEffectAuthorizer
+): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const input = parseArtifactReferenceQuery(request.url, workspaceId)
+    if (!input) return workspaceInvalidRequestResponse(request)
+    if (!(yield* authorize(caller.principal, 'workspace.read', workspaceId, { database })).allowed)
+      return workspaceUnavailableResponse(request)
+    const result = yield* settledStep(() =>
+      retrieveArtifactReference(database, {
+        grant: input.grant,
+        requestingWorkspaceId: workspaceId,
+        target: input.target,
+      })
+    )
+    if (!result.decision.ok)
+      return workspaceJsonResponse(
+        {
+          code: 'artifact_reference_denied',
+          reason: result.decision.reason,
+          stage: result.decision.stage,
+        },
+        caller,
+        request,
+        { status: 403 }
+      )
+    return workspaceJsonResponse(
+      {
+        artifact: result.evidence
+          ? {
+              availability: result.evidence.availability,
+              checksumSha256: result.evidence.checksumSha256,
+              id: result.evidence.id,
+              sensitivity: result.evidence.sensitivity,
+              version: result.evidence.version,
+              workspaceId: result.evidence.workspaceId,
+            }
+          : null,
+        reference: result.decision.target,
+      },
+      caller,
+      request
+    )
+  })
+}
+
+/** Promise compatibility for native callers; the route composes the native program directly. */
+export function publishArtifactReferenceResponse(
   request: Request,
   database: AgentHqDatabase,
   caller: WorkspacePrincipalResolution,
   workspaceId: string,
   authorize: ArtifactReferenceAuthorizer
 ): Promise<Response> {
-  const input = parseArtifactReferenceQuery(request.url, workspaceId)
-  if (!input) return workspaceInvalidRequestResponse(request)
-  if (!(await authorize(caller.principal, 'workspace.read', workspaceId, { database })).allowed)
-    return workspaceUnavailableResponse(request)
-  const result = await retrieveArtifactReference(database, {
-    grant: input.grant,
-    requestingWorkspaceId: workspaceId,
-    target: input.target,
-  })
-  if (!result.decision.ok)
-    return workspaceJsonResponse(
-      {
-        code: 'artifact_reference_denied',
-        reason: result.decision.reason,
-        stage: result.decision.stage,
-      },
-      caller,
-      request,
-      { status: 403 }
+  return runEffectPromise(
+    publishArtifactReferenceResponseEffect(request, database, caller, workspaceId, (...args) =>
+      settledStep(() => authorize(...args))
     )
-  return workspaceJsonResponse(
-    {
-      artifact: result.evidence
-        ? {
-            availability: result.evidence.availability,
-            checksumSha256: result.evidence.checksumSha256,
-            id: result.evidence.id,
-            sensitivity: result.evidence.sensitivity,
-            version: result.evidence.version,
-            workspaceId: result.evidence.workspaceId,
-          }
-        : null,
-      reference: result.decision.target,
-    },
-    caller,
-    request
+  )
+}
+
+export function retrieveArtifactReferenceResponse(
+  request: Request,
+  database: AgentHqDatabase,
+  caller: WorkspacePrincipalResolution,
+  workspaceId: string,
+  authorize: ArtifactReferenceAuthorizer
+): Promise<Response> {
+  return runEffectPromise(
+    retrieveArtifactReferenceResponseEffect(request, database, caller, workspaceId, (...args) =>
+      settledStep(() => authorize(...args))
+    )
   )
 }

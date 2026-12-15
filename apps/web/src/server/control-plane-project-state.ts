@@ -1,10 +1,13 @@
 import {
   CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
-  controlPlaneCredential,
+  controlPlaneCredentialEffect,
   controlPlaneCredentialMode,
   type ControlPlaneScopeIds,
 } from './control-plane-credential'
 import { runtimeEnvironment } from './effect/runtime-config'
+import { Effect } from 'effect'
+import { runEffectPromise } from './effect/promise-boundary'
+import { readHttpResponseJsonEffect, scopedHttpResponse } from './effect/http-response'
 
 /**
  * Control Plane project-state initialization (ADR 0013).
@@ -75,98 +78,122 @@ export function projectStateIdempotencyKey(controlPlaneProjectId: string): strin
  * Initializes the Control Plane project state for one mapped project. Never
  * throws; the outcome is for logs and tests.
  */
-export async function initializeControlPlaneProjectState(
+export function initializeControlPlaneProjectStateEffect(
   resolveScope: () => Promise<ControlPlaneScopeIds | null>,
   dependencies: ProjectStateInitializationDependencies = {}
-): Promise<ProjectStateInitializationOutcome> {
-  const environment = dependencies.environment ?? runtimeEnvironment()
-  const log = dependencies.log ?? defaultLog
-  if (controlPlaneCredentialMode(environment) !== 'scoped') {
-    log('debug', {
-      event: 'control_plane.project_state.initialize_skipped',
-      reason: 'unconfigured',
-    })
-    return 'skipped'
-  }
-  let projectId: string | undefined
-  try {
-    const credential = await controlPlaneCredential(
-      { resolveScope, scopes: ['project-state:initialize'] },
-      environment,
-      dependencies.now?.()
-    )
-    projectId = credential.projectId
-    if (!projectId) {
-      log('warn', { event: 'control_plane.project_state.initialize_failed', reason: 'unmapped' })
-      return 'failed'
-    }
-    if (initializedProjects.has(projectId)) return 'already-initialized'
-    const origin = controlPlaneUrl(environment)
-    if (!origin) {
-      log('warn', {
-        event: 'control_plane.project_state.initialize_failed',
-        projectId,
+): Effect.Effect<ProjectStateInitializationOutcome> {
+  return Effect.suspend(() => {
+    const environment = dependencies.environment ?? runtimeEnvironment()
+    const log = dependencies.log ?? defaultLog
+    if (controlPlaneCredentialMode(environment) !== 'scoped') {
+      log('debug', {
+        event: 'control_plane.project_state.initialize_skipped',
         reason: 'unconfigured',
       })
-      return 'failed'
+      return Effect.succeed('skipped' as const)
     }
-    const requestId = identifier('req')
-    const response = await (dependencies.fetch ?? fetch)(origin, {
-      body: JSON.stringify({
-        caller: { servicePrincipalId: CONTROL_PLANE_SERVICE_PRINCIPAL_ID },
-        commandId: identifier('cmd'),
-        contractVersion,
-        correlation: { traceId: identifier('trc') },
-        idempotencyKey: projectStateIdempotencyKey(projectId),
-        issuedAt: new Date(dependencies.now?.() ?? Date.now()).toISOString(),
-        operation: 'project-state.initialize',
-        payload: {},
-        payloadHash: EMPTY_PAYLOAD_HASH,
-        projectId,
-        requestId,
-        workspaceId: credential.workspaceId,
-      }),
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${credential.token}`,
-        'Content-Type': 'application/json',
-        'X-Request-ID': requestId,
-      },
-      method: 'POST',
-      signal: AbortSignal.timeout(dependencies.timeoutMs ?? PROJECT_STATE_INITIALIZE_TIMEOUT_MS),
-    })
-    if (response.ok) {
-      initializedProjects.add(projectId)
-      return 'initialized'
-    }
-    const code = await errorCode(response)
-    if (response.status === 409 && code === 'PROJECT_STATE_ALREADY_INITIALIZED') {
-      initializedProjects.add(projectId)
-      return 'already-initialized'
-    }
-    log('warn', {
-      event: 'control_plane.project_state.initialize_failed',
-      projectId,
-      requestId,
-      status: response.status,
-      ...(code ? { code } : {}),
-    })
-    return 'failed'
-  } catch (error) {
-    // Never the credential or the error body: only what an operator needs to
-    // tell a timeout from a misconfigured signer.
-    log('warn', {
-      event: 'control_plane.project_state.initialize_failed',
-      ...(projectId ? { projectId } : {}),
-      reason:
-        error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
-          ? 'timeout'
-          : error instanceof Error && error.name === 'ControlPlaneCredentialError'
-            ? 'credential'
-            : 'unavailable',
-    })
-    return 'failed'
-  }
+    let projectId: string | undefined
+    return Effect.gen(function* () {
+      const credential = yield* controlPlaneCredentialEffect(
+        { resolveScope, scopes: ['project-state:initialize'] },
+        environment,
+        dependencies.now?.()
+      )
+      projectId = credential.projectId
+      if (!projectId) {
+        log('warn', { event: 'control_plane.project_state.initialize_failed', reason: 'unmapped' })
+        return 'failed'
+      }
+      if (initializedProjects.has(projectId)) return 'already-initialized'
+      const origin = controlPlaneUrl(environment)
+      if (!origin) {
+        log('warn', {
+          event: 'control_plane.project_state.initialize_failed',
+          projectId,
+          reason: 'unconfigured',
+        })
+        return 'failed'
+      }
+      const requestId = identifier('req')
+      const initializedProjectId = projectId
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { response } = yield* scopedHttpResponse((signal) =>
+            (dependencies.fetch ?? fetch)(origin, {
+              body: JSON.stringify({
+                caller: { servicePrincipalId: CONTROL_PLANE_SERVICE_PRINCIPAL_ID },
+                commandId: identifier('cmd'),
+                contractVersion,
+                correlation: { traceId: identifier('trc') },
+                idempotencyKey: projectStateIdempotencyKey(initializedProjectId),
+                issuedAt: new Date(dependencies.now?.() ?? Date.now()).toISOString(),
+                operation: 'project-state.initialize',
+                payload: {},
+                payloadHash: EMPTY_PAYLOAD_HASH,
+                projectId: initializedProjectId,
+                requestId,
+                workspaceId: credential.workspaceId,
+              }),
+              headers: {
+                Accept: 'application/json',
+                Authorization: `Bearer ${credential.token}`,
+                'Content-Type': 'application/json',
+                'X-Request-ID': requestId,
+              },
+              method: 'POST',
+              signal,
+            })
+          )
+          if (response.ok) {
+            initializedProjects.add(initializedProjectId)
+            return 'initialized'
+          }
+          const code = yield* errorCodeEffect(response)
+          if (response.status === 409 && code === 'PROJECT_STATE_ALREADY_INITIALIZED') {
+            initializedProjects.add(initializedProjectId)
+            return 'already-initialized'
+          }
+          log('warn', {
+            event: 'control_plane.project_state.initialize_failed',
+            projectId,
+            requestId,
+            status: response.status,
+            ...(code ? { code } : {}),
+          })
+          return 'failed'
+        })
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: dependencies.timeoutMs ?? PROJECT_STATE_INITIALIZE_TIMEOUT_MS,
+          orElse: () =>
+            Effect.fail(new DOMException('Project initialization timed out', 'TimeoutError')),
+        })
+      )
+    }).pipe(
+      Effect.orDie,
+      Effect.catchDefect((error) => {
+        // Never the credential or the error body: only what an operator needs to
+        // tell a timeout from a misconfigured signer.
+        log('warn', {
+          event: 'control_plane.project_state.initialize_failed',
+          ...(projectId ? { projectId } : {}),
+          reason:
+            error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+              ? 'timeout'
+              : error instanceof Error && error.name === 'ControlPlaneCredentialError'
+                ? 'credential'
+                : 'unavailable',
+        })
+        return Effect.succeed('failed' as const)
+      })
+    )
+  })
+}
+
+export function initializeControlPlaneProjectState(
+  ...args: Parameters<typeof initializeControlPlaneProjectStateEffect>
+): Promise<ProjectStateInitializationOutcome> {
+  return runEffectPromise(initializeControlPlaneProjectStateEffect(...args))
 }
 
 /**
@@ -193,14 +220,15 @@ function controlPlaneUrl(environment: Environment): URL | undefined {
   }
 }
 
-async function errorCode(response: Response): Promise<string | undefined> {
-  try {
-    const body = (await response.json()) as { error?: { code?: unknown }; code?: unknown }
-    const code = body?.error?.code ?? body?.code
-    return typeof code === 'string' && /^[A-Z0-9_]{1,96}$/u.test(code) ? code : undefined
-  } catch {
-    return undefined
-  }
+function errorCodeEffect(response: Response): Effect.Effect<string | undefined> {
+  return readHttpResponseJsonEffect(response).pipe(
+    Effect.map((value) => {
+      const body = value as { error?: { code?: unknown }; code?: unknown }
+      const code = body?.error?.code ?? body?.code
+      return typeof code === 'string' && /^[A-Z0-9_]{1,96}$/u.test(code) ? code : undefined
+    }),
+    Effect.catch(() => Effect.succeed(undefined))
+  )
 }
 
 function identifier(prefix: 'cmd' | 'req' | 'trc'): string {

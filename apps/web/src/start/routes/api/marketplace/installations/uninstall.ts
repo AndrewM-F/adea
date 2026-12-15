@@ -3,15 +3,15 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { controlPlaneScopeResolver } from '../../../../../server/control-plane-scope'
 import { handleDesktopWorkspacePreflight } from '../../../../../server/desktop-workspace'
 import { handleMarketplaceInstallationRequest } from '../../../../../server/marketplace-installation-request'
-import { authorizeWorkspace } from '../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipalAtEdge } from '../../../../../server/workspace-principal-edge'
+import { authorizeWorkspaceEffect } from '../../../../../server/workspace-authorization'
+import { resolveWorkspacePrincipalAtEdgeEffect } from '../../../../../server/workspace-principal-edge'
 
 function post(request: Request) {
   return handleMarketplaceInstallationRequest('uninstall', request, {
     authorize: (principal, permission, workspaceId, { database }) =>
-      authorizeWorkspace(principal, permission, workspaceId, { database: database() }),
+      authorizeWorkspaceEffect(principal, permission, workspaceId, { database: database() }),
     resolvePrincipal: (incoming, { database, environment }) =>
-      resolveWorkspacePrincipalAtEdge(incoming, {
+      resolveWorkspacePrincipalAtEdgeEffect(incoming, {
         createTemporary: true,
         database: database(),
         environment,

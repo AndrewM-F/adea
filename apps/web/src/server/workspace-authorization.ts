@@ -1,5 +1,6 @@
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 import 'server-only'
-
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import {
@@ -11,10 +12,8 @@ import {
 } from '@adea-ai/db'
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 import { and, eq } from 'drizzle-orm'
-
 export type WorkspaceMembership = Awaited<ReturnType<typeof findWorkspaceMembership>>
-
-export async function authorizeWorkspace(
+export function authorizeWorkspaceEffect(
   principal: UserPrincipalRef,
   permission: WorkspacePermission,
   workspaceId: string | null,
@@ -35,23 +34,26 @@ export async function authorizeWorkspace(
     observeMembership?: (membership: WorkspaceMembership) => void
   }>
 ) {
-  const { database, membership, observeMembership } = options
-  return authorizeWorkspaceAction(
-    { permission, principal, workspaceId },
-    {
-      audit: (record) => recordWorkspaceAuthorizationDecision(database, record),
-      findMembership: async ({ principal: member, workspaceId: id }) => {
-        if (membership !== undefined) return membership
-        const read = await findWorkspaceMembership(database, id, member, {
-          includeArchived: options.includeArchived,
-        })
-        observeMembership?.(read)
-        return read
-      },
-    }
-  )
+  return Effect.gen(function* () {
+    const { database, membership, observeMembership } = options
+    return yield* settledStep(async () =>
+      authorizeWorkspaceAction(
+        { permission, principal, workspaceId },
+        {
+          audit: (record) => recordWorkspaceAuthorizationDecision(database, record),
+          findMembership: async ({ principal: member, workspaceId: id }) => {
+            if (membership !== undefined) return membership
+            const read = await findWorkspaceMembership(database, id, member, {
+              includeArchived: options.includeArchived,
+            })
+            observeMembership?.(read)
+            return read
+          },
+        }
+      )
+    )
+  })
 }
-
 /**
  * Authorization for writing a conversation (posting, editing or deleting a
  * message). The workspace-wide write role (`workspace.update`) still applies
@@ -60,34 +62,50 @@ export async function authorizeWorkspace(
  * admits a workspace reader to the transactional group write fence, which
  * re-checks current admission atomically with the write.
  */
-export async function authorizeConversationWrite(
+export function authorizeConversationWriteEffect(
   principal: UserPrincipalRef,
   workspaceId: string,
-  target: Readonly<{ channelId: string } | { messageId: string }>,
+  target: Readonly<
+    | {
+        channelId: string
+      }
+    | {
+        messageId: string
+      }
+  >,
   /** The request's database (`RequestDatabase`). The caller provides it; there is no default. */
   database: AgentHqDatabase
-): Promise<boolean> {
-  // One membership read serves all three checks; they used to read it three times.
-  const membership = await findWorkspaceMembership(database, workspaceId, principal)
-  if (membership?.deletionPending) return false
-  if (
-    (await authorizeWorkspace(principal, 'workspace.update', workspaceId, { database, membership }))
-      .allowed
-  )
-    return true
-  if (
-    !(await authorizeWorkspace(principal, 'workspace.read', workspaceId, { database, membership }))
-      .allowed
-  )
-    return false
-  if (
-    'channelId' in target &&
-    (await isLiveGroupParticipant(principal, workspaceId, target.channelId, database))
-  )
-    return true
-  return isMembersProjectEditorForConversation(database, workspaceId, principal.userId, target)
+): Effect.Effect<boolean> {
+  return Effect.gen(function* () {
+    // One membership read serves all three checks; they used to read it three times.
+    const membership = yield* settledStep(async () =>
+      findWorkspaceMembership(database, workspaceId, principal)
+    )
+    if (membership?.deletionPending) return false
+    if (
+      (yield* authorizeWorkspaceEffect(principal, 'workspace.update', workspaceId, {
+        database,
+        membership,
+      })).allowed
+    )
+      return true
+    if (
+      !(yield* authorizeWorkspaceEffect(principal, 'workspace.read', workspaceId, {
+        database,
+        membership,
+      })).allowed
+    )
+      return false
+    if (
+      'channelId' in target &&
+      (yield* isLiveGroupParticipantEffect(principal, workspaceId, target.channelId, database))
+    )
+      return true
+    return yield* settledStep(async () =>
+      isMembersProjectEditorForConversation(database, workspaceId, principal.userId, target)
+    )
+  })
 }
-
 /**
  * A live canonical group admission is the write authority for a group channel:
  * the participant holds an explicit, unexpired, unrevoked audience grant and
@@ -95,24 +113,40 @@ export async function authorizeConversationWrite(
  * workspace-wide write role is not required. The group fence re-evaluates the
  * same decision atomically with the write, so this pre-gate only refuses early.
  */
-async function isLiveGroupParticipant(
+function isLiveGroupParticipantEffect(
   principal: UserPrincipalRef,
   workspaceId: string,
   channelId: string,
   database: AgentHqDatabase
-): Promise<boolean> {
-  const [channel] = await database
-    .select({ kind: channels.kind })
-    .from(channels)
-    .where(and(eq(channels.workspaceId, workspaceId), eq(channels.id, channelId)))
-    .limit(1)
-  if (channel?.kind !== 'group') return false
-  const decision = await authorizeGroupChannelTurnNow(
-    database,
-    workspaceId,
-    channelId,
-    { kind: 'user', userId: principal.userId },
-    new Date().toISOString()
-  )
-  return decision.action === 'allow'
+): Effect.Effect<boolean> {
+  return Effect.gen(function* () {
+    const [channel] = yield* settledStep(async () =>
+      database
+        .select({ kind: channels.kind })
+        .from(channels)
+        .where(and(eq(channels.workspaceId, workspaceId), eq(channels.id, channelId)))
+        .limit(1)
+    )
+    if (channel?.kind !== 'group') return false
+    const decision = yield* settledStep(async () =>
+      authorizeGroupChannelTurnNow(
+        database,
+        workspaceId,
+        channelId,
+        { kind: 'user', userId: principal.userId },
+        new Date().toISOString()
+      )
+    )
+    return decision.action === 'allow'
+  })
+}
+
+export function authorizeWorkspace(...args: Parameters<typeof authorizeWorkspaceEffect>) {
+  return runEffectPromise(authorizeWorkspaceEffect(...args))
+}
+
+export function authorizeConversationWrite(
+  ...args: Parameters<typeof authorizeConversationWriteEffect>
+) {
+  return runEffectPromise(authorizeConversationWriteEffect(...args))
 }

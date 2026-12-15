@@ -4,6 +4,8 @@ import {
 } from '@adea-ai/contracts/service-credential'
 import { CONTROL_PLANE_SERVICE_PRINCIPAL_ID } from './control-plane-credential'
 import { runtimeNodeServiceIssuer } from './runtime-node-service-issuer'
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 export { runtimeNodeServiceIssuer }
 
@@ -55,15 +57,15 @@ export type LeadProductServiceTrustResolver = (
 ) => Promise<LeadProductServiceTrust | null>
 
 /** Fresh trust/revocation and time checks surround asynchronous verification. */
-export function createLeadProductServiceVerifier(
+export function createLeadProductServiceVerifierEffect(
   /** A paired machine's key, for the Pi host running on that machine (`runtimeNodeServiceTrust`). */
   trustFor: LeadProductServiceTrustResolver,
   /** Each route accepts only its own audience. */
   expectedAudience: string,
   now: () => number = Date.now
-): LeadProductServiceVerifier {
-  return async (request, workspaceId, principalId) => {
-    try {
+): (...args: Parameters<LeadProductServiceVerifier>) => Effect.Effect<boolean> {
+  return (request, workspaceId, principalId) =>
+    Effect.gen(function* () {
       const authorization = request.headers.get('authorization')
       if (!authorization || authorization.length > maxTokenLength + 7) return false
       const bearer = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(
@@ -95,38 +97,46 @@ export function createLeadProductServiceVerifier(
       const parsed = ServiceCredentialClaimsSchema.safeParse(rawClaims)
       if (!parsed.success) return false
       const keyId = header.kid
-      const trust = await trustFor(keyId)
+      const trust = yield* settledStep(() => trustFor(keyId))
       if (
         !trust ||
         trust.keyId !== keyId ||
         !authorized(parsed.data, trust, workspaceId, principalId, now(), expectedAudience)
       )
         return false
-      const key = await crypto.subtle.importKey(
-        'jwk',
-        { kty: 'OKP', crv: 'Ed25519', x: trust.publicJwk.x },
-        'Ed25519',
-        false,
-        ['verify']
+      const key = yield* settledStep(() =>
+        crypto.subtle.importKey(
+          'jwk',
+          { kty: 'OKP', crv: 'Ed25519', x: trust.publicJwk.x },
+          'Ed25519',
+          false,
+          ['verify']
+        )
       )
-      const valid = await crypto.subtle.verify(
-        'Ed25519',
-        key,
-        signature,
-        new TextEncoder().encode(`${encodedHeader}.${encodedClaims}`)
+      const valid = yield* settledStep(() =>
+        crypto.subtle.verify(
+          'Ed25519',
+          key,
+          signature,
+          new TextEncoder().encode(`${encodedHeader}.${encodedClaims}`)
+        )
       )
       if (!valid) return false
-      const currentTrust = await trustFor(keyId)
+      const currentTrust = yield* settledStep(() => trustFor(keyId))
       return Boolean(
         currentTrust &&
         currentTrust.publicJwk.x === trust.publicJwk.x &&
         authorized(parsed.data, currentTrust, workspaceId, principalId, now(), expectedAudience)
       )
-    } catch {
-      // Configuration, parsing and cryptographic failures are all denials.
-      return false
-    }
-  }
+      // Configuration, parsing and cryptographic failures are denials; interruption stays interruption.
+    }).pipe(Effect.catchDefect(() => Effect.succeed(false)))
+}
+
+export function createLeadProductServiceVerifier(
+  ...args: Parameters<typeof createLeadProductServiceVerifierEffect>
+): LeadProductServiceVerifier {
+  const verify = createLeadProductServiceVerifierEffect(...args)
+  return (...input) => runEffectPromise(verify(...input))
 }
 
 /**

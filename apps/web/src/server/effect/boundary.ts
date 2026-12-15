@@ -53,8 +53,7 @@ export interface RunRequestOptions<E> {
  * when the client goes away: an interrupted read waits for it to settle before the request scope
  * closes, so the step never outlives the resources it uses.
  */
-export const settledStep = <A>(evaluate: () => PromiseLike<A>): Effect.Effect<A> =>
-  Effect.uninterruptible(Effect.promise(evaluate))
+export { settledStep } from './promise-boundary'
 
 export const CLIENT_CLOSED_STATUS = 499
 

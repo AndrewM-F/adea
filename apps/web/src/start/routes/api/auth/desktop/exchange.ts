@@ -1,11 +1,14 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import {
   desktopCorsPreflight,
-  desktopExchangeResponse,
+  desktopExchangeResponseEffect,
+  runDesktopAuthEffectRequest,
   runDesktopAuthRequest,
 } from '../../../../../server/desktop-auth'
 function post(request: Request) {
-  return runDesktopAuthRequest(request, (ports) => desktopExchangeResponse(request, ports))
+  return runDesktopAuthEffectRequest(request, (ports) =>
+    desktopExchangeResponseEffect(request, ports)
+  )
 }
 
 function options(request: Request) {

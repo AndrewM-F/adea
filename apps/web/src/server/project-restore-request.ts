@@ -52,15 +52,13 @@ export function restoreProjectProgram(
           : null
       if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const operations = yield* requestManagementOperations
-      const outcome = yield* Effect.promise(() =>
-        operations.projectPromote({
-          confirmed: input.confirmed,
-          expectedVersion: input.expectedVersion,
-          principal: resolution.principal,
-          projectId,
-          workspaceId,
-        })
-      )
+      const outcome = yield* operations.projectPromote({
+        confirmed: input.confirmed,
+        expectedVersion: input.expectedVersion,
+        principal: resolution.principal,
+        projectId,
+        workspaceId,
+      })
       if (!outcome.ok) {
         if (outcome.failure.code === 'stale_revision' || outcome.failure.code === 'conflict')
           return yield* Effect.fail(

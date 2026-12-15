@@ -1,126 +1,7 @@
-/**
- * Reads a request body into bytes, enforcing `limit` on the bytes actually streamed.
- *
- * Content-Length is only a claim. It may be absent or wrong, so it never admits a body
- * on its own. A malformed claim, or one above the limit, is refused before any byte is
- * read. Otherwise the stream is read chunk by chunk, and the first chunk that crosses
- * the limit cancels the stream, so an oversized body is never buffered whole.
- *
- * Resolves to null for a refused claim, an oversized stream, a read error, or no body.
- */
-export async function readBoundedRequestBytes(
-  request: Readonly<{ body: ReadableStream<Uint8Array> | null; headers: Headers }>,
-  limit: number
-): Promise<Uint8Array | null> {
-  const claimed = request.headers.get('content-length')
-  if (claimed !== null && (!/^\d+$/.test(claimed) || Number(claimed) > limit)) return null
-  if (!request.body) return null
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  try {
-    for (;;) {
-      const next = await reader.read()
-      if (next.done) break
-      total += next.value.byteLength
-      if (total > limit) {
-        await reader.cancel()
-        return null
-      }
-      chunks.push(next.value)
-    }
-  } catch {
-    return null
-  } finally {
-    reader.releaseLock()
-  }
-  const bytes = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return bytes
-}
+import { Effect } from 'effect'
 
-/**
- * The byte bound for an ordinary JSON API request body when a route names none.
- * Every such body is a small command (ids, titles, sealed message bodies); a
- * route that needs more passes its own limit.
- */
-export const DEFAULT_JSON_BODY_LIMIT = 1024 * 1024
-
-export type BoundedJsonRead =
-  | Readonly<{ ok: true; value: unknown }>
-  | Readonly<{ ok: false; reason: 'invalid' | 'too_large' }>
-
-/**
- * Reads a JSON body of at most `limit` bytes, bounding streamed bytes, not
- * Content-Length: a declared length over the limit is refused before any byte is
- * read, and an undeclared or understated one as soon as the stream crosses it.
- * An aborted request settles at once and cancels its stream. Bytes are kept as
- * the chunks that arrived, so a small body never allocates the whole limit.
- */
-export async function readBoundedJson(request: Request, limit: number): Promise<BoundedJsonRead> {
-  const declared = request.headers.get('content-length')
-  if (declared !== null) {
-    if (!/^\d+$/.test(declared)) return { ok: false, reason: 'invalid' }
-    if (Number(declared) > limit) return { ok: false, reason: 'too_large' }
-  }
-  if (!request.body || request.signal.aborted) return { ok: false, reason: 'invalid' }
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  const onAbort = () => {
-    void reader.cancel().catch(() => undefined)
-  }
-  request.signal.addEventListener('abort', onAbort, { once: true })
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      if (request.signal.aborted) return { ok: false, reason: 'invalid' }
-      if (chunk.done) break
-      total += chunk.value.byteLength
-      if (total > limit) {
-        void reader.cancel().catch(() => undefined)
-        return { ok: false, reason: 'too_large' }
-      }
-      chunks.push(chunk.value)
-    }
-  } catch {
-    return { ok: false, reason: 'invalid' }
-  } finally {
-    request.signal.removeEventListener('abort', onAbort)
-    reader.releaseLock()
-  }
-  const bytes = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  try {
-    return {
-      ok: true,
-      value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown,
-    }
-  } catch {
-    return { ok: false, reason: 'invalid' }
-  }
-}
-
-/**
- * `readBoundedJson` for callers that only distinguish a body from no usable
- * body. Resolves to null for a refused claim, an oversized or aborted stream,
- * invalid UTF-8 or JSON, or no body.
- */
-export async function readBoundedJsonBody(
-  request: Request,
-  limit: number
-): Promise<unknown | null> {
-  const read = await readBoundedJson(request, limit)
-  return read.ok ? read.value : null
-}
+import { keepAliveUntil } from './background-task'
+import { runEffectPromise } from './effect/promise-boundary'
 
 /** A request body that could not be read as bounded JSON. */
 export class RequestBodyError extends Error {
@@ -130,17 +11,158 @@ export class RequestBodyError extends Error {
   }
 }
 
+function requestAborted(signal: AbortSignal): Effect.Effect<never, RequestBodyError> {
+  return Effect.callback((resume) => {
+    const onAbort = () => resume(Effect.fail(new RequestBodyError('invalid')))
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+    return Effect.sync(() => signal.removeEventListener('abort', onAbort))
+  })
+}
+
+/** The reader and its abort listener live only as long as this body read. */
+function readBytes(
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+  options: Readonly<{ signal?: AbortSignal; awaitCancellation: boolean }>
+): Effect.Effect<Uint8Array, RequestBodyError> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const reader = yield* Effect.acquireRelease(
+        Effect.sync(() => body.getReader()),
+        (owned) =>
+          Effect.suspend(() => {
+            const cancelled = owned.cancel().catch(() => undefined)
+            // HTTP refusal must not wait on an uncooperative upload source. The Worker owns
+            // that acknowledgement through waitUntil, and the reader lock is released now.
+            if (!options.awaitCancellation) {
+              keepAliveUntil(cancelled)
+              owned.releaseLock()
+              return Effect.void
+            }
+            return Effect.promise(() => cancelled).pipe(
+              Effect.ensuring(Effect.sync(() => owned.releaseLock()))
+            )
+          })
+      )
+      const read = Effect.gen(function* () {
+        const chunks: Uint8Array[] = []
+        let total = 0
+        for (;;) {
+          const chunk = yield* Effect.tryPromise({
+            try: () => reader.read(),
+            catch: () => new RequestBodyError('invalid'),
+          })
+          if (options.signal?.aborted) return yield* Effect.fail(new RequestBodyError('invalid'))
+          if (chunk.done) break
+          total += yield* Effect.try({
+            try: () => chunk.value.byteLength,
+            catch: () => new RequestBodyError('invalid'),
+          })
+          if (total > limit) return yield* Effect.fail(new RequestBodyError('too_large'))
+          chunks.push(chunk.value)
+        }
+        const bytes = new Uint8Array(total)
+        let offset = 0
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        return bytes
+      })
+      return yield* options.signal ? Effect.raceFirst(read, requestAborted(options.signal)) : read
+    })
+  )
+}
+
+/** Reads and bounds actual bytes, rejecting malformed or oversized claims before reading. */
+export function readBoundedRequestBytesEffect(
+  request: Readonly<{ body: ReadableStream<Uint8Array> | null; headers: Headers }>,
+  limit: number
+): Effect.Effect<Uint8Array | null> {
+  return Effect.suspend(() => {
+    const claimed = request.headers.get('content-length')
+    if (claimed !== null && (!/^\d+$/.test(claimed) || Number(claimed) > limit))
+      return Effect.succeed(null)
+    if (!request.body) return Effect.succeed(null)
+    return readBytes(request.body, limit, { awaitCancellation: true }).pipe(
+      Effect.catch(() => Effect.succeed(null))
+    )
+  })
+}
+
 /**
- * The bounded replacement for `request.json()`: the same contract (resolves to
- * the parsed value, rejects when there is no usable JSON body), so a handler's
- * existing `try { ... } catch` keeps answering an invalid request, but the body
- * can never be buffered past `limit` bytes.
+ * Content-Length never admits a body on its own. An overflowing stream is cancelled at its first
+ * excessive chunk. Refused claims, read failures and absent bodies resolve to null.
  */
-export async function readJsonRequest(
+export function readBoundedRequestBytes(
+  request: Readonly<{ body: ReadableStream<Uint8Array> | null; headers: Headers }>,
+  limit: number
+): Promise<Uint8Array | null> {
+  return runEffectPromise(readBoundedRequestBytesEffect(request, limit))
+}
+
+/** Ordinary JSON commands are bounded to one MiB unless their route names a different limit. */
+export const DEFAULT_JSON_BODY_LIMIT = 1024 * 1024
+
+export type BoundedJsonRead =
+  | Readonly<{ ok: true; value: unknown }>
+  | Readonly<{ ok: false; reason: 'invalid' | 'too_large' }>
+
+/** Native bounded JSON program; both the read and request-disconnect lifetime belong to it. */
+export function readBoundedJsonEffect(
+  request: Request,
+  limit: number
+): Effect.Effect<BoundedJsonRead> {
+  return Effect.gen(function* () {
+    const declared = request.headers.get('content-length')
+    if (declared !== null) {
+      if (!/^\d+$/.test(declared)) return { ok: false, reason: 'invalid' } as const
+      if (Number(declared) > limit) return { ok: false, reason: 'too_large' } as const
+    }
+    if (!request.body || request.signal.aborted) return { ok: false, reason: 'invalid' } as const
+    const bytes = yield* readBytes(request.body, limit, {
+      signal: request.signal,
+      awaitCancellation: false,
+    })
+    const value = yield* Effect.try({
+      try: () => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown,
+      catch: () => new RequestBodyError('invalid'),
+    })
+    return { ok: true, value } as const
+  }).pipe(Effect.catch((error) => Effect.succeed({ ok: false, reason: error.reason } as const)))
+}
+
+/**
+ * Reads actual streamed bytes and refuses as soon as the bound is exceeded or the client aborts.
+ * A source's delayed cancellation acknowledgement never holds the HTTP refusal open.
+ */
+export function readBoundedJson(request: Request, limit: number): Promise<BoundedJsonRead> {
+  return runEffectPromise(readBoundedJsonEffect(request, limit))
+}
+
+/** Returns null for a refused, oversized, aborted or malformed JSON body. */
+export function readBoundedJsonBody(request: Request, limit: number): Promise<unknown | null> {
+  return runEffectPromise(
+    readBoundedJsonEffect(request, limit).pipe(Effect.map((read) => (read.ok ? read.value : null)))
+  )
+}
+
+export function readJsonRequestEffect(
+  request: Request,
+  limit: number = DEFAULT_JSON_BODY_LIMIT
+): Effect.Effect<unknown, RequestBodyError> {
+  return readBoundedJsonEffect(request, limit).pipe(
+    Effect.flatMap((read) =>
+      read.ok ? Effect.succeed(read.value) : Effect.fail(new RequestBodyError(read.reason))
+    )
+  )
+}
+
+/** Bounded request.json() contract, preserving the caller's RequestBodyError handling. */
+export function readJsonRequest(
   request: Request,
   limit: number = DEFAULT_JSON_BODY_LIMIT
 ): Promise<unknown> {
-  const read = await readBoundedJson(request, limit)
-  if (!read.ok) throw new RequestBodyError(read.reason)
-  return read.value
+  return runEffectPromise(readJsonRequestEffect(request, limit))
 }

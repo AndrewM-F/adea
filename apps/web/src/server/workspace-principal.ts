@@ -1,5 +1,8 @@
 import 'server-only'
 
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
+
 import type { AuthResult } from '@adea-ai/auth'
 import { DesktopSessionRefusedError } from '@adea-ai/auth/server'
 import type { AgentHqDatabase } from '@adea-ai/db'
@@ -18,7 +21,7 @@ import {
   type DesktopSessionRead,
 } from './desktop-auth'
 import { withDesktopWorkspaceCors } from './desktop-workspace'
-import { resolveOrProvisionDesktopPrincipal } from './desktop-principal'
+import { resolveOrProvisionDesktopPrincipalEffect } from './desktop-principal'
 import { requestAuthAdapter } from './auth-service'
 import { RequestAnsweredError } from './request-scope'
 import {
@@ -100,190 +103,172 @@ function sameAccount(cached: AuthResult, fresh: AuthResult | null) {
  * (answer 401). A failure to look the credential up throws `WorkspacePrincipalUnavailableError`
  * (answer 503) instead of reading as "no principal".
  */
-export async function resolveWorkspacePrincipal(
+export function resolveWorkspacePrincipalEffect(
   request: Request,
   options: Readonly<{
     createTemporary?: boolean
     dependencies?: WorkspacePrincipalDependencies
-    /**
-     * The route's own desktop session lookup, which may read the route's data in the same
-     * statement (adea#292). It replaces only the store read: the credential parsing, the session
-     * service and the allowlist below are the same either way.
-     */
     desktopSessionRead?: DesktopSessionRead
   }> = {}
-): Promise<WorkspacePrincipalResolution | null> {
-  try {
-    // A caller that does not provide its dependencies is refused as unavailable: the resolver never
-    // falls back to a default connection or environment (adea#284 C1).
+): Effect.Effect<WorkspacePrincipalResolution | null> {
+  return Effect.gen(function* () {
     if (!options.dependencies) {
       throw new WorkspacePrincipalUnavailableError(request, {
         cause: new Error('workspace principal dependencies are not provided'),
       })
     }
-    return await resolvePrincipal(request, { ...options, dependencies: options.dependencies })
-  } catch (error) {
-    if (error instanceof WorkspacePrincipalUnavailableError) throw error
-    throw new WorkspacePrincipalUnavailableError(request, { cause: error })
-  }
+    return yield* resolvePrincipalEffect(request, {
+      ...options,
+      dependencies: options.dependencies,
+    })
+  }).pipe(
+    Effect.catchDefect((error) =>
+      Effect.die(
+        error instanceof WorkspacePrincipalUnavailableError
+          ? error
+          : new WorkspacePrincipalUnavailableError(request, { cause: error })
+      )
+    )
+  )
 }
 
-async function resolvePrincipal(
+function resolvePrincipalEffect(
   request: Request,
   options: Readonly<{
     createTemporary?: boolean
     dependencies: WorkspacePrincipalDependencies
     desktopSessionRead?: DesktopSessionRead
   }>
-): Promise<WorkspacePrincipalResolution | null> {
-  const { dependencies } = options
-  const environment = dependencies.environment
-  const allowlisted = emailAllowlistConfiguredIn(environment)
-  const allowed = (email: string | null | undefined) => isAllowedEmailIn(email, environment)
-  const database = dependencies.database()
-  if (request.headers.get('authorization')?.startsWith('Desktop ')) {
-    try {
-      const principal = await resolveDesktopSessionPrincipal(
-        request,
-        database,
-        environment,
-        options.desktopSessionRead
+): Effect.Effect<WorkspacePrincipalResolution | null> {
+  return Effect.gen(function* () {
+    const { dependencies } = options
+    const environment = dependencies.environment
+    const allowlisted = emailAllowlistConfiguredIn(environment)
+    const allowed = (email: string | null | undefined) => isAllowedEmailIn(email, environment)
+    const database = dependencies.database()
+    if (request.headers.get('authorization')?.startsWith('Desktop ')) {
+      return yield* settledStep(() =>
+        resolveDesktopSessionPrincipal(request, database, environment, options.desktopSessionRead)
+      ).pipe(
+        Effect.map((principal) => {
+          // Tightening the account allowlist also revokes already-issued desktop sessions.
+          if (principal && !allowed(principal.email)) return null
+          return principal
+            ? Object.freeze({
+                clearTemporaryCredential: false,
+                email: principal.email ?? null,
+                principal: Object.freeze({ kind: 'user' as const, userId: principal.userId }),
+                sessionRotated: false,
+                temporary: false,
+              })
+            : null
+        }),
+        Effect.catchDefect((error) =>
+          error instanceof DesktopSessionRefusedError ? Effect.succeed(null) : Effect.die(error)
+        )
       )
-      // The allowlist gates DESKTOP sessions too, not just cookie sessions. It
-      // used to be checked only at issuance, so tightening ADEA_ALLOWED_EMAILS
-      // left every already-issued desktop session working until it expired. A
-      // session with no recorded email is DENIED while an allowlist is
-      // configured: a record predating the column must not become a way past it.
-      if (principal && !allowed(principal.email)) return null
+    }
+    const credential = readTemporaryCredential(request)
+    let confirmFresh: () => Promise<AuthResult | null> = noFreshSession
+    // Desktop guest proxies drop cookies. Their header-only requests must not open account storage.
+    const guestHeaderOnly =
+      Boolean(credential) &&
+      Boolean(request.headers.get('authorization')) &&
+      !request.headers.get('cookie')
+    const authentication = guestHeaderOnly
+      ? null
+      : yield* Effect.gen(function* () {
+          // Loading the framework only on the account path keeps server-runtime tooling independent.
+          const { createStartRequestContext } = yield* settledStep(
+            () => import('./auth-request-context')
+          )
+          const account = requestAuthAdapter(
+            createStartRequestContext,
+            environment,
+            dependencies.authConnectionString()
+          )
+          confirmFresh = () => account.refreshSession()
+          // Durable session authority ends immediately at sign-out, even while a cookie cache survives.
+          return yield* settledStep(() => account.refreshSession())
+        }).pipe(Effect.catchDefect(() => Effect.succeed(null)))
+
+    if (authentication) {
+      if (!allowed(authentication.profile.email)) return null
+      if (credential && sameAccount(authentication, yield* settledStep(() => confirmFresh()))) {
+        const claimed = yield* Effect.gen(function* () {
+          const credentialDigest = yield* settledStep(() => digestTemporaryCredential(credential))
+          return yield* settledStep(() =>
+            claimTemporaryUserSession(database, {
+              credentialDigest,
+              identity: authentication.identity,
+              ...(authentication.profile.displayName
+                ? { profile: { displayName: authentication.profile.displayName } }
+                : {}),
+            })
+          )
+        }).pipe(Effect.catchDefect(() => Effect.succeed(null)))
+        // Claimed, expired or foreign temporary credentials must not block an otherwise valid account.
+        if (claimed)
+          return Object.freeze({
+            clearTemporaryCredential: true,
+            email: authentication.profile.email ?? null,
+            principal: claimed,
+            sessionRotated: false,
+            temporary: false,
+          })
+      }
+      const principal = yield* resolveOrProvisionDesktopPrincipalEffect(
+        authentication,
+        desktopPrincipalMapping(dependencies.database),
+        async () => sameAccount(authentication, await confirmFresh())
+      )
       return principal
         ? Object.freeze({
-            clearTemporaryCredential: false,
-            email: principal.email ?? null,
-            principal: Object.freeze({ kind: 'user' as const, userId: principal.userId }),
+            clearTemporaryCredential: Boolean(credential),
+            email: authentication.profile.email ?? null,
+            principal,
             sessionRotated: false,
             temporary: false,
           })
         : null
-    } catch (error) {
-      // A refused credential is no principal; a store that cannot answer is not a refusal.
-      if (error instanceof DesktopSessionRefusedError) return null
-      throw error
     }
-  }
-  const credential = readTemporaryCredential(request)
-  let authentication: AuthResult | null = null
-  // Reads the durable session row, bypassing the session-data cookie cache. Used before a request
-  // grants new standing, so a session revoked or an account deleted elsewhere cannot provision or
-  // claim anything from a still-valid cached copy.
-  let confirmFresh: () => Promise<AuthResult | null> = noFreshSession
-  // A desktop guest presents `Authorization: Temporary <credential>` and no cookies (its shell proxy
-  // drops them), so there is no account session to read. Opening the account adapter anyway costs a
-  // database connection and a round trip on every guest request.
-  const guestHeaderOnly =
-    Boolean(credential) &&
-    Boolean(request.headers.get('authorization')) &&
-    !request.headers.get('cookie')
-  if (!guestHeaderOnly) {
-    try {
-      // The framework request-context module evaluates client-gated framework
-      // entrypoints at import time, which keeps the whole server graph out of
-      // server-runtime tests. It is loaded here — inside the only branch that
-      // uses it — instead of at module scope: production behavior is identical
-      // (same factory, first account call), and non-account paths never
-      // evaluate the framework at all.
-      const { createStartRequestContext } = await import('./auth-request-context')
-      const account = requestAuthAdapter(
-        createStartRequestContext,
-        dependencies.environment,
-        dependencies.authConnectionString()
-      )
-      confirmFresh = () => account.refreshSession()
-      // Every branch below authorizes workspace access, so the session comes from the durable row,
-      // never from the session-data cookie cache: signing out ends the session's authority at once,
-      // and a replayed cookie is refused (adea#321). The desktop-authorize route reads it the same
-      // way before it issues a desktop session.
-      authentication = await account.refreshSession()
-    } catch {
-      // Account persistence is optional. A missing provider configuration must not block guests.
-    }
-  }
-
-  if (authentication) {
-    // Account allowlist: when configured, only listed emails may hold a
-    // workspace principal.
-    if (!allowed(authentication.profile.email)) return null
-    if (credential && sameAccount(authentication, await confirmFresh())) {
-      try {
-        const principal = await claimTemporaryUserSession(database, {
-          credentialDigest: await digestTemporaryCredential(credential),
-          identity: authentication.identity,
-          ...(authentication.profile.displayName
-            ? { profile: { displayName: authentication.profile.displayName } }
-            : {}),
-        })
+    if (credential) {
+      if (allowlisted) return null
+      const digest = yield* settledStep(() => digestTemporaryCredential(credential))
+      const principal = yield* settledStep(() => resolveTemporaryUserSession(database, digest))
+      if (principal)
         return Object.freeze({
-          clearTemporaryCredential: true,
-          email: authentication.profile.email ?? null,
+          clearTemporaryCredential: false,
           principal,
           sessionRotated: false,
-          temporary: false,
+          temporary: true,
         })
-      } catch {
-        // A claimed, expired, or foreign temporary credential must not block a valid account.
-      }
     }
-
-    const principal = await resolveOrProvisionDesktopPrincipal(
-      authentication,
-      desktopPrincipalMapping(dependencies.database),
-      async () => sameAccount(authentication, await confirmFresh())
-    )
-    return principal
-      ? Object.freeze({
-          clearTemporaryCredential: Boolean(credential),
-          email: authentication.profile.email ?? null,
-          principal,
-          sessionRotated: false,
-          temporary: false,
-        })
-      : null
-  }
-
-  if (credential) {
-    // The allowlist disables guest access entirely.
-    if (allowlisted) return null
-    const principal = await resolveTemporaryUserSession(
-      database,
-      await digestTemporaryCredential(credential)
-    )
-    if (principal) {
-      return Object.freeze({
-        clearTemporaryCredential: false,
-        principal,
-        sessionRotated: false,
-        temporary: true,
+    if (!options.createTemporary || allowlisted) return null
+    const createdCredential = createTemporaryCredential()
+    const expiresAt = new Date(dependencies.now() + TEMPORARY_SESSION_LIFETIME_MS)
+    const credentialDigest = yield* settledStep(() => digestTemporaryCredential(createdCredential))
+    const session = yield* settledStep(() =>
+      createTemporaryUserSession(database, {
+        credentialDigest,
+        displayName: 'Temporary operator',
+        expiresAt,
       })
-    }
-  }
+    )
+    return Object.freeze({
+      clearTemporaryCredential: Boolean(credential),
+      createdCredential,
+      expiresAt,
+      principal: session.principal,
+      // A presented but unrecognized credential is a rotation the UI must explain.
+      sessionRotated: Boolean(credential),
+      temporary: true,
+    })
+  })
+}
 
-  // The allowlist disables guest access entirely.
-  if (!options.createTemporary || allowlisted) return null
-  const createdCredential = createTemporaryCredential()
-  const expiresAt = new Date(dependencies.now() + TEMPORARY_SESSION_LIFETIME_MS)
-  const session = await createTemporaryUserSession(database, {
-    credentialDigest: await digestTemporaryCredential(createdCredential),
-    displayName: 'Temporary operator',
-    expiresAt,
-  })
-  return Object.freeze({
-    clearTemporaryCredential: Boolean(credential),
-    createdCredential,
-    expiresAt,
-    principal: session.principal,
-    // A presented-but-unrecognized credential means the previous guest session
-    // was silently rotated (expired, unknown database, reset data). Surface it
-    // so the UI can warn instead of showing a bare empty workspace.
-    sessionRotated: Boolean(credential),
-    temporary: true,
-  })
+export function resolveWorkspacePrincipal(
+  ...args: Parameters<typeof resolveWorkspacePrincipalEffect>
+) {
+  return runEffectPromise(resolveWorkspacePrincipalEffect(...args))
 }

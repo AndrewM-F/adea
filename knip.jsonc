@@ -145,6 +145,7 @@
     "dpkg-query",
     "gsettings",
     "reg",
+    "taskkill.exe",
   ],
   "ignore": [
     // scripts/orchestration/setup-source-contract-tests.ts generates this fixture's modules

@@ -80,17 +80,15 @@ export async function updateProjectRequest(
           return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         }
         const operations = yield* requestManagementOperations
-        const outcome = yield* Effect.promise(() =>
-          operations.projectUpdate({
-            ...(input.accent !== undefined ? { accent: input.accent } : {}),
-            ...(input.iconKey !== undefined ? { iconKey: input.iconKey } : {}),
-            ...(input.name !== undefined ? { name: input.name } : {}),
-            principal: resolution.principal,
-            projectId,
-            ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
-            workspaceId,
-          })
-        )
+        const outcome = yield* operations.projectUpdate({
+          ...(input.accent !== undefined ? { accent: input.accent } : {}),
+          ...(input.iconKey !== undefined ? { iconKey: input.iconKey } : {}),
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          principal: resolution.principal,
+          projectId,
+          ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
+          workspaceId,
+        })
         if (!outcome.ok) {
           if (outcome.failure.code === 'unavailable' || outcome.failure.code === 'forbidden')
             return yield* Effect.fail(new WorkspaceRouteUnavailable())

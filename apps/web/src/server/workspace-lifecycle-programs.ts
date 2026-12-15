@@ -184,14 +184,12 @@ export function workspaceUpdateProgram(
     if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
     const operations = yield* requestManagementOperations
-    const outcome = yield* Effect.promise(() =>
-      operations.workspaceUpdate({
-        expectedVersion: parsed.expectedVersion,
-        principal: resolution.principal,
-        update: parsed.update,
-        workspaceId,
-      })
-    )
+    const outcome = yield* operations.workspaceUpdate({
+      expectedVersion: parsed.expectedVersion,
+      principal: resolution.principal,
+      update: parsed.update,
+      workspaceId,
+    })
     if (!outcome.ok) {
       if (outcome.failure.code === 'stale_revision')
         return yield* Effect.fail(
@@ -243,12 +241,10 @@ export function workspaceReopenProgram(
     yield* guardLifecycleRoute(request)
     const resolution = yield* resolveLifecyclePrincipal(request)
     const operations = yield* requestManagementOperations
-    const outcome = yield* Effect.promise(() =>
-      operations.workspaceReopen({
-        principal: resolution.principal,
-        workspaceId,
-      })
-    )
+    const outcome = yield* operations.workspaceReopen({
+      principal: resolution.principal,
+      workspaceId,
+    })
     if (!outcome.ok) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     return workspaceJsonResponse({ workspace: outcome.value }, resolution, request)
   })

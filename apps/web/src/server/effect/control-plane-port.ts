@@ -5,6 +5,7 @@ import { Context } from 'effect'
 import { type AdminCorrelation, adminCorrelation } from '../control-plane-client'
 import {
   listNodeRuntimeConnections,
+  listNodeRuntimeConnectionsEffect,
   type RuntimeDiscoveryDependencies,
 } from '../control-plane-discovery'
 import type { ControlPlaneScopeIds } from '../control-plane-credential'
@@ -21,6 +22,7 @@ import type { ControlPlaneScopeIds } from '../control-plane-credential'
  *   The request boundary provides the client, which has no server-only dependency.
  */
 export interface ControlPlaneClientShape {
+  readonly listNodeRuntimeConnectionsEffect: typeof listNodeRuntimeConnectionsEffect
   readonly adminCorrelation: (request: Request | undefined, now: number) => AdminCorrelation
   readonly listNodeRuntimeConnections: (
     input: Readonly<{ cursor?: string }>,
@@ -48,8 +50,9 @@ export class ControlPlaneScope extends Context.Service<ControlPlaneScope, Contro
   '@adea/web/ControlPlaneScope'
 ) {}
 
-/** The production client: the existing Control Plane helpers, unchanged. */
+/** The production client composes native Effects and retains the public Promise port. */
 export const productionControlPlaneClient: ControlPlaneClient['Service'] = {
   adminCorrelation,
   listNodeRuntimeConnections,
+  listNodeRuntimeConnectionsEffect,
 }

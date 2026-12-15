@@ -1,3 +1,5 @@
+import { Cause, Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
@@ -16,12 +18,11 @@ import {
   publishLeadChildTerminal,
 } from '@adea-ai/db'
 import {
-  createLeadTurnRuntime,
+  createLeadTurnRuntimeEffect,
   type LeadRuntimeAdapter,
   type LeadRuntimeAuthority,
   type LeadPreparedSelection,
 } from './lead-turn-runtime'
-
 /** The lead runtime's adapter over the relay, and its confirmed-start check. */
 export type LeadTurnProductDependencies = Readonly<{
   adapter?: LeadRuntimeAdapter | null
@@ -32,15 +33,19 @@ export type LeadTurnProductDependencies = Readonly<{
   /** The machine whose signed answers this request carries; a turn it prepares is bound to it. */
   runtimeNodeRefId?: string
 }>
-const principal = (scope: Readonly<{ userId: string }>) => ({
+const principal = (
+  scope: Readonly<{
+    userId: string
+  }>
+) => ({
   kind: 'user' as const,
   userId: scope.userId,
 })
-export function createLeadTurnProduct(
+export function createLeadTurnProductEffect(
   database: AgentHqDatabase,
   dependencies: LeadTurnProductDependencies = {}
 ) {
-  const service = createLeadTurnRuntime({
+  const service = createLeadTurnRuntimeEffect({
     ...dependencies,
     store: {
       authorize: (scope, purpose) =>
@@ -107,77 +112,90 @@ export function createLeadTurnProduct(
   // fields and the canonical snapshot stands alone. This never authorizes,
   // binds, or coordinates: it reports what the control plane returned so
   // owners can compare it against the retained claim themselves.
-  const readObservedTarget = async (
+  const readObservedTarget = (
     workspaceId: string,
     intentId: string,
     userId: string,
     proven?: LeadRuntimeAuthority
-  ): Promise<{ sessionId: string; taskId: string } | undefined> => {
-    const adapter = dependencies.adapter
-    if (!adapter?.lookup) return undefined
-    try {
-      // A list read already proved this reader's authority for the turn in its own transaction.
-      const authority =
-        proven ??
-        (await resolveLeadTurnAuthority(
-          database,
-          workspaceId,
-          intentId,
-          principal({ userId }),
-          'read'
-        ))
-      const value = (await adapter.lookup(authority)) as
-        | {
-            schemaVersion?: unknown
-            workspaceId?: unknown
-            intentId?: unknown
-            receipt?: unknown
-          }
-        | null
-        | undefined
-      if (
-        !value ||
-        typeof value !== 'object' ||
-        value.schemaVersion !== 'pi-lead-lookup/v1' ||
-        value.workspaceId !== authority.controlPlaneWorkspaceId ||
-        value.intentId !== intentId
+  ): Effect.Effect<
+    | {
+        sessionId: string
+        taskId: string
+      }
+    | undefined
+  > =>
+    Effect.gen(function* () {
+      const adapter = dependencies.adapter
+      if (!adapter?.lookup) return undefined
+      return yield* Effect.gen(function* () {
+        // A list read already proved this reader's authority for the turn in its own transaction.
+        const authority =
+          proven ??
+          (yield* settledStep(() =>
+            resolveLeadTurnAuthority(database, workspaceId, intentId, principal({ userId }), 'read')
+          ))
+        const value = (yield* settledStep(() => adapter.lookup!(authority))) as
+          | {
+              schemaVersion?: unknown
+              workspaceId?: unknown
+              intentId?: unknown
+              receipt?: unknown
+            }
+          | null
+          | undefined
+        if (
+          !value ||
+          typeof value !== 'object' ||
+          value.schemaVersion !== 'pi-lead-lookup/v1' ||
+          value.workspaceId !== authority.controlPlaneWorkspaceId ||
+          value.intentId !== intentId
+        )
+          return undefined
+        const receipt = value.receipt as
+          | {
+              observedTarget?: {
+                sessionId?: unknown
+                taskId?: unknown
+              } | null
+            }
+          | null
+          | undefined
+        const observed = receipt?.observedTarget
+        if (
+          !observed ||
+          typeof observed !== 'object' ||
+          typeof observed.sessionId !== 'string' ||
+          !observed.sessionId.trim() ||
+          typeof observed.taskId !== 'string' ||
+          !observed.taskId.trim()
+        )
+          return undefined
+        return { sessionId: observed.sessionId, taskId: observed.taskId }
+      }).pipe(
+        Effect.catchCause((cause) => {
+          if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
+          return Effect.succeed(undefined)
+        })
       )
-        return undefined
-      const receipt = value.receipt as
-        | { observedTarget?: { sessionId?: unknown; taskId?: unknown } | null }
-        | null
-        | undefined
-      const observed = receipt?.observedTarget
-      if (
-        !observed ||
-        typeof observed !== 'object' ||
-        typeof observed.sessionId !== 'string' ||
-        !observed.sessionId.trim() ||
-        typeof observed.taskId !== 'string' ||
-        !observed.taskId.trim()
-      )
-        return undefined
-      return { sessionId: observed.sessionId, taskId: observed.taskId }
-    } catch {
-      return undefined
-    }
-  }
+    })
   type RefusalRows = Awaited<ReturnType<typeof readLeadPublicationRefusals>>
-  const withRefusals = async (
+  const withRefusals = (
     snapshot: ApiLeadTurnStatus | null,
-    scope: { workspaceId: string; intentId: string; userId: string }
-  ): Promise<ApiLeadTurnStatus | null> => {
-    if (!snapshot) return snapshot
-    return withRefusalRows(
-      snapshot,
-      await readLeadPublicationRefusals(
-        database,
-        scope.workspaceId,
-        scope.intentId,
-        principal(scope)
+    scope: {
+      workspaceId: string
+      intentId: string
+      userId: string
+    }
+  ): Effect.Effect<ApiLeadTurnStatus | null> =>
+    Effect.gen(function* () {
+      if (!snapshot) return snapshot
+      return withRefusalRows(
+        snapshot,
+        yield* settledStep(() =>
+          readLeadPublicationRefusals(database, scope.workspaceId, scope.intentId, principal(scope))
+        )
       )
-    )
-  }
+    })
   const withRefusalRows = (snapshot: ApiLeadTurnStatus, rows: RefusalRows): ApiLeadTurnStatus => {
     const lead = rows.find(
       (row) => row.subject === 'lead' && row.code === 'PI_LEAD_PUBLICATION_REFUSED'
@@ -211,65 +229,70 @@ export function createLeadTurnProduct(
         : {}),
     }
   }
-  const withObservedTarget = async (
+  const withObservedTarget = (
     snapshot: ApiLeadTurnStatus | null,
     workspaceId: string,
     intentId: string,
     userId: string
-  ): Promise<ApiLeadTurnStatus | null> => {
-    snapshot = await withRefusals(snapshot, { workspaceId, intentId, userId })
-    if (!snapshot) return snapshot
-    const observedTarget = await readObservedTarget(workspaceId, intentId, userId)
-    if (!observedTarget) return snapshot
-    return { ...snapshot, observedTarget }
-  }
+  ): Effect.Effect<ApiLeadTurnStatus | null> =>
+    Effect.gen(function* () {
+      const retained = yield* withRefusals(snapshot, { workspaceId, intentId, userId })
+      if (!retained) return retained
+      const observedTarget = yield* readObservedTarget(workspaceId, intentId, userId)
+      if (!observedTarget) return retained
+      return { ...retained, observedTarget }
+    })
   /**
    * A channel's most recent turns, each as `status` reads it for display: one proven transaction
    * reads every turn's authority, stored runtime and refusals (`readRecentLeadTurnRecords`), and
    * each is projected from that. It used to prove each turn three more times, in a transaction
    * apiece, which made a 20-turn list cost hundreds of statements per poll.
    */
-  const recentTurns = async (
+  const recentTurns = (
     workspaceId: string,
     channelId: string,
     userId: string,
     limit: number,
     allowOwnDirectWithoutLead: boolean
-  ) => {
-    const records = await readRecentLeadTurnRecords(
-      database,
-      workspaceId,
-      channelId,
-      principal({ userId }),
-      limit,
-      { allowOwnDirectWithoutLead }
-    )
-    return Promise.all(
-      records.map(async (record) => {
-        const snapshot = withRefusalRows(
-          service.project(record.authority, record.runtime),
-          record.refusals
-        )
-        const observedTarget = await readObservedTarget(
-          workspaceId,
-          record.authority.intentId,
-          userId,
-          record.authority
-        )
-        return observedTarget ? { ...snapshot, observedTarget } : snapshot
-      })
-    )
-  }
+  ) =>
+    Effect.gen(function* () {
+      const records = yield* settledStep(() =>
+        readRecentLeadTurnRecords(database, workspaceId, channelId, principal({ userId }), limit, {
+          allowOwnDirectWithoutLead,
+        })
+      )
+      return yield* Effect.all(
+        records.map((record) =>
+          Effect.gen(function* () {
+            const snapshot = withRefusalRows(
+              service.project(record.authority, record.runtime),
+              record.refusals
+            )
+            const observedTarget = yield* readObservedTarget(
+              workspaceId,
+              record.authority.intentId,
+              userId,
+              record.authority
+            )
+            return observedTarget ? { ...snapshot, observedTarget } : snapshot
+          })
+        ),
+        { concurrency: 'unbounded' }
+      )
+    })
   /**
    * One turn as status and snapshot reads see it: its authority, its stored runtime row and its
    * retained refusals, read in one transaction (`readLeadTurnStatusRecord`) and projected once.
    */
   const readRecord = (scope: { workspaceId: string; intentId: string; userId: string }) =>
-    readLeadTurnStatusRecord(database, scope.workspaceId, scope.intentId, principal(scope))
-  const readTurn = async (scope: { workspaceId: string; intentId: string; userId: string }) => {
-    const record = await readRecord(scope)
-    return withRefusalRows(service.project(record.authority, record.runtime), record.refusals)
-  }
+    settledStep(() =>
+      readLeadTurnStatusRecord(database, scope.workspaceId, scope.intentId, principal(scope))
+    )
+  const readTurn = (scope: { workspaceId: string; intentId: string; userId: string }) =>
+    Effect.gen(function* () {
+      const record = yield* readRecord(scope)
+      return withRefusalRows(service.project(record.authority, record.runtime), record.refusals)
+    })
   return {
     ...service,
     /**
@@ -279,166 +302,230 @@ export function createLeadTurnProduct(
      * asks its machine and records the answer, which costs that write; only a publication attempt
      * or a failure reads the turn (and its refusals) again.
      */
-    status: async (scope: { workspaceId: string; intentId: string; userId: string }) => {
-      const record = await readRecord(scope)
-      const turn = withRefusalRows(
-        service.project(record.authority, record.runtime),
-        record.refusals
-      )
-      if (turn.publicationRefusal || !dependencies.adapter) return turn
-      const read = await service.statusFromSeed(scope, {
-        authority: record.authority,
-        stored: record.runtime,
-      })
-      return read.fresh
-        ? withRefusalRows(read.status, record.refusals)
-        : withRefusals(read.status, scope)
-    },
-    snapshot: async (scope: { workspaceId: string; intentId: string; userId: string }) =>
-      readTurn(scope),
+    status: (scope: { workspaceId: string; intentId: string; userId: string }) =>
+      Effect.gen(function* () {
+        const record = yield* readRecord(scope)
+        const turn = withRefusalRows(
+          service.project(record.authority, record.runtime),
+          record.refusals
+        )
+        if (turn.publicationRefusal || !dependencies.adapter) return turn
+        const read = yield* service.statusFromSeed(scope, {
+          authority: record.authority,
+          stored: record.runtime,
+        })
+        return read.fresh
+          ? withRefusalRows(read.status, record.refusals)
+          : yield* withRefusals(read.status, scope)
+      }),
+    snapshot: (scope: { workspaceId: string; intentId: string; userId: string }) =>
+      Effect.gen(function* () {
+        return yield* readTurn(scope)
+      }),
     /** Explicit reconciler: retained CP terminal evidence is independently delivered to Adea. */
-    async publishChildren(scope: { workspaceId: string; intentId: string; userId: string }) {
-      const adapter = dependencies.adapter
-      if (!adapter?.children || !adapter.childPublicationCurrent)
-        throw new Error('CHILD_PUBLICATION_UNAVAILABLE')
-      const childPublicationCurrent = adapter.childPublicationCurrent
-      let after: { acceptedAt: string; delegationId: string } | undefined
-      let published = 0
-      const refusals = await readLeadPublicationRefusals(
-        database,
-        scope.workspaceId,
-        scope.intentId,
-        principal(scope)
-      )
-      const refusedChildren = new Set(
-        refusals.filter((row) => row.subject !== 'lead').map((row) => row.subject)
-      )
-      let totalChildren: number | undefined
-      const seen = new Set<string>()
-      for (;;) {
-        const observed = await service.children(scope, { limit: 256, ...(after ? { after } : {}) })
-        const page = observed.childObservations
-        const parent = observed.leadTurn
-        if (
-          page.availability !== 'available' ||
-          !parent.dispatchId ||
-          !parent.executionId ||
-          !parent.attemptId ||
-          !parent.runtimeSessionId ||
-          !parent.preparationRef
-        )
+    publishChildren(scope: { workspaceId: string; intentId: string; userId: string }) {
+      return Effect.gen(function* () {
+        const adapter = dependencies.adapter
+        if (!adapter?.children || !adapter.childPublicationCurrent)
           throw new Error('CHILD_PUBLICATION_UNAVAILABLE')
-        if (totalChildren === undefined) totalChildren = page.totalChildren
-        if (
-          page.totalChildren !== totalChildren ||
-          seen.size + page.children.length > totalChildren
+        const childPublicationCurrent = adapter.childPublicationCurrent
+        let after:
+          | {
+              acceptedAt: string
+              delegationId: string
+            }
+          | undefined
+        let published = 0
+        const refusals = yield* settledStep(() =>
+          readLeadPublicationRefusals(database, scope.workspaceId, scope.intentId, principal(scope))
         )
-          throw new Error('CHILD_PUBLICATION_CHANGED')
-        const binding = {
-          schemaVersion: 'pi-lead-dispatch/v1' as const,
-          intentId: scope.intentId,
-          dispatchId: parent.dispatchId,
-          executionId: parent.executionId,
-          attemptId: parent.attemptId,
-          runtimeSessionId: parent.runtimeSessionId,
-        }
-        for (const child of page.children) {
-          if (seen.has(child.delegationId)) throw new Error('CHILD_PUBLICATION_CHANGED')
-          seen.add(child.delegationId)
+        const refusedChildren = new Set(
+          refusals.filter((row) => row.subject !== 'lead').map((row) => row.subject)
+        )
+        let totalChildren: number | undefined
+        const seen = new Set<string>()
+        for (;;) {
+          const observed = yield* service.children(scope, {
+            limit: 256,
+            ...(after ? { after } : {}),
+          })
+          const page = observed.childObservations
+          const parent = observed.leadTurn
           if (
-            refusedChildren.has(child.delegationId) ||
-            !child.outcome ||
-            child.outcome.publication.status !== 'published'
+            page.availability !== 'available' ||
+            !parent.dispatchId ||
+            !parent.executionId ||
+            !parent.attemptId ||
+            !parent.runtimeSessionId ||
+            !parent.preparationRef
           )
-            continue
-          const authority = await resolveLeadTurnAuthority(
-            database,
-            scope.workspaceId,
-            scope.intentId,
-            principal(scope),
-            'read'
-          )
-          const evidence = await childPublicationCurrent(
-            authority,
-            binding,
-            parent.preparationRef,
-            child.delegationId
-          )
+            throw new Error('CHILD_PUBLICATION_UNAVAILABLE')
+          if (totalChildren === undefined) totalChildren = page.totalChildren
           if (
-            evidence.childExecutionId !== child.childExecutionId ||
-            evidence.childAttemptId !== child.childAttemptId ||
-            evidence.role !== child.role ||
-            evidence.state !== child.outcome.state ||
-            evidence.resultRef !== child.outcome.resultRef ||
-            evidence.failureCode !== child.outcome.failureCode
+            page.totalChildren !== totalChildren ||
+            seen.size + page.children.length > totalChildren
           )
             throw new Error('CHILD_PUBLICATION_CHANGED')
-          await publishLeadChildTerminal(
-            database,
-            scope.workspaceId,
-            scope.intentId,
-            principal(scope),
-            binding,
-            evidence,
-            async () => {
-              const current = await childPublicationCurrent(
+          const binding = {
+            schemaVersion: 'pi-lead-dispatch/v1' as const,
+            intentId: scope.intentId,
+            dispatchId: parent.dispatchId,
+            executionId: parent.executionId,
+            attemptId: parent.attemptId,
+            runtimeSessionId: parent.runtimeSessionId,
+          }
+          for (const child of page.children) {
+            if (seen.has(child.delegationId)) throw new Error('CHILD_PUBLICATION_CHANGED')
+            seen.add(child.delegationId)
+            if (
+              refusedChildren.has(child.delegationId) ||
+              !child.outcome ||
+              child.outcome.publication.status !== 'published'
+            )
+              continue
+            const authority = yield* settledStep(() =>
+              resolveLeadTurnAuthority(
+                database,
+                scope.workspaceId,
+                scope.intentId,
+                principal(scope),
+                'read'
+              )
+            )
+            const evidence = yield* settledStep(() =>
+              childPublicationCurrent(
                 authority,
                 binding,
                 parent.preparationRef!,
                 child.delegationId
               )
-              if (JSON.stringify(current) !== JSON.stringify(evidence))
-                throw new Error('CHILD_PUBLICATION_CHANGED')
-            }
+            )
+            if (
+              evidence.childExecutionId !== child.childExecutionId ||
+              evidence.childAttemptId !== child.childAttemptId ||
+              evidence.role !== child.role ||
+              evidence.state !== child.outcome.state ||
+              evidence.resultRef !== child.outcome.resultRef ||
+              evidence.failureCode !== child.outcome.failureCode
+            )
+              throw new Error('CHILD_PUBLICATION_CHANGED')
+            yield* settledStep(() =>
+              publishLeadChildTerminal(
+                database,
+                scope.workspaceId,
+                scope.intentId,
+                principal(scope),
+                binding,
+                evidence,
+                () =>
+                  runEffectPromise(
+                    Effect.gen(function* () {
+                      const current = yield* settledStep(() =>
+                        childPublicationCurrent(
+                          authority,
+                          binding,
+                          parent.preparationRef!,
+                          child.delegationId
+                        )
+                      )
+                      if (JSON.stringify(current) !== JSON.stringify(evidence))
+                        throw new Error('CHILD_PUBLICATION_CHANGED')
+                    })
+                  )
+              )
+            )
+            published++
+          }
+          if (page.complete) {
+            if (seen.size !== totalChildren) throw new Error('CHILD_PUBLICATION_CHANGED')
+            // `published` counts the children this delivery committed, including a
+            // child whose receipt already existed and was replayed. It is not a
+            // count of newly created timeline messages.
+            return { published }
+          }
+          if (
+            !page.next ||
+            (after &&
+              page.next.acceptedAt === after.acceptedAt &&
+              page.next.delegationId === after.delegationId)
           )
-          published++
+            throw new Error('CHILD_PUBLICATION_CHANGED')
+          after = page.next
         }
-        if (page.complete) {
-          if (seen.size !== totalChildren) throw new Error('CHILD_PUBLICATION_CHANGED')
-          // `published` counts the children this delivery committed, including a
-          // child whose receipt already existed and was replayed. It is not a
-          // count of newly created timeline messages.
-          return { published }
-        }
-        if (
-          !page.next ||
-          (after &&
-            page.next.acceptedAt === after.acceptedAt &&
-            page.next.delegationId === after.delegationId)
-        )
-          throw new Error('CHILD_PUBLICATION_CHANGED')
-        after = page.next
-      }
+      })
     },
-    async latest(workspaceId: string, channelId: string, userId: string) {
-      const [turn] = await recentTurns(workspaceId, channelId, userId, 1, false)
-      return turn ?? null
+    latest(workspaceId: string, channelId: string, userId: string) {
+      return Effect.gen(function* () {
+        const [turn] = yield* recentTurns(workspaceId, channelId, userId, 1, false)
+        return turn ?? null
+      })
     },
     /** A channel's most recent turns, newest first, each as `latest` reads it. */
-    async recent(workspaceId: string, channelId: string, userId: string, limit: number) {
-      return recentTurns(workspaceId, channelId, userId, limit, true)
+    recent(workspaceId: string, channelId: string, userId: string, limit: number) {
+      return Effect.gen(function* () {
+        return yield* recentTurns(workspaceId, channelId, userId, limit, true)
+      })
     },
-    async latestForTarget(
+    latestForTarget(
       workspaceId: string,
       channelId: string,
       targetSessionId: string,
       userId: string
     ) {
-      const receipt = await getLatestLeadTurnForTarget(
-        database,
-        workspaceId,
-        channelId,
-        targetSessionId,
-        { kind: 'user', userId }
-      )
-      if (!receipt) return null
-      const scope = { workspaceId, intentId: receipt.intentId, userId }
-      return withObservedTarget(
-        await service.snapshot(scope),
-        workspaceId,
-        receipt.intentId,
-        userId
-      )
+      return Effect.gen(function* () {
+        const receipt = yield* settledStep(() =>
+          getLatestLeadTurnForTarget(database, workspaceId, channelId, targetSessionId, {
+            kind: 'user',
+            userId,
+          })
+        )
+        if (!receipt) return null
+        const scope = { workspaceId, intentId: receipt.intentId, userId }
+        return yield* withObservedTarget(
+          yield* service.snapshot(scope),
+          workspaceId,
+          receipt.intentId,
+          userId
+        )
+      })
     },
+  }
+}
+
+/** Compatibility facade for SDK and native Promise callers. */
+export function createLeadTurnProduct(
+  ...parameters: Parameters<typeof createLeadTurnProductEffect>
+) {
+  const service = createLeadTurnProductEffect(...parameters)
+  return {
+    project: service.project,
+    snapshot: (...args: Parameters<typeof service.snapshot>) =>
+      runEffectPromise(service.snapshot(...args)),
+    prepare: (...args: Parameters<typeof service.prepare>) =>
+      runEffectPromise(service.prepare(...args)),
+    dispatch: (...args: Parameters<typeof service.dispatch>) =>
+      runEffectPromise(service.dispatch(...args)),
+    status: (...args: Parameters<typeof service.status>) =>
+      runEffectPromise(service.status(...args)),
+    statusFromSeed: (...args: Parameters<typeof service.statusFromSeed>) =>
+      runEffectPromise(service.statusFromSeed(...args)),
+    cancel: (...args: Parameters<typeof service.cancel>) =>
+      runEffectPromise(service.cancel(...args)),
+    children: (...args: Parameters<typeof service.children>) =>
+      runEffectPromise(service.children(...args)),
+    childCancel: (...args: Parameters<typeof service.childCancel>) =>
+      runEffectPromise(service.childCancel(...args)),
+    childTarget: (...args: Parameters<typeof service.childTarget>) =>
+      runEffectPromise(service.childTarget(...args)),
+    progress: (...args: Parameters<typeof service.progress>) =>
+      runEffectPromise(service.progress(...args)),
+    publishChildren: (...args: Parameters<typeof service.publishChildren>) =>
+      runEffectPromise(service.publishChildren(...args)),
+    latest: (...args: Parameters<typeof service.latest>) =>
+      runEffectPromise(service.latest(...args)),
+    recent: (...args: Parameters<typeof service.recent>) =>
+      runEffectPromise(service.recent(...args)),
+    latestForTarget: (...args: Parameters<typeof service.latestForTarget>) =>
+      runEffectPromise(service.latestForTarget(...args)),
   }
 }

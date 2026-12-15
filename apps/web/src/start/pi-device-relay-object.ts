@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 
-import { handleRelayObjectRequest, PiDeviceRelayHub } from '../server/pi-device-relay'
+import { handleRelayObjectRequestEffect, PiDeviceRelayHub } from '../server/pi-device-relay'
+import { runEffectPromise } from '../server/effect/promise-boundary'
 
 /**
  * One per Control Plane workspace: the hibernatable socket of the machine serving that workspace's
@@ -11,10 +12,13 @@ export class PiDeviceRelay extends DurableObject {
   readonly #hub = new PiDeviceRelayHub(this.ctx)
 
   override fetch(request: Request): Promise<Response> {
-    return handleRelayObjectRequest(this.#hub, request, () => {
-      const pair = new WebSocketPair()
-      return { client: pair[0], server: pair[1] }
-    })
+    return runEffectPromise(
+      handleRelayObjectRequestEffect(this.#hub, request, () => {
+        const pair = new WebSocketPair()
+        return { client: pair[0], server: pair[1] }
+      }),
+      request.signal
+    )
   }
 
   override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {

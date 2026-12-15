@@ -3,9 +3,11 @@ import {
   type SimLaunchCodeStore,
   type SimSurface,
 } from '@adea-ai/spatial/sim-bridge'
+import { Effect } from 'effect'
 
-import { createSimAssetEntitlement, type SimEntitlementPolicy } from './sim-entitlement'
-import { createSimHost, type SimAssetContext, type SimPrivateAsset } from './sim-host'
+import { runEffectPromise } from './effect/promise-boundary'
+import { createSimAssetEntitlementEffect, type SimEntitlementPolicy } from './sim-entitlement'
+import { createSimHostEffect, type SimAssetContext, type SimPrivateAsset } from './sim-host'
 import {
   createSimHostConfiguration,
   type SimHostConfiguration,
@@ -54,12 +56,15 @@ export type SimHostServiceOptions = Readonly<{
   /** The explicit entitlement policy for one workspace and surface. */
   policy: SimEntitlementPolicy
   /** Reads one private object from the named private location. */
-  readAsset: (path: string, context: SimAssetContext) => Promise<SimPrivateAsset | null>
+  readAsset: (
+    path: string,
+    context: SimAssetContext
+  ) => Promise<SimPrivateAsset | null> | Effect.Effect<SimPrivateAsset | null>
   readAuthorizedAsset?: (
     sessionValue: string,
     path: string,
     context: SimAssetContext
-  ) => Promise<SimPrivateAsset | null>
+  ) => Promise<SimPrivateAsset | null> | Effect.Effect<SimPrivateAsset | null>
   /** The frame bootstrap the service serves at `/frame.js`. */
   frameScript: string
   /** Session lifetime in seconds, clamped to the contract maximum. */
@@ -72,9 +77,9 @@ export type SimHostServiceOptions = Readonly<{
  * every failure after that is closed: no session, no entitlement or a storage failure serves no
  * private asset.
  */
-export function createSimHostService(
+export function createSimHostServiceEffect(
   options: SimHostServiceOptions
-): (request: Request) => Promise<Response> {
+): (request: Request) => Effect.Effect<Response> {
   const now = options.now ?? Date.now
   const config: SimHostConfiguration = createSimHostConfiguration(options.configuration)
   const exchange = createSimSessionExchange({
@@ -92,7 +97,7 @@ export function createSimHostService(
     sessionSeconds: options.sessionSeconds,
     now,
   })
-  return createSimHost({
+  return createSimHostEffect({
     ...config,
     frameScript: options.frameScript,
     exchange,
@@ -105,9 +110,17 @@ export function createSimHostService(
         expiresAt: found.expiresAt,
       }
     },
-    entitlement: createSimAssetEntitlement(options.policy),
+    entitlement: createSimAssetEntitlementEffect(options.policy),
     readAsset: options.readAsset,
     ...(options.readAuthorizedAsset ? { readAuthorizedAsset: options.readAuthorizedAsset } : {}),
     now,
   })
+}
+
+/** The native HTTP adapter is the only Promise boundary around the hosted workflow. */
+export function createSimHostService(
+  options: SimHostServiceOptions
+): (request: Request) => Promise<Response> {
+  const handle = createSimHostServiceEffect(options)
+  return (request) => runEffectPromise(handle(request))
 }

@@ -24,7 +24,13 @@ import type {
 } from '@adea-ai/types'
 import type { ManagementOperationId } from '@adea-ai/types/management'
 
-import type { ManagementGateway, ManagementOutcome } from './management-gateway'
+import type {
+  ManagementGateway,
+  ManagementGatewayEffect,
+  ManagementOutcome,
+} from './management-gateway'
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 export type ManagementExecutors = Readonly<{
   archiveProject(
@@ -205,18 +211,27 @@ export type ManagementOperationsOptions = Readonly<{
   gateway: ManagementGateway
 }>
 
+export type ManagementOperationsEffect = {
+  readonly [K in keyof ManagementOperations]: (
+    ...args: Parameters<ManagementOperations[K]>
+  ) => Effect.Effect<Awaited<ReturnType<ManagementOperations[K]>>>
+}
+
+type NativeManagementOperationsOptions = Omit<ManagementOperationsOptions, 'gateway'> &
+  Readonly<{ gateway: ManagementGatewayEffect }>
+
 function run<T>(
-  gateway: ManagementGateway,
+  gateway: ManagementGatewayEffect,
   operation: ManagementOperationId,
   input: Readonly<{ includeArchived?: boolean; principal: UserPrincipalRef; workspaceId: string }>,
   execute: () => Promise<T>
 ) {
-  return gateway.run(operation, input, execute)
+  return gateway.run(operation, input, () => settledStep(execute))
 }
 
-export function createManagementOperations(
-  options: ManagementOperationsOptions
-): ManagementOperations {
+export function createManagementOperationsEffect(
+  options: NativeManagementOperationsOptions
+): ManagementOperationsEffect {
   const { database, executors, gateway } = options
   return Object.freeze({
     projectArchive: (input) =>
@@ -316,7 +331,7 @@ export function createManagementOperations(
       ),
     workspaceArchive: (input) =>
       input.confirmed !== true
-        ? Promise.resolve({
+        ? Effect.succeed({
             failure: {
               code: 'conflict' as const,
               message: 'Management target requires explicit confirmation',
@@ -336,4 +351,39 @@ export function createManagementOperations(
         })
       ),
   })
+}
+
+export function managementOperationsPromise(
+  service: ManagementOperationsEffect
+): ManagementOperations {
+  return Object.freeze({
+    projectArchive: (input) => runEffectPromise(service.projectArchive(input)),
+    projectCreate: (input) => runEffectPromise(service.projectCreate(input)),
+    projectDelete: (input) => runEffectPromise(service.projectDelete(input)),
+    projectPromote: (input) => runEffectPromise(service.projectPromote(input)),
+    projectMemberRemove: (input) => runEffectPromise(service.projectMemberRemove(input)),
+    projectMemberSet: (input) => runEffectPromise(service.projectMemberSet(input)),
+    projectReorder: (input) => runEffectPromise(service.projectReorder(input)),
+    projectUpdate: (input) => runEffectPromise(service.projectUpdate(input)),
+    projectVisibilitySet: (input) => runEffectPromise(service.projectVisibilitySet(input)),
+    workspaceReopen: (input) => runEffectPromise(service.workspaceReopen(input)),
+    workspaceArchive: (input) => runEffectPromise(service.workspaceArchive(input)),
+    workspaceUpdate: (input) => runEffectPromise(service.workspaceUpdate(input)),
+  })
+}
+
+export function createManagementOperations(
+  options: ManagementOperationsOptions
+): ManagementOperations {
+  return managementOperationsPromise(
+    createManagementOperationsEffect({
+      ...options,
+      gateway: options.gateway.effect ?? {
+        run: (operation, input, execute) =>
+          settledStep(() =>
+            options.gateway.run(operation, input, () => runEffectPromise(execute()))
+          ),
+      },
+    })
+  )
 }

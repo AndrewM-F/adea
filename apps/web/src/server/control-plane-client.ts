@@ -17,7 +17,7 @@ import { callControlPlaneOperation } from './control-plane-sdk'
 
 import {
   CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
-  controlPlaneCredential,
+  controlPlaneCredentialEffect,
   type ControlPlaneCredential,
   type ControlPlaneScopeIds,
   type ControlPlaneServiceScope,
@@ -131,19 +131,23 @@ export function adminCorrelation(request: Request | undefined, now: number): Adm
 }
 
 /** The signed credential for one administration hop, or a refusal. */
-export async function scopedAdminCredential(
+export function scopedAdminCredentialEffect(
   scopes: readonly ControlPlaneServiceScope[],
   dependencies: ControlPlaneHopDependencies
-): Promise<ControlPlaneCredential> {
-  try {
-    return await controlPlaneCredential(
+): Effect.Effect<ControlPlaneCredential> {
+  return Effect.suspend(() =>
+    controlPlaneCredentialEffect(
       { resolveScope: dependencies.resolveControlPlaneScope, scopes },
       dependencies.environment ?? runtimeEnvironment(),
       dependencies.now?.() ?? Date.now()
     )
-  } catch {
-    throw new ControlPlaneProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is not configured')
-  }
+  ).pipe(
+    Effect.catchDefect(() =>
+      Effect.die(
+        new ControlPlaneProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is not configured')
+      )
+    )
+  )
 }
 
 /** The read envelope context every list/get request carries. */

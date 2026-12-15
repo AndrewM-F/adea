@@ -36,7 +36,7 @@ import {
   WorkspaceRouteUnavailable,
   workspaceRouteCommandStep,
 } from './effect/workspace-route'
-import { authorizeConversationWrite } from './workspace-authorization'
+import { authorizeConversationWriteEffect } from './workspace-authorization'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
 
@@ -63,13 +63,11 @@ const admitAddressedTurnRoute = (
     const resolution = yield* resolveWorkspaceRoutePrincipal(request)
     if (write) {
       const database = yield* requestDatabaseClient
-      const allowed = yield* Effect.promise(() =>
-        authorizeConversationWrite(
-          resolution.principal,
-          params.workspaceId,
-          { channelId: params.channelId },
-          database
-        )
+      const allowed = yield* authorizeConversationWriteEffect(
+        resolution.principal,
+        params.workspaceId,
+        { channelId: params.channelId },
+        database
       )
       if (!allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     } else {

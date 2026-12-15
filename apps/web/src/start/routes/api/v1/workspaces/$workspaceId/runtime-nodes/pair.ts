@@ -38,7 +38,7 @@ import {
 import { verifyRuntimeNodeProof } from '../../../../../../../server/runtime-node-proof'
 import { workspaceJsonResponse } from '../../../../../../../server/workspace-response'
 import {
-  readJsonBody,
+  readJsonBodyEffect,
   runtimeNodeRefusalResponse,
 } from '../../../../../../../server/runtime-node-route'
 
@@ -81,7 +81,7 @@ function post(request: Request, workspaceId: string) {
         // A member admitted to a group, without `runtime.invoke`, may pair a machine of their own:
         // it serves only their own group turns (#388).
         const { resolution, groupScoped } = yield* admitMachineRoute(request, workspaceId)
-        const body = yield* Effect.promise(() => readJsonBody(request))
+        const body = yield* readJsonBodyEffect(request)
         const parsed = parseRuntimeNodeRegistration(body)
         if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         // An older build is told to update before it pairs, not left to fail on its first request.

@@ -7,7 +7,7 @@
  * handlers in `server/account-directory-request.ts` already answer their own errors, so they run as
  * Promise code through `Effect.promise`.
  */
-import { RequestAuthority } from './request-authority'
+import { RequestAuthority, requestPrincipalEffect } from './request-authority'
 import {
   accountAgentDirectory,
   accountConversationInbox,
@@ -33,7 +33,6 @@ import {
   WorkspaceRouteGuardRefused,
   WorkspaceRouteUnauthenticated,
 } from './error-catalogue'
-import { settledStep } from './boundary'
 import { RequestDatabase, requestDatabaseClient } from './database'
 import { RuntimeConfig } from './runtime-config'
 
@@ -69,7 +68,7 @@ function principal(
   return Effect.gen(function* () {
     const authority = yield* RequestAuthority
     const database = yield* requestDatabaseClient
-    const resolution = yield* settledStep(() => authority.resolvePrincipal(request, { database }))
+    const resolution = yield* requestPrincipalEffect(authority, request, { database })
     if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
     return resolution
   })

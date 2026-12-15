@@ -248,7 +248,8 @@ describe('Windows Electrobun extractor source build', () => {
     await downloadPinnedZig(archivePath, {
       fetchImpl: async (url, options) => {
         expect(url).toBe('https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip')
-        expect(options).toEqual({ redirect: 'follow' })
+        expect(options.redirect).toBe('follow')
+        expect(options.signal).toBeInstanceOf(AbortSignal)
         return fakeZigResponse(bytes)
       },
       expectedSize: bytes.length,
@@ -282,6 +283,16 @@ describe('Windows Electrobun extractor source build', () => {
         fetchImpl: async () => ({ ok: false, body: null, url: 'https://ziglang.org/zig.zip' }),
       })
     ).rejects.toThrow('Could not download pinned Zig')
+    expect(readdirSync(directory)).toEqual(['zig.zip'])
+    await expect(
+      downloadPinnedZig(archivePath, {
+        fetchImpl: async () => fakeZigResponse(bytes),
+        expectedSize: bytes.length,
+        expectedSha256: digest,
+      })
+    ).rejects.toThrow()
+    expect(readFileSync(archivePath)).toEqual(bytes)
+    expect(readdirSync(directory)).toEqual(['zig.zip'])
   })
 
   test('runs subprocesses with bounded output handling and reports failures', () => {

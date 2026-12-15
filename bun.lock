@@ -19,6 +19,7 @@
         "axe-core": "^4.14.0",
         "bun-types": "^1.4.5",
         "code-foundry": "1.54.1",
+        "effect": "4.2.1",
         "knip": "6.53.0",
         "oxfmt": "^0.82.0",
         "oxlint": "^1.93.0",

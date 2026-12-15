@@ -6,9 +6,10 @@ import {
   AuthorizedSenderKeyringSchema,
   keyringHead,
   verifyAuthorizedSenderKeyring,
-  type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { createHash } from 'node:crypto'
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 import { canonicalJson, isRecord } from './control-plane-client'
 import type { LeadSdkCall } from './lead-turn-composition'
@@ -176,7 +177,7 @@ export class LeadPublicationRefusal extends Error {
  * match the plaintext the session presents. A session therefore cannot forge a state, a binding or an answer;
  * Adea never holds a key that opens a sealed payload. Undefined when anything fails.
  */
-export async function attestedLeadAnswers(input: {
+export function attestedLeadAnswersEffect(input: {
   answers: unknown
   keyring: unknown
   primary: RelayPrimaryDevice | null
@@ -185,7 +186,7 @@ export async function attestedLeadAnswers(input: {
   /** The Control Plane workspace. */
   workspaceId: string
   now: Date
-}): Promise<
+}): Effect.Effect<
   | Readonly<{
       deviceId: string
       answers: ReadonlyMap<string, RelayLeadAnswer>
@@ -196,101 +197,115 @@ export async function attestedLeadAnswers(input: {
     }>
   | undefined
 > {
-  if (
-    !input.primary ||
-    !Array.isArray(input.answers) ||
-    input.answers.length === 0 ||
-    input.answers.length > MAX_ANSWERS
-  )
-    return undefined
-  let keyring: AuthorizedSenderKeyring
-  try {
-    // Adea's stored keyring, verified against the one before when it was published, is checked
-    // from its own head, so a compacted manager chain still verifies.
-    const parsed = AuthorizedSenderKeyringSchema.parse(input.keyring)
-    keyring = await verifyAuthorizedSenderKeyring({
-      keyring: parsed,
-      head: await keyringHead(parsed),
-      workspaceId: input.workspaceId,
-      pinned: {
-        primaryDeviceId: input.primary.primaryDeviceId,
-        keyId: await relaySigningKeyId('device', input.primary.primarySigningPublicKey),
-        publicKey: input.primary.primarySigningPublicKey,
-      },
-    })
-  } catch {
-    return undefined
-  }
-  const answers = new Map<string, RelayLeadAnswer>()
-  const evidence = new Map<
-    string,
-    Readonly<{ result: Record<string, unknown>; plaintext: string }>
-  >()
-  let deviceId: string | undefined
-  for (const candidate of input.answers) {
+  return Effect.gen(function* () {
     if (
-      !isRecord(candidate) ||
-      typeof candidate.operation !== 'string' ||
-      !OPERATION.test(candidate.operation) ||
-      (candidate.delegationId !== undefined &&
-        (typeof candidate.delegationId !== 'string' ||
-          !DELEGATION_ID.test(candidate.delegationId))) ||
-      answers.has(answerKey(candidate.operation, candidate.delegationId)) ||
-      typeof candidate.plaintext !== 'string' ||
-      !isRecord(candidate.result) ||
-      typeof candidate.result.targetDeviceId !== 'string' ||
-      !input.deviceIds.has(candidate.result.targetDeviceId) ||
-      // One step is one machine's word: answers from two machines never mix.
-      (deviceId !== undefined && candidate.result.targetDeviceId !== deviceId)
+      !input.primary ||
+      !Array.isArray(input.answers) ||
+      input.answers.length === 0 ||
+      input.answers.length > MAX_ANSWERS
     )
       return undefined
-    deviceId = candidate.result.targetDeviceId
-    let plaintext: Uint8Array
-    try {
-      plaintext = decodeBase64Url(candidate.plaintext)
-      const header = await attestAuthenticatedRelayResult({
-        envelope: candidate.result,
-        plaintext,
-        deviceId: candidate.result.targetDeviceId,
-        workspaceId: input.workspaceId,
-        keyring,
-        now: input.now,
-      })
-      const age = input.now.getTime() - Date.parse(header.issuedAt)
-      if (header.payloadType !== 'device_response' || !(age <= RELAY_LEAD_ANSWER_MAX_AGE_MS))
+    const keyring = yield* Effect.gen(function* () {
+      // Adea's stored keyring, verified against the one before when it was published, is checked
+      // from its own head, so a compacted manager chain still verifies.
+      const parsed = AuthorizedSenderKeyringSchema.parse(input.keyring)
+      const head = yield* settledStep(() => keyringHead(parsed))
+      const keyId = yield* settledStep(() =>
+        relaySigningKeyId('device', input.primary!.primarySigningPublicKey)
+      )
+      return yield* settledStep(() =>
+        verifyAuthorizedSenderKeyring({
+          keyring: parsed,
+          head,
+          workspaceId: input.workspaceId,
+          pinned: {
+            primaryDeviceId: input.primary!.primaryDeviceId,
+            keyId,
+            publicKey: input.primary!.primarySigningPublicKey,
+          },
+        })
+      )
+    }).pipe(Effect.catchDefect(() => Effect.succeed(undefined)))
+    if (!keyring) return undefined
+    const answers = new Map<string, RelayLeadAnswer>()
+    const evidence = new Map<
+      string,
+      Readonly<{ result: Record<string, unknown>; plaintext: string }>
+    >()
+    let deviceId: string | undefined
+    for (const candidate of input.answers) {
+      if (
+        !isRecord(candidate) ||
+        typeof candidate.operation !== 'string' ||
+        !OPERATION.test(candidate.operation) ||
+        (candidate.delegationId !== undefined &&
+          (typeof candidate.delegationId !== 'string' ||
+            !DELEGATION_ID.test(candidate.delegationId))) ||
+        answers.has(answerKey(candidate.operation, candidate.delegationId)) ||
+        typeof candidate.plaintext !== 'string' ||
+        !isRecord(candidate.result) ||
+        typeof candidate.result.targetDeviceId !== 'string' ||
+        !input.deviceIds.has(candidate.result.targetDeviceId) ||
+        // One step is one machine's word: answers from two machines never mix.
+        (deviceId !== undefined && candidate.result.targetDeviceId !== deviceId)
+      )
         return undefined
-    } catch {
-      return undefined
-    }
-    let answer: unknown
-    try {
-      answer = JSON.parse(new TextDecoder().decode(plaintext))
-    } catch {
-      return undefined
-    }
-    if (
-      !isRecord(answer) ||
-      typeof answer.status !== 'number' ||
-      !Number.isInteger(answer.status) ||
-      answer.status < 100 ||
-      answer.status > 599
-    )
-      return undefined
-    const key = answerKey(candidate.operation, candidate.delegationId)
-    answers.set(key, {
-      status: answer.status,
-      body: answer.body ?? null,
-    })
-    const publicationOperation =
-      candidate.operation === 'pi-durable.lead.publication.current' ||
-      candidate.operation === 'pi-durable.child.publication.current'
-    if (!publicationOperation || safeRefusalEvidence(candidate.operation, answer))
-      evidence.set(key, {
-        result: AuthenticatedRelayResultEnvelopeSchema.parse(candidate.result),
-        plaintext: candidate.plaintext,
+      deviceId = candidate.result.targetDeviceId
+      const encoded = candidate.plaintext
+      const signedResult = candidate.result
+      const signedDevice = candidate.result.targetDeviceId
+      const plaintext = yield* Effect.gen(function* () {
+        const decoded = decodeBase64Url(encoded)
+        const header = yield* settledStep(() =>
+          attestAuthenticatedRelayResult({
+            envelope: signedResult,
+            plaintext: decoded,
+            deviceId: signedDevice,
+            workspaceId: input.workspaceId,
+            keyring,
+            now: input.now,
+          })
+        )
+        const age = input.now.getTime() - Date.parse(header.issuedAt)
+        if (header.payloadType !== 'device_response' || !(age <= RELAY_LEAD_ANSWER_MAX_AGE_MS))
+          return undefined
+        return decoded
+      }).pipe(Effect.catchDefect(() => Effect.succeed(undefined)))
+      if (!plaintext) return undefined
+      let answer: unknown
+      try {
+        answer = JSON.parse(new TextDecoder().decode(plaintext))
+      } catch {
+        return undefined
+      }
+      if (
+        !isRecord(answer) ||
+        typeof answer.status !== 'number' ||
+        !Number.isInteger(answer.status) ||
+        answer.status < 100 ||
+        answer.status > 599
+      )
+        return undefined
+      const key = answerKey(candidate.operation, candidate.delegationId)
+      answers.set(key, {
+        status: answer.status,
+        body: answer.body ?? null,
       })
-  }
-  return deviceId === undefined ? undefined : { deviceId, answers, evidence }
+      const publicationOperation =
+        candidate.operation === 'pi-durable.lead.publication.current' ||
+        candidate.operation === 'pi-durable.child.publication.current'
+      if (!publicationOperation || safeRefusalEvidence(candidate.operation, answer))
+        evidence.set(key, {
+          result: AuthenticatedRelayResultEnvelopeSchema.parse(candidate.result),
+          plaintext: candidate.plaintext,
+        })
+    }
+    return deviceId === undefined ? undefined : { deviceId, answers, evidence }
+  })
+}
+
+export function attestedLeadAnswers(...args: Parameters<typeof attestedLeadAnswersEffect>) {
+  return runEffectPromise(attestedLeadAnswersEffect(...args))
 }
 
 /**

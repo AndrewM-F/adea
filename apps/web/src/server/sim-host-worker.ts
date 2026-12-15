@@ -1,5 +1,8 @@
+import { Effect } from 'effect'
+
+import { runEffectPromise } from './effect/promise-boundary'
 import type { SimEntitlementPolicy } from './sim-entitlement'
-import { createSimHostService, type SimHostServiceOptions } from './sim-host-service'
+import { createSimHostServiceEffect, type SimHostServiceOptions } from './sim-host-service'
 
 /**
  * The Worker entry for the separately hosted Agent Sim service. It is inert source.
@@ -62,31 +65,26 @@ export function createSimHostWorker<Environment = unknown>(
   ): Promise<Response>
 } {
   return {
-    async fetch(request, environment, context) {
-      let handler: (request: Request) => Promise<Response>
-      let dispose: SimHostWorkerPorts['dispose']
-      try {
-        const ports = compose(environment)
-        if (!ports) return notConfigured()
-        const { dispose: release, ...service } = ports
-        dispose = release
-        try {
-          handler = createSimHostService({
-            ...service,
-            policy: service.policy ?? denyAllSimEntitlement,
+    fetch(request, environment, context) {
+      return runEffectPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const ports = yield* Effect.acquireRelease(
+              Effect.try(() => compose(environment)).pipe(Effect.catch(() => Effect.succeed(null))),
+              (owned) => settle(owned?.dispose, context)
+            )
+            if (!ports) return notConfigured()
+            const { dispose: _dispose, ...service } = ports
+            const handler = yield* Effect.try(() =>
+              createSimHostServiceEffect({
+                ...service,
+                policy: service.policy ?? denyAllSimEntitlement,
+              })
+            ).pipe(Effect.catch(() => Effect.succeed(null)))
+            return handler ? yield* handler(request) : notConfigured()
           })
-        } catch (error) {
-          await settle(dispose, context)
-          throw error
-        }
-      } catch {
-        return notConfigured()
-      }
-      try {
-        return await handler(request)
-      } finally {
-        await settle(dispose, context)
-      }
+        )
+      )
     },
   }
 }
@@ -96,14 +94,13 @@ export function createSimHostWorker<Environment = unknown>(
  * `waitUntil` so the response is not held back; elsewhere it is awaited. A throwing or rejecting
  * cleanup is swallowed: the caller has its answer and the error text is never sent.
  */
-async function settle(
+function settle(
   dispose: SimHostWorkerPorts['dispose'],
   context: SimHostWorkerContext | undefined
-): Promise<void> {
-  if (!dispose) return
-  const run = (async () => dispose())().catch(() => undefined)
-  if (context) context.waitUntil(run)
-  else await run
+): Effect.Effect<void> {
+  if (!dispose) return Effect.void
+  const cleanup = Effect.promise(async () => dispose()).pipe(Effect.catchCause(() => Effect.void))
+  return context ? Effect.sync(() => context.waitUntil(runEffectPromise(cleanup))) : cleanup
 }
 
 export default createSimHostWorker()

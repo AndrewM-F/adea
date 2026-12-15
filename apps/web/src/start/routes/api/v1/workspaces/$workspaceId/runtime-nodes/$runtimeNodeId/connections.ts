@@ -10,7 +10,7 @@ import { ControlPlaneScope } from '../../../../../../../../server/effect/control
 import { runRequest } from '../../../../../../../../server/effect/boundary'
 import {
   admitWorkspaceRoute,
-  workspaceRouteCommandStep,
+  workspaceRouteCommandEffect,
   WorkspaceRouteInvalidRequest,
   WorkspaceRouteUnavailable,
 } from '../../../../../../../../server/effect/workspace-route'
@@ -47,29 +47,33 @@ function get(request: Request, workspaceId: string, runtimeNodeId: string) {
           const scope = yield* ControlPlaneScope
           const config = yield* RuntimeConfig
           const now = yield* Clock.currentTimeMillis
-          return yield* workspaceRouteCommandStep(resolution, async () => {
-            const result = await controlPlane.listNodeRuntimeConnections(
-              input,
-              controlPlane.adminCorrelation(request, now),
-              {
-                environment: config.environment,
-                now: () => now,
-                resolveControlPlaneScope: scope.resolveControlPlaneScope(workspaceId),
-                requestSignal: request.signal,
-                readRegisteredNode: async () => {
-                  try {
-                    return await readRuntimeNode(database, workspaceId, runtimeNodeId)
-                  } catch (error) {
-                    if (error instanceof RuntimeNodeError && error.code === 'not_found') return null
-                    throw error
-                  }
-                },
-              }
-            )
-            return workspaceJsonResponse(result, resolution, request, {
-              headers: { 'cache-control': 'private, no-store' },
+          return yield* workspaceRouteCommandEffect(
+            resolution,
+            Effect.gen(function* () {
+              const result = yield* controlPlane.listNodeRuntimeConnectionsEffect(
+                input,
+                controlPlane.adminCorrelation(request, now),
+                {
+                  environment: config.environment,
+                  now: () => now,
+                  resolveControlPlaneScope: scope.resolveControlPlaneScope(workspaceId),
+                  requestSignal: request.signal,
+                  readRegisteredNode: async () => {
+                    try {
+                      return await readRuntimeNode(database, workspaceId, runtimeNodeId)
+                    } catch (error) {
+                      if (error instanceof RuntimeNodeError && error.code === 'not_found')
+                        return null
+                      throw error
+                    }
+                  },
+                }
+              )
+              return workspaceJsonResponse(result, resolution, request, {
+                headers: { 'cache-control': 'private, no-store' },
+              })
             })
-          })
+          )
         })
       )
     ),

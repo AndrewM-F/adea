@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
+import { hostNative, hostSync, runHostEffect, runHostMain } from '../tooling/host-effect.ts'
 // The hosted Agent Sim frame Worker. It has no database, Hyperdrive or secret: codes, sessions
 // and grants are answered by the app Worker's `SimAuthority` entrypoint over a Service Binding.
 export const SIM_HOST_WORKER = 'agent-sim'
@@ -93,17 +95,33 @@ export function createSimHostDeploymentConfig(
   }
 }
 
-export async function writeSimHostDeploymentConfig(
+export function writeSimHostDeploymentConfigEffect(
   environment: SimHostEnvironment,
   outputPath: string = OUTPUT
-): Promise<{ outputPath: string; origin: string }> {
-  const config = createSimHostDeploymentConfig(environment)
-  await mkdir(dirname(outputPath), { recursive: true })
-  await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
-  return { outputPath, origin: SIM_HOST_ORIGIN }
+) {
+  return Effect.gen(function* () {
+    const config = yield* hostSync(() => createSimHostDeploymentConfig(environment))
+    yield* hostNative(() => mkdir(dirname(outputPath), { recursive: true }))
+    yield* hostNative(() =>
+      writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
+    )
+    return { outputPath, origin: SIM_HOST_ORIGIN }
+  })
 }
-
+export function writeSimHostDeploymentConfig(
+  environment: SimHostEnvironment,
+  outputPath: string = OUTPUT,
+  signal?: AbortSignal
+): Promise<{ outputPath: string; origin: string }> {
+  return runHostEffect(writeSimHostDeploymentConfigEffect(environment, outputPath), signal)
+}
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const result = await writeSimHostDeploymentConfig(process.env)
-  console.log(`Generated frame Worker config at ${result.outputPath}`)
+  await runHostMain(
+    writeSimHostDeploymentConfigEffect(process.env).pipe(
+      Effect.tap((result) =>
+        hostSync(() => console.log(`Generated frame Worker config at ${result.outputPath}`))
+      ),
+      Effect.asVoid
+    )
+  )
 }

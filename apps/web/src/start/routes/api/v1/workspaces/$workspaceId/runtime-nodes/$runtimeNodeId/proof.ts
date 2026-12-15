@@ -21,7 +21,7 @@ import { verifyRuntimeNodeProof } from '../../../../../../../../server/runtime-n
 import { parseRuntimeNodeProofBody } from '../../../../../../../../server/runtime-node-request'
 import { workspaceJsonResponse } from '../../../../../../../../server/workspace-response'
 import {
-  readJsonBody,
+  readJsonBodyEffect,
   runtimeNodeRefusalResponse,
 } from '../../../../../../../../server/runtime-node-route'
 
@@ -30,7 +30,7 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
     provideRequestDatabase(
       Effect.gen(function* () {
         const resolution = yield* admitWorkspaceRoute(request, 'runtime.invoke', workspaceId)
-        const parsed = parseRuntimeNodeProofBody(yield* Effect.promise(() => readJsonBody(request)))
+        const parsed = parseRuntimeNodeProofBody(yield* readJsonBodyEffect(request))
         if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
         const requestDatabase = yield* RequestDatabase

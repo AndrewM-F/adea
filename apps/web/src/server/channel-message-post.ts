@@ -17,8 +17,13 @@ import { isConversationUuid, parseConversationParticipant } from './conversation
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
 import { runWriteRequest } from './effect/boundary'
+import { settledStep } from './effect/promise-boundary'
 import { admitConversationWriteRoute, channelRouteMapping } from './effect/channel-route'
-import { WorkspaceRouteInvalidRequest, workspaceRouteCommandStep } from './effect/workspace-route'
+import {
+  WorkspaceRouteInvalidRequest,
+  workspaceRouteCommandEffect,
+  workspaceRouteCommandStep,
+} from './effect/workspace-route'
 import { workspaceJsonResponse } from './workspace-response'
 
 export type ChannelMessagePostParams = Readonly<{
@@ -191,62 +196,71 @@ export function postChannelMessage(
               return workspaceJsonResponse(payload, resolution, request, { status: 201 })
             })
           }
-          return yield* workspaceRouteCommandStep(resolution, async () => {
-            const message = await postGroupChannelMessage(
-              db,
-              workspaceId,
-              channelId,
-              resolution.principal,
-              resolution.principal,
-              {
-                message: {
-                  ...(Array.isArray(body.artifactIds)
-                    ? { artifactIds: body.artifactIds as string[] }
-                    : {}),
-                  ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-                  ...(hasBodySealed
-                    ? {
-                        id: body.messageId as string,
-                        bodySealed: body.bodySealed as SealedMessageBody,
-                      }
-                    : {}),
-                  ...(typeof body.executionRef === 'string'
-                    ? { executionRef: body.executionRef }
-                    : {}),
-                  ...(typeof body.externalSessionRef === 'string'
-                    ? { externalSessionRef: body.externalSessionRef }
-                    : {}),
-                  idempotencyKey,
-                  ...(groupAddressRequest ? { groupAddressRequest } : {}),
-                  mentions: mentions as never,
-                  ...(isConversationUuid(body.replyToMessageId)
-                    ? { replyToMessageId: body.replyToMessageId }
-                    : {}),
-                  ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
-                  ...(isConversationUuid(body.threadRootMessageId)
-                    ? { threadRootMessageId: body.threadRootMessageId }
-                    : {}),
-                },
-                mode: 'direct',
-              }
-            )
-            const payload: ApiMessageResponse = {
-              message: groupAddressRequest ? { ...message, hasGroupAddressRequest: true } : message,
-              ...(groupAddressRequest
-                ? {
-                    groupAddressRequest:
-                      (await readGroupAddressRequest(
-                        db,
-                        workspaceId,
-                        channelId,
-                        message.id,
-                        resolution.principal
-                      )) ?? undefined,
+          return yield* workspaceRouteCommandEffect(
+            resolution,
+            Effect.gen(function* () {
+              const message = yield* settledStep(() =>
+                postGroupChannelMessage(
+                  db,
+                  workspaceId,
+                  channelId,
+                  resolution.principal,
+                  resolution.principal,
+                  {
+                    message: {
+                      ...(Array.isArray(body.artifactIds)
+                        ? { artifactIds: body.artifactIds as string[] }
+                        : {}),
+                      ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
+                      ...(hasBodySealed
+                        ? {
+                            id: body.messageId as string,
+                            bodySealed: body.bodySealed as SealedMessageBody,
+                          }
+                        : {}),
+                      ...(typeof body.executionRef === 'string'
+                        ? { executionRef: body.executionRef }
+                        : {}),
+                      ...(typeof body.externalSessionRef === 'string'
+                        ? { externalSessionRef: body.externalSessionRef }
+                        : {}),
+                      idempotencyKey,
+                      ...(groupAddressRequest ? { groupAddressRequest } : {}),
+                      mentions: mentions as never,
+                      ...(isConversationUuid(body.replyToMessageId)
+                        ? { replyToMessageId: body.replyToMessageId }
+                        : {}),
+                      ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
+                      ...(isConversationUuid(body.threadRootMessageId)
+                        ? { threadRootMessageId: body.threadRootMessageId }
+                        : {}),
+                    },
+                    mode: 'direct',
                   }
-                : {}),
-            }
-            return workspaceJsonResponse(payload, resolution, request, { status: 201 })
-          })
+                )
+              )
+              const payload: ApiMessageResponse = {
+                message: groupAddressRequest
+                  ? { ...message, hasGroupAddressRequest: true }
+                  : message,
+                ...(groupAddressRequest
+                  ? {
+                      groupAddressRequest:
+                        (yield* settledStep(() =>
+                          readGroupAddressRequest(
+                            db,
+                            workspaceId,
+                            channelId,
+                            message.id,
+                            resolution.principal
+                          )
+                        )) ?? undefined,
+                    }
+                  : {}),
+              }
+              return workspaceJsonResponse(payload, resolution, request, { status: 201 })
+            })
+          )
         }
         if (groupAddressRequest) return yield* invalidRequest()
         if (leadTurnMode === 'lead') {

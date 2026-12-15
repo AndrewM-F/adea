@@ -5,7 +5,8 @@ import { WorkspaceRouteCommandFailed, WorkspaceRouteRefusal } from './effect/err
 import type { ApiWorkspaceArchiveResponse } from '@adea-ai/api-client'
 import { Effect } from 'effect'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
-import type { ManagementOperations } from './management-operations'
+import type { ManagementOperations, ManagementOperationsEffect } from './management-operations'
+import { settledStep } from './effect/promise-boundary'
 import { runWriteRequest } from './effect/boundary'
 import type { RequestDatabase } from './effect/database'
 import { provideRequestDatabase } from './database'
@@ -28,7 +29,11 @@ const archiveFailedBody = {
 
 type ArchiveDependencies = Readonly<{
   /** The management operations over the request's database (RequestDatabase, adea#285 C2). */
-  operations: Effect.Effect<ManagementOperations, never, RequestDatabase>
+  operations: Effect.Effect<
+    ManagementOperations | ManagementOperationsEffect,
+    never,
+    RequestDatabase
+  >
   resolvePrincipal(
     request: Request,
     ports: PrincipalPorts
@@ -83,15 +88,18 @@ export function workspaceArchiveProgram(
       return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
     const operations = yield* dependencies.operations
-    const outcome = yield* Effect.tryPromise({
-      try: () =>
-        operations.workspaceArchive({
-          confirmed: true,
-          principal: resolution.principal,
-          workspaceId,
-        }),
-      catch: (cause) => new WorkspaceRouteCommandFailed({ cause, resolution }),
-    })
+    const outcome = yield* Effect.suspend(() => {
+      const program = operations.workspaceArchive({
+        confirmed: true,
+        principal: resolution.principal,
+        workspaceId,
+      })
+      return Effect.isEffect(program) ? program : settledStep(() => program)
+    }).pipe(
+      Effect.catchDefect((cause) =>
+        Effect.fail(new WorkspaceRouteCommandFailed({ cause, resolution }))
+      )
+    )
     if (!outcome.ok) {
       if (outcome.failure.reason === 'workspace_personal_protected')
         return yield* Effect.fail(

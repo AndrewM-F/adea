@@ -1,11 +1,13 @@
 import { PI_DEVICE_RELAY_AUDIENCE } from '@adea-ai/types/pi-device-relay'
 import { CONTROL_PLANE_SERVICE_PRINCIPAL_ID } from './control-plane-credential'
 import {
-  createLeadProductServiceVerifier,
+  createLeadProductServiceVerifierEffect,
   runtimeNodeServiceTrust,
   type LeadProductServiceTrustResolver,
 } from './lead-product-service-auth'
 import { relayStub, type RelayNamespace } from './pi-device-relay'
+import { Effect } from 'effect'
+import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 const WORKSPACE = /^wsp_[0-9A-HJKMNP-TV-Z]{26}$/
 
@@ -17,15 +19,15 @@ const refused = () => new Response(null, { status: 404, headers: { 'cache-contro
  * node signing key for the one workspace it is paired to (audience `adea-pi-relay`); the socket is
  * accepted only after that verifies, and only until the assertion expires.
  */
-export async function handlePiDeviceRelayConnect(
+export function handlePiDeviceRelayConnectEffect(
   request: Request,
   dependencies: Readonly<{
     namespace: RelayNamespace | undefined
     readTrust: Parameters<typeof runtimeNodeServiceTrust>[0]
     now?: () => number
   }>
-): Promise<Response> {
-  try {
+): Effect.Effect<Response> {
+  return Effect.gen(function* () {
     const url = new URL(request.url)
     const workspaceId = url.searchParams.get('workspaceId') ?? ''
     if (
@@ -43,23 +45,31 @@ export async function handlePiDeviceRelayConnect(
       resolved = node ? { keyId, runtimeNodeRefId: node.runtimeNodeRefId } : undefined
       return runtimeNodeServiceTrust(async () => node)(keyId)
     }
-    const verify = createLeadProductServiceVerifier(resolve, PI_DEVICE_RELAY_AUDIENCE, now)
-    if (!(await verify(request, workspaceId, CONTROL_PLANE_SERVICE_PRINCIPAL_ID)) || !resolved)
+    const verify = createLeadProductServiceVerifierEffect(resolve, PI_DEVICE_RELAY_AUDIENCE, now)
+    if (!(yield* verify(request, workspaceId, CONTROL_PLANE_SERVICE_PRINCIPAL_ID)) || !resolved)
       return refused()
     const expiresAt = verifiedExpiry(request)
     if (!expiresAt) return refused()
-    return await relayStub(dependencies.namespace, workspaceId).fetch(
-      new Request('https://pi-device-relay.invalid/connect', {
-        headers: {
-          upgrade: 'websocket',
-          'x-pi-relay-node': resolved.runtimeNodeRefId,
-          'x-pi-relay-expires': expiresAt,
-        },
-      })
+    const namespace = dependencies.namespace
+    const runtimeNodeRefId = resolved.runtimeNodeRefId
+    return yield* settledStep(() =>
+      relayStub(namespace, workspaceId).fetch(
+        new Request('https://pi-device-relay.invalid/connect', {
+          headers: {
+            upgrade: 'websocket',
+            'x-pi-relay-node': runtimeNodeRefId,
+            'x-pi-relay-expires': expiresAt,
+          },
+        })
+      )
     )
-  } catch {
-    return refused()
-  }
+  }).pipe(Effect.catchDefect(() => Effect.succeed(refused())))
+}
+
+export function handlePiDeviceRelayConnect(
+  ...args: Parameters<typeof handlePiDeviceRelayConnectEffect>
+): Promise<Response> {
+  return runEffectPromise(handlePiDeviceRelayConnectEffect(...args))
 }
 
 /** The expiry of the assertion the verifier has just accepted. */

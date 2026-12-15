@@ -25,7 +25,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../server/workspace-response'
-import { readJsonBody } from '../../../../../../../server/runtime-node-route'
+import { readJsonBodyEffect } from '../../../../../../../server/runtime-node-route'
 
 function runtimeNodeRefusalResponse(request: Request, error: unknown) {
   if (error instanceof RuntimeNodeError) {
@@ -73,7 +73,7 @@ function post(request: Request, workspaceId: string) {
       Effect.gen(function* () {
         // A member admitted to a group may pair their own machine to run their group turns (#388).
         const { resolution } = yield* admitMachineRoute(request, workspaceId)
-        const body = yield* Effect.promise(() => readJsonBody(request))
+        const body = yield* readJsonBodyEffect(request)
         const parsed = parseRuntimeNodeChallengeRequest(body)
         if (!parsed) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
 
