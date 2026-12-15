@@ -100,8 +100,8 @@
   "dependencies": {
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.180.15",
-    "@lucide/solid": "1.86.0",
+    "@adea-ai/ui": "0.180.18",
+    "@lucide/solid": "1.88.0",
     "@solidjs/web": "2.0.5",
     "solid-js": "2.0.5"
   },
