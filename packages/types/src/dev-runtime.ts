@@ -2171,6 +2171,7 @@ export type PeerMachine = Readonly<{
   checkedAt?: string
   /** The install of Adea it runs and its version, when the machine reported them. */
   install?: AdeaInstall
+  worktreeSessions?: true
 }> &
   MachineDescription
 
@@ -5579,7 +5580,17 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['machineId', 'name', 'via', 'state', 'grant'],
-      ['access', 'scope', 'label', 'checkedAt', 'nickname', 'kind', 'direction', 'install'],
+      [
+        'access',
+        'scope',
+        'label',
+        'checkedAt',
+        'nickname',
+        'kind',
+        'direction',
+        'install',
+        'worktreeSessions',
+      ],
       path
     )
     stringValue(item.machineId, `${path}.machineId`, 1, 64)
@@ -5589,6 +5600,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
     literal(item.grant, ['live', 'revoked', 'unknown', 'pending'], `${path}.grant`)
     if (item.access !== undefined) literal(item.access, ['full', 'view'], `${path}.access`)
     if (item.scope !== undefined) decodeScope(item.scope, `${path}.scope`)
+    if (item.worktreeSessions !== undefined && item.worktreeSessions !== true)
+      fail(`${path}.worktreeSessions`, 'expected true')
     if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 128)
     if (item.checkedAt !== undefined) timestamp(item.checkedAt, `${path}.checkedAt`)
     if (item.nickname !== undefined)

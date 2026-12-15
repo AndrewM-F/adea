@@ -533,6 +533,7 @@ export async function listDevPeers(
         state: machine.state as DevNavPeer['state'],
         access: machine.access as 'full' | 'view',
         scope: machine.scope as Scope,
+        ...(machine.worktreeSessions === true ? { worktreeSessions: true } : {}),
         projects: peerProjects,
       }
     })

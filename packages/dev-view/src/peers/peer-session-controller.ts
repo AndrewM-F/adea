@@ -4,11 +4,12 @@
  * machine runs it as if its own window had asked. Kept apart from the rendering so it is testable
  * without a DOM.
  */
-import type { DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
+import type { DevReply, Scope, TerminalRecord, Worktree } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_session_create,
   devOperationMetadataFor_dev_terminal_create,
   devOperationMetadataFor_dev_terminal_list,
+  devOperationMetadataFor_dev_worktree_create,
   devOperationMetadataFor_dev_worktree_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 import { createEffect, createSignal, untrack } from 'solid-js'
@@ -51,13 +52,14 @@ async function send(
 }
 
 /**
- * Starts a session in a project on the machine, in the project's main checkout, and opens its
- * first terminal there. The machine decides the folder: it is the project's own on that machine.
+ * Starts a session and opens its first terminal on the owning machine. Worktree mode asks
+ * that machine to create the checkout before starting the session.
  */
 export async function startPeerSession(
   runtime: Pick<DevRuntimeService, 'execute'>,
   scope: Scope,
-  projectId: string
+  projectId: string,
+  mode?: 'local' | 'worktree'
 ): Promise<
   | Readonly<{ ok: true; sessionId: string; worktreeId: string; terminalId: string }>
   | Readonly<{ ok: false; message: string }>
@@ -66,16 +68,38 @@ export async function startPeerSession(
     const page = (await send(runtime, scope, devOperationMetadataFor_dev_worktree_list, {
       projectId,
       limit: 500,
-    })) as { items: readonly Record<string, unknown>[] }
+    })) as { items: readonly Worktree[] }
+    const primary = page.items.find((item) => item.kind === 'primary' && !item.archived)
     const checkout =
-      page.items.find((item) => item.kind === 'primary' && item.archived !== true) ??
-      page.items.find((item) => item.archived !== true)
+      primary ?? (mode === undefined ? page.items.find((item) => !item.archived) : undefined)
     if (!checkout || typeof checkout.id !== 'string' || typeof checkout.repoId !== 'string')
       return { ok: false, message: 'That project has no folder on the machine yet.' }
+    let worktreeId = checkout.id
+    if (mode === 'worktree') {
+      if (!checkout.headSha)
+        return { ok: false, message: 'Worktrees need a Git checkout with an initial commit.' }
+      const created = (await send(runtime, scope, devOperationMetadataFor_dev_worktree_create, {
+        projectId,
+        repoId: checkout.repoId,
+        baseRef: checkout.branchRef?.replace(/^refs\/heads\//, '') ?? checkout.headSha,
+        branchName: `adea/session-${crypto.randomUUID()}`,
+      })) as { worktree: Worktree }
+      if (
+        created.worktree.kind !== 'managed' ||
+        created.worktree.lifecycle !== 'ready' ||
+        created.worktree.id === checkout.id ||
+        created.worktree.repoId !== checkout.repoId ||
+        created.worktree.projectId !== projectId
+      ) {
+        return { ok: false, message: 'The machine did not return a ready project worktree.' }
+      }
+      worktreeId = created.worktree.id
+    }
     const session = (await send(runtime, scope, devOperationMetadataFor_dev_session_create, {
       projectId,
       repoId: checkout.repoId,
-      worktreeId: checkout.id,
+      worktreeId,
+      ...(mode === undefined ? {} : { executionMode: mode }),
     })) as { id: string; worktreeId: string }
     const terminal = (await send(runtime, scope, devOperationMetadataFor_dev_terminal_create, {
       runtimeSessionId: session.id,

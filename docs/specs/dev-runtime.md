@@ -5226,6 +5226,12 @@ own scope, `channel_unauthorized` otherwise).
   deletes only archived sessions. Its existing execution provider handles any worktree or sandbox
   cleanup. When the session lives on an SSH machine behind the peer, these operations also require
   an `operate` grant for that SSH machine.
+- A paired host with a Worktree provider advertises `worktreeSessions` in its signed hello.
+  A controller with `full` access can choose Worktree in New session for that host's project.
+  It creates the checkout from that project's Git base on the host, then starts the session
+  and terminal on the returned checkout. Missing support or a rejected create stops the
+  action. Local remains the default for paired projects. Lightweight SSH keeps its existing
+  execution capabilities.
 - A controller with `full` access can list and inspect files, find paths, search text, and read
   Git status, diffs and history in a checkout the peer owns. The owning runtime authorizes
   the worktree binding before reading. A Sandbox pane uses the owning session's guest bridge

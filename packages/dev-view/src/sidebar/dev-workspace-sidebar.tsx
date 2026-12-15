@@ -768,7 +768,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * open Execution for that machine, not This computer (adea#347 Q23).
    */
   const modeMenuFor = (project: NavProject): NewSessionModeMenu | undefined => {
-    if (!production() || project.machine || source().peerProjects.has(project.id)) return undefined
+    if (!production() || project.machine) return undefined
+    const peer = source().peerProjects.get(project.id)
+    if (peer) {
+      if (peer.access !== 'full' || !peer.worktreeSessions) return undefined
+      return {
+        modes: [
+          { mode: 'local', state: 'ready' },
+          { mode: 'worktree', state: 'ready' },
+        ],
+        defaultMode: 'local',
+        onStart: (mode) => newSession(project, undefined, mode),
+      }
+    }
     const execution = executionFor(project)
     const hostId = newSessionHost(project)?.hostId ?? LOCAL_FOLDER_HOST_ID
     return {
@@ -2194,17 +2206,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   /** New session in a project on a directly controlled machine: it starts there (adea#315). */
-  const createPeerLeaf = (project: NavProject): boolean => {
+  const createPeerLeaf = (project: NavProject, mode?: ExecutionMode): boolean => {
     const peer = source().peerProjects.get(project.id)
     if (!peer) return false
     if (peer.access !== 'full') {
       fail(`${peer.machineTitle} lets this computer look, not start sessions.`)
       return true
     }
+    if (mode === 'sandbox' || (mode === 'worktree' && !peer.worktreeSessions)) {
+      fail(`${EXECUTION_MODE_LABELS[mode]} is unavailable on ${peer.machineTitle}.`)
+      return true
+    }
     props.announce(`Starting a session on ${peer.machineTitle}…`)
     whileStarting(project.id, async () => {
       const { startPeerSession } = await import('../peers/peer-session-controller')
-      const started = await startPeerSession(props.runtime, peer.scope, peer.project.id)
+      const started = await startPeerSession(props.runtime, peer.scope, peer.project.id, mode)
       if (!started.ok) {
         fail(`A session could not start on ${peer.machineTitle}: ${started.message}`)
         return
@@ -2230,7 +2246,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       newSession(project, undefined, mode)
       return
     }
-    if (createPeerLeaf(project)) return
+    if (createPeerLeaf(project, mode)) return
     const next = newWorktreeFor(project, repoId)
     if (!next) {
       // A project whose only folders are on other machines starts there: its first such folder

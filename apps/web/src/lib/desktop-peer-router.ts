@@ -237,7 +237,12 @@ export function createPeerRouter(input: {
           state: machine.state === 'online' ? 'reachable' : 'unreachable',
           grant,
           ...(grant === 'live' && seen?.hello
-            ? { access: seen.hello.access, scope: seen.hello.scope, label: seen.hello.label }
+            ? {
+                access: seen.hello.access,
+                scope: seen.hello.scope,
+                label: seen.hello.label,
+                ...(seen.hello.worktreeSessions ? { worktreeSessions: true as const } : {}),
+              }
             : {}),
           ...(seen && seen.at > 0 ? { checkedAt: new Date(seen.at).toISOString() } : {}),
           ...(machine.install ? { install: machine.install } : {}),

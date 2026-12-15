@@ -91,6 +91,7 @@ export const PEER_DEV_OPERATIONS = {
   'dev.project.authorizeRoot': 'operate',
   'dev.project.import': 'operate',
   'dev.worktree.list': 'read',
+  'dev.worktree.create': 'operate',
   'dev.session.list': 'read',
   'dev.session.get': 'read',
   'dev.terminal.list': 'read',
@@ -263,6 +264,8 @@ export type PeerHello = Readonly<{
   access: PeerAccess
   /** The install that answered for the machine; machines from before it leave it out. */
   install?: AdeaInstall
+  /** The owning host has a provider for new Worktree sessions. */
+  worktreeSessions?: true
 }>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -285,6 +288,7 @@ export function parsePeerHello(value: unknown): PeerHello | undefined {
     label: value.label,
     access: value.access,
     ...(install ? { install } : {}),
+    ...(value.worktreeSessions === true ? { worktreeSessions: true as const } : {}),
   }
 }
 

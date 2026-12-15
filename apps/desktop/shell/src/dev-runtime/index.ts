@@ -1449,6 +1449,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       scope,
       dispatch: (command) => input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
       label: () => directPairLabel(),
+      worktreeSessions: () => worktreeRuntime !== undefined,
       ...(terminal
         ? {
             openViewer: terminal.openPeerViewer,

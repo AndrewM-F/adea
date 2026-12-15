@@ -226,6 +226,7 @@ export type DevNavPeer =
       access: 'full' | 'view'
       /** The machine's own Dev scope: every command for its records carries it. */
       scope: Scope
+      worktreeSessions?: true
       projects: readonly DevNavPeerProject[]
       waiting?: undefined
     }>
@@ -262,6 +263,7 @@ export type DevNavPeerProjectTarget = Readonly<{
   machineTitle: string
   scope: Scope
   access: 'full' | 'view'
+  worktreeSessions?: true
   project: Pick<DevNavPeerProject, 'id' | 'name'>
 }>
 
@@ -1118,6 +1120,7 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
         machineTitle: display.title,
         scope: peer.scope,
         access: peer.access,
+        ...(peer.worktreeSessions ? { worktreeSessions: true as const } : {}),
         project: { id: project.id, name: project.name },
       })
       const leaves = project.sessions.map((session, at): NavLeaf => {
