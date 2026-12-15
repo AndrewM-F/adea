@@ -390,7 +390,10 @@ Two independent checks, both required:
    (`apps/desktop/shell/src/dev-runtime/channel/`): the window authenticates
    with a single-use launch bootstrap at `dev.runtime.handshake.v1` and signs
    every request, so loopback presence, a rebinding host, or a cross-origin
-   page never reaches a handler.
+   page never reaches a handler. A pop-out window (adea#404) is one of the
+   app's own windows: each of its document loads gets a single-use bootstrap
+   of its own, and every window shares the one shell workspace scope (see
+   [desktop authentication](./desktop-auth.md#pop-out-windows-adea404)).
 2. **Authorized workspace**: the renderer first calls
    `local_content_authorize_workspace` with the workspace ID that bootstrap just
    authorized. The store holds a single active workspace: authorizing another

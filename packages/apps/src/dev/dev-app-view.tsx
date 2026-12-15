@@ -65,6 +65,7 @@ export async function loadDevView(): Promise<Component> {
         terminalAgentTools={entry?.terminalAgentTools}
         openInEditor={entry?.openInEditor}
         openInTerminal={entry?.openInTerminal}
+        openInNewWindow={entry?.openInNewWindow}
         externalOpen={entry?.externalOpen}
         openExternalUrl={entry?.openExternalUrl}
         renderSessionChat={entry?.renderSessionChat}

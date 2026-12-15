@@ -45,6 +45,7 @@ export type DevWorkspaceService = Readonly<{
     | 'terminalAgentTools'
     | 'openInEditor'
     | 'openInTerminal'
+    | 'openInNewWindow'
     | 'externalOpen'
     | 'openExternalUrl'
     | 'renderSessionChat'

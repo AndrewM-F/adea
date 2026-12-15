@@ -619,6 +619,11 @@ export type WorkspacePlatformServices = Readonly<{
    */
   loginItem?: LoginItemService
   /**
+   * Desktop-only window capture (adea#406): the opt-in shortcut, its picker and the permission it
+   * needs; omitted on the web, which cannot see other apps' windows.
+   */
+  windowCapture?: WindowCaptureService
+  /**
    * Desktop-only notification permission and Send test (Settings › Notifications); omitted on
    * the web, whose notifications are the desktop app's.
    */
@@ -905,6 +910,57 @@ export type LoginItemService = Readonly<{
   status(): Promise<LoginItemStatus>
   /** Resolves the status after the change; rejects when the shell cannot change it. */
   setEnabled(enabled: boolean): Promise<LoginItemStatus>
+}>
+
+/** The shortcuts window capture offers; fixed, so no typed accelerator reaches the OS. */
+export const WINDOW_CAPTURE_SHORTCUTS = [
+  'CommandOrControl+Shift+2',
+  'CommandOrControl+Alt+Shift+C',
+  'CommandOrControl+Shift+Semicolon',
+] as const
+export type WindowCaptureShortcut = (typeof WINDOW_CAPTURE_SHORTCUTS)[number]
+
+/** The shell's window capture state (desktop `desktop_window_capture_status`). */
+export type WindowCaptureStatus = Readonly<{
+  supported: boolean
+  method?: 'macos_screencapture' | 'hyprshot' | 'x11_import'
+  unsupportedReason?:
+    | 'windows_not_yet'
+    | 'wayland_compositor'
+    | 'no_picker_tool'
+    | 'unknown_platform'
+  permission: 'granted' | 'denied' | 'not_determined' | 'not_required' | 'unknown'
+  enabled: boolean
+  shortcut: WindowCaptureShortcut
+  shortcutState: 'off' | 'registered' | 'conflict' | 'unavailable'
+  capturing: boolean
+}>
+
+/** How a capture ended: `captured` is offered to the ADEA window used last, for review. */
+export type WindowCaptureOutcome = Readonly<{
+  status:
+    | 'captured'
+    | 'cancelled'
+    | 'permission_denied'
+    | 'unsupported'
+    | 'busy'
+    | 'timeout'
+    | 'failed'
+    | 'too_large'
+    | 'no_workspace'
+}>
+
+export type WindowCaptureService = Readonly<{
+  status(): Promise<WindowCaptureStatus>
+  /** Saves the opt-in and the shortcut; resolves the state after the change. */
+  setSettings(settings: {
+    enabled: boolean
+    shortcut: WindowCaptureShortcut
+  }): Promise<WindowCaptureStatus>
+  /** Opens the system's window picker now. */
+  captureNow(): Promise<WindowCaptureOutcome>
+  /** macOS: opens Privacy & Security › Screen Recording. */
+  openPermissionSettings(): Promise<void>
 }>
 
 /** Whether the OS lets the desktop app's notifications through; `unknown` shows no status. */

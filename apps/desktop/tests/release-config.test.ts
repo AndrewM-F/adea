@@ -80,15 +80,15 @@ test('builds each platform with the renderer installer qualification expects', (
     },
   })
   expect(shellConfig.build.linux.chromiumFlags).not.toHaveProperty('disable-component-update')
-  // The window, its storage carry-over and the updater use the running platform's renderer,
-  // never a fixed one.
+  // The window, the pop-out windows (adea#404), its storage carry-over and the updater use the
+  // running platform's renderer, never a fixed one.
   expect(desktopRendererFor('darwin')).toBe('native')
   expect(desktopRendererFor('win32')).toBe('native')
   expect(desktopRendererFor('linux')).toBe('cef')
   expect(() => desktopRendererFor('freebsd')).toThrow('Unsupported desktop platform')
   const shell = readFileSync(resolve(root, 'apps/desktop/shell/src/bun/index.ts'), 'utf8')
   expect(shell).not.toContain("renderer: 'cef'")
-  expect(shell.match(/renderer: desktopRendererFor\(process\.platform\)/g)).toHaveLength(3)
+  expect(shell.match(/renderer: desktopRendererFor\(process\.platform\)/g)).toHaveLength(4)
   // The release script qualifies each platform with the renderer it builds.
   const release = readFileSync(resolve(root, 'scripts/release/desktop-release.sh'), 'utf8')
   expect(release).toContain('macos-arm64) renderer=native')

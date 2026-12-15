@@ -176,6 +176,7 @@ import {
   rememberGitButlerState,
 } from '../gitbutler/worktree-mode'
 import { gitButlerUpdateNeeded } from '../gitbutler/update-needed'
+import type { DevWindowTarget } from '../open-window'
 
 const DevNameDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
@@ -295,6 +296,11 @@ export type DevWorkspaceSidebarProps = Readonly<{
    * the worktree menu offers "Open in <label>" beside Open in Finder.
    */
   openInTerminal?: () => Readonly<{ id: string; label: string }> | undefined
+  /**
+   * Shows a project or session in a native window of its own, when the host can (desktop). While
+   * present, project and session menus offer "Open in new window".
+   */
+  openInNewWindow?: (target: DevWindowTarget) => void
   /** The bound runtime scope; absent in fixture mode and while unavailable. */
   scope?: Scope
   /** E2E/development fixtures: no runtime reads, statuses from session badges. */
@@ -531,6 +537,8 @@ function marksStorage(): Storage | undefined {
 /** A Dev deep link to a leaf's session (or its project when it has none). */
 function leafLink(projectId: string, sessionId: string | undefined): string {
   const url = new URL(window.location.href)
+  // A pop-out window's own id is not part of the link.
+  url.searchParams.delete('adeaWindow')
   url.searchParams.set('view', 'dev')
   url.searchParams.set('devProject', projectId)
   if (sessionId) url.searchParams.set('devSession', sessionId)
@@ -1245,6 +1253,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return true
     })
   }
+  /** "Open in new window", where the host can make windows (desktop, adea#404). */
+  const newWindowItem = (): NavMenuItem[] =>
+    props.openInNewWindow ? [{ id: 'open-in-new-window', label: 'Open in new window' }] : []
   /** The checkout folder's actions: on each session row and on the project row (Worktrees OFF). */
   const checkoutFolderMenu = (): readonly NavMenuItem[] => {
     const editor = props.openInEditor?.()
@@ -1285,6 +1296,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         soon('fork', 'Fork'),
         soon('share', 'Share'),
         { id: 'copy-link', label: 'Copy link' },
+        ...newWindowItem(),
         { id: 'archive', label: 'Archive', separatorBefore: true },
         soon('delete', 'Permanently delete', { destructive: true }),
       ]
@@ -1307,6 +1319,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             ]
           : [item]
       )
+    // A row with a session can show it in a window of its own.
+    if (source().targets.get(leaf.id)?.sessions[0]) items.push(...newWindowItem())
     // The checkout is the repository itself and always leads its project, so it is not pinned.
     // A project's other folder on this computer can be taken out of it, as a machine's can.
     if (leaf.kind === 'checkout')
@@ -1338,6 +1352,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         ? [{ id: 'new-session-in' as const, label: 'New session in', choices: startIn }]
         : []),
       pinItem(project.pinned),
+      ...newWindowItem(),
       { id: 'settings', label: 'Project settings' },
       ...(production() && !project.machine
         ? [{ id: 'add-folder' as const, label: 'Add on another machine' }]
@@ -1530,6 +1545,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   const leafAction = (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => {
+    if (id === 'open-in-new-window') {
+      const target = source().targets.get(leaf.id)
+      const sessionId = target ? sessionForLeaf(target) : undefined
+      if (!sessionId) fail(`${leafLabel(leaf, project)} is not listed by the runtime yet.`)
+      else
+        props.openInNewWindow?.({
+          kind: 'session',
+          projectId: project.id,
+          sessionId,
+          title: leafLabel(leaf, project),
+        })
+      return
+    }
     const folder = source().locationTargets.get(leaf.id)
     if (folder?.project) {
       projectFolderAction(id, folder)
@@ -1844,6 +1872,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     projectRowActionOn(id, project, choice)
   }
   const projectRowActionOn = (id: NavMenuItemId, project: NavProject, choice?: string) => {
+    if (id === 'open-in-new-window') {
+      props.openInNewWindow?.({ kind: 'project', projectId: project.id, title: project.name })
+      return
+    }
     if (id === 'new-session-in') {
       if (choice) newSession(project, choice)
       return

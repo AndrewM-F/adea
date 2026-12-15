@@ -88,6 +88,8 @@ import {
 } from '@adea-ai/app-framework/desktop-updater'
 import { rendererStartupLines } from './startup-marks'
 import { appPackagesCommands, type AppPackagesHost } from './app-packages/host'
+import type { AppWindows } from './app-windows'
+import { WINDOW_CAPTURE_SHORTCUTS, type WindowCaptureHost } from './window-capture'
 
 // The version this shell reports; the packaged entry passes the version
 // Electrobun recorded in the bundle (bun/index.ts).
@@ -592,6 +594,16 @@ export function createCommandSurface(
      * and Settings › Providers. Absent, the read answers an empty list and changes are refused.
      */
     usageLimits?: UsageLimitsHost
+    /**
+     * Pop-out windows (`desktop_window_open`, app-windows.ts). Absent (tests, a shell that cannot
+     * make windows), opening one is refused with `app_window_unavailable`.
+     */
+    appWindows?: Pick<AppWindows, 'open'>
+    /**
+     * Window capture (`desktop_window_capture_*`, window-capture.ts). Absent, the status answers
+     * unsupported and every capture is refused.
+     */
+    windowCapture?: WindowCaptureHost
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
@@ -1096,6 +1108,36 @@ export function createCommandSurface(
         layers: false,
         focused: true,
       },
+    // A Dev project or session in a native window of its own (adea#404).
+    desktop_window_open: (args) => {
+      if (!options?.appWindows) throw new Error('app_window_unavailable')
+      return options.appWindows.open(args)
+    },
+    // Window capture to a chat draft (adea#406): the opt-in, the picker, and the one-time handover.
+    desktop_window_capture_status: () =>
+      options?.windowCapture?.status() ?? {
+        supported: false,
+        unsupportedReason: 'unknown_platform',
+        permission: 'unknown',
+        enabled: false,
+        shortcut: WINDOW_CAPTURE_SHORTCUTS[0],
+        shortcutState: 'unavailable',
+        capturing: false,
+      },
+    desktop_window_capture_settings_set: (args) => {
+      if (!options?.windowCapture) throw new Error('window_capture_unavailable')
+      return options.windowCapture.setSettings(args)
+    },
+    desktop_window_capture_start: () => {
+      if (!options?.windowCapture) throw new Error('window_capture_unavailable')
+      return options.windowCapture.capture()
+    },
+    desktop_window_capture_take: (args) => {
+      if (!options?.windowCapture) throw new Error('window_capture_unavailable')
+      return options.windowCapture.take(args?.captureId)
+    },
+    desktop_window_capture_discard: (args) =>
+      options?.windowCapture?.discard(args?.captureId) ?? null,
     login_item_status: () => options?.loginItem?.status() ?? { supported: false, enabled: false },
     login_item_set: (args) => {
       if (typeof args?.enabled !== 'boolean') throw new Error('invalid login item')

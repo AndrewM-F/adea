@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = 'c2616303b7e2a80ca8cdea2ca7a3ee3f2112c3216c60d7bad006858451706735'
+export const SOURCE_SHA256 = 'd94b1ce59571da09836eb132cc35f6fa162c1520c359b55b37812b54ff0fc692'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -67,8 +67,8 @@ export function acceptanceEntryFrom(source: string): string {
   )
   result = replaceExactlyOnce(
     result,
-    'async function invoke(cmd: string, args?: Record<string, unknown>): Promise<BridgeResult> {',
-    'async function invokeProduction(cmd: string, args?: Record<string, unknown>): Promise<BridgeResult> {'
+    'async function invoke(\n  cmd: string,\n  args?: Record<string, unknown>,\n  caller?: ChannelIdentity\n): Promise<BridgeResult> {',
+    'async function invokeProduction(\n  cmd: string,\n  args?: Record<string, unknown>,\n  caller?: ChannelIdentity\n): Promise<BridgeResult> {'
   )
   result = replaceExactlyOnce(
     result,

@@ -44,6 +44,8 @@ export type NavMenuItemId =
   | 'new-session-in'
   /** Dev: start a stopped Sandbox session's sandbox again. */
   | 'restart-session'
+  /** Desktop: show the project or session in a native window of its own (adea#404). */
+  | 'open-in-new-window'
 
 /**
  * One entry of an item's submenu: selecting it selects the item with the entry's `value`. A

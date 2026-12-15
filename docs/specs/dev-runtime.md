@@ -2740,7 +2740,12 @@ and Delete (`dev.worktree.cleanupPlan`, then a destructive confirmation listing
 every planned step, the read-only cleanup consequences and any blocker before
 `dev.worktree.cleanupCommit`). The
 checkout menu offers Copy path and Open in Finder only; Share stays out until
-leaf sharing ships and "Switch branch…" stays behind its flag. Project menus
+leaf sharing ships and "Switch branch…" stays behind its flag. Where the host
+supplies `openInNewWindow` (desktop), session rows, rows with a session and
+project rows also offer "Open in new window", which asks the host to show that
+session or project in a pop-out window
+([desktop authentication](./desktop-auth.md#pop-out-windows-adea404)); Copy
+link leaves the pop-out's `adeaWindow` id out of the link. Project menus
 offer Rename (cloud project update), Project settings (the cloud name and, for
 a bound project, the repository registry), Add repository… (unbound projects;
 the import binds that project's id) and Archive/Delete (cloud archive or soft

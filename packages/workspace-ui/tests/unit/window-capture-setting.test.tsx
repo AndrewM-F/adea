@@ -1,0 +1,140 @@
+// Settings › App › Capture a window (adea#406), used as a person uses it: the opt-in switch, the
+// fixed shortcut list, Capture now, and the honest notices for what stands in the way.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+import type { WindowCaptureService, WindowCaptureStatus } from '../../src/platform'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { WindowCaptureSetting, windowCaptureNotice, windowCaptureShortcutLabel } =
+  await import('../../src/window-capture-setting')
+
+const disposers: Array<() => void> = []
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const { until } = await import('./until')
+const waitFor = (check: () => boolean, what: string) => until(check, what, 5_000)
+
+const READY: WindowCaptureStatus = {
+  supported: true,
+  method: 'macos_screencapture',
+  permission: 'granted',
+  enabled: false,
+  shortcut: 'CommandOrControl+Shift+2',
+  shortcutState: 'off',
+  capturing: false,
+}
+
+function mount(service: WindowCaptureService) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  disposers.push(render(() => <WindowCaptureSetting service={service} />, container))
+  return {
+    container,
+    toggle: () => container.querySelector<HTMLInputElement>('input[type="checkbox"]'),
+    select: () => container.querySelector<HTMLSelectElement>('select'),
+    button: (name: string) =>
+      [...container.querySelectorAll('button')].find((button) => button.textContent === name),
+  }
+}
+
+describe('Capture a window', () => {
+  test('is off until turned on, and saves the shortcut picked from the fixed list', async () => {
+    let current = READY
+    const saved: unknown[] = []
+    const view = mount({
+      status: async () => current,
+      setSettings: async (settings) => {
+        saved.push(settings)
+        current = {
+          ...current,
+          ...settings,
+          shortcutState: settings.enabled ? 'registered' : 'off',
+        }
+        return current
+      },
+      captureNow: async () => ({ status: 'cancelled' }),
+      openPermissionSettings: async () => undefined,
+    })
+    await waitFor(() => view.toggle() !== null, 'the switch')
+    expect(view.container.textContent).toContain('Capture a window')
+    expect(view.toggle()!.checked).toBe(false)
+    expect(view.select()!.disabled).toBe(true)
+    view.toggle()!.click()
+    await waitFor(() => view.toggle()!.checked, 'the switch on')
+    expect(saved).toEqual([{ enabled: true, shortcut: 'CommandOrControl+Shift+2' }])
+    expect([...view.select()!.options].map((option) => option.value)).toEqual([
+      'CommandOrControl+Shift+2',
+      'CommandOrControl+Alt+Shift+C',
+      'CommandOrControl+Shift+Semicolon',
+    ])
+  })
+
+  test('Capture now reports why nothing was captured', async () => {
+    const view = mount({
+      status: async () => READY,
+      setSettings: async () => READY,
+      captureNow: async () => ({ status: 'timeout' }),
+      openPermissionSettings: async () => undefined,
+    })
+    await waitFor(() => view.button('Capture now') !== undefined, 'Capture now')
+    view.button('Capture now')!.click()
+    await waitFor(
+      () => view.container.textContent?.includes('No window was picked in time.') === true,
+      'the timeout note'
+    )
+  })
+
+  test('without Screen Recording it says so and offers System Settings', async () => {
+    let opened = 0
+    const view = mount({
+      status: async () => ({ ...READY, permission: 'denied' }),
+      setSettings: async () => READY,
+      captureNow: async () => ({ status: 'permission_denied' }),
+      openPermissionSettings: async () => {
+        opened += 1
+      },
+    })
+    await waitFor(() => view.button('Open System Settings') !== undefined, 'the settings button')
+    expect(view.container.textContent).toContain('needs Screen Recording')
+    view.button('Open System Settings')!.click()
+    await waitFor(() => opened === 1, 'the pane to open')
+  })
+
+  test('an unsupported desktop gets its reason and no capture controls', async () => {
+    const view = mount({
+      status: async () => ({
+        ...READY,
+        supported: false,
+        unsupportedReason: 'wayland_compositor',
+        permission: 'not_required',
+      }),
+      setSettings: async () => READY,
+      captureNow: async () => ({ status: 'unsupported' }),
+      openPermissionSettings: async () => undefined,
+    })
+    await waitFor(() => view.toggle() !== null, 'the switch')
+    expect(view.toggle()!.disabled).toBe(true)
+    expect(view.button('Capture now')).toBeUndefined()
+    expect(view.container.textContent).toContain('Hyprland (Omarchy) and X11 are supported')
+  })
+
+  test('names the shortcut per platform and flags a conflict', () => {
+    expect(windowCaptureShortcutLabel('CommandOrControl+Shift+2', true)).toBe('⌘⇧2')
+    expect(windowCaptureShortcutLabel('CommandOrControl+Shift+Semicolon', false)).toBe(
+      'Ctrl+Shift+;'
+    )
+    expect(windowCaptureNotice({ ...READY, enabled: true, shortcutState: 'conflict' })).toContain(
+      'Another app'
+    )
+    expect(windowCaptureNotice(READY)).toBeUndefined()
+  })
+})

@@ -35,6 +35,13 @@ export function isDesktopRuntime(): boolean {
   return typeof window !== 'undefined' && '__adeaDesktop' in window
 }
 
+/** Which ADEA window this page is: `main`, or a pop-out's id (adea#404). */
+export function currentDesktopWindow(): string {
+  // A pop-out's id, injected by the shell with its bootstrap.
+  const id = typeof window !== 'undefined' ? Reflect.get(window, '__ADEA_APP_WINDOW__') : undefined
+  return typeof id === 'string' && id ? id : 'main'
+}
+
 export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return shell().invoke(cmd, args) as Promise<T>
 }
@@ -53,6 +60,27 @@ export function listen<T>(
  */
 export async function openExternalUrl(url: string): Promise<void> {
   await invoke('shell_open_external', { url })
+}
+
+/**
+ * Shows a Dev project or session in a native window of its own (`desktop_window_open`, adea#404).
+ * An open one is brought forward instead. Rejects with the shell's code: `app_window_limit` when
+ * six are open, `app_window_unavailable` before a workspace is selected.
+ */
+export async function openDesktopWindow(target: {
+  kind: 'project' | 'session'
+  projectId: string
+  sessionId?: string
+  title: string
+}): Promise<void> {
+  await invoke('desktop_window_open', target)
+}
+
+/** The words for a window that could not be opened. */
+export function desktopWindowOpenFailure(caught: unknown): string {
+  const code = caught instanceof Error ? caught.message : ''
+  if (code.includes('app_window_limit')) return 'Six windows are open. Close one to open another.'
+  return 'Couldn’t open a new window. Try again.'
 }
 
 /**

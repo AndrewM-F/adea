@@ -512,6 +512,53 @@ desktop client graph: the client remains the web workspace build. Keep the
 notification subpath free of UI, styling, and browser modules; the desktop
 boundary test bundles the real shell notification entry to check that graph.
 
+### Pop-out windows (adea#404)
+
+`desktop_window_open` (`apps/desktop/shell/src/app-windows.ts`) opens a Dev project or session in a
+native window of its own: the same trusted origin and chrome, loaded with the Dev deep link
+(`?view=dev&devProject=…&devSession=…`) plus `adeaWindow=<id>`, an id the shell mints. A pop-out
+is another view of the one shell: it uses the same Dev Runtime host, event fan-out and Herdr Core
+terminals and starts no harness, PTY, provider sign-in or durable history of its own. Ids and the
+title are validated (minted id shapes; plain text, 120 characters); at most six pop-outs are open,
+one per target (opening an open target brings it forward); and one needs a selected workspace.
+
+Every document load of an open pop-out gets its own single-use window bootstrap
+(`issueWindowBootstrap`), so windows loading together never race for the main window's launch
+bootstrap; an unknown or closed `adeaWindow` id gets the ordinary launch bootstrap. The channel a
+window bootstrap opens records its window: the window's next load supersedes it, closing the
+window revokes it (`revokeWindowChannels`), and the channel cap (four main-window loads plus one
+per pop-out) evicts the main window's oldest page loads before any pop-out's. The bootstrap still
+rides only trusted document loads and the handshake still requires the trusted origin. A scope
+change revokes every channel as before; the shell then reloads every pop-out, and when the change
+was made from a pop-out (the caller's channel belongs to one) it also reloads the main window,
+which did not receive the next bootstrap. The renderer learns its window id from
+`window.__ADEA_APP_WINDOW__`, injected with the bootstrap.
+
+Closing a pop-out ends nothing: sessions, terminals, drafts and worktrees are not the window's.
+Pop-outs open at quit (or when the main window closes) are kept in
+`desktop-state/app-windows.json` with their bounds and workspace and reopen at the next start in
+that workspace; a frame that no longer meets a connected display is moved onto the primary display
+and shrunk to fit, and without display information a remembered position is not used. A person
+closing a pop-out forgets it but its target's last frame is kept for the next open.
+
+### Window capture (adea#406)
+
+`desktop_window_capture_*` (`apps/desktop/shell/src/window-capture.ts`) captures one window the
+person picks in the operating system's own picker and offers it for review before it joins a chat
+draft; nothing is sent and no agent runs. The global shortcut is off until the person turns it on
+in Settings › App › Capture a window and is one of three fixed accelerators; a shortcut the OS or
+another app holds reports `conflict`. Pickers: macOS `screencapture -i -W -o -x`, Hyprland
+`hyprshot -m window`, X11 ImageMagick `import`; Windows and other Wayland compositors report
+`unsupported` with their reason. On macOS no picker opens without this app's Screen Recording grant
+(`permission_denied`; Settings opens the pane). The image is written by the picker into the
+private `desktop-state/window-capture` folder, read once and deleted, held in memory for at most
+ten minutes (four at most) with the workspace it was taken in, and handed to the renderer once
+(`desktop_window_capture_take`) only while that workspace is selected. The ready event carries the
+capture id and the id of the ADEA window used last, never pixels. App and window names and
+accessibility text are not read; the metadata says so. The review re-encodes the image under the
+chat's per-image limit and stages it in a chat composer's tray (`data-insert-files`), where it can
+be removed before sending.
+
 ## Pinned by
 
 - `apps/desktop/tests/local-agent.test.ts`: the local store and routes (sealed-only bodies,
@@ -548,6 +595,12 @@ boundary test bundles the real shell notification entry to check that graph.
   switch, per-workspace partitions, and the untouched guest partition.
 - `apps/web/test/desktop-dev-scope.test.ts`: the client selects before it
   reads the shell scope and keeps Dev unavailable on refusal or mismatch.
+- `apps/desktop/tests/app-windows.test.ts`: pop-out targets and addresses, one window per target,
+  the cap, close versus quit, restore per workspace, frames clamped onto connected displays, and
+  each pop-out's single-use bootstrap, superseded and revoked channels, and eviction order.
+- `apps/desktop/tests/window-capture.test.ts`: the picker per platform, the opt-in shortcut and its
+  conflicts, the Screen Recording gate, cancel/timeout/non-image, the private temporary file, and
+  the one-time, workspace-bound handover.
 - `apps/desktop/tests/shell-channel.test.ts`: the invoke path authenticates
   the shell channel (bootstrap handshake, per-request HMAC, replay and
   origin refusals) before a handler runs.

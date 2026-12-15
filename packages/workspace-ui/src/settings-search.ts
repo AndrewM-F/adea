@@ -42,6 +42,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   account: [
     ['Account', ['sign in', 'sign out', 'log in', 'log out', 'login', 'guest']],
     ['Open at login', ['startup', 'launch', 'autostart', 'boot', 'start with computer']],
+    ['Capture a window', ['screenshot', 'snapshot', 'shortcut', 'screen recording', 'hotkey']],
     [
       'Default editor',
       ['ide', 'vscode', 'visual studio code', 'cursor', 'zed', 'antigravity', 'open in editor'],

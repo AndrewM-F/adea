@@ -132,7 +132,12 @@ function safeJson(raw: string): unknown {
 
 export function createChannelGateway(input: {
   authority: ChannelAuthority
-  invoke: (cmd: string, args?: Record<string, unknown>) => BridgeResult | Promise<BridgeResult>
+  /** `caller` is the authenticated channel the command arrived on. */
+  invoke: (
+    cmd: string,
+    args?: Record<string, unknown>,
+    caller?: ChannelIdentity
+  ) => BridgeResult | Promise<BridgeResult>
   shellOrigin: string
 }) {
   const { authority } = input
@@ -177,6 +182,11 @@ export function createChannelGateway(input: {
 
   function bootstrapToken(): string {
     return authority.issueLaunchBootstrap()
+  }
+
+  /** A pop-out window's own single-use bootstrap for one document load (app-windows.ts). */
+  function windowBootstrapToken(windowId: string): string {
+    return authority.issueWindowBootstrap(windowId)
   }
 
   function trusted(request: Request): boolean {
@@ -534,7 +544,7 @@ export function createChannelGateway(input: {
           Object.getPrototypeOf(payload.args ?? {}) === Object.prototype
             ? (payload.args as Record<string, unknown>)
             : undefined
-        const result = await input.invoke(cmd, args)
+        const result = await input.invoke(cmd, args, identity)
         return Response.json(result)
       }
       if (path === '/__adea/events-token' && request.method === 'POST') {
@@ -637,6 +647,7 @@ export function createChannelGateway(input: {
 
   return {
     bootstrapToken,
+    windowBootstrapToken,
     bridgeScript,
     handle,
     websockets,

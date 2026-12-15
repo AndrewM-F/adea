@@ -67,6 +67,7 @@ import {
   desktopAppIconService,
   desktopCompletionSoundService,
   desktopLoginItemService,
+  desktopWindowCaptureService,
   desktopNotificationPermissionService,
   desktopCapabilityProvider,
   desktopDeviceSyncService,
@@ -108,6 +109,7 @@ import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
 import { setSessionSurface } from '@adea-ai/dev-view/session-surface'
 import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import lazyComponent from './lazy-component'
+import { DesktopWindowCapture } from './desktop-window-capture'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { reportStartupWhenReady, startupMark } from '../lib/startup-marks'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -1078,6 +1080,7 @@ function DesktopWorkspace(props: {
     app: { name: 'ADEA', platform: 'desktop', version: props.appVersion },
     appIcon: desktopAppIconService,
     loginItem: desktopLoginItemService,
+    windowCapture: desktopWindowCaptureService,
     notifications: desktopNotificationPermissionService,
     completionSound: desktopCompletionSoundService,
     defaultEditor: desktopDefaultEditorService,
@@ -1285,6 +1288,7 @@ function DesktopWorkspace(props: {
         virtualProps={props.virtualProps}
         workspaces={props.workspaces}
       />
+      <DesktopWindowCapture />
     </>
   )
 }
