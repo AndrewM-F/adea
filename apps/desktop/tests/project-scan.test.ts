@@ -246,6 +246,49 @@ describe('monorepo scanner (prune-first walker)', () => {
     }
   })
 
+  test('.gitignore patterns follow git: anchors are relative to their own file', async () => {
+    const root = makeRepo()
+    try {
+      // `/gen` is anchored to the root only; `gen/stage/` in svc/.gitignore means svc/gen/stage.
+      write(root, '.gitignore', '/gen\nvendor/**\n')
+      write(root, 'gen/x/package.json', JSON.stringify({ name: 'root-gen' }))
+      write(root, 'vendor/v/package.json', JSON.stringify({ name: 'vendored' }))
+      write(root, 'svc/gen/y/package.json', JSON.stringify({ name: 'svc-gen' }))
+      write(root, 'svc/.gitignore', 'gen/stage/\n[ab]-tmp/\n')
+      write(root, 'svc/gen/stage/z/package.json', JSON.stringify({ name: 'generated' }))
+      write(root, 'svc/gen/keep/package.json', JSON.stringify({ name: 'kept' }))
+      write(root, 'svc/a-tmp/package.json', JSON.stringify({ name: 'a-tmp' }))
+      write(root, 'svc/c-tmp/package.json', JSON.stringify({ name: 'c-tmp' }))
+      const result = await scanDirectoryRoot({ canonicalRoot: root })
+      expect(names(result.entries)).toEqual(['c-tmp', 'kept', 'svc-gen'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('hostile .gitignore and workspace globs from an imported repo stay fast', async () => {
+    // Both are read from the repository being imported. As regexes these patterns backtrack
+    // catastrophically against the long name below; the shared matcher is linear per character.
+    const root = makeRepo()
+    try {
+      const hostile = '*a'.repeat(200) + '*b'
+      const longName = 'a'.repeat(250)
+      write(
+        root,
+        'package.json',
+        JSON.stringify({ name: 'root', workspaces: [`pkgs/${hostile}`, 'pkgs/*'] })
+      )
+      write(root, '.gitignore', `${hostile}\n${'**/'.repeat(200)}x\n`)
+      write(root, `pkgs/${longName}/package.json`, JSON.stringify({ name: 'long' }))
+      const started = performance.now()
+      const result = await scanDirectoryRoot({ canonicalRoot: root })
+      expect(performance.now() - started).toBeLessThan(2_000)
+      expect(names(result.entries)).toEqual(['long', 'root'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test('package budgets stop the walk and return partial results with budget_exhausted', async () => {
     const root = makeRepo()
     try {

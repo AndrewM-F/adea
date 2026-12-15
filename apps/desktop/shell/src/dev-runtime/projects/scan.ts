@@ -26,6 +26,7 @@
  */
 import { lstatSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
+import { parseGitignore, ruleMatches, segmentMatches, type IgnoreRule } from '../folder-sync/ignore'
 import { createSlicedYield } from '../sliced-yield'
 
 export type ScanBudgets = Readonly<{
@@ -145,63 +146,39 @@ function charge(state: WalkState, count = 1): void {
 
 // ─── .gitignore subset ───────────────────────────────────────────────────────
 
-type IgnoreRule = {
-  /** RegExp over a '/'-separated relative path (anchored) or a basename. */
-  source: RegExp
-  anchored: boolean
-  dirOnly: boolean
-}
-
 /**
- * A deliberately small .gitignore subset: comments, blank lines, `*`/`?`/`**`
- * globs, trailing-/ directory rules, and name or anchored patterns. Negation
- * (`!`) is not silently ignored — it is reported, because silently
- * over-pruning would hide importable packages from the preview.
+ * The .gitignore rules of the scan, read with the same linear-time matcher as folder sync
+ * (`../folder-sync/ignore`): the text comes from whatever repository is being imported, so no
+ * regular expression is built from it. Git's pattern rules apply (anchors relative to the
+ * .gitignore's own directory, `*`/`?`/`[...]` inside one segment, `**` across segments, trailing
+ * `/` for directories). Negation (`!`) is not silently ignored: it is reported and the line is
+ * skipped, because the scanner only prunes and a re-include would need the full last-rule-wins
+ * walk to be exact.
  */
-function parseIgnoreFile(content: string, where: string, state: WalkState): IgnoreRule[] {
+function parseIgnoreFile(
+  content: string,
+  base: string,
+  where: string,
+  state: WalkState
+): IgnoreRule[] {
   const rules: IgnoreRule[] = []
-  for (const rawLine of content.split('\n')) {
-    const line = rawLine.replace(/\r$/, '').trim()
-    if (line === '' || line.startsWith('#')) continue
-    if (line.startsWith('!')) {
-      state.diagnostics.add(`gitignore_negation_unsupported:${where}`)
-      continue
-    }
-    let pattern = line
-    const dirOnly = pattern.endsWith('/')
-    if (dirOnly) pattern = pattern.slice(0, -1)
-    const anchored = pattern.includes('/')
-    const escaped = pattern
-      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*\*/g, '\uE000')
-      .replace(/\*/g, '[^/]*')
-      .replace(/\?/g, '[^/]')
-      .replace(/\uE000/g, '.*')
-    rules.push({
-      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
-      source: new RegExp(`^${escaped}$`),
-      anchored,
-      dirOnly,
-    })
+  for (const rule of parseGitignore(content, base)) {
+    if (rule.negate) state.diagnostics.add(`gitignore_negation_unsupported:${where}`)
+    else rules.push(rule)
   }
   return rules
 }
 
 function isIgnored(
   relativePath: string,
-  basename: string,
   isDirectory: boolean,
   ruleSets: readonly IgnoreRule[][]
 ): boolean {
   for (const rules of ruleSets) {
     for (const rule of rules) {
-      if (rule.dirOnly && !isDirectory) continue
-      if (rule.anchored) {
-        if (rule.source.test(relativePath)) return true
-        if (rule.source.test(`${relativePath}/`)) return true
-      } else if (rule.source.test(basename)) {
-        return true
-      }
+      if (ruleMatches(rule, relativePath, isDirectory)) return true
+      // A directory whose every entry is ignored (`dir/**`) is pruned whole rather than walked.
+      if (isDirectory && ruleMatches(rule, `${relativePath}/`, true)) return true
     }
   }
   return false
@@ -580,7 +557,12 @@ async function listDir(
   if ('content' in ignoreRead) {
     ignoreRules = [
       ...ignoreRules,
-      parseIgnoreFile(ignoreRead.content, relativeDir === '' ? '.' : relativeDir, state),
+      parseIgnoreFile(
+        ignoreRead.content,
+        relativeDir,
+        relativeDir === '' ? '.' : relativeDir,
+        state
+      ),
     ]
   }
   for (const dirent of dirents) {
@@ -590,12 +572,12 @@ async function listDir(
     if (dirent.isSymbolicLink()) continue
     if (dirent.isDirectory()) {
       if (ALWAYS_PRUNED.has(dirent.name)) continue
-      if (isIgnored(relative, dirent.name, true, ignoreRules)) continue
+      if (isIgnored(relative, true, ignoreRules)) continue
       subdirs.set(dirent.name, relative)
       continue
     }
     if (dirent.isFile()) {
-      if (isIgnored(relative, dirent.name, false, ignoreRules)) continue
+      if (isIgnored(relative, false, ignoreRules)) continue
       files.add(dirent.name)
     }
   }
@@ -622,6 +604,8 @@ async function expandMemberPattern(
     return { dirs: [], missingLiteral: false }
   }
   const results: string[] = []
+  // Literal members that do not exist, reported after the walk.
+  const missing: string[] = []
   const walk = async (
     absoluteDir: string,
     relativeDir: string,
@@ -629,7 +613,7 @@ async function expandMemberPattern(
     rules: readonly IgnoreRule[][],
     depth: number
   ): Promise<void> => {
-    if (state.entries.length + results.length >= state.budgets.maxPackages) {
+    if (state.entries.length + results.length + missing.length >= state.budgets.maxPackages) {
       state.partial = true
       state.diagnostics.add('budget_exhausted')
       throw new BudgetStop()
@@ -653,17 +637,8 @@ async function expandMemberPattern(
     }
     const last = rest.length === 0
     if (segment.includes('*') || segment.includes('?')) {
-      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
-      const matcher = new RegExp(
-        `^${segment
-          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-          .replace(/\*\*/g, '\uE000')
-          .replace(/\*/g, '[^/]*')
-          .replace(/\?/g, '[^/]')
-          .replace(/\uE000/g, '.*')}$`
-      )
       for (const [name, childRelative] of listing.subdirs) {
-        if (!matcher.test(name)) continue
+        if (!segmentMatches(segment, name)) continue
         if (last) results.push(childRelative)
         else
           await walk(join(absoluteDir, name), childRelative, rest, listing.ignoreRules, depth + 1)
@@ -674,7 +649,7 @@ async function expandMemberPattern(
     if (!listing.subdirs.has(segment)) {
       if (last && !listing.files.has(segment)) {
         // A literal member that does not exist is a declaration error.
-        results.push(`\uE000missing:${childRelative}`)
+        missing.push(childRelative)
       }
       return
     }
@@ -684,14 +659,11 @@ async function expandMemberPattern(
   await walk(root, '', segments, parentRules, 0)
   const dirs: string[] = []
   let missingLiteral = false
-  for (const entry of results) {
-    if (entry.startsWith('\uE000missing:')) {
-      state.diagnostics.add(`missing_workspace_member:${entry.slice('\uE000missing:'.length)}`)
-      missingLiteral = true
-      continue
-    }
-    if (!dirs.includes(entry)) dirs.push(entry)
+  for (const entry of missing) {
+    state.diagnostics.add(`missing_workspace_member:${entry}`)
+    missingLiteral = true
   }
+  for (const entry of results) if (!dirs.includes(entry)) dirs.push(entry)
   return { dirs, missingLiteral }
 }
 
