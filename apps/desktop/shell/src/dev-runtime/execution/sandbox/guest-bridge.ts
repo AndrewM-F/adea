@@ -27,6 +27,7 @@ import type { SbxResult } from './sbx'
 /** One guest read, as `dev.sandbox.guest` carries it. */
 export type SandboxGuestRequest = Readonly<{
   operation: SandboxGuestOperation
+  expectedGeneration?: number
   /** The worktree id the client's pane names; echoed in every path, never resolved on the host. */
   worktreeId: string
   path?: string
@@ -61,6 +62,17 @@ const SEARCH_MAX = 2_000
 const FIND_MAX = 200
 const DIFF_MAX = 10_000
 const HISTORY_MAX = 500
+
+// Both file commands operate from a physically resolved directory. A symlink in a relative
+// path may resolve inside the guest checkout, but must never lead to another guest folder.
+const ENTER_GUEST_DIRECTORY = [
+  'cd -P -- "$1"',
+  'root=$(pwd -P)',
+  '{ [ "$root" = "$1" ] || exit 73; }',
+  'cd -P -- "./$2"',
+  'directory=$(pwd -P)',
+  'case "$directory" in "$root"|"${root%/}"/*) ;; *) exit 73 ;; esac',
+].join(' && ')
 
 /** A normalized worktree-relative path: `.` for the root, never absolute, never `..`. */
 export function guestRelativePath(value: string | undefined): string {
@@ -163,6 +175,8 @@ function page<T>(items: readonly T[], start: number, limit: number, observedAt: 
 }
 
 function checked(result: SbxResult, what: string): string {
+  if (result.exitCode === 73)
+    throw new SandboxGuestError('path_escape', 'the path is outside the session folder')
   if (result.exitCode !== 0) {
     const tail = result.stderr.trim().split(/\r?\n/).at(-1)?.slice(0, 300) ?? ''
     throw new SandboxGuestError(
@@ -186,7 +200,7 @@ export async function answerGuestRead(
       const parent = guestRelativePath(request.path)
       const stdout = checked(
         await run(
-          `cd "$1" && cd -- "./$2" && find . -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%T@\\t%P\\0'`,
+          `${ENTER_GUEST_DIRECTORY} && find . -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%T@\\t%P\\0'`,
           [parent]
         ),
         'listing the folder'
@@ -201,11 +215,16 @@ export async function answerGuestRead(
     }
     case 'dev.files.stat': {
       const target = guestRelativePath(request.path)
+      const slash = target.lastIndexOf('/')
+      const parent = slash < 0 ? '.' : target.slice(0, slash)
+      const name = target.slice(slash + 1)
       const stdout = checked(
-        await run(`cd "$1" && find "./$2" -maxdepth 0 -printf '%y\\t%s\\t%T@\\t%f\\0'`, [target]),
+        await run(
+          `${ENTER_GUEST_DIRECTORY} && find "./$3" -maxdepth 0 -printf '%y\\t%s\\t%T@\\t%f\\0'`,
+          [parent, name]
+        ),
         'reading the entry'
       )
-      const parent = target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : '.'
       const [entry] = parseFindEntries(stdout, worktreeId, parent, observedAt)
       if (!entry || (target !== '.' && entry.path.relativePath !== target))
         throw new SandboxGuestError('not_found', 'the entry is not in the sandbox')

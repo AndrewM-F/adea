@@ -345,9 +345,20 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
     },
 
     async guest(sessionId, request) {
-      sandboxSession(sessionId)
+      const session = sandboxSession(sessionId)
+      if (request.worktreeId !== session.worktreeId)
+        throw devError('identity_mismatch', 'The checkout does not belong to the Sandbox session.')
       if (pending.has(sessionId)) throw devError('invalid_state', 'Session starting', true)
       const context = await resumed(sessionId)
+      if (
+        request.expectedGeneration !== undefined &&
+        context !== undefined &&
+        request.expectedGeneration !== context.generation
+      )
+        throw devError(
+          'stale_generation',
+          'The sandbox changed. Refresh the session before reading it.'
+        )
       if (!context || context.state !== 'ready')
         throw devError(
           'invalid_state',
@@ -358,6 +369,11 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
           (script, args, timeoutMs) => input.provider.guestRun(context, script, args, timeoutMs),
           request
         )
+        if (input.provider.storedContext(sessionId)?.generation !== context.generation)
+          throw devError(
+            'stale_generation',
+            'The sandbox changed during the read. Refresh the session.'
+          )
         return { operation: request.operation, value }
       } catch (error) {
         throw sandboxDevError(error)

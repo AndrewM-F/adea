@@ -23,6 +23,9 @@ export function registerSandboxRuntime(
       const decoded = devOperationDecoders['dev.sandbox.guest'].request(body)
       return input.sessions.guest(decoded.runtimeSessionId as string, {
         operation: decoded.read as SandboxGuestOperation,
+        ...(typeof decoded.expectedGeneration === 'number'
+          ? { expectedGeneration: decoded.expectedGeneration }
+          : {}),
         worktreeId: decoded.worktreeId as string,
         ...(decoded.path !== undefined ? { path: decoded.path as string } : {}),
         ...(decoded.query !== undefined ? { query: decoded.query as string } : {}),

@@ -5257,8 +5257,12 @@ own scope, `channel_unauthorized` otherwise).
   the paired save limit are read-only previews. Leaving an edited file or changing the
   selected session asks before discarding unsaved changes. In a paired Sandbox session, Files,
   search and Source Control inspect the session's guest through the existing sandbox bridge.
-  The panes wait for a matching guest report and never read the base checkout. Opening file
-  content and staging inside a guest require separate provider contracts.
+  The panes wait for a matching guest report and never read the base checkout. The paired
+  request pins the sandbox generation from that report. The host verifies that the named
+  checkout belongs to that session and rejects reads from an older guest generation. The
+  pane requests a fresh guest report when the host reports a stale generation.
+  File listing and metadata stay within the guest checkout even when a directory is a
+  symlink. Opening file content and staging inside a guest require separate provider contracts.
 - A full grant can stage and unstage on a paired checkout using its current worktree
   generation. The paired stage and unstage
   replies include up to six status entries and the updated index fingerprint. Controllers can

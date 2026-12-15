@@ -339,6 +339,7 @@ describe('routing a Sandbox session', () => {
     const guest = host.received.find((command) => command.operation === 'dev.sandbox.guest')!
     expect(guest.body).toEqual({
       runtimeSessionId: 'session-1',
+      expectedGeneration: readyReport.generation,
       read: 'dev.files.list',
       worktreeId: ANCHOR,
       path: 'src',

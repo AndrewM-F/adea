@@ -1858,8 +1858,18 @@ export function createSandboxExecutionProvider(
         throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
       // Exec would start a stopped sandbox: a guest read never does that behind the person.
       const entry = await listed(record.name)
-      if (entry === 'missing' || (entry !== 'unknown' && entry.state !== 'running'))
+      if (entry === 'unknown')
+        throw new ExecutionError(
+          'host_offline',
+          'Docker Sandboxes could not confirm the guest state'
+        )
+      if (entry === 'missing' || entry.state !== 'running')
         throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+      if (requireRecord(context).generation !== context.generation)
+        throw new ExecutionError(
+          'context_unavailable',
+          'the session sandbox changed during the read'
+        )
       return guest(record.name, script, [record.guestPath, ...args], timeoutMs)
     },
 
