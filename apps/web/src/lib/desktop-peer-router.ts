@@ -38,6 +38,7 @@ import {
   type PeerHello,
   PEER_DEV_OPERATIONS,
   PEER_FILE_MAX_READ_BYTES,
+  PEER_FILE_MAX_WRITE_BYTES,
   PEER_TERMINAL_MAX_READ_BYTES,
   PEER_TERMINAL_MAX_WAIT_MS,
   PEER_TERMINAL_MAX_WRITE_BYTES,
@@ -520,6 +521,26 @@ export function createPeerRouter(input: {
         retryable: false,
         message: 'that is not available on another machine yet',
       })
+    if (command.operation === 'dev.files.write') {
+      const body = command.body as Record<string, unknown>
+      const content = body.content
+      if (!(content instanceof Uint8Array))
+        return refusal(command, {
+          code: 'invalid_state',
+          retryable: false,
+          message: 'Expected file content as bytes.',
+        })
+      if (content.byteLength > PEER_FILE_MAX_WRITE_BYTES)
+        return refusal(command, {
+          code: 'limit_exceeded',
+          retryable: false,
+          message: 'Save at most 32 KiB to a paired host.',
+        })
+      return exec(self, known.machine.machineId, {
+        ...command,
+        body: { ...body, content: toBase64(content) },
+      })
+    }
     const reply = await exec(self, known.machine.machineId, command)
     if (!reply.ok || command.operation !== 'dev.files.read') return reply
     try {

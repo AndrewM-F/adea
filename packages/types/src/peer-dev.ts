@@ -38,6 +38,8 @@ export const PEER_DEV_MAX_ENVELOPE = 256 * 1024
 export const PEER_DEV_MAX_BODY_BYTES = 64 * 1024
 /** A file read window that fits in a sealed envelope after base64 encoding. */
 export const PEER_FILE_MAX_READ_BYTES = 96 * 1024
+/** A text save that fits in the opened request body after base64 encoding. */
+export const PEER_FILE_MAX_WRITE_BYTES = 32 * 1024
 /** The most terminal input bytes one write carries. */
 export const PEER_TERMINAL_MAX_WRITE_BYTES = 16 * 1024
 /** The most terminal output bytes one read returns. */
@@ -95,6 +97,7 @@ export const PEER_DEV_OPERATIONS = {
   'dev.project.import': 'operate',
   'dev.worktree.list': 'read',
   'dev.worktree.create': 'operate',
+  'dev.files.write': 'operate',
   'dev.session.list': 'read',
   'dev.session.get': 'read',
   'dev.terminal.list': 'read',
