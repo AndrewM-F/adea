@@ -100,7 +100,7 @@ describe('account directory route boundary', () => {
       expect(program.match(new RegExp(`${route.handler}\\(`, 'gu'))).toHaveLength(1)
       expect(program).toContain('rejectUntrustedDesktopWorkspaceRequest(')
       // The principal comes from the RequestAuthority port; a missing principal is the catalogue's 401.
-      expect(program).toContain('authority.resolvePrincipal(request, { database })')
+      expect(program).toContain('requestPrincipalEffect(authority, request, { database })')
       expect(program).toContain('new WorkspaceRouteUnauthenticated()')
 
       // The program gets the request's database as RequestDatabase, and the handler receives it.

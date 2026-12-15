@@ -1464,8 +1464,8 @@ test('explicit target is independent of an unused malformed Compose port', () =>
 })
 
 // Resolves a module under the conditions the lane runs its package suites with.
-function resolvesUnderLaneConditions(module: string, cwd: string): boolean {
-  const result = spawnSync(
+function importUnderLaneConditions(module: string, cwd: string) {
+  return spawnSync(
     'bun',
     [
       '--conditions=react-server',
@@ -1475,7 +1475,6 @@ function resolvesUnderLaneConditions(module: string, cwd: string): boolean {
     ],
     { cwd, encoding: 'utf8', timeout: 120_000 }
   )
-  return result.status === 0
 }
 
 test('the integration lane builds the compiled spatial package before the suites run', () => {
@@ -1532,10 +1531,14 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
           source.startsWith(join(repositoryRoot, 'packages/types', excluded))
         ),
     })
-    symlinkSync(
-      join(repositoryRoot, 'packages/types/node_modules'),
-      join(directory, 'packages/types/node_modules')
-    )
+    mkdirSync(join(directory, 'node_modules/@noble'), { recursive: true })
+    for (const [name, entry] of [
+      ['curves', '@noble/curves/ed25519.js'],
+      ['hashes', '@noble/hashes/hmac.js'],
+    ] as const) {
+      const installed = Bun.resolveSync(entry, join(repositoryRoot, 'packages/types'))
+      symlinkSync(dirname(installed), join(directory, 'node_modules/@noble', name))
+    }
     symlinkSync(join(directory, 'packages/types'), join(directory, 'node_modules/@adea-ai/types'))
     symlinkSync(
       join(repositoryRoot, 'node_modules/bun-types'),
@@ -1546,6 +1549,8 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
       join(directory, 'node_modules/typescript')
     )
     symlinkSync(join(repositoryRoot, 'node_modules/.bin'), join(directory, 'node_modules/.bin'))
+    const effectManifest = Bun.resolveSync('effect/package.json', join(repositoryRoot, 'apps/web'))
+    symlinkSync(dirname(effectManifest), join(directory, 'node_modules/effect'))
     // The server module the joined acceptance imports, and the modules it imports.
     mkdirSync(join(directory, 'apps/web/src/server'), { recursive: true })
     mkdirSync(join(directory, 'apps/web/src/lib'), { recursive: true })
@@ -1554,8 +1559,12 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
       'apps/web/src/server/sim-entitlement.ts',
       'apps/web/src/server/sim-allowlist.ts',
       'apps/web/src/server/sim-http.ts',
+      'apps/web/src/server/bounded-request-body.ts',
+      'apps/web/src/server/background-task.ts',
+      'apps/web/src/server/effect/promise-boundary.ts',
       'apps/web/src/lib/sim-host-contract.ts',
     ]) {
+      mkdirSync(dirname(join(directory, file)), { recursive: true })
       copyFileSync(join(repositoryRoot, file), join(directory, file))
     }
 
@@ -1563,7 +1572,7 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
     // Nothing is compiled yet, so the imports the lane depends on cannot resolve.
     expect(existsSync(join(directory, 'packages/types/dist/index.js'))).toBe(false)
     expect(existsSync(join(directory, 'packages/spatial/dist/sim-bridge/index.js'))).toBe(false)
-    expect(resolvesUnderLaneConditions(module, directory)).toBe(false)
+    expect(importUnderLaneConditions(module, directory).status).not.toBe(0)
 
     // The lane builds the types package first, as it does before the spatial package.
     const types = spawnSync('bun', ['run', '--cwd', join(directory, 'packages/types'), 'build'], {
@@ -1571,10 +1580,10 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
       encoding: 'utf8',
       timeout: 300_000,
     })
-    expect(types.status, types.stderr).toBe(0)
+    expect(types.status, types.stdout + types.stderr).toBe(0)
     expect(existsSync(join(directory, 'packages/types/dist/index.js'))).toBe(true)
     // The spatial package is still not compiled, so the Sim bridge alone still cannot resolve.
-    expect(resolvesUnderLaneConditions(module, directory)).toBe(false)
+    expect(importUnderLaneConditions(module, directory).status).not.toBe(0)
 
     // The lane's build prerequisite produces the compiled entry the export map names.
     const build = spawnSync('bun', ['run', '--cwd', join(directory, 'packages/spatial'), 'build'], {
@@ -1586,7 +1595,8 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
     expect(existsSync(join(directory, 'packages/spatial/dist/sim-bridge/index.js'))).toBe(true)
 
     // And the server module now resolves the compiled Sim bridge.
-    expect(resolvesUnderLaneConditions(module, directory)).toBe(true)
+    const imported = importUnderLaneConditions(module, directory)
+    expect(imported.status, imported.stderr).toBe(0)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

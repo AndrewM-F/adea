@@ -241,9 +241,11 @@ const FOUNDRY_READER = {
 const publish = (context: Context) => render(stepKey(READERS_STEP), context)
 
 describe('the entry the validation readers receive', () => {
-  const node = `v${rootPackage.engines.node}`
-  const bun = rootPackage.packageManager.replace(/^bun@/, '')
-  const vitePlus = rootPackage.devDependencies?.['vite-plus'] ?? ''
+  // The retired fixture and its reader were pinned together. Live package pins
+  // are verified separately and must not rewrite the historical cache model.
+  const node = 'v26.14.0'
+  const bun = '1.4.5'
+  const vitePlus = '1.8.0'
   const namespace = FOUNDRY_READER.namespace('Linux', 'X64', node, bun, vitePlus)
 
   test('the lane publishes its qualified bytes inside the reader namespace', () => {

@@ -348,18 +348,27 @@ describe('desktop packaging and single-UI client boundary', () => {
     // a marketplace route that resolves without `createTemporary` answers 401
     // for the very session bootstrap just created, which surfaces as an
     // empty "Plugin catalog unavailable" dialog for every guest.
-    for (const route of ['catalog', 'install']) {
-      // The catalog and install programs live in the server module; the route only runs them.
-      const source = [
-        `apps/web/src/start/routes/api/marketplace/${route}.ts`,
-        'apps/web/src/server/marketplace-route-programs.ts',
-      ]
-        .map((file) => readFileSync(join(root, file), 'utf8'))
-        .join('\n')
-      expect(source).toContain(
-        'authority.resolvePrincipal(request, { createTemporary: true, database })'
+    const programs = readFileSync(
+      join(root, 'apps/web/src/server/marketplace-route-programs.ts'),
+      'utf8'
+    )
+    for (const [route, name] of [
+      ['catalog', 'marketplaceCatalogProgram'],
+      ['install', 'marketplaceInstallProgram'],
+    ]) {
+      const source = readFileSync(
+        join(root, `apps/web/src/start/routes/api/marketplace/${route}.ts`),
+        'utf8'
       )
-      expect(source).not.toContain('resolvePrincipal(request, { database })')
+      expect(source).toContain(`${name}(request)`)
+      const program =
+        programs.split(`export function ${name}(`)[1]?.split('export function ')[0] ?? ''
+      expect(program).toMatch(
+        /requestPrincipalEffect\(authority, request, \{\s*createTemporary: true,\s*database,?\s*\}\)/
+      )
+      expect(program).not.toMatch(
+        /requestPrincipalEffect\(authority, request, \{\s*database[,\s]*\}\)/
+      )
     }
   })
 

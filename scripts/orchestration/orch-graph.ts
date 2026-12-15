@@ -173,6 +173,7 @@ export const PACKAGE_RULES: Record<string, PackageRule> = {
     // `bun ../../scripts/build/assets/sync-assets.ts` copies these into `public/assets`, which `vite build` then reads.
     build: [
       'scripts/build/assets/sync-assets.ts',
+      'scripts/tooling/host-effect.ts',
       'packages/spatial/data/**',
       // The build creates `.wrangler`, `dist`, `cloudflare-env.d.ts` and `public/assets` itself, so the directory
       // listings of `apps/web` and `apps/web/public` differ between the run that built them and a fresh checkout
