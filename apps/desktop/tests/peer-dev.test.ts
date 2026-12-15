@@ -257,7 +257,7 @@ describe('Dev work on a directly paired machine', () => {
     const other = await c.pairApp()
     const otherSession = await openDirectMachineSession(other.record)
     for (const body of [
-      { v: 1, operation: 'dev.files.read', body: {} },
+      { v: 1, operation: 'dev.test.unsupported', body: {} },
       { v: 1, operation: 'dev.session.create', body: {}, scope: SCOPE_A },
       { v: 1, operation: 'peer.hello', body: { pad: 'x'.repeat(70 * 1024) } },
     ])
@@ -1256,7 +1256,7 @@ describe('this app’s view of the machines it controls', () => {
     // Allowed work is sent; anything off the list is refused here without a request.
     await run('dev.peer.exec', { machineId: toB.id, peerOperation: 'dev.session.list', body: {} })
     await expect(
-      run('dev.peer.exec', { machineId: toB.id, peerOperation: 'dev.files.read', body: {} })
+      run('dev.peer.exec', { machineId: toB.id, peerOperation: 'dev.test.unsupported', body: {} })
     ).rejects.toMatchObject({ code: 'unsupported_capability' })
 
     // B revokes this app: the next request is permission_denied and the list says revoked.
