@@ -32,6 +32,8 @@ import {
   type RelayApprovalDecision,
 } from '../pi-device/relay-keyring'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
+import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
 import { isLanAddress } from '../pi-device/direct-listener'
 import { startLanAdvertiser, type LanAdvert, type LanAdvertiser } from '../lan/lan-discovery'
 import type { HeadlessDevRuntime } from './dev-runtime'
@@ -298,7 +300,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       log(`${what} failed: ${(error as Error)?.message}; retrying`)
     }
   }
-  // Direct pairing is reserved for setups with no live session on a chosen hosted workspace.
+  // This tells status reporting which Pi host is expected, independently of direct Dev pairing.
   const wantsHostedPairing = () => {
     try {
       const workspaceId = readCliConfig(options.dataDir).workspaceId
@@ -398,12 +400,20 @@ export function startServe(options: ServeOptions): ServeHandle {
       `lists this machine with code ${prompt.deviceFingerprint} and session code ${prompt.sessionFingerprint}: ` +
       `adea sessions approve ${prompt.sessionFingerprint}   (or: adea sessions deny ${prompt.sessionFingerprint})`,
   })
+  const devPairing = options.startDevRuntime
+    ? (() => {
+        const seed = loadPiDeviceSeed(options.store)
+        const identity = derivePiDeviceIdentity(seed)
+        return { identity, pairing: deriveLocalPiDevicePairing(seed, identity) }
+      })()
+    : undefined
   if (options.listen) {
     try {
       direct = startDirectService({
         dataDir: options.dataDir,
         scope: options.listen,
         host: () => manager.localHost(),
+        ...(devPairing ? { devPairing } : {}),
         log,
         softwareVersion: options.softwareVersion,
         ...(options.startDevRuntime
@@ -438,9 +448,9 @@ export function startServe(options: ServeOptions): ServeHandle {
       void manager.stop()
       throw error
     }
-    if (wantsHostedPairing())
+    if (wantsHostedPairing() && !devPairing)
       log(
-        'this machine is signed in to a workspace, so direct pairing stays closed: it pairs only a machine with no account (adea logout)'
+        'This machine serves an account workspace. Start serve with --dev-runtime to enable direct Dev pairing.'
       )
   }
 
@@ -448,7 +458,9 @@ export function startServe(options: ServeOptions): ServeHandle {
   let advertisedKey: string | undefined
   let advertisedCode: string | undefined
   const advertCode = (): string | undefined => {
-    const key = manager.localHost()?.pairing.relay.primarySigningPublicKey
+    const key =
+      devPairing?.pairing.relay.primarySigningPublicKey ??
+      manager.localHost()?.pairing.relay.primarySigningPublicKey
     if (!key) return undefined
     if (key !== advertisedKey) {
       advertisedKey = key
@@ -469,8 +481,8 @@ export function startServe(options: ServeOptions): ServeHandle {
     )
     const describe = (): LanAdvert | undefined => {
       const machineCode = advertCode()
-      // A machine serving an account pairs nothing directly, so it does not advertise either.
-      if (!machineCode || wantsHostedPairing() || routes.length === 0) return undefined
+      if (!machineCode || (!devPairing && wantsHostedPairing()) || routes.length === 0)
+        return undefined
       const os = advertOs()
       return { label: displayName.slice(0, 63), machineCode, ...(os ? { os } : {}), routes }
     }

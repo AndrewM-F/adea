@@ -760,7 +760,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
         withdrawDirectPairRequest(dataDir, requestId)
         io.err(
-          'adea serve did not issue a code. It pairs only while it serves without an account (see its log).'
+          'adea serve did not issue a code. Check the serve log. When serving an account workspace, start serve with --dev-runtime for direct Dev pairing.'
         )
         return 1
       }

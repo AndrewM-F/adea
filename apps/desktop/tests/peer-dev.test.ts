@@ -36,7 +36,13 @@ import type {
   Scope,
 } from '../../../packages/types/src/dev-runtime'
 import { startDirectService } from '../shell/src/cli/direct'
-import { requestDirectPairCode, takeDirectPairCode } from '../shell/src/cli/state'
+import {
+  readApprovedRelaySessions,
+  requestDirectPairCode,
+  requestRelayRevocation,
+  takeDirectPairCode,
+  writeApprovedRelaySessions,
+} from '../shell/src/cli/state'
 import { createDirectListenerHandler } from '../shell/src/pi-device/direct-listener'
 import { openDirectMachineSession, pairDirectMachine } from '../shell/src/pi-device/direct-client'
 import {
@@ -82,12 +88,26 @@ const SCOPE_A: Scope = {
 type Seen = { request: PeerDevRequest; caller: PeerDevCaller }
 
 /** A machine running `adea serve --listen` on loopback whose Dev Runtime is `host`. */
-async function machine(fill: number, host?: PeerDevHost) {
+async function machine(fill: number, host?: PeerDevHost, servingAccount = false) {
   const seed = Buffer.alloc(32, fill)
   const identity = derivePiDeviceIdentity(seed)
   const pairing = deriveLocalPiDevicePairing(seed, identity)
+  const hostPairing = servingAccount
+    ? {
+        ...deriveLocalPiDevicePairing(Buffer.alloc(32, 2), identity),
+        assertionIssuer: 'https://account.test',
+      }
+    : pairing
   // Dev requests never reach the Pi host; it only has to be there for the listener to answer.
-  const piHost = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({}) })
+  let piRequests = 0
+  const piHost = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => {
+      piRequests += 1
+      return Response.json({})
+    },
+  })
   cleanups.push(() => void piHost.stop(true))
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-peer-dev-'))
   cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
@@ -100,13 +120,14 @@ async function machine(fill: number, host?: PeerDevHost) {
     grants,
     dialable: loopback,
     host: () => ({
-      workspaceId: pairing.controlPlaneWorkspaceId,
+      workspaceId: hostPairing.controlPlaneWorkspaceId,
       hostOrigin: `http://127.0.0.1:${piHost.port}`,
-      pairing,
+      pairing: hostPairing,
       identity,
       ready: () => true,
       recheck: () => undefined,
     }),
+    ...(servingAccount ? { devPairing: { pairing, identity } } : {}),
     log: (line) => log.push(line),
     softwareVersion: '0.158.0',
     peerDev: async (request, caller) => {
@@ -163,7 +184,7 @@ async function machine(fill: number, host?: PeerDevHost) {
     await started.poll()
     return paired
   }
-  return { dataDir, seen, grants, started, log, pairApp }
+  return { dataDir, seen, grants, started, log, pairApp, piRequests: () => piRequests }
 }
 
 const ask = (operation: PeerDevRequest['operation'], body: Record<string, unknown> = {}) => ({
@@ -183,6 +204,42 @@ async function refusal(promise: Promise<unknown>) {
 }
 
 describe('Dev work on a directly paired machine', () => {
+  test('a signed-in headless server can pair directly for Dev without exposing its Pi host', async () => {
+    const server = await machine(51, undefined, true)
+    const paired = await server.pairApp()
+    const session = await openDirectMachineSession(paired.record)
+    expect((await session.dev(ask('peer.hello'))).body).toMatchObject({
+      scope: SCOPE_B,
+      access: 'full',
+    })
+    await expect(session.content.sealField('message', 'prompt', 'test')).rejects.toThrow()
+    await expect(session.call({ method: 'GET', path: '/v1/status' })).rejects.toThrow()
+    expect(server.piRequests()).toBe(0)
+
+    const accountFingerprint = 'CLOUD-ONLY-CODE'
+    writeApprovedRelaySessions(server.dataDir, [
+      {
+        fingerprint: accountFingerprint,
+        kind: 'session',
+        access: 'commands',
+        approvedAt: new Date().toISOString(),
+      },
+    ])
+    expect(readApprovedRelaySessions(server.dataDir).map(({ fingerprint }) => fingerprint)).toEqual(
+      [accountFingerprint, paired.sessionFingerprint]
+    )
+    expect(requestRelayRevocation(server.dataDir, paired.sessionFingerprint)).toBe(true)
+    await server.started.poll()
+    await expect(session.keyring({ refresh: true })).rejects.toThrow()
+    expect(readApprovedRelaySessions(server.dataDir)).toEqual([
+      expect.objectContaining({ fingerprint: accountFingerprint }),
+      expect.objectContaining({
+        fingerprint: paired.sessionFingerprint,
+        revokedAt: expect.any(String),
+      }),
+    ])
+  })
+
   test('a full grant answers sealed as the machine and runs work there, named by the grant', async () => {
     const b = await machine(41)
     const paired = await b.pairApp()
