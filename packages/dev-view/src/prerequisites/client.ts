@@ -2,15 +2,12 @@
 // machine: this app's own scope reaches this computer, a paired or account machine's scope goes
 // through the peer route (apps/web desktop-peer-router.ts), so every check and install runs on
 // the machine the scope belongs to, never on the device showing the UI.
+import type { DevCommand, DevErrorCode, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import {
   decodeHostPrerequisiteReport,
-  type DevCommand,
-  type DevErrorCode,
-  type DevReply,
   type HostPrerequisiteReport,
   type PrerequisiteId,
-  type Scope,
-} from '@adea-ai/types/dev-runtime'
+} from '@adea-ai/types/dev-runtime-prerequisites'
 import {
   devOperationMetadataFor_dev_prerequisites_cancel,
   devOperationMetadataFor_dev_prerequisites_defer,

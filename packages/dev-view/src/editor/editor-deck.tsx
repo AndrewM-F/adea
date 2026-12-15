@@ -26,6 +26,8 @@ import {
   type EditorTabsState,
 } from './editor-tabs'
 
+export { CodeEditor }
+
 export type EditorDeckProps = Readonly<{
   runtime: DevRuntimeService
   state: EditorTabsState

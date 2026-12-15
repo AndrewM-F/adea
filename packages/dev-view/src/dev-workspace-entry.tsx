@@ -490,7 +490,7 @@ const EditorDeck = lazy(() =>
   import('./editor/editor-deck').then((module) => ({ default: module.EditorDeck }))
 )
 const PeerFileEditor = lazy(() =>
-  import('./editor/code-editor').then((module) => ({ default: module.CodeEditor }))
+  import('./editor/editor-deck').then((module) => ({ default: module.CodeEditor }))
 )
 const LocationFilesPane = lazy(() =>
   import('./locations/folder-panel').then((module) => ({ default: module.LocationFilesPane }))
