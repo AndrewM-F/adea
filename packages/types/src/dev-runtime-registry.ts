@@ -1619,7 +1619,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.sandbox.restart': {
-    body: '{ runtimeSessionId: string(1..256) }',
+    body: '{ runtimeSessionId: string(1..256); expectedGeneration?: integer(0..2147483647) }',
     capabilities: ['dev.session.manage'],
     reply: 'SandboxSessionReport',
     resource: null,

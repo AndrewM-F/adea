@@ -49,10 +49,17 @@ async function reportOf(
     | typeof devOperationMetadataFor_dev_sandbox_status
     | typeof devOperationMetadataFor_dev_sandbox_restart,
   scope: Scope,
-  sessionId: string
+  sessionId: string,
+  expectedGeneration?: number
 ): Promise<SandboxSessionReport> {
   const reply = await runtime.execute(
-    buildDevCommandFromMetadata(metadata, { scope, body: { runtimeSessionId: sessionId } })
+    buildDevCommandFromMetadata(metadata, {
+      scope,
+      body: {
+        runtimeSessionId: sessionId,
+        ...pick('expectedGeneration', expectedGeneration),
+      },
+    })
   )
   if (!reply.ok) throw reply
   // Strict: a report that does not decode is no context at all, never a ready one.
@@ -89,9 +96,16 @@ export function sandboxTerminalEndedOnItsOwn(
 export function restartSandbox(
   runtime: Execute,
   scope: Scope,
-  sessionId: string
+  sessionId: string,
+  expectedGeneration?: number
 ): Promise<SandboxSessionReport> {
-  return reportOf(runtime, devOperationMetadataFor_dev_sandbox_restart, scope, sessionId)
+  return reportOf(
+    runtime,
+    devOperationMetadataFor_dev_sandbox_restart,
+    scope,
+    sessionId,
+    expectedGeneration
+  )
 }
 
 /** The context a report stands for: the exact sandbox and guest folder, or a non-ready state. */

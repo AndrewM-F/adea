@@ -5241,7 +5241,10 @@ own scope, `channel_unauthorized` otherwise).
   The controller checks Docker Sandboxes readiness on that host before requesting Sandbox mode
   and waits for that session's own guest to be ready before opening a terminal. An unavailable
   provider or missing guest folder prevents terminal creation. The host still enforces its checks
-  at session creation. Sandbox status requires the full grant.
+  at session creation. Sandbox status and restart require the full grant. For a stopped paired
+  Sandbox, Files and Source Control offer Restart using the generation observed in its report.
+  Only one lifecycle operation can act on the guest at a time. After restart or an ambiguous
+  response the controller reads its state again. Guest files are kept and shells start fresh.
 - A controller with `full` access can list and inspect files, find paths, search text, and read
   Git status, diffs and history in a checkout the peer owns. The owning runtime authorizes
   the worktree binding before reading. A Sandbox pane uses the owning session's guest bridge

@@ -316,6 +316,38 @@ describe('terminals', () => {
     expect(launch.env.SBX_NO_TELEMETRY).toBe('1')
   })
 
+  test('a pinned restart serializes with archive and refuses replay after the generation changes', async () => {
+    const { provider, sessions, sbx } = await started()
+    const sessionId = 'session-1'
+    const ready = await sessions.status(sessionId)
+    await expect(sessions.restart(sessionId, ready.generation)).rejects.toMatchObject({
+      code: 'invalid_state',
+    })
+    sbx.daemonRestart()
+    const stopped = await sessions.status(sessionId)
+    const context = provider.storedContext(sessionId)!
+    await expect(sessions.restart(sessionId, ready.generation)).rejects.toMatchObject({
+      code: 'stale_generation',
+    })
+    const before = sbx.calls.length
+    const restarting = sessions.restart(sessionId, stopped.generation)
+    const status = sessions.status(sessionId)
+    const duplicate = sessions.restart(sessionId, stopped.generation)
+    const archiving = provider.archive(context)
+    expect(await Promise.allSettled([duplicate, archiving])).toMatchObject([
+      { status: 'rejected', reason: { retryable: true } },
+      { status: 'rejected', reason: { retryable: true } },
+    ])
+    expect(await status).toMatchObject({ state: 'preparing' })
+    expect(await restarting).toMatchObject({ state: 'ready', generation: stopped.generation + 1 })
+    await expect(sessions.restart(sessionId, stopped.generation)).rejects.toMatchObject({
+      code: 'stale_generation',
+    })
+    expect(sbx.calls.slice(before).filter(([verb]) => verb === 'run')).toEqual([
+      ['run', '-d', '--name', sandboxName(sessionId)],
+    ])
+  })
+
   test('a Docker Sandboxes restart reads as stopped with Restart; restart brings it back', async () => {
     const { sessions, sbx } = await started()
     const pane = await sessions.terminalLaunch('session-1', 'terminal-1', [])
