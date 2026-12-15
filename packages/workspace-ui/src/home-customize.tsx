@@ -17,7 +17,7 @@ import { Slider } from '@adea-ai/ui/components/ui/slider'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { ImageUp, RefreshCw, Trash2 } from '@lucide/solid'
-import { createEffect, createSignal, For, Match, onCleanup, Show, Switch as Branch } from 'solid-js'
+import { createEffect, createSignal, For, Match, onSettled, Show, Switch as Branch } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { homeCatalogFor, type HomeTheme } from './home-catalog'
 import {
@@ -182,7 +182,7 @@ export function HomeCustomizeSheet(props: {
     },
     onState: setUpload,
   })
-  onCleanup(() => runner.cancel())
+  onSettled(() => () => runner.cancel())
 
   const convert = (file: File | undefined) => {
     if (!file) return

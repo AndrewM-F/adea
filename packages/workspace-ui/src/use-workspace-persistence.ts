@@ -4,7 +4,6 @@ import {
   createEffect,
   createRoot,
   createSignal,
-  onCleanup,
   onSettled,
   Show,
   useContext,
@@ -542,6 +541,12 @@ export function WorkspacePersistenceProvider(props: {
     if (typeof window === 'undefined') return
     lease = persistenceCoordinator.register(props.owner(), setReady, setStatus)
     setContinueSessionOnly(() => () => lease?.continueSessionOnly())
+    // The coordinator synchronously flushes and resets shared state at teardown.
+    // A cleanup returned from onSettled runs in Solid's imperative callback scope.
+    return () => {
+      lease?.dispose()
+      lease = undefined
+    }
   })
   createEffect(
     () => props.owner(),
@@ -549,7 +554,6 @@ export function WorkspacePersistenceProvider(props: {
       lease?.update(owner)
     }
   )
-  onCleanup(() => lease?.dispose())
 
   return createComponent(PersistenceContext, {
     value: { ready, status, continueSessionOnly },
