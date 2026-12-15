@@ -611,7 +611,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.git.stage': {
-    body: '{ worktreeId: string; paths: WorkspacePath[]<=1000 }',
+    body: '{ worktreeId: string; paths: WorkspacePath[]<=1000; statusLimit?: integer(1..500) }',
     capabilities: ['dev.git.write'],
     reply: 'GitStatus',
     resource: { kind: 'worktree', idField: 'worktreeId' },
@@ -625,7 +625,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.git.unstage': {
-    body: '{ worktreeId: string; paths: WorkspacePath[]<=1000 }',
+    body: '{ worktreeId: string; paths: WorkspacePath[]<=1000; statusLimit?: integer(1..500) }',
     capabilities: ['dev.git.write'],
     reply: 'GitStatus',
     resource: { kind: 'worktree', idField: 'worktreeId' },

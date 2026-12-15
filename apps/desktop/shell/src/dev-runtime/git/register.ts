@@ -1172,7 +1172,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         worktreeId,
         canonicalRoot,
         rootIdentity,
-        STATUS_PAGE_MAX,
+        Number(body.statusLimit ?? STATUS_PAGE_MAX),
         undefined
       )
     },
@@ -1197,7 +1197,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         worktreeId,
         canonicalRoot,
         rootIdentity,
-        STATUS_PAGE_MAX,
+        Number(body.statusLimit ?? STATUS_PAGE_MAX),
         undefined
       )
     },

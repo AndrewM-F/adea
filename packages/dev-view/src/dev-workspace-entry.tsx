@@ -3515,17 +3515,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         runtime={runtime}
                         manageFileEntries={false}
                         splitEditor={false}
+                        indexOnly
                         runtimeSessionId={peer().session.id}
                         sessionWorktreeId={peer().session.worktreeId}
-                        sessionToolLabel={(tool) => {
+                        sessionToolLabel={() => {
                           if (peer().access !== 'full')
                             return 'Full access is required to browse this machine’s files.'
                           if (peer().session.executionMode === 'sandbox')
                             return 'Open this Sandbox on its owning machine to browse its guest files.'
                           if (!peer().session.executionMode)
                             return 'Files are unavailable until this session’s execution mode is known.'
-                          if (tool === 'source_control')
-                            return 'Source control is unavailable in this paired session.'
                           return undefined
                         }}
                         guestPending={peer().session.executionMode === 'sandbox'}

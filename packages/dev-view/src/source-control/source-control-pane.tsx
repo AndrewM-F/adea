@@ -144,6 +144,8 @@ export type SourceControlPaneProps = Readonly<{
    * branch in its bar and the Changes header carries the actions, so it turns the line off.
    */
   branchLine?: boolean
+  /** Paired checkouts support diff, history and whole-file index operations. */
+  indexOnly?: boolean
 }>
 
 /** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
@@ -491,6 +493,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
    *  patch over exactly the selected hunk, then re-read status and the open
    *  diff so the pane shows the post-application state. */
   async function stageHunk(hunk: DiffHunk, direction: 'stage' | 'unstage'): Promise<void> {
+    if (props.indexOnly) return
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
@@ -540,7 +543,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const rows = (): readonly ChangeEntry[] => rowItems
   const stagedCount = () => rows().filter((row) => row.check !== 'unchecked').length
   const listCheck = () => listCheckState(rows())
-  const canCommit = () => stagedCount() > 0 && message().trim().length > 0 && !busy()
+  const canCommit = () =>
+    !props.indexOnly && stagedCount() > 0 && message().trim().length > 0 && !busy()
 
   const toggleStage = (row: ChangeEntry) =>
     run('stage', () =>
@@ -578,7 +582,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     } else if (row && matchShortcut(event, 'focus.changes-stage')) {
       event.preventDefault()
       void toggleStage(row)
-    } else if (row?.discardable && matchShortcut(event, 'focus.changes-discard')) {
+    } else if (
+      !props.indexOnly &&
+      row?.discardable &&
+      matchShortcut(event, 'focus.changes-discard')
+    ) {
       event.preventDefault()
       setDiscardTarget(row)
     }
@@ -602,7 +610,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const remote = createRemote({
     runtime: props.runtime,
     scope,
-    worktree,
+    worktree: () => (props.indexOnly ? undefined : worktree()),
     status,
     onRefresh: () => void refresh(),
   })
@@ -618,17 +626,19 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           <strong class="dev-sc__branch" title={headerLabel()}>
             {headerLabel()}
           </strong>
-          <ActionButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Fetch from origin"
-            tooltip="Fetch"
-            disabled={busy() === 'fetch'}
-            onClick={() => void run('fetch', fetch)}
-          >
-            <Download aria-hidden="true" />
-          </ActionButton>
+          <Show when={!props.indexOnly}>
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Fetch from origin"
+              tooltip="Fetch"
+              disabled={busy() === 'fetch'}
+              onClick={() => void run('fetch', fetch)}
+            >
+              <Download aria-hidden="true" />
+            </ActionButton>
+          </Show>
           <ActionButton
             type="button"
             variant="ghost"
@@ -658,17 +668,19 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
             open={sections().changes}
             onToggle={() => toggleSection('changes')}
           >
-            <ActionButton
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Commit"
-              tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
-              disabled={!canCommit()}
-              onClick={() => void run('commit', commitStaged)}
-            >
-              <Check aria-hidden="true" />
-            </ActionButton>
+            <Show when={!props.indexOnly}>
+              <ActionButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Commit"
+                tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
+                disabled={!canCommit()}
+                onClick={() => void run('commit', commitStaged)}
+              >
+                <Check aria-hidden="true" />
+              </ActionButton>
+            </Show>
             <Show when={remote.available()}>
               <ActionButton
                 type="button"
@@ -692,44 +704,50 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
             >
               <RefreshCw aria-hidden="true" />
             </ActionButton>
-            <GitMoreActions
-              canPush={remote.pushAvailable() && remote.canPush()}
-              canCommit={canCommit()}
-              hasChanges={rows().length > 0}
-              allStaged={listCheck() === 'checked'}
-              onFetch={() => void run('fetch', fetch)}
-              onPush={() => void remote.push()}
-              onCommit={() => void run('commit', commitStaged)}
-              onCommitAll={() => void run('commit', commitAll)}
-              onStageAll={() => void run('stage', () => stagePaths(rows().map((row) => row.path)))}
-              onUnstageAll={() =>
-                void run('stage', () => unstagePaths(rows().map((row) => row.path)))
-              }
-              onRefresh={() => void refresh()}
-            />
+            <Show when={!props.indexOnly}>
+              <GitMoreActions
+                canPush={remote.pushAvailable() && remote.canPush()}
+                canCommit={canCommit()}
+                hasChanges={rows().length > 0}
+                allStaged={listCheck() === 'checked'}
+                onFetch={() => void run('fetch', fetch)}
+                onPush={() => void remote.push()}
+                onCommit={() => void run('commit', commitStaged)}
+                onCommitAll={() => void run('commit', commitAll)}
+                onStageAll={() =>
+                  void run('stage', () => stagePaths(rows().map((row) => row.path)))
+                }
+                onUnstageAll={() =>
+                  void run('stage', () => unstagePaths(rows().map((row) => row.path)))
+                }
+                onRefresh={() => void refresh()}
+              />
+            </Show>
           </SectionHead>
           <Show when={sections().changes}>
             {/* One line: a longer message scrolls inside the field. Enter or the submit shortcut
                 commits. */}
-            <div class="dev-sc__commit">
-              <Input
-                type="text"
-                size="sm"
-                class="min-w-0 flex-1"
-                aria-label="Commit message"
-                placeholder={commitPlaceholder()}
-                value={message()}
-                onInput={(event) => setMessage(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  const submit =
-                    matchShortcut(event, 'focus.submit') ||
-                    (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
-                  if (!submit) return
-                  event.preventDefault()
-                  if (canCommit()) void run('commit', commitStaged)
-                }}
-              />
-            </div>
+            <Show when={!props.indexOnly}>
+              <div class="dev-sc__commit">
+                <Input
+                  type="text"
+                  size="sm"
+                  class="min-w-0 flex-1"
+                  aria-label="Commit message"
+                  placeholder={commitPlaceholder()}
+                  value={message()}
+                  onInput={(event) => setMessage(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    const submit =
+                      matchShortcut(event, 'focus.submit') ||
+                      (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
+                    if (!submit) return
+                    event.preventDefault()
+                    if (canCommit()) void run('commit', commitStaged)
+                  }}
+                />
+              </div>
+            </Show>
             <Show when={remote.pushAvailable()}>
               <div class="dev-sc__publish">
                 <ActionButton
@@ -787,7 +805,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                       busy={busy() === 'stage'}
                       onDiff={() => void showDiff(row.path, row.diffMode)}
                       onToggleStage={() => void toggleStage(row)}
-                      onDiscard={() => setDiscardTarget(row)}
+                      onDiscard={props.indexOnly ? undefined : () => setDiscardTarget(row)}
                     />
                   )}
                 </For>
@@ -907,37 +925,39 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                   <span class="dev-sc__diff-line--meta">
                                     {`@@ -${diffHunks()[entry.index]?.oldStart ?? '?'},${diffHunks()[entry.index]?.oldLines ?? '?'} +${diffHunks()[entry.index]?.newStart ?? '?'},${diffHunks()[entry.index]?.newLines ?? '?'} @@`}
                                   </span>
-                                  <ActionButton
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-xs"
-                                    ref={(element: HTMLButtonElement) => {
-                                      hunkButtons.set(
-                                        hunkButtonKey({ group: groupIndex(), hunk: hunkIndex() }),
-                                        element
-                                      )
-                                    }}
-                                    onFocusIn={() => {
-                                      if (!isFocusedHunk(`${groupIndex()}:${hunkIndex()}`)) {
-                                        setDiffFocus({ group: groupIndex(), hunk: hunkIndex() })
+                                  <Show when={!props.indexOnly}>
+                                    <ActionButton
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon-xs"
+                                      ref={(element: HTMLButtonElement) => {
+                                        hunkButtons.set(
+                                          hunkButtonKey({ group: groupIndex(), hunk: hunkIndex() }),
+                                          element
+                                        )
+                                      }}
+                                      onFocusIn={() => {
+                                        if (!isFocusedHunk(`${groupIndex()}:${hunkIndex()}`)) {
+                                          setDiffFocus({ group: groupIndex(), hunk: hunkIndex() })
+                                        }
+                                      }}
+                                      aria-label={label()}
+                                      tooltip={
+                                        direction() === 'stage' ? 'Stage hunk' : 'Unstage hunk'
                                       }
-                                    }}
-                                    aria-label={label()}
-                                    tooltip={
-                                      direction() === 'stage' ? 'Stage hunk' : 'Unstage hunk'
-                                    }
-                                    onClick={() => {
-                                      const hunk = diffHunks()[entry.index]
-                                      if (hunk) void stageHunk(hunk, direction())
-                                    }}
-                                  >
-                                    <Show
-                                      when={direction() === 'stage'}
-                                      fallback={<Minus aria-hidden="true" />}
+                                      onClick={() => {
+                                        const hunk = diffHunks()[entry.index]
+                                        if (hunk) void stageHunk(hunk, direction())
+                                      }}
                                     >
-                                      <Plus aria-hidden="true" />
-                                    </Show>
-                                  </ActionButton>
+                                      <Show
+                                        when={direction() === 'stage'}
+                                        fallback={<Minus aria-hidden="true" />}
+                                      >
+                                        <Plus aria-hidden="true" />
+                                      </Show>
+                                    </ActionButton>
+                                  </Show>
                                 </div>
                                 <For each={entry.lines}>
                                   {(line) => (
@@ -1042,7 +1062,7 @@ function ChangeRow(props: {
   busy: boolean
   onDiff(): void
   onToggleStage(): void
-  onDiscard(): void
+  onDiscard?(): void
 }): JSX.Element {
   const staged = () => props.row.check === 'checked'
   return (
@@ -1069,7 +1089,7 @@ function ChangeRow(props: {
               <span class="dev-sc__row-dir">{props.row.directory}</span>
             </Show>
           </Button>
-          <Show when={props.row.discardable}>
+          <Show when={props.row.discardable && props.onDiscard}>
             <span class="dev-sc__row-action">
               <ActionButton
                 type="button"
@@ -1077,7 +1097,7 @@ function ChangeRow(props: {
                 size="icon-xs"
                 aria-label={`Discard changes to ${props.row.path}`}
                 tooltip="Discard"
-                onClick={() => props.onDiscard()}
+                onClick={() => props.onDiscard?.()}
               >
                 <Undo2 aria-hidden="true" />
               </ActionButton>
@@ -1106,8 +1126,8 @@ function ChangeRow(props: {
             </Show>
             {staged() ? 'Unstage' : 'Stage'}
           </ContextMenuItem>
-          <Show when={props.row.discardable}>
-            <ContextMenuItem variant="destructive" onSelect={() => props.onDiscard()}>
+          <Show when={props.row.discardable && props.onDiscard}>
+            <ContextMenuItem variant="destructive" onSelect={() => props.onDiscard?.()}>
               <Undo2 aria-hidden="true" />
               Discard changes
             </ContextMenuItem>
