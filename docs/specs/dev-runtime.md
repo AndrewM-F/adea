@@ -5264,6 +5264,11 @@ own scope, `channel_unauthorized` otherwise).
   replies include up to six status entries and the updated index fingerprint. Controllers can
   request a fresh status page to refresh their view. The paired Source Control pane shows
   status, diffs, history and whole-file staging controls.
+- A full grant can read supervised processes and their metric history for a named Local or
+  Worktree session on the paired host. The host dispatches the query to its existing resource
+  provider, which filters by that session before paging. Empty pages mean the provider has no
+  matching records. Host-wide inventory is private. SSH and Sandbox sessions report that they
+  require a provider on their execution host.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests

@@ -74,6 +74,15 @@ export function isPeerRepositoryRead(operation: string): boolean {
   return Object.hasOwn(PEER_REPOSITORY_READ_OPERATIONS, operation)
 }
 
+const PEER_SESSION_RESOURCE_READ_OPERATIONS = {
+  'dev.resources.processes': 'operate',
+  'dev.resources.metrics': 'operate',
+} as const
+
+export function isPeerSessionResourceRead(operation: string): boolean {
+  return Object.hasOwn(PEER_SESSION_RESOURCE_READ_OPERATIONS, operation)
+}
+
 /**
  * Every operation a paired machine may ask for, with its tier. `peer.*` entries are the listener's
  * own (who the machine is, terminal output and input); the rest are ordinary Dev Runtime
@@ -81,6 +90,7 @@ export function isPeerRepositoryRead(operation: string): boolean {
  */
 export const PEER_DEV_OPERATIONS = {
   ...PEER_REPOSITORY_READ_OPERATIONS,
+  ...PEER_SESSION_RESOURCE_READ_OPERATIONS,
   'peer.hello': 'read',
   'peer.terminal.read': 'read',
   'peer.terminal.write': 'operate',
