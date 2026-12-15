@@ -56,7 +56,10 @@ describe('launch menu agents', () => {
       dispose: disposeRoot,
     }))
     setOpen(true)
-    await tick(40)
+    // Wait for the final retry to settle instead of assuming timers beat a wall-clock delay.
+    const deadline = performance.now() + 2_000
+    const settled = () => calls >= 3 && !list.loading()
+    while (!settled() && performance.now() < deadline) await tick(5)
     expect(calls).toBe(3)
     expect(list.harnesses()).toEqual([])
     expect(list.loading()).toBe(false)
