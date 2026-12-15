@@ -162,7 +162,11 @@ function documentFrame(): HTMLElement | null {
 export function createSidebarWidth(
   options: Readonly<{ fallbackRootSelector?: string }> = {}
 ): SidebarWidthController {
-  const [sidebar, setSidebar] = createSignal<HTMLElement>()
+  // The component's DOM ref clears synchronously during cleanup. Only this
+  // ref signal accepts the write; observer and width behavior stay unchanged.
+  const [sidebar, setSidebar] = createSignal<HTMLElement | undefined>(undefined, {
+    ownedWrite: true,
+  })
   let latest: HTMLElement | undefined
   const [width, setWidth] = createSignal(
     untrack(() => Math.max(chosenSidebarWidth(), sidebarMinimumWidth()))

@@ -697,7 +697,10 @@ export function AgentSidebar(props: Props) {
   // page, so the sidebar of a view kept behind another one keeps its sheet shut.
   const active = useViewActive()
   const open = () => props.mobileOpen && (active() || !isNarrowViewport())
-  const [desktopAside, setDesktopAside] = createSignal<HTMLElement>()
+  // This DOM ref is also cleared synchronously by ContextualSidebar disposal.
+  const [desktopAside, setDesktopAside] = createSignal<HTMLElement | undefined>(undefined, {
+    ownedWrite: true,
+  })
   createRenderEffect(
     () => ({ aside: desktopAside(), kept: props.kept }),
     ({ aside, kept }) => {
