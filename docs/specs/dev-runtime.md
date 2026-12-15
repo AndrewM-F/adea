@@ -7490,6 +7490,80 @@ Either way, when the host refuses the resume with `capability_unavailable` or
 `not_found`, the handoff launches once more without it and the harness starts
 a fresh conversation. Any other refusal stands.
 
+### Switch agent, Fork from turn and Compare agents (adea#399, adea#402)
+
+These are Dev view chat flows composed from existing operations; the host
+gains no operation and no state for them. Everything stays on the machine the
+session runs on: the picker offers only this machine's installed harnesses,
+and nothing copies files or conversations to another machine.
+
+**Switch agent/model** plans one of two transitions. When the target is the
+same harness installation, the worktree is unchanged and the session's newest
+own run recorded `nativeConversationId`, it is a **native resume**: the same
+session relaunches with the new model or level through
+`resumeFromHarnessRunId` (above). Any other target is a **portable context
+handoff**: a NEW session (`dev.session.create` + `dev.session.launchHarness`)
+whose `initialPrompt` is a bounded, provider-neutral handoff the person
+reviewed in full before launch. **Fork from turn** (on a finished turn's
+actions) is always a portable handoff of the turns up to and including that
+turn; this host offers no native fork. The original session, its history and
+its worktree are never changed. The target works in the same worktree, or in
+a new worktree (`dev.worktree.create` with `baseRef` set to the source
+checkout's exact `headSha` from `dev.git.status`) only when the person chose
+one; a new worktree does not carry uncommitted changes, and the review says
+so. An agent still working in a checkout the target will write is stopped
+only after an explicit confirmation (`dev.session.cancelHarness`, then
+`dev.harness.runs` polled up to 5 s), so two agents never write one checkout.
+
+The handoff is composed only from the chat's projected transcript, which is
+already display-redacted and drops `credential`-classified events, and is
+redacted again on the way out. In priority order it carries the initial
+objective, the latest user instructions, the latest plan and test-run results
+and changed-file paths the producer reported, then the newest turns as the
+budget allows (20% of the target model's context window at 3 characters per
+token, clamped to 4,000–48,000 characters; 24,000 when the window is unknown),
+followed by the person's new prompt exactly as typed (or, when empty, a
+request for a status report that changes no files). Reasoning summaries,
+method steps, tool-call input/output, earlier unloaded history and later
+turns of a fork are never carried; the prompt and the review both list what
+was left out and how much. A prompt over the 64 KiB `initialPrompt` bound is
+refused before anything runs.
+
+Before dispatch the session is re-read: a different generation, or a newer
+own run than the one reviewed, is `stale_generation` and nothing is
+dispatched. Each transition is journaled on this device (ids, labels and
+counts only, never prompt or transcript text; 200 entries per kind, scoped to
+account, workspace and runtime node) before and after dispatch, and every
+mutation carries an idempotency key derived from the reviewed transition
+(`<key>:worktree`, `<key>:session`, `<key>:launch`): a retry after a failure
+reuses the worktree it made and the host replays the session create, so a
+transition never dispatches twice. A session a handoff made shows a
+continuity notice naming the source, the agents, whether it was a native
+resume or a context handoff, and what was left out, with Open original.
+
+**Compare agents** runs one brief with 2–3 candidates (harness, model) on
+this machine. The review names the candidate count, the exact commit, that
+cost is unknown until providers report usage (a subscription estimate is
+never shown as measured cost), the profile each runs as, and any uncommitted
+changes the candidates will not get. Each candidate gets its own new
+worktree at that commit (`adea/compare-<id>-<n>`) and its own normal session
+launched with the same brief; launches run one after another, a refusal
+(`limit_exceeded`, `rate_limited`, `capability_denied`, `permission_denied`,
+`auth_required` read as refused; `capability_unavailable` as not supported) or
+failure marks only that candidate, and nothing reruns on its own. Starting the
+same comparison again retries only candidates that did not launch, under the
+same keys. The comparison is journaled on this device and reopens after a
+restart; its table is read from the host each time: run state and elapsed
+time (`dev.harness.runs`), provider-reported usage and test runs from the
+session's newest history page (`dev.session.history`), and changes
+(`dev.worktree.diffSummary`, `dev.git.status`). A figure not reported reads
+"Not reported", a cost not reported "Unknown". Per candidate: Open (the
+normal session), Stop (cancels only that run), Prefer (a mark; nothing is
+merged or promoted) and Clean up, which previews the session archive and
+worktree removal, requires confirming the loss of uncommitted changes when
+there are any or they cannot be read, archives the session, and commits a
+fresh `dev.worktree.cleanupPlan` only when it has no blockers.
+
 ### Initial prompt delivery
 
 `dev.session.launchHarness` and `dev.session.launchDefault` accept an optional
@@ -10568,6 +10642,16 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-12-15 — Switch agent, Fork from turn and Compare agents (adea#399,
+  adea#402).** Dev view chat composes existing operations into a reviewed
+  native resume or bounded portable context handoff, a fork from a finished
+  turn, and 2–3 candidate comparisons in isolated worktrees at one exact
+  commit, journaled on the device ("Switch agent, Fork from turn and Compare
+  agents"). No operation, host state or wire contract changes. Pinned by
+  `packages/dev-view/tests/chat-portable-handoff.test.ts`,
+  `packages/dev-view/tests/chat-agent-switch.test.ts`,
+  `packages/dev-view/tests/chat-comparison.test.ts` and
+  `packages/dev-view/tests/chat-agent-actions.test.tsx`.
 - **2026-11-18 — Harnesses install with their own installers; no managed Pi.**
   `dev.harness.managedPiStatus` and `dev.harness.managedPiInstall` are removed
   with the bundled, pinned Pi CLI and its packaged manifest component. Pi is an

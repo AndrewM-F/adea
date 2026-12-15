@@ -1,0 +1,833 @@
+/*
+ * Compare agents and models on one task (adea#402). Loaded on first use. A new comparison is
+ * previewed (candidates, the exact commit, cost unknown, what each runs as) before anything starts;
+ * a comparison shows its candidates side by side from what the host reports, and each candidate is
+ * opened, stopped, preferred or cleaned up on its own.
+ */
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { Label } from '@adea-ai/ui/components/ui/label'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@adea-ai/ui/components/ui/table'
+import { Textarea } from '@adea-ai/ui/components/ui/textarea'
+import { Text } from '@adea-ai/ui/components/ui/typography'
+import { RefreshCw, X } from '@lucide/solid'
+import { createMemo, createSignal, createUniqueId, For, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+
+import type { DevRuntimeService } from '../platform'
+import { commitWorktreeCleanup, planWorktreeCleanup } from '../sidebar/dev-nav-actions'
+import { readWorktreeBase, type WorktreeBase } from './model/agent-worktrees'
+import type { AgentChoices, AgentTarget } from './model/agent-switch'
+import {
+  candidateFailureLabel,
+  launchComparison,
+  MAX_COMPARISON_CANDIDATES,
+  MIN_COMPARISON_CANDIDATES,
+  planComparison,
+  preferCandidate,
+  readComparisonEvidence,
+  stopCandidate,
+  type CandidateEvidence,
+  type CandidateStatus,
+} from './model/comparison'
+import type { ChatConversationModel } from './model/index'
+import {
+  sessionLineageStore,
+  type ComparisonRecord,
+  type SessionLineageStore,
+} from './model/session-lineage'
+import type { ChatConversation } from './model/types'
+
+export type ComparisonDialogProps = Readonly<{
+  conversation: ChatConversation
+  /** What the task field starts with: the draft, else the conversation's last prompt. */
+  initialBrief: string
+  model: Pick<ChatConversationModel, 'create' | 'runs' | 'cancel' | 'attach' | 'archive'>
+  runtime: DevRuntimeService
+  choices: () => Promise<AgentChoices>
+  journal?: SessionLineageStore
+  /** Opens a candidate's session as a normal conversation. */
+  onOpen: (conversation: ChatConversation) => void
+  onClose: () => void
+}>
+
+type View =
+  | Readonly<{ kind: 'list' }>
+  | Readonly<{ kind: 'new' }>
+  | Readonly<{ kind: 'view'; id: string }>
+
+const HARNESS_DEFAULT = ''
+
+export function ComparisonDialog(props: ComparisonDialogProps): JSX.Element {
+  const journal = untrack(() => props.journal) ?? sessionLineageStore()
+  const scope = untrack(() => props.conversation.scope)
+  const sessionId = untrack(() => props.conversation.runtimeSessionId)
+  const [version, setVersion] = createSignal(0)
+  const unsubscribe = journal.subscribe(() => setVersion((value) => value + 1))
+  const comparisons = createMemo(() => {
+    void version()
+    return journal.comparisonsFor(scope, sessionId)
+  })
+  const [view, setView] = createSignal<View>(
+    untrack(comparisons).length > 0 ? { kind: 'list' } : { kind: 'new' }
+  )
+  const close = () => {
+    unsubscribe()
+    props.onClose()
+  }
+  const title = () =>
+    view().kind === 'view' ? 'Comparison' : view().kind === 'new' ? 'Compare agents' : 'Comparisons'
+
+  return (
+    <ModalDialog
+      open
+      size="settings"
+      onClose={close}
+      title={title()}
+      description="Run one task with several agents or models, each in its own worktree, and compare what they did."
+      data-comparison-dialog=""
+    >
+      <Show when={view().kind === 'list'}>
+        <ComparisonList
+          comparisons={comparisons()}
+          onOpen={(id) => setView({ kind: 'view', id })}
+          onNew={() => setView({ kind: 'new' })}
+        />
+      </Show>
+      <Show when={view().kind === 'new'}>
+        <NewComparison
+          {...props}
+          journal={journal}
+          onCancel={() => (comparisons().length > 0 ? setView({ kind: 'list' }) : close())}
+          onLaunched={(id) => setView({ kind: 'view', id })}
+        />
+      </Show>
+      <Show
+        when={(() => {
+          const current = view()
+          return current.kind === 'view' ? current.id : undefined
+        })()}
+        keyed
+      >
+        {(id) => (
+          <ComparisonView
+            id={id}
+            model={props.model}
+            runtime={props.runtime}
+            journal={journal}
+            version={version()}
+            onBack={() => setView({ kind: 'list' })}
+            onOpen={(conversation) => {
+              props.onOpen(conversation)
+              close()
+            }}
+          />
+        )}
+      </Show>
+    </ModalDialog>
+  )
+}
+
+function ComparisonList(props: {
+  comparisons: readonly ComparisonRecord[]
+  onOpen: (id: string) => void
+  onNew: () => void
+}): JSX.Element {
+  return (
+    <div class="flex flex-col gap-3" data-comparison-list="">
+      <ul class="flex flex-col gap-2" aria-label="Comparisons from this conversation">
+        <For each={props.comparisons}>
+          {(record) => (
+            <li class="flex items-center justify-between gap-3">
+              <div class="flex min-w-0 flex-col">
+                <Text variant="label">{record.title || 'Untitled task'}</Text>
+                <Text variant="caption" tone="muted">
+                  {`${record.candidates.length} candidates · ${record.baseSha.slice(0, 12)} · ${new Date(record.createdAt).toLocaleString()}`}
+                </Text>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => props.onOpen(record.id)}
+              >
+                Open
+              </Button>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Button type="button" class="self-start" onClick={props.onNew}>
+        New comparison
+      </Button>
+    </div>
+  )
+}
+
+function NewComparison(
+  props: ComparisonDialogProps &
+    Readonly<{
+      journal: SessionLineageStore
+      onCancel: () => void
+      onLaunched: (id: string) => void
+    }>
+): JSX.Element {
+  const briefId = createUniqueId()
+  const [choices, setChoices] = createSignal<AgentChoices>()
+  const [base, setBase] = createSignal<WorktreeBase>()
+  const [loadError, setLoadError] = createSignal<string>()
+  const [brief, setBrief] = createSignal(untrack(() => props.initialBrief))
+  const [candidates, setCandidates] = createSignal<readonly AgentTarget[]>([])
+  const [busy, setBusy] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  // One id per reviewed comparison; a retry after a partial launch resumes the same one.
+  const [comparisonId, setComparisonId] = createSignal(crypto.randomUUID())
+
+  void Promise.all([
+    untrack(() => props.choices()),
+    untrack(() =>
+      readWorktreeBase(props.runtime, props.conversation.scope, {
+        projectId: props.conversation.projectId,
+        worktreeId: props.conversation.worktreeId,
+      })
+    ),
+  ]).then(
+    ([loaded, read]) => {
+      setChoices(loaded)
+      setBase(read)
+      // Two candidates to start with: the first two harnesses, or one harness's first two models.
+      const [first, second] = loaded.harnesses
+      const initial: AgentTarget[] = []
+      if (first) initial.push({ installationId: first.installationId })
+      if (second) initial.push({ installationId: second.installationId })
+      else if (first?.models[0])
+        initial.push({ installationId: first.installationId, modelId: first.models[0].id })
+      setCandidates(initial)
+    },
+    (failure: unknown) =>
+      setLoadError(
+        failure instanceof Error
+          ? failure.message
+          : 'This worktree or its agents could not be read.'
+      )
+  )
+
+  const plan = createMemo(() => {
+    const loaded = choices()
+    const read = base()
+    if (!loaded || !read) return undefined
+    return planComparison(
+      {
+        source: props.conversation,
+        brief: brief(),
+        candidates: candidates(),
+        ...(read.headSha ? { baseSha: read.headSha } : {}),
+        ...(read.dirtyEntries !== undefined ? { dirtyEntries: read.dirtyEntries } : {}),
+      },
+      loaded
+    )
+  })
+  const update = (index: number, next: AgentTarget) => {
+    setCandidates(candidates().map((entry, at) => (at === index ? next : entry)))
+    setComparisonId(crypto.randomUUID())
+  }
+
+  const launch = async () => {
+    const current = plan()
+    const loaded = choices()
+    if (!current?.ok || !loaded || busy()) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const record = await launchComparison(
+        { model: props.model, runtime: props.runtime, journal: props.journal, choices: loaded },
+        props.conversation,
+        current,
+        comparisonId()
+      )
+      props.onLaunched(record.id)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'The comparison could not start.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div class="flex flex-col gap-4" data-comparison-new="">
+      <Show when={loadError()}>
+        {(message) => (
+          <Alert variant="destructive">
+            <AlertDescription>{message()}</AlertDescription>
+          </Alert>
+        )}
+      </Show>
+      <div class="flex flex-col gap-2">
+        <Label for={briefId}>Task</Label>
+        <Textarea
+          id={briefId}
+          rows={4}
+          value={brief()}
+          placeholder="What every candidate is asked to do"
+          data-comparison-brief=""
+          onInput={(event) => {
+            setBrief(event.currentTarget.value)
+            setComparisonId(crypto.randomUUID())
+          }}
+        />
+      </div>
+      <Show
+        when={choices()}
+        fallback={
+          <Show when={!loadError()}>
+            <Spinner label="Reading the agents on this machine" />
+          </Show>
+        }
+      >
+        {(loaded) => (
+          <section class="flex flex-col gap-2" aria-label="Candidates">
+            <For each={candidates()} keyed={false}>
+              {(candidate, index) => {
+                const harness = () =>
+                  loaded().harnesses.find(
+                    (entry) => entry.installationId === candidate().installationId
+                  )
+                return (
+                  <div class="flex items-end gap-2" data-comparison-candidate={index}>
+                    <div class="flex flex-1 flex-col gap-1">
+                      <Text variant="caption" tone="muted">{`Candidate ${index + 1}`}</Text>
+                      <NativeSelect
+                        aria-label={`Candidate ${index + 1} agent`}
+                        value={candidate().installationId}
+                        options={loaded().harnesses.map((entry) => ({
+                          value: entry.installationId,
+                          label: entry.name,
+                        }))}
+                        onChange={(event) =>
+                          update(index, { installationId: event.currentTarget.value })
+                        }
+                      />
+                    </div>
+                    <div class="flex flex-1 flex-col gap-1">
+                      <NativeSelect
+                        aria-label={`Candidate ${index + 1} model`}
+                        value={candidate().modelId ?? HARNESS_DEFAULT}
+                        options={[
+                          { value: HARNESS_DEFAULT, label: 'Harness default' },
+                          ...(harness()?.models ?? []).map((entry) => ({
+                            value: entry.id,
+                            label: entry.displayName,
+                          })),
+                        ]}
+                        onChange={(event) =>
+                          update(index, {
+                            installationId: candidate().installationId,
+                            ...(event.currentTarget.value !== HARNESS_DEFAULT
+                              ? { modelId: event.currentTarget.value }
+                              : {}),
+                          })
+                        }
+                      />
+                    </div>
+                    <ActionButton
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Remove candidate ${index + 1}`}
+                      tooltip="Remove this candidate"
+                      disabled={candidates().length <= MIN_COMPARISON_CANDIDATES}
+                      onClick={() => {
+                        setCandidates(candidates().filter((_, at) => at !== index))
+                        setComparisonId(crypto.randomUUID())
+                      }}
+                    >
+                      <X />
+                    </ActionButton>
+                  </div>
+                )
+              }}
+            </For>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="self-start"
+              disabled={
+                candidates().length >= MAX_COMPARISON_CANDIDATES || loaded().harnesses.length === 0
+              }
+              onClick={() => {
+                setCandidates([
+                  ...candidates(),
+                  { installationId: loaded().harnesses[0]!.installationId },
+                ])
+                setComparisonId(crypto.randomUUID())
+              }}
+            >
+              Add candidate
+            </Button>
+          </section>
+        )}
+      </Show>
+      <Show when={plan()}>
+        {(current) => (
+          <section aria-label="Before it starts" data-comparison-preview="">
+            <Show
+              when={current().ok ? current() : undefined}
+              fallback={
+                <ul class="flex list-disc flex-col gap-1 ps-5" data-comparison-problems="">
+                  <For
+                    each={
+                      current().ok ? [] : (current() as { problems: readonly string[] }).problems
+                    }
+                  >
+                    {(problem) => (
+                      <li>
+                        <Text variant="caption" tone="muted">
+                          {problem}
+                        </Text>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              }
+            >
+              {(ok) => (
+                <ul class="flex list-disc flex-col gap-1 ps-5">
+                  <For each={(ok() as { notes: readonly string[] }).notes}>
+                    {(note) => (
+                      <li>
+                        <Text variant="caption">{note}</Text>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              )}
+            </Show>
+          </section>
+        )}
+      </Show>
+      <Show when={error()}>
+        {(message) => (
+          <Alert variant="destructive">
+            <AlertDescription>{message()}</AlertDescription>
+          </Alert>
+        )}
+      </Show>
+      <div class="flex justify-end gap-2">
+        <Button type="button" variant="outline" onClick={props.onCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          disabled={!plan()?.ok || busy()}
+          data-comparison-launch=""
+          onClick={() => void launch()}
+        >
+          <Show when={busy()}>
+            <Spinner size="inline" label={false} />
+          </Show>
+          {`Start ${candidates().length} candidates`}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+const STATUS_TONES: Readonly<
+  Record<CandidateStatus, 'neutral' | 'pending' | 'success' | 'warning' | 'danger'>
+> = {
+  pending: 'neutral',
+  failed: 'danger',
+  starting: 'pending',
+  working: 'pending',
+  needs_input: 'warning',
+  completed: 'success',
+  stopped: 'neutral',
+  agent_failed: 'danger',
+  unavailable: 'warning',
+}
+
+function elapsed(ms: number | undefined): string {
+  if (ms === undefined) return 'Not reported'
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  return minutes < 60
+    ? `${minutes}m ${seconds % 60}s`
+    : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+function tokens(evidence: CandidateEvidence): string {
+  const usage = evidence.usage
+  if (!usage) return 'Not reported'
+  const input = usage.breakdown?.input
+  const output = usage.breakdown?.output
+  if (input !== undefined || output !== undefined)
+    return `${(input ?? 0).toLocaleString()} in · ${(output ?? 0).toLocaleString()} out`
+  return usage.used !== undefined ? `${usage.used.toLocaleString()} in context` : 'Not reported'
+}
+
+function cost(evidence: CandidateEvidence): string {
+  const reported = evidence.usage?.cost
+  return reported ? `${reported.amount} ${reported.currency} (provider-reported)` : 'Unknown'
+}
+
+function diff(evidence: CandidateEvidence): string {
+  const summary = evidence.diff
+  if (!summary) return evidence.candidate.worktreeId ? 'Not read' : '—'
+  return `${summary.filesChanged} files · +${summary.added} −${summary.removed}`
+}
+
+function tests(evidence: CandidateEvidence): string {
+  const reported = evidence.tests
+  if (!reported) return 'Not reported'
+  const counts = [
+    reported.passed !== undefined ? `${reported.passed} passed` : undefined,
+    reported.failed !== undefined ? `${reported.failed} failed` : undefined,
+  ].filter(Boolean)
+  return counts.length > 0 ? `${reported.status} (${counts.join(', ')})` : reported.status
+}
+
+function ComparisonView(props: {
+  id: string
+  model: ComparisonDialogProps['model']
+  runtime: DevRuntimeService
+  journal: SessionLineageStore
+  version: number
+  onBack: () => void
+  onOpen: (conversation: ChatConversation) => void
+}): JSX.Element {
+  const record = createMemo(() => {
+    void props.version
+    return props.journal.comparison(props.id)
+  })
+  const [evidence, setEvidence] = createSignal<readonly CandidateEvidence[]>()
+  const [reading, setReading] = createSignal(false)
+  const [notice, setNotice] = createSignal<string>()
+  const [cleanup, setCleanup] = createSignal<number>()
+  const [discard, setDiscard] = createSignal(false)
+  const [pending, setPending] = createSignal<string>()
+
+  const refresh = async () => {
+    const current = record()
+    if (!current || reading()) return
+    setReading(true)
+    try {
+      setEvidence(
+        await readComparisonEvidence({ model: props.model, runtime: props.runtime }, current)
+      )
+    } finally {
+      setReading(false)
+    }
+  }
+  void refresh()
+
+  const act = async (label: string, run: () => Promise<void>) => {
+    setPending(label)
+    setNotice(undefined)
+    try {
+      await run()
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : 'That did not work.')
+    } finally {
+      setPending(undefined)
+      await refresh()
+    }
+  }
+
+  const cleanUp = (item: CandidateEvidence) =>
+    act(`cleanup:${item.candidate.index}`, async () => {
+      const current = record()
+      const sessionId = item.candidate.runtimeSessionId
+      const worktreeId = item.candidate.worktreeId
+      if (!current || !worktreeId) return
+      // The session is archived first: its terminals and agents end, and it can be restored.
+      if (sessionId) await props.model.archive(sessionId, 'comparison cleanup')
+      const base = await readWorktreeBase(props.runtime, current.scope, {
+        projectId: current.projectId,
+        worktreeId,
+      })
+      const worktree = { ...base.worktree, repoId: base.worktree.repoId }
+      const planned = await planWorktreeCleanup(props.runtime, current.scope, worktree)
+      if (!planned.ok) throw new Error(planned.message)
+      if (planned.value.blockers.length > 0)
+        throw new Error(
+          `The session is archived, but its worktree was kept: ${planned.value.blockers.join(' ')}`
+        )
+      const committed = await commitWorktreeCleanup(
+        props.runtime,
+        current.scope,
+        worktree,
+        planned.value
+      )
+      if (!committed.ok) throw new Error(committed.message)
+      setCleanup(undefined)
+      setDiscard(false)
+    })
+
+  return (
+    <Show
+      when={record()}
+      fallback={<Text variant="body">This comparison is no longer on this device.</Text>}
+    >
+      {(current) => (
+        <div class="flex flex-col gap-3" data-comparison-view={current().id}>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex min-w-0 flex-col">
+              <Text variant="label">{current().title || 'Untitled task'}</Text>
+              <Text variant="caption" tone="muted">
+                {`Started from ${current().baseSha.slice(0, 12)} · ${new Date(current().createdAt).toLocaleString()}`}
+              </Text>
+            </div>
+            <div class="flex items-center gap-1">
+              <ActionButton
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Refresh"
+                tooltip="Read every candidate again"
+                disabled={reading()}
+                onClick={() => void refresh()}
+              >
+                <RefreshCw />
+              </ActionButton>
+              <Button type="button" variant="outline" size="sm" onClick={props.onBack}>
+                All comparisons
+              </Button>
+            </div>
+          </div>
+          <Show when={notice()}>
+            {(message) => (
+              <Alert variant="destructive">
+                <AlertDescription>{message()}</AlertDescription>
+              </Alert>
+            )}
+          </Show>
+          <Show when={evidence()} fallback={<Spinner label="Reading the candidates" />}>
+            {(items) => (
+              <Table data-comparison-table="">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Candidate</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Tokens</TableHead>
+                    <TableHead>Cost</TableHead>
+                    <TableHead>Changes</TableHead>
+                    <TableHead>Tests</TableHead>
+                    <TableHead>Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <For each={items()}>
+                    {(item) => (
+                      <TableRow data-comparison-row={item.candidate.index}>
+                        <TableCell>
+                          <div class="flex flex-col">
+                            <div class="flex items-center gap-2">
+                              <Text variant="label">{item.candidate.agent.harness}</Text>
+                              <Show when={current().preferredIndex === item.candidate.index}>
+                                <Badge variant="success">Preferred</Badge>
+                              </Show>
+                            </div>
+                            <Text variant="caption" tone="muted">
+                              {item.candidate.agent.modelId ?? 'Harness default'}
+                            </Text>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div class="flex flex-col gap-1">
+                            <StatusChip
+                              tone={STATUS_TONES[item.status]}
+                              label={item.statusLabel}
+                              data-comparison-status={item.status}
+                            />
+                            <Show when={candidateFailureLabel(item.candidate) ?? item.readError}>
+                              {(reason) => (
+                                <Text variant="caption" tone="muted">
+                                  {reason()}
+                                </Text>
+                              )}
+                            </Show>
+                          </div>
+                        </TableCell>
+                        <TableCell>{elapsed(item.elapsedMs)}</TableCell>
+                        <TableCell>{tokens(item)}</TableCell>
+                        <TableCell>{cost(item)}</TableCell>
+                        <TableCell>
+                          <div class="flex flex-col">
+                            <Text variant="caption">{diff(item)}</Text>
+                            <Show when={item.changedPaths?.length}>
+                              <Text variant="caption" tone="muted">
+                                {`${item.changedPaths!.slice(0, 3).join(', ')}${item.changedPaths!.length > 3 || item.morePaths ? '…' : ''}`}
+                              </Text>
+                            </Show>
+                          </div>
+                        </TableCell>
+                        <TableCell>{tests(item)}</TableCell>
+                        <TableCell>
+                          <div class="flex flex-wrap gap-1">
+                            <Show when={item.candidate.runtimeSessionId}>
+                              {(id) => (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={pending() !== undefined}
+                                  onClick={() =>
+                                    void act(`open:${item.candidate.index}`, async () =>
+                                      props.onOpen(await props.model.attach(id()))
+                                    )
+                                  }
+                                >
+                                  Open
+                                </Button>
+                              )}
+                            </Show>
+                            <Show
+                              when={
+                                item.status === 'working' ||
+                                item.status === 'starting' ||
+                                item.status === 'needs_input'
+                              }
+                            >
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                data-comparison-stop={item.candidate.index}
+                                disabled={pending() !== undefined}
+                                onClick={() =>
+                                  void act(`stop:${item.candidate.index}`, () =>
+                                    stopCandidate({ model: props.model }, item.candidate)
+                                  )
+                                }
+                              >
+                                Stop
+                              </Button>
+                            </Show>
+                            <Show when={item.candidate.state === 'launched'}>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                data-comparison-prefer={item.candidate.index}
+                                onClick={() =>
+                                  preferCandidate(
+                                    props.journal,
+                                    current(),
+                                    current().preferredIndex === item.candidate.index
+                                      ? undefined
+                                      : item.candidate.index
+                                  )
+                                }
+                              >
+                                {current().preferredIndex === item.candidate.index
+                                  ? 'Unprefer'
+                                  : 'Prefer'}
+                              </Button>
+                            </Show>
+                            <Show
+                              when={
+                                item.candidate.worktreeId &&
+                                current().preferredIndex !== item.candidate.index
+                              }
+                            >
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                data-comparison-cleanup={item.candidate.index}
+                                disabled={pending() !== undefined}
+                                onClick={() => {
+                                  setCleanup(item.candidate.index)
+                                  setDiscard(false)
+                                }}
+                              >
+                                Clean up…
+                              </Button>
+                            </Show>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </For>
+                </TableBody>
+              </Table>
+            )}
+          </Show>
+          <Show
+            when={(() => {
+              const index = cleanup()
+              return index === undefined
+                ? undefined
+                : evidence()?.find((item) => item.candidate.index === index)
+            })()}
+          >
+            {(item) => (
+              <Alert data-comparison-cleanup-preview="">
+                <AlertTitle>{`Clean up ${item().candidate.agent.harness}`}</AlertTitle>
+                <AlertDescription>
+                  <div class="flex flex-col gap-2">
+                    <Text variant="caption">
+                      {`Archives its session, then removes its worktree${item().candidate.branchName ? ` (${item().candidate.branchName})` : ''}. Other candidates are not touched.`}
+                    </Text>
+                    <Show when={item().dirty !== false}>
+                      <Checkbox
+                        checked={discard()}
+                        onChange={(checked: boolean) => setDiscard(checked)}
+                        label={
+                          item().dirty
+                            ? `Discard ${item().changedPaths?.length ?? 0}${item().morePaths ? '+' : ''} uncommitted changes`
+                            : 'Its changes could not be read. Discard whatever is uncommitted'
+                        }
+                        data-comparison-discard=""
+                      />
+                    </Show>
+                    <div class="flex gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setCleanup(undefined)}
+                      >
+                        Keep it
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        data-comparison-cleanup-confirm=""
+                        disabled={pending() !== undefined || (item().dirty !== false && !discard())}
+                        onClick={() => void cleanUp(item())}
+                      >
+                        <Show when={pending()?.startsWith('cleanup:')}>
+                          <Spinner size="inline" label={false} />
+                        </Show>
+                        Clean up
+                      </Button>
+                    </div>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            )}
+          </Show>
+        </div>
+      )}
+    </Show>
+  )
+}

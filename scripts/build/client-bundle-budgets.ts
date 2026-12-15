@@ -634,8 +634,16 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // lucide-icon-data.ts draws the icons as data through the package's shared Icon again; on main
 // 1f07520 that measures startup 1,372,344 / 489,534 and total 8,267,833 / 2,788,530 across 645
 // files, so the caps stay where they were.
+//
+// Re-measured Dec 15 2026 for Switch agent, Fork from turn and Compare agents (adea#399, #402),
+// against main 6fe4690, which measures 8,267,924 raw / 2,788,652 gzip across 645 files:
+//   total      8,327,932 raw / 2,812,154 gzip / 660 files (+60,008 / +23,502, +15 files)
+// The switch and comparison dialogs, their handoff, comparison and worktree models, and the
+// shared table, collapsible and code-block chunks they reach load only when a dialog opens; Chat
+// grows 434 raw / 775 gzip and startup 469 / 167, inside their caps. The total caps grow by
+// exactly those deltas, so the headroom stays what it was.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_312_000, gzipBytes: 2_806_000, fileCount: 692 },
+  total: { rawBytes: 8_372_008, gzipBytes: 2_829_502, fileCount: 692 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

@@ -6,6 +6,7 @@ import {
   resolveHandoffSessionAuthority,
 } from '@adea-ai/dev-view/chat'
 import type {
+  AgentChoices,
   ChatConversation,
   ChatConversationModel,
   FirstRunFacts,
@@ -74,6 +75,7 @@ import {
   type LaunchFacts,
   type LaunchInstallation,
   type LaunchSelection,
+  agentChoicesFromFacts,
 } from '../lib/dev-launch-decision'
 import { chatSessionNeedsLaunch, DevSessionLaunch, liveHarnessOffer } from './dev-session-launch'
 
@@ -553,6 +555,36 @@ export function DevSessionChat(
         ].join('\u0000')
       : undefined
   })
+  // The machine's harnesses and the workspace agent, read when a launch, switch or comparison asks.
+  const loadLaunchFacts = async (current: ChatConversation): Promise<LaunchFacts> => {
+    const { readDirectLaunchModel } = await import('@adea-ai/workspace-ui/direct-session-model')
+    const facts = await readLaunchFacts({
+      client: props.client,
+      runtime: props.runtime,
+      scope: current.scope,
+      workspaceId: props.workspaceId,
+      readDefaultModel: () => readDirectLaunchModel(props.client, props.workspaceId),
+    })
+    setLaunchFacts(facts)
+    // Customize starts from the last pick the person made on this device, if it still exists here.
+    const memory = launchSelectionMemory()
+    if (memory.remember && untrack(launchSelection).harnessId === undefined)
+      setLaunchSelection(
+        launchSelectionWithEffort(
+          facts,
+          rememberedLaunchSelection(facts, memory.last),
+          memory.efforts
+        )
+      )
+    return facts
+  }
+  // Switch agent, Fork from turn and Compare (adea#399, adea#402) offer this machine's agents.
+  const agentChoices = async (): Promise<AgentChoices> => {
+    const current = untrack(conversation)
+    if (!current) throw new Error('This conversation is not open.')
+    const facts = untrack(launchFacts) ?? (await loadLaunchFacts(current))
+    return agentChoicesFromFacts(facts)
+  }
   const launchDecision = createMemo(() => {
     const chatModel = model()
     const key = launchKey()
@@ -566,28 +598,7 @@ export function DevSessionChat(
       workspaceId: props.workspaceId,
       costLatencyPreference: readCostLatencyPreference,
       effort: () => untrack(launchSelection).effort,
-      loadFacts: async () => {
-        const { readDirectLaunchModel } = await import('@adea-ai/workspace-ui/direct-session-model')
-        const facts = await readLaunchFacts({
-          client: props.client,
-          runtime: props.runtime,
-          scope: current.scope,
-          workspaceId: props.workspaceId,
-          readDefaultModel: () => readDirectLaunchModel(props.client, props.workspaceId),
-        })
-        setLaunchFacts(facts)
-        // Customize starts from the last pick the person made on this device, if it still exists here.
-        const memory = launchSelectionMemory()
-        if (memory.remember && untrack(launchSelection).harnessId === undefined)
-          setLaunchSelection(
-            launchSelectionWithEffort(
-              facts,
-              rememberedLaunchSelection(facts, memory.last),
-              memory.efforts
-            )
-          )
-        return facts
-      },
+      loadFacts: () => loadLaunchFacts(current),
       onLaunched: (launched) => props.onLaunched?.(launched),
     })
   })
@@ -772,6 +783,9 @@ export function DevSessionChat(
                   }
                   {...launchProps()}
                   harnessOffer={harnessOffer}
+                  agentChoices={agentChoices}
+                  runtime={props.runtime}
+                  onOpenConversation={(opened) => props.onLaunched?.(opened)}
                   onOpenChild={leadSupply().turn ? openChild : undefined}
                   childOpening={remoteOpening()}
                   openableChildIds={openableChildIds()}
