@@ -80,9 +80,27 @@ export function needsDesktopDependencyBudget(
 const git = (args: string[]) =>
   execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20_000 })
 
-function main(): void {
-  const env = process.env
-  if (!isDesktopBudgetMergeRequest(env)) return
+export function runDesktopDependencyBudget(
+  env: Env,
+  ports: {
+    readGit: typeof git
+    changedPaths: typeof mergeRequestChangedPaths
+    build: (env: Env) => number
+    log: (message: string) => void
+  } = {
+    readGit: git,
+    changedPaths: mergeRequestChangedPaths,
+    build: (buildEnv) =>
+      Bun.spawnSync(['bun', '--no-env-file', 'apps/desktop/scripts/client.ts'], {
+        env: buildEnv,
+        stdin: 'ignore',
+        stdout: 'inherit',
+        stderr: 'inherit',
+      }).exitCode ?? 1,
+    log: (message) => console.log(message),
+  }
+): number {
+  if (!isDesktopBudgetMergeRequest(env)) return 0
   const head = env.CI_COMMIT_SHA
   const base = env.CI_MERGE_REQUEST_DIFF_BASE_SHA
   const needed = needsDesktopDependencyBudget(
@@ -92,25 +110,19 @@ function main(): void {
         !base ||
         !exactSha.test(head) ||
         !exactSha.test(base) ||
-        git(['rev-parse', 'HEAD']).trim() !== head
+        ports.readGit(['rev-parse', 'HEAD']).trim() !== head
       )
         throw new Error('Unable to bind checkout to the exact MR head')
-      return mergeRequestChangedPaths(env)
+      return ports.changedPaths(env)
     },
-    (side) => git(['show', `${side === 'base' ? base : head}:bun.lock`])
+    (side) => ports.readGit(['show', `${side === 'base' ? base : head}:bun.lock`])
   )
   if (!needed) {
-    console.log('Desktop dependency budget: no UI or Lucide resolution changes.')
-    return
+    ports.log('Desktop dependency budget: no UI or Lucide resolution changes.')
+    return 0
   }
-  console.log('Desktop dependency budget: checking the exact hosted client bundle.')
-  const result = Bun.spawnSync(['bun', '--no-env-file', 'apps/desktop/scripts/client.ts'], {
-    env: { ...env, ADEA_DESKTOP_RELEASE_BUILD: 'true' },
-    stdin: 'ignore',
-    stdout: 'inherit',
-    stderr: 'inherit',
-  })
-  process.exitCode = result.exitCode ?? 1
+  ports.log('Desktop dependency budget: checking the exact hosted client bundle.')
+  return ports.build({ ...env, ADEA_DESKTOP_RELEASE_BUILD: 'true' })
 }
 
-if (import.meta.main) main()
+if (import.meta.main) process.exitCode = runDesktopDependencyBudget(process.env)

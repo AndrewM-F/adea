@@ -56,8 +56,17 @@ export async function runHostEffect<A, E>(
   return unwrap(await Effect.runPromiseExit(program, signal ? { signal } : undefined))
 }
 
+type HostSignals = {
+  exitCode?: NodeJS.Process['exitCode']
+  on(signal: 'SIGINT' | 'SIGTERM', handler: () => void): void
+  off(signal: 'SIGINT' | 'SIGTERM', handler: () => void): void
+}
+
 /** CLI signals interrupt the owned program and wait for its finalizers before exiting. */
-export async function runHostMain<E>(program: Effect.Effect<void, E>): Promise<void> {
+export async function runHostMain<E>(
+  program: Effect.Effect<void, E>,
+  host: HostSignals = process
+): Promise<void> {
   const controller = new AbortController()
   let exitCode: number | undefined
   const interrupt = () => {
@@ -68,17 +77,17 @@ export async function runHostMain<E>(program: Effect.Effect<void, E>): Promise<v
     exitCode ??= 143
     controller.abort()
   }
-  process.on('SIGINT', interrupt)
-  process.on('SIGTERM', terminate)
+  host.on('SIGINT', interrupt)
+  host.on('SIGTERM', terminate)
   try {
     const exit = await Effect.runPromiseExit(program, { signal: controller.signal })
     if (exitCode !== undefined && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
-      process.exitCode = exitCode
+      host.exitCode = exitCode
       return
     }
     unwrap(exit)
   } finally {
-    process.off('SIGINT', interrupt)
-    process.off('SIGTERM', terminate)
+    host.off('SIGINT', interrupt)
+    host.off('SIGTERM', terminate)
   }
 }
