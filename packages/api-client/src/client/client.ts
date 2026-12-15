@@ -1,3 +1,4 @@
+import type { MessagingConnectionsService } from '../messaging-connections.js'
 import type { createRelayContent } from '../relay-content'
 import type {
   LeadApprovalAnswerRequest,
@@ -579,6 +580,33 @@ export class AgentHqApiClient {
   /** The port to a workspace's own machine, for the drivers that live beside the routes. */
   localAgentPort(workspaceId: string): LocalAgentPort | undefined {
     return this.localAgents.get(workspaceId)
+  }
+
+  /** Provider credentials travel through the authenticated local port. */
+  messagingConnections(workspaceId: string): MessagingConnectionsService | undefined {
+    const port = this.localAgentPort(workspaceId)
+    if (!port) return undefined
+    const request = async <T>(agentId: string, method: string, body?: unknown, id?: string) => {
+      if (this.localAgentPort(workspaceId) !== port) throw new Error('messaging_unavailable')
+      const base = `/v1/workspaces/${encodeURIComponent(workspaceId)}/messaging-connections/${encodeURIComponent(agentId)}`
+      const answer = await port.request({
+        method,
+        path: id ? `${base}/${encodeURIComponent(id)}` : base,
+        ...(body === undefined ? {} : { body }),
+      })
+      if (!answer.handled) throw new Error('messaging_unavailable')
+      if (answer.status >= 400) {
+        const code = (answer.body as { code?: string } | null)?.code
+        throw new Error(code ?? 'messaging_unavailable')
+      }
+      return answer.body as T
+    }
+    return {
+      list: (agentId) => request(agentId, 'GET'),
+      connect: (agentId, token) => request(agentId, 'POST', { provider: 'telegram', token }),
+      configure: (agentId, id, read, post) => request(agentId, 'PATCH', { read, post }, id),
+      revoke: (agentId, id) => request(agentId, 'DELETE', undefined, id),
+    }
   }
 
   /**

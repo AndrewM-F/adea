@@ -92,6 +92,33 @@ test('no account: add a provider from the list, and its models are ready to choo
   expect(errors).toEqual([])
 })
 
+test('private messaging setup follows the local host capability', async ({ page }) => {
+  const errors = await openAgentViewLocal(page)
+  await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Messaging connections' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Messaging connections' })
+  await expect(dialog).toContainText('Slack and Discord are unavailable.')
+  const connect = dialog.getByRole('button', { name: 'Connect Telegram' })
+  const unavailable = dialog.getByText('Telegram needs a compatible Pi host running on this Mac.')
+  await expect(connect.or(unavailable)).toBeVisible()
+  if (await connect.isVisible()) {
+    const token = dialog.getByLabel('BotFather API token')
+    await expect(token).toHaveAttribute('type', 'password')
+    await token.fill(['123456789', 'z'.repeat(35)].join(':'))
+    await connect.click()
+    await expect(dialog.getByRole('link', { name: 'Pair in Telegram' })).toHaveAttribute(
+      'href',
+      /^https:\/\/t\.me\/adea_fixture_bot\?start=/
+    )
+    await expect(dialog).toContainText('Waiting for you to open the pairing link in Telegram.')
+    await dialog.getByRole('button', { name: 'Disconnect Telegram' }).click()
+    await expect(connect).toBeVisible()
+  } else {
+    await expect(unavailable).toBeVisible()
+  }
+  expect(errors).toEqual([])
+})
+
 /**
  * Opens the Octy direct conversation as a person does: from the Agents roster the first time,
  * and from the Conversations list once it exists. Octy's main direct conversation is listed

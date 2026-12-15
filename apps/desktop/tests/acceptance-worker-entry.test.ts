@@ -70,6 +70,8 @@ describe('acceptance-only worker entry', () => {
     expect(generated).toContain('authKeychain: acceptancePorts.authKeychain')
     expect(generated).toContain('store: acceptancePorts.vault')
     expect(generated).not.toContain('await resolveBootCredentialStore({')
+    expect(generated).not.toContain('messagingSecrets:')
+    expect(generated).not.toContain('createSystemKeychainPort')
     expect(generated).toContain('await requireNativeAcceptanceWKStore(view.id)')
     expect(generated).toContain('const invoke = createAcceptanceInvoke(invokeProduction)')
     expect(generated).toContain(

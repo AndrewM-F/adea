@@ -760,6 +760,7 @@ export function ConventionalWorkspaceShell(props: {
                           })
                       }}
                       projects={controller.projects}
+                      messaging={controller.client.messagingConnections(controller.workspaceId!)}
                       externalAgents={
                         controller.client.hasLocalAgent(controller.workspaceId!)
                           ? {
