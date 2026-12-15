@@ -57,12 +57,13 @@ Usage:
   adea logout                 sign out of this machine
   adea workspace list         list the workspaces this account belongs to
   adea workspace use [<id>]   serve this workspace from this machine (default: your personal one)
-  adea serve [--port <n>] [--name <label>] [--listen[=lan|all]] [--advertise]
+  adea serve [--port <n>] [--name <label>] [--listen[=lan|all]] [--advertise] [--dev-runtime]
                               run this machine's Pi agent until stopped. --listen also
                               accepts direct pairing, with no account, on this machine's
                               Tailscale address (lan: its LAN address; all: every interface).
                               --advertise lets ADEA apps on the LAN find it (mDNS); pairing
-                              still needs the code adea pair shows
+                              still needs the code adea pair shows. --dev-runtime runs
+                              paired Dev work in this server without a desktop app.
   adea pair [--view]          show a one-time code another machine's Adea pairs with
                               (--view: that machine only reads history here)
                               (needs adea serve --listen running)
@@ -83,7 +84,7 @@ Usage:
   adea provider rotate <id> | setup <id> | revoke <id>
   adea model list             show the models this machine's Pi agent can run Octy on
   adea model use <model>      run Octy on <model> (provider/model when two providers share it)
-  adea service install [--port <n>] [--name <label>] [--listen[=lan|all]]
+  adea service install [--port <n>] [--name <label>] [--listen[=lan|all]] [--dev-runtime]
                               keep adea serve running in the background
   adea service start | stop | restart
                               control the installed background service
@@ -147,13 +148,13 @@ const COMMAND_SHAPES: Readonly<
   logout: { words: 0 },
   workspace: { words: 2 },
   sync: { words: 2 },
-  serve: { flags: ['port', 'name', 'listen', 'advertise'], words: 0 },
+  serve: { flags: ['port', 'name', 'listen', 'advertise', 'dev-runtime'], words: 0 },
   pair: { flags: ['view'], words: 0 },
   status: { flags: ['json'], words: 0 },
   sessions: { words: 2 },
   provider: { words: 2 },
   run: { flags: ['model'], words: Number.POSITIVE_INFINITY },
-  service: { flags: ['port', 'name', 'listen', 'lines'], words: 1 },
+  service: { flags: ['port', 'name', 'listen', 'lines', 'dev-runtime'], words: 1 },
   update: { flags: ['check', 'channel'], words: 0 },
 }
 
@@ -546,6 +547,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const port = portOption(flags)
         const listen = listenOption(flags)
         const advertise = flags.get('advertise') === true
+        const headlessDev = flags.has('dev-runtime')
+        if (headlessDev && !listen) throw new UsageError('--dev-runtime needs --listen')
         if (advertise && listen !== 'lan' && listen !== 'all')
           throw new UsageError('--advertise needs --listen=lan or --listen=all')
         // One serve per data directory: a second one (the service and a manual run) would pair and
@@ -564,6 +567,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const { startServe, stampServeLine } = await import('./serve')
         let handle: ServeHandle
         try {
+          const devRuntime = headlessDev ? await import('./dev-runtime') : undefined
           handle = (io.serve ?? startServe)({
             dataDir,
             cloudOrigin,
@@ -583,6 +587,19 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             fetchImpl: io.fetchImpl,
             ...(listen ? { listen } : {}),
             ...(advertise ? { advertise } : {}),
+            ...(devRuntime
+              ? {
+                  startDevRuntime: (log) =>
+                    devRuntime.startHeadlessDevRuntime({
+                      cloudOrigin,
+                      credentialStore: store,
+                      entryDir: io.entryDir,
+                      env: io.environment,
+                      log,
+                      serveDataDir: dataDir,
+                    }),
+                }
+              : {}),
           })
         } catch (error) {
           lock.release()
@@ -610,10 +627,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           signedIn = `unknown (${(error as Error).message})`
         }
         const serve = readServeStatus(dataDir)
-        const serving =
-          serve && serve.status !== 'stopped' && processAlive(serve.pid)
-            ? `${serve.status}${serve.reason ? ` (${serve.reason})` : ''}${serve.relayAdmission === 'update_required' ? ' for this machine only (relay requires adea update)' : serve.relayAdmission === 'revoked' ? ' for this machine only (revoked from the workspace)' : ''} (pid ${serve.pid}, Pi host on 127.0.0.1:${serve.hostPort})`
-            : 'not running'
+        const running = serve && serve.status !== 'stopped' && processAlive(serve.pid)
+        const serving = running
+          ? `${serve.status}${serve.reason ? ` (${serve.reason})` : ''}${serve.relayAdmission === 'update_required' ? ' for this machine only (relay requires adea update)' : serve.relayAdmission === 'revoked' ? ' for this machine only (revoked from the workspace)' : ''} (pid ${serve.pid}, Pi host on 127.0.0.1:${serve.hostPort})`
+          : 'not running'
         const pending = readRelayApprovals(dataDir).pending.length
         if (flags.has('json')) {
           io.out(
@@ -625,6 +642,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
               workspaceId: current.workspaceId ?? null,
               syncFolder: current.syncFolder ?? null,
               serve: serving,
+              ...(running && serve.devRuntime ? { devRuntime: serve.devRuntime } : {}),
               pendingSessions: pending,
               unavailable: HEADLESS_UNAVAILABLE_FEATURES,
             })
@@ -638,6 +656,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.out(`workspace:       ${current.workspaceId ?? 'none (adea workspace use <id>)'}`)
         io.out(`synced folder:   ${current.syncFolder ?? 'none (adea sync use <dir>)'}`)
         io.out(`serve:           ${serving}`)
+        if (running && serve.devRuntime) io.out(`dev runtime:     ${serve.devRuntime}`)
         io.out(`waiting sessions: ${pending}`)
         io.out(`unavailable here: ${HEADLESS_UNAVAILABLE_FEATURES.join(', ')}`)
         return 0
@@ -848,8 +867,15 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const port = portOption(flags)
         const name = flags.get('name')
         const listen = listenOption(flags)
-        if (action !== 'install' && (port !== undefined || name !== undefined || listen))
-          throw new UsageError('--port, --name and --listen go with adea service install')
+        const headlessDev = flags.has('dev-runtime')
+        if (
+          action !== 'install' &&
+          (port !== undefined || name !== undefined || listen || headlessDev)
+        )
+          throw new UsageError(
+            '--port, --name, --listen and --dev-runtime go with adea service install'
+          )
+        if (headlessDev && !listen) throw new UsageError('--dev-runtime needs --listen')
         if (action !== 'logs' && flags.has('lines'))
           throw new UsageError('--lines goes with adea service logs')
         const {
@@ -871,6 +897,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             ...(listen === undefined
               ? []
               : [listen === 'tailscale' ? '--listen' : `--listen=${listen}`]),
+            ...(headlessDev ? ['--dev-runtime'] : []),
           ],
           dataDir,
           home: io.home,

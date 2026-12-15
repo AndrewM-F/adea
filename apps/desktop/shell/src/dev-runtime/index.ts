@@ -355,6 +355,8 @@ export type CreateDevRuntimeHostInput = {
   runtimeRoot: string
   /** The app's Herdr Core host; without it terminal stays typed-unavailable. */
   core?: CoreHost
+  /** Whether to register SSH machines. A headless direct host only serves its own machine. */
+  sshMachines?: boolean
   /** Test seam: where terminal shells are looked for (see terminal/shells.ts). */
   shellDetection?: ShellDetectionDeps
   /**
@@ -960,7 +962,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     storePath: join(input.dataDir, 'dev-runtime', 'ssh', 'machines.json'),
   })
   const machineRoots =
-    input.core && input.scope
+    input.core && input.scope && input.sshMachines !== false
       ? (() => {
           const knownHostsPath = chooseKnownHostsPath(input.dataDir, homedir())
           if (!knownHostsPath) return undefined

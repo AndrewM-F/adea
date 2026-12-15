@@ -12,16 +12,19 @@ export type { CoreTerminal } from './types'
 export function createAppCoreHost(options: {
   /** The main process's directory (`import.meta.dir`). */
   entryDir: string
+  bundledDir?: string
+  sessionName?: string
   env: Readonly<Record<string, string | undefined>>
 }): CoreHost {
   const env = Object.fromEntries(
     Object.entries(options.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
   )
+  const binary = () => resolveCoreBinary(options.entryDir, options.bundledDir)
   return createCoreHost({
-    cli: () => ({ binary: resolveCoreBinary(options.entryDir), env }),
+    cli: () => ({ binary: binary(), env }),
     open: () =>
       connectCore({
-        transport: spawnCoreTransport({ binary: resolveCoreBinary(options.entryDir), env }),
+        transport: spawnCoreTransport({ binary: binary(), env, sessionName: options.sessionName }),
         pinnedVersion: PINNED_CORE_VERSION,
         // An in-place update leaves the previous bundle's core running; hand its terminals over.
         replaceOlderCore: true,

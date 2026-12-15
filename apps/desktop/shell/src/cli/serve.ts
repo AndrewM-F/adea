@@ -34,6 +34,7 @@ import {
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
 import { isLanAddress } from '../pi-device/direct-listener'
 import { startLanAdvertiser, type LanAdvert, type LanAdvertiser } from '../lan/lan-discovery'
+import type { HeadlessDevRuntime } from './dev-runtime'
 import { startDirectService, type DirectService } from './direct'
 import {
   CLI_SHELL_ORIGIN,
@@ -225,6 +226,8 @@ export type ServeOptions = Readonly<{
    * without it nothing listens beyond loopback.
    */
   listen?: DirectListenScope
+  /** Opt-in in-process Dev Runtime for already-admitted direct requests. */
+  startDevRuntime?: (log: (line: string) => void) => HeadlessDevRuntime
   /**
    * `--advertise`: tell ADEA apps on the LAN that this machine pairs (lan/lan-discovery.ts). Off
    * unless given, and only with a LAN listener; it advertises the machine code and routes, never
@@ -274,6 +277,9 @@ export function startServe(options: ServeOptions): ServeHandle {
   const displayName = options.displayName ?? hostname()
   let lastLine = serveStatusLine('starting')
   let direct: DirectService | undefined
+  let devRuntime: HeadlessDevRuntime | undefined
+  if (options.startDevRuntime && !options.listen)
+    throw new Error('the headless Dev Runtime needs a direct listener')
   // A refreshed session the secret store failed to keep. The cloud rotated the credential, so the
   // stored one is dead: serve runs on this one, and saves it again on each session check.
   let unsaved: DesktopSession | undefined
@@ -334,6 +340,7 @@ export function startServe(options: ServeOptions): ServeHandle {
         hostWorkspaceId: hostWorkspaceId?.() ?? null,
         ...(reason ? { reason } : {}),
         ...(direct ? { listening: direct.routes } : {}),
+        ...(devRuntime ? { devRuntime: 'headless' } : {}),
         displayName,
         startedAt,
         updatedAt: new Date(now()).toISOString(),
@@ -399,6 +406,14 @@ export function startServe(options: ServeOptions): ServeHandle {
         host: () => manager.localHost(),
         log,
         softwareVersion: options.softwareVersion,
+        ...(options.startDevRuntime
+          ? {
+              peerDev: async (request, caller) =>
+                devRuntime
+                  ? devRuntime.dispatch(request, caller)
+                  : { status: 503, body: { code: 'PEER_DEV_HOST_OFFLINE' } },
+            }
+          : {}),
         // A paired machine offers to be controlled from here too: the operator decides, as for
         // a session, and approving pairs this machine to it (adea#313, both ways).
         confirmReverse: (offer) =>
@@ -417,7 +432,9 @@ export function startServe(options: ServeOptions): ServeHandle {
           await createDeviceDirectMachines(options.dataDir, options.store).pairBack(offer)
         },
       })
+      devRuntime = options.startDevRuntime?.(log)
     } catch (error) {
+      direct?.stop()
       void manager.stop()
       throw error
     }
@@ -524,11 +541,14 @@ export function startServe(options: ServeOptions): ServeHandle {
     async stop() {
       stopping = true
       for (const timer of timers) clearInterval(timer)
-      await advertiser?.stop()
       direct?.stop()
+      const cleanup = await Promise.allSettled([advertiser?.stop(), devRuntime?.stop()])
       const stopped = await manager.stop()
       if (stopped) report('stopped')
-      return stopped
+      for (const result of cleanup)
+        if (result.status === 'rejected')
+          log(`serve cleanup failed: ${(result.reason as Error).message}`)
+      return stopped && cleanup.every((result) => result.status === 'fulfilled')
     },
   }
 }

@@ -75,6 +75,28 @@ From a checkout, run it with `bun run --cwd apps/desktop cli -- <command>`.
 Releases publish the artifact and the install scripts install it; see "Release and install"
 below. `adea update` moves an installed CLI to a newer release; see "Update".
 
+## Headless Dev Runtime
+
+Run `adea serve --listen --dev-runtime` on the machine that should own the projects and
+terminals. The same flag is available on `adea service install --listen --dev-runtime`.
+`--listen=lan` and `--listen=all` have the usual direct-listener meanings. The
+`--secret-store` setting applies to serve and Dev Runtime.
+
+The signed-out direct pairing route checks every request against the direct-pair grants.
+It dispatches admitted requests in process through the same Dev Runtime and owner approval
+verifier as the desktop. The server's durable device-local Dev identity and state live
+under `<CLI data dir>/dev-host`. Herdr Core uses a session derived from that directory,
+which keeps the server's terminals apart from the desktop's. Existing desktop-linked
+servers can omit `--dev-runtime` to continue using the desktop's scope and projects.
+
+Stopping serve closes its Dev connection and peer viewers. Herdr Core owns its terminal
+processes, so those still running can be reattached on the next start. A host reboot or OS
+login-session teardown can end those processes. Saved Dev sessions and available terminal
+state can be reopened, subject to Herdr Core recovery and the platform's service lifetime.
+Serve logs when Core is ready or when its binary is missing or incompatible. Desktop window
+features and second-hop SSH machines are unavailable in this mode. A controlling desktop
+can still add independent SSH machines directly.
+
 ## Sign-in without a desktop
 
 `adea login` runs the desktop PKCE handoff ([desktop authentication](./desktop-auth.md)) with one
@@ -360,8 +382,9 @@ release, which Settings › Machines › Your machines shows as an `Adea Server 
   `peer.terminal.read` for `view`; starting, renaming, launching or resuming sessions, creating,
   resizing or signalling terminals and `peer.terminal.write` need `full`. Anything else, an unknown
   key, or a body over 64 KiB is 400 `PEER_DEV_INVALID`. One paired key holds at most six requests
-  open at once, from however many addresses (429 `RATE_LIMITED`). Admitted requests go to the Adea
-  app on the same machine over a loopback bridge (`pi-device/peer-dev-bridge.ts`): the app listens
+  open at once, from however many addresses (429 `RATE_LIMITED`). With `--dev-runtime`, admitted
+  requests go to the server-owned Dev Runtime in process. Otherwise admitted requests go to the
+  Adea app on the same machine over a loopback bridge (`pi-device/peer-dev-bridge.ts`): the app listens
   on 127.0.0.1 on an OS-chosen port and writes the port, its pid and a fresh 32-byte key to
   `components/machines/dev-bridge.json` (owner-only), which it removes when it quits. The key
   never crosses the socket. Per request serve checks the pid is alive, sends a fresh nonce to
@@ -584,6 +607,9 @@ rules: `ADEA_DESKTOP_RELEASE_BUILD=true` makes a `release` build on the canonica
 anything else is `local` (loopback) or an explicitly allowed `hosted-dev`. A release build stops
 before bundling if the pi-host pin is empty. The release matrix builds one artifact per platform
 on that platform's own runner.
+
+The same artifact stages pinned Herdr Core under `lib/herdr-core`, with its verified
+companion files and stage record. The CLI manifest covers the entire directory.
 
 ## Release and install
 

@@ -110,8 +110,9 @@ export function verifyStagedCore(
   return binary
 }
 
-export function resolveCoreBinary(entryDir: string): string {
-  for (const directory of candidates(entryDir)) {
+export function resolveCoreBinary(entryDir: string, bundledDir?: string): string {
+  const directories = bundledDir ? [bundledDir, ...candidates(entryDir)] : candidates(entryDir)
+  for (const directory of directories) {
     const binary = verifyStagedCore(directory)
     if (binary) return binary
   }
