@@ -113,6 +113,8 @@ export {
   FOLDER_HOST_ID_MAX,
   folderHostForViewer,
   isFolderHostId,
+  isAdeaHostKeySha256,
+  isHerdrCoreId,
   LOCAL_FOLDER_HOST_ID,
   MACHINE_KINDS,
   MACHINE_NICKNAME_MAX,
@@ -166,7 +168,9 @@ import {
   type AdeaInstall,
 } from './peer-dev'
 import {
+  isAdeaHostKeySha256,
   isFolderHostId,
+  isHerdrCoreId,
   MACHINE_KINDS,
   MACHINE_NICKNAME_MAX,
   sanitizeMachineLabel,
@@ -1871,6 +1875,10 @@ export type MachineDescription = Readonly<{
 /** An SSH machine this runtime node can run terminals, programs and file edits on. */
 export type Machine = Readonly<{
   name: string
+  /** The permanent id reported by the pinned SSH host's Herdr Core. */
+  coreId?: string
+  /** Direct host key proven by pairing through this Core. */
+  adeaHostKeySha256?: string
   /** What the machine calls itself. */
   hostname: string
   state: 'connecting' | 'connected' | 'needs_login' | 'unreachable'
@@ -2038,6 +2046,8 @@ export type DirectMachine = Readonly<{
   name: string
   /** `ip:port` routes, tried in order. */
   addresses: readonly string[]
+  /** Full digest of the primary key authenticated by direct pairing. */
+  adeaHostKeySha256?: string
   /** The machine's code, as `adea status` prints it there. */
   machineCode: string
   /** This app's session code, as `adea sessions` lists it on the machine. */
@@ -5286,9 +5296,13 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['name', 'hostname', 'state', 'version', 'temporary'],
-      ['why', 'sinceMs', ...MACHINE_DESCRIPTION_KEYS],
+      ['why', 'sinceMs', 'coreId', 'adeaHostKeySha256', ...MACHINE_DESCRIPTION_KEYS],
       path
     )
+    if (item.coreId !== undefined && !isHerdrCoreId(item.coreId))
+      fail(`${path}.coreId`, 'expected a Herdr Core id')
+    if (item.adeaHostKeySha256 !== undefined && !isAdeaHostKeySha256(item.adeaHostKeySha256))
+      fail(`${path}.adeaHostKeySha256`, 'expected a direct host key digest')
     machineDescription(item, path)
     stringValue(item.name, `${path}.name`, 1, 32)
     stringValue(item.hostname, `${path}.hostname`, 1, 253)
@@ -5519,9 +5533,11 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['id', 'name', 'addresses', 'machineCode', 'sessionCode', 'pairedAt', 'state'],
-      ['checkedAt', 'runsAgents', ...MACHINE_DESCRIPTION_KEYS],
+      ['checkedAt', 'runsAgents', 'adeaHostKeySha256', ...MACHINE_DESCRIPTION_KEYS],
       path
     )
+    if (item.adeaHostKeySha256 !== undefined && !isAdeaHostKeySha256(item.adeaHostKeySha256))
+      fail(`${path}.adeaHostKeySha256`, 'expected a direct host key digest')
     machineDescription(item, path)
     stringValue(item.id, `${path}.id`, 1, 64)
     stringValue(item.name, `${path}.name`, 1, 32)

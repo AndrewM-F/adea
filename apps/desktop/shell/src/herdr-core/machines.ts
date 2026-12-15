@@ -22,6 +22,7 @@
 //
 // Core's `--via` command is split on whitespace without quoting, so every path
 // handed to ssh must be free of whitespace; that is checked, not assumed.
+import { isHerdrCoreId } from '../../../../../packages/types/src/machine-host'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
@@ -107,6 +108,7 @@ type MachineState = 'connecting' | 'connected' | 'needs_login' | 'unreachable'
 
 type MachineInfo = Readonly<{
   name: string
+  coreId?: string
   /** What the machine calls itself. */
   hostname: string
   state: MachineState
@@ -550,6 +552,7 @@ export type Machines = {
 }
 
 type CoreMachineView = Readonly<{
+  id?: string
   name: string
   host: string
   state: MachineState
@@ -573,6 +576,7 @@ function infoFrom(view: CoreMachineView): MachineInfo {
   return {
     name: view.name,
     hostname: view.host,
+    ...(isHerdrCoreId(view.id) ? { coreId: view.id } : {}),
     state: view.state,
     ...(view.why ? { why: view.why } : {}),
     version: view.version,

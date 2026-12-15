@@ -102,7 +102,7 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
               (route) => removeLabel(route) !== undefined && entry.status !== 'revoked'
             )
           return (
-            <li data-machine-id={entry.id}>
+            <li data-machine-id={entry.id} data-machine-identity={entry.canonicalId}>
               <HostRow
                 icon={<KindIcon kind={entry.kind} />}
                 title={entry.title}

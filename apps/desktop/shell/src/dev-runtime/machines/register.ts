@@ -250,8 +250,15 @@ export function registerMachinesRuntime(input: {
   const now = input.now ?? Date.now
   const { meta } = input
   /** A machine as Core reports it, with what the person told Adea about it. */
-  const describedMachine = <T extends { name: string }>(machine: T): T =>
-    meta ? { ...machine, ...meta.describe({ ssh: machine.name }) } : machine
+  const describedMachine = <T extends { name: string; coreId?: string }>(machine: T): T => {
+    if (!meta) return machine
+    const key = machine.coreId ? meta.linkedHostKey(machine.coreId) : undefined
+    return {
+      ...machine,
+      ...meta.describe({ ssh: machine.name }),
+      ...(key ? { adeaHostKeySha256: key } : {}),
+    }
+  }
   /** Keys this process scanned and showed, by host:port:fingerprint. */
   const offered = new Map<string, { offer: HostKeyOffer; expiresAt: number }>()
   const offerKey = (host: string, port: number, fingerprint: string) =>

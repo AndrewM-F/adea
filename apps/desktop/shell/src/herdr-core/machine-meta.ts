@@ -22,6 +22,7 @@ import {
   type MachineDirection,
   type MachineKind,
 } from '../../../../../packages/types/src/dev-runtime'
+import { isAdeaHostKeySha256, isHerdrCoreId } from '../../../../../packages/types/src/machine-host'
 import { isExecutionMode } from '../../../../../packages/types/src/execution-mode'
 
 /** Which store a machine belongs to: an SSH machine by its Core name, a paired one by its id. */
@@ -39,6 +40,9 @@ type StoredEntry = MachineDescription & Readonly<{ host?: string }>
 
 export type MachineMeta = {
   describe(ref: MachineRef): MachineDescription
+  linkedHostKey(coreId: string): string | undefined
+  /** Records a pairing completed using an invitation obtained over this authenticated Core. */
+  linkHostKey(coreId: string, keySha256: string): void
   /** The host an SSH machine was added from, when Adea added it. */
   hostOf(name: string): string | undefined
   /** Records what the person chose; undefined fields are left as they were. */
@@ -93,6 +97,7 @@ function described(entry: StoredEntry | undefined): MachineDescription {
 export function createMachineMeta(input: { storePath: string; now?: () => number }): MachineMeta {
   const now = input.now ?? Date.now
   const entries = new Map<string, StoredEntry>()
+  const linkedHostKeys = new Map<string, string>()
   let removed: MachineTombstone[] = []
   if (existsSync(input.storePath)) {
     try {
@@ -100,8 +105,12 @@ export function createMachineMeta(input: { storePath: string; now?: () => number
         schemaVersion?: number
         machines?: Record<string, unknown>
         removed?: unknown[]
+        linkedHostKeys?: Record<string, unknown>
       }
       if (parsed.schemaVersion === 1) {
+        for (const [coreId, digest] of Object.entries(parsed.linkedHostKeys ?? {}))
+          if (isHerdrCoreId(coreId) && isAdeaHostKeySha256(digest))
+            linkedHostKeys.set(coreId, digest)
         for (const [key, value] of Object.entries(parsed.machines ?? {})) {
           const entry = cleanEntry(value)
           if (entry && /^(ssh|direct):/.test(key)) entries.set(key, entry)
@@ -136,7 +145,16 @@ export function createMachineMeta(input: { storePath: string; now?: () => number
     const temporary = `${input.storePath}.${process.pid}.tmp`
     writeFileSync(
       temporary,
-      JSON.stringify({ schemaVersion: 1, machines: Object.fromEntries(entries), removed }, null, 2),
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          machines: Object.fromEntries(entries),
+          removed,
+          linkedHostKeys: Object.fromEntries(linkedHostKeys),
+        },
+        null,
+        2
+      ),
       { mode: 0o600 }
     )
     renameSync(temporary, input.storePath)
@@ -144,6 +162,12 @@ export function createMachineMeta(input: { storePath: string; now?: () => number
 
   return {
     describe: (ref) => described(entries.get(keyOf(ref))),
+    linkedHostKey: (coreId) => linkedHostKeys.get(coreId),
+    linkHostKey(coreId, keySha256) {
+      if (!isHerdrCoreId(coreId) || !isAdeaHostKeySha256(keySha256)) return
+      linkedHostKeys.set(coreId, keySha256)
+      persist()
+    },
 
     hostOf: (name) => entries.get(`ssh:${name}`)?.host,
 

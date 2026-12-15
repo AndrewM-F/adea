@@ -241,6 +241,8 @@ suite('ssh machines through Herdr Core', () => {
   }, 60_000)
 
   test('a machine that goes away is unreachable, and reconnects once it is back', async () => {
+    const coreId = (await machines.list())[0]?.coreId
+    expect(coreId).toMatch(/^[a-f0-9]{32}$/)
     await sshd.pause()
     // Core notices on its next use; a command fails typed.
     await expectCode(() => machines.exec('lab', { argv: ['true'] }), 'unreachable').catch(
@@ -260,12 +262,17 @@ suite('ssh machines through Herdr Core', () => {
       back = await machines.reconnect('lab')
     }
     expect(back.state).toBe('connected')
+    expect(back.coreId).toBe(coreId)
     expect((await machines.exec('lab', { argv: ['echo', 'again'] })).stdout).toBe('again\n')
   }, 60_000)
 
   test('a machine can be renamed and forgotten, and an unknown one is typed', async () => {
+    const coreId = (await machines.list())[0]?.coreId
+    expect(coreId).toMatch(/^[a-f0-9]{32}$/)
     const renamed = await machines.rename('lab', 'vps')
     expect(renamed.name).toBe('vps')
+    expect(renamed.coreId).toBe(coreId)
+    expect((await machines.list())[0]?.coreId).toBe(coreId)
     await expectCode(() => machines.exec('lab', { argv: ['true'] }), 'unknown_machine')
     await machines.remove('vps')
     expect(await machines.list()).toEqual([])
@@ -931,9 +938,9 @@ suite('password and passphrase prompts through Herdr Core', () => {
     identityFile: locked,
   })
 
-  async function question() {
+  async function question(source = askpass) {
     for (let attempt = 0; attempt < 300; attempt += 1) {
-      const waiting = askpass.pending()[0]
+      const waiting = source.pending()[0]
       if (waiting) return waiting
       await Bun.sleep(50)
     }
@@ -1011,31 +1018,41 @@ suite('password and passphrase prompts through Herdr Core', () => {
   }, 60_000)
 
   test('a cancelled question fails the dial as batch mode did, and asks again next time', async () => {
-    // Core holds one machine per host; drop it and the shared login so the next dial asks.
-    await machines.remove('locked')
-    const controlPath = askpass.sshOptions().find((option) => option.startsWith('ControlPath='))
-    expect(controlPath).toBeDefined()
-    spawnSync('ssh', [
-      '-o',
-      controlPath!,
-      '-O',
-      'exit',
-      '-p',
-      String(sshd.port),
-      `${sshd.user}@127.0.0.1`,
-    ])
-    const adding = machines.add(target('second'))
-    const first = await question()
-    askpass.answer(first.id, undefined)
-    const outcome = await adding.then(
-      (machine) => machine.state,
-      (error: unknown) => (error as MachineError).code
-    )
-    expect(outcome).not.toBe('connected')
-    await machines.remove('second').catch(() => undefined)
-    const again = machines.add(target('second'))
-    askpass.answer((await question()).id, PASSPHRASE)
-    expect(await again).toMatchObject({ name: 'second', state: 'connected' })
+    // This test must start without the preceding test's shared SSH login or cached key.
+    if ((await machines.list()).some((entry) => entry.name === 'locked'))
+      await machines.remove('locked')
+    const freshKey = join(work, 'cancelled-key')
+    const made = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', PASSPHRASE, '-f', freshKey])
+    expect(made.status).toBe(0)
+    writeFileSync(join(sshd.root, 'authorized_keys'), readFileSync(`${freshKey}.pub`))
+    const cancelled = createSshAskpass({
+      dir: join(work, 'cancel'),
+      session: 'adea-askpass-cancel-test',
+      runtime: process.execPath,
+      home: work,
+    })
+    const freshMachines = createMachines({
+      core: core.host,
+      knownHostsPath: knownHosts,
+      askpass: cancelled,
+    })
+    const retryTarget = { ...target('second'), identityFile: freshKey }
+    try {
+      const adding = freshMachines.add(retryTarget, { install: true })
+      const first = await question(cancelled)
+      cancelled.answer(first.id, undefined)
+      const outcome = await adding.then(
+        (machine) => machine.state,
+        (error: unknown) => (error as MachineError).code
+      )
+      expect(outcome).not.toBe('connected')
+      await freshMachines.remove('second').catch(() => undefined)
+      const again = freshMachines.add(retryTarget, { install: true })
+      cancelled.answer((await question(cancelled)).id, PASSPHRASE)
+      expect(await again).toMatchObject({ name: 'second', state: 'connected' })
+    } finally {
+      cancelled.close()
+    }
   }, 60_000)
 })
 

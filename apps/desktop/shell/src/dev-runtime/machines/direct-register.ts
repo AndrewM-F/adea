@@ -136,12 +136,11 @@ export function registerDirectMachinesRuntime(input: {
         } satisfies NearbyMachines
       const seen = input.lan.snapshot()
       // A machine paired already is marked by its code: seeing it again adds no second row.
-      const paired = new Map(
-        input.direct
-          .list()
-          .filter((machine) => machine.state !== 'revoked')
-          .map((machine) => [machine.machineCode, machine.id])
-      )
+      const paired = new Map<string, string | undefined>()
+      for (const machine of input.direct.list()) {
+        if (machine.state === 'revoked') continue
+        paired.set(machine.machineCode, paired.has(machine.machineCode) ? undefined : machine.id)
+      }
       return {
         ...seen,
         items: seen.items.map((item) => {

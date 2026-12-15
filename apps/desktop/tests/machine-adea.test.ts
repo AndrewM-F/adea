@@ -27,14 +27,24 @@ const AUTHORIZE = 'https://adea.dev/api/auth/desktop/authorize?state=s&nonce=n'
 const INVITE = formatDirectPairInvite({ code: 'ABCDE-FGHJK', addresses: ['100.64.0.2:7443'] })
 
 /** A fake Core: answers each exec by the adea subcommand (or the script) it runs. */
-function fakeMachines(answer: (run: Run, adea: readonly string[] | undefined) => Answer) {
+function fakeMachines(
+  answer: (run: Run, adea: readonly string[] | undefined) => Answer,
+  coreId?: () => string
+) {
   const runs: Run[] = []
   return {
     runs,
     machines: {
       async list() {
         return [
-          { name: 'box', hostname: 'box', state: 'connected', version: '1', temporary: false },
+          {
+            name: 'box',
+            hostname: 'box',
+            state: 'connected',
+            version: '1',
+            temporary: false,
+            ...(coreId ? { coreId: coreId() } : {}),
+          },
         ]
       },
       async exec(_name: string, run: Run) {
@@ -170,6 +180,36 @@ describe('setting Adea up on an SSH machine', () => {
     expect(paired).toEqual([`box ${INVITE}`])
     expect(pairAsks).toBe(2)
   })
+
+  test.each([false, true])(
+    'associates the direct key only when the Core stays the same (%s)',
+    async (substituted) => {
+      const original = 'a'.repeat(32)
+      const key = 'b'.repeat(64)
+      let core = original
+      const fake = fakeMachines(
+        (run, args) => {
+          if (!args?.includes('pair')) return linux(run, args) ?? {}
+          if (substituted) core = 'c'.repeat(32)
+          return { stdout: INVITE + '\n' }
+        },
+        () => core
+      )
+      const linked: string[][] = []
+      const adea = createMachineAdea({
+        machines: fake.machines,
+        pair: async () => ({ id: 'direct-1', adeaHostKeySha256: key }) as DirectMachine,
+        linkHostKey: (id, digest) => linked.push([id, digest]),
+      })
+      const requested = adea.setup({ machine: 'box', step: 'pair' })
+      if (substituted)
+        await expect(requested).rejects.toMatchObject({
+          message: 'The SSH host changed during pairing. Reconnect before pairing again.',
+        })
+      else await expect(requested).resolves.toMatchObject({ directId: 'direct-1' })
+      expect(linked).toEqual(substituted ? [] : [[original, key]])
+    }
+  )
 
   test('a bad return link is refused before anything runs there', async () => {
     const fake = fakeMachines((run, args) => linux(run, args) ?? {})
