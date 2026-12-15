@@ -337,10 +337,13 @@ test('a subscription made from an effect apply or onSettled outlives that scope 
 
 test('snapshot() is plain and already holds the writes of this tick', () => {
   workspaceStore.getState().setSelectedChannelId('channel-now')
+  workspaceStore.getState().setDraft('channel-now', 'same-tick draft')
   const now = workspaceStore.snapshot()
   // getState() still reads the committed value until the flush; the snapshot sees the write.
   expect(workspaceStore.getState().selectedChannelId).toBeNull()
   expect(now.selectedChannelId).toBe('channel-now')
+  expect(now.drafts).toEqual({ 'channel-now': 'same-tick draft' })
+  expect(workspaceStore.getState().drafts).toEqual({})
   flush()
   expect(workspaceStore.getState().selectedChannelId).toBe('channel-now')
 })
