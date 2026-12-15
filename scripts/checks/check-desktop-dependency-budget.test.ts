@@ -5,6 +5,7 @@ import {
   desktopDependencySignature,
   isDesktopBudgetMergeRequest,
   needsDesktopDependencyBudget,
+  runDesktopDependencyBudget,
 } from './check-desktop-dependency-budget.ts'
 
 function fixture(
@@ -106,4 +107,60 @@ test('only selects ordinary ready same-project Adea merge requests', () => {
   ]) {
     expect(isDesktopBudgetMergeRequest({ ...env, ...override })).toBe(false)
   }
+})
+
+test('the gate binds the installed checkout before skipping and propagates a hosted build failure', () => {
+  const base = 'a'.repeat(40)
+  const head = 'b'.repeat(40)
+  const env = {
+    CI_PIPELINE_SOURCE: 'merge_request_event',
+    CI_MERGE_REQUEST_EVENT_TYPE: 'detached',
+    CI_PROJECT_ID: '88672280',
+    CI_MERGE_REQUEST_SOURCE_PROJECT_ID: '88672280',
+    CI_MERGE_REQUEST_PROJECT_ID: '88672280',
+    CI_DEFAULT_BRANCH: 'main',
+    CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
+    CI_COMMIT_SHA: head,
+    CI_MERGE_REQUEST_DIFF_BASE_SHA: base,
+  }
+  const reads: string[][] = []
+  const builds: string[] = []
+  const logs: string[] = []
+  let checkout = head
+  let next = fixture(undefined, undefined, '9.0.0')
+  const ports = {
+    readGit(args: string[]) {
+      reads.push(args)
+      if (args[0] === 'rev-parse') return checkout
+      if (args[1] === `${base}:bun.lock`) return fixture()
+      if (args[1] === `${head}:bun.lock`) return next
+      throw new Error('unexpected file read')
+    },
+    changedPaths: () => ['bun.lock'],
+    build(buildEnv: Readonly<Record<string, string | undefined>>) {
+      builds.push(buildEnv.ADEA_DESKTOP_RELEASE_BUILD ?? '')
+      return 37
+    },
+    log: (message: string) => {
+      logs.push(message)
+    },
+  }
+  expect(runDesktopDependencyBudget({ ...env, CI_MERGE_REQUEST_DRAFT: 'true' }, ports)).toBe(0)
+  expect(reads).toEqual([])
+  expect(runDesktopDependencyBudget(env, ports)).toBe(0)
+  expect(reads).toEqual([
+    ['rev-parse', 'HEAD'],
+    ['show', `${base}:bun.lock`],
+    ['show', `${head}:bun.lock`],
+  ])
+  expect(builds).toEqual([])
+  expect(logs).toEqual(['Desktop dependency budget: no UI or Lucide resolution changes.'])
+
+  next = fixture(undefined, '1.88.0')
+  expect(runDesktopDependencyBudget(env, ports)).toBe(37)
+  checkout = 'c'.repeat(40)
+  reads.length = 0
+  expect(runDesktopDependencyBudget(env, ports)).toBe(37)
+  expect(reads).toEqual([['rev-parse', 'HEAD']])
+  expect(builds).toEqual(['true', 'true'])
 })

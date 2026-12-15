@@ -50,9 +50,9 @@ export function buildCloudflareEffect({
 }
 export const buildCloudflare = (options: CloudflareBuildOptions = {}) =>
   runHostEffect(buildCloudflareEffect(options), options.signal)
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await runHostMain(
-    buildCloudflareEffect().pipe(
+export const runCloudflareBuildMain = (options?: CloudflareBuildOptions) =>
+  runHostMain(
+    buildCloudflareEffect(options).pipe(
       Effect.flatMap((code) =>
         hostSync(() => {
           process.exitCode = code
@@ -60,4 +60,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       )
     )
   )
-}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await runCloudflareBuildMain()

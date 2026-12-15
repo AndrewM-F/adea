@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
+import { buildSimHost } from './build-sim-host.ts'
 
 test('dedicated Worker builds for workerd and Wrangler and fails closed without bindings', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sim-host-build-'))
@@ -104,3 +105,20 @@ test('dedicated Worker builds for workerd and Wrangler and fails closed without 
   // A build, a workerd start and a Wrangler dry run (itself allowed 30 seconds): Bun's 5-second
   // default is shorter than the work, so a loaded machine timed the case out before it finished.
 }, 60_000)
+
+
+test('the host build links the emitted frame and rejects a missing output directory', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-host-build-'))
+  try {
+    const out = join(dir, 'dist-sim-host')
+    await expect(buildSimHost(undefined)).rejects.toThrow('Pass an output directory')
+    await buildSimHost(out)
+    const worker = await import(pathToFileURL(join(out, 'sim-host-deployment.js')).href)
+    const response = await worker.default.fetch(new Request('https://sim.example/frame'), {})
+    expect(response.status).toBe(503)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    expect(await response.json()).toEqual({ error: 'not_configured' })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 30_000)
