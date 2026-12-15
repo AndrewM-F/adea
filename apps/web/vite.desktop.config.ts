@@ -21,6 +21,7 @@ import {
   trimZodLocales,
 } from './start/client-bundle.ts'
 import { PUBLIC_ENV_NAMES } from './start/client-policy.ts'
+import { lucideIconData } from './start/lucide-icon-data.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
 import { themeStylesheets } from './start/theme-stylesheets.ts'
@@ -222,6 +223,8 @@ export default defineConfig(({ command, mode }) => {
       }),
       // The workspace route mounts inside `ClientOnly`, so its modules compile without
       // the hydration helpers, as in the web build (start/solid-compile.ts).
+      // Lucide icons as data drawn by one shared component (start/lucide-icon-data.ts).
+      lucideIconData(),
       ...solidPlugins(),
       trimZodLocales(),
       betterAuthBrowserEnv(),

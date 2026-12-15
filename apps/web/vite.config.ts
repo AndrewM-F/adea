@@ -13,6 +13,7 @@ import { PUBLIC_ENV_NAMES } from './start/client-policy.ts'
 import { publicFontAssetDirectories } from './start/public-font-assets.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { lucideDevShimCheck } from './start/lucide-dev-shim-check.ts'
+import { lucideIconData } from './start/lucide-icon-data.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
 import { themeStylesheets } from './start/theme-stylesheets.ts'
 
@@ -181,6 +182,8 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
         : {}),
     }),
     tanstackStart({ srcDirectory: './src/start' }),
+    // Lucide icons as data drawn by one shared component (start/lucide-icon-data.ts).
+    lucideIconData(),
     ...solidPlugins(),
     trimZodLocales(),
     betterAuthBrowserEnv(),
