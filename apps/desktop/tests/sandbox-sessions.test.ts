@@ -4,6 +4,8 @@
 // with its restart action, `dev.sandbox.*`, and the guest bridge's Files, search and Source
 // control reads answered from the guest as valid replies of the reads they stand for.
 import { afterAll, describe, expect, test } from 'bun:test'
+import { realpathSync, symlinkSync } from 'node:fs'
+import { join } from 'node:path'
 
 import {
   decodeDevReply,
@@ -427,6 +429,30 @@ describe('the guest bridge', () => {
     expect(diffRead.args).toEqual([base, 'README', ''])
   })
 
+  test('directory links cannot take a file query outside its guest checkout', async () => {
+    const checkout = realpathSync(repo().base)
+    const sibling = realpathSync(repo().base)
+    symlinkSync(sibling, join(checkout, 'sibling'), 'dir')
+    const run = async (script: string, args: readonly string[] = []) => {
+      const result = Bun.spawnSync(['/bin/sh', '-c', script, 'guest-read', checkout, ...args])
+      return {
+        exitCode: result.exitCode,
+        stdout: result.stdout.toString(),
+        stderr: result.stderr.toString(),
+      }
+    }
+    await expect(
+      answerGuestRead(run, { operation: 'dev.files.list', worktreeId: WORKTREE, path: 'sibling' })
+    ).rejects.toMatchObject({ code: 'path_escape' })
+    await expect(
+      answerGuestRead(run, {
+        operation: 'dev.files.stat',
+        worktreeId: WORKTREE,
+        path: 'sibling/README',
+      })
+    ).rejects.toMatchObject({ code: 'path_escape' })
+  })
+
   test('paths outside the session folder and foreign cursors are refused before the guest runs', async () => {
     expect(() => guestRelativePath('../etc')).toThrow()
     expect(() => guestRelativePath('/etc')).toThrow()
@@ -468,10 +494,17 @@ describe('dev.sandbox.*', () => {
     await expect(call('dev.sandbox.status', { runtimeSessionId: 'other' })).rejects.toMatchObject({
       code: 'not_found',
     })
+    const { generation } = await sessions.status('session-1')
+    const request = { runtimeSessionId: 'session-1', read: 'dev.git.status', worktreeId: WORKTREE }
+    await expect(
+      call('dev.sandbox.guest', { ...request, worktreeId: 'other-checkout' })
+    ).rejects.toMatchObject({ code: 'identity_mismatch' })
+    await expect(
+      call('dev.sandbox.guest', { ...request, expectedGeneration: generation + 1 })
+    ).rejects.toMatchObject({ code: 'stale_generation' })
     const guest = (await call('dev.sandbox.guest', {
-      runtimeSessionId: 'session-1',
-      read: 'dev.git.status',
-      worktreeId: WORKTREE,
+      ...request,
+      expectedGeneration: generation,
     })) as { operation: string }
     expect(guest.operation).toBe('dev.git.status')
     await expect(

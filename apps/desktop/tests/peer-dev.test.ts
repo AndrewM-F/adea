@@ -744,6 +744,43 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     })
   })
 
+  test('admits a paired guest read only with the generation the controller observed', async () => {
+    const commands: DevCommand[] = []
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'Server B',
+      dispatch: async (command) => {
+        commands.push(command)
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value: {},
+          observedAt: new Date().toISOString(),
+        }
+      },
+    })
+    const body = {
+      runtimeSessionId: 'sandbox-session',
+      worktreeId: 'checkout',
+      read: 'dev.files.list',
+    }
+    expect(await host({ v: 1, operation: 'dev.sandbox.guest', body }, caller)).toMatchObject({
+      status: 200,
+      body: { ok: false, error: { code: 'stale_generation' } },
+    })
+    expect(commands).toHaveLength(0)
+    const pinned = { ...body, expectedGeneration: 6 }
+    expect(
+      await host({ v: 1, operation: 'dev.sandbox.guest', body: pinned }, caller)
+    ).toMatchObject({
+      body: { ok: true },
+    })
+    expect(commands).toHaveLength(1)
+    expect(commands[0]!.body).toEqual(pinned)
+  })
+
   test('harness discovery and installs run in this machine’s scope; bindings stay here', async () => {
     const commands: DevCommand[] = []
     const host = createPeerDevRuntimeHost({

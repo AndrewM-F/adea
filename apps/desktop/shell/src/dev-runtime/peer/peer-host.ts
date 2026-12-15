@@ -438,6 +438,12 @@ export function createPeerDevRuntimeHost(input: {
       input.peerGitCheckoutAllowed?.(request.body.worktreeId) === false
     )
       return devRefusal(request, 'path_denied', 'The checkout overlaps private server data.')
+    if (request.operation === 'dev.sandbox.guest' && request.body.expectedGeneration === undefined)
+      return devRefusal(
+        request,
+        'stale_generation',
+        'Refresh the Sandbox session with a current Adea client.'
+      )
     const sessionResourceRead = isPeerSessionResourceRead(request.operation)
     if (sessionResourceRead) {
       const id = request.body.runtimeSessionId

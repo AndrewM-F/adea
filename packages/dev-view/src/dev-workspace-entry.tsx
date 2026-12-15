@@ -3518,6 +3518,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     const [guestContext, setGuestContext] =
                       createCurrentSignal<SessionExecutionContext>()
                     const resolver = createSessionContextResolver(setGuestContext)
+                    const [guestEpoch, setGuestEpoch] = createCurrentSignal(0)
+                    let lastStaleGuest: string | undefined
                     onCleanup(() => resolver.dispose())
                     const authority = (): SessionRoutingAuthority => ({
                       runtimeHostId: deviceFolderHostId(initial.scope.runtimeNodeId),
@@ -3529,12 +3531,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         session: peer().session,
                         projectId: peer().projectId,
                         canRead: inSandbox() && peer().access === 'full',
+                        epoch: guestEpoch(),
                       }),
-                      ({ session, projectId, canRead }) => {
+                      ({ session, projectId, canRead, epoch }) => {
                         resolver.select(
                           canRead
                             ? {
-                                key: `${session.id}\u0000${session.generation}\u0000${session.state}`,
+                                key: `${session.id}\u0000${session.generation}\u0000${session.state}\u0000${epoch}`,
                                 sessionId: session.id,
                                 resolve: () =>
                                   readSessionExecutionContext(
@@ -3560,8 +3563,27 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       execute: (command) => {
                         if (!inSandbox() || command.operation === 'dev.worktree.list')
                           return hostRuntime.execute(command)
-                        if (isSandboxGuestOperation(command.operation))
-                          return guest.reply(command, initial.session.id)
+                        const context = guestContext()
+                        if (
+                          isSandboxGuestOperation(command.operation) &&
+                          context?.state === 'ready'
+                        )
+                          return guest
+                            .reply(command, context.sessionId, context.generation)
+                            .then((reply) => {
+                              const key = `${context.sessionId}\u0000${context.generation}`
+                              if (
+                                !reply.ok &&
+                                reply.error.code === 'stale_generation' &&
+                                lastStaleGuest !== key &&
+                                selectedPeer()?.leafId === leafId &&
+                                guestContext() === context
+                              ) {
+                                lastStaleGuest = key
+                                setGuestEpoch((epoch) => epoch + 1)
+                              }
+                              return reply
+                            })
                         return Promise.resolve({
                           schemaVersion: 1,
                           operation: command.operation,

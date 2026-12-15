@@ -231,17 +231,23 @@ export function createRuntimeGuestBridge(
   runtime: Execute,
   scope: () => Scope | undefined
 ): SandboxGuestBridge &
-  Readonly<{ reply(command: DevCommand, sessionId: string): Promise<DevReply> }> {
+  Readonly<{
+    reply(command: DevCommand, sessionId: string, generation: number): Promise<DevReply>
+  }> {
   function send(
     activeScope: Scope,
     sessionId: string,
     operation: SandboxGuestOperation,
-    body: Readonly<Record<string, unknown>>
+    body: Readonly<Record<string, unknown>>,
+    expectedGeneration?: number
   ): Promise<DevReply> {
     return runtime.execute(
       buildDevCommandFromMetadata(devOperationMetadataFor_dev_sandbox_guest, {
         scope: activeScope,
-        body: guestBody(sessionId, operation, body),
+        body: {
+          ...guestBody(sessionId, operation, body),
+          ...pick('expectedGeneration', expectedGeneration),
+        },
       })
     )
   }
@@ -263,14 +269,15 @@ export function createRuntimeGuestBridge(
       return (answer.value as { value: T }).value
     },
     /** A Dev read for the session, answered from the guest as that read's own reply. */
-    async reply(command, sessionId) {
+    async reply(command, sessionId, generation) {
       const operation = command.operation
       if (!isSandboxGuestOperation(operation)) throw new Error('Unavailable in Sandbox')
       const answer = await send(
         scope() ?? command.scope,
         sessionId,
         operation,
-        command.body as Record<string, unknown>
+        command.body as Record<string, unknown>,
+        generation
       )
       if (!answer.ok) return { ...answer, operation, requestId: command.requestId }
       return {
