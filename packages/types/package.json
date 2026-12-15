@@ -101,6 +101,11 @@
       "development": "./src/peer-dev.ts",
       "import": "./dist/peer-dev.js"
     },
+    "./dev-runtime-prerequisites": {
+      "types": "./dist/dev-runtime-prerequisites.d.ts",
+      "development": "./src/dev-runtime-prerequisites.ts",
+      "import": "./dist/dev-runtime-prerequisites.js"
+    },
     "./dev-runtime-terminal": {
       "types": "./dist/dev-runtime-terminal.d.ts",
       "development": "./src/dev-runtime-terminal.ts",

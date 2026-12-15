@@ -127,7 +127,7 @@ export async function startPeerSession(
         return { ok: false, message: 'The machine returned the status of a different session.' }
       if (report.state !== 'ready') {
         if (report.state === 'failed') {
-          const { discardFailedSession } = await import('../sidebar/dev-nav-actions')
+          const { discardFailedSession } = await import('../sidebar/runtime-actions')
           await discardFailedSession(runtime, scope, session)
         }
         return { ok: false, message: sandboxReportLine(report) }
