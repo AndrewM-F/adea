@@ -203,6 +203,7 @@ export type DevNavPeerSession = Readonly<{
   title: string
   repoId: string
   worktreeId: string
+  executionMode?: 'local' | 'worktree' | 'sandbox'
   terminalId?: string
   state: 'preparing' | 'ready' | 'active' | 'disconnected' | 'completed' | 'failed' | 'cancelled'
   generation: number

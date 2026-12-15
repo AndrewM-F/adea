@@ -59,6 +59,8 @@ export type CodeEditorProps = Readonly<{
   relativePath: string
   /** The identity the file had when it was opened (the first CAS pin). */
   identity: FileIdentity
+  /** The host only offers a bounded file preview in this surface. */
+  readOnly?: boolean
   /** Shows a close button; the tabbed editor closes from its tab instead. */
   onClose?(): void
   /** Reports unsaved edits, so the tab can mark them and pin itself. */
@@ -259,7 +261,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       setStatus('loading')
       const size = Number(identity.size)
       const read =
-        size > CONTROL_INLINE_MAX && size <= FILE_STREAM_MAX
+        size > CONTROL_INLINE_MAX && size <= FILE_STREAM_MAX && !props.readOnly
           ? await streamOpen(identity)
           : await onFile<FileReadReply>('dev.files.read')
       if (!current()) return
@@ -283,8 +285,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         return
       }
       const readiness = editingReadiness(read)
-      if (!readiness.editable) {
-        setReadOnlyReason(readiness.reason)
+      if (!readiness.editable || props.readOnly) {
+        setReadOnlyReason(readiness.editable ? 'file preview' : readiness.reason)
         setPreviewText(new TextDecoder('utf-8', { fatal: false }).decode(read.bytes))
         setStatus('ready')
         return
@@ -388,6 +390,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   }
 
   async function save(): Promise<void> {
+    if (props.readOnly) return
     const currentDocument = document()
     const handle = mirror()
     const scope = props.runtime.preferenceScope?.()

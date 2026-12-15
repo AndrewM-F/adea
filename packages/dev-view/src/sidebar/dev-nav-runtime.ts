@@ -418,7 +418,7 @@ function peerProjectName(project: Record<string, unknown>, id: string): string {
 
 function peerSession(value: unknown): DevNavPeerSession | undefined {
   if (!isRecord(value) || value.archived === true) return undefined
-  const { id, repoId, worktreeId, lifecycle, generation } = value
+  const { id, repoId, worktreeId, lifecycle, generation, executionMode } = value
   if (
     typeof id !== 'string' ||
     typeof repoId !== 'string' ||
@@ -436,6 +436,9 @@ function peerSession(value: unknown): DevNavPeerSession | undefined {
         : `Session ${id.slice(0, 8)}`,
     repoId,
     worktreeId,
+    ...(executionMode === 'local' || executionMode === 'worktree' || executionMode === 'sandbox'
+      ? { executionMode }
+      : {}),
     ...(typeof value.terminalId === 'string' ? { terminalId: value.terminalId } : {}),
     state: lifecycle as DevNavPeerSession['state'],
     generation,

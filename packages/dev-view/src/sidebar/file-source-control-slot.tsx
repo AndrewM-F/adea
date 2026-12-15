@@ -90,6 +90,8 @@ export function FileSourceControlSlot(props: {
   panes: readonly DevUtilityPreference[]
   visiblePane: DevUtilityPreference | undefined
   runtime: DevRuntimeService
+  manageFileEntries?: boolean
+  splitEditor?: boolean
   runtimeSessionId: string | undefined
   /**
    * The selected session's own worktree, so the Files and Source Control
@@ -140,9 +142,9 @@ export function FileSourceControlSlot(props: {
    */
   parts: FileSourceControlParts
   /** Files opened recently in the session's worktree, newest first. */
-  recentPaths: readonly string[]
-  registerQuickOpen(open: () => void): () => void
-  onAddToAgent(relativePath: string): boolean
+  recentPaths?: readonly string[]
+  registerQuickOpen?(open: () => void): () => void
+  onAddToAgent?(relativePath: string): boolean
 }) {
   const visibleItem = () =>
     props.visiblePane ? utilityPaneById.get(props.visiblePane.pane) : undefined
@@ -250,6 +252,8 @@ export function FileSourceControlSlot(props: {
       return runtimeReady() ? (
         <props.parts.FilesPane
           runtime={props.runtime}
+          manageEntries={props.manageFileEntries}
+          splitEditor={props.splitEditor}
           sessionScoped={sessionScoped()}
           worktreeId={props.sessionWorktreeId}
           openPath={props.openPath}
