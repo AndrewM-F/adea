@@ -5243,6 +5243,12 @@ Reconnect can also check the advertised addresses. It saves a new address only
 after verifying a keyring against the same pinned primary key and keeps the
 existing pairing and session keys.
 
+The direct client keeps one request slot per machine available for control
+operations or a short echo read on the terminal that last received input.
+Other output reads take turns while they wait for bytes. The waiting queue is
+bounded per machine. A full queue returns a busy refusal before sending the
+request.
+
 A machine this app paired directly (above) runs Dev work for it when its grant allows (adea#315,
 `dev-runtime/machines/peer-register.ts`). The work, its folders, sessions and terminals stay on that
 machine; this app only sends sealed requests and reads the answers (`dev.peer.*`, all in this app's
