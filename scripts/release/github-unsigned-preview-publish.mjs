@@ -1,9 +1,11 @@
-// The unsigned GitHub preview route. Never use Daily publication or stable discovery. It carries
-// no time window: the daily release is authorized by fleet qualification of its exact commit.
+// The unsigned GitHub preview route. It never touches stable discovery. It carries no time window:
+// the daily release is authorized by fleet qualification of its exact commit. After the GitHub
+// publication it moves the adea.dev Daily feed (github-daily-feed.mjs).
 import { createHash, createPrivateKey } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { advanceGithubDaily, publicFeed, r2Store } from './github-daily-feed.mjs'
 
 const repo = 'AndrewM-F/adea'
 const policy = 'github-unsigned-preview'
@@ -483,6 +485,16 @@ async function main() {
       },
     })
     console.log(JSON.stringify({ policy, tag: context.tag, sourceSha: context.source, ...receipt }))
+    // The protected publication is the qualified Daily: point adea.dev at it.
+    await advanceGithubDaily({
+      app: 'adea',
+      tag: context.tag,
+      sourceSha: context.source,
+      publishedAt: new Date(context.createdAt).toISOString(),
+      assets: prepared.assets,
+      store: r2Store(process.env),
+      readPublic: publicFeed(),
+    })
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
