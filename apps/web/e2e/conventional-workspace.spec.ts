@@ -2224,6 +2224,11 @@ test('navigates direct, group, and thread surfaces', async ({ page }) => {
       .getByRole('group', { name: 'Agents your next message addresses' })
       .getByRole('button', { name: 'Research Agent · Work' })
   ).toBeVisible()
+  await expect(
+    page.getByText('Agents only answer when addressed. Pick them here or type @ and a name.', {
+      exact: true,
+    })
+  ).toBeVisible()
   await expect(page).toHaveScreenshot('workspace-group.png', { animations: 'disabled' })
 
   await openProjectConversation(page, 'Product')
