@@ -16,6 +16,7 @@ import {
   type DevErrorCode,
   type DevOperation,
   type DevReply,
+  type FileReadResult,
   type Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import {
@@ -24,6 +25,7 @@ import {
 } from '../../../../../../packages/types/src/machine-host'
 import {
   PEER_DEV_MAX_ENVELOPE,
+  PEER_FILE_MAX_READ_BYTES,
   PEER_TERMINAL_MAX_WRITE_BYTES,
   isPeerRepositoryRead,
   peerJsonBytes,
@@ -426,11 +428,19 @@ export function createPeerDevRuntimeHost(input: {
       input.peerGitCheckoutAllowed?.(request.body.worktreeId) === false
     )
       return devRefusal(request, 'path_denied', 'The checkout overlaps private server data.')
-    let reply = await reachFilter(
-      request,
-      caller,
-      await input.dispatch(peerCommand(input.scope, request, now()))
-    )
+    let command = peerCommand(input.scope, request, now())
+    if (request.operation === 'dev.files.read') {
+      const length = request.body.length
+      if (typeof length === 'number' && length > PEER_FILE_MAX_READ_BYTES)
+        return devRefusal(request, 'limit_exceeded', 'Request a file window of at most 96 KiB.')
+      if (length === undefined)
+        command = { ...command, body: { ...request.body, length: PEER_FILE_MAX_READ_BYTES } }
+    }
+    let reply = await reachFilter(request, caller, await input.dispatch(command))
+    if (reply.ok && request.operation === 'dev.files.read') {
+      const value = reply.value as FileReadResult
+      reply = { ...reply, value: { ...value, bytes: Buffer.from(value.bytes).toString('base64') } }
+    }
     if (
       reply.ok &&
       isPeerRepositoryRead(request.operation) &&

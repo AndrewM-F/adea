@@ -93,6 +93,51 @@ describe('commands for machines this app controls', () => {
     expect(exec.body).toMatchObject({ machineId: 'm1', peerOperation: 'dev.session.list' })
   })
 
+  test('restores paired file windows as byte arrays and refuses malformed bytes', async () => {
+    const host = shell(() => [machine('live')])
+    const worktreeId = crypto.randomUUID()
+    const identity = { mtimeNs: '1', size: '3' }
+    const path = { worktreeId, rootIdentity: identity, relativePath: 'data.bin' }
+    const observedAt = new Date().toISOString()
+    let bytes = 'AP9B'
+    const router = createPeerRouter({
+      self: () => SELF,
+      execute: (command) =>
+        command.operation === 'dev.peer.exec'
+          ? Promise.resolve(
+              ok(command, {
+                entry: { path, identity, kind: 'file', size: '3', observedAt },
+                offset: '0',
+                bytes,
+                eof: true,
+                eol: 'none',
+                encoding: 'binary',
+              })
+            )
+          : host.execute(command),
+    })
+    const command = buildDevCommand({
+      operation: 'dev.files.read',
+      scope: PEER,
+      resource: { kind: 'workspace_root', id: worktreeId, generation: 1 },
+      body: { worktreeId, path },
+    })
+    expect(await router.execute(command)).toMatchObject({
+      ok: true,
+      value: { bytes: new Uint8Array([0, 255, 65]), eof: true },
+    })
+    bytes = ''
+    expect(await router.execute(command)).toMatchObject({
+      ok: true,
+      value: { bytes: new Uint8Array(), eof: true },
+    })
+    bytes = 'AP9'
+    expect(await router.execute(command)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_state', retryable: false },
+    })
+  })
+
   test('a harness install for a controlled machine runs there, never here (#332)', async () => {
     const host = shell(() => [machine('live')])
     const router = createPeerRouter({ execute: host.execute, self: () => SELF })

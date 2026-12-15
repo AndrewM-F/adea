@@ -36,6 +36,8 @@ export const PEER_DEV_OCTY_RELAY_SCHEMA_VERSION = 3
 export const PEER_DEV_MAX_ENVELOPE = 256 * 1024
 /** The most bytes one request's JSON body may have once opened. */
 export const PEER_DEV_MAX_BODY_BYTES = 64 * 1024
+/** A file read window that fits in a sealed envelope after base64 encoding. */
+export const PEER_FILE_MAX_READ_BYTES = 96 * 1024
 /** The most terminal input bytes one write carries. */
 export const PEER_TERMINAL_MAX_WRITE_BYTES = 16 * 1024
 /** The most terminal output bytes one read returns. */
@@ -56,6 +58,7 @@ export type PeerAccess = 'full' | 'view'
  * sessions and projects remains available under a view grant. */
 const PEER_REPOSITORY_READ_OPERATIONS = {
   'dev.files.stat': 'operate',
+  'dev.files.read': 'operate',
   'dev.files.list': 'operate',
   'dev.files.find': 'operate',
   'dev.files.search': 'operate',
