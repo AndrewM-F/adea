@@ -54,14 +54,9 @@ function end(pump: Pump): bigint {
   return pump.start + BigInt(pump.held)
 }
 
-function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
-  const out = new Uint8Array(length)
-  let at = 0
-  for (const chunk of chunks) {
-    out.set(chunk, at)
-    at += chunk.byteLength
-  }
-  return out
+function lost(from: bigint): PeerTerminalChunk {
+  const sequence = from.toString()
+  return { sequence, nextSequence: sequence, data: '', closed: 'lost' }
 }
 
 export function createPeerTerminalPump(input: {
@@ -113,13 +108,16 @@ export function createPeerTerminalPump(input: {
       generation,
       onData: (bytes) => {
         if (pumps.get(key(peerId, terminalId)) !== pump || bytes.byteLength === 0) return
-        pump.chunks.push(bytes.slice())
-        pump.held += bytes.byteLength
-        while (pump.held > WINDOW_BYTES && pump.chunks.length > 1) {
+        const skipped = Math.max(0, bytes.byteLength - WINDOW_BYTES)
+        const retained = bytes.subarray(skipped)
+        while (pump.held + retained.byteLength > WINDOW_BYTES) {
           const first = pump.chunks.shift()!
           pump.held -= first.byteLength
           pump.start += BigInt(first.byteLength)
         }
+        pump.start += BigInt(skipped)
+        pump.chunks.push(retained.slice())
+        pump.held += retained.byteLength
         for (const wake of pump.waiters) wake()
       },
       onClose: (reason) => {
@@ -148,12 +146,20 @@ export function createPeerTerminalPump(input: {
       }))
 
   const take = (pump: Pump, from: bigint): PeerTerminalChunk => {
-    const offset = Number(from - pump.start)
-    const all = concat(pump.chunks, pump.held)
-    const bytes = all.subarray(
-      offset,
-      Math.min(all.byteLength, offset + PEER_TERMINAL_MAX_READ_BYTES)
-    )
+    let offset = Number(from - pump.start)
+    const bytes = new Uint8Array(Math.min(pump.held - offset, PEER_TERMINAL_MAX_READ_BYTES))
+    let written = 0
+    for (const chunk of pump.chunks) {
+      if (written === bytes.byteLength) break
+      if (offset >= chunk.byteLength) {
+        offset -= chunk.byteLength
+        continue
+      }
+      const part = chunk.subarray(offset, offset + bytes.byteLength - written)
+      bytes.set(part, written)
+      written += part.byteLength
+      offset = 0
+    }
     return {
       sequence: from.toString(),
       nextSequence: (from + BigInt(bytes.byteLength)).toString(),
@@ -182,25 +188,26 @@ export function createPeerTerminalPump(input: {
         (pump.closed === 'lost' && request.from >= end(pump))
       )
         pump = start(request.peerId, request.terminalId, request.generation, request.from)
-      pump.usedAt = now()
       const waitMs = Math.max(0, Math.min(request.waitMs ?? 0, PEER_TERMINAL_MAX_WAIT_MS))
-      // Output, an end or a failed attach wakes the wait early.
-      if (request.from >= end(pump) && !pump.closed && waitMs > 0) await wait(waitMs, pump.waiters)
-      try {
-        await pump.viewer
-      } catch (error) {
-        drop(pump)
-        throw error
-      }
-      // Detached while it waited (its grant ended): nothing it held is handed out.
-      if (pumps.get(key(request.peerId, request.terminalId)) !== pump)
-        return {
-          sequence: request.from.toString(),
-          nextSequence: request.from.toString(),
-          data: '',
-          closed: 'lost',
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        pump.usedAt = now()
+        // Output, an end or a failed attach wakes the wait early.
+        if (request.from >= end(pump) && !pump.closed && waitMs > 0 && attempt === 0)
+          await wait(waitMs, pump.waiters)
+        try {
+          await pump.viewer
+        } catch (error) {
+          drop(pump)
+          throw error
         }
-      return take(pump, request.from)
+        // A detached peer receives none of the viewer's buffered output.
+        if (pumps.get(key(request.peerId, request.terminalId)) !== pump) return lost(request.from)
+        if (request.from >= pump.start) return take(pump, request.from)
+        // A burst can evict the cursor while this read waits. Core's next viewer repaints.
+        if (attempt === 0)
+          pump = start(request.peerId, request.terminalId, request.generation, request.from)
+      }
+      return lost(request.from)
     },
 
     /** Sends keystrokes through this peer's viewer, opening one when it has none. */
@@ -215,6 +222,8 @@ export function createPeerTerminalPump(input: {
         pump = start(request.peerId, request.terminalId, request.generation, 0n)
       pump.usedAt = now()
       const viewer = await pump.viewer!
+      if (pumps.get(key(request.peerId, request.terminalId)) !== pump || pump.closed)
+        throw new PeerTerminalError('invalid_state', 'terminal viewer detached before input')
       await viewer.write(request.bytes)
     },
 

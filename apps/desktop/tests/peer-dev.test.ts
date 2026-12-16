@@ -1469,6 +1469,78 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     expect(Buffer.from(again.data, 'base64').toString()).not.toContain('secret')
   })
 
+  test('repaints an evicted cursor even when the output burst arrives during a read', async () => {
+    const encode = (text: string) => new TextEncoder().encode(text)
+    let emit: (bytes: Uint8Array) => void = () => {}
+    let attached = 0
+    const pump = createPeerTerminalPump({
+      open: async ({ onData }) => {
+        emit = onData
+        if (++attached === 2) {
+          onData(encode('screen '))
+          onData(encode('repaint'))
+        }
+        return { write: async () => undefined, detach: () => {} }
+      },
+    })
+    const terminal = { peerId: 'a', terminalId: 't', generation: 1 }
+    const waiting = pump.read({ ...terminal, from: 0n, waitMs: 1_500 })
+    emit(new Uint8Array(1024 * 1024).fill(120))
+    emit(encode('burst tail'))
+    const repainted = await waiting
+
+    expect(attached).toBe(2)
+    expect(repainted.sequence).toBe('0')
+    expect(repainted.nextSequence).toBe('14')
+    expect(Buffer.from(repainted.data, 'base64').toString()).toBe('screen repaint')
+    const middle = await pump.read({ ...terminal, from: 4n })
+    expect(Buffer.from(middle.data, 'base64').toString()).toBe('en repaint')
+  })
+
+  test('a single oversized output emission cannot keep bytes outside the replay window', async () => {
+    let emit: (bytes: Uint8Array) => void = () => {}
+    let attached = 0
+    const pump = createPeerTerminalPump({
+      open: async ({ onData }) => {
+        emit = onData
+        if (++attached === 2) onData(new TextEncoder().encode('repaint'))
+        return { write: async () => undefined, detach: () => {} }
+      },
+    })
+    const request = { peerId: 'a', terminalId: 't', generation: 1, from: 0n }
+    await pump.read(request)
+    emit(new Uint8Array(2 * 1024 * 1024))
+    const result = await pump.read(request)
+    expect(attached).toBe(2)
+    expect(Buffer.from(result.data, 'base64').toString()).toBe('repaint')
+  })
+
+  test('input waiting on a viewer cannot write after its peer is detached', async () => {
+    const ready = Promise.withResolvers<void>()
+    let written = 0
+    let detached = 0
+    const pump = createPeerTerminalPump({
+      open: async () => {
+        await ready.promise
+        return {
+          write: async () => void (written += 1),
+          detach: () => void (detached += 1),
+        }
+      },
+    })
+    const input = pump.write({
+      peerId: 'a',
+      terminalId: 't',
+      generation: 1,
+      bytes: new Uint8Array([42]),
+    })
+    pump.detach('a')
+    ready.resolve()
+    await expect(input).rejects.toMatchObject({ code: 'invalid_state' })
+    expect(written).toBe(0)
+    expect(detached).toBe(1)
+  })
+
   test('caps the viewers one machine may hold', async () => {
     const pump = createPeerTerminalPump({
       open: async () => ({ write: async () => undefined, detach: () => {} }),
