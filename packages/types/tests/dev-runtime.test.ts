@@ -167,7 +167,16 @@ describe('Dev Runtime operation registry', () => {
     // removePreview and remove.
     // Paired worktree watching adds dev.git.watch.
     // Paired Sandbox sessions add dev.sandbox.saveFile and gitIndex.
-    expect(devOperations).toHaveLength(352)
+    // Direct placement and preview add four peer operations.
+    expect(devOperations).toHaveLength(356)
+    expect(devOperations).toEqual(
+      expect.arrayContaining([
+        'dev.peer.placementPlan',
+        'dev.peer.placementStart',
+        'dev.peer.previewOpen',
+        'dev.peer.previewClose',
+      ])
+    )
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
