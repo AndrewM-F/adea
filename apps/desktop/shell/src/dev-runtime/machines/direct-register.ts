@@ -60,6 +60,7 @@ export function registerDirectMachinesRuntime(input: {
   /** ADEA machines advertising on the LAN (adea#331); without it nearby reads as unavailable. */
   lan?: LanBrowser
   now?: () => number
+  outboundOnly?: boolean
 }): readonly DevOperation[] {
   const now = input.now ?? Date.now
   const { meta } = input
@@ -89,6 +90,12 @@ export function registerDirectMachinesRuntime(input: {
     'dev.machine.directPair': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.directPair'].request(command.body)
+      if (
+        input.outboundOnly &&
+        body.direction !== undefined &&
+        body.direction !== 'this-controls-it'
+      )
+        throw devError('capability_unavailable', 'Client-only mode supports outbound pairing.')
       return guarded(async () => {
         const paired = await input.direct.pair({
           invite: body.invite as string,

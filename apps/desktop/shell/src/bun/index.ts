@@ -118,6 +118,7 @@ import {
   type SocketData,
 } from '../dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../dev-runtime'
+import { createClientOnlyDevRuntime } from '../dev-runtime/client-only'
 import { createRemoteChildReader } from '../dev-runtime/project-session/remote-child-reader'
 import { harnessFamilySpecs } from '../dev-runtime/discovery/families'
 import { createLocalExecutableDiscoverySource } from '../dev-runtime/discovery/source'
@@ -298,6 +299,7 @@ assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
 // ADEA_DATA_DIR, else the platform's per-user data directory (desktop-profile.ts), the same
 // formula the browser engine uses for lane profiles.
 const DATA_DIR = desktopDataDir()
+const clientOnly = process.env.ADEA_DESKTOP_CLIENT_ONLY === '1'
 // Console plus `<data dir>/logs/shell.log`: a packaged app's stdout is /dev/null (#267).
 const shellLog = createShellLog(DATA_DIR)
 // A Dock or Finder launch has launchd's bare PATH; add the login shell's so installed harnesses and
@@ -698,11 +700,13 @@ if (packagedManifest.ok) {
 // app's own Core session (starting it when none runs), keeps a live mirror of
 // its terminals, and reconnects when the connection drops; the terminals
 // themselves live in Core and outlive this process.
-const coreHost = createAppCoreHost({
-  entryDir: import.meta.dir,
-  env: process.env,
-})
-coreHost.onState((state) => {
+const coreHost = clientOnly
+  ? undefined
+  : createAppCoreHost({
+      entryDir: import.meta.dir,
+      env: process.env,
+    })
+coreHost?.onState((state) => {
   if (state.status === 'unavailable')
     console.error(`desktop shell: Herdr Core is unavailable (${state.kind}: ${state.message})`)
 })
@@ -734,7 +738,7 @@ if (bootCredentialStore.degraded) {
   )
 }
 
-let host: DevRuntimeHost | undefined
+let host: Partial<DevRuntimeHost> | undefined
 let workspaceCleanup: WorkspaceCleanup | undefined
 let notificationPublisher: RunNotificationPublisher | undefined
 
@@ -935,7 +939,7 @@ const appPackages = createAppPackagesHost({
   adeaVersion: APP_VERSION,
   resolveProjectRoot: (projectId) => {
     try {
-      return host?.roots.validate({ scope: identity.currentScope(), bookmarkId: projectId })
+      return host?.roots?.validate({ scope: identity.currentScope(), bookmarkId: projectId })
         .canonicalRoot
     } catch {
       return undefined
@@ -945,7 +949,7 @@ const appPackages = createAppPackagesHost({
 // Agents get installed apps' MCP servers without the apps being opened: those sidecars start a
 // little after boot, unless background network is off (../network-policy.ts); then the first
 // harness launch that asks starts them.
-if (!nonessentialTrafficDisabled())
+if (!clientOnly && !nonessentialTrafficDisabled())
   setTimeout(() => void appPackages.startMcpSidecars().catch(() => undefined), 5_000).unref?.()
 // This machine's own conversations (local-agent/): the personal workspace's Agent view needs no
 // account. `piDevice` is declared below; the host is only read once a command runs.
@@ -955,10 +959,11 @@ if (!nonessentialTrafficDisabled())
 // across restarts too, until the person turns it on.
 const piHostSwitch = createPiHostSwitch(piHostSwitchPath(DATA_DIR))
 const piHostControl = {
-  status: () => piDevice.status() ?? 'host_starting',
-  start: () => piDevice.start(),
-  enabled: () => piHostSwitch.enabled(),
+  status: () => (clientOnly ? 'disabled' : (piDevice.status() ?? 'host_starting')),
+  start: () => (clientOnly ? Promise.resolve('disabled' as const) : piDevice.start()),
+  enabled: () => !clientOnly && piHostSwitch.enabled(),
   setEnabled: async (enabled: boolean) => {
+    if (clientOnly) return 'disabled' as const
     piHostSwitch.setEnabled(enabled)
     return enabled ? piDevice.start() : piDevice.reconcile()
   },
@@ -969,9 +974,11 @@ const PI_HOST_BOOT_FALLBACK_MS = 15_000
 // the local agent, which runs turns on the one the person chose.
 // A two-way link offers the other machine a code from this machine's own `adea serve --listen`,
 // when one runs here (adea#313).
-const directMachines = createDeviceDirectMachines(DATA_DIR, credentialStore, {
-  reverseInvite: () => requestLocalServeInvite(cliDataDir()),
-})
+const directMachines = createDeviceDirectMachines(
+  DATA_DIR,
+  credentialStore,
+  clientOnly ? undefined : { reverseInvite: () => requestLocalServeInvite(cliDataDir()) }
+)
 // Settings › Machines › Providers: this machine's own keys, copied into a workspace's vault by its
 // copy run (local-credentials.ts `inheritMachineKeys`), which the window starts while its host runs.
 const machineProviderKeys = createDeviceMachineProviderKeys(DATA_DIR, credentialStore, () =>
@@ -1534,10 +1541,10 @@ installForegroundNotificationPresenter()
 // providers for everything else. Re-binding under a different scope
 // recomposes after the composition revoked the old binding's channels.
 function composeHost(scope = identity.currentScope()): {
-  host: DevRuntimeHost | undefined
+  host: Partial<DevRuntimeHost> | undefined
   notifications: RunNotificationPublisher
 } {
-  let composedHost: DevRuntimeHost | undefined
+  let composedHost: Partial<DevRuntimeHost> | undefined
   const notifications = createHarnessRunNotificationPublisher({
     readRuns: () => composedHost?.harness?.history.list() ?? [],
     focusedSessionId: () => presentedRuntimeSession.current(),
@@ -1551,10 +1558,18 @@ function composeHost(scope = identity.currentScope()): {
       })
     },
   })
-  let nextHost: DevRuntimeHost
+  let nextHost: Partial<DevRuntimeHost>
   try {
-    nextHost = runtimeRegistrar.compose((registered) =>
-      createDevRuntimeHost({
+    nextHost = runtimeRegistrar.compose((registered) => {
+      if (clientOnly)
+        return createClientOnlyDevRuntime({
+          authority: registered.authority,
+          dataDir: DATA_DIR,
+          scope,
+          identity,
+          direct: directMachines,
+        })
+      return createDevRuntimeHost({
         authority: registered.authority,
         gateway: registered.gateway,
         dataDir: DATA_DIR,
@@ -1619,7 +1634,7 @@ function composeHost(scope = identity.currentScope()): {
         // layout (dev runs have no adapter — the engine itself never starts).
         ...(supervisionAdapter ? { supervisionAdapter } : {}),
         // The terminal lane runs on Herdr Core.
-        core: coreHost,
+        ...(coreHost ? { core: coreHost } : {}),
         // M10 #30: the harness selector's explicit rescan probes this machine's
         // installed harness executables (fixed-argv version probes, no shell).
         discoverySources: [
@@ -1671,7 +1686,7 @@ function composeHost(scope = identity.currentScope()): {
           }
         },
       })
-    )
+    })
   } catch (error) {
     // The Dev Runtime host opens the credential vault during its composition.
     // When the OS credential store is unavailable, that composition cannot
@@ -1702,7 +1717,7 @@ function composeHost(scope = identity.currentScope()): {
 // crash_loop / unhealthy) with the crash-storm coalescing counter; consumers
 // reconcile `suppressed > 0` from the snapshot and the durable journal.
 const SUPERVISION_EVENT_NAME = 'supervision.componentEvent'
-function attachSupervisionEventSink(target: DevRuntimeHost | undefined): void {
+function attachSupervisionEventSink(target: Pick<DevRuntimeHost, 'supervision'> | undefined): void {
   target?.supervision?.setEventSink((event: SupervisionEvent) => {
     gateway.publish(SUPERVISION_EVENT_NAME, event)
   })
@@ -1718,6 +1733,7 @@ function recomposeHost(scope = identity.currentScope()): void {
 recomposeHost()
 
 async function assertWorkspaceIdle(scope: ReturnType<typeof identity.currentScope>) {
+  if (clientOnly) throw new Error('Restart Adea in full mode to remove the local workspace.')
   if (authority.inFlightCommands(scope)) throw new Error('workspace_cleanup_running_work')
   if (host?.projectSession?.workspaceDeletionBlockers().length)
     throw new Error('workspace_cleanup_running_work')
@@ -1731,7 +1747,7 @@ async function assertWorkspaceIdle(scope: ReturnType<typeof identity.currentScop
     throw new Error('workspace_cleanup_running_work')
   let cursor: string | undefined
   do {
-    const page = host?.browserDevices.lanes.list(
+    const page = host?.browserDevices?.lanes.list(
       { scope },
       { limit: 500, ...(cursor ? { cursor } : {}) }
     )
@@ -1739,7 +1755,7 @@ async function assertWorkspaceIdle(scope: ReturnType<typeof identity.currentScop
       throw new Error('workspace_cleanup_running_work')
     cursor = page?.nextCursor
   } while (cursor)
-  if (host?.browserDevices.deviceSessions.list().some((session) => session.state !== 'stopped'))
+  if (host?.browserDevices?.deviceSessions.list().some((session) => session.state !== 'stopped'))
     throw new Error('workspace_cleanup_running_work')
   for (const project of host?.projectSession?.workspaceDeletionProjects() ?? []) {
     for (const repo of project.repos ?? []) {
@@ -1803,7 +1819,7 @@ workspaceCleanup = createWorkspaceCleanup({
     }
     host?.projectSession?.archiveWorkspaceForDeletion()
     for (const session of sessions) {
-      host?.computerUse.closeForSession(session.id)
+      host?.computerUse?.closeForSession(session.id)
       for (const kind of ['human_embedded', 'task_owned', 'user_context'] as const) {
         const path = browserLaneProfileDirectory(
           { profileDirectory: deriveLaneProfileId(scope, session.id, kind) },
@@ -1871,7 +1887,7 @@ const piDevice = createPiDeviceManager({
     identity.identityKind() === 'guest' ? undefined : identity.currentScope().workspaceId,
   localWorkspaceId: () => identity.currentScope().workspaceId,
   displayName: machineName(),
-  enabled: () => piHostSwitch.enabled(),
+  enabled: () => !clientOnly && piHostSwitch.enabled(),
   platform: `${process.platform}-${process.arch}`,
   softwareVersion: APP_VERSION,
   // Kept in the shell's on-disk log too (shell-log.ts): a packaged app's stderr goes nowhere, and
@@ -1915,7 +1931,9 @@ const piDevice = createPiDeviceManager({
   peerDevHost: () => host?.accountPeerDev,
   // Researcher children read the workspace's project folders, read-only (workspace-folders.ts).
   workspaceFolders: () =>
-    host?.projectSession ? piHostWorkspaceFolders(host.roots, identity.currentScope()) : [],
+    host?.projectSession && host.roots
+      ? piHostWorkspaceFolders(host.roots, identity.currentScope())
+      : [],
   cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
 wakeRelayApprovals = () => piDevice.wakeRelayApprovals()
@@ -1950,8 +1968,8 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
       isWindowFocused: () => desktopWindowFocused,
       focusWindow: () => presentDesktopShellWindow(),
       herdrState: () => ({
-        status: coreHost.state().status,
-        terminals: coreHost.terminals().size,
+        status: coreHost?.state().status ?? 'disabled',
+        terminals: coreHost?.terminals().size ?? 0,
       }),
       requestRestart: (target) => {
         if (target === 'vite') {
@@ -1985,7 +2003,7 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
       invokeShell: (cmd, args) => Promise.resolve(baseInvoke(cmd, args)),
       terminals: {
         list: () =>
-          [...coreHost.terminals().values()].map((record) => ({
+          [...(coreHost?.terminals().values() ?? [])].map((record) => ({
             id: record.name?.startsWith('adea-') ? record.name.slice(5) : record.address,
             ...(record.name ? { name: record.name } : {}),
             address: record.address,
@@ -2001,6 +2019,7 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
             ...(record.status?.state ? { agentStatus: record.status.state } : {}),
           })),
         read: async (terminalAddressOrId, lines = 120) => {
+          if (!coreHost) throw new Error('Local terminals are disabled in client-only mode.')
           const match = [...coreHost.terminals().values()].find(
             (record) =>
               record.address === terminalAddressOrId ||
@@ -2049,31 +2068,33 @@ installShellExit({
 // The Pi host runs by default: it starts now unless an active Cortana add-on is about to hand it a
 // lane, and is reconciled again once the add-on has resumed or failed to. A resume that throws or
 // never settles must not leave the machine without its Pi host (and so without models).
-let cortanaAvailability: string
-try {
-  cortanaAvailability = cortanaAddOn.availability()
-} catch {
-  cortanaAvailability = 'corrupt'
+if (!clientOnly) {
+  let cortanaAvailability: string
+  try {
+    cortanaAvailability = cortanaAddOn.availability()
+  } catch {
+    cortanaAvailability = 'corrupt'
+  }
+  if (cortanaAvailability !== 'active') void piDevice.reconcile()
+  void cortanaAddOn
+    .resume()
+    .then(
+      (resumed) => {
+        if (resumed && !resumed.ok)
+          shellLog(`desktop shell: the Cortana add-on did not resume (${resumed.code})`)
+      },
+      () => shellLog('desktop shell: the Cortana add-on did not resume (threw)')
+    )
+    .finally(() => void piDevice.reconcile())
+  // Cortana activation can take a while; the Pi host does not wait on it for longer than this.
+  setTimeout(() => void piDevice.reconcile(), PI_HOST_BOOT_FALLBACK_MS).unref?.()
 }
-if (cortanaAvailability !== 'active') void piDevice.reconcile()
-void cortanaAddOn
-  .resume()
-  .then(
-    (resumed) => {
-      if (resumed && !resumed.ok)
-        shellLog(`desktop shell: the Cortana add-on did not resume (${resumed.code})`)
-    },
-    () => shellLog('desktop shell: the Cortana add-on did not resume (threw)')
-  )
-  .finally(() => void piDevice.reconcile())
-// Cortana activation can take a while; the Pi host does not wait on it for longer than this.
-setTimeout(() => void piDevice.reconcile(), PI_HOST_BOOT_FALLBACK_MS).unref?.()
 identity.onBindingChanged(() => {
   // Every channel was revoked: each pop-out loads again and handshakes under the new scope.
   appWindows.reloadAll()
   recomposeHost()
   queueBootSteps()
-  void piDevice.reconcile()
+  if (!clientOnly) void piDevice.reconcile()
 })
 queueBootSteps()
 void host

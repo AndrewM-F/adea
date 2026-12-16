@@ -213,6 +213,22 @@ Remote is a location, not a mode. The shared contract is
   a provider, stopping releases claims or leases, archiving keeps the resource,
   and deleting calls the provider's `remove` only once the plan allows it.
 
+### Desktop client-only launch (adea#416)
+
+- Set `ADEA_DESKTOP_CLIENT_ONLY=1` in the desktop process environment before
+  launching Adea to use it as a Direct Dev client. It uses the same device
+  identity, paired machine directory and saved pairings. Direct discovery and
+  pairing, remote project navigation and scoped peer operations use the normal
+  encrypted Direct route.
+- This launch excludes the local Dev Runtime host, Herdr Core startup, inbound
+  Dev Runtime routes, automatic Pi/Cortana startup and automatic app MCP
+  sidecar startup. A command requiring local execution gets an unavailable
+  result. Forwarded SSH and account-relay execution are unavailable in this mode.
+- Quit Adea and relaunch with the environment variable unset to use full mode.
+  Both launches use the same data directory. Entering client-only mode changes
+  no sessions or settings, and it leaves existing Herdr sessions on disk for
+  full mode.
+
 ### Sandbox sessions (adea#329)
 
 - `dev.session.create` with `executionMode: 'sandbox'` asks the host's Sandbox
