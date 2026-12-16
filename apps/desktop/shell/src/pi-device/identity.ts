@@ -25,7 +25,7 @@ import {
 } from 'node:crypto'
 
 import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from '../desktop-profile'
-import type { VaultKeyStore } from '../dev-runtime/vault'
+import { KeychainAccessError, type VaultKeyStore } from '../dev-runtime/vault'
 
 /** `com.adea.desktop.pi-device`, with `.<profile>` under `ADEA_PROFILE` (desktop-profile.ts). */
 export const PI_DEVICE_SEED_SERVICE = credentialServiceName(
@@ -55,18 +55,43 @@ export type PiDeviceIdentity = Readonly<{
   relaySecrets: Readonly<{ signingSeed: string; encryptionPrivateKey: string }>
 }>
 
+const KEYCHAIN_TIMEOUT_BACKOFF_MS = 30_000
+const seedTimeouts = new WeakMap<VaultKeyStore, { error: Error; retryAt: number }>()
+
 /** Reads the seed, minting it on first use. A store that cannot answer fails closed. */
-export function loadPiDeviceSeed(store: VaultKeyStore): Buffer {
-  const existing = store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
-  if (existing) {
-    if (existing.byteLength !== 32) throw new Error('PI_DEVICE_SEED_INVALID')
-    return existing
+export function loadPiDeviceSeed(store: VaultKeyStore, now = () => performance.now()): Buffer {
+  const previous = seedTimeouts.get(store)
+  if (previous && now() < previous.retryAt) throw previous.error
+  seedTimeouts.delete(store)
+
+  try {
+    const existing = store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
+    if (existing) {
+      if (existing.byteLength !== 32) throw new Error('PI_DEVICE_SEED_INVALID')
+      return existing
+    }
+    const seed = randomBytes(32)
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const written = store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
+    if (!written?.equals(seed)) throw new Error('PI_DEVICE_SEED_NOT_RETAINED')
+    return seed
+  } catch (error) {
+    if (error instanceof Error) {
+      // Desktop boot may wrap the vault's refusal once more to keep public diagnostics fixed.
+      const cause = error.cause
+      const keychain =
+        cause instanceof KeychainAccessError
+          ? cause
+          : cause instanceof Error
+            ? cause.cause
+            : undefined
+      if (keychain instanceof KeychainAccessError && keychain.reason === 'timeout') {
+        // Several views need the same seed. Do not let each queue another blocking OS prompt.
+        seedTimeouts.set(store, { error, retryAt: now() + KEYCHAIN_TIMEOUT_BACKOFF_MS })
+      }
+    }
+    throw error
   }
-  const seed = randomBytes(32)
-  store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
-  const written = store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
-  if (!written?.equals(seed)) throw new Error('PI_DEVICE_SEED_NOT_RETAINED')
-  return seed
 }
 
 function derive(seed: Buffer, label: string): Buffer {
