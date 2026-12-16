@@ -263,6 +263,12 @@ Remote is a location, not a mode. The shared contract is
   requires folder source to keep repository creation outside placement.
   A guest harness is excluded when its readiness cannot be proven. An uncertain
   start is not retried or redirected to another machine.
+- On the desktop, choose **Choose a machine…** from a directly paired
+  project's New session options. The project supplies the reference checkout.
+  Choose the other project checkouts and their placement preferences, compare
+  them, then confirm **Start session**. Adea shows reasons and exclusions before
+  starting. The normal New session action continues to start on the project's
+  owning machine.
 
 ### Sandbox sessions (adea#329)
 

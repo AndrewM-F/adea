@@ -205,6 +205,9 @@ const ProjectPicker = lazy(() =>
 const DevProjectSettingsDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevProjectSettingsDialog }))
 )
+const PlacementDialog = lazy(() =>
+  import('./placement-dialog').then((module) => ({ default: module.PlacementDialog }))
+)
 const AddFolderDialog = lazy(() =>
   import('./add-folder-dialog').then((module) => ({ default: module.AddFolderDialog }))
 )
@@ -466,10 +469,13 @@ export type DevSessionTabsApi = Readonly<{
   renameSelected(): boolean
 }>
 
+type PlacementReference = Readonly<{ machineId: string; projectId: string; projectName: string }>
+
 type DialogState =
   /** Name a new session group (with the session it was made from), or rename one (adea#397). */
   | Readonly<{ kind: 'group-name'; group?: SessionGroup; member?: SessionGroupMember }>
   | Readonly<{ kind: 'group-delete'; group: SessionGroup }>
+  | Readonly<{ kind: 'placement'; reference: PlacementReference; mode: ExecutionMode }>
   | Readonly<{
       kind: 'new-worktree'
       project: NavProject
@@ -824,7 +830,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!production() || project.machine) return undefined
     const peer = source().peerProjects.get(project.id)
     if (peer) {
-      if (peer.access !== 'full' || (!peer.worktreeSessions && !peer.sandboxSessions))
+      const canPlace =
+        directPlacementPeers().some((entry) => entry.machineId === peer.machineId) &&
+        directPlacementPeers().length >= 2
+      if (peer.access !== 'full' || (!peer.worktreeSessions && !peer.sandboxSessions && !canPlace))
         return undefined
       return {
         modes: [
@@ -834,6 +843,20 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         ],
         defaultMode: 'local',
         onStart: (mode) => newSession(project, undefined, mode),
+        ...(canPlace
+          ? {
+              onPlacement: () =>
+                setDialog({
+                  kind: 'placement',
+                  mode: peer.worktreeSessions ? 'worktree' : 'local',
+                  reference: {
+                    machineId: peer.machineId,
+                    projectId: peer.project.id,
+                    projectName: peer.project.name,
+                  },
+                }),
+            }
+          : {}),
       }
     }
     const execution = executionFor(project)
@@ -903,6 +926,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const usedPeers = () =>
     peers().filter((peer) =>
       workspaceMachines.uses(activeWorkspaceId(), sidebarMachineIds({ peer: peer.machineId }))
+    )
+
+  const directPlacementPeers = () =>
+    usedPeers().filter(
+      (peer): peer is Extract<DevNavPeer, { access: 'full' | 'view' }> =>
+        peer.waiting === undefined &&
+        peer.via === 'direct' &&
+        peer.access === 'full' &&
+        peer.projects.length > 0
     )
 
   // Pins and manual unread marks are this device's own arrangement of the list, per workspace.
@@ -4122,6 +4154,56 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             // Captures the dialog signal from the component scope.
             // oxlint-disable-next-line unicorn/consistent-function-scoping
             const close = () => setDialog(undefined)
+            if (state.kind === 'placement') {
+              const { scope, choices } = untrack(() => ({
+                scope: props.scope,
+                choices: directPlacementPeers(),
+              }))
+              if (!scope) return null
+              return (
+                <PlacementDialog
+                  runtime={props.runtime}
+                  scope={scope}
+                  reference={state.reference}
+                  initialMode={state.mode}
+                  machines={choices.map((peer) => ({
+                    id: peer.machineId,
+                    title: peerTitle(peer),
+                    projects: peer.projects,
+                  }))}
+                  onPlaced={async (placed) => {
+                    const owner = choices.find((peer) => peer.machineId === placed.machineId)
+                    if (!owner) return
+                    const { openPeerSessionTerminal } =
+                      await import('../peers/peer-session-controller')
+                    const opened = await openPeerSessionTerminal(props.runtime, owner.scope, {
+                      id: placed.sessionId,
+                      worktreeId: placed.worktreeId,
+                      generation: placed.generation,
+                      executionMode: placed.mode,
+                    })
+                    if (!opened.ok)
+                      fail(`The session started on ${peerTitle(owner)}. ${opened.message}`)
+                    await refresh().catch(() => undefined)
+                    const current = props.scope
+                    if (
+                      current?.accountId !== scope.accountId ||
+                      current.workspaceId !== scope.workspaceId ||
+                      current.runtimeNodeId !== scope.runtimeNodeId
+                    )
+                      return
+                    const target = source().peerTargets.get(
+                      peerSessionLeafId(placed.machineId, placed.sessionId)
+                    )
+                    if (target) {
+                      props.onSelectLocation?.(undefined)
+                      props.onSelectPeer?.(target)
+                    }
+                  }}
+                  onClose={close}
+                />
+              )
+            }
             if (state.kind === 'add-folder') {
               const pick = props.pickFolder
               return (

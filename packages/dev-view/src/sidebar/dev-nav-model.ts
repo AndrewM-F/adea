@@ -237,6 +237,7 @@ export type DevNavPeer =
       kind?: MachineKind
       state: DirectMachineState
       access: 'full' | 'view'
+      via?: 'direct' | 'account'
       /** The machine's own Dev scope: every command for its records carries it. */
       scope: Scope
       worktreeSessions?: true

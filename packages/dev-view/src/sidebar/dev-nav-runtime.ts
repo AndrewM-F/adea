@@ -544,6 +544,7 @@ export async function listDevPeers(
           : {}),
         state: machine.state as DevNavPeer['state'],
         access: machine.access as 'full' | 'view',
+        ...(machine.via === 'direct' || machine.via === 'account' ? { via: machine.via } : {}),
         scope: machine.scope as Scope,
         ...(machine.worktreeSessions === true ? { worktreeSessions: true } : {}),
         ...(machine.sandboxSessions === true ? { sandboxSessions: true } : {}),
