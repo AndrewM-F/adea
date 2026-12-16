@@ -5706,6 +5706,12 @@ or rows, the pane sends the new dimensions through the same generation-bound
 is enabled). A surface resize (a split drag, a window resize) refits at most
 once per animation frame and sends the PTY its new size once the size has held
 for 100 ms, so full-screen programs do not redraw at every intermediate size.
+xterm can measure its cell again after a fit with no surface resize (its own
+re-measure after a resize, a device pixel ratio change, the WebGL renderer
+taking over, a face the canvas only reached later): after each draw the pane
+compares the cell with the one the last fit counted with and refits when it
+moved, so the grid never keeps a column count for an older cell. A pane that
+opened before resize/manage was enabled reports its size once it is.
 Failed font loads retain the declared system fallback. Replacing
 a font choice or disposing the pane invalidates pending font completions.
 Typography updates preserve the stream, output, selection, focus, and editor
