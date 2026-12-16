@@ -251,6 +251,8 @@ Remote is a location, not a mode. The shared contract is
   readiness and capacity before projecting eligible candidates into the
   Control Plane Runtime SDK. It returns ranked choices, score reasons and
   machine exclusions. Unknown metrics and saturated candidates are excluded.
+  Placement reports when a host is busy, access is missing, or a checkout is
+  ineligible or changed. A stale confirmation asks the operator to compare again.
   Manual-only machines enter the candidate list only when explicitly chosen.
   The reference checkout is still observed to prove equivalence. A failed
   explicit choice produces no selected machine.
