@@ -1132,7 +1132,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         }
       : undefined
   }
-  onCleanup(() => props.onSelectedLeafChange?.(undefined))
+  onCleanup(() => untrack(() => props.onSelectedLeafChange?.(undefined)))
 
   // ─── Runtime reads ────────────────────────────────────────────────────────
   const gitButlerRead = createLatest()

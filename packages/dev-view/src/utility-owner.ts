@@ -268,8 +268,8 @@ export function createSharedDevUtilityOwner(
     ? undefined
     : globalThis.document
 ): SharedDevUtilityOwner {
-  // A Dev surface claims the owner while it sets up (`setView('dev')` in its component body),
-  // so the state `setView` writes allows writes from an owned scope.
+  // A host claims the owner during setup and invalidates its published state during
+  // teardown. Both can run inside the host's Solid owner.
   const claim = { ownedWrite: true } as const
   const [view, setViewState] = createCurrentSignal<DevUtilityView>('workspace', claim)
   const [binding, setBinding] = createCurrentSignal<CanonicalRuntimeBinding | undefined>(
@@ -295,9 +295,15 @@ export function createSharedDevUtilityOwner(
     setContextEpoch((epoch) => epoch + 1)
     setBinding(next)
   }
-  const [preferences, setPreferences] = createCurrentSignal<DevLayoutPreferencesV2>()
+  const [preferences, setPreferences] = createCurrentSignal<DevLayoutPreferencesV2 | undefined>(
+    undefined,
+    claim
+  )
   const [layoutLoadRevision, setLayoutLoadRevision] = createSignal(0)
-  const [layoutLoadState, setLayoutLoadState] = createCurrentSignal<LayoutLoadState>()
+  const [layoutLoadState, setLayoutLoadState] = createCurrentSignal<LayoutLoadState | undefined>(
+    undefined,
+    claim
+  )
   const [layoutLoadRetryRevision, setLayoutLoadRetryRevision] = createSignal(0)
   const [utilityState, setUtilityState] = createCurrentSignal<readonly DevUtilityPreference[]>(
     defaultUtilityPreferences()
