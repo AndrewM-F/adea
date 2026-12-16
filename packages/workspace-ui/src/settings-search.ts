@@ -181,7 +181,10 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Who pays', ['payer', 'billing', 'credits', 'subscription', 'api key', 'funding']],
     ['Pi host', ['pi durable', 'turn off octy', 'disable', 'stop', 'background', 'agent host']],
   ],
-  'machine-connections': [['Command-line tools', ['gh', 'glab', 'wrangler', 'cli', 'tools']]],
+  'machine-connections': [
+    ['Messaging', ['telegram', 'slack', 'discord', 'chat', 'bot', 'botfather', 'messaging']],
+    ['Command-line tools', ['gh', 'glab', 'wrangler', 'cli', 'tools']],
+  ],
   'machine-permissions': [
     [
       'Permissions',

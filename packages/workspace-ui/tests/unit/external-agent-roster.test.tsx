@@ -1,6 +1,6 @@
 // #387: an agent that lives with a provider shows where it lives and how far its link got, its chat
-// says what became of a message (sent is never answered), and Connect agent appears only where this
-// machine can link one.
+// says what became of a message (sent is never answered), and providers are connected from their own
+// cards, not from a header button.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentSummary } from '@adea-ai/types'
@@ -99,17 +99,15 @@ describe('an agent that lives with a provider', () => {
     expect(root.querySelector('svg[viewBox="0 0 1024 1024"]')).not.toBeNull()
     expect(root.textContent).not.toContain('Profile')
     expect(root.textContent).not.toContain('Project')
-    expect(
-      [...root.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Connect agent')
-    ).toBe(true)
   })
 
-  test('Connect agent is offered only where this machine can link one', async () => {
-    const root = mount(false)
+  test('the header holds only New Agent: connecting happens on the provider cards', async () => {
+    const root = mount(true)
     await until(() => root.textContent?.includes('Research Bot') ?? false)
+    const header = root.querySelector('header')
     expect(
-      [...root.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Connect agent')
-    ).toBe(false)
+      [...(header?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim())
+    ).toEqual(['New Agent'])
   })
 
   test('a delivery reads exactly as far as it got', () => {

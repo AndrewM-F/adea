@@ -87,7 +87,7 @@ export const settingsApp = defineApp({
       label: 'Connections',
       group: 'Machines',
       icon: Cable,
-      description: 'Command-line tools agents can use here.',
+      description: 'Chat apps and command-line tools agents can use here.',
     }),
     shellPage({
       id: 'machine-permissions',
