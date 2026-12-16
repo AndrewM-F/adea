@@ -55,6 +55,8 @@ export const PEER_DEV_IN_FLIGHT_PER_PEER = 6
 export const PEER_PLACEMENT_MAX_TARGETS = 8
 export const PEER_PLACEMENT_MAX_PRESSURE = 950
 export const PEER_PLACEMENT_MAX_QUEUE = 32
+/** A preparing session consumes this many slots in the placement queue. */
+export const PEER_PLACEMENT_PREPARING_WEIGHT = 2
 
 /** What a request needs: `read` lists and reads, `operate` starts or changes work. */
 export type PeerAccessTier = 'read' | 'operate'

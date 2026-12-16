@@ -7,6 +7,7 @@ import {
   PEER_PLACEMENT_MAX_PRESSURE as MAX_PRESSURE,
   PEER_PLACEMENT_MAX_TARGETS as MAX_TARGETS,
   PEER_PLACEMENT_MAX_QUEUE as MAX_QUEUE,
+  PEER_PLACEMENT_PREPARING_WEIGHT as PREPARING_WEIGHT,
 } from '../../../../../../packages/types/src/peer-dev'
 
 const PROBE_TIMEOUT_MS = 3000
@@ -146,7 +147,7 @@ function parseObservation(value: unknown, target: Target) {
     modes: source.modes as Mode[],
     harnesses: source.readyHarnesses as string[],
     load,
-    queue: activity.active + activity.preparing * 2,
+    queue: activity.active + activity.preparing * PREPARING_WEIGHT,
   }
 }
 
@@ -170,7 +171,7 @@ const policyId = 'adea-direct-session-placement'
 const policy = {
   policyId,
   version: 1,
-  digest: digest(JSON.stringify({ weights, MAX_PRESSURE, MAX_QUEUE, FRESH_MS })),
+  digest: digest(JSON.stringify({ weights, MAX_PRESSURE, MAX_QUEUE, FRESH_MS, PREPARING_WEIGHT })),
 }
 const priority = { prefer: 100, normal: 50, less: 0, 'manual-only': 0 }
 
@@ -213,7 +214,8 @@ function eligibleFor(
   if (plan.harness && (plan.mode === 'sandbox' || !item.harnesses.includes(plan.harness)))
     return 'harness_unavailable'
   if (item.load === undefined) return 'capacity_unknown'
-  if (item.load >= MAX_PRESSURE || item.queue >= MAX_QUEUE) return 'capacity_exhausted'
+  if (item.load >= MAX_PRESSURE || item.queue + PREPARING_WEIGHT > MAX_QUEUE)
+    return 'capacity_exhausted'
 }
 
 function needsManualChoice(plan: Plan, target: Target): boolean {

@@ -7,6 +7,7 @@ import { canonicalGitRemoteKey } from '../../../../../../packages/types/src/proj
 import {
   PEER_PLACEMENT_MAX_PRESSURE,
   PEER_PLACEMENT_MAX_QUEUE,
+  PEER_PLACEMENT_PREPARING_WEIGHT,
 } from '../../../../../../packages/types/src/peer-dev'
 import { readMachineStats, type MachineStats } from '../resources/machine-inventory'
 import { runGit } from '../worktrees/git-run'
@@ -142,6 +143,8 @@ function usedPermille(total: number | undefined, free: number | undefined): numb
 export function createPlacementObserver(input: PlacementInput) {
   const readStats = input.machineStats ?? readMachineStats
   let pending = 0
+  // A Worktree start can be awaiting its checkout before the session registry sees it.
+  let reservedStarts = 0
   return async (
     worktreeId: string,
     granted: () => boolean,
@@ -219,6 +222,7 @@ export function createPlacementObserver(input: PlacementInput) {
       const stats = readStats(cwd)
       const before = statsBefore.cpuTimes
       const after = stats.cpuTimes
+      const activity = input.activity()
       const body = {
         observedAt,
         checkout: {
@@ -230,7 +234,7 @@ export function createPlacementObserver(input: PlacementInput) {
         arch: process.arch,
         modes,
         readyHarnesses: input.readyHarnesses().slice(0, 64),
-        activity: input.activity(),
+        activity: { active: activity.active, preparing: activity.preparing + reservedStarts },
         pressure: {
           cpu:
             before && after
@@ -262,10 +266,16 @@ export function createPlacementObserver(input: PlacementInput) {
         memory === undefined ||
         disk === undefined ||
         Math.max(cpu, memory, disk) >= PEER_PLACEMENT_MAX_PRESSURE ||
-        body.activity.active + body.activity.preparing * 2 >= PEER_PLACEMENT_MAX_QUEUE
+        body.activity.active + (body.activity.preparing + 1) * PEER_PLACEMENT_PREPARING_WEIGHT >
+          PEER_PLACEMENT_MAX_QUEUE
       )
         return { status: 429, body: { code: 'busy' } }
-      return await input.start(worktreeId, proof.mode, oid, proof.operationId, granted)
+      reservedStarts += 1
+      try {
+        return await input.start(worktreeId, proof.mode, oid, proof.operationId, granted)
+      } finally {
+        reservedStarts -= 1
+      }
     } catch {
       return { status: 503, body: { code: 'placement_unavailable' } }
     } finally {
