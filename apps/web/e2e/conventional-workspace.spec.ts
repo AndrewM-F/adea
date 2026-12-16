@@ -1625,8 +1625,12 @@ test('inline workspace create keeps the name on failure and switches on success'
   await expect(draft).toBeFocused()
   await draft.fill('Side Quest')
   await draft.press('Enter')
-  // The failure is reported inline and the typed name is kept for a retry.
-  await expect(dialog.getByRole('alert')).toContainText('Workspace could not be created.')
+  // The failure is announced without closing the dialog or losing the draft.
+  await expect(
+    page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText('Workspace could not be created. Try again.', { exact: true })
+  ).toBeVisible()
   await expect(draft).toHaveValue('Side Quest')
 
   await draft.press('Enter')

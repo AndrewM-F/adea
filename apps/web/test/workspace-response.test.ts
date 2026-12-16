@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 
-import { workspaceJsonResponse, workspaceStreamResponse } from '../src/server/workspace-response'
+import {
+  agentRevisionConflictResponse,
+  projectConflictResponse,
+  workspaceInvalidRequestResponse,
+  workspaceJsonResponse,
+  workspaceStreamResponse,
+  workspaceUnavailableResponse,
+} from '../src/server/workspace-response'
 
 const resolution = {
   clearTemporaryCredential: false,
@@ -131,4 +138,33 @@ describe('workspace streamed responses', () => {
     expect(streamed.status).toBe(503)
     expect(await streamed.text()).toBe('{"code":"CONTROL_PLANE_UNAVAILABLE"}')
   })
+})
+
+test('expires a discarded temporary browser credential without returning a replacement', () => {
+  const response = workspaceJsonResponse(
+    { ok: true },
+    {
+      clearTemporaryCredential: true,
+      principal: resolution.principal,
+      sessionRotated: false,
+      temporary: true,
+    },
+    new Request('https://hq.example/api/workspaces')
+  )
+  const cookie = response.headers.get('set-cookie')
+  expect(cookie).toStartWith('agent_hq_temporary_session=;')
+  expect(cookie).toContain('Max-Age=0')
+})
+
+test('returns the workspace protocol errors with the desktop origin headers', async () => {
+  for (const [response, status, code] of [
+    [workspaceUnavailableResponse(desktopRequest()), 404, 'workspace_unavailable'],
+    [workspaceInvalidRequestResponse(desktopRequest()), 400, 'invalid_request'],
+    [agentRevisionConflictResponse(desktopRequest()), 409, 'AGENT_REVISION_CONFLICT'],
+    [projectConflictResponse(desktopRequest()), 409, 'project_conflict'],
+  ] as const) {
+    expect(response.status).toBe(status)
+    expect(await response.json()).toMatchObject({ code })
+    expect(response.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:4789')
+  }
 })

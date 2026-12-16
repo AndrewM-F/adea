@@ -206,7 +206,7 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
     )
     await resendStarted
 
-    const sendAgain = page.getByRole('button', { name: 'Send again', exact: true })
+    const sendAgain = resendButton
     await expect(sendAgain).toBeDisabled()
     await expect(sendAgain.locator('[data-slot="spinner"]')).toBeVisible()
     await expect(

@@ -136,6 +136,8 @@ export const rotationBridge: DesktopShell = {
   async invoke(command, args) {
     bridgeCommands.push(command)
     switch (command) {
+      case 'desktop_prompt_link_take':
+        return null
       case 'desktop_auth_take_callback': {
         const callback = queuedCallback
         queuedCallback = null
