@@ -2,16 +2,11 @@ import type { AgentHqApiClient, MessagingConnection } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createEffect, createSignal, lazy, Loading, Show } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 
 import { newConversationAgents } from './new-conversation-model'
 import { ServiceRow } from './service-mark'
-
-const TelegramConnectDialog = lazy(() =>
-  import('./telegram-connect-dialog').then((module) => ({
-    default: module.TelegramConnectDialog,
-  }))
-)
+import { TelegramConnectDialog } from './telegram-connect-dialog'
 
 type TelegramStatus = Readonly<{
   available: boolean
@@ -106,16 +101,14 @@ export function MessagingSettingsSection(props: {
       </ServiceRow>
       <Show when={open() ? service() : undefined}>
         {(current) => (
-          <Loading fallback={null}>
-            <TelegramConnectDialog
-              agents={agents()}
-              service={current()}
-              onClose={() => {
-                setOpen(false)
-                void read()
-              }}
-            />
-          </Loading>
+          <TelegramConnectDialog
+            agents={agents()}
+            service={current()}
+            onClose={() => {
+              setOpen(false)
+              void read()
+            }}
+          />
         )}
       </Show>
     </SettingsSection>
