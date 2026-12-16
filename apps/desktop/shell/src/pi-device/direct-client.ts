@@ -8,12 +8,12 @@
 // verified against a key the code vouched for, and only then pinned.
 //
 // After pairing, the relay modules (relay-lead and the rest) run unchanged over
-// `createRelayDeviceCall`: only `post` differs. It posts each sealed envelope to the listener,
-// trying the machine's addresses in order until one answers.
+// `createRelayDeviceCall`. Each POST uses a route verified against the pinned key.
+// A failed POST changes route selection for the next command.
 import { randomBytes } from 'node:crypto'
 
 import { createRelayContent } from '@adea-ai/api-client/relay-content'
-import { createRelayDeviceCall } from '@adea-ai/api-client/relay-device-fetch'
+import { createRelayDeviceCall, RelayDeviceError } from '@adea-ai/api-client/relay-device-fetch'
 import { createRelayLeadClient } from '@adea-ai/api-client/relay-lead'
 import {
   createRelaySession,
@@ -58,10 +58,13 @@ import {
 const PAIR_REQUEST_TIMEOUT_MS = 10_000
 /** How long a keyring read from the listener is trusted before it is read again. */
 const KEYRING_REFRESH_MS = 30_000
+const ROUTE_PROBE_TIMEOUT_MS = 1_500
+const ROUTE_INITIAL_BACKOFF_MS = 500
+const ROUTE_MAX_BACKOFF_MS = 30_000
 
 /** What Adea keeps for one directly paired machine. The secrets belong in the shell's secret store. */
 export type DirectMachineRecord = Readonly<{
-  /** `host:port` routes, tried in order. */
+  /** `host:port` routes supplied by the verified pairing. */
   addresses: readonly string[]
   workspaceId: string
   primaryDeviceId: string
@@ -92,7 +95,7 @@ export class DirectPairError extends Error {
 
 /** A successfully verified keyring explicitly no longer authorizes this session. */
 export class DirectPairSessionRevokedError extends DirectPairError {
-  constructor() {
+  constructor(readonly revision?: number) {
     super('DIRECT_PAIR_KEYRING_INVALID', 'this session is not listed')
     this.name = 'DirectPairSessionRevokedError'
   }
@@ -161,7 +164,7 @@ async function trustedKeyring(
       (entry) => entry.signingPublicKey === signingPublicKey && entry.revokedAt === undefined
     )
   )
-    throw new DirectPairSessionRevokedError()
+    throw new DirectPairSessionRevokedError(verified.revision)
   return verified
 }
 
@@ -305,52 +308,128 @@ export async function openDirectMachineSession(
   const signing = await relaySigningKeyPairFromSeed('session', record.signingSeed)
   const encryption = await relayEncryptionKeyPairFromPrivateKey(record.encryptionPrivateKey)
   let revision = record.revision
-  let cached: { keyring: AuthorizedSenderKeyring; at: number } | undefined
-  // The route that answered last goes first next time.
-  let routes = [...record.addresses]
+  const now = () => options.now?.().getTime() ?? Date.now()
+  const addresses = [...new Set(record.addresses)]
+  type Route = { address: string; keyring: AuthorizedSenderKeyring; at: number; rttMs: number }
+  type Failure = { count: number; retryAt: number; error: unknown }
+  const failed = new Map<string, Failure>()
+  let selected: Route | undefined
+  let probing: Promise<Route> | undefined
+  let revoked: DirectPairSessionRevokedError | undefined
 
-  const tryRoutes = async (send: (address: string) => Promise<Response>): Promise<Response> => {
-    let failure: unknown = new DirectPairError('DIRECT_PAIR_UNREACHABLE')
-    for (const address of routes) {
-      try {
-        const response = await send(address)
-        routes = [address, ...routes.filter((candidate) => candidate !== address)]
-        return response
-      } catch (error) {
-        failure = error
-      }
-    }
-    throw failure
+  function failRoute(address: string, error: unknown): void {
+    const count = Math.min((failed.get(address)?.count ?? 0) + 1, 16)
+    const retryAt =
+      now() + Math.min(ROUTE_INITIAL_BACKOFF_MS * 2 ** (count - 1), ROUTE_MAX_BACKOFF_MS)
+    failed.set(address, { count, retryAt, error })
+    if (selected?.address === address) selected = undefined
   }
 
-  const keyring = async (): Promise<AuthorizedSenderKeyring> => {
-    if (cached && Date.now() - cached.at < KEYRING_REFRESH_MS) return cached.keyring
-    try {
-      const response = await tryRoutes((address) =>
-        fetchImpl(directUrl(address, DIRECT_KEYRING_PATH), {
-          method: 'GET',
-          redirect: 'manual',
-          signal: AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS),
-        })
-      )
-      const body = (await response.json().catch(() => null)) as { keyring?: unknown } | null
-      const verified = await trustedKeyring(body?.keyring, record, revision, signing.publicKey)
-      if (verified.revision > revision) {
-        revision = verified.revision
-        options.onRevision?.(revision)
-      }
-      cached = { keyring: verified, at: Date.now() }
-      return verified
-    } catch (error) {
-      // A verified revocation or failed keyring verification must fail closed, without cached keys.
-      // Only an unreachable listener falls back to the last keyring that verified.
-      if (error instanceof DirectPairError && error.code === 'DIRECT_PAIR_KEYRING_INVALID') {
-        cached = undefined
-        throw error
-      }
-      if (cached) return cached.keyring
-      throw error
+  function observeRevision(next: number): void {
+    if (next <= revision) return
+    revision = next
+    options.onRevision?.(next)
+  }
+
+  async function probeRoute(address: string): Promise<Route> {
+    const started = performance.now()
+    const response = await fetchImpl(directUrl(address, DIRECT_KEYRING_PATH), {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(ROUTE_PROBE_TIMEOUT_MS),
+    })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new DirectPairError('DIRECT_PAIR_UNREACHABLE')
     }
+    const body = (await response.json().catch(() => null)) as { keyring?: unknown } | null
+    const keyring = await trustedKeyring(body?.keyring, record, revision, signing.publicKey)
+    return { address, keyring, at: now(), rttMs: performance.now() - started }
+  }
+
+  function availableAddresses(): string[] {
+    const at = now()
+    return addresses.filter((address) => (failed.get(address)?.retryAt ?? -Infinity) <= at)
+  }
+
+  function probeRoutes(candidates: readonly string[]): Promise<Route> {
+    if (probing) return probing
+    probing = (async () => {
+      const observed = await Promise.allSettled(candidates.map(probeRoute))
+      const verified: Route[] = []
+      let revocation: DirectPairSessionRevokedError | undefined
+      for (const [index, result] of observed.entries()) {
+        const address = candidates[index]!
+        if (result.status === 'fulfilled') {
+          failed.delete(address)
+          verified.push(result.value)
+          observeRevision(result.value.keyring.revision)
+        } else if (result.reason instanceof DirectPairSessionRevokedError) {
+          if (!revocation || (result.reason.revision ?? -1) >= (revocation.revision ?? -1))
+            revocation = result.reason
+          observeRevision(result.reason.revision ?? revision)
+        } else {
+          failRoute(address, result.reason)
+        }
+      }
+      if (revocation && (revocation.revision ?? revision) >= revision) {
+        selected = undefined
+        revoked = revocation
+        throw revocation
+      }
+      const best = verified
+        .filter((candidate) => candidate.keyring.revision === revision)
+        .toSorted((left, right) => left.rttMs - right.rttMs)[0]
+      if (best) return (selected = best)
+      selected = undefined
+      const invalid = [...failed.values()].find(
+        ({ error }) =>
+          error instanceof DirectPairError && error.code === 'DIRECT_PAIR_KEYRING_INVALID'
+      )
+      throw invalid?.error ?? new DirectPairError('DIRECT_PAIR_UNREACHABLE')
+    })().finally(() => {
+      probing = undefined
+    })
+    return probing
+  }
+
+  async function route(refresh = false): Promise<Route> {
+    if (revoked) throw revoked
+    const ready = selected
+    const eligible = availableAddresses()
+    if (!refresh && ready && now() - ready.at < KEYRING_REFRESH_MS) {
+      // A healthy route keeps serving while a previously failed address is rechecked.
+      if (eligible.some((address) => failed.has(address)))
+        void probeRoutes(eligible).catch(() => undefined)
+      return ready
+    }
+    return probeRoutes(refresh ? addresses : eligible)
+  }
+
+  const keyring = async (request?: { refresh?: boolean }): Promise<AuthorizedSenderKeyring> =>
+    (await route(request?.refresh)).keyring
+
+  async function postOnce(path: string, envelope: unknown): Promise<Response> {
+    const { address } = await route()
+    let response: Response
+    try {
+      response = await fetchImpl(directUrl(address, path), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(envelope),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PI_DEVICE_RELAY_TIMEOUT_MS),
+      })
+    } catch (error) {
+      failRoute(address, error)
+      throw new RelayDeviceError('RELAY_OUTCOME_UNKNOWN', 0)
+    }
+    if (response.status >= 500 || (response.status >= 300 && response.status < 400)) {
+      await response.body?.cancel().catch(() => undefined)
+      failRoute(address, new DirectPairError('DIRECT_PAIR_UNREACHABLE'))
+      throw new RelayDeviceError('RELAY_OUTCOME_UNKNOWN', response.status)
+    }
+    return response
   }
 
   // The session asks the relay for one thing over a direct pairing: its content key wraps, which
@@ -360,13 +439,23 @@ export async function openDirectMachineSession(
     if ((init.method ?? 'GET') !== 'GET' || !path.startsWith(contentKeysPrefix))
       throw new Error('DIRECT_SESSION_HAS_NO_APPROVAL_ROUTE')
     const keyId = decodeURIComponent(path.slice(contentKeysPrefix.length))
-    const response = await tryRoutes((address) =>
-      fetchImpl(directUrl(address, `${DIRECT_CONTENT_KEYS_PATH}${encodeURIComponent(keyId)}`), {
+    const verified = await route().catch((error) => {
+      if (error instanceof DirectPairSessionRevokedError) return undefined
+      throw error
+    })
+    if (!verified) return { wraps: [] } as T
+    const { address } = verified
+    const response = await fetchImpl(
+      directUrl(address, `${DIRECT_CONTENT_KEYS_PATH}${encodeURIComponent(keyId)}`),
+      {
         method: 'GET',
         redirect: 'manual',
         signal: AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS),
-      })
-    )
+      }
+    ).catch((error) => {
+      failRoute(address, error)
+      throw error
+    })
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined)
       throw new DirectPairError('DIRECT_PAIR_UNREACHABLE')
@@ -393,72 +482,19 @@ export async function openDirectMachineSession(
   const call = createRelayDeviceCall({
     session,
     keyring,
-    post: (_path, envelope) =>
-      tryRoutes((address) =>
-        fetchImpl(directUrl(address, PI_DEVICE_RELAY_HOST_ENVELOPES_PATH), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(envelope),
-          redirect: 'manual',
-          signal: AbortSignal.timeout(PI_DEVICE_RELAY_TIMEOUT_MS),
-        })
-      ),
+    post: (_path, envelope) => postOnce(PI_DEVICE_RELAY_HOST_ENVELOPES_PATH, envelope),
+    singleAttempt: true,
     workspaceId: record.workspaceId,
     // A device-local machine is its own runtime node and primary device.
     runtimeNodeId: record.primaryDeviceId,
     deviceId: record.primaryDeviceId,
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
-  // Dev requests (adea#315) go only to a route that just answered as this machine: its keyring,
-  // signed by the pinned primary key, read from that same address. A route that answers as another
-  // machine is skipped and never sent anything; the envelope is sealed to the pinned machine's key
-  // either way.
-  let devRoute: { address: string; at: number } | undefined
-  const verifiedRoute = async (): Promise<string> => {
-    if (devRoute && Date.now() - devRoute.at < KEYRING_REFRESH_MS) return devRoute.address
-    let failure: unknown = new DirectPairError('DIRECT_PAIR_UNREACHABLE')
-    for (const address of routes) {
-      try {
-        const response = await fetchImpl(directUrl(address, DIRECT_KEYRING_PATH), {
-          method: 'GET',
-          redirect: 'manual',
-          signal: AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS),
-        })
-        const body = (await response.json().catch(() => null)) as { keyring?: unknown } | null
-        const verified = await trustedKeyring(body?.keyring, record, revision, signing.publicKey)
-        if (verified.revision > revision) {
-          revision = verified.revision
-          options.onRevision?.(revision)
-        }
-        cached = { keyring: verified, at: Date.now() }
-        devRoute = { address, at: Date.now() }
-        return address
-      } catch (error) {
-        // This machine revoked the session: final, whichever route said so.
-        if (error instanceof DirectPairSessionRevokedError) throw error
-        failure = error
-      }
-    }
-    throw failure
-  }
   const dev = createRelayDeviceCall({
     session,
     keyring,
-    post: async (_path, envelope) => {
-      const address = await verifiedRoute()
-      try {
-        return await fetchImpl(directUrl(address, PEER_DEV_PATH), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(envelope),
-          redirect: 'manual',
-          signal: AbortSignal.timeout(PI_DEVICE_RELAY_TIMEOUT_MS),
-        })
-      } catch (error) {
-        devRoute = undefined
-        throw error
-      }
-    },
+    post: (_path, envelope) => postOnce(PEER_DEV_PATH, envelope),
+    singleAttempt: true,
     // Short-lived: an operate command caught on the wire is worth little two minutes later.
     lifetimeMs: PEER_DEV_COMMAND_LIFETIME_MS,
     workspaceId: record.workspaceId,
@@ -481,7 +517,10 @@ export async function openDirectMachineSession(
     keyring,
     /** Dev requests for the machine's own Dev Runtime (packages/types/src/peer-dev.ts). */
     dev,
-    routes: () => [...routes],
+    routes: () =>
+      selected
+        ? [selected.address, ...addresses.filter((address) => address !== selected?.address)]
+        : [...addresses],
     /** This session's key, as the machine's keyring lists it. */
     senderKeyId: signing.keyId,
     /** The machine's own device id: it is its own runtime node and primary device. */

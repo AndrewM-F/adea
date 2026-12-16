@@ -5226,6 +5226,16 @@ fingerprint of a known direct pairing only decorates that row when the match is
 unambiguous. The directory keeps the old route IDs as aliases without forwarding
 operations between independent grants.
 
+The direct client verifies a signed keyring against the pairing's pinned primary
+key before sending commands to an address. Each machine tracks its routes
+independently. Routes with the newest verified revision are eligible, and initial
+selection uses the measured keyring round-trip time. A failed route backs off
+before it can be selected again. A newer signed revocation ends the session
+across all of its addresses. Once the client attempts a command, it never
+automatically sends that command again. It reports an unknown outcome when it
+cannot verify the reply. The next independent command can use another verified
+address for the same host.
+
 A machine this app paired directly (above) runs Dev work for it when its grant allows (adea#315,
 `dev-runtime/machines/peer-register.ts`). The work, its folders, sessions and terminals stay on that
 machine; this app only sends sealed requests and reads the answers (`dev.peer.*`, all in this app's

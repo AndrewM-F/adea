@@ -73,6 +73,18 @@ const answered = (envelope: { commandId: string }) =>
   })
 
 describe('relay calls under a rate limit', () => {
+  test('a single-attempt transport leaves a rate-limited call for the caller', async () => {
+    const fake = relay([() => limited(2), answered])
+    const call = createRelayDeviceCall({ ...fake.options, singleAttempt: true })
+    await expect(call({ method: 'POST', path: '/v1/status' })).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+      retryAfterMs: 2_000,
+      resend: undefined,
+    })
+    expect(fake.posted).toHaveLength(1)
+    expect(fake.waits).toEqual([])
+  })
+
   test('wait the Retry-After the relay names and send the same sealed envelope again', async () => {
     const fake = relay([
       () => limited(2),

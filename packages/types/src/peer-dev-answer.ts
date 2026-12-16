@@ -29,6 +29,7 @@ export type PeerDevAnswer =
         | 'unreachable'
         | 'host_offline'
         | 'busy'
+        | 'outcome_unknown'
         | 'invalid'
       code: string
     }>
@@ -64,6 +65,8 @@ export function peerRefusalFromRelay(code: string, status: number): PeerDevRefus
     case 'RATE_LIMITED':
     case 'RELAY_DEVICE_BUSY':
       return refused('busy')
+    case 'RELAY_OUTCOME_UNKNOWN':
+      return refused('outcome_unknown')
   }
   if (status === 0 || status >= 500 || clean === 'RELAY_UNAVAILABLE') return refused('unreachable')
   return refused('invalid')
@@ -92,6 +95,11 @@ export function peerRefusalError(answer: PeerDevRefused, name: string): DevError
       return devError('remote_unavailable', `${name} is busy; try again in a moment`, true)
     case 'unreachable':
       return devError('remote_unavailable', `${name} cannot be reached`, true)
+    case 'outcome_unknown':
+      return devError(
+        'remote_unavailable',
+        `Check the session on ${name} before retrying. Adea could not confirm the result.`
+      )
     default:
       return devError('invalid_state', `${name} refused the request (${answer.code})`)
   }
