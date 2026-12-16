@@ -39,6 +39,7 @@ export const entryFoundationGroups = [
       // The root route's own imports. Left out, they stay in the entry chunk, which imports boot
       // while boot imports them back.
       /\/apps\/web\/src\/lib\/(?:native-history|product|theme-stylesheets)\.ts$/,
+      /\/apps\/web\/src\/start\/root-state-page\.tsx$/,
       // The document head the root route renders: Solid Router 2's HeadContent and the theme script.
       /\/node_modules\/@adea-ai\/ui\/src\/lib\/safe-script\.ts$/,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/theme\/(?:script-projection|theme-script)\.ts$/,
