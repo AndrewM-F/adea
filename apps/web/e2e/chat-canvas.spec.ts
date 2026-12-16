@@ -1052,10 +1052,7 @@ test.describe('earlier messages', () => {
     const errors = trackPageErrors(page)
     await openCanvas(page, 'history')
     await expect(page.getByText('Second question: any risks?')).toBeVisible()
-    // The reader is at the top of a short thread, so the scroller asks for it; a click
-    // would ask for the same page, never a second one.
-    const load = page.getByRole('button', { name: 'Load earlier messages' })
-    if (await load.isVisible()) await load.click()
+    // A short thread starts at the top, which should load history without a click.
     await expect(older(page)).toHaveCount(1)
     await expect(page.getByRole('button', { name: 'Load earlier messages' })).toHaveCount(0)
     expect(await attempts(page)).toBe(1)

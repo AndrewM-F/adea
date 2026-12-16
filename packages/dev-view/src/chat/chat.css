@@ -1,7 +1,6 @@
 /* Direct-session handoff controls (#1177). The conversation canvas itself is
    composed from @adea-ai/ui (Chat, MessageScroller, Message, Trace, ...) and
-   carries no local styles; only the handoff section, which this surface does not
-   redesign, keeps its own. */
+   leaves its visual styles to the shared components. */
 .dev-handoff {
   display: flex;
   flex-direction: column;
@@ -129,4 +128,10 @@
   .dev-handoff {
     scroll-behavior: auto;
   }
+}
+
+/* The transcript restores its own scroll position and anchors history loads.
+ * Browser anchoring can undo that position when the new rows finish laying out. */
+[data-chat-thread] [data-dev-chat-stream]:not([data-inline]) {
+  overflow-anchor: none;
 }
