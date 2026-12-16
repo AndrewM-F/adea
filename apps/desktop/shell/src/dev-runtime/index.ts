@@ -316,6 +316,11 @@ export type CreateDevRuntimeHostInput = {
    * it on; a host composed without it (tests) never writes the person's harness config.
    */
   trustHarnessFolders?: boolean
+  /** Isolated provider accounts (adea#403): the environment one launch under a profile gets. */
+  providerProfileEnv?: (
+    profileId: string,
+    family: string | undefined
+  ) => Promise<Readonly<Record<string, string>>>
   /** This machine's running Pi host, whose sessions Dev reads (read-only) for its own workspace. */
   piHost?: () => PiDeviceLocalHost | undefined
   /** The shipped `resources/ccusage` lockfile folder the Usage app installs ccusage from
@@ -1607,6 +1612,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             }
           : {}),
         ...(connections ? { resolveHarnessAccount: connections.resolveHarnessAccount } : {}),
+        ...(input.providerProfileEnv ? { providerProfileEnv: input.providerProfileEnv } : {}),
         ...(terminal ? { deliverPrompt: terminal.deliverPrompt } : {}),
         ...(terminal
           ? {

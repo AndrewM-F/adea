@@ -8,14 +8,18 @@
 // URLs and pre-attach URLs beyond the bound are dropped, which is safe because
 // duplicate deliveries of one attempt are refused as replay downstream.
 import { createOpenUrlChannel } from '@adea-ai/app-framework/open-url-channel'
+import { PROMPT_LINK_MAX_PAYLOAD } from '@adea-ai/types/prompt-link'
 
 export type DesktopAuthCallbackOpenUrlApp = Parameters<typeof createOpenUrlChannel>[0]
 export type DesktopAuthCallbackChannel = ReturnType<typeof createOpenUrlChannel>
 
 /** Pre-attach callback URLs held: a burst is at most a few duplicates of one attempt. */
 const DESKTOP_AUTH_CALLBACK_MAX_BUFFERED = 8
-/** The longest callback URL accepted; a real callback is well under it. */
-const DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH = 2048
+/**
+ * The longest URL the channel accepts. A sign-in callback is well under 2 KiB; a prompt link
+ * (adea#398) on the same scheme carries up to PROMPT_LINK_MAX_PAYLOAD characters of payload.
+ */
+const DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH = PROMPT_LINK_MAX_PAYLOAD + 64
 
 /** Subscribe to Electrobun's `open-url` event for desktop sign-in callbacks. */
 export function createDesktopAuthCallbackChannel(

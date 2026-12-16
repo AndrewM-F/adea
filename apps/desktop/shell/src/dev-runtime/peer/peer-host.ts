@@ -38,7 +38,7 @@ import {
   type PeerAccessTier,
   type PeerDevRequest,
 } from '../../../../../../packages/types/src/peer-dev'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import type { PeerDevCaller, PeerDevHost } from '../../pi-device/direct-dev'
 import { createPeerTerminalPump, PeerTerminalError, type OpenViewer } from './terminal-pump'
@@ -128,6 +128,8 @@ const FILTERED_LISTS: ReadonlySet<string> = new Set([
   'dev.terminal.list',
   // Worktrees are records of checkouts on this machine; a project filter never reaches an SSH one.
   'dev.worktree.list',
+  // A session's harness runs and the permission prompts they hold (adea#407).
+  'dev.harness.runs',
 ])
 
 /** What each listed item names, for the lists filtered by machine. */
@@ -140,6 +142,10 @@ function itemRefs(
     return typeof item.hostId === 'string' ? (item.hostId as FolderHostId) : []
   if (!id) return []
   if (operation === 'dev.session.list') return [{ kind: 'session', id }]
+  if (operation === 'dev.harness.runs')
+    return typeof item.runtimeSessionId === 'string'
+      ? [{ kind: 'session', id: item.runtimeSessionId }]
+      : []
   if (operation === 'dev.project.list') return [{ kind: 'project', id }]
   if (operation === 'dev.terminal.list')
     return typeof item.runtimeSessionId === 'string'
@@ -156,8 +162,26 @@ function sshHosts(hosts: readonly FolderHostId[]): readonly FolderHostId[] {
   return [...new Set(hosts)].filter((host) => parseFolderHostId(host)?.kind === 'ssh')
 }
 
-/** One Dev command in this machine's scope, built here: nothing but the body and resource came from the peer. */
-export function peerCommand(scope: Scope, request: PeerDevRequest, now = new Date()): DevCommand {
+/**
+ * A sender's idempotency key as this machine's Dev Runtime keeps it: prefixed with a digest of the
+ * grant's peer id, so one sender can never replay or collide with another's (or this machine's own
+ * window's) change. Printable ASCII, at most 119 characters.
+ */
+function peerIdempotencyKey(peerId: string, key: string): string {
+  const sender = createHash('sha256').update(peerId).digest('base64url').slice(0, 16)
+  return `peer-${sender}-${key}`
+}
+
+/**
+ * One Dev command in this machine's scope, built here: nothing but the body, the resource and a
+ * sender-scoped idempotency key came from the peer.
+ */
+export function peerCommand(
+  scope: Scope,
+  request: PeerDevRequest,
+  now = new Date(),
+  peerId?: string
+): DevCommand {
   const operation = request.operation as DevOperation
   const definition = devOperationDefinitions[operation]
   return {
@@ -170,8 +194,31 @@ export function peerCommand(scope: Scope, request: PeerDevRequest, now = new Dat
     scope,
     capabilities: [...definition.capabilities],
     ...(definition.resource && request.resource ? { resource: request.resource } : {}),
+    ...(peerId !== undefined && request.idempotencyKey !== undefined
+      ? { idempotencyKey: peerIdempotencyKey(peerId, request.idempotencyKey) }
+      : {}),
     body: request.body,
   }
+}
+
+/** Octy's grants are `octy:<workspace>` (pi-device/octy-gate.ts): an agent, not a person. */
+const isOctyCaller = (caller: PeerDevCaller) => caller.peerId.startsWith('octy:')
+
+/**
+ * What a remote control request may not ask for even with a full grant (adea#407): a permission
+ * prompt is answered by a person, never by Octy on their behalf, and a follow-up from another
+ * machine carries text only, since its attachments would have to be uploads on this one.
+ */
+function controlBounds(request: PeerDevRequest, caller: PeerDevCaller): Answer | undefined {
+  if (request.operation === 'dev.session.answerHarnessApproval' && isOctyCaller(caller))
+    return devRefusal(request, 'unauthorized', 'Only a person can answer a permission prompt.')
+  if (request.operation === 'dev.session.followUps' && request.body.attachmentIds !== undefined)
+    return devRefusal(
+      request,
+      'unsupported_capability',
+      'Attachments cannot be sent to another machine.'
+    )
+  return undefined
 }
 
 export function createPeerDevRuntimeHost(input: {
@@ -430,7 +477,10 @@ export function createPeerDevRuntimeHost(input: {
       return input.folderSync
         ? input.folderSync.handle(request, caller)
         : refused(404, 'unavailable', 'folder sync is not running on this machine')
-    const outOfBounds = terminalBounds(request) ?? (await reachBounds(request, caller))
+    const outOfBounds =
+      controlBounds(request, caller) ??
+      terminalBounds(request) ??
+      (await reachBounds(request, caller))
     if (outOfBounds) return outOfBounds
     if (
       request.operation.startsWith('dev.git.') &&
@@ -495,7 +545,7 @@ export function createPeerDevRuntimeHost(input: {
       (request.body.expectedHeadSha === undefined || request.body.expectedHeadRef === undefined)
     )
       return devRefusal(request, 'stale_version', 'Refresh the checkout before committing.')
-    let command = peerCommand(input.scope, request, now())
+    let command = peerCommand(input.scope, request, now(), caller.peerId)
     if (request.operation === 'dev.git.stage' || request.operation === 'dev.git.unstage') {
       const limit = request.body.statusLimit
       if (

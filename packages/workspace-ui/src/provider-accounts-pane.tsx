@@ -1,0 +1,275 @@
+/*
+ * Settings › Machines › Providers › Accounts (adea#403): separate subscription sign-ins a harness
+ * can run under, beside the machine's own ("System sign-in", which stays the default and is never
+ * changed here). Each account is a folder ADEA keeps for the harness's own CLI; Sign in opens that
+ * tool's browser sign-in, and Remove has the tool sign out there and deletes the folder. A new
+ * thread picks the account it runs under; a running session keeps the one it started with.
+ *
+ * "Same account" is said only when the provider's own account ids match (read on the host), never
+ * from a name or an email, so a second sign-in to one account is shown and counted once.
+ */
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Input } from '@adea-ai/ui/components/ui/input'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { For, Show, createSignal, onSettled } from 'solid-js'
+
+import { HarnessMark, harnessDisplayName } from './harness-mark'
+import type { ProviderProfile, ProviderProfileFamily, ProviderProfilesService } from './platform'
+
+/** The row's one line: sign-in state, then what the provider's ids say about the account. */
+export function providerAccountSummary(
+  profile: ProviderProfile,
+  profiles: readonly ProviderProfile[]
+): string {
+  if (!profile.signedIn) return 'Signed out'
+  const parts = ['Signed in']
+  if (profile.sameAsSystemDefault) parts.push('same account as your system sign-in')
+  else if (profile.sameAsProfileId) {
+    const other = profiles.find((entry) => entry.id === profile.sameAsProfileId)
+    parts.push(other ? `same account as ${other.label}` : 'same account as another profile')
+  } else if (profile.identity === 'unverified') parts.push('account not verified')
+  if (profile.activeRuns > 0)
+    parts.push(
+      profile.activeRuns === 1 ? '1 session running' : `${profile.activeRuns} sessions running`
+    )
+  return parts.join(' · ')
+}
+
+export function ProviderAccountsPane(props: { service: ProviderProfilesService }) {
+  const [families, setFamilies] = createSignal<readonly ProviderProfileFamily[]>()
+  const [profiles, setProfiles] = createSignal<readonly ProviderProfile[]>([])
+  const [busy, setBusy] = createSignal<string>()
+  const [error, setError] = createSignal<string>()
+  const [adding, setAdding] = createSignal(false)
+  const [family, setFamily] = createSignal<ProviderProfileFamily>('claude-code')
+  const [label, setLabel] = createSignal('')
+  const [confirming, setConfirming] = createSignal<string>()
+
+  onSettled(() => {
+    void props.service
+      .list()
+      .then((reply) => {
+        setFamilies(reply.families)
+        setProfiles(reply.profiles)
+        if (reply.families[0]) setFamily(reply.families[0])
+      })
+      .catch(() => {
+        setFamilies([])
+        setError('Provider accounts are unavailable.')
+      })
+  })
+
+  const run = async (key: string, change: () => Promise<readonly ProviderProfile[]>) => {
+    setBusy(key)
+    setError(undefined)
+    try {
+      setProfiles(await change())
+      return true
+    } catch (failure) {
+      setError(
+        failure instanceof Error && failure.message ? failure.message : 'That did not finish.'
+      )
+      return false
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
+  return (
+    <SettingsSection
+      title="Accounts"
+      help="Separate sign-ins a new thread can run under. Your system sign-in stays the default."
+    >
+      <Show
+        when={families()}
+        fallback={
+          <div class="flex items-center gap-3 p-4">
+            <Skeleton class="size-8" />
+            <Skeleton class="h-3.5 w-48" />
+          </div>
+        }
+      >
+        {(offered) => (
+          <Show
+            when={offered().length > 0}
+            fallback={
+              <p class="p-4 text-sm text-muted-foreground">
+                No harness here can keep a separate sign-in.
+              </p>
+            }
+          >
+            <ul class="divide-y divide-border" aria-label="Provider accounts">
+              <For each={profiles()}>
+                {(profile) => (
+                  <li
+                    data-slot="provider-account-row"
+                    data-profile-id={profile.id}
+                    class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div class="flex min-w-0 flex-1 items-center gap-3">
+                      <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted">
+                        <HarnessMark
+                          harnessId={profile.family}
+                          name={harnessDisplayName(profile.family)}
+                          class="size-4"
+                        />
+                      </span>
+                      <div class="flex min-w-0 flex-1 flex-col gap-1">
+                        <span class="truncate text-sm font-medium">
+                          {profile.label}
+                          <span class="text-muted-foreground">
+                            {' · '}
+                            {harnessDisplayName(profile.family)}
+                          </span>
+                        </span>
+                        <span class="text-sm text-pretty text-muted-foreground">
+                          {providerAccountSummary(profile, profiles())}
+                        </span>
+                      </div>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-2">
+                      <Show
+                        when={confirming() === profile.id}
+                        fallback={
+                          <>
+                            <Show when={profile.signedIn}>
+                              <Badge variant="success">Signed in</Badge>
+                            </Show>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy() !== undefined}
+                              onClick={() =>
+                                void run(`sign-in:${profile.id}`, () =>
+                                  props.service.signIn(profile.id)
+                                )
+                              }
+                            >
+                              <Show when={busy() === `sign-in:${profile.id}`}>
+                                <Spinner size="inline" label={false} />
+                              </Show>
+                              {profile.signedIn ? 'Sign in again' : 'Sign in'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy() !== undefined || profile.activeRuns > 0}
+                              title={
+                                profile.activeRuns > 0
+                                  ? 'End the sessions running under this account first'
+                                  : undefined
+                              }
+                              onClick={() => setConfirming(profile.id)}
+                            >
+                              Remove
+                            </Button>
+                          </>
+                        }
+                      >
+                        <span class="text-sm text-muted-foreground">Sign out and remove?</span>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={busy() !== undefined}
+                          onClick={() =>
+                            void run(`remove:${profile.id}`, () =>
+                              props.service.remove(profile.id)
+                            ).then(() => setConfirming(undefined))
+                          }
+                        >
+                          <Show when={busy() === `remove:${profile.id}`}>
+                            <Spinner size="inline" label={false} />
+                          </Show>
+                          Remove
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setConfirming(undefined)}>
+                          Cancel
+                        </Button>
+                      </Show>
+                    </div>
+                  </li>
+                )}
+              </For>
+            </ul>
+            <Show
+              when={adding()}
+              fallback={
+                <div class="p-4">
+                  <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+                    Add account
+                  </Button>
+                </div>
+              }
+            >
+              <form
+                aria-label="Add account"
+                autocomplete="off"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void run('add', () => props.service.add(family(), label().trim())).then(
+                    (done) => {
+                      if (!done) return
+                      setLabel('')
+                      setAdding(false)
+                    }
+                  )
+                }}
+              >
+                <SettingsRow orientation="vertical" label="New account">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <NativeSelect
+                      aria-label="Harness"
+                      size="sm"
+                      value={family()}
+                      options={offered().map((entry) => ({
+                        value: entry,
+                        label: harnessDisplayName(entry),
+                      }))}
+                      onChange={(event) =>
+                        setFamily(event.currentTarget.value as ProviderProfileFamily)
+                      }
+                    />
+                    <Input
+                      class="min-w-0 flex-1"
+                      aria-label="Account name"
+                      placeholder="Work, Personal…"
+                      maxlength={80}
+                      value={label()}
+                      onInput={(event) => setLabel(event.currentTarget.value)}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={!label().trim() || busy() !== undefined}
+                    >
+                      Add
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setAdding(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </SettingsRow>
+              </form>
+            </Show>
+          </Show>
+        )}
+      </Show>
+      <Show when={error()}>
+        {(message) => (
+          <p role="alert" class="p-4 text-sm text-destructive">
+            {message()}
+          </p>
+        )}
+      </Show>
+    </SettingsSection>
+  )
+}

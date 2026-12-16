@@ -95,6 +95,25 @@ describe('peer Dev requests', () => {
     ).toBeUndefined()
   })
 
+  test('remote control: prompts and runs read with view, answers and follow-ups need full', () => {
+    expect(peerDevTier('dev.harness.runs')).toBe('read')
+    for (const operation of ['dev.session.answerHarnessApproval', 'dev.session.followUps']) {
+      expect(peerDevTier(operation)).toBe('operate')
+      expect(peerAccessAllows('view', peerDevTier(operation)!)).toBe(false)
+      expect(peerAccessAllows('full', peerDevTier(operation)!)).toBe(true)
+    }
+  })
+
+  test('an idempotency key is carried only when it is printable and bounded', () => {
+    const base = { v: 1, operation: 'dev.session.followUps', body: {} }
+    expect(parsePeerDevRequest({ ...base, idempotencyKey: 'followup-1' })).toEqual({
+      ...base,
+      idempotencyKey: 'followup-1',
+    })
+    for (const idempotencyKey of ['', 'has space', 'x'.repeat(97), 7, 'tab\there'])
+      expect(parsePeerDevRequest({ ...base, idempotencyKey })).toBeUndefined()
+  })
+
   test('a request is parsed strictly and its body is capped', () => {
     expect(parsePeerDevRequest({ v: 1, operation: 'dev.session.list', body: {} })).toEqual({
       v: 1,

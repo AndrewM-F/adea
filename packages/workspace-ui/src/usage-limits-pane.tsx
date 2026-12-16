@@ -103,6 +103,8 @@ export function usageLimitSummary(
   elsewhere?: ReadonlySet<UsageLimitProvider>
 ): string {
   if (connectedOnly(account, elsewhere)) return 'No usage limits read'
+  // The provider's own ids say this is an account another row already shows: count it once.
+  if (account.sameAccountAs) return `Same account as ${account.sameAccountAs} · counted once`
   const plan = account.plan ? `${account.plan} · ` : ''
   // A failed read keeps the last good figures, followed by why the latest read failed.
   if (
@@ -127,13 +129,52 @@ export function usageLimitSummary(
   return `${plan}${account.message ?? account.source}`
 }
 
+const ageText = (at: string | undefined, now: number): string | undefined => {
+  if (!at) return undefined
+  const minutes = Math.max(0, Math.round((now - Date.parse(at)) / 60_000))
+  if (!Number.isFinite(minutes)) return undefined
+  if (minutes < 1) return 'Read just now'
+  if (minutes < 60) return `Read ${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  return hours < 48 ? `Read ${hours} h ago` : `Read ${Math.round(hours / 24)} days ago`
+}
+
+/**
+ * The row's second line once figures exist: when the tightest window resets, how old the reading
+ * is, and where it came from (the provider's answer, or the tool's own session log).
+ */
+export function usageLimitDetail(account: UsageLimitAccount, now = Date.now()): string | undefined {
+  if (account.sameAccountAs || account.windows.length === 0) return undefined
+  const tightest = tightestUsageWindow(account.windows)
+  const resets =
+    tightest?.resetsAt && Date.parse(tightest.resetsAt) > now
+      ? `${tightest.label} resets ${new Date(tightest.resetsAt).toLocaleString(undefined, {
+          weekday: 'short',
+          hour: 'numeric',
+          minute: '2-digit',
+        })}`
+      : undefined
+  const source =
+    account.basis === 'session_log'
+      ? 'From the last session log'
+      : account.basis === 'provider'
+        ? `Reported by ${account.label}`
+        : undefined
+  const parts = [resets, ageText(account.fetchedAt, now), source].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
+
+/** One row per account: the machine's own sign-in by provider, an isolated one by its id. */
+const rowKey = (account: UsageLimitAccount) =>
+  account.profileId ? `${account.provider}:${account.profileId}` : account.provider
+
 export function UsageLimitsPane(props: {
   service: UsageLimitsService
   /** Providers the Providers list shows as connected (see `usageConnectedElsewhere`). */
   connectedElsewhere?: ReadonlySet<UsageLimitProvider>
 }) {
   const [accounts, setAccounts] = createSignal<readonly UsageLimitAccount[]>()
-  const [busy, setBusy] = createSignal<UsageLimitProvider>()
+  const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
   const [keyFor, setKeyFor] = createSignal<UsageLimitProvider>()
   const [key, setKey] = createSignal('')
@@ -163,12 +204,17 @@ export function UsageLimitsPane(props: {
   const change = async (
     provider: UsageLimitProvider,
     connected: boolean,
-    pasted?: string | null
+    pasted?: string | null,
+    profileId?: string
   ) => {
-    setBusy(provider)
+    setBusy(profileId ? `${provider}:${profileId}` : provider)
     setError(undefined)
     try {
-      setAccounts(await props.service.connect(provider, connected, pasted))
+      setAccounts(
+        await (profileId
+          ? props.service.connect(provider, connected, undefined, profileId)
+          : props.service.connect(provider, connected, pasted))
+      )
       return true
     } catch {
       setError('That change could not be saved.')
@@ -205,6 +251,7 @@ export function UsageLimitsPane(props: {
               <div
                 data-slot="usage-limit-row"
                 data-provider={account.provider}
+                data-profile-id={account.profileId}
                 class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div class="flex min-w-0 flex-1 items-center gap-3">
@@ -216,7 +263,12 @@ export function UsageLimitsPane(props: {
                     />
                   </span>
                   <div class="flex min-w-0 flex-1 flex-col gap-1">
-                    <span class="truncate text-sm font-medium">{account.label}</span>
+                    <span class="truncate text-sm font-medium">
+                      {account.label}
+                      <Show when={account.profileLabel}>
+                        {(name) => <span class="text-muted-foreground"> · {name()}</span>}
+                      </Show>
+                    </span>
                     <span
                       class="text-sm text-pretty text-muted-foreground"
                       title={
@@ -227,6 +279,13 @@ export function UsageLimitsPane(props: {
                     >
                       {usageLimitSummary(account, props.connectedElsewhere)}
                     </span>
+                    <Show when={usageLimitDetail(account)}>
+                      {(detail) => (
+                        <span class="text-xs text-muted-foreground" data-slot="usage-limit-detail">
+                          {detail()}
+                        </span>
+                      )}
+                    </Show>
                     <Show
                       when={
                         (account.state === 'ok' || account.stale) &&
@@ -248,6 +307,7 @@ export function UsageLimitsPane(props: {
                   <Show
                     when={
                       props.service.renew &&
+                      !account.profileId &&
                       !connectedOnly(account, props.connectedElsewhere) &&
                       account.renew
                     }
@@ -314,18 +374,22 @@ export function UsageLimitsPane(props: {
                       fallback={
                         <Button
                           size="sm"
-                          disabled={busy() === account.provider}
-                          onClick={() => void change(account.provider, true)}
+                          disabled={busy() === rowKey(account)}
+                          onClick={() =>
+                            void change(account.provider, true, undefined, account.profileId)
+                          }
                         >
                           Connect
                         </Button>
                       }
                     >
                       <Switch
-                        aria-label={`Show ${account.label} on Home`}
+                        aria-label={`Show ${account.label}${account.profileLabel ? ` (${account.profileLabel})` : ''} on Home`}
                         checked={account.connected}
-                        disabled={busy() === account.provider}
-                        onChange={(checked: boolean) => void change(account.provider, checked)}
+                        disabled={busy() === rowKey(account)}
+                        onChange={(checked: boolean) =>
+                          void change(account.provider, checked, undefined, account.profileId)
+                        }
                       />
                     </Show>
                   </Show>

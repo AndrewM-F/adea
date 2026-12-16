@@ -94,6 +94,35 @@ describe('commands for machines this app controls', () => {
     expect(exec.body).toMatchObject({ machineId: 'm1', peerOperation: 'dev.session.list' })
   })
 
+  test('a follow-up keeps its idempotency key on the way to the machine (adea#407)', async () => {
+    const host = shell(() => [machine('live')])
+    const router = createPeerRouter({ execute: host.execute, self: () => SELF })
+    const body = { runtimeSessionId: 's', expectedGeneration: 2, action: 'read' }
+    const resource = { kind: 'runtime_session', id: 's', generation: 2 }
+    await router.execute(
+      buildDevCommand({
+        operation: 'dev.session.followUps',
+        scope: PEER,
+        body,
+        resource,
+        idempotencyKey: 'followup-1',
+      })
+    )
+    // A key the peer protocol cannot carry is left out rather than sent malformed.
+    await router.execute(
+      buildDevCommand({
+        operation: 'dev.session.followUps',
+        scope: PEER,
+        body,
+        resource,
+        idempotencyKey: 'k'.repeat(120),
+      })
+    )
+    const execs = host.sent.filter((sent) => sent.operation === 'dev.peer.exec')
+    expect(execs.map((exec) => exec.idempotencyKey)).toEqual(['followup-1', undefined])
+    expect(execs[0]!.body).toMatchObject({ peerOperation: 'dev.session.followUps' })
+  })
+
   test('restores paired file windows as byte arrays and refuses malformed bytes', async () => {
     const host = shell(() => [machine('live')])
     const worktreeId = crypto.randomUUID()

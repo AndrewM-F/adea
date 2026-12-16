@@ -9,12 +9,13 @@ type Reply = { accounts: readonly UsageLimitAccount[] }
 export const desktopUsageLimitsService: UsageLimitsService = Object.freeze({
   read: async (options) =>
     (await invoke<Reply>('usage_limits_read', { refresh: options?.refresh === true })).accounts,
-  connect: async (provider, connected, key) =>
+  connect: async (provider, connected, key, profileId) =>
     (
       await invoke<Reply>('usage_limits_connect', {
         provider,
         connected,
         ...(key !== undefined ? { key } : {}),
+        ...(profileId !== undefined ? { profileId } : {}),
       })
     ).accounts,
   renew: async (provider) => (await invoke<Reply>('usage_limits_renew', { provider })).accounts,

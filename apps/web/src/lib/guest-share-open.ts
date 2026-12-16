@@ -1,0 +1,130 @@
+// The guest's side of a guest link (adea#409). The link's fragment carries the share, its token and
+// the sealing key; none of them reaches a server log. This browser binds itself to the share with a
+// secret it keeps, so a link copied elsewhere opens nowhere else. The snapshot is opened here and
+// shown as plain text only.
+import {
+  type GuestLink,
+  type GuestSnapshot,
+  GUEST_FEEDBACK_MAX_TEXT,
+  isGuestShareSecret,
+  newGuestShareSecret,
+  openGuestText,
+  parseGuestLinkHash,
+  parseGuestSnapshot,
+  sealGuestText,
+} from '@adea-ai/api-client/guest-shares'
+
+const PENDING = 'adea.guest-link.v1'
+const BINDING = 'adea.guest-binding.v1.'
+
+/** Takes the link from the fragment once, clears it from the address bar, keeps it for reloads. */
+export function takeGuestLink(win: Window = window): GuestLink | undefined {
+  const fragment =
+    (win as { __ADEA_INITIAL_HASH__?: string }).__ADEA_INITIAL_HASH__ ?? win.location.hash
+  const fromHash = parseGuestLinkHash(fragment)
+  win.history.replaceState(null, '', win.location.pathname)
+  try {
+    if (fromHash) {
+      win.sessionStorage.setItem(PENDING, fragment)
+      return fromHash
+    }
+    return parseGuestLinkHash(win.sessionStorage.getItem(PENDING) ?? '')
+  } catch {
+    return fromHash
+  }
+}
+
+/** This browser's binding secret for a share, made the first time it opens. */
+export function guestBinding(shareId: string, storage: Storage = localStorage): string {
+  const kept = storage.getItem(BINDING + shareId)
+  if (isGuestShareSecret(kept)) return kept
+  const made = newGuestShareSecret()
+  storage.setItem(BINDING + shareId, made)
+  return made
+}
+
+export type GuestOpened = Readonly<{
+  snapshot: GuestSnapshot
+  expiresAt: string
+  allowFeedback: boolean
+}>
+
+/** `gone` covers every refusal alike: revoked, expired, forged, or bound to another browser. */
+export type GuestOpenOutcome =
+  | Readonly<{ status: 'open'; opened: GuestOpened }>
+  | Readonly<{ status: 'gone' }>
+  | Readonly<{ status: 'unreachable' }>
+
+type Fetch = (input: string, init: RequestInit) => Promise<Response>
+
+const post = (fetcher: Fetch, path: string, body: unknown) =>
+  fetcher(path, {
+    method: 'POST',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+export async function openGuestShare(
+  link: GuestLink,
+  binding: string,
+  fetcher: Fetch = fetch
+): Promise<GuestOpenOutcome> {
+  let response: Response
+  try {
+    response = await post(fetcher, '/api/guest-shares/open', {
+      shareId: link.shareId,
+      token: link.token,
+      binding,
+    })
+  } catch {
+    return { status: 'unreachable' }
+  }
+  if (response.status === 404) return { status: 'gone' }
+  if (!response.ok) return { status: 'unreachable' }
+  try {
+    const body = (await response.json()) as {
+      sealed: string
+      expiresAt: string
+      allowFeedback: boolean
+    }
+    const snapshot = parseGuestSnapshot(
+      JSON.parse(await openGuestText(link.key, 'snapshot', body.sealed))
+    )
+    if (!snapshot) return { status: 'gone' }
+    return {
+      status: 'open',
+      opened: { snapshot, expiresAt: body.expiresAt, allowFeedback: body.allowFeedback === true },
+    }
+  } catch {
+    // A key that does not open the snapshot means the link was changed.
+    return { status: 'gone' }
+  }
+}
+
+export type GuestSuggestOutcome = 'sent' | 'too_many' | 'gone' | 'unreachable'
+
+export async function suggestToOwner(
+  link: GuestLink,
+  binding: string,
+  text: string,
+  fetcher: Fetch = fetch
+): Promise<GuestSuggestOutcome> {
+  const trimmed = text.trim().slice(0, GUEST_FEEDBACK_MAX_TEXT)
+  if (!trimmed) return 'unreachable'
+  try {
+    const response = await post(fetcher, '/api/guest-shares/feedback', {
+      shareId: link.shareId,
+      token: link.token,
+      binding,
+      sealed: await sealGuestText(link.key, 'feedback', trimmed),
+    })
+    if (response.status === 202) return 'sent'
+    if (response.status === 429) return 'too_many'
+    if (response.status === 404) return 'gone'
+    return 'unreachable'
+  } catch {
+    return 'unreachable'
+  }
+}

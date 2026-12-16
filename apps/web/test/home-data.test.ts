@@ -377,3 +377,31 @@ test('Needs you items carry when they started waiting', () => {
   stampNeedsYou([], firstSeen)
   expect(firstSeen.size).toBe(0)
 })
+
+describe('subscription usage per provider account (adea#403)', () => {
+  test('each account is its own entry; the same verified account is counted once', () => {
+    const window = [{ id: '5h', label: '5-hour', usedPercent: 40 }]
+    const rows = limitUsage([
+      account({ windows: window, identity: 'verified', accountKey: 'k1' }),
+      account({
+        windows: window,
+        profileId: 'p1',
+        profileLabel: 'Work',
+        identity: 'verified',
+        accountKey: 'k2',
+      }),
+      account({
+        windows: window,
+        profileId: 'p2',
+        profileLabel: 'Again',
+        identity: 'verified',
+        accountKey: 'k1',
+        sameAccountAs: 'Claude',
+      }),
+    ])
+    expect(rows.map((row) => [row.id, row.label])).toEqual([
+      ['limit:claude', 'Claude · 5-hour'],
+      ['limit:claude:p1', 'Claude (Work) · 5-hour'],
+    ])
+  })
+})

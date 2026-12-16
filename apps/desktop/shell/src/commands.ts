@@ -69,6 +69,8 @@ import {
   type UsageLimitProvider,
   type UsageLimitsHost,
 } from './usage-limits'
+import type { ProviderProfilesHost } from './provider-profiles'
+import { UserWorkflowRefusal, type UserWorkflowsHost } from './pi-device/local-workflows'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
   isTerminalAppearance,
@@ -364,6 +366,20 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   )
 }
 
+// The renderer gets the host's own sentence for a refusal, never a path or a token.
+async function profileCall<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    throw new Error(
+      error instanceof Error && typeof (error as { code?: unknown }).code === 'string'
+        ? error.message
+        : 'That account change did not finish.',
+      { cause: error }
+    )
+  }
+}
+
 export function createCommandSurface(
   dataDir: string,
   options?: {
@@ -504,6 +520,8 @@ export function createCommandSurface(
      * status answers unsupported and a change is refused with `login_item_unavailable`.
      */
     loginItem?: LoginItem
+    /** The prompt link the OS opened (adea#398, prompt-link-inbox.ts), taken once by the page. */
+    promptLinks?: Readonly<{ take(): string | null }>
     /**
      * Appearance › Follow system theme (`system_theme_snapshot`, system-theme.ts): the desktop's
      * theme on Linux. Absent, the command answers that there is none to follow.
@@ -604,9 +622,23 @@ export function createCommandSurface(
      * unsupported and every capture is refused.
      */
     windowCapture?: WindowCaptureHost
+    /**
+     * Isolated provider accounts (`provider_profiles_*`, provider-profiles.ts): Settings ›
+     * Machines › Providers › Accounts. Absent, the list is empty and changes are refused.
+     */
+    providerProfiles?: ProviderProfilesHost
+    /**
+     * User-authored workflows on this machine's Pi host (`user_workflows`, local-workflows.ts):
+     * Settings › Machines › Octy › Workflows. Absent, the host is reported without the capability.
+     */
+    userWorkflows?: UserWorkflowsHost
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
+  const providerProfilesOrThrow = () => {
+    if (!options?.providerProfiles) throw new Error('Provider accounts are unavailable here.')
+    return options.providerProfiles
+  }
   const isAcceptableAuthorizationUrl = (url: string): boolean =>
     options?.cloudOrigin !== undefined && isAuthorizationUrlOn(url, options.cloudOrigin)
   const stateDir = join(dataDir, 'desktop-state')
@@ -1043,8 +1075,55 @@ export function createCommandSurface(
         accounts: await options.usageLimits.connect(
           provider as UsageLimitProvider,
           args.connected,
-          key as string | null | undefined
+          key as string | null | undefined,
+          typeof args.profileId === 'string' ? args.profileId : undefined
         ),
+      }
+    },
+    // Settings › Machines › Providers › Accounts: separate sign-ins a harness can run under.
+    provider_profiles_list: async () => ({
+      families: options?.providerProfiles?.families ?? [],
+      profiles: options?.providerProfiles ? await options.providerProfiles.list() : [],
+    }),
+    provider_profiles_add: async (args) => {
+      const profiles = providerProfilesOrThrow()
+      const profile = await profileCall(() =>
+        profiles.add({ family: String(args?.family ?? ''), label: String(args?.label ?? '') })
+      )
+      return { profile, profiles: await profiles.list() }
+    },
+    provider_profiles_sign_in: async (args) => {
+      const profiles = providerProfilesOrThrow()
+      await profileCall(() => profiles.signIn(String(args?.id ?? '')))
+      return { profiles: await profiles.list() }
+    },
+    provider_profiles_remove: async (args) => {
+      const profiles = providerProfilesOrThrow()
+      await profileCall(() => profiles.remove(String(args?.id ?? '')))
+      return { profiles: await profiles.list() }
+    },
+    // Settings › Machines › Octy › Workflows (adea#400): one `user-workflow.*` operation on this
+    // machine's Pi host. A refusal reaches the window as its diagnostic code only.
+    user_workflows: async (args) => {
+      const operation = String(args?.operation ?? '')
+      if (!options?.userWorkflows) {
+        if (operation === 'available') return { available: false }
+        throw new Error('user_workflows_unsupported')
+      }
+      try {
+        return await options.userWorkflows.call(
+          String(args?.workspaceId ?? ''),
+          operation,
+          args?.input ?? {}
+        )
+      } catch (error) {
+        if (operation === 'available') return { available: false }
+        throw new Error(
+          error instanceof UserWorkflowRefusal ? error.code : 'pi_device_unavailable',
+          {
+            cause: error,
+          }
+        )
       }
     },
     // Settings › Providers › Usage limits: the tool's own sign-in, renewed or redone on a click.
@@ -1145,6 +1224,7 @@ export function createCommandSurface(
       return options.loginItem.set(args.enabled)
     },
     voice: (args) => runVoiceCommand(options?.voice, args, { microphone: macPermissions }),
+    desktop_prompt_link_take: () => options?.promptLinks?.take() ?? null,
     desktop_auth_take_callback: () => {
       const callback = readJson('auth-callback.json') as string | null
       if (callback) clear('auth-callback.json')

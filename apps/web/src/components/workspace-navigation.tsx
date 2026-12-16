@@ -19,6 +19,7 @@ import {
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
+import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
 import { useNavigate, useSearch } from '@tanstack/solid-router'
 import type {
   AgentHqApiClient,
@@ -207,6 +208,7 @@ import { installWindowDragRegions } from '../lib/window-drag-regions'
 import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
 import { createWorkspaceSelectionAuthorityGuard } from '../lib/workspace-selection-authority'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
+import { watchPromptLinks } from '../lib/prompt-link-host'
 import { openThreadSessionWithFallback } from '../lib/workspace-thread-session'
 import {
   legacyDirectoryIntentRouteKey,
@@ -345,6 +347,15 @@ const CharacterDesignerWorkspace = lazyComponent(() =>
 const RoomDesignerWorkspace = lazyComponent(
   () => import('./room-designer-entry').then(({ RoomDesignerEntry }) => RoomDesignerEntry),
   { loading: () => <WorkspaceEntryLoading /> }
+)
+
+// A prompt link's review (adea#398); its chunk loads only when a link opens.
+const PromptLinkReview = lazyComponent(
+  () =>
+    import('@adea-ai/workspace-ui/prompt-link-review').then(
+      ({ PromptLinkReview: Review }) => Review
+    ),
+  { ssr: false }
 )
 
 const PluginsDialog = lazyComponent(
@@ -1964,6 +1975,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       hash: '',
     })
   }
+  // A prompt link (adea#398) opened in this window: the review shows it as a draft, never sends it.
+  const [promptLink, setPromptLink] = createSignal<PromptLinkResult>()
+  onSettled(() => watchPromptLinks(window, (result) => setPromptLink(() => result)))
+  const usePromptLinkDraft = (text: string) => {
+    void import('@adea-ai/workspace-ui/prompt-link-review').then(({ openNewConversationDraft }) => {
+      changeApp('agent')
+      openNewConversationDraft(text)
+    })
+  }
   // What built-in apps get from their host (`@adea-ai/apps/services`): the Dev Runtime, and the
   // shell wiring the Dev app's workspace and utilities share with the frame. Getters for what the
   // shell changes, so the app's view tracks it.
@@ -3492,6 +3512,28 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               onCreate={createNamedWorkspace}
               open
             />
+          </Show>
+          <Show when={promptLink()}>
+            {(result) => (
+              <PromptLinkReview
+                result={result()}
+                loadProjects={
+                  props.services.devRuntime
+                    ? () =>
+                        import('@adea-ai/dev-view/home-sources').then(
+                          ({ readPromptLinkProjects }) => readPromptLinkProjects(utilityRuntime)
+                        )
+                    : undefined
+                }
+                onUseDraft={usePromptLinkDraft}
+                onOpenSession={
+                  props.services.devRuntime
+                    ? (runtimeSessionId) => openDevSession({ runtimeSessionId })
+                    : undefined
+                }
+                onClose={() => setPromptLink(undefined)}
+              />
+            )}
           </Show>
           {/* Both dialogs mount only when their panel opens: an always-mounted
               lazyComponent fetches its chunk at startup, which silently defeats

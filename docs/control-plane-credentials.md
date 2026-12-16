@@ -109,6 +109,20 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   machine's local service key, and asks the cloud only whether the caller may
   manage the workspace. A provider the host cannot use is refused, never
   forwarded.
+- **User workflows stay on the machine (adea#400).** Settings › Machines ›
+  Octy › Workflows lists, saves, approves, runs and cancels the workspace's
+  own workflows on the Pi host of the machine it is opened on
+  (`apps/desktop/shell/src/pi-device/local-workflows.ts`, bridge command
+  `user_workflows`). The shell builds every `user-workflow.*` envelope itself:
+  caller, the paired `wsp_` workspace, request, command and idempotency ids,
+  and the canonical payload hash. It signs each call with the machine's local
+  service key for the one scope that operation needs (`user-workflow:read`,
+  `:write`, `:approve` or `:run`). Ids and cursors are checked before
+  anything leaves. A refusal reaches the window as its diagnostic code only.
+  A host from before the capability (control-plane !556) answers the list
+  route with 404, and the section stays hidden there. Unattended schedule
+  runs need the person's approval of that exact version, and the Control
+  Plane enforces that.
 
   The administration hop uses the published `@adea-ai/sdk` **4.0.0** and
   `@adea-ai/contracts` **4.0.0**, pinned exactly in the web manifest and Bun

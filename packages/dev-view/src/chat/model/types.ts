@@ -114,6 +114,11 @@ export type ConversationLaunchInput = Readonly<{
    * (`attachTerminal`). Needs `harnessInstallationId`: the conversation reopens in the same harness.
    */
   resumeFromHarnessRunId?: string
+  /**
+   * The isolated provider account (Settings › Machines › Providers › Accounts) the harness runs
+   * under, in a terminal only. Absent: the machine's own sign-in.
+   */
+  providerProfileId?: string
   idempotencyKey?: string
 }>
 

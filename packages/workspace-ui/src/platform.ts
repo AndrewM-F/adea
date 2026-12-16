@@ -647,6 +647,10 @@ export type WorkspacePlatformServices = Readonly<{
    * from the sign-ins on this machine: Home's Usage left and Settings › Providers › Usage limits.
    */
   usageLimits?: UsageLimitsService
+  /** Desktop-only: separate provider sign-ins a harness can run under (adea#403). */
+  providerProfiles?: ProviderProfilesService
+  /** Desktop-only: user-authored workflows on this machine's Pi host (adea#400). */
+  userWorkflows?: UserWorkflowsService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
@@ -685,6 +689,16 @@ export type WorkspacePlatformServices = Readonly<{
   settings?: WorkspaceSettingsProvider
   /** Dictation and read aloud: the desktop shell's voice services, or the browser's. */
   voice?: VoiceClient
+  /**
+   * Where a copied prompt link (adea#398) points: the shareable web URL for a payload. The desktop
+   * names the cloud origin; a browser window falls back to its own origin.
+   */
+  promptLinks?: Readonly<{ webUrl(payload: string): string }>
+  /**
+   * Desktop-only: guest links of a conversation (adea#409). The sealing key stays on this device,
+   * and the guest opens the link on `linkOrigin`, the cloud web origin.
+   */
+  guestShares?: Readonly<{ linkOrigin: string }>
   /**
    * Desktop-only: voice mode in Agent conversations, over the shell's voice helpers. An explicit
    * grant, not read from the voice client: the web build leaves it out, so voice mode there stays
@@ -855,6 +869,17 @@ export type UsageLimitAccount = Readonly<{
   fetchedAt?: string
   /** `windows` are the last good reading; the latest read failed (`state` and `message` say why). */
   stale?: boolean
+  /** Where the figures come from: the provider's own answer, or the tool's last session log. */
+  basis?: 'provider' | 'session_log'
+  /** An isolated provider account's row (adea#403); absent for the machine's own sign-in. */
+  profileId?: string
+  profileLabel?: string
+  /** Whether the provider's own account ids were read (never a name or an email). */
+  identity?: 'verified' | 'unverified'
+  /** Digest of those ids: equal for the same account on any machine. */
+  accountKey?: string
+  /** This account is already counted by the row with this label: Home shows it once. */
+  sameAccountAs?: string
 }>
 
 /**
@@ -870,13 +895,139 @@ export function tightestUsageWindow(
   return low
 }
 
+/** The harnesses whose CLI can keep a separate sign-in in a folder ADEA owns (adea#403). */
+export type ProviderProfileFamily = 'claude-code' | 'codex'
+
+/**
+ * One isolated provider account on this machine (apps/desktop/shell/src/provider-profiles.ts): a
+ * name, its harness, and whether the tool is signed in there. No path, token or email reaches the
+ * renderer; "same account" is proven by the provider's own ids on the host.
+ */
+export type ProviderProfile = Readonly<{
+  id: string
+  family: ProviderProfileFamily
+  label: string
+  createdAt: string
+  signedIn: boolean
+  identity: 'verified' | 'unverified'
+  sameAsSystemDefault?: true
+  sameAsProfileId?: string
+  /** Sessions running under it now; it cannot be removed while any are. */
+  activeRuns: number
+}>
+
+export type ProviderProfilesService = Readonly<{
+  list(): Promise<
+    Readonly<{ families: readonly ProviderProfileFamily[]; profiles: readonly ProviderProfile[] }>
+  >
+  add(family: ProviderProfileFamily, label: string): Promise<readonly ProviderProfile[]>
+  /** Opens the tool's own browser sign-in for that account; resolves once it ends. */
+  signIn(id: string): Promise<readonly ProviderProfile[]>
+  /** The tool signs out of that account, then its folder is deleted. */
+  remove(id: string): Promise<readonly ProviderProfile[]>
+}>
+
+/** One declared run input of a user-authored workflow (Control Plane `UserWorkflowInputSchema`). */
+export type UserWorkflowInput = Readonly<{
+  name: string
+  type: 'string' | 'number' | 'boolean'
+  required: boolean
+  description?: string
+}>
+
+export type UserWorkflowStep = Readonly<{
+  id: string
+  title: string
+  /** `agent` asks an agent to do `prompt`; `approval` waits for a person. */
+  kind: 'agent' | 'approval'
+  prompt?: string
+  maxAttempts: number
+}>
+
+export type UserWorkflowSchedule = Readonly<{
+  cron: string
+  timeZone: string
+  overlap: 'skip' | 'queue'
+}>
+
+/** What a person authors; the Control Plane validates it again and versions every save. */
+export type UserWorkflowSpec = Readonly<{
+  name: string
+  description?: string
+  inputs: readonly UserWorkflowInput[]
+  steps: readonly UserWorkflowStep[]
+  schedule?: UserWorkflowSchedule
+  maxConcurrentRuns: number
+}>
+
+export type UserWorkflow = Readonly<{
+  workflowId: string
+  version: number
+  spec: UserWorkflowSpec
+  specDigest: string
+  updatedAt: string
+  /** The trust grant: this exact version may run unattended, on its schedule. */
+  approval?: Readonly<{ version: number; specDigest: string; approvedAt: string }>
+  /** The next unattended run of an approved schedule. */
+  nextRunAt?: string
+}>
+
+export type UserWorkflowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+
+export type UserWorkflowRun = Readonly<{
+  runId: string
+  workflowId: string
+  version: number
+  trigger: 'manual' | 'schedule'
+  state: UserWorkflowRunState
+  createdAt: string
+  updatedAt: string
+  scheduledFor?: string
+}>
+
+export type UserWorkflowInputValues = Readonly<Record<string, string | number | boolean>>
+
+/**
+ * User-authored workflows on this machine's Pi host (adea#400). Every call fails with an Error
+ * whose message is a diagnostic code (`USER_WORKFLOW_VERSION_CONFLICT`, `pi_device_unavailable`…).
+ */
+export type UserWorkflowsService = Readonly<{
+  /** Whether this machine's host serves workflows; false hides the Workflows section. */
+  available(workspaceId: string): Promise<boolean>
+  list(workspaceId: string): Promise<readonly UserWorkflow[]>
+  /** Creates a workflow, or saves the next version of the one at `expectedVersion`. */
+  save(
+    workspaceId: string,
+    spec: UserWorkflowSpec,
+    existing?: Readonly<{ workflowId: string; expectedVersion: number }>
+  ): Promise<UserWorkflow>
+  /** `unattended` lets that version run on its schedule; `revoked` withdraws the grant. */
+  approve(
+    workspaceId: string,
+    workflowId: string,
+    version: number,
+    grant: 'unattended' | 'revoked'
+  ): Promise<UserWorkflow>
+  run(
+    workspaceId: string,
+    workflowId: string,
+    version: number,
+    inputs: UserWorkflowInputValues
+  ): Promise<UserWorkflowRun>
+  /** Newest first; one workflow's runs, or every workflow's. */
+  runs(workspaceId: string, workflowId?: string): Promise<readonly UserWorkflowRun[]>
+  cancel(workspaceId: string, runId: string): Promise<UserWorkflowRun>
+}>
+
 export type UsageLimitsService = Readonly<{
   read(options?: Readonly<{ refresh?: boolean }>): Promise<readonly UsageLimitAccount[]>
   /** Turns a provider on or off; a `key` string stores a pasted key, null removes it. */
   connect(
     provider: UsageLimitProvider,
     connected: boolean,
-    key?: string | null
+    key?: string | null,
+    /** Turns one isolated provider account's row on or off instead of the machine's own. */
+    profileId?: string
   ): Promise<readonly UsageLimitAccount[]>
   /** Has the provider's own tool renew its sign-in, or open its browser sign-in. */
   renew?(provider: UsageLimitProvider): Promise<readonly UsageLimitAccount[]>

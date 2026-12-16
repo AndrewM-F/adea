@@ -52,6 +52,7 @@ export const REMOTE_DOCUMENT_PATHS: readonly string[] = Object.freeze([
   '/chat',
   '/team',
   '/machines',
+  '/dev',
   '/me',
 ])
 
@@ -67,8 +68,9 @@ export function isRemoteDocumentPath(pathname: string): boolean {
 }
 
 /**
- * Paths anyone reaches without a session: sign-in and its callbacks, invitations, the API (which
- * answers for itself), framework endpoints, and files.
+ * Paths anyone reaches without a session: sign-in and its callbacks, invitations, a guest link to
+ * one shared conversation (#409, whose capability rides in the fragment), the API (which answers
+ * for itself), framework endpoints, and files.
  */
 function isOpenPath(pathname: string): boolean {
   return (
@@ -77,6 +79,7 @@ function isOpenPath(pathname: string): boolean {
     pathname.startsWith('/auth/') ||
     pathname === '/invite' ||
     pathname.startsWith('/invite/') ||
+    pathname === '/guest' ||
     pathname.startsWith('/_') ||
     pathname.startsWith('/.') ||
     /\.[A-Za-z0-9]+$/.test(pathname)

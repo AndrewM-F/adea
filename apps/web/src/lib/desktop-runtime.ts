@@ -58,6 +58,10 @@ export type DesktopRuntime = Readonly<{
   authorizationUrl(attempt: DesktopAuthorizationAttempt): string
   /** The hosted delete-account page, opened in the system browser (adea-ai/adea#1561). */
   deleteAccountUrl(): string
+  /** A shareable prompt link (adea#398) on the cloud origin; the payload rides in the fragment. */
+  promptLinkUrl(payload: string): string
+  /** The cloud web origin a guest link (adea#409) opens on. */
+  guestLinkOrigin(): string
   createClient(session?: DesktopSession, temporaryCredential?: string): AgentHqApiClient
   /**
    * The account-scoped directory client the account-wide directory and inbox
@@ -160,6 +164,9 @@ function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
     authorizationUrl: (attempt: DesktopAuthorizationAttempt) =>
       createDesktopAuthorizationUrl(cloudOrigin, attempt),
     deleteAccountUrl: () => new URL('/auth/delete-account', cloudOrigin).toString(),
+    promptLinkUrl: (payload: string) =>
+      `${new URL('/', cloudOrigin).toString()}#prompt/v1/${payload}`,
+    guestLinkOrigin: () => new URL(cloudOrigin).origin,
     createClient,
     createAccountDirectoryClient,
     sessionManager,

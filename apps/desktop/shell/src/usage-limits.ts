@@ -29,6 +29,10 @@
 // an expired token waiting for its tool to renew it, a network error (retried with backoff), or a
 // Keychain read refused for a moment.
 //
+// Separate provider accounts (provider-profiles.ts, adea#403) are read the same way, each from its
+// own config home, as their own rows; a row whose provider account ids match an earlier row's is
+// marked `sameAccountAs` and counted once on Home.
+//
 // An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's: an
 // acceptance or certification run beside the real install) never touches the machine's real
 // sign-ins: not the Keychain, not another tool's files, not an environment key, and it never runs
@@ -52,6 +56,12 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { harnessFamilySpec } from './dev-runtime/discovery/families'
+import {
+  claudeAccountIdentity,
+  claudeKeychainService,
+  codexAccountIdentity,
+  type ProviderAccountIdentity,
+} from './provider-profiles'
 import { resolveExecutable } from './dev-runtime/discovery/probe'
 import { defaultPathProbe } from './dev-runtime/discovery/source'
 import { withTelemetryOptOut } from './telemetry-opt-out'
@@ -127,6 +137,26 @@ type UsageLimitAccount = Readonly<{
   fetchedAt?: string
   /** `windows` are the last good reading; the latest read failed (`state` and `message` say why). */
   stale?: boolean
+  /** Where the figures come from: the provider's own answer, or the tool's last session log. */
+  basis?: 'provider' | 'session_log'
+  /** An isolated provider account's row (adea#403); absent for the machine's own sign-in. */
+  profileId?: string
+  profileLabel?: string
+  /** Whether the provider's own account ids were read (never a name or an email). */
+  identity?: 'verified' | 'unverified'
+  /** Digest of those ids: equal for the same account on any machine. */
+  accountKey?: string
+  /** This account is already counted by the row with this label: Home shows it once. */
+  sameAccountAs?: string
+}>
+
+/** One isolated provider account to read limits for (provider-profiles.ts). */
+type UsageProfileSource = Readonly<{
+  id: string
+  family: 'claude-code' | 'codex'
+  label: string
+  /** The config home its CLI signs in to. Host-internal. */
+  home: string
 }>
 
 type UsageLimitRenew = 'renew' | 'sign_in'
@@ -191,6 +221,8 @@ export type UsageLimitsInput = Readonly<{
     argv: readonly string[],
     timeoutMs: number
   ) => Promise<Readonly<{ code: number; stdout: string; stderr: string }>>
+  /** The isolated provider accounts on this machine (adea#403). */
+  profiles?: () => readonly UsageProfileSource[]
 }>
 
 export type UsageLimitsHost = Readonly<{
@@ -198,8 +230,11 @@ export type UsageLimitsHost = Readonly<{
   connect(
     provider: UsageLimitProvider,
     connected: boolean,
-    key?: string | null
+    key?: string | null,
+    profileId?: string
   ): Promise<readonly UsageLimitAccount[]>
+  /** The machine's own sign-in's account, for telling a profile it is the same one. */
+  systemIdentity(provider: 'claude' | 'codex'): ProviderAccountIdentity
   /**
    * Asks the provider's own tool to renew its sign-in (Claude), or opens its browser sign-in
    * (Claude when renewing cannot work, Codex). Resolves the accounts read afterwards.
@@ -717,6 +752,8 @@ export function claudePlanName(subscription: unknown, rateLimitTier: unknown): s
 
 type Stored = {
   connected?: Partial<Record<UsageLimitProvider, boolean>>
+  /** The Connect choice per isolated account (a macOS Keychain read waits for one). */
+  profiles?: Record<string, boolean>
 }
 
 type Good = { reading: Reading; fetchedAt: number }
@@ -822,7 +859,7 @@ async function securityRun(args: readonly string[]): Promise<{ code: number; out
   }
 }
 
-const defaultKeychainHas = async (service: string) =>
+export const defaultKeychainHas = async (service: string) =>
   (await securityRun(['find-generic-password', '-s', service])).code === 0
 const defaultKeychainRead = async (service: string) => {
   const run = await securityRun(['find-generic-password', '-w', '-s', service])
@@ -881,10 +918,28 @@ function defaultFindCli(provider: RenewableProvider): string | undefined {
 }
 
 async function defaultRunCli(argv: readonly string[], timeoutMs: number): Promise<number> {
+  return runProviderCli(argv, {}, timeoutMs)
+}
+
+/**
+ * Runs a provider's own CLI with a fixed argv (its sign-in or sign-out), with `extra` (a profile's
+ * config home) on top of this process's environment, minus any API key, so the tool uses its own
+ * subscription sign-in.
+ */
+export async function runProviderCli(
+  argv: readonly string[],
+  extra: Readonly<Record<string, string>>,
+  timeoutMs: number
+): Promise<number> {
   const [program] = argv
   if (!program) return -1
-  // The tool's own subscription sign-in, never a key from this process's environment.
-  const { ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, ...env } = process.env
+  const {
+    ANTHROPIC_API_KEY: _key,
+    ANTHROPIC_AUTH_TOKEN: _token,
+    OPENAI_API_KEY: _openai,
+    ...inherited
+  } = process.env
+  const env = { ...inherited, ...extra }
   try {
     const proc = Bun.spawn([...argv], {
       cwd: homedir(),
@@ -1186,10 +1241,18 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   async function readClaude(): Promise<Reading> {
     if (!hostSignIns) return { state: 'missing', message: missingText('claude'), windows: [] }
-    const secret = usesKeychain()
-      ? await keychainRead(CLAUDE_KEYCHAIN)
-      : existsSync(claudeFile())
-        ? readFileSync(claudeFile(), 'utf8')
+    return readClaudeAt({ file: claudeFile(), keychain: CLAUDE_KEYCHAIN })
+  }
+
+  /** Claude Code's sign-in in one config home: its file, else (macOS) its Keychain item. */
+  async function readClaudeAt(
+    where: Readonly<{ file: string; keychain: string }>
+  ): Promise<Reading> {
+    const viaKeychain = platform === 'darwin' && !existsSync(where.file)
+    const secret = viaKeychain
+      ? await keychainRead(where.keychain)
+      : existsSync(where.file)
+        ? readFileSync(where.file, 'utf8')
         : null
     if (!secret)
       return {
@@ -1247,8 +1310,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   /** The newest Codex session log that recorded rate limits (the offline fallback). */
-  function codexFromLogs(): LoggedLimits | undefined {
-    const root = codexSessions()
+  function codexFromLogs(root = codexSessions()): LoggedLimits | undefined {
     let checked = 0
     for (const year of newest(root))
       for (const month of newest(join(root, year)))
@@ -1344,14 +1406,19 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   async function readCodex(): Promise<Reading> {
     if (!hostSignIns) return { state: 'missing', message: missingText('codex'), windows: [] }
-    const auth = readJsonFile(codexAuth())
+    return readCodexAt(codexAuth(), codexSessions())
+  }
+
+  /** Codex's ChatGPT sign-in in one `CODEX_HOME`, falling back to that home's session logs. */
+  async function readCodexAt(authPath: string, sessionsDir: string): Promise<Reading> {
+    const auth = readJsonFile(authPath)
     const tokens = isObject(auth?.tokens) ? auth.tokens : undefined
     const token = typeof tokens?.access_token === 'string' ? tokens.access_token : undefined
     const account = typeof tokens?.account_id === 'string' ? tokens.account_id : undefined
     // The newest session log's limits, else why ChatGPT could not be read. Only a refused token
     // reads as expired: a server or network failure is retried and keeps the last good figures.
     const fromLogs = (otherwise: Reading): Reading => {
-      const logged = codexFromLogs()
+      const logged = codexFromLogs(sessionsDir)
       return logged
         ? {
             state: 'ok',
@@ -1590,7 +1657,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   async function read(options?: Readonly<{ refresh?: boolean }>) {
     const stored = readStored()
-    return Promise.all(
+    const own = await Promise.all(
       USAGE_LIMIT_PROVIDERS.map(async (provider): Promise<UsageLimitAccount> => {
         const connected = isConnected(provider, stored)
         const found = await detected(provider, connected)
@@ -1645,9 +1712,135 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           ).toISOString(),
           // Figures from a session log are as old as its line: Home says how old.
           ...(good || reading.observedAt !== undefined ? { stale: true } : {}),
+          ...basisOf(good?.reading ?? reading),
+          ...identityFields(provider),
         }
       })
     )
+    const profiles = await Promise.all(
+      (input.profiles?.() ?? []).map((profile) => readProfile(profile, stored, options))
+    )
+    return markSameAccounts([...own, ...profiles])
+  }
+
+  /** The machine's own Claude Code or Codex sign-in's account, from the tool's own files. */
+  function systemIdentity(provider: 'claude' | 'codex'): ProviderAccountIdentity {
+    if (!hostSignIns) return { state: 'unverified' }
+    return provider === 'codex'
+      ? codexAccountIdentity(codexAuth())
+      : claudeAccountIdentity(
+          env.CLAUDE_CONFIG_DIR
+            ? join(env.CLAUDE_CONFIG_DIR, '.claude.json')
+            : join(home, '.claude.json')
+        )
+  }
+  function identityFields(
+    provider: UsageLimitProvider
+  ): Pick<UsageLimitAccount, 'identity' | 'accountKey'> {
+    if (provider !== 'claude' && provider !== 'codex') return {}
+    const identity = systemIdentity(provider)
+    return identity.state === 'verified'
+      ? { identity: 'verified', accountKey: identity.accountKey }
+      : { identity: 'unverified' }
+  }
+
+  // ----- isolated provider accounts (adea#403) -----
+
+  const profileCache = new Map<string, Cached>()
+  const profileInFlight = new Map<string, Promise<Cached>>()
+
+  async function profileDetected(profile: UsageProfileSource): Promise<boolean> {
+    if (existsSync(profileFile(profile))) return true
+    return (
+      profile.family === 'claude-code' &&
+      platform === 'darwin' &&
+      keychainHas(claudeKeychainService(profile.home)).catch(() => false)
+    )
+  }
+  function fetchProfile(profile: UsageProfileSource): Promise<Cached> {
+    const running = profileInFlight.get(profile.id)
+    if (running) return running
+    const reading =
+      profile.family === 'codex'
+        ? readCodexAt(profileFile(profile), join(profile.home, 'sessions'))
+        : readClaudeAt({
+            file: profileFile(profile),
+            keychain: claudeKeychainService(profile.home),
+          })
+    const job = reading
+      .catch((): Reading => ({
+        state: 'error',
+        message: "Couldn't reach the provider",
+        windows: [],
+      }))
+      .then((next) => {
+        const entry = nextCached(profileCache.get(profile.id), next, now())
+        profileCache.set(profile.id, entry)
+        return entry
+      })
+      .finally(() => profileInFlight.delete(profile.id))
+    profileInFlight.set(profile.id, job)
+    return job
+  }
+
+  async function readProfile(
+    profile: UsageProfileSource,
+    stored: Stored,
+    options?: Readonly<{ refresh?: boolean }>
+  ): Promise<UsageLimitAccount> {
+    const provider: UsageLimitProvider = profile.family === 'codex' ? 'codex' : 'claude'
+    const found = await profileDetected(profile)
+    // A file sign-in reads with no click; a macOS Keychain item waits for Connect, as the
+    // machine's own does.
+    const noConsent = existsSync(profileFile(profile))
+    const connected = stored.profiles?.[profile.id] ?? noConsent
+    const identity =
+      profile.family === 'codex'
+        ? codexAccountIdentity(join(profile.home, 'auth.json'))
+        : claudeAccountIdentity(join(profile.home, '.claude.json'))
+    const base = {
+      provider,
+      kind: KINDS[provider],
+      family: FAMILIES[provider],
+      label: LABELS[provider],
+      source: `${profile.label} account`,
+      detected: found,
+      connected,
+      needsConsent: stored.profiles?.[profile.id] !== true && !noConsent,
+      acceptsKey: false,
+      hasKey: false,
+      profileId: profile.id,
+      profileLabel: profile.label,
+      ...(identity.state === 'verified'
+        ? { identity: 'verified' as const, accountKey: identity.accountKey }
+        : { identity: 'unverified' as const }),
+    }
+    if (!found)
+      return { ...base, state: 'missing', message: 'Signed out: sign in again', windows: [] }
+    if (!connected) return { ...base, state: 'off', windows: [] }
+    let entry = profileCache.get(profile.id)
+    if (!entry || now() >= nextReadAt(entry)) {
+      const job = fetchProfile(profile)
+      if (!entry || options?.refresh) entry = await job
+    }
+    const { reading } = entry
+    const good =
+      reading.state !== 'ok' && entry.good && now() - entry.good.fetchedAt < KEEP_GOOD_MS
+        ? entry.good
+        : undefined
+    const plan = reading.plan ?? good?.reading.plan
+    return {
+      ...base,
+      state: reading.state,
+      ...(plan ? { plan } : {}),
+      ...(reading.message ? { message: reading.message } : {}),
+      windows: good ? resetPassed(good.reading.windows, now()) : reading.windows,
+      fetchedAt: new Date(
+        good ? good.fetchedAt : readingTime(reading, entry.fetchedAt)
+      ).toISOString(),
+      ...(good || reading.observedAt !== undefined ? { stale: true } : {}),
+      ...basisOf(good?.reading ?? reading),
+    }
   }
 
   /** The sign-in button a row offers: only for a tool found here that can renew or sign in. */
@@ -1728,8 +1921,22 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     }[provider]
   }
 
-  async function connect(provider: UsageLimitProvider, connected: boolean, key?: string | null) {
+  async function connect(
+    provider: UsageLimitProvider,
+    connected: boolean,
+    key?: string | null,
+    profileId?: string
+  ) {
     if (!USAGE_LIMIT_PROVIDERS.includes(provider)) throw new Error('unknown provider')
+    if (profileId !== undefined) {
+      if (key !== undefined) throw new Error('no key for a provider account')
+      if (!(input.profiles?.() ?? []).some((profile) => profile.id === profileId))
+        throw new Error('unknown provider account')
+      const stored = readStored()
+      writeFile(statePath, { ...stored, profiles: { ...stored.profiles, [profileId]: connected } })
+      profileCache.delete(profileId)
+      return read({ refresh: true })
+    }
     if (key !== undefined) {
       if (!ACCEPTS_KEY.has(provider)) throw new Error('no key for provider')
       if (!input.keys) throw new Error('key store unavailable')
@@ -1749,7 +1956,42 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return read({ refresh: true })
   }
 
-  return { read, connect, renew }
+  return { read, connect, renew, systemIdentity }
+}
+
+/** Where an isolated account's sign-in file lives in its config home. */
+function profileFile(profile: UsageProfileSource) {
+  return profile.family === 'codex'
+    ? join(profile.home, 'auth.json')
+    : join(profile.home, '.credentials.json')
+}
+
+/** Where a reading's figures come from: the provider's answer, or the tool's own session log. */
+function basisOf(reading: Reading): Pick<UsageLimitAccount, 'basis'> {
+  if (reading.windows.length === 0 && reading.balance === undefined) return {}
+  return { basis: reading.observedAt !== undefined ? 'session_log' : 'provider' }
+}
+
+/**
+ * Marks every row whose account an earlier row already shows: the same verified account key, read
+ * from the provider's own ids. A row with no verified key is never matched (a display name or an
+ * email is not an identity), so it can only be shown on its own, never merged or dropped.
+ */
+export function markSameAccounts(
+  accounts: readonly UsageLimitAccount[]
+): readonly UsageLimitAccount[] {
+  const shown = new Map<string, UsageLimitAccount>()
+  return accounts.map((account) => {
+    if (account.identity !== 'verified' || !account.accountKey) return account
+    const key = `${account.provider}:${account.accountKey}`
+    const earlier = shown.get(key)
+    if (!earlier) {
+      shown.set(key, account)
+      return account
+    }
+    const name = earlier.profileLabel ? `${earlier.label} (${earlier.profileLabel})` : earlier.label
+    return { ...account, sameAccountAs: name }
+  })
 }
 
 /** A window that reset since it was read says nothing used since: it shows as unused. */

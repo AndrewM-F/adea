@@ -397,6 +397,22 @@ exchanges the one-time code through the same-origin handler. The custom callback
 never carries an access, refresh, provider-session, or application-session
 credential.
 
+## Prompt links (adea#398)
+
+The same scheme carries one more target: `adea://prompt/v1/<payload>` (`adea-dev://` for the live
+development app), where the payload is the base64url prompt-link document defined in
+`packages/types/src/prompt-link.ts` (at most `PROMPT_LINK_MAX_PAYLOAD` characters). It is never a
+credential, opens nothing by itself and is held, not acted on:
+`apps/desktop/shell/src/prompt-link-inbox.ts` keeps only the latest valid link, announces it with
+the `desktop-prompt-link` event, and hands it once to `desktop_prompt_link_take`. The window then
+decodes it and shows a review; only the person's choice turns it into a draft, and nothing is
+sent, cloned, checked out or granted. Any URL that is not exactly that shape falls through to the
+auth callback receiver unchanged, so the callback contract above is not widened. Because a prompt
+link is longer than a callback, the open-url bound (`OPEN_URL_MAX_LENGTH` in
+`single-instance.ts`, used by the channel buffer, the instance socket request and the forwarder)
+is 8256 characters instead of 2048. The same payload rides in a web link's fragment
+(`https://<cloud>/#prompt/v1/<payload>`), so it never reaches a server log or a Referer.
+
 ## Vault entries
 
 The shell keeps all three in the operating-system credential store under the

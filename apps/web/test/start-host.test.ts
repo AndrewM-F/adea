@@ -430,7 +430,7 @@ describe('remote access documents', () => {
   it('lists only the remote pages, with or without a trailing slash', () => {
     assert.deepEqual(
       [...REMOTE_DOCUMENT_PATHS],
-      ['/today', '/approvals', '/chat', '/team', '/machines', '/me']
+      ['/today', '/approvals', '/chat', '/team', '/machines', '/dev', '/me']
     )
     for (const path of REMOTE_DOCUMENT_PATHS) {
       assert.equal(isRemoteDocumentPath(path), true)
@@ -458,7 +458,14 @@ describe('remote access documents', () => {
       assert.equal(remoteDocumentPolicy(request(path, { method: 'POST' })), null)
   })
   it('gates every page on octy.ink, so a signed-out visitor never sees a 404', () => {
-    for (const path of ['/', '/today', '/chat/wsp_1/chn_1', '/not-a-page', '/settings/deep/link'])
+    for (const path of [
+      '/',
+      '/today',
+      '/chat/wsp_1/chn_1',
+      '/not-a-page',
+      '/settings/deep/link',
+      '/guest/more',
+    ])
       assert.equal(documentGate(path, false), 'octy')
   })
   it('leaves sign-in, callbacks, invitations, the API, framework endpoints and files open', () => {
@@ -468,6 +475,7 @@ describe('remote access documents', () => {
       '/auth/reset-password',
       '/invite',
       '/invite/synthetic-token',
+      '/guest',
       '/api',
       '/api/workspaces',
       '/api/v1/pi-relay/connect',

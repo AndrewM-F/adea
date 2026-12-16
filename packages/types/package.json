@@ -96,6 +96,11 @@
       "development": "./src/peer-dev-answer.ts",
       "import": "./dist/peer-dev-answer.js"
     },
+    "./prompt-link": {
+      "types": "./dist/prompt-link.d.ts",
+      "development": "./src/prompt-link.ts",
+      "import": "./dist/prompt-link.js"
+    },
     "./peer-dev": {
       "types": "./dist/peer-dev.d.ts",
       "development": "./src/peer-dev.ts",

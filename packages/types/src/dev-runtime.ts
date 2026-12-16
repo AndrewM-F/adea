@@ -1700,6 +1700,11 @@ export type HarnessRun = Readonly<{
    * run, so cancel, send and the session's run state keep answering for the session's own run.
    */
   alongside?: true
+  /**
+   * The isolated provider account (adea#403) the harness was launched under, by profile id: its
+   * config home and sign-in never leave the host. Absent: the machine's own sign-in.
+   */
+  providerProfileId?: string
   state: HarnessRunState
   generation: number
   startedAt?: string
@@ -5166,6 +5171,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'nativeConversationId',
         'resumedFrom',
         'alongside',
+        'providerProfileId',
         'diagnostics',
         'pendingApprovals',
       ],
@@ -5219,6 +5225,11 @@ function namedType(name: string, value: unknown, path: string): unknown {
       fail(`${path}.resumedFrom`, 'expected lowercase UUID')
     if (item.alongside !== undefined && item.alongside !== true)
       fail(`${path}.alongside`, 'expected true')
+    if (
+      item.providerProfileId !== undefined &&
+      !uuidPattern.test(stringValue(item.providerProfileId, `${path}.providerProfileId`))
+    )
+      fail(`${path}.providerProfileId`, 'expected lowercase UUID')
     literal(
       item.state,
       [

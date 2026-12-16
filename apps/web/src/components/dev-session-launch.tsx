@@ -16,6 +16,7 @@ import { type JSX } from '@solidjs/web'
 import { FolderOpen, GitBranch, Monitor, SquareTerminal } from '@lucide/solid'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { MessageComposer } from '@adea-ai/ui/components/conversation'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
@@ -46,6 +47,9 @@ import {
   type LaunchInstallation,
   type LaunchSelection,
 } from '../lib/dev-launch-decision'
+import { isDesktopRuntime } from '../lib/desktop-bridge'
+import { desktopProviderProfilesService } from '../lib/desktop-provider-profiles'
+import type { ProviderProfile } from '@adea-ai/workspace-ui/platform'
 
 /**
  * A chat session can exist with no agent in it: the sidebar opens one on a worktree the same way
@@ -212,6 +216,27 @@ export function DevSessionLaunch(
       : defaultEffortLevel(choice()?.installation.family, effortLevels())
   }
 
+  // The account the harness runs under (adea#403): the machine's own sign-in unless the person
+  // picks one of the separate sign-ins kept for this harness. Only a terminal launch can carry one.
+  const [profiles, setProfiles] = createSignal<readonly ProviderProfile[]>([])
+  const [accountId, setAccountId] = createSignal('')
+  onSettled(() => {
+    if (!isDesktopRuntime()) return
+    void desktopProviderProfilesService
+      .list()
+      .then((reply) => setProfiles(reply.profiles))
+      .catch(() => setProfiles([]))
+  })
+  const launchesInTerminal = () =>
+    props.typesIntoTerminal === true || (choice() !== undefined && !choice()!.installation.acp)
+  const accountOptions = () =>
+    launchesInTerminal()
+      ? profiles().filter(
+          (profile) => profile.signedIn && profile.family === choice()?.installation.family
+        )
+      : []
+  const account = () => accountOptions().find((profile) => profile.id === accountId())
+
   const launch = async () => {
     const current = known()
     const chosen = choice()
@@ -230,6 +255,7 @@ export function DevSessionLaunch(
       ...deviceLaunchInput(current, chosen, typed ? '' : text, crypto.randomUUID()),
       ...(intoTerminal ? { attachTerminal: true } : {}),
       ...(level ? { effort: level } : {}),
+      ...(account() ? { providerProfileId: account()!.id } : {}),
     })
     if (typed) queueTuiPrompt(launched.runtimeSessionId, text)
     props.onLaunched(launched)
@@ -363,6 +389,19 @@ export function DevSessionLaunch(
                 <span class="truncate">{branch()}</span>
               </span>
             )}
+          </Show>
+          <Show when={accountOptions().length > 0}>
+            <NativeSelect
+              aria-label="Account"
+              size="sm"
+              data-slot="launch-account"
+              value={account()?.id ?? ''}
+              options={[
+                { value: '', label: 'System sign-in' },
+                ...accountOptions().map((profile) => ({ value: profile.id, label: profile.label })),
+              ]}
+              onChange={(event) => setAccountId(event.currentTarget.value)}
+            />
           </Show>
           <Button
             type="button"

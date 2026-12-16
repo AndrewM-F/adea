@@ -74,6 +74,13 @@
       "import": "./dist/account-peer-link.js",
       "default": "./dist/account-peer-link.js"
     },
+    "./prompt-link-review": {
+      "types": "./dist/prompt-link-review.d.ts",
+      "solid": "./src/prompt-link-review.tsx",
+      "development": "./src/prompt-link-review.tsx",
+      "import": "./dist/prompt-link-review.js",
+      "default": "./dist/prompt-link-review.js"
+    },
     "./machine-relay": {
       "types": "./dist/machine-relay.d.ts",
       "solid": "./src/machine-relay.ts",

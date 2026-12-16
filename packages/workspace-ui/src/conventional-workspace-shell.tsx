@@ -232,6 +232,12 @@ export function ConventionalWorkspaceShell(props: {
     const rootId = threadRootMessageId()
     return rootId ? (drafts()[`thread:${rootId}`] ?? '') : ''
   }
+  // A copied prompt link (adea#398) names the host's shareable origin; a browser window its own.
+  const promptLinkUrl = () =>
+    services()?.promptLinks?.webUrl ??
+    (services()?.app?.platform === 'desktop' || typeof window === 'undefined'
+      ? undefined
+      : (payload: string) => `${window.location.origin}/#prompt/v1/${payload}`)
   const sessionRotated = () => settledData(controller.bootstrap)?.sessionRotated ?? false
   // Nothing on screen is blocked by it, so it is a toast the person closes, not a bar across
   // the top of the view.
@@ -848,6 +854,7 @@ export function ConventionalWorkspaceShell(props: {
                         }
                         onStart={startConversation}
                         projects={controller.projects}
+                        promptLinkUrl={promptLinkUrl()}
                         voice={services()?.voice}
                         workspaceId={controller.workspaceId!}
                       />
@@ -913,6 +920,7 @@ export function ConventionalWorkspaceShell(props: {
                       setSurface('tasks')
                     }}
                     privateContent={services()?.privateContent}
+                    guestShares={services()?.guestShares}
                     onThreadChange={(messageId) =>
                       workspaceStore.getState().setThreadRootMessageId(messageId)
                     }

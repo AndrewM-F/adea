@@ -23,6 +23,14 @@ const MemoryPane = lazy(() => import('./memory-pane'))
 const ServiceClisSection = lazy(() =>
   import('./service-clis-section').then((module) => ({ default: module.ServiceClisSection }))
 )
+// Separate provider sign-ins (adea#403): desktop only, so its code loads only where it draws.
+const ProviderAccountsPane = lazy(() =>
+  import('./provider-accounts-pane').then((module) => ({ default: module.ProviderAccountsPane }))
+)
+// User-authored workflows (adea#400): desktop only, and drawn only once the host serves them.
+const UserWorkflowsPane = lazy(() =>
+  import('./user-workflows-pane').then((module) => ({ default: module.UserWorkflowsPane }))
+)
 const ConnectionsPane = lazy(() =>
   import('./connections-pane').then((module) => ({ default: module.ConnectionsPane }))
 )
@@ -238,13 +246,21 @@ export function MachineProvidersBody(props: {
           {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
         />
       </Loading>
+      <Show when={props.services?.providerProfiles}>
+        {(service) => (
+          <Loading fallback={<LoadingIndicator label="Loading accounts" />}>
+            <ProviderAccountsPane service={service()} />
+          </Loading>
+        )}
+      </Show>
     </>
   )
 }
 
 /**
  * Settings › Machines › Octy on This computer: Octy's access on each machine, its Pi host (on or
- * off), the models each kind of chat uses, and who pays by default. The workspace's machine is connected here, so a signed-in
+ * off), the models each kind of chat uses, who pays by default, and the workspace's own workflows
+ * that host runs (once it serves them). The workspace's machine is connected here, so a signed-in
  * workspace reads its models without the Agent view open, and on the desktop this computer's own
  * models answer while no machine is connected.
  */
@@ -257,38 +273,47 @@ export function MachineOctyBody(props: {
 }) {
   const client = () => props.client ?? props.services?.client
   return (
-    <Show when={client()} keyed>
-      {(current) => (
-        <Loading fallback={<LoadingIndicator label="Loading Octy" />}>
-          <WorkspaceMachineLink
-            client={current}
-            workspaceId={props.workspace.id}
-            {...(props.services?.selfRelaySession
-              ? { selfRelaySession: props.services.selfRelaySession }
-              : {})}
-            {...(props.services?.thisMachineModels
-              ? { thisMachineModels: props.services.thisMachineModels }
-              : {})}
-          />
-          <OctySettings
-            client={current}
-            workspaceId={props.workspace.id}
-            {...(props.services?.relayApprovals?.thisDevice
-              ? { thisDevice: props.services.relayApprovals.thisDevice }
-              : {})}
-            {...(props.onAddMachine ? { onAddMachine: props.onAddMachine } : {})}
-            machines={() => (
-              <Loading fallback={<LoadingIndicator label="Loading Octy’s machines" />}>
-                <OctyMachinesSettings
-                  runtime={props.services?.devRuntime}
-                  workspaceId={props.workspace.id}
-                />
-              </Loading>
-            )}
-          />
-        </Loading>
-      )}
-    </Show>
+    <>
+      <Show when={client()} keyed>
+        {(current) => (
+          <Loading fallback={<LoadingIndicator label="Loading Octy" />}>
+            <WorkspaceMachineLink
+              client={current}
+              workspaceId={props.workspace.id}
+              {...(props.services?.selfRelaySession
+                ? { selfRelaySession: props.services.selfRelaySession }
+                : {})}
+              {...(props.services?.thisMachineModels
+                ? { thisMachineModels: props.services.thisMachineModels }
+                : {})}
+            />
+            <OctySettings
+              client={current}
+              workspaceId={props.workspace.id}
+              {...(props.services?.relayApprovals?.thisDevice
+                ? { thisDevice: props.services.relayApprovals.thisDevice }
+                : {})}
+              {...(props.onAddMachine ? { onAddMachine: props.onAddMachine } : {})}
+              machines={() => (
+                <Loading fallback={<LoadingIndicator label="Loading Octy’s machines" />}>
+                  <OctyMachinesSettings
+                    runtime={props.services?.devRuntime}
+                    workspaceId={props.workspace.id}
+                  />
+                </Loading>
+              )}
+            />
+          </Loading>
+        )}
+      </Show>
+      <Show when={props.services?.userWorkflows}>
+        {(service) => (
+          <Loading fallback={<LoadingIndicator label="Loading workflows" />}>
+            <UserWorkflowsPane service={service()} workspaceId={props.workspace.id} />
+          </Loading>
+        )}
+      </Show>
+    </>
   )
 }
 

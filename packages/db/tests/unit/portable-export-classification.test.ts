@@ -32,6 +32,10 @@ const excluded: Readonly<Record<string, string>> = {
   auth_identities: 'credentials',
   authorization_audit_records: 'derived_and_personal_state',
   channel_read_states: 'derived_and_personal_state',
+  // Guest links are capabilities (a token digest and a browser binding) over a sealed snapshot the
+  // relay cannot read, and guest suggestions are sealed envelopes waiting for the owner (#409).
+  conversation_guest_feedback: 'runtime_execution_state',
+  conversation_guest_shares: 'credentials',
   desktop_authorization_codes: 'credentials',
   desktop_sessions: 'credentials',
   event_inbox: 'derived_and_personal_state',

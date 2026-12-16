@@ -14,6 +14,7 @@ import {
 } from '../shell/src/dev-runtime/terminal/terminal-appearance'
 import { FileChooserMissingError } from '../shell/src/folder-picker'
 import { SETTINGS_PANES, createMacPermissionService } from '../shell/src/desktop-permissions'
+import { UserWorkflowRefusal } from '../shell/src/pi-device/local-workflows'
 import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
 
 function preferenceTemporaryFiles(dataDir: string): string[] {
@@ -153,6 +154,46 @@ describe('desktop shell command surface', () => {
       })
       expect(await answered).toBe(true)
       expect(await wired('relay_approvals_list')).toEqual({ ok: true, value: [] })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('user workflows: unsupported without a host, and a refusal is its code only', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const bare = createCommandSurface(dataDir)
+      expect(await bare('user_workflows', { workspaceId: 'w', operation: 'available' })).toEqual({
+        ok: true,
+        value: { available: false },
+      })
+      expect(await bare('user_workflows', { workspaceId: 'w', operation: 'list' })).toEqual({
+        ok: false,
+        error: 'user_workflows_unsupported',
+      })
+      const asked: unknown[] = []
+      const wired = createCommandSurface(dataDir, {
+        userWorkflows: {
+          call: async (workspaceId, operation, input) => {
+            asked.push([workspaceId, operation, input])
+            if (operation === 'cancel') throw new UserWorkflowRefusal('USER_WORKFLOW_RUN_SETTLED')
+            if (operation === 'available') throw new Error('host detail')
+            return { workflows: [] }
+          },
+        },
+      })
+      expect(
+        await wired('user_workflows', { workspaceId: 'w', operation: 'list', input: { a: 1 } })
+      ).toEqual({ ok: true, value: { workflows: [] } })
+      expect(await wired('user_workflows', { workspaceId: 'w', operation: 'cancel' })).toEqual({
+        ok: false,
+        error: 'USER_WORKFLOW_RUN_SETTLED',
+      })
+      expect(await wired('user_workflows', { workspaceId: 'w', operation: 'available' })).toEqual({
+        ok: true,
+        value: { available: false },
+      })
+      expect(asked[0]).toEqual(['w', 'list', { a: 1 }])
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }
