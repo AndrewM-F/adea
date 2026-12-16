@@ -15,10 +15,10 @@
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { CommandStatus } from '@adea-ai/ui/components/ui/command'
 import { ComboboxField } from '@adea-ai/ui/components/ui/combobox'
 import { InputGroup, InputGroupAddon } from '@adea-ai/ui/components/ui/input-group'
 import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
+import { Text } from '@adea-ai/ui/components/ui/typography'
 import { ChevronRight, CornerLeftUp, FolderOpen } from '@lucide/solid'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
@@ -319,15 +319,17 @@ export function PathPicker(props: PathPickerProps) {
           }}
         >
           <Show when={listing()?.status === 'loading' && rows().length === 0}>
-            <CommandStatus>
+            <div class="p-4 text-center">
               <Spinner size="sm" label="Loading folders" />
-            </CommandStatus>
+            </div>
           </Show>
           <Show when={listing()?.status === 'failed' ? listing() : undefined}>
             {(failed) => (
-              <CommandStatus role="status">
-                {(failed() as { message: string }).message}
-              </CommandStatus>
+              <div class="p-4 text-center">
+                <Text tone="muted" role="status">
+                  {(failed() as { message: string }).message}
+                </Text>
+              </div>
             )}
           </Show>
           <div class="max-h-60 scroll-py-1 overflow-x-hidden overflow-y-auto p-1">
