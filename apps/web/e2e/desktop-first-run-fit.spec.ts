@@ -56,7 +56,7 @@ for (const windowSize of MAC_WINDOWS) {
 
     test('the first conversation can be written and started', async ({ page }) => {
       await mountFirstRun(page, 'ready')
-      await expect(page.getByRole('heading', { name: 'Start a conversation' })).toBeVisible({
+      await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible({
         timeout: 30_000,
       })
       const message = page.getByLabel('Your first message')

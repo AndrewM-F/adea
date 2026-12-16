@@ -108,8 +108,8 @@ test('typed workspace PTY refusal retains mounted first message and does not fal
   const text = container.querySelector('textarea')!
   text.value = 'Synthetic first message'
   text.dispatchEvent(new Event('input', { bubbles: true }))
-  const start = [...container.querySelectorAll('button')].find((button) =>
-    button.textContent?.includes('Start conversation')
+  const start = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Start conversation"]'
   )!
   start.click()
   await new Promise((resolve) => setTimeout(resolve, 0))

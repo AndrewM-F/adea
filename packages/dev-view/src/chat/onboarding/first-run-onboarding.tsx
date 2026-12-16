@@ -15,9 +15,8 @@ import { gitButlerOfferOpen } from '../../gitbutler/offer-open'
 import { HarnessInstallDialog } from '../../harness-install-picker'
 import './onboarding.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Label } from '@adea-ai/ui/components/ui/label'
-import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { MessageComposer } from '@adea-ai/ui/components/conversation'
+import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 export type FirstRunOnboardingProps = Readonly<{
   facts: FirstRunFacts
@@ -124,46 +123,60 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
     }
   }
 
+  const composing = () => state().stage === 'compose'
+  const startLabel = () =>
+    state().actions.find((entry) => entry.kind === 'start')?.label ?? 'Start conversation'
+
+  // Laid out like Agent view's new conversation: a title over a centered composer, no card.
   return (
     <main
       class="dev-onboarding"
       aria-busy={pending() || state().busy || props.refreshing ? 'true' : 'false'}
     >
       <Show when={!props.refreshing}>
-        <section class="dev-onboarding__panel" aria-labelledby="dev-onboarding-title">
-          <Text as="p" variant="overline">
-            ADEA chat
-          </Text>
-          <Heading as="h1" size="title" id="dev-onboarding-title">
+        <section class="dev-onboarding__content" aria-labelledby="dev-onboarding-title">
+          <Heading as="h1" size="title" id="dev-onboarding-title" class="text-center">
             {state().heading}
           </Heading>
-          <p class="dev-onboarding__message">{state().message}</p>
-          <Show when={state().stage === 'compose'}>
-            <Label for="dev-onboarding-prompt">Your first message</Label>
-            <Textarea
-              id="dev-onboarding-prompt"
-              class="min-h-28 w-full"
-              value={prompt()}
-              onInput={(event) => setPrompt(event.currentTarget.value)}
-              placeholder="What would you like help with?"
-              disabled={pending()}
-            />
+          <Show when={state().message}>
+            <p class="dev-onboarding__message">{state().message}</p>
           </Show>
-          <div class="dev-onboarding__actions">
-            <For each={state().actions}>
-              {(action) => (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={pending() || (action.kind === 'start' && !prompt().trim())}
-                  onClick={() => void act(action.kind)}
-                >
-                  {action.label}
-                </Button>
-              )}
-            </For>
-          </div>
+          <Show
+            when={composing()}
+            fallback={
+              <Show when={state().actions.length > 0}>
+                <div class="dev-onboarding__actions">
+                  <For each={state().actions}>
+                    {(action) => (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={pending()}
+                        onClick={() => void act(action.kind)}
+                      >
+                        {action.label}
+                      </Button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            }
+          >
+            <div class="dev-onboarding__composer">
+              <MessageComposer
+                value={prompt()}
+                onValueChange={setPrompt}
+                onSubmit={() => act('start')}
+                inputRef={(element) => queueMicrotask(() => element.focus())}
+                inputId="dev-onboarding-prompt"
+                inputLabel="Your first message"
+                placeholder="Message your agent…"
+                submitLabel={startLabel()}
+                disabled={pending()}
+              />
+            </div>
+          </Show>
           <Show when={notice()}>
             <p class="dev-onboarding__notice" role="alert">
               {notice()}
