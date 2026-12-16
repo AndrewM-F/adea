@@ -485,7 +485,9 @@ export async function openDirectMachineSession(
           return
         }
         const best = verified
-          .filter((candidate) => candidate.keyring.revision === revision)
+          .filter(
+            (candidate) => candidate.keyring.revision === revision && !failed.has(candidate.address)
+          )
           .toSorted((left, right) => left.rttMs - right.rttMs)[0]
         if (best) {
           lastVerified = best
@@ -522,6 +524,11 @@ export async function openDirectMachineSession(
       if (eligible.some((address) => failed.has(address)))
         void probeRoutes(eligible, true).catch(() => undefined)
       return ready
+    }
+    // A completed fast probe may still point to the route that just lost a reply.
+    if (!ready && lastError === 'outcome_unknown' && settling) {
+      await settling
+      return route(refresh)
     }
     return probeRoutes(refresh ? addresses : eligible, refresh)
   }

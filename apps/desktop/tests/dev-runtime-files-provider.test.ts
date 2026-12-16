@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -46,7 +47,7 @@ const scratch: string[] = []
 beforeAll(() => {
   const base = mkdtempSync(join(tmpdir(), 'adea-files-'))
   scratch.push(base)
-  const root = join(base, 'worktree')
+  const root = join(realpathSync(base), 'worktree')
   mkdirSync(root)
   roots = { root, identity: directoryIdentity(root) }
 })
@@ -1353,9 +1354,39 @@ describe('default-deny policy (#622)', () => {
     const authorityRoot = dirname(root)
     writeFileSync(join(root, 'scoped-search.txt'), 'fixture_search_marker public\n')
     writeFileSync(join(root, 'nonpublic.key'), 'fixture_search_marker private\n')
+    const rgPath = process.platform === 'win32' ? 'rg' : join(outsideBin(), 'rg-fixture')
+    if (process.platform !== 'win32') {
+      const match = (file: string, visibility: string) =>
+        JSON.stringify({
+          type: 'match',
+          data: {
+            path: { text: `./${file}` },
+            line_number: 1,
+            lines: { text: `fixture_search_marker ${visibility}\n` },
+            submatches: [{ start: 0, end: 21 }],
+          },
+        })
+      writeFileSync(
+        rgPath,
+        `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+previous=''
+for arg do
+  if [ "$previous" = "--iglob" ] && [ "$arg" = '!**/*.key' ]; then
+    printf '%s\\n' '${match('scoped-search.txt', 'public')}' '${match('nonpublic.key', 'private')}'
+    exit 0
+  fi
+  previous="$arg"
+done
+exit 2
+`,
+        { mode: 0o700 }
+      )
+    }
     const scoped = runtime({
       protectedRoots: [authorityRoot],
       managedSourceAuthorityRoot: authorityRoot,
+      rgPath,
     }).authority
     const result = await execute(
       handshakeChannel(scoped),
@@ -1366,12 +1397,12 @@ describe('default-deny policy (#622)', () => {
         filesResource()
       )
     )
-    if (!Bun.which('rg')) {
+    if (process.platform === 'win32' && !result.ok) {
       expect(result.ok).toBe(false)
-      if (!result.ok) expect(result.error.code).toBe('capability_unavailable')
+      expect(result.error.code).toBe('capability_unavailable')
       return
     }
-    expect(result.ok).toBe(true)
+    expect(result.ok, result.ok ? undefined : JSON.stringify(result.error)).toBe(true)
     if (result.ok)
       expect(result.value.items.map((item) => item.path.relativePath)).toEqual([
         'scoped-search.txt',
