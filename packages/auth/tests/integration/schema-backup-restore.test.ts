@@ -918,8 +918,10 @@ SELECT jsonb_build_object(
   'constraints', (
     SELECT jsonb_agg(jsonb_build_array(
       c.relname, con.conname, con.contype,
+      -- Pretty deparsing normalizes redundant parentheses PostgreSQL can
+      -- flatten across dump and restore, without dropping the expression.
       CASE WHEN con.contype IN ('c', 'f', 'p', 'u', 'x')
-        THEN pg_get_constraintdef(con.oid) ELSE '' END
+        THEN pg_get_constraintdef(con.oid, true) ELSE '' END
     ) ORDER BY c.relname, con.conname, con.contype)
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
