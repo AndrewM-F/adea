@@ -101,8 +101,13 @@ describe('Dev View dependency and bundle boundaries', () => {
     // apps/desktop/tests/dev-runtime-composition.test.ts).
     const hostSeam = read('apps/desktop/shell/src/dev-runtime/index.ts')
     expect(hostSeam).toContain('createDevRuntimeHost')
-    expect(hostSeam).toContain('typed_unavailable')
-    expect(hostSeam).toContain('no host adapter is available for')
+    const registration = hostSeam.includes(
+      'registration: completeRuntimeRegistration(input.authority)'
+    )
+      ? read('apps/desktop/shell/src/dev-runtime/registration.ts')
+      : hostSeam
+    expect(registration).toContain('typed_unavailable')
+    expect(registration).toContain('no host adapter is available for')
     expect(read('apps/desktop/shell/src/commands.ts')).not.toContain("'dev.runtime.execute.v1'")
   })
 
