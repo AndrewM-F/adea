@@ -16,7 +16,6 @@ import {
   devOperationMetadataFor_dev_sandbox_saveFile,
   devOperationMetadataFor_dev_sandbox_status,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
-import { encodeRelayBase64Portable } from '@adea-ai/types/dev-runtime-video'
 import type { SessionExecutionContext } from '@adea-ai/types/execution-mode'
 import type { FolderHostId } from '@adea-ai/types/machine-host'
 import {
@@ -324,9 +323,11 @@ export function createRuntimeGuestBridge(
         content.byteLength > SANDBOX_FILE_SAVE_MAX_BYTES
       )
         throw new Error('A sandbox save needs a file path and at most 32 KiB of text.')
+      const activeScope = scope() ?? command.scope
+      const { encodeRelayBase64Portable } = await import('@adea-ai/types/dev-runtime-video')
       const answer = await runtime.execute(
         buildDevCommandFromMetadata(devOperationMetadataFor_dev_sandbox_saveFile, {
-          scope: scope() ?? command.scope,
+          scope: activeScope,
           body: {
             runtimeSessionId: sessionId,
             expectedGeneration: generation,
