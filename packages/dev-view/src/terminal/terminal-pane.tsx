@@ -38,6 +38,7 @@ import {
   osc52ClipboardText,
   type ClipboardOutcome,
 } from './clipboard'
+import { createCellFitWatch, readCellSize } from './cell-fit'
 import { createEditorState, pasteNeedsConfirmation } from './editor'
 import {
   createIntegrationState,
@@ -1274,6 +1275,9 @@ export function TerminalPane(props: TerminalPaneProps) {
     previousIntegration = after
   })
 
+  // xterm can measure its cell again after a fit counted the columns (cell-fit.ts): refit then.
+  const cellFit = createCellFitWatch({ read: () => readCellSize(terminal), refit: scheduleFit })
+
   let resizeReported = false
   /** The surface was on screen at the last fit; false until the first. */
   let surfaceWasShown = false
@@ -1321,6 +1325,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     const rows = terminal.rows
     withTerminalSelectionPreserved(terminal, () => {
       updateFont?.()
+      cellFit.fitting()
       fit.fit()
     })
     // xterm clears the selection when the row count changes and announces it, but a restore of
@@ -1414,6 +1419,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     // fit/refit ladder never runs and props.resize can never fire (found by
     // the dev-view-terminal-pane Playwright lane, #538).
     observer.observe(element)
+    const cellWatch = terminal.onRender(() => cellFit.check())
+    cleanups.push(() => cellWatch.dispose())
     fitAndReportResize()
     // The display stream is the raw Core stream, so the renderer is the only
     // place a program's OSC reaches. OSC 52 is how agent TUIs copy (Antigravity, Claude Code and
@@ -1628,6 +1635,14 @@ export function TerminalPane(props: TerminalPaneProps) {
       // ADEA view: the input above the toolbar holds the caret, so the grid draws none while the
       // terminal is not focused (a block cursor on the blank prompt line would be a second caret).
       terminal.options.cursorInactiveStyle = adea ? 'none' : 'outline'
+    }
+  )
+  // A pane that opened before it could resize its terminal (its rights still loading) fitted the
+  // grid without telling the PTY; once it may, the PTY hears the size the grid has.
+  createEffect(
+    () => opened() && props.resizeEnabled !== false,
+    (enabled) => {
+      if (enabled && !resizeReported) fitAndReportResize()
     }
   )
   createEffect(
