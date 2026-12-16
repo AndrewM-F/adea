@@ -11,7 +11,7 @@
 // The list is read with `icacls /save`, which writes it as SDDL: SIDs and SDDL aliases, the same in
 // every display language, so nothing here depends on localized account names.
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
 
@@ -191,9 +191,10 @@ export type WindowsOwnerAcl = Readonly<{
   assert(path: string, kind?: 'directory' | 'file'): void
   /**
    * Makes `path` (and its parents) when it is missing and gives the folder it made an owner-only
-   * list; then checks the list. A folder that already existed is checked, never changed.
+   * list; then checks the list. Optionally assigns ownership of a new folder to the current user.
+   * A folder that already existed is checked, never changed.
    */
-  ensureDirectory(path: string): void
+  ensureDirectory(path: string, options?: Readonly<{ setOwnerOnCreate?: boolean }>): void
 }>
 
 /** The fix an operator can run for a folder or file this check refused. */
@@ -281,9 +282,27 @@ export function createWindowsOwnerAcl(
     owner,
     restrict,
     assert,
-    ensureDirectory(path) {
+    ensureDirectory(path, directoryOptions) {
       const created = mkdirSync(path, { recursive: true, mode: 0o700 }) !== undefined
-      if (created) restrict(path, 'directory')
+      if (created) {
+        try {
+          restrict(path, 'directory')
+          if (directoryOptions?.setOwnerOnCreate) {
+            const result = run('icacls', [path, '/setowner', `*${userSid()}`, '/Q'])
+            if (result.status !== 0)
+              throw new OwnerOnlyAclError(
+                `${path}: icacls could not assign ownership to this user${result.stderr.trim() ? `: ${result.stderr.trim()}` : ''}`
+              )
+          }
+        } catch (error) {
+          try {
+            rmdirSync(path)
+          } catch {
+            // Keep the original ACL error and preserve anything concurrently written here.
+          }
+          throw error
+        }
+      }
       assert(path)
     },
   }
