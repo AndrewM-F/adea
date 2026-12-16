@@ -5462,9 +5462,12 @@ own scope, `channel_unauthorized` otherwise).
   96 KiB, waiting up to 1.5 s for output) and `peer.terminal.write` sends up to 16 KiB of input.
   The machine keeps one viewer and a 1 MiB window of output per asking machine and terminal
   (`dev-runtime/peer/terminal-pump.ts`); a sequence outside the window, or a new generation, starts
-  a new viewer, which repaints the current screen first. Each machine holds at most eight viewers
-  (32 in all); one nobody read for a minute is detached, and the terminal keeps running. Input goes
-  through the terminal's input authority and the session's checkpoint check, as local input does.
+  a new viewer, which repaints the current screen first. A waiting read whose cursor is evicted
+  also gets a fresh repaint, or an empty lost marker if that cursor is evicted again. Reads copy at
+  most the requested response window. Each machine holds at most eight viewers (32 in all); a
+  viewer nobody read for a minute is detached, and the terminal keeps running. Input goes through
+  the terminal's input authority and the session's checkpoint check, as local input does. Input
+  waiting for a viewer to open is refused if that viewer is detached before it opens.
   While a machine holds viewers, the app checks every second that its grant in serve's store is
   still live; once it is not, its viewers are detached and their buffered output dropped at once,
   and a read waiting on them ends `lost` with no data.
