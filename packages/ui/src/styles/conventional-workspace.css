@@ -952,9 +952,9 @@
   min-height: 14rem;
   align-content: center;
   justify-items: center;
-  gap: 0.625rem;
+  gap: calc(var(--spacing) * 2.5);
   margin: auto;
-  padding: 2rem;
+  padding: calc(var(--spacing) * 8);
   color: var(--cw-muted);
   text-align: center;
 }
