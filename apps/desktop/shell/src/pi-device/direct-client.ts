@@ -51,8 +51,12 @@ import {
   piRelayKeyFingerprint,
 } from '../../../../../packages/types/src/pi-device-relay'
 import {
+  DIRECT_PEER_HARNESS_TIMEOUT_MS,
   PEER_DEV_COMMAND_LIFETIME_MS,
   PEER_DEV_PATH,
+  PEER_DEV_REQUEST_PATH,
+  directPeerUsesHarnessTimeout,
+  type PeerDevRequest,
 } from '../../../../../packages/types/src/peer-dev'
 
 /** How long one pairing request may take. */
@@ -441,7 +445,11 @@ export async function openDirectMachineSession(
     return verified.address
   }
 
-  async function postOnce(path: string, envelope: unknown): Promise<Response> {
+  async function postOnce(
+    path: string,
+    envelope: unknown,
+    timeoutMs = PI_DEVICE_RELAY_TIMEOUT_MS
+  ): Promise<Response> {
     const { address } = await route()
     let response: Response
     try {
@@ -450,7 +458,7 @@ export async function openDirectMachineSession(
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(envelope),
         redirect: 'manual',
-        signal: AbortSignal.timeout(PI_DEVICE_RELAY_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       })
     } catch (error) {
       failRoute(address, error)
@@ -524,18 +532,20 @@ export async function openDirectMachineSession(
     deviceId: record.primaryDeviceId,
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
-  const dev = createRelayDeviceCall({
-    session,
-    keyring,
-    post: (_path, envelope) => postOnce(PEER_DEV_PATH, envelope),
-    singleAttempt: true,
-    // Short-lived: an operate command caught on the wire is worth little two minutes later.
-    lifetimeMs: PEER_DEV_COMMAND_LIFETIME_MS,
-    workspaceId: record.workspaceId,
-    runtimeNodeId: record.primaryDeviceId,
-    deviceId: record.primaryDeviceId,
-    ...(options.sleep ? { sleep: options.sleep } : {}),
-  })
+  const devCall = (timeoutMs: number) =>
+    createRelayDeviceCall({
+      session,
+      keyring,
+      post: (_path, envelope) => postOnce(PEER_DEV_PATH, envelope, timeoutMs),
+      singleAttempt: true,
+      lifetimeMs: PEER_DEV_COMMAND_LIFETIME_MS,
+      workspaceId: record.workspaceId,
+      runtimeNodeId: record.primaryDeviceId,
+      deviceId: record.primaryDeviceId,
+      ...(options.sleep ? { sleep: options.sleep } : {}),
+    })
+  const regularDevCall = devCall(PI_DEVICE_RELAY_TIMEOUT_MS)
+  const harnessDevCall = devCall(DIRECT_PEER_HARNESS_TIMEOUT_MS)
   // Prompts and answers are sealed under the machine's content key, from the wraps it made for
   // this session; the session opens each wrap only when the machine's pinned primary signed it.
   const content = createRelayContent({ session, workspaceId: record.workspaceId })
@@ -563,7 +573,10 @@ export async function openDirectMachineSession(
     }),
     keyring,
     /** Dev requests for the machine's own Dev Runtime (packages/types/src/peer-dev.ts). */
-    dev,
+    dev: (command: PeerDevRequest) => {
+      const send = directPeerUsesHarnessTimeout(command) ? harnessDevCall : regularDevCall
+      return send({ method: 'POST', path: PEER_DEV_REQUEST_PATH, body: command })
+    },
     checkDiscoveredRoutes,
     routes: () =>
       selected

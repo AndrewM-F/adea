@@ -376,10 +376,10 @@ export function startDirectService(options: DirectServiceOptions): DirectService
       return input ? gateFor(input)(envelope) : Promise.resolve(undefined)
     },
     reverseOffer,
-    dev: (envelope) => {
+    dev: (envelope, extendHarnessDeadline) => {
       const input = keyringInput()
       return input
-        ? devFor(input)(envelope)
+        ? devFor(input)(envelope, extendHarnessDeadline)
         : Promise.resolve({ status: 503, body: { code: 'RELAY_DEVICE_OFFLINE' } })
     },
     onKeyringRefused: (revision) => {

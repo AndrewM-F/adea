@@ -5485,6 +5485,11 @@ own scope, `channel_unauthorized` otherwise).
   operation (`peerOperation`, its `body` and an optional resource `binding`); an operation off the
   list is `unsupported_capability` and is never sent. The reply is the machine's own reply value,
   or its own `DevError`.
+- Direct harness launch and resume, and an inventory refresh that runs probes, wait up to 60
+  seconds for a response. The host extends the response window only after authenticating the
+  operation and checking its grant. Detection-only refreshes and other Direct Dev requests
+  keep the ordinary 10-second deadline. A lost reply remains ambiguous and does not trigger a
+  second launch.
 - A controller with `full` access can archive, restore or delete a Dev session on its owning
   runtime. The binding names that session and its generation. The owning runtime applies the same
   archive rules as its desktop, checks the current generation before restore or delete, and

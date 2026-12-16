@@ -50,6 +50,8 @@ export const PEER_TERMINAL_MAX_READ_BYTES = 96 * 1024
 export const PEER_TERMINAL_MAX_WAIT_MS = 1_500
 /** The longest a sealed Dev request is valid: a recorded one cannot run later than this. */
 export const PEER_DEV_COMMAND_LIFETIME_MS = 2 * 60_000
+/** Time for a Direct request that probes an executable or starts a harness handshake. */
+export const DIRECT_PEER_HARNESS_TIMEOUT_MS = 60_000
 /** Dev requests one paired machine may have open at once, from all its addresses together. */
 export const PEER_DEV_IN_FLIGHT_PER_PEER = 6
 export const PEER_PLACEMENT_MAX_TARGETS = 8
@@ -212,6 +214,15 @@ export type PeerDevRequest = Readonly<{
    */
   idempotencyKey?: string
 }>
+
+export function directPeerUsesHarnessTimeout(request: PeerDevRequest): boolean {
+  return (
+    request.operation === 'dev.session.launchHarness' ||
+    request.operation === 'dev.session.launchDefault' ||
+    request.operation === 'dev.session.resumeHarness' ||
+    (request.operation === 'dev.harness.inventoryRefresh' && request.body.probe !== 'none')
+  )
+}
 
 /** An idempotency key a sender may name: printable ASCII, room left for the machine's prefix. */
 export const PEER_IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,96}$/

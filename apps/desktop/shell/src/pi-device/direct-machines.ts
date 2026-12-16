@@ -31,7 +31,6 @@ import { sealDirectReverseOffer, sendDirectReverseOffer } from './direct-reverse
 import { RelayDeviceError } from '@adea-ai/api-client/relay-device-fetch'
 import {
   PEER_DEV_IN_FLIGHT_PER_PEER,
-  PEER_DEV_REQUEST_PATH,
   type PeerDevRequest,
 } from '../../../../../packages/types/src/peer-dev'
 import {
@@ -694,11 +693,7 @@ export function createDirectMachines(options: {
           if (latest.state === 'revoked')
             return { kind: 'refused', reason: 'revoked', code: 'DIRECT_SESSION_REVOKED' }
           const session = await sessionFor(latest)
-          const answer = await session.dev({
-            method: 'POST',
-            path: PEER_DEV_REQUEST_PATH,
-            body: admitted,
-          })
+          const answer = await session.dev(admitted)
           return { kind: 'answered' as const, status: answer.status, body: answer.body }
         } catch (error) {
           if (error instanceof DirectPairSessionRevokedError) {

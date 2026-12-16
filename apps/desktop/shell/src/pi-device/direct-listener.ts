@@ -40,7 +40,11 @@ import {
   PI_DEVICE_RELAY_TIMEOUT_MS,
 } from '../../../../../packages/types/src/pi-device-relay'
 import type { ControlGate } from './control-gate'
-import { PEER_DEV_MAX_ENVELOPE, PEER_DEV_PATH } from '../../../../../packages/types/src/peer-dev'
+import {
+  DIRECT_PEER_HARNESS_TIMEOUT_MS,
+  PEER_DEV_MAX_ENVELOPE,
+  PEER_DEV_PATH,
+} from '../../../../../packages/types/src/peer-dev'
 import type { DirectDevHandler } from './direct-dev'
 import { peerNetwork, type DirectPairing } from './direct-pairing'
 import { DIRECT_REVERSE_OFFER_PATH } from './direct-reverse-offer'
@@ -488,7 +492,11 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     }
   }
 
-  const devRequest = async (request: Request, address: string): Promise<Response> => {
+  const devRequest = async (
+    request: Request,
+    address: string,
+    extendHarnessDeadline?: () => void
+  ): Promise<Response> => {
     if (devInFlight >= MAX_DEV_IN_FLIGHT)
       return refused(503, 'RELAY_DEVICE_BUSY', { 'retry-after': '1' })
     const read = await boundedText(request, PEER_DEV_MAX_ENVELOPE, {
@@ -502,7 +510,7 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     try {
       // A request that follows a revocation is checked against the revoking keyring and grants.
       await options.barrier()
-      const answer = await options.dev!(read.text)
+      const answer = await options.dev!(read.text, extendHarnessDeadline)
       return json(answer.status, answer.body)
     } catch {
       return refused(502, 'RELAY_UNAVAILABLE')
@@ -531,7 +539,11 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     return json(answer.status, answer.body)
   }
 
-  const route = async (request: Request, address: string): Promise<Response> => {
+  const route = async (
+    request: Request,
+    address: string,
+    extendHarnessDeadline?: () => void
+  ): Promise<Response> => {
     const { pathname } = new URL(request.url)
     const pairing =
       pathname === DIRECT_PAIR_HELLO_PATH ||
@@ -584,7 +596,7 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     }
     if (request.method !== 'POST') return refused(405, 'METHOD_NOT_ALLOWED')
     if (pathname === PI_DEVICE_RELAY_HOST_ENVELOPES_PATH) return forward(request, address)
-    if (dev) return devRequest(request, address)
+    if (dev) return devRequest(request, address, extendHarnessDeadline)
     if (offer) {
       const read = await boundedText(request, DIRECT_PAIR_MAX_BODY)
       if ('refused' in read) return bodyRefused(read.refused, 'DIRECT_PAIR_TOO_LARGE')
@@ -607,7 +619,11 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
   }
 
   const devOpen = new Map<string, number>()
-  return async (request: Request, address: string): Promise<Response> => {
+  return async (
+    request: Request,
+    address: string,
+    extendHarnessDeadline?: () => void
+  ): Promise<Response> => {
     const dev = options.dev !== undefined && new URL(request.url).pathname === PEER_DEV_PATH
     const counts = dev ? devOpen : open
     const held = counts.get(address) ?? 0
@@ -616,7 +632,7 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
     if (held === 0 && counts.size >= MAX_TRACKED_ADDRESSES) return refused(503, 'RELAY_DEVICE_BUSY')
     counts.set(address, held + 1)
     try {
-      return await route(request, address)
+      return await route(request, address, extendHarnessDeadline)
     } finally {
       const left = (counts.get(address) ?? 1) - 1
       if (left === 0) counts.delete(address)
@@ -664,7 +680,11 @@ export function startDirectListener(
       fetch: (request, server) =>
         // Only the advertised `ip:port` names: a rebound DNS name never matches.
         hosts.has(request.headers.get('host') ?? '')
-          ? handle(request, server.requestIP(request)?.address ?? 'unknown')
+          ? handle(request, server.requestIP(request)?.address ?? 'unknown', () => {
+              // The caller's deadline wins. Extend idle only after the sealed operation and grant
+              // have passed checks, so unauthenticated requests keep the normal receive timeout.
+              server.timeout(request, DIRECT_PEER_HARNESS_TIMEOUT_MS / 1000 + 5)
+            })
           : refused(421, 'HOST_REFUSED'),
       error: () => refused(500, 'INTERNAL'),
     })
