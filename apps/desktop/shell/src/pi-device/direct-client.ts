@@ -127,14 +127,16 @@ async function postJson(
   fetchImpl: typeof fetch,
   address: string,
   path: string,
-  body: unknown
+  body: unknown,
+  signal?: AbortSignal
 ): Promise<{ status: number; body: unknown }> {
+  const timeout = AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS)
   const response = await fetchImpl(directUrl(address, path), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
     redirect: 'manual',
-    signal: AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   })
   return { status: response.status, body: await response.json().catch(() => null) }
 }
@@ -223,13 +225,55 @@ export async function pairDirectMachine(
 
   let address: string | undefined
   let answer: { status: number; body: unknown } | undefined
-  for (const candidate of input.addresses) {
+  if (input.addresses.length === 1) {
+    const candidate = input.addresses[0]!
     try {
       answer = await postJson(fetchImpl, candidate, DIRECT_PAIR_HELLO_PATH, hello)
       address = candidate
-      break
     } catch {
-      // The next route.
+      // Unreachable.
+    }
+  } else {
+    // Race candidate addresses in parallel so a firewalled route does not stall pairing for 10s.
+    const controllers = input.addresses.map(() => new AbortController())
+    const abortOthers = (winnerIndex: number) => {
+      for (const [index, controller] of controllers.entries()) {
+        if (index !== winnerIndex) controller.abort()
+      }
+    }
+    let fallback: { address: string; answer: { status: number; body: unknown } } | undefined
+    const won = await new Promise<
+      { address: string; answer: { status: number; body: unknown } } | undefined
+    >((resolve) => {
+      let remaining = input.addresses.length
+      let settled = false
+      const finish = (
+        value: { address: string; answer: { status: number; body: unknown } } | undefined
+      ) => {
+        if (settled) return
+        settled = true
+        resolve(value)
+      }
+      for (const [index, candidate] of input.addresses.entries()) {
+        postJson(fetchImpl, candidate, DIRECT_PAIR_HELLO_PATH, hello, controllers[index]!.signal)
+          .then((candidateAnswer) => {
+            if (candidateAnswer.status === 200) {
+              abortOthers(index)
+              finish({ address: candidate, answer: candidateAnswer })
+              return
+            }
+            if (!fallback) fallback = { address: candidate, answer: candidateAnswer }
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            remaining -= 1
+            if (remaining === 0) finish(fallback)
+          })
+      }
+    })
+    if (won) {
+      address = won.address
+      answer = won.answer
     }
   }
   if (!address || !answer) throw new DirectPairError('DIRECT_PAIR_UNREACHABLE')
@@ -328,6 +372,7 @@ export async function openDirectMachineSession(
   let lastVerified: Route | undefined
   let lastError: DirectConnection['lastError']
   let probing: Promise<Route> | undefined
+  let settling: Promise<void> | undefined
   let revoked: DirectPairSessionRevokedError | undefined
 
   function failRoute(address: string, error: unknown): void {
@@ -365,51 +410,106 @@ export async function openDirectMachineSession(
     return addresses.filter((address) => (failed.get(address)?.retryAt ?? -Infinity) <= at)
   }
 
-  function probeRoutes(candidates: readonly string[]): Promise<Route> {
+  function probeRoutes(candidates: readonly string[], waitForAll = false): Promise<Route> {
     if (probing) return probing
-    probing = (async () => {
-      const observed = await Promise.allSettled(candidates.map(probeRoute))
-      const verified: Route[] = []
-      let revocation: DirectPairSessionRevokedError | undefined
-      for (const [index, result] of observed.entries()) {
-        const address = candidates[index]!
-        if (result.status === 'fulfilled') {
-          failed.delete(address)
-          verified.push(result.value)
-          observeRevision(result.value.keyring.revision)
-        } else if (result.reason instanceof DirectPairSessionRevokedError) {
-          if (!revocation || (result.reason.revision ?? -1) >= (revocation.revision ?? -1))
-            revocation = result.reason
-          observeRevision(result.reason.revision ?? revision)
-        } else {
-          failRoute(address, result.reason)
-        }
-      }
-      if (revocation && (revocation.revision ?? revision) >= revision) {
-        selected = undefined
-        lastError = 'revoked'
-        revoked = revocation
-        throw revocation
-      }
-      const best = verified
-        .filter((candidate) => candidate.keyring.revision === revision)
-        .toSorted((left, right) => left.rttMs - right.rttMs)[0]
-      if (best) {
-        lastVerified = best
-        // A new route proves reachability, but cannot tell us whether an earlier command ran.
-        if (lastError !== 'outcome_unknown') lastError = undefined
-        return (selected = best)
-      }
+    if (candidates.length === 0) {
       selected = undefined
-      const invalid = [...failed.values()].find(
-        ({ error }) =>
-          error instanceof DirectPairError && error.code === 'DIRECT_PAIR_KEYRING_INVALID'
-      )
-      lastError = invalid ? 'identity' : 'unreachable'
-      throw invalid?.error ?? new DirectPairError('DIRECT_PAIR_UNREACHABLE')
-    })().finally(() => {
-      probing = undefined
+      lastError = 'unreachable'
+      return Promise.reject(new DirectPairError('DIRECT_PAIR_UNREACHABLE'))
+    }
+    let resolveFast!: (route: Route) => void
+    let rejectFast!: (error: unknown) => void
+    let fastSettled = false
+    const fast = new Promise<Route>((resolve, reject) => {
+      resolveFast = (value) => {
+        if (fastSettled) return
+        fastSettled = true
+        resolve(value)
+      }
+      rejectFast = (error) => {
+        if (fastSettled) return
+        fastSettled = true
+        reject(error)
+      }
     })
+
+    const verified: Route[] = []
+    let revocation: DirectPairSessionRevokedError | undefined
+    const allSettled = Promise.all(
+      candidates.map((address) =>
+        probeRoute(address).then(
+          (candidate) => {
+            failed.delete(address)
+            verified.push(candidate)
+            observeRevision(candidate.keyring.revision)
+            if (
+              !revoked &&
+              candidate.keyring.revision === revision &&
+              (!selected ||
+                selected.keyring.revision < revision ||
+                candidate.rttMs < selected.rttMs)
+            ) {
+              lastVerified = candidate
+              if (lastError !== 'outcome_unknown') lastError = undefined
+              selected = candidate
+            }
+            // Return the first verified route immediately so a dead/firewalled route does not
+            // stall attach for ROUTE_PROBE_TIMEOUT_MS, while remaining probes finish settling.
+            if (!waitForAll && !revoked && candidate.keyring.revision === revision) {
+              resolveFast(candidate)
+            }
+          },
+          (reason) => {
+            if (reason instanceof DirectPairSessionRevokedError) {
+              if (!revocation || (reason.revision ?? -1) >= (revocation.revision ?? -1))
+                revocation = reason
+              observeRevision(reason.revision ?? revision)
+              if ((reason.revision ?? revision) >= revision) {
+                selected = undefined
+                lastError = 'revoked'
+                revoked = reason
+              }
+            } else {
+              failRoute(address, reason)
+            }
+          }
+        )
+      )
+    )
+      .then(() => {
+        if (revocation && (revocation.revision ?? revision) >= revision) {
+          selected = undefined
+          lastError = 'revoked'
+          revoked = revocation
+          rejectFast(revocation)
+          return
+        }
+        const best = verified
+          .filter((candidate) => candidate.keyring.revision === revision)
+          .toSorted((left, right) => left.rttMs - right.rttMs)[0]
+        if (best) {
+          lastVerified = best
+          // A new route proves reachability, but cannot tell us whether an earlier command ran.
+          if (lastError !== 'outcome_unknown') lastError = undefined
+          selected = best
+          resolveFast(best)
+          return
+        }
+        selected = undefined
+        const invalid = [...failed.values()].find(
+          ({ error }) =>
+            error instanceof DirectPairError && error.code === 'DIRECT_PAIR_KEYRING_INVALID'
+        )
+        lastError = invalid ? 'identity' : 'unreachable'
+        rejectFast(invalid?.error ?? new DirectPairError('DIRECT_PAIR_UNREACHABLE'))
+      })
+      .finally(() => {
+        probing = undefined
+        settling = undefined
+      })
+
+    settling = allSettled
+    probing = waitForAll ? allSettled.then(() => fast) : fast
     return probing
   }
 
@@ -420,10 +520,10 @@ export async function openDirectMachineSession(
     if (!refresh && ready && isDirectRouteFresh(ready.at, now())) {
       // A healthy route keeps serving while a previously failed address is rechecked.
       if (eligible.some((address) => failed.has(address)))
-        void probeRoutes(eligible).catch(() => undefined)
+        void probeRoutes(eligible, true).catch(() => undefined)
       return ready
     }
-    return probeRoutes(refresh ? addresses : eligible)
+    return probeRoutes(refresh ? addresses : eligible, refresh)
   }
 
   const keyring = async (request?: { refresh?: boolean }): Promise<AuthorizedSenderKeyring> =>
@@ -432,9 +532,9 @@ export async function openDirectMachineSession(
   async function checkDiscoveredRoutes(discovered: readonly string[]): Promise<string> {
     // Let an existing probe finish before checking the extra addresses. In particular, a signed
     // revocation from the existing probe must take effect before the new address can be accepted.
-    await probing?.catch(() => undefined)
+    await settling?.catch(() => undefined)
     if (revoked) throw revoked
-    const verified = await probeRoutes([...new Set([...addresses, ...discovered])])
+    const verified = await probeRoutes([...new Set([...addresses, ...discovered])], true)
     if (!addresses.includes(verified.address))
       addresses.splice(
         0,
