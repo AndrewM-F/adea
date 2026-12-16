@@ -342,8 +342,10 @@ Remote is a location, not a mode. The shared contract is
   forwarding. Each connection is peer-owned, uses ordered bounded byte
   exchanges, and expires after 30 seconds idle. Grant revocation, session
   archive or replacement, host detachment and explicit close release the
-  connection. An uncertain exchange is never replayed. Account relay and
-  forwarded SSH sessions have no preview transport through this handler.
+  connection. If an exchange detects that its lease or session is no longer
+  current, the host closes the connection before replying. An uncertain
+  exchange is never replayed. Account relay and forwarded SSH sessions have
+  no preview transport through this handler.
 - A controlling desktop can expose one such listener through its own IPv4
   loopback HTTP endpoint with a unique, unguessable `.localhost` host name.
   The endpoint checks the host and browser origin, forwards HTTP and WebSocket
