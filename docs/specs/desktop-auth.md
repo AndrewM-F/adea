@@ -534,6 +534,12 @@ was made from a pop-out (the caller's channel belongs to one) it also reloads th
 which did not receive the next bootstrap. The renderer learns its window id from
 `window.__ADEA_APP_WINDOW__`, injected with the bootstrap.
 
+A renderer receives events over one WebSocket so its subscription does not hold a WebKit HTTP
+connection needed by document loads or commands. The shell requires the trusted origin and a
+single-use event token bound to the channel. Subscription changes still require signed requests.
+The socket accepts no commands, stops delivering when its channel expires or is revoked, and
+closes if its send buffer exceeds the event queue limit.
+
 Closing a pop-out ends nothing: sessions, terminals, drafts and worktrees are not the window's.
 Pop-outs open at quit (or when the main window closes) are kept in
 `desktop-state/app-windows.json` with their bounds and workspace and reopen at the next start in
