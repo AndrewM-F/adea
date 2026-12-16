@@ -39,11 +39,8 @@ function mount() {
     () => (
       <FirstRunOnboarding
         facts={{
-          identity: 'guest',
           harness: { state: 'none' },
-          modelAccess: 'byok',
           projectReady: true,
-          agentProfileReady: true,
         }}
         port={{
           installHarness: async () => {

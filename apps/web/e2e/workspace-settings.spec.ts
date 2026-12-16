@@ -400,7 +400,7 @@ test('missing desktop bridge degrades private health and offers no System Settin
   await expect(settingsPanel(page, 'Privacy & data')).toContainText(
     'Unavailable in this app or on this computer.'
   )
-  await dialog.getByRole('tab', { name: 'Permissions', exact: true }).click()
+  await dialog.getByRole('tab', { name: 'Permissions & capabilities', exact: true }).click()
   const pane = dialog.getByRole('region', { name: 'macOS permissions' })
   // No bridge and no Mac: nothing to open, so the page offers no System Settings button.
   await expect(pane.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0)

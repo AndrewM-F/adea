@@ -100,7 +100,8 @@ const AGENT_VIEW_OPTIONS = [
  * default) lists projects only in the Dev sidebar and shows sessions as tabs; Vertical lists each
  * project's sessions under it. Agent view: how every agent session's pane shows its agent, as
  * the harness's own TUI (the default) or as Adea's chat over the same session. It is its own
- * choice, apart from Appearance › Terminal's Terminal view, and the panes carry no switch.
+ * choice, apart from Appearance › Terminal's Terminal view; a pane's own Show Chat UI / Show
+ * Agent TUI action moves just that pane.
  * Window Opacity fades the whole desktop window (only where the shell can, so never on the web):
  * it shows the desktop's own level until the person picks one, and says when it follows Omarchy.
  */

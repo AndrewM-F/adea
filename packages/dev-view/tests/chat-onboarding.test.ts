@@ -8,39 +8,14 @@ import {
 } from '../src/chat/onboarding'
 
 const ready: FirstRunFacts = {
-  identity: 'signed_in',
   harness: { state: 'ready' },
-  modelAccess: 'free-tier',
   projectReady: true,
-  agentProfileReady: true,
 }
 
 describe('first-run onboarding', () => {
-  test('offers guest or sign-in before anything about harnesses', () => {
-    const state = projectFirstRun({ ...ready, identity: 'choice', harness: { state: 'none' } })
-    expect(state.stage).toBe('identity')
-    expect(state.actions.map((action) => action.kind)).toEqual(['guest', 'sign_in'])
-  })
-
-  test('identity never gates the conversation; model access governs the stage', () => {
-    // A guest with BYOK traverses exactly like a signed-in owner: identity is
-    // not a paywall, and the harness is the model authority by default.
-    const guestByok = projectFirstRun({ ...ready, identity: 'guest', modelAccess: 'byok' })
-    expect(guestByok.stage).toBe('compose')
-    expect(guestByok.actions.map((action) => action.kind)).toEqual(['start'])
-    const signedInByok = projectFirstRun({ ...ready, identity: 'signed_in', modelAccess: 'byok' })
-    expect(signedInByok.stage).toBe('compose')
-
-    // A typed none still carries one recovery action, not a sign-in wall.
-    const none = projectFirstRun({ ...ready, identity: 'guest', modelAccess: 'none' })
-    expect(none.stage).toBe('model_access')
-    expect(none.actions.map((action) => action.kind)).toEqual(['retry_access'])
-    expect(none.message).not.toMatch(/api key|token|provider/i)
-    // Provisioned grants proceed for whoever holds them, guest or not.
-    expect(projectFirstRun({ ...ready, identity: 'guest', modelAccess: 'free-tier' }).stage).toBe(
-      'compose'
-    )
-    const authRequired = projectFirstRun({ ...ready, identity: 'auth_required' })
+  test('only a refused account session asks for sign-in', () => {
+    const authRequired = projectFirstRun({ ...ready, authRequired: true })
+    expect(authRequired.stage).toBe('sign_in')
     expect(authRequired.actions.map((action) => action.kind)).toEqual(['sign_in'])
   })
 
@@ -81,14 +56,14 @@ describe('first-run onboarding', () => {
     expect(requests).toHaveLength(2)
   })
 
-  test('blocks launch while model access, project, or profile is unresolved', async () => {
+  test('blocks launch while the harness or project is unresolved', async () => {
     const controller = createFirstRunController({
       createConversation: async () => ({ runtimeSessionId: 'unexpected' }),
     })
     for (const facts of [
-      { ...ready, modelAccess: 'none' as const },
+      { ...ready, harness: { state: 'none' as const } },
       { ...ready, projectReady: false },
-      { ...ready, agentProfileReady: false },
+      { ...ready, authRequired: true },
     ]) {
       await expect(controller.start('Hello', facts)).rejects.toThrow()
     }

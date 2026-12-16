@@ -743,7 +743,7 @@ for (const window of SETTINGS_WINDOWS) {
 
       // System Settings only exists on a Mac: elsewhere the Permissions page must not offer it.
       await open()
-      await dialog.getByRole('tab', { name: 'Permissions', exact: true }).click()
+      await dialog.getByRole('tab', { name: 'Permissions & capabilities', exact: true }).click()
       const systemSettings = dialog
         .getByRole('tabpanel')
         .getByRole('button', { name: 'Open System Settings' })

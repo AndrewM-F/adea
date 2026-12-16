@@ -19,7 +19,6 @@ import {
   Server,
   Settings,
   Settings2,
-  ShieldCheck,
   ShieldHalf,
   SlidersHorizontal,
   UserRound,
@@ -162,13 +161,6 @@ export const settingsApp = defineApp({
       group: 'Data & access',
       icon: RefreshCw,
       description: 'Reach your files from any machine, even when this one is off.',
-    }),
-    shellPage({
-      id: 'permissions',
-      label: 'Permissions',
-      group: 'Data & access',
-      icon: ShieldCheck,
-      description: 'macOS access granted to ADEA, and what this computer can do.',
     }),
     shellPage({
       id: 'archived-sessions',

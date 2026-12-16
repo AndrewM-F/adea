@@ -300,11 +300,8 @@ state.approved = params.get('machine') !== 'none'
 client.useMachineModelConnections(ADEA_WORKSPACE_ID, state.approved ? machineModels : null)
 
 const facts: FirstRunFacts = {
-  identity: 'signed_in',
   harness: { state: 'ready' },
-  modelAccess: 'byok',
   projectReady: true,
-  agentProfileReady: true,
 }
 const port = {
   installHarness: async (harnessId: string) => readyHarness(harnessId),

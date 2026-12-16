@@ -153,7 +153,7 @@ test('an empty workspace Agents list offers New Agent and opens the create form 
   const { root } = mountRoster([], [])
   await until(() => root.textContent!.includes('No Agents yet'), 'the empty Agents list')
 
-  const empty = root.querySelector('[role="region"][aria-labelledby="workspace-empty-title"]')
+  const empty = root.querySelector('[role="region"][aria-labelledby]')
   expect(empty?.textContent).toContain('No Agents yet')
   expect(empty?.textContent).toContain('Create an agent')
   const create = button('New Agent')
@@ -191,7 +191,7 @@ test('an Agent in a Project the reader cannot see names it Unavailable Project, 
   expect(visible?.textContent).not.toContain('Unavailable Project')
   expect(root.innerHTML).not.toContain(HIDDEN_PROJECT_ID)
   // A populated roster shows no empty state.
-  expect(root.querySelector('[aria-labelledby="workspace-empty-title"]')).toBeNull()
+  expect(root.textContent).not.toContain('No Agents yet')
 })
 
 test('an empty workspace task board keeps New task and opens creation from it', async () => {

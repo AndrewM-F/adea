@@ -915,13 +915,6 @@
   gap: calc(var(--spacing) * 1);
 }
 
-.dev-pane-action-tip {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--spacing) * 2);
-  white-space: nowrap;
-}
-
 /* A pane without focus is dimmed; the focused one keeps full strength and its accent border. */
 .dev-center-panes [data-slot='split-layout'] > section[data-pane-id] > *,
 .dev-floating-pane > * {

@@ -36,7 +36,6 @@ const agent = {
 describe('desktop first-run authority projection', () => {
   test('binds launch context only from matching canonical project, worktree, and profile records', () => {
     const resolved = resolveDesktopFirstRun({
-      temporary: false,
       harness: { state: 'ready' },
       projection,
       worktrees: [worktree],
@@ -44,11 +43,8 @@ describe('desktop first-run authority projection', () => {
     })
 
     expect(resolved.facts).toEqual({
-      identity: 'signed_in',
       harness: { state: 'ready' },
-      modelAccess: 'byok',
       projectReady: true,
-      agentProfileReady: true,
     })
     expect(resolved.context).toEqual({
       projectId: 'project-1',
@@ -61,14 +57,12 @@ describe('desktop first-run authority projection', () => {
 
   test('does not fabricate a context when the worktree or profile authority is missing', () => {
     const withoutWorktree = resolveDesktopFirstRun({
-      temporary: false,
       harness: { state: 'checking' },
       projection,
       worktrees: [],
       agents: [agent],
     })
     const withoutProfile = resolveDesktopFirstRun({
-      temporary: false,
       harness: { state: 'checking' },
       projection,
       worktrees: [worktree],
@@ -82,43 +76,20 @@ describe('desktop first-run authority projection', () => {
     expect(withoutWorktree.sessionProjectId).toBe('project-1')
     expect(withoutProfile.facts.repositoryReady).toBeUndefined()
     expect(withoutProfile.context).toBeUndefined()
-    expect(withoutProfile.facts.agentProfileReady).toBe(false)
   })
 
   test('a machine with no readable workspace launches as its own lead profile', async () => {
     const { deviceLeadAgent } = await import('../src/lib/desktop-first-run-chat')
     const resolved = resolveDesktopFirstRun({
-      temporary: true,
       harness: { state: 'ready' },
       projection,
       worktrees: [worktree],
       agents: [deviceLeadAgent()],
     })
 
-    expect(resolved.facts.agentProfileReady).toBe(true)
     expect(resolved.context).toMatchObject({
       agentProfileId: 'prf_01K8Z0CTYEAD0000000000000A',
       agentProfileVersion: 1,
-    })
-  })
-
-  test('a guest traverses onboarding identically: BYOK is the model path, never a gate', () => {
-    const resolved = resolveDesktopFirstRun({
-      temporary: true,
-      harness: { state: 'ready' },
-      projection,
-      worktrees: [worktree],
-      agents: [agent],
-    })
-
-    expect(resolved.facts.identity).toBe('guest')
-    expect(resolved.facts.modelAccess).toBe('byok')
-    expect(resolved.context).toEqual({
-      projectId: 'project-1',
-      repoId: 'repo-1',
-      worktreeId: 'worktree-1',
-      agentProfileId: 'profile-1',
-      agentProfileVersion: 7,
     })
   })
 

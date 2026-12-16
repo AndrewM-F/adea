@@ -217,11 +217,8 @@ for (const [workspaceId, ws] of Object.entries(workspaces))
   })
 
 const facts: FirstRunFacts = {
-  identity: 'signed_in',
   harness: { state: 'ready' },
-  modelAccess: 'byok',
   projectReady: true,
-  agentProfileReady: true,
 }
 
 let conversations = 0

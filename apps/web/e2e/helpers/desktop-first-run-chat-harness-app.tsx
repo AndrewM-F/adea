@@ -18,11 +18,8 @@ const readyHarness = (harnessId: string) =>
   ({ harnessId, state: 'ready', observedAt: new Date().toISOString() }) as never
 
 const facts: FirstRunFacts = {
-  identity: 'signed_in',
   harness: { state: 'ready' },
-  modelAccess: 'provisioned',
   projectReady: true,
-  agentProfileReady: true,
 }
 
 function createModel(label: string) {

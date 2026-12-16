@@ -15,11 +15,8 @@ const scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 const facts = {
-  identity: 'signed_in',
   harness: { state: 'ready' },
-  modelAccess: 'byok',
   projectReady: true,
-  agentProfileReady: true,
 } as const
 let dispose: (() => void) | undefined
 afterEach(() => {

@@ -2,9 +2,83 @@ import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
+import { Network } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { openRemoteChild } from '../lib/remote-child-presentation'
+
+/**
+ * The one way a remote child session is shown, in Dev's center and over a chat: a back button
+ * above the shared empty state that names the child. Its transcript stays on the remote machine.
+ */
+export function RemoteChildSummary(
+  props: Readonly<{
+    backLabel: string
+    onBack(): void
+    session?: RemoteRuntimeSession
+    busy?: boolean
+    failed?: boolean
+    /** Extra actions beside Recheck access, such as Open in Dev. */
+    actions?: JSX.Element
+    onRecheck(): void
+  }>
+): JSX.Element {
+  return (
+    <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
+      <div class="flex items-center gap-2">
+        <Button variant="outline" size="sm" onClick={() => props.onBack()}>
+          {props.backLabel}
+        </Button>
+      </div>
+      <Empty class="flex-1" aria-busy={props.busy ? 'true' : 'false'}>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Network aria-hidden="true" />
+          </EmptyMedia>
+          <EmptyTitle role="heading" aria-level={2}>
+            Remote child session
+          </EmptyTitle>
+          <Show
+            when={!props.failed}
+            fallback={
+              <EmptyDescription role="alert">
+                This child session is unavailable or access has changed.
+              </EmptyDescription>
+            }
+          >
+            <EmptyDescription>
+              Read-only. Its transcript stays on the machine that runs it.
+            </EmptyDescription>
+          </Show>
+          <Show when={props.session}>
+            {(session) => (
+              <EmptyDescription>
+                Session {session().id} · Child {session().remote.delegationId}
+              </EmptyDescription>
+            )}
+          </Show>
+          <Show when={props.busy}>
+            <Spinner size="inline" label="Checking access" />
+          </Show>
+        </EmptyHeader>
+        <EmptyContent class="flex-row flex-wrap justify-center">
+          {props.actions}
+          <Button variant="outline" disabled={props.busy} onClick={() => props.onRecheck()}>
+            {props.failed ? 'Try again' : 'Recheck access'}
+          </Button>
+        </EmptyContent>
+      </Empty>
+    </div>
+  )
+}
 
 export type RemoteChildSelection = Readonly<{
   scope: Scope
@@ -75,30 +149,15 @@ export function RemoteChildDevView(
     epoch++
   })
   return (
-    <main id="dev-center" aria-label="Remote child session">
-      <Button variant="outline" onClick={props.onClose}>
-        Back to Dev
-      </Button>
-      <h1>Remote child session</h1>
-      <Show when={busy()}>
-        <Spinner size="inline" label="Checking access" />
-      </Show>
-      <Show when={failed()}>
-        <p role="alert">This child session is unavailable or access has changed.</p>
-      </Show>
-      <Show when={session()}>
-        {(value) => (
-          <>
-            <p>Read-only view of the existing child session.</p>
-            <p>Session {value().id}</p>
-            <p>Child {value().remote.delegationId}</p>
-            <p>Transcript isn't available here.</p>
-          </>
-        )}
-      </Show>
-      <Button variant="outline" disabled={busy()} onClick={() => void read()}>
-        {failed() ? 'Try again' : 'Recheck access'}
-      </Button>
+    <main id="dev-center" aria-label="Remote child session" class="flex min-h-0 flex-1 flex-col">
+      <RemoteChildSummary
+        backLabel="Back to Dev"
+        onBack={props.onClose}
+        session={session()}
+        busy={busy()}
+        failed={failed()}
+        onRecheck={() => void read()}
+      />
     </main>
   )
 }

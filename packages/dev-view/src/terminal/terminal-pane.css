@@ -413,7 +413,6 @@
   padding-block-end: var(--dev-pane-inset);
 }
 
-.dev-terminal-prompt-chips,
 .dev-terminal-agent-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -584,11 +583,6 @@
   color: var(--muted-foreground);
 }
 
-.dev-terminal-chip--quiet {
-  border-color: transparent;
-  color: var(--muted-foreground);
-}
-
 .dev-terminal-command-input {
   position: relative;
 }
@@ -682,17 +676,6 @@
 .dev-terminal-completions [data-active='true'] {
   background: var(--accent);
   color: var(--accent-foreground);
-}
-
-.dev-terminal-order-row {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0 0.5rem;
-}
-
-.dev-terminal-order-row > :first-child {
-  flex: 1;
 }
 
 /*
