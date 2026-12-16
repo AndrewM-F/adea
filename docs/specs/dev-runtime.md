@@ -5330,8 +5330,10 @@ cannot verify the reply. The next independent command can use another verified
 address for the same host.
 Settings shows the most recently verified direct address, the verification
 round-trip time, and any recent connection error. A route whose verification
-expired is labelled as the last verified route. Reconnect checks the routes for
-that machine again. When a single nearby advert carries the pairing's code,
+expired is labelled as the last verified route. An expired saved check alone
+shows the machine as paired. A verified reconnect clears route errors and
+preserves an unknown outcome from an earlier command. Reconnect checks the
+routes for that machine again. When a single nearby advert carries the pairing's code,
 Reconnect can also check the advertised addresses. It saves a new address only
 after verifying a keyring against the same pinned primary key and keeps the
 existing pairing and session keys.

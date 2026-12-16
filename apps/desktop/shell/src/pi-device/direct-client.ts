@@ -64,6 +64,11 @@ const ROUTE_INITIAL_BACKOFF_MS = 500
 const ROUTE_MAX_BACKOFF_MS = 30_000
 export const DIRECT_ROUTE_LIMIT = 8
 
+export function isDirectRouteFresh(observedAt: number, now: number): boolean {
+  const elapsed = now - observedAt
+  return elapsed >= 0 && elapsed < KEYRING_REFRESH_MS
+}
+
 /** What Adea keeps for one directly paired machine. The secrets belong in the shell's secret store. */
 export type DirectMachineRecord = Readonly<{
   /** `host:port` routes supplied by the verified pairing. */
@@ -387,6 +392,8 @@ export async function openDirectMachineSession(
         .toSorted((left, right) => left.rttMs - right.rttMs)[0]
       if (best) {
         lastVerified = best
+        // A new route proves reachability, but cannot tell us whether an earlier command ran.
+        if (lastError !== 'outcome_unknown') lastError = undefined
         return (selected = best)
       }
       selected = undefined
@@ -406,7 +413,7 @@ export async function openDirectMachineSession(
     if (revoked) throw revoked
     const ready = selected
     const eligible = availableAddresses()
-    if (!refresh && ready && now() - ready.at < KEYRING_REFRESH_MS) {
+    if (!refresh && ready && isDirectRouteFresh(ready.at, now())) {
       // A healthy route keeps serving while a previously failed address is rechecked.
       if (eligible.some((address) => failed.has(address)))
         void probeRoutes(eligible).catch(() => undefined)
@@ -542,7 +549,7 @@ export async function openDirectMachineSession(
               address: lastVerified.address,
               roundTripMs: Math.round(lastVerified.rttMs),
               observedAt: new Date(lastVerified.at).toISOString(),
-              current: selected !== undefined && now() - lastVerified.at < KEYRING_REFRESH_MS,
+              current: selected !== undefined && isDirectRouteFresh(lastVerified.at, now()),
             },
           }
         : {}),

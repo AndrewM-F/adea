@@ -8,7 +8,7 @@ import { createDirectMachines } from '../shell/src/pi-device/direct-machines'
 
 const key = Buffer.alloc(32, 7)
 
-function legacyV1File() {
+function legacyV1File(checkedAt?: string) {
   // Version 1 always wrote a 12-byte IV and full 16-byte tag; keep its serialized shape.
   const iv = Buffer.alloc(12, 3)
   const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 })
@@ -22,6 +22,7 @@ function legacyV1File() {
           machineCode: 'fixture-machine',
           sessionCode: 'fixture-session',
           state: 'reachable',
+          ...(checkedAt ? { checkedAt } : {}),
           record: { addresses: ['192.168.1.4:8080'] },
         },
       ]),
@@ -37,12 +38,16 @@ function legacyV1File() {
   }
 }
 
-function withStore(file: unknown, check: (store: ReturnType<typeof createDirectMachines>) => void) {
+function withStore(
+  file: unknown,
+  check: (store: ReturnType<typeof createDirectMachines>) => void,
+  now = () => new Date()
+) {
   const dir = mkdtempSync(join(tmpdir(), 'adea-direct-store-'))
   try {
     const path = join(dir, 'paired.json')
     writeFileSync(path, JSON.stringify(file))
-    check(createDirectMachines({ path, key: () => key }))
+    check(createDirectMachines({ path, key: () => key, now }))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -57,11 +62,27 @@ test('reads the existing version 1 sealed file format', () => {
         pairedAt: '2026-01-01T00:00:00.000Z',
         machineCode: 'fixture-machine',
         sessionCode: 'fixture-session',
-        state: 'reachable',
+        state: 'paired',
         addresses: ['192.168.1.4:8080'],
       },
     ])
   })
+})
+
+test('a saved reachable check expires and a future check does not count', () => {
+  const checkedAt = '2026-01-01T00:00:30.000Z'
+  let time = Date.parse(checkedAt)
+  withStore(
+    legacyV1File(checkedAt),
+    (store) => {
+      expect(store.list()[0]).toMatchObject({ state: 'reachable', checkedAt })
+      time += 30_000
+      expect(store.list()[0]).toMatchObject({ state: 'paired', checkedAt })
+      time = Date.parse(checkedAt) - 1
+      expect(store.list()[0]).toMatchObject({ state: 'paired', checkedAt })
+    },
+    () => new Date(time)
+  )
 })
 
 test('rejects malformed version 1 store envelopes with the existing safe error', () => {

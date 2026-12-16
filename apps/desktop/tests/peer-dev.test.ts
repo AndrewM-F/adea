@@ -411,14 +411,14 @@ describe('Dev work on a directly paired machine', () => {
       addresses: [primary],
       connection: { lastError: 'identity' },
     })
-    expect(await direct.check(original.id, () => [moved, ...other.record.addresses])).toMatchObject(
-      {
-        id: original.id,
-        state: 'reachable',
-        addresses: [moved, primary],
-        connection: { route: { address: moved, current: true } },
-      }
-    )
+    const recovered = await direct.check(original.id, () => [moved, ...other.record.addresses])
+    expect(recovered).toMatchObject({
+      id: original.id,
+      state: 'reachable',
+      addresses: [moved, primary],
+      connection: { route: { address: moved, current: true } },
+    })
+    expect(recovered.connection?.lastError).toBeUndefined()
     expect(
       await createStore().peerDev(original.id, { v: 1, operation: 'peer.hello', body: {} })
     ).toMatchObject({ kind: 'answered', status: 200 })
