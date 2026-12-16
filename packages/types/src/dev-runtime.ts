@@ -225,7 +225,7 @@ export {
   decodeDevStreamFrame,
 } from './dev-runtime-stream'
 import { devErrorCodes, type DevError, type DevErrorCode } from './dev-runtime-errors'
-export { devErrorCodes } from './dev-runtime-errors'
+export { RESTART_DESKTOP_IN_FULL_MODE, devErrorCodes } from './dev-runtime-errors'
 export type { DevError, DevErrorCode } from './dev-runtime-errors'
 export { decodeDevStreamControlFrame } from './dev-runtime-control'
 export type { DevStreamControlFrame } from './dev-runtime-control'
