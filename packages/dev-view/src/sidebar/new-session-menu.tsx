@@ -39,6 +39,8 @@ export type NewSessionModeMenu = Readonly<{
   onSetup?: (mode: ExecutionMode) => void
   /** Opens Settings › Machines › Execution on the project's machine. */
   onOpenSettings?: () => void
+  /** Ranks equivalent checkouts on Direct machines before a session starts. */
+  onPlacement?: () => void
 }>
 
 /** The row's trailing words: why a mode cannot start now, in one line. */
@@ -168,6 +170,14 @@ export function NewSessionMenu(props: {
               )}
             </For>
           </DropdownMenuGroup>
+        </Show>
+        <Show when={props.modes?.onPlacement}>
+          {(open) => (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => open()()}>Choose a machine…</DropdownMenuItem>
+            </>
+          )}
         </Show>
         <Show when={props.modes?.onOpenSettings}>
           {(open) => (

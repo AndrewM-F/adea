@@ -52,6 +52,7 @@ export const PEER_TERMINAL_MAX_WAIT_MS = 1_500
 export const PEER_DEV_COMMAND_LIFETIME_MS = 2 * 60_000
 /** Dev requests one paired machine may have open at once, from all its addresses together. */
 export const PEER_DEV_IN_FLIGHT_PER_PEER = 6
+export const PEER_PLACEMENT_MAX_TARGETS = 8
 export const PEER_PLACEMENT_MAX_PRESSURE = 950
 export const PEER_PLACEMENT_MAX_QUEUE = 32
 

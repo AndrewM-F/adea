@@ -5,10 +5,10 @@ import { evaluateRuntimeEligibility, routeRuntimeConnections } from '@adea-ai/ru
 
 import {
   PEER_PLACEMENT_MAX_PRESSURE as MAX_PRESSURE,
+  PEER_PLACEMENT_MAX_TARGETS as MAX_TARGETS,
   PEER_PLACEMENT_MAX_QUEUE as MAX_QUEUE,
 } from '../../../../../../packages/types/src/peer-dev'
 
-const MAX_TARGETS = 8
 const PROBE_TIMEOUT_MS = 3000
 const FRESH_MS = 10_000
 const CLOCK_SKEW_MS = 2000

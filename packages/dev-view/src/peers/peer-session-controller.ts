@@ -127,9 +127,27 @@ export async function startPeerSession(
       worktreeId,
       ...(mode === undefined ? {} : { executionMode: mode }),
     })) as { id: string; worktreeId: string; generation: number; executionMode?: string }
-    if (mode === 'sandbox') {
-      if (session.executionMode !== 'sandbox' || session.worktreeId !== worktreeId)
-        return { ok: false, message: 'The machine did not return the requested Sandbox session.' }
+    if (
+      mode === 'sandbox' &&
+      (session.executionMode !== 'sandbox' || session.worktreeId !== worktreeId)
+    )
+      return { ok: false, message: 'The machine did not return the requested Sandbox session.' }
+    return await openPeerSessionTerminal(runtime, scope, session)
+  } catch (caught) {
+    return { ok: false, message: failureMessage(caught, "Couldn't start a session there.") }
+  }
+}
+
+export async function openPeerSessionTerminal(
+  runtime: Pick<DevRuntimeService, 'execute'>,
+  scope: Scope,
+  session: Readonly<{ id: string; worktreeId: string; generation: number; executionMode?: string }>
+): Promise<
+  | Readonly<{ ok: true; sessionId: string; worktreeId: string; terminalId: string }>
+  | Readonly<{ ok: false; message: string }>
+> {
+  try {
+    if (session.executionMode === 'sandbox') {
       const { waitForSandbox, sandboxReportLine } = await import('../execution/sandbox-session')
       const report = await waitForSandbox(runtime, scope, session.id)
       if (report.runtimeSessionId !== session.id)
@@ -156,7 +174,10 @@ export async function startPeerSession(
       terminalId: terminal.id,
     }
   } catch (caught) {
-    return { ok: false, message: failureMessage(caught, "Couldn't start a session there.") }
+    return {
+      ok: false,
+      message: failureMessage(caught, "Couldn't open a terminal on that machine."),
+    }
   }
 }
 
