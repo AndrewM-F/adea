@@ -231,6 +231,10 @@ Remote is a location, not a mode. The shared contract is
   available without reading SSH roots or account peers. A pending access list does not
   hold the Add machine controls. Forwarded SSH and account-relay execution are unavailable
   in this mode.
+- If the macOS Keychain times out reading or creating the shared device seed,
+  later seed-dependent requests keep the same typed refusal for 30 seconds.
+  After that, the next request reads the same slot again. The Keychain must
+  return a retained seed before callers can use it.
 - To return to full mode, turn off Client-only mode and restart Adea with no
   environment override. Both modes use the same data directory and preserve
   existing Herdr sessions for full mode.

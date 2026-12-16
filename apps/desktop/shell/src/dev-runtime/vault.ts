@@ -599,7 +599,7 @@ export function classifySecurityFailure(input: {
       message: 'the OS credential store executable is unavailable',
     }
   }
-  if (input.killed || input.signal === 'SIGTERM') {
+  if (input.code === 'ETIMEDOUT' || input.killed || input.signal === 'SIGTERM') {
     return {
       reason: 'timeout',
       message: 'the OS credential store did not answer in time',
@@ -696,7 +696,12 @@ export function securityCommand(
 function keychainFailure(error: KeychainAccessError): DevAuthorityError {
   // Fail closed with the contract's auth_required code; the reason text keeps
   // the distinction actionable for diagnostics without leaking secret data.
-  return new DevAuthorityError('auth_required', `the OS credential store refused: ${error.message}`)
+  const refusal = new DevAuthorityError(
+    'auth_required',
+    `the OS credential store refused: ${error.message}`
+  )
+  refusal.cause = error
+  return refusal
 }
 
 /**

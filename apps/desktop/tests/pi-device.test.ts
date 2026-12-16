@@ -17,7 +17,13 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import {
+  classifySecurityFailure,
+  createInMemoryVaultKeyStore,
+  createSystemVaultKeyStore,
+  KeychainAccessError,
+} from '../shell/src/dev-runtime/vault'
+import { resolveBootCredentialStore } from '../shell/src/bun/boot-credential-store'
 import { signPiDeviceAssertion } from '../shell/src/pi-device/assertion'
 import {
   PI_HOST_READY_RECHECK_MS,
@@ -117,6 +123,41 @@ describe('Pi device identity', () => {
     expect(identity.signingPublicKey).not.toBe(identity.encryptionPublicKey)
     expect(Buffer.from(identity.hostSecret, 'base64').byteLength).toBe(32)
     expect(identity.hostSecret).not.toBe(seed.toString('base64'))
+  })
+
+  test('backs off a timed-out seed write without losing the retained seed', async () => {
+    let time = 0
+    let writes = 0
+    let available = false
+    const retained = Buffer.alloc(32, 9)
+    const readClock = () => time
+    const legacyStore = createSystemVaultKeyStore({
+      runSecurity(args) {
+        if (args[0] === 'find-generic-password') {
+          if (available) return Buffer.from(retained.toString('base64'))
+          throw new KeychainAccessError('item_not_found', 'missing')
+        }
+        writes++
+        const failure = classifySecurityFailure({ code: 'ETIMEDOUT', stderr: '' })
+        throw new KeychainAccessError(failure.reason, failure.message)
+      },
+    })
+    const { store } = await resolveBootCredentialStore({ legacyStore, runtimeVersion: '1.4.3' })
+
+    expect(() => loadPiDeviceSeed(store, readClock)).toThrow(
+      'the OS credential store is unavailable'
+    )
+    time = 100
+    expect(() => loadPiDeviceSeed(store, readClock)).toThrow(
+      'the OS credential store is unavailable'
+    )
+    expect(writes).toBe(1)
+    expect(loadPiDeviceSeed(createInMemoryVaultKeyStore(), readClock)).toHaveLength(32)
+
+    available = true
+    time = 30_001
+    expect(loadPiDeviceSeed(store, readClock)).toEqual(retained)
+    expect(writes).toBe(1)
   })
 
   test('fails closed on a store that cannot keep the seed or holds a malformed one', () => {
