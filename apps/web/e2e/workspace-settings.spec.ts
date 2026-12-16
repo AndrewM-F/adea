@@ -10,6 +10,9 @@ import {
 } from '../../../packages/workspace-ui/src/settings-section'
 import { expectInsideWindow } from './helpers/window-fit'
 
+/** Outcomes and failures are toasts, so the Providers list keeps its place while they come and go. */
+const toasts = (page: Page) => page.getByRole('region', { name: 'Notifications' })
+
 /** A section's panel in the shared Settings dialog, which names each panel by its tab. */
 const settingsPanel = (page: Page, label: string) =>
   page
@@ -674,7 +677,7 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   await keyAction(page, 'OpenAI', 'Replace key')
   await panel.getByRole('textbox', { name: 'New OpenAI key' }).fill(`${KEY_SECRET_CANARY}-2`)
   await panel.getByRole('button', { name: 'Replace', exact: true }).click()
-  await expect(panel.getByRole('status').filter({ hasText: 'OpenAI key replaced.' })).toBeVisible()
+  await expect(toasts(page).filter({ hasText: 'OpenAI key replaced.' })).toBeVisible()
   await expect(panel.getByText('API key · replaced 2026-10-07')).toBeVisible()
 
   await keyAction(page, 'OpenAI', 'Remove')
@@ -682,9 +685,7 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   await expect(confirm).toContainText('Remove OpenAI?')
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(
-    panel
-      .getByRole('status')
-      .filter({ hasText: 'OpenAI removed from this computer and its workspaces.' })
+    toasts(page).filter({ hasText: 'OpenAI removed from this computer and its workspaces.' })
   ).toBeVisible()
   await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toHaveCount(0)
 
@@ -700,7 +701,7 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   await expect(key).toHaveAttribute('type', 'password')
   await key.fill(KEY_SECRET_CANARY)
   await form.getByRole('button', { name: 'Connect' }).click()
-  await expect(panel.getByRole('status').filter({ hasText: 'Anthropic connected.' })).toBeVisible()
+  await expect(toasts(page).filter({ hasText: 'Anthropic connected.' })).toBeVisible()
   await expect(page.getByRole('dialog', { name: 'Add an API key' })).toHaveCount(0)
   // The provider's own row, with its company mark.
   const anthropic = panel.locator('[data-slot="provider-row"]').filter({ hasText: 'Anthropic' })
@@ -742,9 +743,7 @@ test('a second key of a provider is named, and the provider row picks which key 
   const picker = panel.getByRole('combobox', { name: 'Key for OpenAI' })
   await expect(picker.locator('option:checked')).toHaveText('work')
   await picker.selectOption({ label: 'Main' })
-  await expect(
-    panel.getByRole('status').filter({ hasText: 'OpenAI now uses the Main key.' })
-  ).toBeVisible()
+  await expect(toasts(page).filter({ hasText: 'OpenAI now uses the Main key.' })).toBeVisible()
   await expect(picker.locator('option:checked')).toHaveText('Main')
   await expect.poll(async () => activeConnections(await modelState(page), 'openai').length).toBe(1)
 
@@ -826,9 +825,7 @@ test('a key saved before automatic setup is set up from its row and becomes the 
 
   await panel.getByRole('button', { name: 'Set up OpenAI models' }).click()
   await expect(
-    panel
-      .getByRole('status')
-      .filter({ hasText: 'OpenAI models are set up. The lead now uses gpt-5.5.' })
+    toasts(page).filter({ hasText: 'OpenAI models are set up. The lead now uses gpt-5.5.' })
   ).toBeVisible()
   await expect(panel.getByRole('button', { name: 'Set up OpenAI models' })).toHaveCount(0)
   const state = await modelState(page)
@@ -851,7 +848,7 @@ test('replacing a key moves the lead, threads and direct sessions to it with the
   await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
   await replaceOpenAiKey(page)
   await expect(
-    panel.getByRole('status').filter({
+    toasts(page).filter({
       hasText: 'OpenAI key replaced. The lead, threads and direct sessions now use the new key.',
     })
   ).toBeVisible()
@@ -893,10 +890,9 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
     .toBe('mconn_seed_anthropic')
 
   await settings.getByRole('tab', { name: 'Providers', exact: true }).click()
-  const panel = settingsPanel(page, 'Providers')
   await replaceOpenAiKey(page)
   await expect(
-    panel.getByRole('status').filter({
+    toasts(page).filter({
       hasText: 'OpenAI key replaced. Threads and direct sessions now use the new key.',
     })
   ).toBeVisible()
@@ -922,15 +918,13 @@ test('a failed model registration is reported, and Set up models finishes it wit
   await keyAction(page, 'Anthropic', 'Remove')
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(
-    panel
-      .getByRole('status')
-      .filter({ hasText: 'Anthropic removed from this computer and its workspaces.' })
+    toasts(page).filter({ hasText: 'Anthropic removed from this computer and its workspaces.' })
   ).toBeVisible()
 
   await failModelCalls(page, 'register')
   await addAnthropicKey(page)
   await expect(
-    panel.getByRole('alert').filter({
+    toasts(page).filter({
       hasText:
         'The Anthropic key is saved, but its models could not be set up. Use Set up models on its row to try again.',
     })
@@ -940,9 +934,7 @@ test('a failed model registration is reported, and Set up models finishes it wit
 
   await failModelCalls(page)
   await panel.getByRole('button', { name: 'Set up Anthropic models' }).click()
-  await expect(
-    panel.getByRole('status').filter({ hasText: 'Anthropic models are set up.' })
-  ).toBeVisible()
+  await expect(toasts(page).filter({ hasText: 'Anthropic models are set up.' })).toBeVisible()
   await expect(panel.getByRole('button', { name: 'Set up Anthropic models' })).toHaveCount(0)
   // The retry reused the saved key: one write of it, one connection.
   const writes = (await recordedRequests(page)).filter(
@@ -961,19 +953,17 @@ test('a model inventory that cannot be read is a failed setup, not a silent succ
   await failModelCalls(page, 'inventory')
   await addAnthropicKey(page)
   await expect(
-    panel.getByRole('alert').filter({
+    toasts(page).filter({
       hasText: 'The Anthropic key is saved, but its models could not be set up.',
     })
   ).toBeVisible()
-  await expect(panel.getByRole('status').filter({ hasText: 'Anthropic connected.' })).toHaveCount(0)
+  await expect(toasts(page).filter({ hasText: 'Anthropic connected.' })).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'Set up Anthropic models' })).toBeVisible()
   expect((await modelState(page)).connections).toEqual([])
 
   await failModelCalls(page)
   await panel.getByRole('button', { name: 'Set up Anthropic models' }).click()
-  await expect(
-    panel.getByRole('status').filter({ hasText: /^Anthropic models are set up\./u })
-  ).toBeVisible()
+  await expect(toasts(page).filter({ hasText: /Anthropic models are set up\./u })).toBeVisible()
 })
 
 test('a defaults save that loses a race is retried on the new revision', async ({ page }) => {
@@ -984,9 +974,7 @@ test('a defaults save that loses a race is retried on the new revision', async (
   await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
   await failModelCalls(page, 'race')
   await replaceOpenAiKey(page)
-  await expect(
-    panel.getByRole('status').filter({ hasText: /^OpenAI key replaced\./u })
-  ).toBeVisible()
+  await expect(toasts(page).filter({ hasText: /OpenAI key replaced\./u })).toBeVisible()
   const state = await modelState(page)
   const [current] = activeConnections(state, 'openai')
   // The other writer's save took revision 5; this one saved on top of it.
@@ -1008,7 +996,7 @@ test('defaults that cannot be saved keep the old connection working until the re
   await failModelCalls(page, 'save')
   await replaceOpenAiKey(page)
   await expect(
-    panel.getByRole('alert').filter({
+    toasts(page).filter({
       hasText:
         'OpenAI models are registered, but the default models could not be updated. Use Set up models on its row to try again.',
     })
@@ -1022,9 +1010,7 @@ test('defaults that cannot be saved keep the old connection working until the re
 
   await failModelCalls(page)
   await panel.getByRole('button', { name: 'Set up OpenAI models' }).click()
-  await expect(
-    panel.getByRole('status').filter({ hasText: 'OpenAI models are set up.' })
-  ).toBeVisible()
+  await expect(toasts(page).filter({ hasText: 'OpenAI models are set up.' })).toBeVisible()
   state = await modelState(page)
   const [current] = activeConnections(state, 'openai')
   expect(activeConnections(state, 'openai')).toHaveLength(1)
@@ -1056,7 +1042,7 @@ for (const failure of ['register', 'save'] as const)
     await failModelCalls(page, failure)
     await replaceOpenAiKey(page)
     await expect(
-      panel.getByRole('alert').filter({ hasText: 'Use Set up models on its row to try again.' })
+      toasts(page).filter({ hasText: 'Use Set up models on its row to try again.' })
     ).toBeVisible()
 
     // A fresh pane knows nothing of the failure; the machine's state still says setup is due.
@@ -1073,9 +1059,7 @@ for (const failure of ['register', 'save'] as const)
 
     await failModelCalls(page)
     await reopened.getByRole('button', { name: 'Set up OpenAI models' }).click()
-    await expect(
-      reopened.getByRole('status').filter({ hasText: 'OpenAI models are set up.' })
-    ).toBeVisible()
+    await expect(toasts(page).filter({ hasText: 'OpenAI models are set up.' })).toBeVisible()
     await expect(reopened.getByRole('button', { name: 'Set up OpenAI models' })).toHaveCount(0)
     state = await modelState(page)
     const [current] = activeConnections(state, 'openai')
