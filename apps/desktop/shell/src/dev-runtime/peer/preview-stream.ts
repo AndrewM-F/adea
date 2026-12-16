@@ -121,6 +121,7 @@ export function createPeerPreviewStream(input: {
     const selection = { runtimeSessionId, worktreeId, listenerId }
     try {
       const target = await input.resolve(selection)
+      if (target) lease.current = target.current
       if (
         !target ||
         !live(lease) ||
@@ -131,7 +132,6 @@ export function createPeerPreviewStream(input: {
         close(lease)
         return error(404, 'preview_unavailable')
       }
-      lease.current = target.current
       if (target.connect) {
         const stream = await target.connect(lease.abort.signal)
         lease.socket = stream

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { Duplex, Readable, Writable } from 'node:stream'
+import { Duplex } from 'node:stream'
 
 import { readHostFacts } from '../../../prerequisites/host'
 import { findSbx, spawnSbx } from './sbx'
@@ -127,12 +127,36 @@ export async function openGuestPreview(
     facts
   )
   child.stderr.resume()
-  const stdio = Duplex.from({
-    readable: Readable.toWeb(child.stdout),
-    writable: Writable.toWeb(child.stdin),
+  // Keep the read half independent of stdin: the guest's last response can still
+  // be buffered when its input pipe closes.
+  const stdio = new Duplex({
+    allowHalfOpen: true,
+    read() {
+      child.stdout.resume()
+    },
+    write(bytes, encoding, done) {
+      child.stdin.write(bytes, encoding, done)
+    },
+    final(done) {
+      child.stdin.end(done)
+    },
+    destroy(error, done) {
+      child.stdout.destroy()
+      child.stdin.destroy()
+      child.kill()
+      done(error)
+    },
+  })
+  child.stdout.on('data', (bytes) => {
+    if (!stdio.push(bytes)) child.stdout.pause()
+  })
+  child.stdout.once('end', () => stdio.push(null))
+  child.stdout.on('error', (error) => stdio.destroy(error))
+  child.stdin.on('error', (error) => {
+    // Write callbacks surface failures. Keep buffered output after the guest closes stdin.
+    if ((error as NodeJS.ErrnoException).code !== 'EPIPE') stdio.destroy(error)
   })
   stdio.on('error', () => stdio.destroy())
-  stdio.once('close', () => child.kill())
   child.on('error', (error) => stdio.destroy(error))
   child.once('close', (code) => {
     if (code !== 0) stdio.destroy(new Error('Sandbox preview disconnected'))

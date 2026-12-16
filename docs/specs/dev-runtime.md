@@ -323,13 +323,16 @@ Remote is a location, not a mode. The shared contract is
   lane supplied by its provider.
 - The paired host's preview transport accepts an observed listener ID, session
   and checkout over the existing encrypted Direct Dev route. A full direct grant
-  and a current Local, Worktree or Sandbox session are required. The execution
+  and a current Local, Worktree or Sandbox session are required. If the session
+  ends while resolving the listener, no connection is opened. The execution
   provider connects only to IPv4 loopback on the selected port and rechecks the
   listener before forwarding bytes. For Sandbox, a fixed guest relay opens
   the connection inside the selected ready guest through Docker Sandboxes stdio,
-  without publishing a host port. Adea checks the guest is running before
-  calling `sbx exec`. If an external stop races that call, Docker can start
-  the guest, but a changed socket identity prevents the old selection from
+  without publishing a host port. Up to eight preview checks may run in
+  parallel per session. Lifecycle operations and those checks exclude each
+  other. The guest output drains independently of its input pipe. Adea checks
+  the guest is running before calling `sbx exec`. If an external stop races
+  that call, Docker can start the guest, but a changed socket identity prevents the old selection from
   forwarding. Each connection is peer-owned, uses ordered bounded byte
   exchanges, and expires after 30 seconds idle. Grant revocation, session
   archive or replacement, host detachment and explicit close release the
