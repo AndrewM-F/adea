@@ -714,7 +714,9 @@ test('surfaces a transcript sequence gap and offers the reconnect recovery affor
   await openChatFixture(page, 'reconnect')
 
   await expect(
-    toasts(page).getByText('Transcript has a gap. Reconnect to recover it.')
+    page
+      .locator('[data-chat-reconnect-notice]')
+      .getByText('Transcript has a gap. Reconnect to recover it.')
   ).toBeVisible()
   const reconnect = page.getByRole('button', { name: 'Reconnect transcript' })
   await expect(reconnect).toBeEnabled()
@@ -728,7 +730,9 @@ test('surfaces a transcript sequence gap and offers the reconnect recovery affor
   // truthfully because the fixture stream cannot recover the missing range.
   await reconnect.click()
   await expect(
-    toasts(page).getByText('Transcript has a gap. Reconnect to recover it.')
+    page
+      .locator('[data-chat-reconnect-notice]')
+      .getByText('Transcript has a gap. Reconnect to recover it.')
   ).toBeVisible()
   await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')
 

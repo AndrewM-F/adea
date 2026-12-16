@@ -301,9 +301,8 @@ function pinFirstVisibleEntry(scroller: HTMLElement): { restore: () => Promise<v
 }
 
 /**
- * What the reader must know before reading any turn: a gap, an older generation,
- * bounded history, a terminal-only projection. Each is a toast that stays while its
- * condition holds, so the thread and the composer never move when one comes or goes.
+ * Transcript notices for generation, history, and terminal projection. Toasts do not
+ * reflow the thread or the composer. Reconnect has its own notice beside its action.
  * `key` names the chat pane, so two panes never replace each other's toasts.
  */
 export function createChatTranscriptNoticeToasts(
@@ -314,13 +313,6 @@ export function createChatTranscriptNoticeToasts(
   key: string
 ): void {
   const availability = () => props.transcript?.availability
-  createNoticeToast(
-    () =>
-      availability()?.status === 'resync_required'
-        ? 'Transcript has a gap. Reconnect to recover it.'
-        : undefined,
-    { key: `${key}-gap`, tone: 'error', persistent: true }
-  )
   createNoticeToast(
     () =>
       availability()?.status === 'stale_generation'
