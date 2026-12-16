@@ -776,9 +776,13 @@ export function createSandboxExecutionProvider(
   const freePort = input.freePort ?? defaultFreePort
   /** Sessions with a local create or lifecycle mutation in progress. */
   const inFlight = new Set<string>()
+  // Each browser resource may open its own guest connection. Short preview checks share
+  // the guest, but must finish before a lifecycle operation that could stop it runs.
+  const previewChecks = new Map<string, number>()
+  const previewCheckLimit = 8
 
   async function withLifecycle<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
-    if (inFlight.has(sessionId))
+    if (inFlight.has(sessionId) || previewChecks.has(sessionId))
       throw new ExecutionError(
         'context_unavailable',
         'Another sandbox operation is in progress.',
@@ -789,6 +793,24 @@ export function createSandboxExecutionProvider(
       return await run()
     } finally {
       inFlight.delete(sessionId)
+    }
+  }
+
+  async function withPreviewCheck<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    const pending = previewChecks.get(sessionId) ?? 0
+    if (inFlight.has(sessionId) || pending >= previewCheckLimit)
+      throw new ExecutionError(
+        'context_unavailable',
+        'Another sandbox operation is in progress.',
+        true
+      )
+    previewChecks.set(sessionId, pending + 1)
+    try {
+      return await run()
+    } finally {
+      const remaining = previewChecks.get(sessionId)! - 1
+      if (remaining) previewChecks.set(sessionId, remaining)
+      else previewChecks.delete(sessionId)
     }
   }
 
@@ -2101,17 +2123,17 @@ export function createSandboxExecutionProvider(
     },
 
     previewListeners(context) {
-      return withLifecycle(context.sessionId, async () => {
-        const { name } = await runningGuest(routableExecutionContext(context), true)
+      return withPreviewCheck(context.sessionId, async () => {
+        const { name } = await runningGuest(context, false)
         const result = await sbx(guestPreviewListArgs(name), 5_000)
         return result.exitCode === 0 ? parseGuestPreviewListeners(result.stdout) : []
       })
     },
 
     openPreview(context, listener, signal) {
-      return withLifecycle(context.sessionId, async () => {
+      return withPreviewCheck(context.sessionId, async () => {
         signal.throwIfAborted()
-        const { name } = await runningGuest(routableExecutionContext(context), true)
+        const { name } = await runningGuest(context, false)
         return openGuestPreview(name, listener, signal)
       })
     },
