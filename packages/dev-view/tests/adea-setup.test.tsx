@@ -190,6 +190,7 @@ test('the dialog: two choices, then the steps with their state and the error wit
     machine: 'box',
     step: 'service',
     connect: 'direct',
+    install: 'server',
   })
   dispose()
   container.remove()

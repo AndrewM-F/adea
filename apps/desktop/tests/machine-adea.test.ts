@@ -167,18 +167,38 @@ describe('setting Adea up on an SSH machine', () => {
         return { id: 'direct-1' } as DirectMachine
       },
     })
-    await adea.setup({ machine: 'box', step: 'service', connect: 'direct', listen: 'lan' })
+    await adea.setup({
+      machine: 'box',
+      step: 'service',
+      install: 'server',
+      connect: 'direct',
+      listen: 'lan',
+    })
     expect(fake.runs.find((run) => run.argv.includes('service'))!.argv.slice(4)).toEqual([
       '--secret-store',
       'file',
       'service',
       'install',
       '--listen=lan',
+      '--dev-runtime',
     ])
     const done = await adea.setup({ machine: 'box', step: 'pair' })
     expect(done.directId).toBe('direct-1')
     expect(paired).toEqual([`box ${INVITE}`])
     expect(pairAsks).toBe(2)
+  })
+
+  test('does not change the service mode for an older direct setup client', async () => {
+    const fake = fakeMachines((run, args) => linux(run, args) ?? {})
+    const adea = createMachineAdea({ machines: fake.machines })
+    await adea.setup({ machine: 'box', step: 'service', connect: 'direct' })
+    expect(fake.runs.find((run) => run.argv.includes('service'))!.argv.slice(4)).toEqual([
+      '--secret-store',
+      'file',
+      'service',
+      'install',
+      '--listen',
+    ])
   })
 
   test.each([false, true])(

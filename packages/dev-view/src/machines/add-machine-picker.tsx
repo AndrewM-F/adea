@@ -103,7 +103,7 @@ const METHODS: readonly {
     method: 'pairing',
     title: 'Direct pair',
     description: 'A pairing code. No account.',
-    help: 'On the other machine, run adea serve --listen, then adea pair. Works over Tailscale or your network.',
+    help: 'For Dev sessions on a standalone server, run adea serve --listen --dev-runtime there, then adea pair. Works over Tailscale or your network.',
     icon: () => <Link aria-hidden="true" />,
   },
   {
@@ -630,7 +630,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
         <strong>Nearby</strong>
         <InfoHint
           label="Nearby"
-          help="Adea machines on this network. On the other machine, run adea serve --listen=lan --advertise, then pair with the code it shows."
+          help="To advertise a standalone Dev server on this network, run adea serve --listen=lan --advertise --dev-runtime there, then adea pair."
         />
       </span>
       <Switch>

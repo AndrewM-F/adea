@@ -95,7 +95,9 @@ export function createAdeaSetup(input: {
       ...(step === 'service'
         ? {
             connect: chosen.connect,
-            ...(chosen.connect === 'direct' && chosen.listen ? { listen: chosen.listen } : {}),
+            ...(chosen.connect === 'direct'
+              ? { install: chosen.install, ...(chosen.listen ? { listen: chosen.listen } : {}) }
+              : {}),
           }
         : {}),
       ...(returnLink !== undefined ? { returnLink } : {}),
