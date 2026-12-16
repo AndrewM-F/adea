@@ -469,12 +469,15 @@ read that SID. The task uses `LeastPrivilege` and has no time limit, so a standa
 it. The script path is the XML's whole `Command` element, so a space in it (the default
 `Adea CLI` data directory) needs no quoting. `schtasks.exe` is run by its absolute path under
 `%SystemRoot%\System32`, never from PATH. `uninstall` removes the XML with the script.
-`schtasks /End` ends only the `cmd` running the script, not the serve it started, so uninstall
-(and a reinstall, before `/Run`) also ends that serve with its tree (`taskkill /T /F /PID`, by
-absolute path). The serve is the pid its lock names, only while the lock is fresh and the status
-file names the same pid and not `stopped`, so a recycled pid is never killed. It reports stopped
-only once the process is gone and its Pi host no longer answers `GET /ready` (15 s at most);
-otherwise it names the pid still running and exits non-zero. Serve itself reports only `stopped`
+On Windows, the service command first asks the current serve instance to stop through the CLI data
+directory and gives it up to eight seconds. Serve closes its peer connections and Pi host, and Herdr
+Core retains its terminals for the next start.
+
+For an older or unresponsive serve, `schtasks /End` ends the task script. If serve remains running,
+the CLI stops its process tree with `taskkill /T /F /PID`. That fallback can terminate terminals.
+The CLI verifies the target against the fresh serve lock and the matching status. It waits up to
+15 seconds after the fallback for the process to exit and the Pi host to stop answering
+`GET /ready`. Otherwise it reports the remaining PID and exits non-zero. Serve itself reports only `stopped`
 once it begins to stop, never the host exiting under it as "not serving yet".
 A task has no console, so the script appends serve's output (stdout and stderr) to
 `cli\serve.log` in the data directory, beside the script, as launchd does on macOS; install creates
@@ -495,7 +498,7 @@ free `--port`. The reason clears once the host is ready.
 machine paired directly. `adea service start|stop|restart` act on the installed unit (refused when
 none is installed): `systemctl --user start|stop|restart`; on macOS `bootout` to stop and
 `bootstrap` (tolerated while loaded) plus `kickstart` to start (`kickstart -k` restarts); on Windows
-`/End` and `/Run`, ending the task's serve by tree as uninstall does. `adea service logs [--lines n]`
+`/End` and `/Run` after asking serve to stop. `adea service logs [--lines n]`
 prints the last lines (200 by default, at most 5000) from the journal (`journalctl --user -u
 adea.service -o cat`) or the service's log file. Adea on another computer runs these over SSH from
 a machine's page in Settings › Machines.

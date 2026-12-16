@@ -177,6 +177,8 @@ export type CliServeStatus = Readonly<{
   /** The `host:port` routes `adea serve --listen` accepts direct pairing on; absent without it. */
   listening?: readonly string[]
   devRuntime?: 'headless'
+  /** Identifies this Windows serve when a local service command requests a clean stop. */
+  stopRequestId?: string
   /**
    * The machine name serve pairs under (`--name`, else the host name). Other commands that pair
    * again, such as `adea provider`, reuse it so they never rename the machine.
@@ -219,6 +221,9 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
       ? { listening: value.listening }
       : {}),
     ...(value.devRuntime === 'headless' ? { devRuntime: value.devRuntime } : {}),
+    ...(typeof value.stopRequestId === 'string' && UUID.test(value.stopRequestId)
+      ? { stopRequestId: value.stopRequestId }
+      : {}),
     ...(typeof value.displayName === 'string' && value.displayName.trim() !== ''
       ? { displayName: value.displayName }
       : {}),
@@ -229,6 +234,18 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
 
 export function writeServeStatus(dataDir: string, status: CliServeStatus): void {
   writeJson(cliStatusPath(dataDir), status)
+}
+
+function serveStopPath(dataDir: string): string {
+  return join(dataDir, 'cli', 'serve-stop.json')
+}
+
+export function requestServeStop(dataDir: string, stopRequestId: string): void {
+  writeJson(serveStopPath(dataDir), stopRequestId)
+}
+
+export function isServeStopRequested(dataDir: string, stopRequestId: string): boolean {
+  return readJson(serveStopPath(dataDir)) === stopRequestId
 }
 
 /** Whether a process id is alive on this machine. */
@@ -340,7 +357,7 @@ export function liveServeProcess(
   dataDir: string,
   now: () => number = Date.now,
   alive: (pid: number) => boolean = processAlive
-): Readonly<{ pid: number; hostPort: number }> | undefined {
+): Readonly<{ pid: number; hostPort: number; stopRequestId?: string }> | undefined {
   const path = serveLockPath(dataDir)
   let pid: number
   try {
@@ -352,7 +369,11 @@ export function liveServeProcess(
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || !alive(pid)) return undefined
   const status = readServeStatus(dataDir)
   if (!status || status.pid !== pid || status.status === 'stopped') return undefined
-  return { pid, hostPort: status.hostPort }
+  return {
+    pid,
+    hostPort: status.hostPort,
+    ...(status.stopRequestId ? { stopRequestId: status.stopRequestId } : {}),
+  }
 }
 
 /** One relay session waiting for this machine's operator. */
