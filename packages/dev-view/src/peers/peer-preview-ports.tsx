@@ -6,9 +6,10 @@ import {
   devOperationMetadataFor_dev_resources_ports,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { For, Show, createEffect, createSignal, createUniqueId, onCleanup } from 'solid-js'
+import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
+import { createCurrentSignal } from '../current-signal'
 import type { DevRuntimeService } from '../platform'
 import type { PeerSessionRef } from './peer-session-controller'
 
@@ -16,7 +17,7 @@ type Endpoint = Readonly<{ id: string; url: string; scope: Scope }>
 
 export function PeerPreviewPorts(props: { runtime: DevRuntimeService; session: PeerSessionRef }) {
   const [ports, setPorts] = createSignal<readonly PortRecord[]>()
-  const [preview, setPreview] = createSignal<Endpoint>()
+  const [preview, setPreview] = createCurrentSignal<Endpoint>()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: `dev-peer-preview-${createUniqueId()}` })
@@ -32,10 +33,14 @@ export function PeerPreviewPorts(props: { runtime: DevRuntimeService; session: P
     if (!reply.ok) throw reply
   }
 
-  function clear() {
+  function release() {
     selection += 1
-    const endpoint = preview()
+    const endpoint = untrack(preview)
     if (endpoint) void close(endpoint).catch(() => undefined)
+  }
+
+  function clear() {
+    release()
     setPreview(undefined)
     setPorts(undefined)
     setBusy(false)
@@ -48,7 +53,7 @@ export function PeerPreviewPorts(props: { runtime: DevRuntimeService; session: P
       if (prior !== undefined && next !== prior) clear()
     }
   )
-  onCleanup(clear)
+  onCleanup(release)
 
   async function scan() {
     const revision = ++selection
