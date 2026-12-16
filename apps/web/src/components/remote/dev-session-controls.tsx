@@ -4,8 +4,8 @@
 // and follow-ups, the prompt's digest and the queue's version. Nothing is retried on its own.
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Callout } from '@adea-ai/ui/components/ui/callout'
-import { FormField } from '@adea-ai/ui/components/ui/field'
+import { createNoticeToast, dismissNotice } from '@adea-ai/app-ui/lib/notify'
+import { FieldError, FormField } from '@adea-ai/ui/components/ui/field'
 import {
   ItemDescription,
   ItemGroup,
@@ -67,6 +67,7 @@ export function SessionApprovals(props: {
   const [loading, setLoading] = createSignal(false)
   const [busy, setBusy] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(notice, { key: 'remote-dev-approval-error' })
   let alive = true
   const read = async () => {
     setLoading(true)
@@ -109,13 +110,6 @@ export function SessionApprovals(props: {
           <Spinner size="inline" label="Reading permission prompts" />
         </Show>
       </div>
-      <Show when={notice()}>
-        {(text) => (
-          <p role="alert" class="text-destructive text-xs">
-            {text()}
-          </p>
-        )}
-      </Show>
       <Show
         when={(items()?.length ?? 0) > 0}
         fallback={
@@ -188,6 +182,7 @@ export function SessionFollowUps(props: {
   const [text, setText] = createSignal('')
   const [busy, setBusy] = createSignal(false)
   const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(notice, { key: 'remote-dev-follow-up-error' })
   let alive = true
   const read = async () => {
     try {
@@ -237,9 +232,16 @@ export function SessionFollowUps(props: {
       removeRemoteFollowUp(props.workspaceId, props.machine, props.session, version, messageId)
     )
   const waiting = () => queue()?.items.filter((item) => item.state === 'queued') ?? []
+  onCleanup(() => dismissNotice('remote-dev-follow-up-ambiguous'))
   const ambiguous = () =>
     queue()?.lastDelivery?.status === 'ambiguous' ||
     queue()?.items.some((item) => item.state === 'ambiguous')
+  createNoticeToast(
+    () =>
+      ambiguous() &&
+      `${props.machine.name} could not confirm the last follow-up arrived. Check the session before you send it again.`,
+    { key: 'remote-dev-follow-up-ambiguous', tone: 'warning', persistent: true }
+  )
   return (
     <section class="flex flex-col gap-2" aria-label="Follow up">
       <h3 class="font-medium">Follow up</h3>
@@ -263,12 +265,6 @@ export function SessionFollowUps(props: {
               </p>
             }
           >
-            <Show when={ambiguous()}>
-              <Callout size="sm" variant="warning">
-                {props.machine.name} could not confirm the last follow-up arrived. Check the session
-                before you send it again.
-              </Callout>
-            </Show>
             <Show when={waiting().length > 0}>
               <ItemGroup listLabel="Queued follow-ups">
                 <For each={waiting()}>
@@ -304,19 +300,10 @@ export function SessionFollowUps(props: {
                 aria-invalid={tooLong() ? 'true' : undefined}
                 onInput={(event) => setText(event.currentTarget.value)}
               />
+              <Show when={tooLong()}>
+                <FieldError match>That message is too long for one follow-up.</FieldError>
+              </Show>
             </FormField>
-            <Show when={tooLong()}>
-              <p role="alert" class="text-destructive text-xs">
-                That message is too long for one follow-up.
-              </p>
-            </Show>
-            <Show when={notice()}>
-              {(message) => (
-                <p role="alert" class="text-destructive text-xs">
-                  {message()}
-                </p>
-              )}
-            </Show>
             <div class="flex flex-wrap justify-end gap-2">
               <Show when={waiting().length > 0 && current().delivery === 'ready'}>
                 <Button
@@ -360,6 +347,7 @@ export function StartSessionDialog(props: {
 }) {
   const [checkouts, setCheckouts] = createSignal<readonly RemoteDevCheckout[]>()
   const [failed, setFailed] = createSignal<string>()
+  createNoticeToast(failed, { key: 'remote-dev-start-error' })
   const [choice, setChoice] = createSignal<string>()
   const [prompt, setPrompt] = createSignal('')
   const [starting, setStarting] = createSignal(false)
@@ -451,13 +439,6 @@ export function StartSessionDialog(props: {
                 />
               </FormField>
             </Show>
-          )}
-        </Show>
-        <Show when={failed()}>
-          {(message) => (
-            <p role="alert" class="text-destructive text-xs">
-              {message()}
-            </p>
           )}
         </Show>
       </div>

@@ -5,6 +5,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
+
 const { render } = await import('@solidjs/web')
 const { PromptLinkReview, promptLinkDraft } = await import('../../src/prompt-link-review')
 const { decodePromptLinkPayload, encodePromptLink, parsePromptLinkRef } =
@@ -12,6 +14,7 @@ const { decodePromptLinkPayload, encodePromptLink, parsePromptLinkRef } =
 
 let dispose: (() => void) | undefined
 afterEach(() => {
+  clearRecordedToasts()
   dispose?.()
   document.body.innerHTML = ''
 })
@@ -51,6 +54,24 @@ test('shows the prompt and fills the draft only when the person opens it', async
   buttonNamed('Open as draft')!.click()
   expect(drafts).toEqual(['Summarize the open review threads.'])
   expect(closed).toBe(1)
+})
+
+test('a credential-shaped prompt warns without opening or sending a draft', async () => {
+  const drafts: string[] = []
+  const prompt = 'sk-' + 'x'.repeat(24)
+  mount({
+    result: { ok: true, link: { prompt } },
+    existingDraft: '',
+    onUseDraft: (text) => drafts.push(text),
+    onClose: () => undefined,
+  })
+  await settle()
+  expect(recordedToasts).toContainEqual({
+    tone: 'warning',
+    title: 'This prompt looks like it holds a token or key. Check it before you send it anywhere.',
+  })
+  expect(recordedToasts.some((entry) => entry.title.includes(prompt))).toBe(false)
+  expect(drafts).toEqual([])
 })
 
 test('an existing draft is kept unless the person replaces or extends it', async () => {

@@ -11,7 +11,7 @@ import {
 import { type JSX } from '@solidjs/web'
 import { SquareTerminal } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
+import { createNoticeToast, dismissNotice } from '@adea-ai/app-ui/lib/notify'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import {
   ItemDescription,
@@ -198,6 +198,12 @@ export function DevPage() {
         )
     )
   }
+  createNoticeToast(
+    () =>
+      missing() &&
+      'That session is not here. It ended, or its machine does not show it to this browser.',
+    { key: 'remote-dev-session-missing', tone: 'warning' }
+  )
   return (
     <>
       <RemotePageHeader
@@ -221,12 +227,6 @@ export function DevPage() {
           </Button>
         </Show>
       </div>
-      <Show when={missing()}>
-        <Callout variant="warning" size="sm" class="mb-4">
-          <CalloutTitle>That session is not here</CalloutTitle>
-          It ended, or its machine does not show it to this browser.
-        </Callout>
-      </Show>
       <Switch>
         <Match when={dev.error instanceof RemoteSignedOutError}>
           <EmptyState
@@ -293,10 +293,10 @@ function WorkspaceSessions(props: {
           </div>
         </Match>
         <Match when={props.workspace.access === 'no_machine'}>
-          <Callout variant="warning" size="sm">
-            <CalloutTitle>No machine is online</CalloutTitle>
-            Dev sessions show here when one wakes.
-          </Callout>
+          <EmptyState
+            title="No machine is online"
+            detail="Dev sessions show here when one wakes."
+          />
         </Match>
         <Match when={props.workspace.machines.length === 0}>
           <p class="text-muted-foreground text-sm">
@@ -480,17 +480,13 @@ function useLoad<T>() {
 }
 
 function LoadView<T>(props: { load: Load<T>; label: string; children: (value: T) => JSX.Element }) {
+  createNoticeToast(() => props.load.state === 'failed' && props.load.message, {
+    key: `remote-dev-load-${props.label}`,
+  })
   return (
     <Switch>
       <Match when={props.load.state === 'loading'}>
         <Spinner size="inline" label={props.label} />
-      </Match>
-      <Match when={props.load.state === 'failed' ? props.load : undefined}>
-        {(failed) => (
-          <p role="alert" class="text-destructive text-xs">
-            {(failed() as { message: string }).message}
-          </p>
-        )}
       </Match>
       <Match when={props.load.state === 'ready' ? props.load : undefined}>
         {(ready) => props.children((ready() as { value: T }).value)}
@@ -509,7 +505,13 @@ function SessionSheet(props: {
 }) {
   const [excerpt, readExcerpt] = useLoad<string>()
   const [diff, readDiff] = useLoad<readonly DiffHunk[]>()
+  onCleanup(() => dismissNotice('remote-dev-session-needs-input'))
   const [stop, runStop] = useLoad<true>()
+  createNoticeToast(() => props.session.needMessage, {
+    key: 'remote-dev-session-needs-input',
+    tone: 'warning',
+    persistent: true,
+  })
   const [confirming, setConfirming] = createSignal(false)
   const online = () => props.machine.state === 'online' && !props.machine.unavailable
   const canControl = () => online() && props.machine.access === 'full'
@@ -569,13 +571,6 @@ function SessionSheet(props: {
             {[props.machine.name, props.session.branch].filter(Boolean).join(' · ')}
           </span>
         </div>
-        <Show when={props.session.needMessage}>
-          {(message) => (
-            <Callout size="sm" variant="warning">
-              {message()}
-            </Callout>
-          )}
-        </Show>
         <Show when={!online()}>
           <p class="text-muted-foreground">
             {props.machine.name} is not answering, so this is what was read last.
