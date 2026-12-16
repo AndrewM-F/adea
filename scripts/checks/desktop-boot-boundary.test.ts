@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { frameResponse } from '../../apps/desktop/shell/src/app-packages/frame.ts'
 import { BASELINED_ORIGINS, isDesktopCreditUsageEndpoint } from './check-desktop-origins.ts'
 
+import { startDirectPreview } from '../../apps/desktop/shell/src/dev-runtime/peer/preview-controller.ts'
+
 const AVATAR_RESOLVER = 'apps/desktop/shell/src/dev-runtime/github/untrusted.ts'
 // Direct pairing dials the machine the person paired with (`adea serve --listen`), at the
 // Tailscale or LAN address `adea pair` printed: a route the person chose, not a fixed origin, and
@@ -124,6 +126,32 @@ describe('desktop shell boot', () => {
     // The direct-pairing exception covers its one URL helper, not a pattern that may spread.
     expect(directPairUrls).toHaveLength(1)
     expect(framePolicyHosts).toHaveLength(1)
+  })
+
+  test('serves the paired preview on a generated local browser origin', async () => {
+    const source = await readFile(
+      join(shellRoot, 'src/dev-runtime/peer/preview-controller.ts'),
+      'utf8'
+    )
+    expect(source).toContain("server.listen(0, '127.0.0.1')")
+
+    const preview = await startDirectPreview({
+      guestPort: 5173,
+      // Merely starting the local listener must not contact a peer.
+      call: async () => {
+        throw new Error('unexpected peer request')
+      },
+      selection: {} as Parameters<typeof startDirectPreview>[0]['selection'],
+    })
+    try {
+      const url = new URL(preview.url)
+      expect(url.protocol).toBe('http:')
+      expect(url.hostname).toMatch(/^[a-f0-9]{32}\.localhost$/)
+      expect(Number(url.port)).toBeGreaterThan(0)
+      expect(url.pathname).toBe('/')
+    } finally {
+      preview.close()
+    }
   })
 
   test('keeps only exact app network grants in the sandboxed frame policy', () => {

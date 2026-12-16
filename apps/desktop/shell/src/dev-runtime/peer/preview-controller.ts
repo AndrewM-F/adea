@@ -47,7 +47,7 @@ export async function startDirectPreview(input: {
     throw new Error('The preview port is invalid.')
   const hostname = `${randomBytes(16).toString('hex')}.localhost`
   const target = `localhost:${input.guestPort}`
-  const targetOrigin = `http://${target}`
+  const targetOrigin = `http://localhost:${input.guestPort}`
   const connections = new Set<Duplex>()
   let pending = 0
   let stopping = false
@@ -195,8 +195,13 @@ export async function startDirectPreview(input: {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const { port } = server.address() as AddressInfo
-  host = `${hostname}:${port}`
-  origin = `http://${host}`
+  // Build the viewer origin from this listener's own loopback alias and bound port,
+  // never an address, URL, or Host supplied by the peer or the incoming request.
+  const viewerUrl = new URL('http://localhost')
+  viewerUrl.hostname = hostname
+  viewerUrl.port = String(port)
+  host = viewerUrl.host
+  origin = viewerUrl.origin
   server.unref()
   return {
     url: origin + '/',
