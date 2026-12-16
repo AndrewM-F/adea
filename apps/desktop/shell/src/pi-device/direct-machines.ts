@@ -6,7 +6,7 @@
 // The window only ever sees `DirectMachine` summaries. Removing a machine forgets its keys here;
 // the machine itself drops the session when its owner runs `adea sessions revoke`, and until then
 // nobody holds the keys it would accept.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
@@ -136,11 +136,18 @@ function open(key: Buffer, text: string): unknown {
 }
 
 function summary(stored: Stored): DirectMachine {
+  const key = stored.record.primarySigningPublicKey
+  const bytes = typeof key === 'string' ? Buffer.from(key, 'base64url') : undefined
+  const hostKeySha256 =
+    bytes?.byteLength === 32 && bytes.toString('base64url') === key
+      ? createHash('sha256').update(bytes).digest('hex')
+      : undefined
   return {
     id: stored.id,
     name: stored.name,
     addresses: [...stored.record.addresses],
     machineCode: stored.machineCode,
+    ...(hostKeySha256 ? { adeaHostKeySha256: hostKeySha256 } : {}),
     sessionCode: stored.sessionCode,
     pairedAt: stored.pairedAt,
     state: stored.state,

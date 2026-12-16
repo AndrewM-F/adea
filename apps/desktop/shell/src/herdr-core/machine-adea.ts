@@ -200,6 +200,7 @@ export function createMachineAdea(input: {
   machines: Pick<Machines, 'exec' | 'list'>
   /** Completes a direct pairing from this computer; without it Direct pair is unavailable. */
   pair?: (invite: string, name: string) => Promise<DirectMachine>
+  linkHostKey?: (coreId: string, hostKeySha256: string) => void
   /** The workspace this computer serves: a machine signed in through Adea Connect serves it too. */
   workspaceId?: string
   sleep?: (ms: number) => Promise<void>
@@ -219,6 +220,11 @@ export function createMachineAdea(input: {
     if (!(await input.machines.list()).some((entry) => entry.name === machine))
       throw new MachineAdeaError('invalid', `no SSH machine named ${machine}`)
   }
+
+  const connectedCoreId = async (machine: string): Promise<string | undefined> =>
+    (await input.machines.list().catch(() => [])).find(
+      (entry) => entry.name === machine && entry.state === 'connected'
+    )?.coreId
 
   const check = async (machine: string): Promise<MachineCheck> => {
     const result = await exec(machine, ['/bin/sh', '-c', CHECK_SCRIPT, 'sh'], 30)
@@ -341,16 +347,28 @@ export function createMachineAdea(input: {
         throw new MachineAdeaError('unsupported', 'Direct pair is not available here')
       // The service may still be starting its listener: ask again for up to half a minute.
       let invite: string | undefined
+      let pairedCoreId: string | undefined
       let reason = 'adea pair did not give a code'
       for (let attempt = 0; attempt < 10 && !invite; attempt += 1) {
         if (attempt > 0) await sleep(3_000)
+        const before = input.linkHostKey ? await connectedCoreId(machine) : undefined
         const result = await adea(machine, [...(await storeArgs(machine)), 'pair'], 30)
-        invite = result.code === 0 ? pairInviteFrom(result.stdout) : undefined
+        invite = result.code === 0 && !result.truncated ? pairInviteFrom(result.stdout) : undefined
         if (!invite) reason = reasonOf(result)
+        else if (before !== undefined) {
+          if (before !== (await connectedCoreId(machine)))
+            throw new MachineAdeaError(
+              'failed',
+              'The SSH host changed during pairing. Reconnect before pairing again.'
+            )
+          pairedCoreId = before
+        }
       }
       if (!invite) throw new MachineAdeaError('failed', reason)
       // The code goes from that machine's output straight to the pairing here, never to a window.
       const paired = await input.pair(invite, machine)
+      if (pairedCoreId && paired.adeaHostKeySha256)
+        input.linkHostKey?.(pairedCoreId, paired.adeaHostKeySha256)
       return { directId: paired.id }
     },
   }

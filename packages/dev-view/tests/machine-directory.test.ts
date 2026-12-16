@@ -9,7 +9,6 @@ import {
   connectionLabels,
   findMachineEntry,
   hasMachinePages,
-  hostKey,
   installLabel,
   isAddedMachine,
   reconnectRoute,
@@ -17,6 +16,8 @@ import {
 } from '../src/machines/machine-directory'
 
 const CODE = '7K2M-9QXA-3HPT-W4DE'
+const CORE = 'c'.repeat(32)
+const KEY = 'a'.repeat(64)
 
 const ssh = (name: string, hostname: string, state: Machine['state'] = 'connected'): Machine => ({
   name,
@@ -78,7 +79,7 @@ describe('the directory', () => {
   test('a direct pairing and a nearby advert with the same machine code are one machine', () => {
     const entries = buildMachineDirectory({
       direct: [direct('d1', CODE)],
-      nearby: [nearby('studio', CODE)],
+      nearby: [{ ...nearby('studio', CODE), pairedId: 'd1' }],
     })
     expect(entries).toHaveLength(2)
     const studio = entries[1]!
@@ -89,18 +90,39 @@ describe('the directory', () => {
     expect(routeSummary(studio)).toBe('Direct pair · Nearby')
   })
 
-  test('SSH and the account join on a host name that only one machine of each has', () => {
+  test('a matching hostname alone keeps the SSH and account machines separate', () => {
     const entries = buildMachineDirectory({
       ssh: [ssh('devbox', 'devbox.corp.example', 'unreachable')],
       peers: [account('node-1', 'DEVBOX')],
     })
-    expect(entries).toHaveLength(2)
-    expect(entries[1]).toMatchObject({
-      id: 'device:node-1',
-      aliases: ['device:node-1', 'ssh:devbox'],
-      // The best route wins: online through the account even though SSH is down.
-      status: 'online',
+    expect(entries.map((entry) => [entry.id, entry.status])).toEqual([
+      ['local', 'here'],
+      ['device:node-1', 'online'],
+      ['ssh:devbox', 'offline'],
+    ])
+  })
+
+  test('only the verified Core and full direct key group aliases across network routes', () => {
+    const entries = buildMachineDirectory({
+      ssh: [
+        { ...ssh('lab-lan', 'old-name', 'unreachable'), coreId: CORE, adeaHostKeySha256: KEY },
+        { ...ssh('lab-tailnet', 'new-name'), coreId: CORE, adeaHostKeySha256: KEY },
+        { ...ssh('substitute', 'new-name'), coreId: 'b'.repeat(32) },
+      ],
+      direct: [
+        { ...direct('lab', CODE), adeaHostKeySha256: KEY },
+        { ...direct('other', CODE), adeaHostKeySha256: 'f'.repeat(64) },
+      ],
+      nearby: [{ ...nearby('unverified', CODE), pairedId: 'lab' }],
     })
+    const lab = findMachineEntry(entries, `adea-key:${KEY}`)
+    expect(lab?.id).toBe('direct:lab')
+    expect(lab?.routes.map(({ via }) => via)).toEqual(['direct', 'ssh', 'ssh'])
+    expect(findMachineEntry(entries, 'ssh:lab-tailnet')?.canonicalId).toBe(`adea-key:${KEY}`)
+    expect(findMachineEntry(entries, 'ssh:substitute')?.routes.map(({ via }) => via)).toEqual([
+      'ssh',
+    ])
+    expect(findMachineEntry(entries, `lan:${CODE}`)?.status).toBe('nearby')
   })
 
   test('two machines sharing a host name are never merged with a third route', () => {
@@ -116,14 +138,17 @@ describe('the directory', () => {
     ])
   })
 
-  test('an id stays good after the machine gains a route', () => {
-    const before = buildMachineDirectory({ ssh: [ssh('devbox', 'devbox')] })
-    const opened = before[1]!.id
-    const after = buildMachineDirectory({
-      ssh: [ssh('devbox', 'devbox')],
-      peers: [account('node-1', 'devbox')],
+  test('a verified identity survives route renaming and retains aliases after pairing', () => {
+    const before = buildMachineDirectory({
+      ssh: [{ ...ssh('devbox', 'devbox'), coreId: CORE }],
     })
-    expect(findMachineEntry(after, opened)?.id).toBe('device:node-1')
+    const opened = before[1]!.canonicalId
+    const after = buildMachineDirectory({
+      ssh: [{ ...ssh('renamed', 'changed.invalid'), coreId: CORE, adeaHostKeySha256: KEY }],
+      direct: [{ ...direct('paired', CODE), adeaHostKeySha256: KEY }],
+    })
+    expect(findMachineEntry(after, opened)?.id).toBe('direct:paired')
+    expect(findMachineEntry(after, 'ssh:renamed')?.canonicalId).toBe(`adea-key:${KEY}`)
     expect(findMachineEntry(after, 'ssh:nope')).toBeUndefined()
   })
 
@@ -151,6 +176,16 @@ describe('the directory', () => {
     expect(hasMachinePages(byId('direct:d-gone'))).toBe(false)
   })
 
+  test('a revoked direct grant leaves its verified SSH route available for reconnect', () => {
+    const [, lab] = buildMachineDirectory({
+      direct: [{ ...direct('lab', CODE, 'revoked'), adeaHostKeySha256: KEY }],
+      ssh: [{ ...ssh('lab', 'lab', 'unreachable'), coreId: CORE, adeaHostKeySha256: KEY }],
+    })
+    expect(lab?.id).toBe('ssh:lab')
+    expect(lab?.canonicalId).toBe(`adea-key:${KEY}`)
+    expect(reconnectRoute(lab!)?.via).toBe('ssh')
+  })
+
   test('an account machine waiting for approval has no pages yet', () => {
     const [, waiting] = buildMachineDirectory({ peers: [account('node-2', 'mini', 'pending')] })
     expect(waiting?.status).toBe('pending')
@@ -162,12 +197,6 @@ describe('the directory', () => {
       ssh: [ssh('zeta', 'zeta'), ssh('alpha', 'alpha', 'unreachable'), ssh('beta', 'beta')],
     })
     expect(entries.map((entry) => entry.id)).toEqual(['local', 'ssh:beta', 'ssh:zeta', 'ssh:alpha'])
-  })
-
-  test('host names compare without case, domain or .local', () => {
-    expect(hostKey('Studio.local')).toBe('studio')
-    expect(hostKey('devbox.corp.example')).toBe('devbox')
-    expect(hostKey('  ')).toBeUndefined()
   })
 })
 
@@ -194,16 +223,17 @@ describe('connection and install chips', () => {
     expect(installLabel(studio!.install)).toBe('Adea Server v0.158.0')
   })
 
-  test('an account machine reached over SSH too shows both ways and its install', () => {
+  test('an account machine keeps its install without folding in a similar SSH label', () => {
     const entries = buildMachineDirectory({
       ssh: [ssh('devbox', 'devbox')],
       peers: [
         { ...account('node-1', 'devbox'), install: { kind: 'desktop', version: '0.158.0-dev.3' } },
       ],
     })
-    expect(entries).toHaveLength(2)
-    expect(connectionLabels(entries[1]!)).toEqual(['Adea Connect', 'SSH'])
-    expect(installLabel(entries[1]!.install)).toBe('Adea Desktop v0.158.0-dev.3')
+    const enrolled = findMachineEntry(entries, 'device:node-1')!
+    expect(entries).toHaveLength(3)
+    expect(connectionLabels(enrolled)).toEqual(['Adea Connect'])
+    expect(installLabel(enrolled.install)).toBe('Adea Desktop v0.158.0-dev.3')
   })
 
   test('a machine only seen nearby has no connection chip', () => {

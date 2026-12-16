@@ -1057,6 +1057,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         workspaceId: input.scope.workspaceId,
         ...(directMachines
           ? {
+              linkHostKey: machineMeta.linkHostKey,
               pair: async (invite: string, name: string) => {
                 const paired = await directMachines.pair({
                   invite,

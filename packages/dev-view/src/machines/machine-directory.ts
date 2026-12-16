@@ -1,20 +1,7 @@
 /*
- * One directory of the person's machines, whichever way each is reached (adea#331): this computer
- * first, then every machine reached over SSH, paired directly, on the person's account, or only
- * seen nearby. A machine reached two ways is one row with two routes.
- *
- * Identity: a row's id is the folder host id of its strongest route (`local`, `direct:`,
- * `device:`, `ssh:`), or `lan:<machine code>` for a machine only seen nearby, and every route's
- * own id is kept as an alias, so a page opened for `ssh:devbox` still finds the row once that
- * machine is also paired directly. Routes join on:
- *
- *   - the machine code (the fingerprint of the machine's key), which only the machine can prove:
- *     a direct pairing and a nearby advert with the same code are one machine;
- *   - the host name the machine reports about itself, but only when exactly one machine of each
- *     route has that name, so two `raspberrypi`s are never merged.
- *
- * A machine seen nearby is never trusted by being merged: it adds a route to show, not a grant.
- * Pure: no Solid, no DOM.
+ * The machine directory groups SSH aliases by Herdr's permanent Core ID.
+ * A direct pairing joins an SSH group only after pairing through that Core.
+ * Nearby advertisements can decorate an existing direct route. They grant no access.
  */
 import type {
   AdeaInstall,
@@ -25,6 +12,13 @@ import type {
   NearbyMachine,
   PeerMachine,
 } from '@adea-ai/types/dev-runtime'
+import {
+  deviceFolderHostId,
+  directFolderHostId,
+  isAdeaHostKeySha256,
+  isHerdrCoreId,
+  sshFolderHostId,
+} from '@adea-ai/types/machine-host'
 
 /** A machine-scoped Settings page a directory row links to. */
 export type MachinePage = 'execution' | 'agents'
@@ -53,7 +47,9 @@ export type DirectoryStatus =
 
 export type DirectoryEntry = Readonly<{
   id: string
-  /** Every route's own id, the row's id first. */
+  /** A host-owned identity for linking the row across route changes. */
+  canonicalId: string
+  /** Route aliases and any other verified identities for the same row. */
   aliases: readonly string[]
   title: string
   kind: MachineKind
@@ -106,14 +102,6 @@ const OS_LABEL: Readonly<Record<NonNullable<NearbyMachine['os']>, string>> = {
   windows: 'Windows',
 }
 
-/** A host name as a machine reports it, compared without case, domain or `.local`. */
-export function hostKey(name: string | undefined): string | undefined {
-  const trimmed = name?.trim().toLowerCase()
-  if (!trimmed) return undefined
-  const short = trimmed.replace(/\.local$/, '').split('.')[0]
-  return short || undefined
-}
-
 function sshStatus(state: Machine['state']): DirectoryStatus {
   if (state === 'connected') return 'online'
   if (state === 'unreachable') return 'offline'
@@ -138,7 +126,8 @@ type Node = {
   id: string
   title: string
   status: DirectoryStatus
-  hosts: string[]
+  coreId?: string
+  hostKeySha256?: string
   code?: string
   kind?: MachineKind
   nickname?: string
@@ -151,11 +140,14 @@ function nodesOf(input: DirectoryInput): Node[] {
   const nodes: Node[] = []
   for (const machine of input.ssh ?? [])
     nodes.push({
-      route: { via: 'ssh', id: `ssh:${machine.name}`, machine },
-      id: `ssh:${machine.name}`,
+      route: { via: 'ssh', id: sshFolderHostId(machine.name), machine },
+      id: sshFolderHostId(machine.name),
       title: machine.nickname ?? machine.name,
       status: sshStatus(machine.state),
-      hosts: [hostKey(machine.hostname)].filter((key): key is string => key !== undefined),
+      ...(isHerdrCoreId(machine.coreId) ? { coreId: machine.coreId } : {}),
+      ...(isHerdrCoreId(machine.coreId) && isAdeaHostKeySha256(machine.adeaHostKeySha256)
+        ? { hostKeySha256: machine.adeaHostKeySha256 }
+        : {}),
       ...(machine.kind ? { kind: machine.kind } : {}),
       ...(machine.nickname ? { nickname: machine.nickname } : {}),
       ...(machine.direction ? { direction: machine.direction } : {}),
@@ -168,11 +160,13 @@ function nodesOf(input: DirectoryInput): Node[] {
   for (const machine of input.direct ?? []) {
     const install = directInstall.get(machine.id)
     nodes.push({
-      route: { via: 'direct', id: `direct:${machine.id}`, machine },
-      id: `direct:${machine.id}`,
+      route: { via: 'direct', id: directFolderHostId(machine.id), machine },
+      id: directFolderHostId(machine.id),
       title: machine.nickname ?? machine.name,
       status: directStatus(machine.state),
-      hosts: [],
+      ...(isAdeaHostKeySha256(machine.adeaHostKeySha256)
+        ? { hostKeySha256: machine.adeaHostKeySha256 }
+        : {}),
       code: machine.machineCode,
       ...(machine.kind ? { kind: machine.kind } : {}),
       ...(machine.nickname ? { nickname: machine.nickname } : {}),
@@ -186,11 +180,10 @@ function nodesOf(input: DirectoryInput): Node[] {
       ? peer.machineId.slice('account:'.length)
       : peer.machineId
     nodes.push({
-      route: { via: 'account', id: `device:${node}`, peer },
-      id: `device:${node}`,
+      route: { via: 'account', id: deviceFolderHostId(node), peer },
+      id: deviceFolderHostId(node),
       title: peer.nickname ?? peer.name,
       status: peerStatus(peer),
-      hosts: [hostKey(peer.label)].filter((key): key is string => key !== undefined),
       ...(peer.kind ? { kind: peer.kind } : {}),
       ...(peer.nickname ? { nickname: peer.nickname } : {}),
       ...(peer.direction ? { direction: peer.direction } : {}),
@@ -203,11 +196,17 @@ function nodesOf(input: DirectoryInput): Node[] {
       id: nearby.id,
       title: nearby.label,
       status: 'nearby',
-      hosts: [hostKey(nearby.label)].filter((key): key is string => key !== undefined),
       code: nearby.machineCode,
       ...(nearby.os ? { os: OS_LABEL[nearby.os] } : {}),
     })
   return nodes
+}
+
+function identityKeys(node: Node): string[] {
+  const keys: string[] = []
+  if (node.hostKeySha256) keys.push(`adea-key:${node.hostKeySha256}`)
+  if (node.coreId) keys.push(`herdr:${node.coreId}`)
+  return keys
 }
 
 /** Builds the directory: this computer first, then machines by status and name. */
@@ -227,30 +226,29 @@ export function buildMachineDirectory(input: DirectoryInput): DirectoryEntry[] {
     if (a !== b) parent[b] = a
   }
 
-  // The machine code joins routes outright: only the machine holding the key shows it.
-  const byCode = new Map<string, number>()
+  const authenticated = new Map<string, number>()
+  const directByCode = new Map<string, number[]>()
   nodes.forEach((node, index) => {
-    if (!node.code) return
-    const seen = byCode.get(node.code)
-    if (seen === undefined) byCode.set(node.code, index)
-    else union(seen, index)
+    const keys = identityKeys(node)
+    for (const key of keys) {
+      const first = authenticated.get(key)
+      if (first === undefined) authenticated.set(key, index)
+      else union(first, index)
+    }
+    if (node.route.via === 'direct' && node.code) {
+      const set = directByCode.get(node.code) ?? []
+      set.push(index)
+      directByCode.set(node.code, set)
+    }
   })
 
-  // A host name joins routes only when it is unique within each route that reports it.
-  const hostCounts = new Map<string, number>()
-  for (const node of nodes)
-    for (const host of node.hosts) {
-      const key = `${node.route.via}\u0000${host}`
-      hostCounts.set(key, (hostCounts.get(key) ?? 0) + 1)
-    }
-  const byHost = new Map<string, number>()
   nodes.forEach((node, index) => {
-    for (const host of node.hosts) {
-      if (hostCounts.get(`${node.route.via}\u0000${host}`) !== 1) continue
-      const seen = byHost.get(host)
-      if (seen === undefined) byHost.set(host, index)
-      else if (nodes[seen]!.route.via !== node.route.via) union(seen, index)
-    }
+    if (node.route.via !== 'nearby' || !node.code || !node.route.nearby.pairedId) return
+    const candidates = directByCode.get(node.code) ?? []
+    const pairedId = directFolderHostId(node.route.nearby.pairedId)
+    const paired = candidates.find((candidate) => nodes[candidate]!.id === pairedId)
+    if (paired !== undefined && candidates.every((candidate) => find(candidate) === find(paired)))
+      union(paired, index)
   })
 
   const groups = new Map<number, Node[]>()
@@ -264,7 +262,7 @@ export function buildMachineDirectory(input: DirectoryInput): DirectoryEntry[] {
     const ordered = group.toSorted(
       (left, right) => ROUTE_RANK[left.route.via] - ROUTE_RANK[right.route.via]
     )
-    const lead = ordered[0]!
+    const lead = ordered.find((node) => usableRoute(node.route)) ?? ordered[0]!
     const status = ordered
       .map((node) => node.status)
       .toSorted((left, right) => STATUS_RANK[left] - STATUS_RANK[right])[0]!
@@ -277,7 +275,8 @@ export function buildMachineDirectory(input: DirectoryInput): DirectoryEntry[] {
     const install = ordered.find((node) => node.install)?.install
     entries.push({
       id: lead.id,
-      aliases: ordered.map((node) => node.id),
+      canonicalId: ordered.flatMap(identityKeys)[0] ?? lead.id,
+      aliases: [...new Set(ordered.flatMap((node) => [node.id, ...identityKeys(node)]))],
       title: nickname ?? lead.title,
       kind: kind ?? 'server',
       ...(os ? { os } : {}),
@@ -295,6 +294,7 @@ export function buildMachineDirectory(input: DirectoryInput): DirectoryEntry[] {
 
   const local: DirectoryEntry = {
     id: 'local',
+    canonicalId: 'local',
     aliases: ['local'],
     title: input.thisComputer?.title ?? 'This computer',
     kind: 'this-computer',
@@ -312,7 +312,8 @@ export function findMachineEntry(
   id: string
 ): DirectoryEntry | undefined {
   return (
-    entries.find((entry) => entry.id === id) ?? entries.find((entry) => entry.aliases.includes(id))
+    entries.find((entry) => entry.id === id || entry.canonicalId === id) ??
+    entries.find((entry) => entry.aliases.includes(id))
   )
 }
 
@@ -326,13 +327,18 @@ export function hasMachinePages(entry: DirectoryEntry): boolean {
   return isAddedMachine(entry) && entry.status !== 'pending'
 }
 
+function usableRoute(route: DirectoryRoute): boolean {
+  if (route.via === 'direct') return route.machine.state !== 'revoked'
+  if (route.via === 'account')
+    return route.peer.grant !== 'revoked' && route.peer.state !== 'revoked'
+  return route.via !== 'nearby'
+}
+
 /** The route Reconnect retries: SSH reconnects, a direct pairing is checked, an account machine re-read. */
 export function reconnectRoute(entry: DirectoryEntry): DirectoryRoute | undefined {
   if (entry.status === 'here' || entry.status === 'online' || entry.status === 'revoked')
     return undefined
-  return entry.routes.find(
-    (route) => route.via === 'ssh' || route.via === 'direct' || route.via === 'account'
-  )
+  return entry.routes.find(usableRoute)
 }
 
 const ROUTE_LABEL: Readonly<Record<DirectoryRoute['via'], string>> = {

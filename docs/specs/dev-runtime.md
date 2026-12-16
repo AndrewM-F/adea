@@ -5215,6 +5215,17 @@ session specific to this server. A server started without the flag can hand admi
 to its co-located desktop app, which owns the Dev scope in that configuration. See the
 [headless CLI](./adea-cli.md#headless-dev-runtime) for lifecycle and platform behavior.
 
+The machine directory uses the permanent Core ID reported over the approved SSH
+connection for known SSH aliases. An Adea direct pairing identifies the host by the
+full SHA-256 digest of its pinned primary key. When setup obtains a direct pairing
+invitation over an already authenticated SSH connection, the host can record a link
+between the Core ID and the direct key. The Core identity must match before and after
+the invitation is read. A later SSH alias for that Core uses the same directory identity.
+Hostname and mDNS labels never authorize this association. An mDNS advert with the
+fingerprint of a known direct pairing only decorates that row when the match is
+unambiguous. The directory keeps the old route IDs as aliases without forwarding
+operations between independent grants.
+
 A machine this app paired directly (above) runs Dev work for it when its grant allows (adea#315,
 `dev-runtime/machines/peer-register.ts`). The work, its folders, sessions and terminals stay on that
 machine; this app only sends sealed requests and reads the answers (`dev.peer.*`, all in this app's

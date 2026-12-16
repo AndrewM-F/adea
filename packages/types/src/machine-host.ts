@@ -4,6 +4,13 @@
  * Runtime registry, so a sidebar can import it eagerly; `dev-runtime` re-exports all of it.
  */
 
+/** IDs observed from the owning Herdr Core and authenticated Adea direct pairing. */
+export const isHerdrCoreId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{32}$/.test(value)
+
+export const isAdeaHostKeySha256 = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+
 /** What kind of computer a machine is, as the person describes it; it picks the icon. */
 export const MACHINE_KINDS = ['this-computer', 'laptop', 'desktop', 'server', 'cloud'] as const
 export type MachineKind = (typeof MACHINE_KINDS)[number]

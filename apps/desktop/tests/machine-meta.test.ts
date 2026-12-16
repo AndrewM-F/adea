@@ -48,6 +48,20 @@ describe('the description store', () => {
     expect(again.hostOf('devbox')).toBe('DevBox')
   })
 
+  test('keeps verified links by Core identity across a restart and alias rename', () => {
+    const coreId = 'abc1'.repeat(8)
+    const digest = 'abc2'.repeat(16)
+    const meta = createMachineMeta({ storePath })
+    meta.set({ ssh: 'old' }, { nickname: 'Studio' })
+    meta.linkHostKey(coreId, digest)
+    meta.rename('old', 'new')
+    meta.linkHostKey('new', 'unverified')
+    const again = createMachineMeta({ storePath })
+    expect(again.linkedHostKey(coreId)).toBe(digest)
+    expect(again.linkedHostKey('new')).toBeUndefined()
+    expect(again.linkedHostKey('f'.repeat(32))).toBeUndefined()
+  })
+
   test('a nickname loses control and bidi characters before it is kept', () => {
     const meta = createMachineMeta({ storePath })
     expect(meta.set({ ssh: 'a' }, { nickname: 'my‮\u0000  box' }).nickname).toBe('my box')
