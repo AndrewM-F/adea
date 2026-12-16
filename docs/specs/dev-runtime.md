@@ -264,7 +264,10 @@ Remote is a location, not a mode. The shared contract is
   Plane connection. The plan does not change host preferences or create a
   session. A selected plan returns a single-use approval valid for 30 seconds.
   Confirmation rechecks the same host’s checkout, grant, mode and capacity
-  immediately before dispatch. Local and Sandbox sessions keep the proved
+  immediately before dispatch. Planning and confirmation each require room for
+  one more preparing session. The host reserves that capacity before starting
+  asynchronous work and includes the reservation in its preparation count until
+  the start returns. Local and Sandbox sessions keep the proved
   checkout. Worktree mode pins the proved commit and creates a worktree locally
   without a fetch or environment-file copy. Automatic Sandbox placement
   requires folder source to keep repository creation outside placement.
