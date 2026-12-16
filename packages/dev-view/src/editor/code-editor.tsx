@@ -196,7 +196,6 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   function revokeMedia(): void {
     const url = mediaUrl()
     if (url) URL.revokeObjectURL(url)
-    setMediaUrl(undefined)
   }
 
   createEffect(
@@ -285,6 +284,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       setCas(editorCasAfterReload(read.entry.identity))
       if (isMediaPreview(previewKind)) {
         revokeMedia()
+        setMediaUrl(undefined)
         if (!read.eof) {
           setReadOnlyReason('too large to preview here')
           setStatus('ready')

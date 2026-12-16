@@ -1369,6 +1369,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const [selectedBreadcrumb, setSelectedBreadcrumb] = createCurrentSignal<
     Readonly<{ projectId: string; projectName: string; branch?: string }> | undefined
   >(undefined, {
+    // The sidebar clears its breadcrumb during teardown, inside its Solid owner.
+    ownedWrite: true,
     equals: (previous, next) =>
       previous?.projectId === next?.projectId &&
       previous?.projectName === next?.projectName &&
