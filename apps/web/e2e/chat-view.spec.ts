@@ -824,7 +824,7 @@ test('does not offer a steer action without an authorized host operation', async
 test('restores an earlier reading position when the canonical Chat surface remounts', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 900, height: 420 })
+  await page.setViewportSize({ width: 900, height: 360 })
   await openDraftChatFixture(page)
   // Exact pixel restoration needs settled font metrics; a font swap can
   // legitimately resize the transcript while this test remounts it.
@@ -838,8 +838,22 @@ test('restores an earlier reading position when the canonical Chat surface remou
     node.dispatchEvent(new Event('scroll'))
   })
   await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).toBe(90)
+  const original = await transcript.elementHandle()
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('chat-visual:remount')))
-  await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).toBe(90)
+  await expect.poll(() => original.evaluate((node) => node.isConnected)).toBe(false)
+  // A successful first-frame write is not enough: browser anchoring used to undo it.
+  await expect
+    .poll(() =>
+      transcript.evaluate(async (node) => {
+        const offsets: number[] = []
+        for (let i = 0; i < 4; i++) {
+          await new Promise(requestAnimationFrame)
+          offsets.push(node.scrollTop)
+        }
+        return offsets
+      })
+    )
+    .toEqual([90, 90, 90, 90])
 })
 
 test('follows appended runtime rows only while the reader keeps follow intent', async ({
