@@ -255,6 +255,11 @@ Remote is a location, not a mode. The shared contract is
   targets each recorded host and guest port pair so that user-managed mappings
   are outside its scope. A stopped guest needs an explicit restart before it
   can publish again.
+- Port inventory for a Sandbox session checks its checkout on the owning
+  host, reads the guest's TCP listeners and returns records keyed to its current
+  generation. It reports listeners as unverified until ownership is established.
+  Paired inventory reads require full access and the selected session and
+  checkout. The inventory response itself carries no forwarding URL.
 - A terminal launch of Pi in a guest that lacks it downloads Pi's standalone
   Linux release. The download must finish successfully before extraction, and
   extraction must finish successfully before Pi starts. A failed installation

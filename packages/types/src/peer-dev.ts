@@ -78,6 +78,7 @@ export function isPeerRepositoryRead(operation: string): boolean {
 const PEER_SESSION_RESOURCE_READ_OPERATIONS = {
   'dev.resources.processes': 'operate',
   'dev.resources.metrics': 'operate',
+  'dev.resources.ports': 'operate',
 } as const
 
 export function isPeerSessionResourceRead(operation: string): boolean {

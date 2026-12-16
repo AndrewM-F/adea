@@ -450,6 +450,33 @@ type SandboxPrepareRequest = ExecutionPrepareRequest &
 
 export type GuestBinding = 'all' | 'loopback_only' | 'not_listening' | 'unknown'
 
+const GUEST_PORT_LISTING = 'ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null'
+const GUEST_PORT_LIMIT = 256
+
+/** Read only the local endpoint column of TCP listener rows in the guest. */
+export function guestListeningPorts(listing: string): readonly number[] {
+  const found = new Set<number>()
+  for (const line of listing.split(/\r?\n/)) {
+    const [state, , , endpoint, , tcpState] = line.trim().split(/\s+/)
+    if (
+      !endpoint ||
+      (state !== 'LISTEN' && !(/^tcp[46]?$/.test(state ?? '') && tcpState === 'LISTEN'))
+    )
+      continue
+    const boundary = endpoint.lastIndexOf(':')
+    if (boundary < 1) continue
+    const address = endpoint.slice(0, boundary)
+    if (!['127.0.0.1', '0.0.0.0', '[::1]', '[::]', '::1', '::', '*'].includes(address)) continue
+    const digits = endpoint.slice(boundary + 1)
+    if (!/^\d{1,5}$/.test(digits)) continue
+    const port = Number(digits)
+    if (port > 0 && port <= 65_535) found.add(port)
+    if (found.size > GUEST_PORT_LIMIT)
+      throw new ExecutionError('context_unavailable', 'The sandbox has too many listening ports.')
+  }
+  return [...found].toSorted((left, right) => left - right)
+}
+
 type SandboxPort = Readonly<{
   hostPort: number
   guestPort: number
@@ -602,6 +629,7 @@ export type SandboxExecutionProvider = ExecutionProvider &
       context: SessionExecutionContext,
       request: SandboxGitIndexRequest
     ): ReturnType<typeof changeGuestGitIndex>
+    listeningPorts(context: SessionExecutionContext): Promise<readonly number[]>
     publishPort(context: SessionExecutionContext, guestPort: number): Promise<SandboxPort>
     unpublishPort(context: SessionExecutionContext, hostPort: number): Promise<void>
     workState(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
@@ -2050,6 +2078,16 @@ export function createSandboxExecutionProvider(
       })
     },
 
+    listeningPorts(context) {
+      return withLifecycle(context.sessionId, async () => {
+        const { name } = await runningGuest(routableExecutionContext(context), true)
+        const listing = await guest(name, GUEST_PORT_LISTING, [], 5_000)
+        if (listing.exitCode !== 0)
+          throw new ExecutionError('context_unavailable', 'Could not inspect the sandbox ports.')
+        return guestListeningPorts(listing.stdout)
+      })
+    },
+
     async publishPort(context, guestPort): Promise<SandboxPort> {
       if (!Number.isInteger(guestPort) || guestPort < 1 || guestPort > 65_535)
         throw new ExecutionError('context_unavailable', 'a port is 1 to 65535')
@@ -2067,7 +2105,7 @@ export function createSandboxExecutionProvider(
           const latest = requireRecord(context)
           save(latest, { ports: [...latest.ports, { hostPort, guestPort }] })
         }
-        const listing = await guest(record.name, 'ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null')
+        const listing = await guest(record.name, GUEST_PORT_LISTING)
         return {
           hostPort,
           guestPort,

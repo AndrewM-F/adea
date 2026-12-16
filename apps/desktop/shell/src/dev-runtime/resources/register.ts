@@ -96,6 +96,10 @@ export type RegisterResourcesRuntimeInput = {
   supervisionRecords?: { list(): readonly SupervisionRecord[] }
   /** Loopback port projection (the #422 inventory). */
   ports?: ResourcePortSource
+  sessionPorts?: (
+    sessionId: string,
+    worktreeId?: string
+  ) => Promise<readonly PortRecord[] | undefined>
   /** Retained-data breakdown source (terminal/checkpoint/template caches…);
    * absent stays an empty, truthful breakdown. */
   retainedData?: () => readonly RetainedDataRecord[]
@@ -486,25 +490,25 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
       return page(slice, nextCursor)
     },
 
-    'dev.resources.ports': (command) => {
+    'dev.resources.ports': async (command) => {
       const body = devOperationDecoders['dev.resources.ports'].request(command.body)
-      // The listing refreshes the #422 inventory lazily; failures of the
-      // optional lsof scan are non-fatal there, so this only fails on a
-      // broken seam, which surfaces as a typed error.
-      return (async () => {
-        const ports = await portsForScope()
-        const records = ports.filter(
-          (record) =>
-            body.runtimeSessionId === undefined ||
-            record.runtimeSessionId === (body.runtimeSessionId as string)
-        )
-        const { slice, nextCursor } = paginate(
-          records,
-          body.cursor as string | undefined,
-          body.limit as number | undefined
-        )
-        return page(slice, nextCursor)
-      })()
+      const sessionId = body.runtimeSessionId as string | undefined
+      const sessionPorts =
+        sessionId === undefined
+          ? undefined
+          : await input.sessionPorts?.(sessionId, body.worktreeId as string | undefined)
+      const ports = sessionPorts ?? (await portsForScope())
+      const records = ports.filter(
+        (record) =>
+          sameScope(record.scope) &&
+          (sessionId === undefined || record.runtimeSessionId === sessionId)
+      )
+      const { slice, nextCursor } = paginate(
+        records,
+        body.cursor as string | undefined,
+        body.limit as number | undefined
+      )
+      return page(slice, nextCursor)
     },
 
     'dev.resources.metrics': async (command) => {

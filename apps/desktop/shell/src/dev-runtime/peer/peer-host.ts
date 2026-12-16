@@ -182,7 +182,7 @@ export function createPeerDevRuntimeHost(input: {
   label: () => string
   worktreeSessions?: () => boolean
   sandboxSessions?: () => Promise<boolean>
-  sessionResourceMode?: (runtimeSessionId: string) => 'host' | 'external' | undefined
+  sessionResourceMode?: (runtimeSessionId: string) => 'host' | 'sandbox' | 'external' | undefined
   /** The terminal runtime's peer viewer; absent, terminal reads and writes are unavailable. */
   openViewer?: OpenViewer
   /**
@@ -474,11 +474,20 @@ export function createPeerDevRuntimeHost(input: {
         )
       const mode = input.sessionResourceMode?.(id)
       if (!mode) return devRefusal(request, 'not_found', 'No such Dev session on this machine.')
-      if (mode === 'external')
+      const ports = request.operation === 'dev.resources.ports'
+      if (mode === 'external' || (mode === 'sandbox' && !ports))
         return devRefusal(
           request,
           'capability_unavailable',
-          'Process and metric reads for this session require a provider on its execution host.'
+          ports
+            ? 'Port reads for this session require a provider on its execution host.'
+            : 'Process and metric reads for this session require a provider on its execution host.'
+        )
+      if (ports && typeof request.body.worktreeId !== 'string')
+        return devRefusal(
+          request,
+          'identity_mismatch',
+          'Select the session checkout to inspect ports.'
         )
     }
     if (

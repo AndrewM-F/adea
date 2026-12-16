@@ -285,6 +285,7 @@ describe('Dev work on a directly paired machine', () => {
       'dev.sandbox.gitIndex',
       'dev.resources.processes',
       'dev.resources.metrics',
+      'dev.resources.ports',
       'dev.terminal.create',
       'peer.terminal.write',
     ] as const)
@@ -871,6 +872,44 @@ describe('the loopback bridge from serve to the app', () => {
 
 describe('the machine’s Dev Runtime answering a paired machine', () => {
   const caller: PeerDevCaller = { peerId: 'key:a', peerLabel: 'Laptop', access: 'full' }
+
+  test('port reads dispatch only to the owning session and require its checkout', async () => {
+    const seen: DevCommand[] = []
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'Server B',
+      sessionResourceMode: (id) =>
+        id === 'sandbox' ? 'sandbox' : id === 'ssh' ? 'external' : undefined,
+      dispatch: async (command) => {
+        seen.push(command)
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value: { items: [] },
+          observedAt: new Date().toISOString(),
+        }
+      },
+    })
+    const request = (body: Record<string, string>): PeerDevRequest => ({
+      v: 1,
+      operation: 'dev.resources.ports',
+      body,
+    })
+    expect(await host(request({ runtimeSessionId: 'sandbox' }), caller)).toMatchObject({
+      body: { ok: false, error: { code: 'identity_mismatch' } },
+    })
+    expect(
+      await host(request({ runtimeSessionId: 'ssh', worktreeId: 'checkout' }), caller)
+    ).toMatchObject({
+      body: { ok: false, error: { code: 'capability_unavailable' } },
+    })
+    expect(seen).toHaveLength(0)
+    const body = { runtimeSessionId: 'sandbox', worktreeId: 'checkout' }
+    expect(await host(request(body), caller)).toMatchObject({ body: { ok: true } })
+    expect(seen[0]?.body).toEqual(body)
+  })
 
   test('runs each request in its own scope with fresh ids, never one the peer named', async () => {
     const commands: DevCommand[] = []
