@@ -1377,12 +1377,36 @@ export function createSandboxExecutionProvider(
     return contextOf(record, 'ready')
   }
 
+  async function removePort(record: SandboxRecord, port: SandboxRecord['ports'][number]) {
+    const result = await sbx([
+      'port',
+      'unpublish',
+      record.name,
+      `${port.hostPort}:${port.guestPort}`,
+    ])
+    if (result.exitCode !== 0 && (await listed(record.name)) !== 'missing')
+      throw failure(classifySbxFailure(outputOf(result)), outputOf(result))
+    const latest = input.store.get(record.sessionId) ?? record
+    return save(latest, { ports: latest.ports.filter((entry) => entry.hostPort !== port.hostPort) })
+  }
+
+  async function removeSessionPorts(record: SandboxRecord): Promise<SandboxRecord> {
+    for (const port of record.ports) record = await removePort(record, port)
+    return record
+  }
+
   async function stopSandbox(record: SandboxRecord): Promise<SandboxRecord> {
+    record = await removeSessionPorts(record)
     const stopped = await sbx(['stop', record.name], 300_000)
     if (stopped.exitCode !== 0) {
       const entry = await listed(record.name)
       if (entry === 'missing' || (entry !== 'unknown' && entry.state !== 'running'))
-        return save(record, { state: 'stopped', stoppedBy: 'adea', panes: [] })
+        return save(record, {
+          state: 'stopped',
+          stoppedBy: 'adea',
+          panes: [],
+          generation: record.generation + 1,
+        })
       throw failure(classifySbxFailure(outputOf(stopped)), outputOf(stopped))
     }
     return save(record, {
@@ -1825,6 +1849,7 @@ export function createSandboxExecutionProvider(
             )
           record = requireRecord(current)
         }
+        record = await removeSessionPorts(record)
         const started = await sbx(['run', '-d', '--name', record.name], 300_000)
         if (started.exitCode !== 0)
           throw failure(classifySbxFailure(outputOf(started)), outputOf(started))
@@ -1838,7 +1863,10 @@ export function createSandboxExecutionProvider(
       return withLifecycle(context.sessionId, async () => {
         const record = requireRecord(context)
         if (record.state !== 'running')
-          return contextOf(record, record.archived ? 'archived' : 'stopped')
+          return contextOf(
+            await removeSessionPorts(record),
+            record.archived ? 'archived' : 'stopped'
+          )
         return contextOf(await stopSandbox(record), 'stopped')
       })
     },
@@ -1860,7 +1888,8 @@ export function createSandboxExecutionProvider(
     archive(context) {
       return withLifecycle(context.sessionId, async () => {
         let record = requireRecord(context)
-        if (record.state === 'running') record = await stopSandbox(record)
+        record =
+          record.state === 'running' ? await stopSandbox(record) : await removeSessionPorts(record)
         record = save(record, { archived: true, generation: record.generation + 1 })
         return contextOf(record, 'archived')
       })
@@ -1868,7 +1897,7 @@ export function createSandboxExecutionProvider(
 
     remove(context) {
       return withLifecycle(context.sessionId, async () => {
-        let record = requireRecord(context)
+        let record = await removeSessionPorts(requireRecord(context))
         // `sbx stop` drops the `sandbox-<name>` remote and `sbx run -d` restores it (device run,
         // sbx 0.55.0): start a stopped sandbox so its branch can be fetched before it goes.
         if (record.state === 'stopped' && record.source === 'clone') {
@@ -2022,34 +2051,44 @@ export function createSandboxExecutionProvider(
     },
 
     async publishPort(context, guestPort): Promise<SandboxPort> {
-      const record = requireRecord(routableExecutionContext(context))
       if (!Number.isInteger(guestPort) || guestPort < 1 || guestPort > 65_535)
         throw new ExecutionError('context_unavailable', 'a port is 1 to 65535')
-      const existing = record.ports.find((port) => port.guestPort === guestPort)
-      const hostPort = existing?.hostPort ?? (await freePort())
-      if (!existing) {
-        const published = await sbx(['port', 'publish', record.name, `${hostPort}:${guestPort}`])
-        if (published.exitCode !== 0)
-          throw failure(classifySbxFailure(outputOf(published)), outputOf(published))
-        save(record, { ports: [...record.ports, { hostPort, guestPort }] })
-      }
-      const listing = await guest(record.name, 'ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null')
-      return {
-        hostPort,
-        guestPort,
-        url: `http://127.0.0.1:${hostPort}`,
-        guestBinding: listing.exitCode === 0 ? guestBinding(listing.stdout, guestPort) : 'unknown',
-      }
+      return withLifecycle(context.sessionId, async () => {
+        const record = requireRecord(routableExecutionContext(context))
+        if (record.archived)
+          throw new ExecutionError('context_unavailable', 'the session is archived')
+        await runningGuest(context, true)
+        const existing = record.ports.find((port) => port.guestPort === guestPort)
+        const hostPort = existing?.hostPort ?? (await freePort())
+        if (!existing) {
+          const published = await sbx(['port', 'publish', record.name, `${hostPort}:${guestPort}`])
+          if (published.exitCode !== 0)
+            throw failure(classifySbxFailure(outputOf(published)), outputOf(published))
+          const latest = requireRecord(context)
+          save(latest, { ports: [...latest.ports, { hostPort, guestPort }] })
+        }
+        const listing = await guest(record.name, 'ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null')
+        return {
+          hostPort,
+          guestPort,
+          url: `http://127.0.0.1:${hostPort}`,
+          guestBinding:
+            listing.exitCode === 0 ? guestBinding(listing.stdout, guestPort) : 'unknown',
+        }
+      })
     },
 
     async unpublishPort(context, hostPort): Promise<void> {
-      const record = requireRecord(context)
-      const port = record.ports.find((entry) => entry.hostPort === hostPort)
-      if (!port) return
-      const result = await sbx(['port', 'unpublish', record.name, `${hostPort}:${port.guestPort}`])
-      if (result.exitCode !== 0)
-        throw failure(classifySbxFailure(outputOf(result)), outputOf(result))
-      save(record, { ports: record.ports.filter((entry) => entry.hostPort !== hostPort) })
+      return withLifecycle(context.sessionId, async () => {
+        const record = requireRecord(context)
+        if (record.generation !== context.generation)
+          throw new ExecutionError(
+            'stale_context',
+            'The session sandbox changed. Refresh the session.'
+          )
+        const port = record.ports.find((entry) => entry.hostPort === hostPort)
+        if (port) await removePort(record, port)
+      })
     },
 
     async workState(context): Promise<SessionWorkState | undefined> {
