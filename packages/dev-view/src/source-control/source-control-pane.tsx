@@ -29,6 +29,7 @@ import {
   Ellipsis,
   FileDiff,
   GitPullRequestCreate,
+  MessageSquarePlus,
   Minus,
   Plus,
   RefreshCw,
@@ -37,11 +38,13 @@ import {
 } from '@lucide/solid'
 import {
   For,
+  Loading,
   Show,
   createEffect,
   createMemo,
   createProjection,
   createSignal,
+  lazy,
   onCleanup,
   untrack,
 } from 'solid-js'
@@ -66,13 +69,15 @@ import {
   aheadBehindLabel,
   checkStateLabel,
   checksLabel,
-  githubNotConnectedNotice,
-  gitlabNotConnectedNotice,
+  describeError,
+  isRemoteElsewhere,
   pullRequestStateLabel,
+  remoteWords,
   reviewDecisionLabel,
   summarizeChecks,
   truncateUntrusted,
   type CheckSummary,
+  type RemoteProvider,
 } from './remote-model'
 import {
   createDiffRenderModel,
@@ -94,6 +99,40 @@ import {
   type StatusCacheSnapshot,
 } from '../files/status-cache'
 import { executeOperation, type WorktreeContext } from '../files/worktree-context'
+import {
+  acknowledgeNotes,
+  addNote,
+  anchorFile,
+  anchorLines,
+  composeReview,
+  editNote,
+  effectiveAnchor,
+  liveReviewTargets,
+  loadReviewNotes,
+  numberHunkLines,
+  rangeOfLines,
+  removeNote,
+  replaceAnchor,
+  resolveReviewTarget,
+  revalidateNote,
+  reviewNotesStorageKey,
+  saveReviewNotes,
+  type ComposedReview,
+  type NumberedDiffLine,
+  type ReviewDiffSnapshot,
+  type ReviewNote,
+  type ReviewNoteState,
+  type ReviewSessionCandidate,
+  type ReviewTarget,
+} from './review-notes-model'
+import type { AgentEvidence, AttributionFilter, LineAttribution } from './attribution-model'
+import {
+  AttributionBar,
+  ReviewDiffLine,
+  ReviewNoteCard,
+  ReviewNoteComposer,
+  ReviewTray,
+} from './review-notes'
 import { createWorktreePaneContext } from '../files/worktree-pane-context'
 import '../files/files-pane.css'
 import { FileTypeIcon } from '../file-icons/file-icon'
@@ -151,6 +190,14 @@ export type SourceControlPaneProps = Readonly<{
   allowStagedCommit?: boolean
   /** Some environments expose Git inspection but cannot mutate the index. */
   stageFiles?: boolean
+  /**
+   * The sessions a review of this worktree's diff may go to (#395): the pane
+   * keeps those bound to its worktree that can still take a follow-up. One is
+   * the owner by identity; with several, the person chooses.
+   */
+  reviewSessions?: readonly ReviewSessionCandidate[]
+  /** Opens a session the diff attributes lines to (#405). */
+  onOpenSession?(runtimeSessionId: string): void
   changeGuestIndex?: (input: SandboxGitIndexInput) => Promise<void>
 }>
 
@@ -158,6 +205,38 @@ export type SourceControlPaneProps = Readonly<{
 const PUSH_INVALIDATION_DEBOUNCE_MS = 150
 
 type GitStatusReply = GitStatus
+
+const ReviewSendDialog = lazy(() =>
+  import('./review-send-dialog').then((module) => ({ default: module.ReviewSendDialog }))
+)
+
+/** Where the note composer is open: a run of one hunk's lines (by index in the
+ *  flat diff page and line indexes within the hunk), or the whole file. */
+type ReviewComposerAt =
+  | Readonly<{ kind: 'lines'; hunk: number; from: number; to: number }>
+  | Readonly<{ kind: 'file'; path: string }>
+
+/** A DOM text selection inside the diff, as hunk-local line indexes. */
+type DiffSelection = Readonly<{ hunk: number; from: number; to: number }>
+
+function reviewStorage(): Storage | undefined {
+  try {
+    return typeof window === 'undefined' ? undefined : window.localStorage
+  } catch {
+    return undefined
+  }
+}
+
+/** The `[data-review-line]` element a selection boundary sits in. */
+function reviewLineOf(node: Node | null): { hunk: number; line: number } | undefined {
+  const element = node instanceof Element ? node : node?.parentElement
+  const line = element?.closest<HTMLElement>('[data-review-line]')?.dataset.reviewLine
+  if (!line) return undefined
+  const [hunk, index] = line.split(':').map(Number)
+  return Number.isSafeInteger(hunk) && Number.isSafeInteger(index)
+    ? { hunk: hunk!, line: index! }
+    : undefined
+}
 
 /** Map key for a hunk's anchored bar button: group and hunk indexes. */
 function hunkButtonKey(position: DiffPosition): string {
@@ -184,7 +263,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // The action in flight ("commit", "fetch", "refresh", "stage"): its control shows as busy and
   // the list's stage boxes wait, so two index writes never interleave.
   const [busy, setBusy] = createSignal<string | undefined>()
-  const [sections, setSections] = createSignal({ changes: true, remote: true, history: true })
+  const [sections, setSections] = createSignal({
+    changes: true,
+    review: true,
+    remote: true,
+    history: true,
+  })
   // The fetched diff page stays structural so each hunk can carry its own
   // stage/unstage affordance (#399 residue); the page's grouping and line
   // rendering run OFF the main thread through the diff render worker (#677),
@@ -222,6 +306,409 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const diffRenderer: DiffRenderModel = createDiffRenderModel()
   onCleanup(() => diffRenderer.dispose())
 
+  // Review notes (#395): drafts are per worktree, kept in this device's
+  // storage so a reload or a session switch never loses them, and checked
+  // against the whole working-tree and staged diffs whenever status moves.
+  const [notes, setNotesSignal] = createSignal<readonly ReviewNote[]>([])
+  const [notesKey, setNotesKey] = createSignal<string | undefined>()
+  const [reviewDiff, setReviewDiff] = createSignal<ReviewDiffSnapshot>({})
+  const [composer, setComposer] = createSignal<ReviewComposerAt | undefined>()
+  const [diffSelection, setDiffSelection] = createSignal<DiffSelection | undefined>()
+  const [chosenTarget, setChosenTarget] = createSignal<ReviewTarget | undefined>()
+  const [reviewSending, setReviewSending] = createSignal(false)
+  const [reviewNotice, setReviewNotice] = createSignal<string | undefined>()
+  const [reviewDialog, setReviewDialog] = createSignal<
+    Readonly<{ target: ReviewTarget; composed: ComposedReview }> | undefined
+  >()
+  const reviewDiffRead = createLatest()
+  let diffElement: HTMLDivElement | undefined
+
+  // Line attribution (#405): the open diff's added lines, keyed `hunk:line`,
+  // marked only from recorded evidence; everything else is unknown.
+  const [attribution, setAttribution] = createSignal<ReadonlyMap<string, LineAttribution>>(
+    new Map()
+  )
+  const [attributionFilter, setAttributionFilter] = createSignal<AttributionFilter>('all')
+  const [attributionPartial, setAttributionPartial] = createSignal(false)
+  const attributionRead = createLatest()
+  /** Agent evidence of this worktree's sessions, re-read at most every 15 seconds. */
+  let agentEvidence:
+    | { key: string; at: number; evidence: readonly AgentEvidence[]; partial: boolean }
+    | undefined
+
+  async function refreshAttribution(hunks: readonly DiffHunk[]): Promise<void> {
+    const context = worktree()
+    const activeScope = scope()
+    if (!context || !activeScope) return
+    const isLatest = attributionRead.begin()
+    const sessions = (props.reviewSessions ?? [])
+      .filter(
+        (session) =>
+          session.worktreeId === context.worktreeId &&
+          session.state !== 'archived' &&
+          Number.isSafeInteger(session.generation) &&
+          (session.generation ?? 0) >= 1
+      )
+      .map((session) => ({ runtimeSessionId: session.id, generation: session.generation! }))
+    const key = `${context.worktreeId}\u0000${sessions
+      .map((session) => `${session.runtimeSessionId}:${session.generation}`)
+      .join(',')}`
+    const [model, loader] = await Promise.all([
+      import('./attribution-model'),
+      import('./attribution-evidence'),
+    ])
+    if (!agentEvidence || agentEvidence.key !== key || Date.now() - agentEvidence.at > 15_000) {
+      const read =
+        sessions.length === 0
+          ? { evidence: [], partial: false }
+          : await loader.loadAgentEvidence({ service: props.runtime, scope: activeScope, sessions })
+      agentEvidence = { key, at: Date.now(), ...read }
+    }
+    const human = model.loadHumanEvidence(
+      reviewStorage(),
+      model.humanLedgerKey(activeScope, context.worktreeId),
+      new Date()
+    )
+    const marks = new Map<string, LineAttribution>()
+    for (const [index, hunk] of hunks.entries()) {
+      const paths = [hunk.path.relativePath, ...(hunk.oldPath ? [hunk.oldPath.relativePath] : [])]
+      for (const [at, line] of hunk.lines.entries()) {
+        if (line.kind !== 'add') continue
+        marks.set(
+          `${index}:${at}`,
+          model.attributeLine({
+            text: line.text,
+            digest: await model.lineDigest(line.text),
+            paths,
+            agent: agentEvidence.evidence,
+            human,
+          })
+        )
+      }
+    }
+    if (!isLatest() || !sameWorktree(context)) return
+    setAttribution(marks)
+    setAttributionPartial(agentEvidence.partial)
+  }
+
+  /** Whether a hunk has a line the provenance filter keeps. */
+  const hunkShown = (index: number): boolean => {
+    const filter = attributionFilter()
+    if (filter === 'all') return true
+    const hunk = diffHunks()[index]
+    if (!hunk) return false
+    return hunk.lines.some(
+      (line, at) =>
+        line.kind === 'add' && (attribution().get(`${index}:${at}`)?.kind ?? 'unknown') === filter
+    )
+  }
+  /** The sessions the open diff attributes lines to, with their line counts. */
+  const attributedSessions = createMemo(() => {
+    const counts = new Map<string, number>()
+    for (const mark of attribution().values())
+      if (mark.kind === 'agent')
+        for (const id of mark.sessions) counts.set(id, (counts.get(id) ?? 0) + 1)
+    return [...counts.entries()].map(([id, lines]) => ({
+      id,
+      lines,
+      title: props.reviewSessions?.find((session) => session.id === id)?.title ?? 'A session',
+    }))
+  })
+  const sessionTitle = (id: string) =>
+    props.reviewSessions?.find((session) => session.id === id)?.title
+
+  /** Every draft change is written through to storage straight away. */
+  function setNotes(next: readonly ReviewNote[]): void {
+    setNotesSignal(next)
+    const key = notesKey()
+    if (key && !saveReviewNotes(reviewStorage(), key, next))
+      setReviewNotice('Notes could not be saved on this device; they last until the pane closes.')
+  }
+  const reviewStates = createMemo(() => {
+    const snapshot = reviewDiff()
+    const states = new Map<string, ReviewNoteState>()
+    for (const note of notes()) states.set(note.id, revalidateNote(note, snapshot))
+    return states as ReadonlyMap<string, ReviewNoteState>
+  })
+
+  /** Reads both whole diffs so every note can be checked, not only the open file's. */
+  async function refreshReviewDiff(force = false): Promise<void> {
+    const context = worktree()
+    const activeScope = scope()
+    if (!context || !activeScope || (!force && notes().length === 0)) return
+    const isLatest = reviewDiffRead.begin()
+    try {
+      const [working, staged] = await Promise.all(
+        (['worktree', 'staged'] as const).map((mode) =>
+          exec<{ items: readonly DiffHunk[]; nextCursor?: string }>(
+            context,
+            activeScope,
+            'dev.git.diff',
+            { worktreeId: context.worktreeId, mode, limit: 2000 }
+          )
+        )
+      )
+      if (!isLatest() || !sameWorktree(context)) return
+      setReviewDiff({
+        worktree: working!.items,
+        staged: staged!.items,
+        partial: {
+          worktree: working!.nextCursor !== undefined,
+          staged: staged!.nextCursor !== undefined,
+        },
+      })
+    } catch {
+      // Unread diffs leave every note unchecked: nothing is sent, nothing is moved.
+      if (isLatest() && sameWorktree(context)) setReviewDiff({})
+    }
+  }
+
+  function loadNotesFor(context: WorktreeContext): void {
+    const activeScope = scope()
+    const key = activeScope ? reviewNotesStorageKey(activeScope, context.worktreeId) : undefined
+    setNotesKey(key)
+    setNotesSignal(key ? loadReviewNotes(reviewStorage(), key, new Date()) : [])
+  }
+
+  /** The numbered lines of one hunk of the open diff page. */
+  const numberedHunk = (index: number): readonly NumberedDiffLine[] => {
+    const hunk = diffHunks()[index]
+    return hunk ? numberHunkLines(hunk) : []
+  }
+
+  function revisionNow() {
+    const current = status()
+    return {
+      ...(current?.headSha ? { headSha: current.headSha } : {}),
+      ...(current?.indexSha ? { indexSha: current.indexSha } : {}),
+    }
+  }
+
+  /** Opens the composer on the selected lines of a hunk, else on its changed lines. */
+  function composeOnHunk(index: number): void {
+    const lines = numberedHunk(index)
+    if (lines.length === 0) return
+    const selected = diffSelection()
+    if (selected && selected.hunk === index) {
+      setComposer({ kind: 'lines', hunk: index, from: selected.from, to: selected.to })
+    } else {
+      const changed = lines.flatMap((line, at) => (line.kind === 'context' ? [] : [at]))
+      setComposer({
+        kind: 'lines',
+        hunk: index,
+        from: changed[0] ?? 0,
+        to: changed[changed.length - 1] ?? lines.length - 1,
+      })
+    }
+    document.getSelection()?.removeAllRanges()
+    setDiffSelection(undefined)
+  }
+
+  /** Narrows the open composer by side line numbers (the keyboard path). */
+  function narrowComposer(start: number, end: number): void {
+    const at = composer()
+    if (at?.kind !== 'lines') return
+    const lines = numberedHunk(at.hunk)
+    const range = rangeOfLines(lines.slice(at.from, at.to + 1))
+    if (!range) return
+    const side = (line: NumberedDiffLine) => (range.side === 'new' ? line.newLine : line.oldLine)
+    const low = Math.min(start, end)
+    const high = Math.max(start, end)
+    const from = lines.findIndex((line) => (side(line) ?? -1) >= low)
+    let to = -1
+    lines.forEach((line, index) => {
+      const number = side(line)
+      if (number !== undefined && number <= high) to = index
+    })
+    if (from < 0 || to < from) return
+    setComposer({ kind: 'lines', hunk: at.hunk, from, to })
+  }
+
+  function addReviewNote(body: string): void {
+    const at = composer()
+    if (!at || !worktree()) return
+    let anchor
+    if (at.kind === 'lines') {
+      const hunk = diffHunks()[at.hunk]
+      if (!hunk) return
+      anchor = anchorLines({
+        mode: diffMode(),
+        hunk,
+        lines: numberedHunk(at.hunk).slice(at.from, at.to + 1),
+        revision: revisionNow(),
+      })
+    } else {
+      const hunk = diffHunks().find((entry) => entry.path.relativePath === at.path)
+      anchor = anchorFile({
+        mode: diffMode(),
+        path: at.path,
+        ...(hunk?.oldPath ? { oldPath: hunk.oldPath.relativePath } : {}),
+        revision: revisionNow(),
+      })
+    }
+    if (!anchor) {
+      setReviewNotice('A note can cover at most 200 lines.')
+      return
+    }
+    const next = addNote(notes(), {
+      id: `note-${crypto.randomUUID()}`,
+      body,
+      anchor,
+      now: new Date(),
+    })
+    if (!next) {
+      setReviewNotice('A review holds at most 50 notes. Send or remove some first.')
+      return
+    }
+    setNotes(next)
+    setComposer(undefined)
+    setReviewNotice(undefined)
+    // The new note is not readable until the write settles, so the read is forced.
+    void refreshReviewDiff(true)
+  }
+
+  /** Notes drawn under their lines in the open diff, keyed `hunk:line`. */
+  const inlineNotes = createMemo(() => {
+    const target = diffTarget()
+    const placed = new Map<string, ReviewNote[]>()
+    const fileNotes: ReviewNote[] = []
+    if (!target) return { placed, fileNotes }
+    const states = reviewStates()
+    const hunks = diffHunks()
+    for (const note of notes()) {
+      const state = states.get(note.id)
+      if (state?.kind === 'stale') continue
+      const anchor = effectiveAnchor(note, state)
+      if (anchor.path !== target || anchor.mode !== diffMode()) continue
+      const range = anchor.range
+      if (!range) {
+        fileNotes.push(note)
+        continue
+      }
+      hunks.forEach((hunk, index) => {
+        if (hunk.path.relativePath !== target) return
+        numberHunkLines(hunk).forEach((line, at) => {
+          if ((range.side === 'new' ? line.newLine : line.oldLine) !== range.end) return
+          const key = `${index}:${at}`
+          const bucket = placed.get(key)
+          if (bucket) bucket.push(note)
+          else placed.set(key, [note])
+        })
+      })
+    }
+    return { placed, fileNotes }
+  })
+
+  /** Whether a line is in the open composer's range or the current selection. */
+  const lineMarked = (hunk: number, line: number): boolean => {
+    const at = composer()
+    if (at?.kind === 'lines' && at.hunk === hunk && line >= at.from && line <= at.to) return true
+    const selected = diffSelection()
+    return selected?.hunk === hunk && line >= selected.from && line <= selected.to
+  }
+  /** The composer, when it opens under this line. */
+  const composerAt = (hunk: number, line: number) => {
+    const at = composer()
+    return at?.kind === 'lines' && at.hunk === hunk && at.to === line ? at : undefined
+  }
+
+  // A text selection inside the diff names the lines a new note covers.
+  const onSelectionChange = () => {
+    const selection = document.getSelection()
+    if (!selection || !diffElement || selection.rangeCount === 0) return
+    if (!diffElement.contains(selection.anchorNode) || !diffElement.contains(selection.focusNode))
+      return
+    if (selection.isCollapsed) {
+      setDiffSelection(undefined)
+      return
+    }
+    const start = reviewLineOf(selection.anchorNode)
+    const end = reviewLineOf(selection.focusNode)
+    if (!start || !end || start.hunk !== end.hunk) {
+      setDiffSelection(undefined)
+      return
+    }
+    setDiffSelection({
+      hunk: start.hunk,
+      from: Math.min(start.line, end.line),
+      to: Math.max(start.line, end.line),
+    })
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('selectionchange', onSelectionChange)
+    onCleanup(() => document.removeEventListener('selectionchange', onSelectionChange))
+  }
+
+  async function openReviewDialog(): Promise<void> {
+    const resolution = reviewResolution()
+    if (resolution.kind !== 'resolved') return
+    await refreshReviewDiff()
+    const current = status()
+    const composed = composeReview({
+      notes: notes(),
+      states: reviewStates(),
+      ...(current?.headRef ? { branch: current.headRef } : {}),
+      ...(current?.headSha ? { headSha: current.headSha } : {}),
+    })
+    setReviewDialog({ target: resolution.target, composed })
+  }
+
+  /** Sends the composed review to the session it was composed for, and only that one. */
+  async function sendReviewNow(): Promise<void> {
+    const dialog = reviewDialog()
+    const activeScope = scope()
+    const key = notesKey()
+    if (!dialog || !dialog.composed.ok || !activeScope || !key || reviewSending()) return
+    const resolution = reviewResolution()
+    if (
+      resolution.kind !== 'resolved' ||
+      resolution.target.runtimeSessionId !== dialog.target.runtimeSessionId ||
+      resolution.target.generation !== dialog.target.generation
+    ) {
+      setReviewDialog(undefined)
+      setReviewNotice('The session changed before sending. Check the target and send again.')
+      return
+    }
+    const composed = dialog.composed
+    setReviewSending(true)
+    try {
+      const [{ sendReview, reviewOutcomeText }, { createFollowUpQueuePort }] = await Promise.all([
+        import('./review-send'),
+        import('../chat/model/follow-ups'),
+      ])
+      const id = crypto.randomUUID()
+      const outcome = await sendReview({
+        port: createFollowUpQueuePort(props.runtime, activeScope),
+        identity: {
+          runtimeSessionId: dialog.target.runtimeSessionId,
+          generation: dialog.target.generation,
+        },
+        text: composed.text,
+        messageId: `review-${id}`,
+        idempotencyKey: `review-${id}`,
+      })
+      if (outcome.kind !== 'failed') {
+        // Only the acknowledged revisions clear; the draft may have moved on
+        // (new notes, edits) or the pane may now show another worktree.
+        if (notesKey() === key) setNotes(acknowledgeNotes(notes(), composed.sent))
+        else
+          saveReviewNotes(
+            reviewStorage(),
+            key,
+            acknowledgeNotes(loadReviewNotes(reviewStorage(), key, new Date()), composed.sent)
+          )
+      }
+      setReviewNotice(reviewOutcomeText(outcome, dialog.target.title, composed.sent.length))
+      setReviewDialog(undefined)
+    } catch (error) {
+      setReviewNotice(
+        `Review not sent: ${error instanceof Error ? error.message : 'unknown error'}`
+      )
+    } finally {
+      setReviewSending(false)
+    }
+  }
+
   // Latest-wins guards: a status or history read that a newer one superseded
   // (a refresh, a burst of push invalidations) publishes nothing, so an older
   // reply never overwrites a newer one or lands on the worktree the person
@@ -249,9 +736,17 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       // A re-resolved context whose generation moved is a re-fence: the old
       // cache dies with its generation before the refresh re-proves state.
       setStatusCache((current) => refenceStatusCache(current, context.generation))
+      // Drafts load once per worktree; a re-fence of the same one keeps them.
+      if (!notesKey()?.endsWith(`:${encodeURIComponent(context.worktreeId)}`)) loadNotesFor(context)
       await Promise.all([refreshStatus(), loadHistory()])
     },
   })
+
+  // The sessions on this worktree a review can go to; reads the context above.
+  const reviewTargets = createMemo(() =>
+    liveReviewTargets(props.reviewSessions ?? [], worktree()?.worktreeId)
+  )
+  const reviewResolution = createMemo(() => resolveReviewTarget(reviewTargets(), chosenTarget()))
 
   /** Drops everything that belonged to the previous worktree. */
   function resetForWorktree(): void {
@@ -274,6 +769,21 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     setDiffTarget(undefined)
     setDiffMode('worktree')
     hunkButtons.clear()
+    // Drafts belong to their worktree and stay in storage; the pane lets go of them.
+    reviewDiffRead.invalidate()
+    setNotesSignal([])
+    setNotesKey(undefined)
+    setReviewDiff({})
+    setComposer(undefined)
+    setDiffSelection(undefined)
+    setChosenTarget(undefined)
+    setReviewNotice(undefined)
+    setReviewDialog(undefined)
+    attributionRead.invalidate()
+    agentEvidence = undefined
+    setAttribution(new Map())
+    setAttributionFilter('all')
+    setAttributionPartial(false)
   }
 
   /** Runs one named action at a time; the pane shows it as busy until it settles. */
@@ -306,6 +816,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       setStatusCache((current) =>
         cacheStatus(keepStatusEntries(current.value, reply), context.generation)
       )
+      // Status moved: check every draft note against the diffs as they are now.
+      void refreshReviewDiff()
     } catch (reply) {
       if (!isLatest() || !sameWorktree(context)) return
       // A failed read publishes nothing: the cache goes undefined (honest
@@ -478,6 +990,10 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
+    if (diffTarget() !== relativePath || diffMode() !== mode) {
+      setComposer(undefined)
+      setDiffSelection(undefined)
+    }
     setDiffTarget(relativePath)
     setDiffMode(mode)
     try {
@@ -496,6 +1012,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       if (worktree() !== context) return
       setDiffHunks(page.items)
       setDiffRendered(undefined)
+      setAttribution(new Map())
+      void refreshAttribution(page.items)
       const isLatest = diffRender.begin()
       // The heavy grouping/rendering of the page is the worker's job; the
       // pane only states the typed outcome (worker vs main-thread fallback).
@@ -546,6 +1064,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   }
 
   function closeDiff(): void {
+    attributionRead.invalidate()
+    setAttribution(new Map())
+    setAttributionFilter('all')
+    setComposer(undefined)
+    setDiffSelection(undefined)
     diffRender.invalidate()
     setDiffTarget(undefined)
     setDiffHunks([])
@@ -841,6 +1364,52 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
               </ul>
             </Show>
           </Show>
+          <Show when={notes().length > 0}>
+            <SectionHead
+              label="Review"
+              count={notes().length}
+              open={sections().review}
+              onToggle={() => toggleSection('review')}
+            />
+            <Show when={sections().review}>
+              <ReviewTray
+                notes={notes()}
+                states={reviewStates()}
+                resolution={reviewResolution()}
+                choices={reviewTargets()}
+                sending={reviewSending()}
+                notice={reviewNotice()}
+                onChoose={(target) => setChosenTarget(target)}
+                onSend={() => void openReviewDialog()}
+                onEdit={(id, body) => setNotes(editNote(notes(), id, body, new Date()))}
+                onRemove={(id) => setNotes(removeNote(notes(), id))}
+                onOpen={(note) => {
+                  const anchor = effectiveAnchor(note, reviewStates().get(note.id))
+                  void showDiff(anchor.path, anchor.mode)
+                }}
+                onDetach={(note) =>
+                  setNotes(
+                    replaceAnchor(
+                      notes(),
+                      note.id,
+                      anchorFile({
+                        mode: note.anchor.mode,
+                        path: note.anchor.path,
+                        ...(note.anchor.oldPath ? { oldPath: note.anchor.oldPath } : {}),
+                        revision: revisionNow(),
+                      }),
+                      new Date()
+                    )
+                  )
+                }
+              />
+            </Show>
+          </Show>
+          <Show when={notes().length === 0 && reviewNotice()}>
+            <p class="dev-sc__review-notice" role="status">
+              {reviewNotice()}
+            </p>
+          </Show>
           <Show when={remote.available()}>
             <SectionHead
               label={remote.words().section}
@@ -908,6 +1477,16 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                   type="button"
                   variant="ghost"
                   size="icon-xs"
+                  aria-label={`Add a review note on ${target()}`}
+                  tooltip="Add file note"
+                  onClick={() => setComposer({ kind: 'file', path: target() })}
+                >
+                  <MessageSquarePlus aria-hidden="true" />
+                </ActionButton>
+                <ActionButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   aria-label="Close diff"
                   tooltip="Close"
                   onClick={closeDiff}
@@ -915,6 +1494,13 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                   <X aria-hidden="true" />
                 </ActionButton>
               </div>
+              <AttributionBar
+                filter={attributionFilter()}
+                sessions={attributedSessions()}
+                partial={attributionPartial()}
+                onFilter={setAttributionFilter}
+                onOpenSession={props.onOpenSession}
+              />
               <Show
                 when={diffRendered()}
                 fallback={
@@ -927,6 +1513,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                   <div
                     class="dev-sc__diff"
                     aria-label={`Diff for ${target()}`}
+                    ref={(element) => {
+                      diffElement = element
+                    }}
                     onKeyDown={(event) => {
                       const action = diffKeyAction(event)
                       if (!action || action === 'primary') return
@@ -935,6 +1524,23 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                       moveKeyboardFocus(action)
                     }}
                   >
+                    <Show when={composer()?.kind === 'file'}>
+                      <ReviewNoteComposer
+                        path={target()}
+                        onAdd={addReviewNote}
+                        onCancel={() => setComposer(undefined)}
+                      />
+                    </Show>
+                    <For each={inlineNotes().fileNotes}>
+                      {(note) => (
+                        <ReviewNoteCard
+                          note={note}
+                          state={reviewStates().get(note.id)}
+                          onEdit={(body) => setNotes(editNote(notes(), note.id, body, new Date()))}
+                          onRemove={() => setNotes(removeNote(notes(), note.id))}
+                        />
+                      )}
+                    </For>
                     <For each={rendered().files}>
                       {(group, groupIndex) => (
                         <For each={group.hunks}>
@@ -949,11 +1555,27 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                     `${groupIndex()}:${hunkIndex()}`
                                   ),
                                 })}
+                                hidden={!hunkShown(entry.index)}
                               >
                                 <div class="dev-sc__diff-hunk-bar">
                                   <span class="dev-sc__diff-line--meta">
                                     {`@@ -${diffHunks()[entry.index]?.oldStart ?? '?'},${diffHunks()[entry.index]?.oldLines ?? '?'} +${diffHunks()[entry.index]?.newStart ?? '?'},${diffHunks()[entry.index]?.newLines ?? '?'} @@`}
                                   </span>
+                                  <ActionButton
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    class="ms-auto"
+                                    aria-label={`Add a review note on hunk ${hunkIndex() + 1} of ${group.path}`}
+                                    tooltip={
+                                      diffSelection()?.hunk === entry.index
+                                        ? 'Add note on selected lines'
+                                        : 'Add note on this hunk'
+                                    }
+                                    onClick={() => composeOnHunk(entry.index)}
+                                  >
+                                    <MessageSquarePlus aria-hidden="true" />
+                                  </ActionButton>
                                   <Show when={!props.indexOnly}>
                                     <ActionButton
                                       type="button"
@@ -989,14 +1611,32 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                   </Show>
                                 </div>
                                 <For each={entry.lines}>
-                                  {(line) => (
-                                    <div
-                                      class={cn(
-                                        `dev-sc__diff-line--${line.kind === 'meta' ? 'meta' : line.kind}`
+                                  {(line, lineIndex) => (
+                                    <ReviewDiffLine
+                                      hunk={entry.index}
+                                      line={lineIndex()}
+                                      kind={line.kind}
+                                      text={line.text}
+                                      marked={lineMarked(entry.index, lineIndex())}
+                                      notes={inlineNotes().placed.get(
+                                        `${entry.index}:${lineIndex()}`
                                       )}
-                                    >
-                                      {line.text}
-                                    </div>
+                                      states={reviewStates()}
+                                      composer={composerAt(entry.index, lineIndex())}
+                                      path={group.path}
+                                      numbered={numberedHunk(entry.index)}
+                                      onRange={narrowComposer}
+                                      onAdd={addReviewNote}
+                                      onCancel={() => setComposer(undefined)}
+                                      onEdit={(id, body) =>
+                                        setNotes(editNote(notes(), id, body, new Date()))
+                                      }
+                                      onRemove={(id) => setNotes(removeNote(notes(), id))}
+                                      attribution={attribution().get(
+                                        `${entry.index}:${lineIndex()}`
+                                      )}
+                                      sessionTitle={sessionTitle}
+                                    />
                                   )}
                                 </For>
                               </div>
@@ -1045,6 +1685,22 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <Show when={reviewDialog()}>
+        {(dialog) => (
+          <Loading>
+            <ReviewSendDialog
+              open
+              target={dialog().target}
+              composed={dialog().composed}
+              sending={reviewSending()}
+              onSend={() => void sendReviewNow()}
+              onClose={() => {
+                if (!reviewSending()) setReviewDialog(undefined)
+              }}
+            />
+          </Loading>
+        )}
+      </Show>
     </section>
   )
 }
@@ -1764,8 +2420,6 @@ function toWorkspacePath(
   })
 }
 
-type RemoteProvider = 'github' | 'gitlab'
-
 /** A pull or merge request as either forge reports it: GitHub's full read or GitLab's summary. */
 type RemotePullRequest = Pick<
   GitHubPullRequest,
@@ -1781,49 +2435,6 @@ type RemotePullRequest = Pick<
   | 'aheadBehind'
   | 'reconciled'
 > & { readonly baseSha?: string }
-
-/** The words each forge uses: GitHub pull requests, GitLab merge requests. */
-const remoteWords = {
-  github: {
-    section: 'Pull request',
-    noun: 'pull request',
-    create: 'Create draft PR',
-    createLong: 'Create draft pull request',
-    update: 'Update branch',
-    confirmUpdate: 'Confirm update',
-  },
-  gitlab: {
-    section: 'Merge request',
-    noun: 'merge request',
-    create: 'Create draft MR',
-    createLong: 'Create draft merge request',
-    update: 'Rebase branch',
-    confirmUpdate: 'Confirm rebase',
-  },
-} as const satisfies Record<RemoteProvider, Record<string, string>>
-
-/** The forge disowns the repository's remote: another host, a URL it can't read as a project,
- *  or no usable origin remote. Its features stay hidden rather than showing an error. */
-function isRemoteElsewhere(reply: unknown): boolean {
-  const error = (reply as { error?: { code?: string; message?: string } })?.error
-  if (error?.code === 'remote_host_untrusted' || error?.code === 'unsupported_capability')
-    return true
-  return (
-    (error?.code === 'invalid_state' || error?.code === 'identity_mismatch') &&
-    /\bremote\b/i.test(error.message ?? '')
-  )
-}
-
-function describeError(reply: unknown, forge: RemoteProvider | 'git' = 'github'): string {
-  const error = reply as { error?: { code?: string; message?: string } }
-  const code = error?.error?.code ?? 'error'
-  // The forge CLI is optional: a device without `gh`/`glab`, or without a signed-in one, says so
-  // plainly, not with the CLI's own text. A plain git push needs neither.
-  if (forge !== 'git' && (code === 'unauthenticated' || code === 'capability_unavailable'))
-    return forge === 'gitlab' ? gitlabNotConnectedNotice : githubNotConnectedNotice
-  // The message only: a raw error code means nothing to a person reading the pane.
-  return truncateUntrusted(error?.error?.message ?? 'Something went wrong')
-}
 
 type HistoryCommit = Readonly<{
   sha: string

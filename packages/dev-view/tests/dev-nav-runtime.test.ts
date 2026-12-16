@@ -107,15 +107,32 @@ describe('Dev sidebar runtime reads', () => {
     expect(await readDevDiffSummaries(service, scope, ['wt'])).toBeUndefined()
   })
 
-  test('harness runs keep only the fields leaf status reads', async () => {
+  test('harness runs keep only the fields leaf status and sleep read', async () => {
     const service = runtime(() => ({
       items: [
         { id: 'r1', runtimeSessionId: 's', state: 'awaiting_input', extra: 'dropped' },
         { id: 'r2', runtimeSessionId: 's', state: 'not-a-state' },
+        {
+          id: 'r3',
+          runtimeSessionId: 't',
+          state: 'awaiting_input',
+          version: 4,
+          terminalId: 'term',
+          nativeConversationId: 'conv-1',
+          pendingApprovals: [],
+        },
       ],
     }))
     expect(await listDevHarnessRuns(service, scope)).toEqual([
-      { runtimeSessionId: 's', state: 'awaiting_input' },
+      { id: 'r1', runtimeSessionId: 's', state: 'awaiting_input' },
+      {
+        id: 'r3',
+        runtimeSessionId: 't',
+        state: 'awaiting_input',
+        version: 4,
+        terminalId: 'term',
+        resumable: true,
+      },
     ])
   })
 

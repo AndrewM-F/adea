@@ -46,6 +46,15 @@ export type NavMenuItemId =
   | 'restart-session'
   /** Desktop: show the project or session in a native window of its own (adea#404). */
   | 'open-in-new-window'
+  /** Dev: put an idle session's agent to sleep, or wake a sleeping one (adea#394). */
+  | 'sleep'
+  | 'wake'
+  /** Dev: add a session to a session group, picked from the item's choices (adea#397). */
+  | 'add-to-group'
+  /** Dev: the repository's own actions (`.adea/actions.json`) for a worktree or checkout. */
+  | 'project-actions'
+  /** Dev: the project's task folders, one worktree per repository on one branch (adea#401). */
+  | 'task-folders'
 
 /**
  * One entry of an item's submenu: selecting it selects the item with the entry's `value`. A

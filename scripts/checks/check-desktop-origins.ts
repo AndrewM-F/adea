@@ -70,6 +70,18 @@ export interface OriginViolation {
  */
 export const BASELINED_ORIGINS: readonly (AllowedOrigin & { files?: readonly string[] })[] = [
   {
+    origin: 'https://api.telegram.org',
+    reason:
+      "Telegram's Bot API, which the shell's local agent messaging connector calls only for a chat the person connected with their own bot token (shell process, never the webview)",
+    files: ['apps/desktop/shell/src/local-agent/messaging/telegram.ts'],
+  },
+  {
+    origin: 'https://t.me',
+    reason:
+      "the bot's start link the connector returns for the person to open in Telegram when linking a private chat; the shell never fetches it",
+    files: ['apps/desktop/shell/src/local-agent/messaging/connector.ts'],
+  },
+  {
     origin: 'https://registry.npmjs.org',
     reason: 'the shell reads public package metadata for user-installed harness version checks',
     files: ['apps/desktop/shell/src/dev-runtime/harness/update.ts'],

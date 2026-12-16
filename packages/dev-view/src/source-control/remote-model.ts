@@ -120,3 +120,48 @@ export const githubNotConnectedNotice =
  *  never needs it. */
 export const gitlabNotConnectedNotice =
   'GitLab isn’t connected. Install the GitLab CLI (glab) and run glab auth login to open merge requests.'
+
+export type RemoteProvider = 'github' | 'gitlab'
+
+/** The words each forge uses: GitHub pull requests, GitLab merge requests. */
+export const remoteWords = {
+  github: {
+    section: 'Pull request',
+    noun: 'pull request',
+    create: 'Create draft PR',
+    createLong: 'Create draft pull request',
+    update: 'Update branch',
+    confirmUpdate: 'Confirm update',
+  },
+  gitlab: {
+    section: 'Merge request',
+    noun: 'merge request',
+    create: 'Create draft MR',
+    createLong: 'Create draft merge request',
+    update: 'Rebase branch',
+    confirmUpdate: 'Confirm rebase',
+  },
+} as const satisfies Record<RemoteProvider, Record<string, string>>
+
+/** The forge disowns the repository's remote: another host, a URL it can't read as a project,
+ *  or no usable origin remote. Its features stay hidden rather than showing an error. */
+export function isRemoteElsewhere(reply: unknown): boolean {
+  const error = (reply as { error?: { code?: string; message?: string } })?.error
+  if (error?.code === 'remote_host_untrusted' || error?.code === 'unsupported_capability')
+    return true
+  return (
+    (error?.code === 'invalid_state' || error?.code === 'identity_mismatch') &&
+    /\bremote\b/i.test(error.message ?? '')
+  )
+}
+
+export function describeError(reply: unknown, forge: RemoteProvider | 'git' = 'github'): string {
+  const error = reply as { error?: { code?: string; message?: string } }
+  const code = error?.error?.code ?? 'error'
+  // The forge CLI is optional: a device without `gh`/`glab`, or without a signed-in one, says so
+  // plainly, not with the CLI's own text. A plain git push needs neither.
+  if (forge !== 'git' && (code === 'unauthenticated' || code === 'capability_unavailable'))
+    return forge === 'gitlab' ? gitlabNotConnectedNotice : githubNotConnectedNotice
+  // The message only: a raw error code means nothing to a person reading the pane.
+  return truncateUntrusted(error?.error?.message ?? 'Something went wrong')
+}

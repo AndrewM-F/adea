@@ -47,6 +47,7 @@ import { OutputDetailSetting } from './output-detail-setting'
 import { FilesEditorSettings } from './files-editor-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
+import { SessionSleepSetting } from './session-sleep-setting'
 import { ProfileSettings } from './profile-settings'
 import {
   MachineConnectionsBody,
@@ -533,6 +534,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           <LaunchSelectionSetting />
           <ChatTimesSetting />
           <OutputDetailSetting />
+          <SessionSleepSetting />
           <SettingsRow
             label="Harnesses and accounts"
             help="Installed harnesses and their accounts."

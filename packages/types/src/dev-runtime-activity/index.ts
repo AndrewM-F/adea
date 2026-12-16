@@ -26,6 +26,15 @@ export {
 } from './validation'
 export { runtimeTestStatuses } from './test-run'
 export { runtimeWorkStatuses, runtimeFileChangeKinds } from './work'
+export {
+  ATTRIBUTION_DIGEST_HEX,
+  ATTRIBUTION_FILE_LINES_MAX,
+  ATTRIBUTION_PAYLOAD_LINES_MAX,
+  attributableAddedLines,
+  attributionLineText,
+  isAttributableLine,
+  splitLineDigests,
+} from './attribution'
 export type {
   RuntimeFailureRecord,
   RuntimeFailurePayload,

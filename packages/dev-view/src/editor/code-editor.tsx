@@ -153,6 +153,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       }
       setCas((current) => editorCasAfterSave(current, { kind: 'saved' }, baseline.identity))
       setDirty(mirror()?.getText() !== baseline.text)
+      // Another pane saved this file and recorded its own evidence.
+      savedText = baseline.text
     },
   }
 
@@ -314,6 +316,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       }
       const parsed = documentFromRead(read)
       setDocument(parsed)
+      savedText = parsed.text
       setReadOnlyReason(undefined)
       const { createMirror } = await import('./editor-mirror')
       if (!current()) return
@@ -410,6 +413,33 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     return readResultFromBytes(bytes, { entry })
   }
 
+  /** The text last loaded or saved: what a save's added lines are measured against. */
+  let savedText: string | undefined
+
+  /** Line attribution (#405): a save from this editor is evidence of the lines it added. */
+  function recordSave(before: string | undefined, after: string): void {
+    const scope = props.runtime.preferenceScope?.()
+    if (!scope || before === after) return
+    void import('../source-control/attribution-model')
+      .then((model) => {
+        let storage: Storage | undefined
+        try {
+          storage = window.localStorage
+        } catch {
+          storage = undefined
+        }
+        return model.recordEditorSave({
+          storage,
+          key: model.humanLedgerKey(scope, props.worktree.worktreeId),
+          path: props.relativePath,
+          before,
+          after,
+          now: new Date(),
+        })
+      })
+      .catch(() => undefined)
+  }
+
   async function save(): Promise<void> {
     const currentDocument = document()
     const handle = mirror()
@@ -429,6 +459,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         savedIdentity = await controlSave(content)
       }
       setCas((current) => editorCasAfterSave(current, { kind: 'saved' }, savedIdentity))
+      recordSave(savedText, text)
+      savedText = text
       // Typing during the write leaves the file edited: only a still-matching text is clean.
       setDirty(mirror()?.getText() !== text)
       setNotice(undefined)

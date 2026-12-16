@@ -289,6 +289,11 @@ export type TerminalRuntimeRegistration = {
   peerMaySee(terminalId: string): boolean
   /** Whether a runtime session id names a Dev session (not an SSH folder's location session). */
   isDevSession(runtimeSessionId: string): boolean
+  /**
+   * How many viewers on paired machines have one of the session's terminals open (adea#394): a
+   * session someone watches elsewhere never goes to sleep under them.
+   */
+  peerViewers(runtimeSessionId: string): number
 }
 
 /** A paired machine's view of one terminal here. */
@@ -1461,6 +1466,13 @@ export function registerTerminalRuntime(
     return entry !== undefined && isDevSession(entry.runtimeSessionId)
   }
 
+  const peerViewerCounts = new Map<string, number>()
+  const countPeerViewer = (runtimeSessionId: string, delta: 1 | -1) => {
+    const next = (peerViewerCounts.get(runtimeSessionId) ?? 0) + delta
+    if (next > 0) peerViewerCounts.set(runtimeSessionId, next)
+    else peerViewerCounts.delete(runtimeSessionId)
+  }
+
   async function openPeerViewer(request: {
     terminalId: string
     generation: number
@@ -1482,9 +1494,16 @@ export function registerTerminalRuntime(
     )
     let open = true
     let fence: InputFence | undefined
+    let counted = false
+    const uncount = () => {
+      if (!counted) return
+      counted = false
+      countPeerViewer(entry.runtimeSessionId, -1)
+    }
     const finish = (reason: 'exited' | 'lost') => {
       if (!open) return
       open = false
+      uncount()
       if (fence) inputAuthorities.get(terminalId)?.releaseFence(fence)
       request.onClose(reason)
     }
@@ -1511,6 +1530,10 @@ export function registerTerminalRuntime(
     } catch (error) {
       throw coreFailure(error)
     }
+    if (open) {
+      counted = true
+      countPeerViewer(entry.runtimeSessionId, 1)
+    }
     return {
       async write(bytes) {
         if (!open) throw devError('invalid_state', 'the terminal viewer closed')
@@ -1531,6 +1554,7 @@ export function registerTerminalRuntime(
       detach() {
         if (!open) return
         open = false
+        uncount()
         viewer.detach()
         if (fence) inputAuthorities.get(terminalId)?.releaseFence(fence)
       },
@@ -2087,6 +2111,7 @@ export function registerTerminalRuntime(
     openPeerViewer,
     peerMaySee,
     isDevSession,
+    peerViewers: (runtimeSessionId) => peerViewerCounts.get(runtimeSessionId) ?? 0,
     dispose() {
       disposed = true
       for (const state of readSessions.values()) {

@@ -2,8 +2,12 @@ import { describe, expect, test } from 'bun:test'
 import { decodeRuntimeActivityPayload as decodePublicActivityPayload } from '@adea-ai/types/dev-runtime-activity'
 
 import {
+  attributableAddedLines,
+  attributionLineText,
   decodeRuntimeActivityPayload,
+  isAttributableLine,
   runtimeActivityEventKinds,
+  splitLineDigests,
 } from '../src/dev-runtime-activity'
 import { decodeRuntimeActivityEvent, decodeRuntimeEvent, encodeCbor } from '../src/dev-runtime-wire'
 
@@ -501,5 +505,53 @@ describe('structured runtime activity contract', () => {
     expect(decode('test_run.observed', payload)).toEqual(payload)
     payload.failures[7]!.message += 'x'
     expect(() => decode('test_run.observed', payload)).toThrow('encoded')
+  })
+})
+
+const digest = 'a1b2c3d4e5f60718'
+const withDigests = (addedLineDigests: unknown) => ({
+  schemaVersion: 1,
+  changeSetId: 'acp-diff-1',
+  files: [{ path: 'src/app.ts', change: 'modified', addedLineDigests }],
+})
+
+describe('line attribution evidence (#405)', () => {
+  test('accepts bounded concatenated 16-hex digests and refuses anything else', () => {
+    expect(
+      decode('files.changed', withDigests(digest + digest.split('').toReversed().join('')))
+    ).toBeDefined()
+    for (const bad of ['', 'abc', digest.toUpperCase(), `${digest}0`, 12, [digest]])
+      expect(() => decode('files.changed', withDigests(bad))).toThrow('addedLineDigests')
+    expect(() => decode('files.changed', withDigests(digest.repeat(513)))).toThrow(
+      'addedLineDigests'
+    )
+  })
+
+  test('caps the digests of one change set', () => {
+    const files = Array.from({ length: 5 }, (_, index) => ({
+      path: `src/${index}.ts`,
+      change: 'modified',
+      addedLineDigests: digest.repeat(450),
+    }))
+    expect(() =>
+      decode('files.changed', { schemaVersion: 1, changeSetId: 'acp-diff-2', files })
+    ).toThrow('too many line digests')
+  })
+
+  test('only distinctive lines an edit introduced are evidence', () => {
+    expect(
+      attributableAddedLines(
+        'a\n  keep(1)\n}\n',
+        'a\n  keep(1)\n  added(2)  \r\n}\n}\n  added(2)\n//\n'
+      )
+    ).toEqual(['  added(2)'])
+    expect(attributableAddedLines(undefined, 'const x = 1\nconst x = 1', 1)).toEqual([
+      'const x = 1',
+    ])
+    expect(isAttributableLine('  });')).toBe(false)
+    expect(isAttributableLine('  x();')).toBe(true)
+    expect(attributionLineText('value\t \r')).toBe('value')
+    expect(splitLineDigests(digest + digest)).toEqual([digest, digest])
+    expect(splitLineDigests('xyz')).toBeUndefined()
   })
 })

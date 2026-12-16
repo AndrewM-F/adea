@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +17,8 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
+const lineDigest = (line: string) =>
+  createHash('sha256').update(line, 'utf8').digest('hex').slice(0, 16)
 
 function setup(model?: { providerId: string; modelId: string }, worktreeRoot?: string) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-acp-producer-'))
@@ -386,7 +389,8 @@ describe('ACP structured-update producer', () => {
       changeSetId: 'acp-diff-edit-1',
       files: [
         { path: 'src/a.ts', change: 'modified' },
-        { path: 'docs/new.md', change: 'added' },
+        // 'hello' is a line the call introduced, so it is attribution evidence (#405).
+        { path: 'docs/new.md', change: 'added', addedLineDigests: lineDigest('hello') },
       ],
     })
     expect(files[0]!.classification).toBe('workspace_private')
@@ -401,6 +405,48 @@ describe('ACP structured-update producer', () => {
       ],
     })
     expect(log.events().filter((event) => event.kind === 'files.changed')).toHaveLength(1)
+  })
+
+  test('a diff records digests of only the attributable lines it introduced (#405)', () => {
+    const { log, producer } = setup(undefined, '/work/tree')
+    producer.observe({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'edit-lines',
+      status: 'completed',
+      content: [
+        {
+          type: 'diff',
+          path: '/work/tree/src/a.ts',
+          oldText: 'function main() {\n  run(1)\n}\n',
+          newText: 'function main() {\n  run(2)   \n  log("done")\n}\n',
+        },
+        // A second edit of the same file in the same call adds its own lines once.
+        {
+          type: 'diff',
+          path: '/work/tree/src/a.ts',
+          oldText: '  run(2)',
+          newText: '  run(2)\n  log("done")\n  exit(0)',
+        },
+      ],
+    })
+    const [files] = log.events().filter((event) => event.kind === 'files.changed')
+    expect(files!.payload).toEqual({
+      schemaVersion: 1,
+      changeSetId: 'acp-diff-edit-lines',
+      files: [
+        {
+          path: 'src/a.ts',
+          change: 'modified',
+          // Unchanged lines and the lone brace are not evidence; trailing spaces are not part
+          // of a line's text.
+          addedLineDigests: [
+            lineDigest('  run(2)'),
+            lineDigest('  log("done")'),
+            lineDigest('  exit(0)'),
+          ].join(''),
+        },
+      ],
+    })
   })
 
   test('a diff outside the worktree is left out and the set says it is incomplete', () => {

@@ -8,7 +8,6 @@ import {
   uuidPattern,
 } from './dev-runtime-validation-internal'
 import { assertWellFormedUnicode } from './dev-runtime-unicode'
-import { decodeDevReply, type DevReply } from './dev-runtime'
 import {
   FOLLOW_UP_QUEUE_MAX_BYTES,
   FOLLOW_UP_QUEUE_MAX_ITEMS,
@@ -198,20 +197,4 @@ function decodeSnapshot(value: unknown): FollowUpQueueSnapshot {
 
 export function decodeFollowUpQueueSnapshot(value: unknown): FollowUpQueueSnapshot {
   return decodeSnapshot(value)
-}
-
-/** Strict reply decoder for consumers that load the focused queue contract. */
-export function decodeFollowUpQueueReply(
-  value: unknown
-): DevReply<'dev.session.followUps', FollowUpQueueSnapshot> {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    !('operation' in value) ||
-    value.operation !== 'dev.session.followUps'
-  )
-    throw new TypeError('reply.operation: expected dev.session.followUps')
-  return decodeDevReply(value, {
-    'dev.session.followUps': decodeFollowUpQueueSnapshot,
-  }) as DevReply<'dev.session.followUps', FollowUpQueueSnapshot>
 }

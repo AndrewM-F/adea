@@ -1,0 +1,73 @@
+// adea#394: which sessions the client asks the host to put to sleep. Only a hidden, used session
+// whose own agent finished in a terminal with a conversation it can reopen is planned; the host
+// rechecks every one.
+import { describe, expect, test } from 'bun:test'
+
+import {
+  SLEEP_PLAN_BATCH,
+  isSleepCandidate,
+  planIdleSleep,
+  sleepCandidateFor,
+  type SleepPlanRun,
+  type SleepPlanSession,
+} from '../src/sleep/sleep-planner'
+
+const session = (id: string, more: Partial<SleepPlanSession> = {}): SleepPlanSession => ({
+  id,
+  state: 'active',
+  generation: 2,
+  hasActivity: true,
+  ...more,
+})
+const finished = (sessionId: string, more: Partial<SleepPlanRun> = {}): SleepPlanRun => ({
+  id: `run_${sessionId}`,
+  runtimeSessionId: sessionId,
+  state: 'awaiting_input',
+  version: 4,
+  terminalId: `term_${sessionId}`,
+  resumable: true,
+  ...more,
+})
+
+describe('idle sleep planner (adea#394)', () => {
+  test('a finished, resumable terminal agent is planned with its exact identity', () => {
+    expect(sleepCandidateFor(session('a'), [finished('a')])).toEqual({
+      runtimeSessionId: 'a',
+      generation: 2,
+      harnessRunId: 'run_a',
+      runVersion: 4,
+    })
+  })
+
+  test('working, waiting, second-agent, chat and non-resumable agents are never planned', () => {
+    const reasons = [
+      sleepCandidateFor(session('a'), [finished('a', { state: 'working' })]),
+      sleepCandidateFor(session('a'), [finished('a', { state: 'awaiting_approval' })]),
+      sleepCandidateFor(session('a'), [finished('a', { pendingApprovals: 1 })]),
+      sleepCandidateFor(session('a'), [
+        finished('a'),
+        finished('a', { id: 'two', alongside: true }),
+      ]),
+      sleepCandidateFor(session('a'), [finished('a', { terminalId: undefined })]),
+      sleepCandidateFor(session('a'), [finished('a', { resumable: false })]),
+      sleepCandidateFor(session('a'), []),
+      sleepCandidateFor(session('a', { hasActivity: false }), [finished('a')]),
+      sleepCandidateFor(session('a', { sleeping: true }), [finished('a')]),
+      sleepCandidateFor(session('a', { state: 'archived' }), [finished('a')]),
+    ]
+    for (const reason of reasons) expect(isSleepCandidate(reason)).toBe(false)
+  })
+
+  test('shown and in-flight sessions are skipped, and a pass is bounded', () => {
+    const ids = Array.from({ length: SLEEP_PLAN_BATCH + 3 }, (_, index) => `s${index}`)
+    const planned = planIdleSleep({
+      sessions: ids.map((id) => session(id)),
+      runs: ids.map((id) => finished(id)),
+      shownSessionIds: new Set(['s0']),
+      inFlight: new Set(['s1']),
+    })
+    expect(planned).toHaveLength(SLEEP_PLAN_BATCH)
+    expect(planned.map((candidate) => candidate.runtimeSessionId)).not.toContain('s0')
+    expect(planned.map((candidate) => candidate.runtimeSessionId)).not.toContain('s1')
+  })
+})

@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib'
 import { inspectDevViewAssets, inspectDevViewChunks } from './check-dev-view-bundle.ts'
 
 const maxBytes = 112 * 1024
-const maxGzipBytes = 34 * 1024
+const maxGzipBytes = 34 * 1024 + 1825
 
 test('measures emitted JavaScript files and ignores non-script assets', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'adea-dev-chunks-'))

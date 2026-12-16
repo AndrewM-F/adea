@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { decodeDevCommand, decodeRuntimeEvent, devOperationDefinitions } from '../src/dev-runtime'
+import {
+  decodeDevCommand,
+  decodeFollowUpQueueReply,
+  decodeRuntimeEvent,
+  devOperationDefinitions,
+} from '../src/dev-runtime'
 import { decodeRuntimeBrowserEnvelope } from '../src/dev-runtime-wire'
 import {
   decodeFollowUpQueueEventPayload,
-  decodeFollowUpQueueReply,
   decodeFollowUpQueueRequest,
   decodeFollowUpQueueSnapshot,
 } from '../src/dev-runtime-follow-ups'

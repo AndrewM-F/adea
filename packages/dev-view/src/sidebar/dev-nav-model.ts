@@ -130,6 +130,12 @@ type DevNavSession = Readonly<{
   executionMode?: ExecutionMode
   /** Fixture-only presentation state; production reads harness runs instead. */
   badges?: DevSessionBadgeState
+  /** The session is asleep (`RuntimeSession.sleep`, adea#394). */
+  sleep?: Readonly<{
+    reason: 'idle' | 'manual'
+    sleptAt: string
+    wakeFailure?: Readonly<{ code: string; message: string }>
+  }>
 }>
 
 /** One local repository binding (or fixture project) with its sessions. */
@@ -156,7 +162,13 @@ export type DevNavBinding = Readonly<{
 
 /** A run as leaf status reads it; `startedAt` orders a session's runs when the host gives it. */
 export type DevNavRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'> &
-  Partial<Pick<HarnessRun, 'startedAt'>>
+  Partial<Pick<HarnessRun, 'startedAt' | 'id' | 'version' | 'terminalId' | 'alongside'>> &
+  Readonly<{
+    /** The harness recorded its own conversation id, so a sleeping session can reopen it. */
+    resumable?: boolean
+    /** How many permission requests the run holds open. */
+    pendingApprovals?: number
+  }>
 
 export type DevNavMachineConnection = 'connected' | 'connecting' | 'needs_login' | 'unreachable'
 
@@ -518,6 +530,9 @@ function leafStatus(
   if (activity !== 'idle')
     return need ? { status: activity, statusDetail: leafNeedDetail[need] } : { status: activity }
   if (taskId && taskStates?.get(taskId) === 'in_review') return { status: 'in_review' }
+  // Every session of the row is asleep: opening it wakes its agent (adea#394).
+  if (sessions.length > 0 && sessions.every((session) => session.sleep !== undefined))
+    return { status: 'sleeping' }
   return { status: 'idle' }
 }
 

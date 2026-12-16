@@ -90,6 +90,15 @@ export type DevWorkspaceProjection = Readonly<{
       hasActivity?: boolean
       /** How the session runs, as the host recorded it (`RuntimeSession.executionMode`). */
       executionMode?: ExecutionMode
+      /**
+       * The session is asleep (`RuntimeSession.sleep`, adea#394): its agent's terminal ended and
+       * opening the session reopens the conversation. `wakeFailure` is why the last wake failed.
+       */
+      sleep?: Readonly<{
+        reason: 'idle' | 'manual'
+        sleptAt: string
+        wakeFailure?: Readonly<{ code: string; message: string }>
+      }>
     }>[]
   }>[]
 }>

@@ -130,6 +130,7 @@ import { createRunHistoryStore, type RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES, RUN_TERMINAL_STATES, canTransitionRun, runEventKind } from './status'
 import { summarizeWorkspaceRuns } from './workspace-summary'
 import { registerFollowUpQueue } from './follow-up-register'
+import { SESSION_SLEEPING, sessionSleepRefusal } from './session-sleep'
 import type { FollowUpAttachmentReader } from './follow-ups'
 
 export type HarnessRuntimeInput = {
@@ -278,6 +279,15 @@ export type HarnessRuntimeInput = {
    * app quit took its exit with it), and one whose terminal outlived the app is observed again.
    */
   terminalCensus?: () => Promise<readonly Readonly<{ terminalId: string; generation: number }>[]>
+  /**
+   * Session sleep (adea#394): ends the terminals a sleeping session's agent ran in, through the
+   * terminal runtime (the register never signals a process itself). Absent, sleep is unavailable.
+   */
+  endHarnessTerminals?: (terminalIds: readonly string[], reason: string) => Promise<void>
+  /** When a person last typed a line into one of the session's terminals (epoch ms). */
+  lastSessionInputAt?: (runtimeSessionId: string) => number | undefined
+  /** How many viewers on other machines have the session's terminals open now. */
+  externalSessionViewers?: (runtimeSessionId: string) => number
   /**
    * ADR 0012 workspace memory: compiles the bounded launch preamble for ONE
    * workspace's active entries (undefined when injection is off or there is
@@ -3425,6 +3435,91 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       })
       return run
     },
+    // Session sleep (adea#394): recheck on the host's own records, then commit in the same tick.
+    'dev.session.sleep': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.session.sleep'].request(command.body)
+      const session = resolveSessionOrThrow(body.runtimeSessionId as string)
+      requireSessionResource(command, session)
+      if (!input.endHarnessTerminals)
+        throw devError('capability_unavailable', 'sessions cannot sleep on this host')
+      const run = runs.get(body.harnessRunId as string)
+      const refusal = sessionSleepRefusal({
+        session,
+        run,
+        expected: {
+          generation: body.expectedGeneration as number,
+          harnessRunId: body.harnessRunId as string,
+          runVersion: body.expectedRunVersion as number,
+        },
+        reason: body.reason as 'idle' | 'manual',
+        ...(typeof body.idleAfterMs === 'number' ? { idleAfterMs: body.idleAfterMs } : {}),
+        now: now(),
+        lastActivityAt: run ? lastRunActivity(run, session.id) : undefined,
+        otherActiveRuns: runs
+          .list()
+          .filter(
+            (other) =>
+              other.runtimeSessionId === session.id &&
+              other.id !== run?.id &&
+              RUN_ACTIVE_STATES.includes(other.state)
+          ).length,
+        terminalAlive:
+          run?.terminalId === undefined
+            ? undefined
+            : input.terminalAlive?.(run.terminalId, run.terminalGeneration),
+        terminalStatus:
+          run?.terminalId === undefined
+            ? undefined
+            : input.readTerminalStatus?.(run.terminalId)?.status.state,
+        externalViewers: input.externalSessionViewers?.(session.id) ?? 0,
+        structuredLaneOpen: lane.readyFor(session.id) !== undefined,
+        resumable: run !== undefined && canReopenInTerminal(run),
+      })
+      if (refusal || !run?.terminalId) {
+        throw devError(
+          refusal?.code ?? 'invalid_state',
+          refusal?.message ?? 'the session cannot sleep'
+        )
+      }
+      // Commit with no await since the recheck: the run ends as cancelled with the sleep as its
+      // reason (so neither the kill's exit nor the start-up reconcile calls it disconnected), the
+      // session records what to reopen, and only then is the agent's own terminal ended.
+      const terminalId = run.terminalId
+      endTerminalRuns(new Set([terminalId]), SESSION_SLEEPING)
+      const current = input.resolveSession(session.id) ?? session
+      const asleep: RuntimeSession = {
+        ...current,
+        sleep: {
+          harnessRunId: run.id,
+          sleptAt: iso(),
+          reason: body.reason as 'idle' | 'manual',
+        },
+        version: current.version + 1,
+      }
+      input.persistSession(asleep)
+      publish('session.sleep', { runtimeSessionId: session.id, harnessRunId: run.id })
+      await input.endHarnessTerminals([terminalId], SESSION_SLEEPING)
+      return asleep
+    },
+    // Wake (adea#394): the slept run's conversation reopens in a new terminal, with the same
+    // harness, profile, model and level. A refusal keeps the session asleep and records why, so
+    // the person is offered a fresh conversation or the history instead of an empty thread.
+    'dev.session.wake': (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.session.wake'].request(command.body)
+      const session = resolveSessionOrThrow(body.runtimeSessionId as string)
+      requireSessionResource(command, session)
+      requireGeneration(command, session)
+      // Two windows opening the same sleeping session wake it once.
+      const inFlight = waking.get(session.id)
+      if (inFlight) return inFlight
+      const waked = wakeSession(session, body.fresh === true).finally(() =>
+        waking.delete(session.id)
+      )
+      waking.set(session.id, waked)
+      return waked
+    },
     'dev.session.answerHarnessApproval': (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.session.answerHarnessApproval'].request(command.body)
@@ -3628,6 +3723,79 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
   const reconciled = reconcileTerminalRuns()
+
+  /** The newest of a run's last status change and the last line typed into its session. */
+  function lastRunActivity(run: HarnessRun, runtimeSessionId: string): number | undefined {
+    const changed = runs.transitions(run.id).at(-1)?.observedAt ?? run.startedAt
+    const times = [
+      changed === undefined ? undefined : Date.parse(changed),
+      input.lastSessionInputAt?.(runtimeSessionId),
+    ].filter((time): time is number => time !== undefined && Number.isFinite(time))
+    return times.length === 0 ? undefined : Math.max(...times)
+  }
+
+  /** Whether the run's harness can reopen its conversation in a new terminal. */
+  function canReopenInTerminal(run: HarnessRun): boolean {
+    const installation = resolveInstallation(run.installationId)?.installation
+    if (!installation?.family) return false
+    return (
+      installation.capabilities.includes('resume') &&
+      resumesHarnessConversation(installation.family) &&
+      run.nativeConversationId !== undefined &&
+      isHarnessConversationId(run.nativeConversationId)
+    )
+  }
+
+  const waking = new Map<string, Promise<HarnessRun>>()
+
+  async function wakeSession(session: RuntimeSession, fresh: boolean): Promise<HarnessRun> {
+    const sleep = session.sleep
+    if (!sleep) throw devError('invalid_state', 'the session is not asleep')
+    const prior = runs.get(sleep.harnessRunId)
+    const settle = (patch: Pick<RuntimeSession, 'sleep'>) => {
+      const current = input.resolveSession(session.id)
+      if (!current?.sleep) return
+      const { sleep: _asleep, ...awake } = current
+      input.persistSession({
+        ...awake,
+        ...(patch.sleep ? { sleep: patch.sleep } : {}),
+        version: current.version + 1,
+      })
+    }
+    try {
+      if (!prior) throw devError('not_found', 'the agent run the session slept on is gone')
+      requireLaunchableSession(session)
+      const run = await launchRun({
+        session,
+        installationId: prior.installationId,
+        agentProfileId: prior.agentProfile.id,
+        agentProfileVersion: prior.agentProfile.version,
+        ...(prior.modelId !== undefined ? { modelId: prior.modelId } : {}),
+        ...(prior.effort !== undefined ? { effort: prior.effort } : {}),
+        attachTerminal: true,
+        ...(fresh ? {} : { resumeFromHarnessRunId: prior.id }),
+      })
+      settle({})
+      publish('session.wake', { runtimeSessionId: session.id, harnessRunId: run.id, fresh })
+      return run
+    } catch (error) {
+      const failure = error as Partial<DevError>
+      settle({
+        sleep: {
+          ...sleep,
+          wakeFailure: {
+            at: iso(),
+            code: typeof failure.code === 'string' ? failure.code : 'unavailable',
+            message: (typeof failure.message === 'string' && failure.message
+              ? failure.message
+              : 'the agent did not start'
+            ).slice(0, 1024),
+          },
+        },
+      })
+      throw error
+    }
+  }
 
   function endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void {
     for (const run of runs.list()) {

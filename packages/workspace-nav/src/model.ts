@@ -13,9 +13,16 @@ import {
  */
 
 /** What a leaf needs from the user, in precedence order (first wins). */
-export type LeafStatus = 'needs_you' | 'running' | 'in_review' | 'idle'
+/** `sleeping`: the leaf's sessions are asleep (adea#394); opening one wakes its agent. */
+export type LeafStatus = 'needs_you' | 'running' | 'in_review' | 'idle' | 'sleeping'
 
-export const leafStatusOrder: readonly LeafStatus[] = ['needs_you', 'running', 'in_review', 'idle']
+export const leafStatusOrder: readonly LeafStatus[] = [
+  'needs_you',
+  'running',
+  'in_review',
+  'idle',
+  'sleeping',
+]
 
 /** The words a status is announced and labelled with; colour is never the only signal. */
 export const leafStatusLabel: Readonly<Record<LeafStatus, string>> = {
@@ -23,6 +30,7 @@ export const leafStatusLabel: Readonly<Record<LeafStatus, string>> = {
   running: 'Running',
   in_review: 'In review',
   idle: 'Idle',
+  sleeping: 'Sleeping',
 }
 
 export type LeafKind = 'checkout' | 'worktree' | 'task'

@@ -176,7 +176,9 @@ function requireValidArgv(argv: ReadonlyArray<string>): void {
 
 const BASE_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'SHELL', 'USER'] as const
 
-function stepEnv(allowlist: ReadonlyArray<string>): Record<string, string> {
+/** The environment a step (or an approved project action) runs with: the base keys plus the
+ *  approved allowlist, with values from this machine at run time. */
+export function stepEnv(allowlist: ReadonlyArray<string>): Record<string, string> {
   const env: Record<string, string> = {
     ...windowsSystemEnv(),
     PATH: childEnvPath(),

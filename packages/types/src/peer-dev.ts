@@ -124,6 +124,9 @@ export const PEER_DEV_OPERATIONS = {
   'dev.session.launchDefault': 'operate',
   'dev.session.launchHarness': 'operate',
   'dev.session.resumeHarness': 'operate',
+  // A session on another machine sleeps and wakes there (adea#394).
+  'dev.session.sleep': 'operate',
+  'dev.session.wake': 'operate',
   'dev.sandbox.status': 'operate',
   'dev.sandbox.restart': 'operate',
   'dev.sandbox.saveFile': 'operate',

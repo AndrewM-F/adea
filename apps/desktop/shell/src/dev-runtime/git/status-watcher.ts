@@ -138,10 +138,12 @@ function ignoreAnswersChanged(segments: readonly string[]): boolean {
 
 /**
  * ADEA's own folder in a project: `<project>/.adea/worktrees` holds the session worktrees (Worktree
- * location › In the project) and ADEA lists `/.adea/` in the repository's `info/exclude`, so git
- * calls the whole folder ignored. A change to the folder's own entries (the worktrees folder, a
- * worktree made, moved into place or removed) still invalidates, so the Files tree re-lists it;
- * the churn inside a worktree's checkout is dropped like any other ignored directory's.
+ * location › In the project) and ADEA lists `/.adea/worktrees/` (older projects: `/.adea/`) in the
+ * repository's `info/exclude`. `.adea/` itself may hold the repository's tracked configuration
+ * (`.adea/actions.json`), so git is asked about `.adea/worktrees`, not the whole folder. A change to
+ * the folder's own entries (the worktrees folder, a worktree made, moved into place or removed)
+ * still invalidates, so the Files tree re-lists it; the churn inside a worktree's checkout is
+ * dropped like any other ignored directory's.
  */
 const ADEA_FOLDER = '.adea'
 /** `.adea`, `.adea/worktrees`, `.adea/worktrees/<name>`: the entries Files shows of the folder. */
@@ -152,11 +154,13 @@ function adeaFolderEntry(segments: readonly string[]): boolean {
 }
 
 /** The top-level directory an event sits under: the one directory whose ignore answer can drop it,
- *  whatever its name, so gitignored churn anywhere at the top is dropped. Nested directories get no
- *  name-based exemption, git's own `.git` is never one, and a file at the top has no directory to ask. */
+ *  whatever its name, so gitignored churn anywhere at the top is dropped (`.adea/worktrees` stands
+ *  for its own top level, see above). Other nested directories get no name-based exemption, git's own `.git` is never one, and a file at the top has no directory to ask. */
 function topLevelDirectory(segments: readonly string[]): string | undefined {
   const first = segments[0]
   if (segments.length < 2 || first === undefined || first === '.git') return undefined
+  if (first === ADEA_FOLDER && segments[1] === 'worktrees' && segments.length > 2)
+    return `${ADEA_FOLDER}/worktrees`
   return first
 }
 

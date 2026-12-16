@@ -15,6 +15,7 @@
 // and a click starts a new session there. Its close button becomes a trash can, shown at all
 // times, that deletes the worktree, and its menu gets Delete worktree. Right-clicking a tab opens its menu and keeps the
 // hover card shut until the pointer leaves the tab.
+// A sleeping session (adea#394) shows a moon; its menu offers Wake, an idle one's offers Sleep.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 import {
@@ -34,7 +35,7 @@ import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Pencil, Plus, Trash2, X } from '@lucide/solid'
+import { Moon, Pencil, Plus, Sun, Trash2, X } from '@lucide/solid'
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -66,6 +67,11 @@ export type DevSessionTab = Readonly<{
    * in the worktree, and its trash can deletes the worktree.
    */
   closed?: boolean
+  /**
+   * The session can be put to sleep now (adea#394): its agent finished in a terminal and can
+   * reopen its conversation. Its menu offers Sleep.
+   */
+  sleepable?: boolean
 }>
 
 export type DevSessionTabPane = Readonly<{
@@ -102,6 +108,10 @@ export type DevSessionTabsProps = Readonly<{
   onDeleteWorktree?: (id: string) => void
   /** Opens the rename dialog for the session; absent where sessions cannot be renamed. */
   onRename?: (id: string) => void
+  /** Puts a sleepable session to sleep (its menu's Sleep); absent where sessions cannot sleep. */
+  onSleep?: (id: string) => void
+  /** Wakes a sleeping session (its menu's Wake). */
+  onWake?: (id: string) => void
   /** Absent while no session can start (no runtime, or the project has no repository). */
   onNew?: () => void
   /** The project's folders, the one New session starts in checked; two or more show the picker. */
@@ -285,6 +295,9 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                           <Show when={tab().status === 'in_review' && !tab().closed}>
                             <LeafStatusIcon status="in_review" class="size-3.5" />
                           </Show>
+                          <Show when={tab().status === 'sleeping' && !tab().closed}>
+                            <LeafStatusIcon status="sleeping" class="size-3.5" />
+                          </Show>
                           <span data-dev-session-tab-label="">{tab().label}</span>
                           <Show when={tab().closed}>
                             <span class="sr-only">Worktree kept</span>
@@ -305,6 +318,28 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                             <ContextMenuItem onSelect={() => rename()(tab().id)}>
                               <Pencil aria-hidden="true" />
                               Rename
+                            </ContextMenuItem>
+                          )}
+                        </Show>
+                        <Show when={tab().sleepable && !tab().closed && props.onSleep}>
+                          {(sleep) => (
+                            <ContextMenuItem
+                              data-dev-session-tab-sleep-item=""
+                              onSelect={() => sleep()(tab().id)}
+                            >
+                              <Moon aria-hidden="true" />
+                              Sleep
+                            </ContextMenuItem>
+                          )}
+                        </Show>
+                        <Show when={tab().status === 'sleeping' && !tab().closed && props.onWake}>
+                          {(wake) => (
+                            <ContextMenuItem
+                              data-dev-session-tab-wake-item=""
+                              onSelect={() => wake()(tab().id)}
+                            >
+                              <Sun aria-hidden="true" />
+                              Wake
                             </ContextMenuItem>
                           )}
                         </Show>
@@ -457,6 +492,7 @@ function leafStatusText(tab: DevSessionTab): string {
   if (tab.status === 'needs_you') return tab.detail ? `Needs you: ${tab.detail}` : 'Needs you'
   if (tab.status === 'running') return 'Running'
   if (tab.status === 'in_review') return 'In review'
+  if (tab.status === 'sleeping') return 'Sleeping. Open it to wake its agent.'
   return 'Idle'
 }
 

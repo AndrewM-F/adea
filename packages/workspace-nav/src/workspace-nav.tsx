@@ -66,7 +66,13 @@ export type WorkspaceNavProps = {
   /** An item of a project row's ⋯ menu (`adapter.projectRowMenu`); also its right-click menu. */
   onProjectMenuAction?: (id: NavMenuItemId, project: NavProject, choice?: string) => void
   onCreateLeaf?: (project: NavProject) => void
-  onLeafMenuAction?: (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => void
+  /** `choice` is the value of the submenu entry picked, for an item with choices. */
+  onLeafMenuAction?: (
+    id: NavMenuItemId,
+    leaf: NavLeaf,
+    project: NavProject,
+    choice?: string
+  ) => void
   /** Hover or focus on a leaf, for prefetching what selecting it shows. */
   onLeafIntent?: (leaf: NavLeaf) => void
   /** Controlled collapsed projects of the selected workspace. */

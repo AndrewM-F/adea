@@ -1,0 +1,331 @@
+// Evidence-based line attribution in the Source Control diff (#405): a line is the agent's only
+// when an authoritative ACP edit of that file recorded its exact text, yours only when an Adea
+// editor save recorded it, and unknown otherwise; later evidence wins; other files, hints and
+// terminal guesses never count. The DOM is registered before the components load because
+// Solid's browser build decides what it is when imported.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import type { DevRuntimeService } from '../src/platform'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { SourceControlPane } = await import('../src/source-control/source-control-pane')
+const model = await import('../src/source-control/attribution-model')
+const { loadAgentEvidence } = await import('../src/source-control/attribution-evidence')
+const { until } = await import('./until')
+
+const digest = (line: string) =>
+  createHash('sha256').update(line, 'utf8').digest('hex').slice(0, 16)
+const scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+
+let seq = 0
+function filesChanged(
+  files: readonly { path: string; lines: readonly string[] }[],
+  patch: Partial<RuntimeEvent> = {}
+): RuntimeEvent {
+  seq += 1
+  return {
+    schemaVersion: 1,
+    eventId: `event-${seq}`,
+    runtimeSessionId: 's1',
+    harnessRunId: 'run-1',
+    generation: 2,
+    seq: String(seq),
+    occurredAt: '2026-12-15T10:00:00.000Z',
+    receivedAt: '2026-12-15T10:00:00.000Z',
+    source: 'acp',
+    sourceEventId: `source-${seq}`,
+    confidence: 'authoritative',
+    classification: 'workspace_private',
+    kind: 'files.changed',
+    payload: {
+      schemaVersion: 1,
+      changeSetId: `acp-diff-${seq}`,
+      files: files.map((file) => ({
+        path: file.path,
+        change: 'modified',
+        addedLineDigests: file.lines.map(digest).join(''),
+      })),
+    },
+    ...patch,
+  }
+}
+
+describe('the evidence rules', () => {
+  test('agent evidence is authoritative ACP file evidence only', () => {
+    const own = filesChanged([{ path: 'src/app.ts', lines: ['  run(2)'] }])
+    const hint = filesChanged([{ path: 'src/app.ts', lines: ['  run(2)'] }], {
+      confidence: 'untrusted_hint',
+    })
+    const terminal = filesChanged([{ path: 'src/app.ts', lines: ['  run(2)'] }], {
+      source: 'terminal_fallback',
+    })
+    const evidence = model.evidenceFromEvents([own, hint, terminal])
+    expect(evidence).toHaveLength(1)
+    expect(evidence[0]).toMatchObject({
+      runtimeSessionId: 's1',
+      harnessRunId: 'run-1',
+      path: 'src/app.ts',
+    })
+  })
+
+  test('a line is attributed only to evidence for its own file, and later evidence wins', () => {
+    const agent = model.evidenceFromEvents([
+      filesChanged([{ path: 'src/app.ts', lines: ['  run(2)', '  shared()'] }]),
+      filesChanged([{ path: 'src/other.ts', lines: ['  other()'] }], { runtimeSessionId: 's2' }),
+    ])
+    const human = [
+      {
+        path: 'src/app.ts',
+        at: '2026-12-15T11:00:00.000Z',
+        digests: new Set([digest('  shared()')]),
+      },
+    ]
+    const line = (text: string, paths = ['src/app.ts']) =>
+      model.attributeLine({ text, digest: digest(text), paths, agent, human })
+    expect(line('  run(2)')).toEqual({ kind: 'agent', sessions: ['s1'], runs: ['run-1'] })
+    // The person saved the same text later: theirs.
+    expect(line('  shared()')).toEqual({ kind: 'human' })
+    // Another file's evidence never applies, but a rename's old path does.
+    expect(line('  other()')).toEqual({ kind: 'unknown', why: 'no_evidence' })
+    expect(line('  other()', ['src/renamed.ts', 'src/other.ts'])).toMatchObject({
+      kind: 'agent',
+      sessions: ['s2'],
+    })
+    // An edited line, or one too common to tell apart, stays unknown.
+    expect(line('  run(3)')).toEqual({ kind: 'unknown', why: 'no_evidence' })
+    expect(line('  }')).toEqual({ kind: 'unknown', why: 'too_common' })
+    expect(model.attributionLabel(line('  run(2)'), () => 'Fix login')).toBe(
+      'Written by the agent in Fix login'
+    )
+  })
+
+  test('WebCrypto digests match the host digests', async () => {
+    expect(await model.lineDigest('  run(2)  ')).toBe(digest('  run(2)'))
+  })
+
+  test('editor saves record only the lines they added, bounded and expiring', async () => {
+    const map = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => void map.set(key, value),
+    }
+    const key = model.humanLedgerKey(scope, 'wt-a')
+    const now = new Date('2026-12-15T12:00:00.000Z')
+    expect(
+      await model.recordEditorSave({
+        storage,
+        key,
+        path: 'a.ts',
+        before: 'keep()\n',
+        after: 'keep()\n',
+        now,
+      })
+    ).toBe(false)
+    expect(
+      await model.recordEditorSave({
+        storage,
+        key,
+        path: 'a.ts',
+        before: 'keep()\n',
+        after: 'keep()\nmine()\n',
+        now,
+      })
+    ).toBe(true)
+    const evidence = model.loadHumanEvidence(storage, key, now)
+    expect(evidence).toHaveLength(1)
+    expect([...evidence[0]!.digests]).toEqual([digest('mine()')])
+    expect(
+      model.loadHumanEvidence(storage, key, new Date(now.getTime() + model.HUMAN_LEDGER_TTL_MS + 1))
+    ).toEqual([])
+    map.set(key, '{broken')
+    expect(model.loadHumanEvidence(storage, key, now)).toEqual([])
+  })
+})
+
+const rootIdentity = { mtimeNs: '1', size: '1' }
+const path = (relativePath: string) => ({ worktreeId: 'wt-a', rootIdentity, relativePath })
+const HUNKS = [
+  {
+    path: path('src/app.ts'),
+    oldStart: 10,
+    oldLines: 3,
+    newStart: 10,
+    newLines: 5,
+    lines: [
+      { kind: 'context', text: 'function main() {' },
+      { kind: 'delete', text: '  run(1)' },
+      { kind: 'add', text: '  run(2)' },
+      { kind: 'add', text: '  log("done")' },
+      { kind: 'add', text: '  exit(0)' },
+      { kind: 'context', text: '}' },
+    ],
+  },
+  {
+    path: path('src/app.ts'),
+    oldStart: 40,
+    oldLines: 1,
+    newStart: 42,
+    newLines: 2,
+    lines: [
+      { kind: 'context', text: 'export {}' },
+      { kind: 'add', text: '// written in a terminal' },
+    ],
+  },
+]
+
+type Command = { operation: string; body: Record<string, unknown> }
+const ok = (value: unknown) => ({ ok: true, value })
+
+function fakeRuntime(history: (sessionId: string) => readonly RuntimeEvent[] | undefined) {
+  const calls: Command[] = []
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => scope,
+    execute: async (command: Command) => {
+      calls.push(command)
+      const body = command.body
+      if (command.operation === 'dev.worktree.list')
+        return ok({
+          items: [{ id: 'wt-a', generation: 1, lifecycle: 'ready', archived: false, rootIdentity }],
+        })
+      if (command.operation === 'dev.git.status')
+        return ok({
+          worktreeId: 'wt-a',
+          headRef: 'feat',
+          headSha: 'a'.repeat(40),
+          indexSha: 'b'.repeat(40),
+          entries: [{ path: path('src/app.ts'), staged: '.', unstaged: 'M', untracked: false }],
+        })
+      if (command.operation === 'dev.git.history') return ok({ items: [] })
+      if (command.operation === 'dev.git.diff')
+        return ok({ items: body.mode === 'worktree' ? HUNKS : [] })
+      if (command.operation === 'dev.session.history') {
+        const items = history(body.runtimeSessionId as string)
+        if (!items)
+          return { ok: false, error: { code: 'not_found', retryable: false, message: 'gone' } }
+        // A page of the whole retained history: its items run up to its exclusive boundary.
+        const numbers = items.map((item) => Number(item.seq))
+        const last = numbers.length > 0 ? Math.max(...numbers) : 0
+        return ok({
+          runtimeSessionId: body.runtimeSessionId,
+          generation: body.expectedGeneration,
+          beforeSequence: String(last + 1),
+          retainedFromSequence: numbers.length > 0 ? String(Math.min(...numbers)) : null,
+          retainedThroughSequence: numbers.length > 0 ? String(last) : null,
+          historyStart: numbers.length > 0 ? 'retention_boundary' : 'generation_start',
+          items,
+        })
+      }
+      return { ok: false, error: { code: 'unsupported', message: command.operation } }
+    },
+  } as unknown as DevRuntimeService
+  return { runtime, calls }
+}
+
+const disposers: Array<() => void> = []
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+  localStorage.clear()
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+describe('the Source Control diff shows recorded origins', () => {
+  test('agent, your edit and unknown lines; a filter; a link to the session', async () => {
+    const opened: string[] = []
+    const { runtime, calls } = fakeRuntime((id) =>
+      id === 's1'
+        ? [filesChanged([{ path: 'src/app.ts', lines: ['  run(2)', '  log("done")'] }])]
+        : undefined
+    )
+    // The person saved `log("done")` in Adea's editor after the agent wrote it.
+    await model.recordEditorSave({
+      storage: localStorage,
+      key: model.humanLedgerKey(scope, 'wt-a'),
+      path: 'src/app.ts',
+      before: '',
+      after: '  log("done")\n',
+      now: new Date('2026-12-15T11:00:00.000Z'),
+    })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(
+        () => (
+          <SourceControlPane
+            runtime={runtime}
+            worktreeId="wt-a"
+            reviewSessions={[
+              {
+                id: 's1',
+                title: 'Fix login',
+                generation: 2,
+                state: 'completed',
+                worktreeId: 'wt-a',
+              },
+              // A session on another worktree is never read.
+              { id: 's9', title: 'Elsewhere', generation: 1, state: 'active', worktreeId: 'wt-b' },
+              // One whose history cannot be read contributes nothing.
+              { id: 's3', title: 'Gone', generation: 1, state: 'active', worktreeId: 'wt-a' },
+            ]}
+            onOpenSession={(id) => opened.push(id)}
+          />
+        ),
+        container
+      )
+    )
+    await until(() => container.querySelector('[data-sc-row]') !== null, 'the changed file')
+    container.querySelector<HTMLButtonElement>('[data-sc-row]')!.click()
+    const line = (text: string) =>
+      [...container.querySelectorAll<HTMLElement>('[data-review-line]')].find((element) =>
+        element.textContent?.endsWith(text)
+      )
+    await until(() => line('+  run(2)')?.dataset.attribution === 'agent', 'the agent line')
+    expect(line('+  log("done")')?.dataset.attribution).toBe('human')
+    expect(line('+  exit(0)')?.dataset.attribution).toBe('unknown')
+    expect(line('+// written in a terminal')?.dataset.attribution).toBe('unknown')
+    expect(line(' function main() {')?.dataset.attribution).toBeUndefined()
+    expect(line('+  run(2)')?.textContent).toContain('Agent (Fix login): ')
+    const reads = calls.filter((call) => call.operation === 'dev.session.history')
+    expect(reads.map((call) => call.body.runtimeSessionId).toSorted()).toEqual(['s1', 's3'])
+    expect(container.textContent).toContain('Some session history was not read')
+
+    // Filtering to agent lines hides the hunk that has none.
+    const select = container.querySelector<HTMLSelectElement>(
+      '[aria-label="Show lines by origin"]'
+    )!
+    select.value = 'agent'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    const hunks = () => [...container.querySelectorAll<HTMLElement>('.dev-sc__diff-hunk')]
+    await until(() => hunks()[1]?.hidden === true, 'the hunk without agent lines to hide')
+    expect(hunks()[0]?.hidden).toBe(false)
+
+    const link = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Fix login · 1 line'
+    )!
+    link.click()
+    expect(opened).toEqual(['s1'])
+  })
+
+  test('the evidence read is bounded to the worktree sessions it is given', async () => {
+    const { runtime, calls } = fakeRuntime(() => [])
+    const sessions = Array.from({ length: 10 }, (_, index) => ({
+      runtimeSessionId: `s${index}`,
+      generation: 1,
+    }))
+    const read = await loadAgentEvidence({ service: runtime, scope, sessions })
+    expect(read.partial).toBe(true)
+    expect(calls.filter((call) => call.operation === 'dev.session.history')).toHaveLength(8)
+  })
+})

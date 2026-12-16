@@ -251,6 +251,12 @@
       "development": "./src/session-surface.ts",
       "import": "./dist/session-surface.js"
     },
+    "./sleep-preference": {
+      "types": "./dist/sleep/sleep-preference.d.ts",
+      "solid": "./src/sleep/sleep-preference.ts",
+      "development": "./src/sleep/sleep-preference.ts",
+      "import": "./dist/sleep/sleep-preference.js"
+    },
     "./archived-sessions": {
       "types": "./dist/archived-sessions.d.ts",
       "solid": "./src/archived-sessions.ts",
