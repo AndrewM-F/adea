@@ -1,8 +1,7 @@
 // `adea serve --listen`'s side of direct pairing: the listener, the one-time codes `adea pair`
-// asks for, and the direct keyring's approvals and revocations. It works only while the machine
-// serves its device-local pairing (no account, no chosen workspace). A signed-in machine is
-// reachable through Adea's relay and keeps its keyring there, so the listener then answers 503 and
-// pairs nothing.
+// asks for, and the direct keyring's approvals and revocations. The direct keyring always belongs
+// to the device-local pairing. An explicitly enabled headless Dev Runtime can use that pairing
+// while the Pi host serves a separate account workspace.
 //
 // `adea pair` and serve meet through two owner-only files (state.ts): the request id `adea pair`
 // writes, and the code serve answers it with, which `adea pair` removes as it shows it. The code is
@@ -96,6 +95,8 @@ export type DirectServiceOptions = Readonly<{
   scope: DirectListenScope
   /** The running Pi host, whichever pairing it serves. */
   host: () => PiDeviceLocalHost | undefined
+  /** A device-local identity for the headless Dev Runtime, independent of the Pi host. */
+  devPairing?: Pick<PiDeviceLocalHost, 'pairing' | 'identity'>
   log: (line: string) => void
   port?: number
   /** This machine's grants; the data directory's store when not named. */
@@ -135,8 +136,9 @@ export function startDirectService(options: DirectServiceOptions): DirectService
     const host = options.host()
     return host && isDeviceLocalPairing(host.pairing) ? host : undefined
   }
+  const directIdentity = () => localHost() ?? options.devPairing
   const keyringInput = (): DirectKeyringInput | undefined => {
-    const host = localHost()
+    const host = directIdentity()
     return host
       ? {
           pairing: host.pairing,
@@ -147,7 +149,7 @@ export function startDirectService(options: DirectServiceOptions): DirectService
   }
   const required = () => {
     const input = keyringInput()
-    if (!input) throw new Error('this machine is not serving its device-local agent')
+    if (!input) throw new Error('this machine has no device-local pairing')
     return input
   }
   // Keyring changes run one at a time; a forward waits for the ones already queued.
@@ -320,7 +322,7 @@ export function startDirectService(options: DirectServiceOptions): DirectService
 
   const pairing = createDirectPairing({
     responder: () => {
-      const host = localHost()
+      const host = directIdentity()
       return host
         ? {
             workspaceId: host.pairing.controlPlaneWorkspaceId,
@@ -355,6 +357,7 @@ export function startDirectService(options: DirectServiceOptions): DirectService
     ...(options.port === undefined ? {} : { port: options.port }),
     pairing,
     host: localHost,
+    keyringAvailable: () => directIdentity() !== undefined,
     keyring: currentKeyring,
     // Rotating a version writes its state, so a read runs in the keyring queue, after any revocation.
     contentKeyWraps: (recipientKeyId) =>
@@ -402,8 +405,10 @@ export function startDirectService(options: DirectServiceOptions): DirectService
     const requestId = readDirectPairRequest(options.dataDir, DIRECT_PAIR_REQUEST_FRESH_MS)
     if (requestId && requestId !== answered) {
       answered = requestId
-      if (!localHost()) {
-        options.log('adea pair needs this machine to serve without an account; run adea logout')
+      if (!directIdentity()) {
+        options.log(
+          'Direct pairing needs a device-local Pi host or an enabled headless Dev Runtime.'
+        )
       } else {
         const { code, expiresAt } = pairing.issueCode(readDirectPairRequestGrant(options.dataDir))
         writeDirectPairCode(options.dataDir, {
@@ -468,7 +473,8 @@ export function startDirectService(options: DirectServiceOptions): DirectService
         access: session.access === 'view' ? ('content' as const) : ('commands' as const),
         approvedAt: session.approvedAt,
         ...(session.revokedAt === undefined ? {} : { revokedAt: session.revokedAt }),
-      }))
+      })),
+      'direct'
     )
   }
   const poll = () => {

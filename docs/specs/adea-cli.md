@@ -39,7 +39,7 @@ digest. The CLI never edits or forks it.
 | `adea workspace list`                               | Lists the workspaces the account belongs to (`GET /api/workspaces`).                                                                                                                                                                          |
 | `adea workspace use <id>`                           | Chooses the workspace this machine serves, only if the listing includes it.                                                                                                                                                                   |
 | `adea serve [--port <n>] [--name <label>]`          | Runs this machine's Pi agent until SIGINT or SIGTERM.                                                                                                                                                                                         |
-| `adea serve --listen[=lan\|all]`                    | Also accepts direct pairing with no account (see "Direct pairing").                                                                                                                                                                           |
+| `adea serve --listen[=lan\|all]`                    | Enables direct pairing for a device-local Pi host or an enabled headless Dev Runtime (see "Direct pairing").                                                                                                                                  |
 | `adea pair`                                         | Shows a one-time code a running `adea serve --listen` issued.                                                                                                                                                                                 |
 | `adea status [--json]`                              | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list.                                                                                                                                                                 |
 | `adea run "<prompt>" [--model <sel>]`               | Local check: runs one turn on this machine's Pi agent (see "Local turn check").                                                                                                                                                               |
@@ -82,7 +82,7 @@ terminals. The same flag is available on `adea service install --listen --dev-ru
 `--listen=lan` and `--listen=all` have the usual direct-listener meanings. The
 `--secret-store` setting applies to serve and Dev Runtime.
 
-The signed-out direct pairing route checks every request against the direct-pair grants.
+The direct pairing route checks every request against the direct-pair grants.
 It dispatches admitted requests in process through the same Dev Runtime and owner approval
 verifier as the desktop. The server's durable device-local Dev identity and state live
 under `<CLI data dir>/dev-host`. Herdr Core uses a session derived from that directory,
@@ -297,8 +297,9 @@ asked about again.
 
 ## Direct pairing
 
-For a machine with no account, `adea serve --listen` lets Adea Desktop pair with it over the
-network, without Adea. Nothing changes without the flag, and Adea Desktop never starts a
+With `adea serve --listen`, Adea Desktop can pair with the machine over the
+network. A signed-in server also needs `--dev-runtime` to accept direct Dev pairing.
+Nothing changes without the listener flag, and Adea Desktop never starts a
 listener on its own. In Adea Desktop, paste the `adea-pair:` line that `adea pair` prints into
 Add machine (Settings › Machines, or the Agents pane): the button turns to Pair, and the machine is
 listed with a link mark under SSH and direct (docs/specs/dev-runtime.md, "Directly paired
@@ -316,11 +317,10 @@ release, which Settings › Machines › Your machines shows as an `Adea Server 
   (never container bridges), and serve warns when a public address is bound too. Port 3290, or a
   free one when it is busy. Serve logs the bound routes at start and records them in `cli/serve-status.json`. A
   scope with no address on the machine stops serve with exit 1.
-- It serves only the device-local pairing (`pi-device/local-pairing.ts`). While the machine is
-  signed in to a workspace, no code is issued (the pairing routes answer 404) and the relay routes
-  answer 503: that machine is reachable through the relay and keeps its keyring there. Direct
-  sessions are then not listed by `adea sessions` and cannot be revoked until it is signed out
-  again, when they work again.
+- Direct pairing uses the device-local keyring (`pi-device/local-pairing.ts`). On a signed-in
+  server with `--dev-runtime`, direct grants reach the server's device-local Dev Runtime. The
+  account Pi host and its content keys remain accessible through the account relay and its separate
+  grants. The server lists direct and relay sessions together for `adea sessions revoke`.
 - Routes (`pi-device/direct-listener.ts`): `POST /v1/pair/hello`, `/v1/pair/share` and
   `/v1/pair/confirm` while a code is live; `GET /v1/relay/keyring`, the signed keyring (public keys
   only); `GET /v1/relay/content-keys/<session key id>`, that session's workspace content key wraps

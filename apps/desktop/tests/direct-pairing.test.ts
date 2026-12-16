@@ -642,12 +642,12 @@ describe('adea serve --listen', () => {
     expect(standIn.runs).toEqual(['GET /v1/x'])
   })
 
-  test('pairs nothing while the machine is signed in to a workspace', async () => {
+  test('a signed-in machine without headless Dev issues no direct pairing code', async () => {
     const { dataDir, log, started } = await service(false)
     const requestId = requestDirectPairCode(dataDir)
     await started.poll()
     expect(takeDirectPairCode(dataDir, requestId)).toBeUndefined()
-    expect(log.at(-1)).toContain('without an account')
+    expect(log.at(-1)).toContain('an enabled headless Dev Runtime')
     const at = await fetch(`http://${started.routes[0]}/v1/relay/envelopes`, {
       method: 'POST',
       body: '{}',

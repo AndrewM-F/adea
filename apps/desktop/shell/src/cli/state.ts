@@ -457,8 +457,8 @@ export type ApprovedRelaySession = Readonly<{
   revokedAt?: string
 }>
 
-function relaySessionsPath(dataDir: string): string {
-  return join(dataDir, 'cli', 'relay-sessions.json')
+function relaySessionsPath(dataDir: string, route: 'account' | 'direct'): string {
+  return join(dataDir, 'cli', route === 'direct' ? 'direct-sessions.json' : 'relay-sessions.json')
 }
 
 function relayRevocationsPath(dataDir: string): string {
@@ -470,7 +470,14 @@ function relayRevocationsPath(dataDir: string): string {
  * signed keyring. Only serve writes it; it is a listing, never what grants or revokes anything.
  */
 export function readApprovedRelaySessions(dataDir: string): ApprovedRelaySession[] {
-  const value = readJson(relaySessionsPath(dataDir)) as { sessions?: unknown } | undefined
+  const sessions = new Map<string, ApprovedRelaySession>()
+  for (const route of ['account', 'direct'] as const)
+    for (const entry of readSessionListing(dataDir, route)) sessions.set(entry.fingerprint, entry)
+  return [...sessions.values()]
+}
+
+function readSessionListing(dataDir: string, route: 'account' | 'direct'): ApprovedRelaySession[] {
+  const value = readJson(relaySessionsPath(dataDir, route)) as { sessions?: unknown } | undefined
   if (!Array.isArray(value?.sessions)) return []
   return value.sessions.flatMap((entry: Partial<ApprovedRelaySession> | null) =>
     typeof entry?.fingerprint === 'string' &&
@@ -492,9 +499,10 @@ export function readApprovedRelaySessions(dataDir: string): ApprovedRelaySession
 
 export function writeApprovedRelaySessions(
   dataDir: string,
-  sessions: readonly ApprovedRelaySession[]
+  sessions: readonly ApprovedRelaySession[],
+  route: 'account' | 'direct' = 'account'
 ): void {
-  writeJson(relaySessionsPath(dataDir), { sessions })
+  writeJson(relaySessionsPath(dataDir, route), { sessions })
 }
 
 /**

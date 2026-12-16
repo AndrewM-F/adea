@@ -239,6 +239,8 @@ export type DirectListenerOptions = Readonly<{
   pairing: DirectPairing
   /** The device-local host, or undefined while there is none (signed in, or not started). */
   host: () => DirectListenerHost | undefined
+  /** Whether the device is serving a direct keyring when no device-local Pi host is running. */
+  keyringAvailable?: () => boolean
   /** The newest signed direct keyring. */
   keyring: () => Promise<AuthorizedSenderKeyring>
   /**
@@ -557,7 +559,8 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
       return refused(429, 'RATE_LIMITED', { 'retry-after': '60' })
     if (pathname === DIRECT_KEYRING_PATH) {
       if (request.method !== 'GET') return refused(405, 'METHOD_NOT_ALLOWED')
-      if (!options.host()) return refused(503, 'RELAY_DEVICE_OFFLINE')
+      if (!(options.keyringAvailable?.() ?? options.host()))
+        return refused(503, 'RELAY_DEVICE_OFFLINE')
       try {
         return json(200, { keyring: await options.keyring() })
       } catch {
