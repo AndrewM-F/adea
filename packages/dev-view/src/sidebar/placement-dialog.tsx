@@ -240,6 +240,7 @@ export function PlacementDialog(props: {
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'dev-placement' })
   let live = true
+  let revision = 0
   onCleanup(() => {
     live = false
   })
@@ -275,6 +276,7 @@ export function PlacementDialog(props: {
   }
 
   function invalidate() {
+    revision += 1
     setPlan(undefined)
     setError(undefined)
   }
@@ -291,6 +293,7 @@ export function PlacementDialog(props: {
   async function compare() {
     if (working() || !canCompare()) return
     invalidate()
+    const requestedRevision = revision
     setWorking('planning')
     try {
       const result = (await send(devOperationMetadataFor_dev_peer_placementPlan, {
@@ -302,11 +305,16 @@ export function PlacementDialog(props: {
           ...(preferred() ? { chosenMachineId: preferred() } : {}),
         },
       })) as PlacementPlan
-      if (live) setPlan(result)
+      if (live && revision === requestedRevision) setPlan(result)
     } catch (caught) {
-      if (live) setError(message(caught, 'The placement plan could not be read.'))
+      if (live && revision === requestedRevision)
+        setError(message(caught, 'The placement plan could not be read.'))
     } finally {
-      if (live) setWorking(undefined)
+      if (live) {
+        if (revision !== requestedRevision)
+          setError('Checkouts changed during comparison. Compare machines again.')
+        setWorking(undefined)
+      }
     }
   }
 
@@ -321,7 +329,8 @@ export function PlacementDialog(props: {
       })) as PlacedSession
       if (placed.machineId !== approved.selected.machineId)
         throw new Error('Check the selected machine for the new session.')
-      if (live) props.onClose()
+      if (!live) return
+      props.onClose()
       await props.onPlaced(placed)
     } catch (caught) {
       if (live) setError(message(caught, 'Check the selected machine before trying again.'))

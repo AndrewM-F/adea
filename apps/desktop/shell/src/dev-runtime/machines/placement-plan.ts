@@ -214,12 +214,16 @@ function eligibleFor(
   if (item.load >= MAX_PRESSURE || item.queue >= MAX_QUEUE) return 'capacity_exhausted'
 }
 
+function needsManualChoice(plan: Plan, target: Target): boolean {
+  return target.preference === 'manual-only' && target.machineId !== plan.chosenMachineId
+}
+
 async function probeTarget(
+  plan: Plan,
   target: Target,
-  observe: (target: Target) => Promise<unknown>,
-  referenceMachineId: string
+  observe: (target: Target) => Promise<unknown>
 ): Promise<Candidate> {
-  if (target.preference === 'manual-only' && target.machineId !== referenceMachineId)
+  if (needsManualChoice(plan, target) && target.machineId !== plan.referenceMachineId)
     return { target, probe: { reason: 'manual_only' } }
   let cancel: (() => void) | undefined
   try {
@@ -250,7 +254,7 @@ export async function planDirectPlacement(
   clock: () => number = Date.now
 ) {
   const gathered = await Promise.all(
-    plan.targets.map((target) => probeTarget(target, observe, plan.referenceMachineId))
+    plan.targets.map((target) => probeTarget(plan, target, observe))
   )
   const now = clock()
   const evaluatedAt = new Date(now).toISOString()
@@ -272,8 +276,9 @@ export async function planDirectPlacement(
     []
   const excluded: { machineId: string; reason: string }[] = []
   for (const { target, probe } of gathered) {
-    const reason =
-      target.preference === 'manual-only' ? 'manual_only' : eligibleFor(plan, probe, reference, now)
+    const reason = needsManualChoice(plan, target)
+      ? 'manual_only'
+      : eligibleFor(plan, probe, reference, now)
     if (!reason && probe.observation) {
       shortlisted.push({
         target,
