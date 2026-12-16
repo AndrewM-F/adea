@@ -38,6 +38,7 @@ import {
   DIRECT_ROUTE_LIMIT,
   DirectPairError,
   DirectPairSessionRevokedError,
+  isDirectRouteFresh,
   openDirectMachineSession,
   pairDirectMachine,
   type DirectMachineRecord,
@@ -142,7 +143,7 @@ function unsealMachines(key: Buffer, text: string): unknown {
   }
 }
 
-function summary(stored: Stored, connection?: DirectConnection): DirectMachine {
+function summary(stored: Stored, now: number, connection?: DirectConnection): DirectMachine {
   const key = stored.record.primarySigningPublicKey
   const bytes = typeof key === 'string' ? Buffer.from(key, 'base64url') : undefined
   const hostKeySha256 =
@@ -150,11 +151,16 @@ function summary(stored: Stored, connection?: DirectConnection): DirectMachine {
       ? createHash('sha256').update(bytes).digest('hex')
       : undefined
   let state = stored.state
-  if (state !== 'revoked' && connection) {
-    if (connection.route?.current) state = 'reachable'
-    else if (connection.lastError === 'unreachable' || connection.lastError === 'identity')
+  if (state !== 'revoked') {
+    if (connection?.lastError === 'revoked') state = 'revoked'
+    else if (connection?.route?.current) state = 'reachable'
+    else if (connection?.lastError === 'unreachable' || connection?.lastError === 'identity')
       state = 'unreachable'
-    else if (connection.route) state = 'paired'
+    else if (
+      connection?.route ||
+      (state === 'reachable' && !isDirectRouteFresh(Date.parse(stored.checkedAt ?? ''), now))
+    )
+      state = 'paired'
   }
   return {
     id: stored.id,
@@ -355,6 +361,7 @@ export function createDirectMachines(options: {
     const cached = devSessions.get(current.id)
     return summary(
       current,
+      now().getTime(),
       cached && sameSession(current.record, cached.record) ? cached.connection?.() : undefined
     )
   }
@@ -546,7 +553,7 @@ export function createDirectMachines(options: {
             machine.record.primarySigningPublicKey === result.record.primarySigningPublicKey
         )
         write(same ? replace(machines, { ...stored, id: same.id }) : [...machines, stored])
-        return summary(same ? { ...stored, id: same.id } : stored)
+        return summary(same ? { ...stored, id: same.id } : stored, now().getTime())
       })
     },
 
@@ -729,7 +736,7 @@ export function createDirectMachines(options: {
         const removed = find(machines, id)
         write(machines.filter((machine) => machine.id !== id))
         devSessions.delete(id)
-        return summary(removed)
+        return summary(removed, now().getTime())
       })
     },
   }
