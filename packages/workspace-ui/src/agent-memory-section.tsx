@@ -3,8 +3,8 @@
 // (`keepsMemory`); its conversations' transcripts stay separate whatever is saved here.
 import type { ApiAgentMemoryEntry } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
@@ -30,6 +30,9 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
   const [draft, setDraft] = createSignal('')
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
+  createNoticeToast(() => failed() && 'Memory could not be updated. Try again.', {
+    key: 'agent-memory-error',
+  })
   // One key per unchanged draft, so a retry after a lost answer saves the fact once.
   let requestId = createClientRequestId()
   let alive = true
@@ -119,11 +122,6 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
           Remember
         </Button>
       </div>
-      <Show when={failed()}>
-        <Alert variant="destructive">
-          <AlertDescription>Memory could not be updated. Try again.</AlertDescription>
-        </Alert>
-      </Show>
     </section>
   )
 }

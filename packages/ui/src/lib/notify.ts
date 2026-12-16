@@ -5,6 +5,7 @@
 // Inline text stays for what a toast cannot carry: a field's validation beside its field, a
 // pane that has nothing else to show, and a notice whose buttons are the way forward.
 import { toast } from '@adea-ai/ui/components/ui/toast'
+import type { JSX } from '@solidjs/web'
 import { createEffect, createMemo } from 'solid-js'
 
 export type NotifyTone = 'info' | 'success' | 'warning' | 'error'
@@ -18,6 +19,8 @@ export type NotifyOptions = Readonly<{
   key?: string
   /** Keep the toast until it is dismissed. Errors leave on a timer unless this is set. */
   persistent?: boolean
+  /** A control inside the toast (Undo, Show). Never the only way to reach what it opens. */
+  action?: () => JSX.Element
 }>
 
 /** An error that leaves on its own: long enough to read a sentence, short of a chore to close. */
@@ -35,6 +38,7 @@ export function notify(tone: NotifyTone, title: string, options: NotifyOptions =
   const common = {
     ...(options.description ? { description: options.description } : {}),
     ...(options.persistent ? { persistent: true } : {}),
+    ...(options.action ? { action: options.action } : {}),
   }
   const id =
     tone === 'error'

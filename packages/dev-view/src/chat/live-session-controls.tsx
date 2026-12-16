@@ -2,8 +2,9 @@
 // session's composer, showing what the harness in the TUI runs. A pick is the harness's own command
 // (`/model`, `/effort`, `/thinking`) typed into that TUI, so the session, its process and its
 // conversation stay the same. A harness whose TUI takes no such command shows its model read-only.
-import { createSignal, Show } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import { defaultEffortLevel } from '@adea-ai/types'
 import { HarnessMark } from '../harness-mark'
@@ -87,6 +88,7 @@ export function LiveSessionModelControls(
   }
   const [sending, setSending] = createSignal(false)
   const [error, setError] = createSignal<string | undefined>()
+  createNoticeToast(error, { key: 'live-session-controls-error' })
   const remember = (next: LiveChoice) => {
     const pick: LiveChoice = {
       ...next,
@@ -192,13 +194,6 @@ export function LiveSessionModelControls(
             }
           : {})}
       />
-      <Show when={error()}>
-        {(message) => (
-          <span role="alert" class="truncate text-xs text-destructive">
-            {message()}
-          </span>
-        )}
-      </Show>
     </div>
   )
 }

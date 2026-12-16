@@ -1,4 +1,5 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
+import { clearRecordedToasts, recordedTitles } from './toast-recorder'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -356,9 +357,11 @@ for (const [label, error, words] of [
     const { form, submit } = await mountQuestion(async () => {
       throw error
     })
+    clearRecordedToasts()
     submit.click()
-    await until(() => form.querySelector('[role="alert"]') !== null, 'the refusal')
-    expect(form.querySelector('[role="alert"]')?.textContent).toBe(words)
+    // The refusal is a toast over the view, not a line pushing the form down.
+    await until(() => recordedTitles().includes(words), 'the refusal')
+    expect(form.querySelector('[role="alert"]')).toBeNull()
   })
 }
 

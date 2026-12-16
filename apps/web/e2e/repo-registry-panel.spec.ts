@@ -57,7 +57,7 @@ test('an adopted repository can be removed behind an explicit confirm gate', asy
 
   // The confirm gate says exactly what removal does and does not touch.
   await adopted.getByRole('button', { name: 'Remove…' }).click()
-  const confirm = adopted.getByRole('alert', { name: /Confirm removing adea/ })
+  const confirm = adopted.getByRole('group', { name: /Confirm removing adea/ })
   await expect(confirm).toContainText('stays bound and returns to the unregistered state')
   await expect(confirm).toContainText('nothing on disk is deleted')
 
@@ -69,7 +69,7 @@ test('an adopted repository can be removed behind an explicit confirm gate', asy
   // binding-only state and nothing re-adopts it in the background.
   await adopted.getByRole('button', { name: 'Remove…' }).click()
   await adopted
-    .getByRole('alert', { name: /Confirm removing adea/ })
+    .getByRole('group', { name: /Confirm removing adea/ })
     .getByRole('button', { name: 'Remove', exact: true })
     .click()
   await expect(page.locator(ADOPTED)).toContainText('not adopted')
@@ -97,7 +97,7 @@ test('managed and binding-only rows offer no remove; a removed row can be adopte
   const adopted = page.locator(ADOPTED)
   await adopted.getByRole('button', { name: 'Remove…' }).click()
   await adopted
-    .getByRole('alert', { name: /Confirm removing adea/ })
+    .getByRole('group', { name: /Confirm removing adea/ })
     .getByRole('button', { name: 'Remove', exact: true })
     .click()
   await expect(page.locator(ADOPTED)).toContainText('not adopted')
@@ -142,7 +142,7 @@ test('a refused removal surfaces a typed notice and keeps the row', async ({ pag
   const adopted = page.locator(ADOPTED)
   await adopted.getByRole('button', { name: 'Remove…' }).click()
   await adopted
-    .getByRole('alert', { name: /Confirm removing adea/ })
+    .getByRole('group', { name: /Confirm removing adea/ })
     .getByRole('button', { name: 'Remove', exact: true })
     .click()
   await expect(adopted).toContainText('ready')

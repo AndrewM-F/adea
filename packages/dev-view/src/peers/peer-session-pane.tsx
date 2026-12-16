@@ -15,6 +15,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@adea-ai/ui/components/ui/alert-dialog'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
@@ -54,6 +55,7 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
       worktreeId: props.target.session.worktreeId,
     }),
   })
+  createNoticeToast(() => controller.error(), { key: 'peer-session' })
   const operate = () => props.target.access === 'full'
   const selected = () =>
     controller.terminals().find((terminal) => terminal.id === controller.selectedId())
@@ -149,12 +151,6 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <Show when={controller.error()}>
-        <p role="alert" class="px-3 text-xs">
-          {controller.error()}
-        </p>
-      </Show>
 
       <Show
         when={controller.selectedId()}

@@ -1,9 +1,32 @@
 // Window capture review (adea#406): the capture is taken once, shown with what is and is not
 // read, attached only to a chat that takes files, and forgotten when the review closes without it.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
+
+// Refusals are toasts; record their titles instead of mounting a toaster. The mock keeps every
+// real export, and the real module goes back once this file is done.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string }) => shown(options.title),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
+}))
 
 const { render } = await import('@solidjs/web')
 const { WindowCaptureReview } = await import('../src/window-capture/review')
@@ -11,6 +34,7 @@ const { captureContextNote, captureFileName, captureSummary, captureTarget } =
   await import('../src/window-capture/model')
 
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -114,7 +138,7 @@ describe('the review', () => {
       await settle()
       buttonNamed('Attach to draft')!.click()
       await settle()
-      expect(document.body.textContent).toContain('Open a session’s chat to attach this capture.')
+      expect(toasts).toContain('Open a session’s chat to attach this capture.')
       expect(view.closed()).toBe(0)
     } finally {
       view.dispose()
@@ -150,7 +174,7 @@ describe('the review', () => {
     })
     try {
       await settle()
-      expect(document.body.textContent).toContain('belongs to another workspace')
+      expect(toasts.join('\n')).toContain('belongs to another workspace')
       expect(buttonNamed('Attach to draft')!.disabled).toBe(true)
     } finally {
       view.dispose()

@@ -8,6 +8,7 @@ import type {
   MachineAdeaService,
   MachineAdeaStep,
 } from '@adea-ai/types/dev-runtime'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Show, createSignal, onCleanup, onSettled } from 'solid-js'
@@ -84,6 +85,7 @@ export function SshAdeaSection(props: {
   openLink?: (url: string) => void
 }) {
   const controller = createSshAdeaController(props.context, () => props.machine)
+  createNoticeToast(() => controller.error(), { key: 'ssh-adea' })
   const [settingUp, setSettingUp] = createSignal(false)
   onCleanup(() => controller.dispose())
   onSettled(() => {
@@ -134,13 +136,6 @@ export function SshAdeaSection(props: {
             </Show>
           </span>
         </SettingsRow>
-      </Show>
-      <Show when={controller.error()}>
-        {(message) => (
-          <p role="alert" class="p-4 text-sm text-destructive">
-            {message()}
-          </p>
-        )}
       </Show>
       <Show when={controller.logs()}>
         {(lines) => (

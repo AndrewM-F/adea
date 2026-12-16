@@ -4,7 +4,7 @@
  * it can still be removed; nothing is sent and no agent runs. Discard forgets it. The image is
  * taken from the shell once and lives only in this page until then.
  */
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -38,6 +38,7 @@ export function WindowCaptureReview(props: {
   const [image, setImage] = createSignal<WindowCaptureImage | undefined>()
   const [url, setUrl] = createSignal<string | undefined>()
   const [error, setError] = createSignal<string | undefined>()
+  createNoticeToast(error, { key: 'window-capture-review' })
   const [choices, setChoices] = createSignal<readonly SendTarget[]>([])
   const [busy, setBusy] = createSignal(false)
   let attached = false
@@ -133,13 +134,6 @@ export function WindowCaptureReview(props: {
                 )}
               </Show>
             </div>
-          )}
-        </Show>
-        <Show when={error()}>
-          {(text) => (
-            <Alert variant="destructive">
-              <AlertDescription>{text()}</AlertDescription>
-            </Alert>
           )}
         </Show>
         <Show when={choices().length > 0}>

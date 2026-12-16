@@ -12,11 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@adea-ai/ui/components/ui/dialog'
+import { FieldError } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { For, Match, Show, Switch, createSignal, createUniqueId } from 'solid-js'
+import { For, Match, Show, Switch, createEffect, createSignal, createUniqueId } from 'solid-js'
+import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 
 import { InfoHint } from './add-machine-picker'
 import {
@@ -56,6 +58,21 @@ export function AdeaSetupDialog(props: {
 }) {
   const setup = createAdeaSetup({ machine: props.machine, run: props.run })
   const close = () => props.onClose(setup.phase() === 'done')
+  // The outcome is a toast; the steps above already mark which one failed or that all are done.
+  createNoticeToast(() => (setup.phase() === 'failed' ? setup.error() : undefined), {
+    key: `adea-setup-error-${props.machine}`,
+  })
+  createEffect(
+    () => setup.phase() === 'done',
+    (done) => {
+      if (!done) return
+      const notes = setup.notes().join(' ')
+      notifySuccess(`Adea is set up on ${props.title}.`, {
+        key: `adea-setup-done-${props.machine}`,
+        ...(notes ? { description: notes } : {}),
+      })
+    }
+  )
   return (
     <Dialog
       open
@@ -75,19 +92,6 @@ export function AdeaSetupDialog(props: {
         </Show>
         <Show when={setup.phase() === 'signIn'}>
           <SignInStep setup={setup} {...(props.openLink ? { openLink: props.openLink } : {})} />
-        </Show>
-        <Show when={setup.phase() === 'failed' && setup.error()}>
-          {(message) => (
-            <p role="alert" class="text-sm text-destructive" data-adea-setup-error>
-              {message()}
-            </p>
-          )}
-        </Show>
-        <Show when={setup.phase() === 'done'}>
-          <div class="flex flex-col gap-1 text-sm" role="status" data-adea-setup-done>
-            <p>{`Adea is set up on ${props.title}.`}</p>
-            <For each={setup.notes()}>{(note) => <p class="text-muted-foreground">{note}</p>}</For>
-          </div>
         </Show>
         <DialogFooter>
           <Switch>
@@ -237,9 +241,7 @@ function SignInStep(props: { setup: AdeaSetup; openLink?: (url: string) => void 
         </Button>
       </span>
       <Show when={invalid()}>
-        <p role="alert" class="text-sm text-destructive">
-          Paste the link the sign-in page shows.
-        </p>
+        <FieldError match>Paste the link the sign-in page shows.</FieldError>
       </Show>
     </form>
   )

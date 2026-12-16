@@ -1076,8 +1076,9 @@ export function ProjectPicker(props: ProjectPickerProps) {
                   <Spinner size="sm" label="Loading your repositories" />
                 </CommandStatus>
               </Show>
+              {/* The list's own empty state: a failed read has nothing else to show here. */}
               <Show when={repositories()?.status === 'failed'}>
-                <CommandStatus role="alert">
+                <CommandStatus data-repositories-failed>
                   {(repositories() as { message: string }).message}
                 </CommandStatus>
               </Show>

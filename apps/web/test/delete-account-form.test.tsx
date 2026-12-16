@@ -1,9 +1,10 @@
 // The delete-account page shows which account is signed in, needs its password and its email typed
-// out, and shows fixed copy for every refusal. The auth client is injected through the
-// `loadAuthClient` prop, so no module mock is registered.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+// out, and toasts fixed copy for every refusal. The auth client is injected through the
+// `loadAuthClient` prop, so no module mock is registered; toasts are recorded with a spy.
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { normalizeEmail } from '@adea-ai/auth/client'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 
 GlobalRegistrator.register({ url: 'https://octy.test/auth/delete-account' })
 
@@ -33,6 +34,13 @@ type Loader = NonNullable<Parameters<typeof DeleteAccountForm>[0]['loadAuthClien
 const loadFake: Loader = () => Promise.resolve(fakeClient as never)
 
 const disposers: Array<() => void> = []
+const toastTitles: string[] = []
+const showToast = spyOn(toast, 'show').mockImplementation((options) => {
+  toastTitles.push(options.title)
+  return toastTitles.length
+})
+const dismissToast = spyOn(toast, 'dismiss').mockImplementation(() => undefined)
+const lastToast = () => toastTitles.at(-1) ?? ''
 
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
@@ -40,9 +48,12 @@ afterEach(() => {
   deletions.length = 0
   signedInEmail = 'Person@Example.test'
   deleteError = null
+  toastTitles.length = 0
 })
 
 afterAll(async () => {
+  showToast.mockRestore()
+  dismissToast.mockRestore()
   await GlobalRegistrator.unregister()
 })
 
@@ -90,6 +101,7 @@ describe('deleting the signed-in account', () => {
     await confirm(container, 'someone.else@example.test')
     expect(deletions).toEqual([])
     expect(text(container, 'alert')).toContain('Type the email exactly as shown')
+    expect(toastTitles).toEqual([])
     expect(container.querySelector('form')).not.toBeNull()
   })
 
@@ -104,8 +116,8 @@ describe('deleting the signed-in account', () => {
       const container = mount()
       deleteError = { code, message: 'private provider detail' }
       await confirm(container, 'person@example.test')
-      expect(text(container, 'alert')).toContain(phrase)
-      expect(text(container, 'alert')).toContain('Nothing was changed')
+      expect(lastToast()).toContain(phrase)
+      expect(lastToast()).toContain('Nothing was changed')
       expect(container.textContent).not.toContain('private provider detail')
       expect(container.querySelector('form')).not.toBeNull()
       expect(submit(container).disabled).toBe(false)
@@ -118,7 +130,7 @@ describe('deleting the signed-in account', () => {
     const container = mount()
     deleteError = { code: 'over_request_rate_limit' }
     await confirm(container, 'person@example.test')
-    expect(text(container, 'alert')).toContain('Too many attempts')
+    expect(lastToast()).toContain('Too many attempts')
   })
 
   test('without a session it offers sign-in that returns here, and shows no form', async () => {

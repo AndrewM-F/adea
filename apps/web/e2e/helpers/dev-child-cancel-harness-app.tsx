@@ -1,5 +1,6 @@
 import './harness.css'
 import { createMemo, createSignal } from 'solid-js'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { render } from '@solidjs/web'
 import {
   DirectSessionHandoffControls,
@@ -86,12 +87,15 @@ const cancelChild = async (delegationId: string, role: string): Promise<void> =>
 
 render(
   () => (
-    <DirectSessionHandoffControls
-      view={view()}
-      onCancelChild={cancelChild}
-      childCancelPending={pending()}
-      childCancelNotice={notice()}
-    />
+    <>
+      <DirectSessionHandoffControls
+        view={view()}
+        onCancelChild={cancelChild}
+        childCancelPending={pending()}
+        childCancelNotice={notice()}
+      />
+      <Toaster position="bottom-right" />
+    </>
   ),
   document.getElementById('harness-root')!
 )

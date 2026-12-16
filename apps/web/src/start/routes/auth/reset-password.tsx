@@ -3,6 +3,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 import { PasswordResetForm } from '../../../components/password-reset-form'
 import { normalizeDesktopAuthorizationReturnTo } from '../../../lib/desktop-auth-navigation'
+import { PageToaster } from '../../../components/page-toaster'
 
 function first(value: unknown): string | null {
   const item = Array.isArray(value) ? value[0] : value
@@ -42,6 +43,7 @@ function PasswordResetPage() {
           returnTo={normalizeDesktopAuthorizationReturnTo(search()?.returnTo)}
         />
       </section>
+      <PageToaster />
     </main>
   )
 }

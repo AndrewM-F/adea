@@ -48,7 +48,8 @@ import {
   SettingsRow,
   SettingsSection as SettingsGroup,
 } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -394,13 +395,13 @@ const CreateWorkspaceDialog = lazyComponent(
 
 function WorkspaceBootstrapFailure(props: { retry?: () => void }) {
   return (
-    <main class="conventional-workspace conventional-workspace--loading" role="alert">
-      <p>Could not open the workspace.</p>
-      <Show when={props.retry}>
-        <Button type="button" variant="outline" onClick={() => props.retry?.()}>
-          Try again
-        </Button>
-      </Show>
+    <main class="conventional-workspace conventional-workspace--loading">
+      <EmptyState
+        announceAs="alert"
+        title="Could not open the workspace."
+        detail="Check your connection, then try again."
+        {...(props.retry ? { action: () => props.retry?.(), actionLabel: 'Try again' } : {})}
+      />
     </main>
   )
 }
@@ -429,23 +430,26 @@ function WorkspacePersistenceLoading() {
     <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
       <Show when={status().problem}>
         {(problem) => (
-          <Alert role="status">
-            <AlertDescription>
-              {workspacePersistenceProblemMessage(problem())}
-              <Show
-                when={
-                  problem() === 'storage-unavailable' ||
-                  problem() === 'storage-read-failed' ||
-                  problem() === 'storage-write-failed'
+          // The workspace has nothing else to show yet: the notice takes the page's room.
+          <EmptyState
+            announceAs="status"
+            title={workspacePersistenceProblemMessage(problem())}
+            detail={
+              problem() === 'storage-unavailable' ||
+              problem() === 'storage-read-failed' ||
+              problem() === 'storage-write-failed'
+                ? 'Continue without saved drafts?'
+                : ''
+            }
+            {...(problem() === 'storage-unavailable' ||
+            problem() === 'storage-read-failed' ||
+            problem() === 'storage-write-failed'
+              ? {
+                  action: () => continueSessionOnly()(),
+                  actionLabel: 'Continue in session-only mode',
                 }
-              >
-                <p>Continue without saved drafts?</p>
-                <Button onClick={() => continueSessionOnly()()}>
-                  Continue in session-only mode
-                </Button>
-              </Show>
-            </AlertDescription>
-          </Alert>
+              : {})}
+          />
         )}
       </Show>
       <LoadingBar label="Opening workspace" />
@@ -1656,6 +1660,25 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       return problem ? workspacePersistenceProblemMessage(problem) : undefined
     },
     { key: 'workspace-persistence', tone: 'warning', persistent: true }
+  )
+  // A draft edited in two tabs keeps both copies. The note floats as a toast: a bar here sat
+  // above the whole shell and pushed the app down and out of the window.
+  const [draftCopiesOpen, setDraftCopiesOpen] = createSignal(false)
+  createNoticeToast(
+    () =>
+      Object.keys(persistenceStatus().conflicts).length > 0
+        ? 'Draft edited in several tabs. Newest is shown.'
+        : undefined,
+    {
+      key: 'workspace-draft-conflicts',
+      tone: 'info',
+      persistent: true,
+      action: () => (
+        <Button type="button" variant="outline" size="sm" onClick={() => setDraftCopiesOpen(true)}>
+          Older copies
+        </Button>
+      ),
+    }
   )
   createEffect(
     () => ({
@@ -3309,23 +3332,25 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       actions={topBar.actions}
       content={
         <>
-          <Show when={Object.keys(persistenceStatus().conflicts).length > 0}>
-            <Alert role="status">
-              <AlertDescription>
-                Draft edited in several tabs. Newest is shown; older copies are below.
-                <div>
-                  <For each={Object.entries(persistenceStatus().conflicts)}>
-                    {([channelId, candidates]) => (
-                      <details>
-                        <summary>Preserved drafts for channel {channelId}</summary>
-                        <For each={candidates}>{(candidate) => <pre>{candidate.value}</pre>}</For>
-                      </details>
-                    )}
-                  </For>
-                </div>
-              </AlertDescription>
-            </Alert>
-          </Show>
+          <ModalDialog
+            open={draftCopiesOpen()}
+            onClose={() => setDraftCopiesOpen(false)}
+            title="Older copies of your draft"
+            description="The draft was edited in more than one tab. The newest copy is the one shown."
+          >
+            <div class="flex flex-col gap-3 text-sm">
+              <For each={Object.entries(persistenceStatus().conflicts)}>
+                {([channelId, candidates]) => (
+                  <details>
+                    <summary>Preserved drafts for channel {channelId}</summary>
+                    <For each={candidates}>
+                      {(candidate) => <pre class="whitespace-pre-wrap">{candidate.value}</pre>}
+                    </For>
+                  </details>
+                )}
+              </For>
+            </div>
+          </ModalDialog>
           <Portal>
             <Toaster position="bottom-right" shortcut={toastRegionShortcut()} />
           </Portal>

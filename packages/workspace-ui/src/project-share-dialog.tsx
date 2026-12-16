@@ -18,7 +18,7 @@ import type {
   WorkspaceInvitationSummary,
 } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   AlertDialog,
@@ -105,6 +105,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
   const [inviteLink, setInviteLink] = createSignal<string | null>(null)
   const [copied, setCopied] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
+  createNoticeToast(() => props.open && error(), { key: 'project-share-error' })
 
   const members = () => settledData(workspaceMembers)?.members ?? []
   const listed = () => settledData(projectMembers)?.members ?? []
@@ -420,14 +421,6 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
               </ul>
             </Show>
           </section>
-        </Show>
-
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
         </Show>
       </div>
     </ModalDialog>

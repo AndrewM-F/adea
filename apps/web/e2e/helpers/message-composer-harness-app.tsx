@@ -1,5 +1,6 @@
 import './harness.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { createSignal, Show } from 'solid-js'
 import { render } from '@solidjs/web'
 import {
@@ -42,6 +43,7 @@ function Harness() {
           />
         )}
       </Show>
+      <Toaster />
     </>
   )
 }

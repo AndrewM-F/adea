@@ -8,6 +8,7 @@ import { matchShortcut } from '../../shortcuts'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import type { GitHubTimelineItem } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -280,6 +281,10 @@ export function Conversation(props: {
   const entries = createMemo<readonly Entry[] | undefined>((previous) =>
     keepEqual(previous, groupTimeline(props.items ?? []))
   )
+  createNoticeToast(
+    () => (props.error ? `The timeline could not be loaded: ${props.error}` : undefined),
+    { key: 'scm-timeline' }
+  )
   const [comment, setComment] = createSignal('')
   const [posting, setPosting] = createSignal(false)
   const post = async () => {
@@ -327,11 +332,6 @@ export function Conversation(props: {
         </div>
       </article>
 
-      <Show when={props.error}>
-        <p class="dev-scm-caption" role="alert">
-          The timeline could not be loaded: {props.error}
-        </p>
-      </Show>
       <Show when={props.loading && !props.items}>
         <LoadingIndicator label="Loading the conversation" />
       </Show>

@@ -25,6 +25,8 @@ import type {
   WorktreeStorageRecord,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
+import { createNoticeToast, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
+import { Empty, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import {
   ChevronDown,
   Cpu,
@@ -175,6 +177,9 @@ function AdeaMemoryRows(props: { rows: readonly AdeaMemoryRow[]; note?: string }
   )
 }
 
+/** An outcome of the pane's own actions, as a toast. */
+const showNotice = (message: string) => notifySuccess(message, { key: 'resources-notice' })
+
 export function ResourcesPane(props: ResourcesPaneProps) {
   const runtime = () => props.runtime
   const scope = () => runtime().preferenceScope?.()
@@ -198,8 +203,8 @@ export function ResourcesPane(props: ResourcesPaneProps) {
 
   const [view, setView] = createSignal<View>({ kind: 'main' })
   const [tab, setTab] = createSignal<'servers' | 'storage' | 'usage' | 'janitor'>('servers')
-  const [notice, setNotice] = createSignal<string>()
   const [actionError, setActionError] = createSignal<string>()
+  createNoticeToast(actionError, { key: 'resources-action' })
   const [stopIntent, setStopIntent] = createSignal<StopIntent>()
 
   // ── Data ──────────────────────────────────────────────────────────────
@@ -503,7 +508,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   }
   const actionDone = (message: string) => {
     setStopIntent(undefined)
-    setNotice(message)
+    showNotice(message)
     void refetchSnapshot()
   }
 
@@ -557,7 +562,9 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   async function changeSearchFolders(folders: readonly string[]): Promise<void> {
     const saved = await saveSettings({ ...preferences(), janitorSearchFolders: folders })
     if (!saved) {
-      setNotice(settingsError() ?? 'Could not save the search folders.')
+      notifyError(settingsError() ?? 'Could not save the search folders.', {
+        key: 'resources-notice',
+      })
       return
     }
     setJanitorMeasured(new Map())
@@ -642,9 +649,9 @@ export function ResourcesPane(props: ResourcesPaneProps) {
             fallback={<p class="dev-resources__unavailable">Runtime unavailable</p>}
           >
             <Show when={snapshot.error && !current()}>
-              <p class="dev-resources__error" role="alert">
-                {commandError(snapshot.error).message}
-              </p>
+              <Empty>
+                <EmptyDescription>{commandError(snapshot.error).message}</EmptyDescription>
+              </Empty>
             </Show>
             <Show
               when={current()}
@@ -654,20 +661,6 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                 </Show>
               }
             >
-              <Show when={notice()}>
-                {(message) => (
-                  <p class="dev-resources__notice" role="status">
-                    {message()}
-                  </p>
-                )}
-              </Show>
-              <Show when={actionError()}>
-                {(message) => (
-                  <p class="dev-resources__error" role="alert">
-                    {message()}
-                  </p>
-                )}
-              </Show>
               <Switch>
                 <Match when={view().kind === 'settings'}>
                   <ResourceSettings
@@ -689,7 +682,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     onStop={openStop}
                     onOpenSettings={() => setView({ kind: 'settings' })}
                     onFinished={(message) => {
-                      setNotice(message)
+                      showNotice(message)
                       setView({ kind: 'main' })
                       refresh()
                     }}
@@ -979,9 +972,11 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                           <Show
                             when={!janitorFailure()}
                             fallback={
-                              <p class="dev-resources__error" role="alert">
-                                {commandError(janitorFailure()).message}
-                              </p>
+                              <Empty>
+                                <EmptyDescription>
+                                  {commandError(janitorFailure()).message}
+                                </EmptyDescription>
+                              </Empty>
                             }
                           >
                             <Spinner size="inline" label="Scanning the usual suspects" />
@@ -1001,7 +996,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                                 setJanitorMeasured(new Map())
                                 void refetchJanitor()
                               }}
-                              onDone={(message) => setNotice(message)}
+                              onDone={(message) => showNotice(message)}
                               searchFolders={preferences().janitorSearchFolders ?? []}
                               canEditFolders={storedPreferences() !== undefined}
                               onChangeFolders={(folders) => void changeSearchFolders(folders)}

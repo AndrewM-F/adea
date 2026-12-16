@@ -5,6 +5,7 @@
  * state, and the newest run's output with Stop and Run again. Loaded on first use.
  */
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type {
   ProjectAction,
   ProjectActionRun,
@@ -12,7 +13,6 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import { Terminal, type TerminalStatus } from '@adea-ai/ui/components/composites/terminal'
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
 import {
@@ -72,6 +72,7 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
   const [runs, setRuns] = createSignal<readonly ProjectActionRun[]>([])
   const [selectedId, setSelectedId] = createSignal<string>()
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'project-actions' })
   const [busy, setBusy] = createSignal(false)
   const [loaded, setLoaded] = createSignal(false)
 
@@ -210,13 +211,6 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
       {/* The settings-size shell pads only its header band; the body takes the shared
           settings-panel padding and scrolls inside the dialog. */}
       <div class="conventional-settings-panel flex flex-col gap-4" data-dev-project-actions="">
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
         <Show when={loaded()} fallback={<LoadingIndicator label="Reading the project's actions" />}>
           <Show when={set()}>
             {(current) => (
@@ -236,22 +230,18 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                   })()}
                 >
                   {(problems) => (
-                    <Alert variant="destructive">
-                      <AlertTitle>
-                        .adea/actions.json has problems. Nothing in it can run.
-                      </AlertTitle>
-                      <AlertDescription>
-                        <ul class="flex flex-col gap-1">
-                          <For each={problems()}>
-                            {(problem) => (
-                              <li>
-                                <code>{problem.path || 'file'}</code>: {problem.message}
-                              </li>
-                            )}
-                          </For>
-                        </ul>
-                      </AlertDescription>
-                    </Alert>
+                    <div class="flex flex-col gap-1" data-dev-project-actions-problems="">
+                      <Text as="p">.adea/actions.json has problems. Nothing in it can run.</Text>
+                      <ul class="flex flex-col gap-1 text-sm text-muted-foreground">
+                        <For each={problems()}>
+                          {(problem) => (
+                            <li>
+                              <code>{problem.path || 'file'}</code>: {problem.message}
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </div>
                   )}
                 </Show>
                 <Show when={current().worktreeSetup}>
@@ -355,17 +345,17 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                             </Text>
                           </Show>
                           <Show when={action().approval !== 'approved'}>
-                            <Alert>
-                              <AlertTitle>
+                            <div class="flex flex-col gap-1">
+                              <Text as="p">
                                 {action().approval === 'changed'
                                   ? 'This action changed since you approved it'
                                   : 'Approve before it runs'}
-                              </AlertTitle>
-                              <AlertDescription>
+                              </Text>
+                              <Text as="p" variant="caption" tone="muted">
                                 The approval is for this repository on this computer and this exact
                                 command. If .adea/actions.json changes it, ADEA asks again.
-                              </AlertDescription>
-                            </Alert>
+                              </Text>
+                            </div>
                           </Show>
                           <div class="flex flex-wrap gap-2">
                             <Show

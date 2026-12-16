@@ -5,7 +5,7 @@
 // with a switch that ends them here. Minimal text: a state word, never a count.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Label } from '@adea-ai/ui/components/ui/label'
@@ -68,6 +68,7 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
   const [pairs, setPairs] = createSignal<readonly FolderSyncPair[] | undefined>()
   const [busy, setBusy] = createSignal<string | undefined>()
   const [error, setError] = createSignal<string | undefined>()
+  createNoticeToast(error, { key: 'folder-sync-error' })
   const [adding, setAdding] = createSignal(false)
   let disposed = false
 
@@ -220,13 +221,6 @@ export function FolderSyncControls(props: { client: FolderSyncClient }) {
             />
           </Show>
         </SettingsSection>
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
       </div>
     </Show>
   )

@@ -11,6 +11,7 @@
 // fixtures start clean per test. No backend, database, or shared service
 // is touched.
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { createMemo, createSignal, flush, onSettled } from 'solid-js'
 import { render } from '@solidjs/web'
 import {
@@ -944,6 +945,7 @@ function Harness() {
         }}
         isHandoffConflict={isHandoffConflictError}
       />
+      <Toaster position="bottom-right" />
     </main>
   )
 }

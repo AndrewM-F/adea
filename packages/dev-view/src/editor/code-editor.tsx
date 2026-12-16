@@ -9,6 +9,7 @@ import type { DevStreamGrant, FileEntry, FileIdentity } from '@adea-ai/types/dev
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { RefreshCw, Save } from '@lucide/solid'
 import { For, Show, createEffect, onCleanup, onSettled, createSignal, untrack } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 
 import { createAutosave, type AutosaveController } from './editor-autosave'
@@ -540,6 +541,12 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   }
 
   let surfaceElement: HTMLDivElement | undefined
+  createNoticeToast(() => (cas().conflict ? conflictBannerCopy() : undefined), {
+    key: `editor-conflict-${props.relativePath}`,
+    tone: 'warning',
+    persistent: true,
+  })
+  createNoticeToast(notice, { key: `editor-notice-${props.relativePath}` })
 
   return (
     <section class="dev-editor" aria-label={`Editor: ${props.relativePath}`}>
@@ -585,6 +592,24 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
             <Save aria-hidden="true" />
           </ActionButton>
         </Show>
+        {/* A save conflict is a toast; its two ways out sit here, beside Save and Reload. */}
+        <Show when={cas().conflict}>
+          <For each={CONFLICT_RESOLUTIONS}>
+            {(resolution) => (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (resolution.action === 'reload') void reload()
+                  else void overwrite()
+                }}
+              >
+                {resolution.label}
+              </Button>
+            )}
+          </For>
+        </Show>
         <ActionButton
           type="button"
           variant="outline"
@@ -610,33 +635,6 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
           )}
         </Show>
       </div>
-      <Show when={cas().conflict}>
-        <div class="dev-editor__banner dev-editor__banner--conflict" role="alert">
-          <span>{conflictBannerCopy()}</span>
-          <For each={CONFLICT_RESOLUTIONS}>
-            {(resolution) => (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  if (resolution.action === 'reload') void reload()
-                  else void overwrite()
-                }}
-              >
-                {resolution.label}
-              </Button>
-            )}
-          </For>
-        </div>
-      </Show>
-      <Show when={notice()}>
-        {(shown) => (
-          <p class="dev-terminal-muted dev-editor__banner" role="status">
-            {shown()}
-          </p>
-        )}
-      </Show>
       <Show when={status() !== 'ready' || !!readOnlyReason()}>
         <Show
           when={!readOnlyReason()}

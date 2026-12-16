@@ -1,6 +1,6 @@
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Item } from '@adea-ai/ui/components/ui/item'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createSignal, For, Show } from 'solid-js'
 import {
   cortanaProposalStatusCopy,
@@ -29,6 +29,9 @@ export type CortanaMemoryProposalsProps = Readonly<{
 export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
   const [busy, setBusy] = createSignal<string>()
   const [failure, setFailure] = createSignal<string>()
+  createNoticeToast(() => failure() && 'That did not work. Nothing changed. Try again.', {
+    key: 'cortana-memory-proposal-failed',
+  })
   const run = async (id: string, action: () => Promise<unknown>) => {
     if (busy()) return
     setBusy(id)
@@ -71,11 +74,6 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
                         <p class="text-muted-foreground text-xs">
                           {cortanaProposalStatusCopy(state())}
                         </p>
-                      </Show>
-                      <Show when={failure() === id}>
-                        <EmptyDescription role="alert">
-                          That did not work. Nothing changed. Try again.
-                        </EmptyDescription>
                       </Show>
                       <Show
                         when={props.canDecide}

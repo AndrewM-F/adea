@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { LeadApprovalDecision, leadApprovalErrorMessage, pendingLeadApprovals } =
   await import('../../src/lead-approval-decision')
@@ -11,6 +12,7 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -110,7 +112,7 @@ test('a member sees the request read-only', () => {
   expect(document.querySelectorAll('button')).toHaveLength(0)
 })
 
-test('a refusal keeps the request and says nothing was approved', async () => {
+test('a refusal keeps the request and a toast says nothing was approved', async () => {
   mount({
     approvals: [{ approvalId: 'int_1', prompt, effectDigest }],
     canDecide: true,
@@ -120,9 +122,9 @@ test('a refusal keeps the request and says nothing was approved', async () => {
   })
   button(`Approve: ${prompt}`)!.click()
   await settle()
-  expect(document.querySelector('[role="alert"]')!.textContent).toContain(
-    "The machine didn't accept this browser's decision."
-  )
+  const refusal = recordedToasts.find((entry) => entry.tone === 'error')
+  expect(refusal?.title).toContain("The machine didn't accept this browser's decision.")
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(button(`Approve: ${prompt}`)!.disabled).toBe(false)
 })
 

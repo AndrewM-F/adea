@@ -50,7 +50,7 @@ export function ReviewSendDialog(props: {
         <Show
           when={ok()}
           fallback={
-            <p class="dev-sc__review-notice" role="alert">
+            <p class="dev-sc__review-notice">
               {props.composed && !props.composed.ok && props.composed.reason === 'too_long'
                 ? 'These notes are too long for one message. Remove or shorten some, then try again.'
                 : 'No note is ready to send. Stale notes must be edited, kept as file notes or removed.'}

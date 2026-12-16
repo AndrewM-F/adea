@@ -11,6 +11,7 @@
  * provider token.
  */
 import type { GitHubAccount, GitHubBranch, GitHubMergeMethod } from '@adea-ai/types/dev-runtime'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -72,6 +73,7 @@ export function NewPullRequestDialog(props: {
   const [autoMerge, setAutoMerge] = createSignal(false)
   const [creating, setCreating] = createSignal(false)
   const [failure, setFailure] = createSignal<string>()
+  createNoticeToast(failure, { key: 'scm-new-pull-request' })
 
   const [branches] = createReadResource(
     () => (props.open ? props.repoId : undefined),
@@ -344,11 +346,6 @@ export function NewPullRequestDialog(props: {
               : mergeWhenReadyCopy(props.mergeMethod)
           }
         />
-        <Show when={failure()}>
-          <p class="dev-scm-caption" role="alert">
-            {failure()}
-          </p>
-        </Show>
         <div class="dev-scm-form__footer">
           <span class="dev-scm-caption flex-1">
             Creates the {terms().noun} on {props.providerName}.

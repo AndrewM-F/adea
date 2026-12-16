@@ -1,12 +1,14 @@
-// Shown across the Dev view when the runtime cannot start because this computer's system keyring
+// A toast over the Dev view, when the runtime cannot start because this computer's system keyring
 // cannot be used (Linux). Adea keeps its keys only in the system keyring and never in a file, so
 // without one it stops, and says what is missing and how to fix it in plain words.
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
-import { Show } from 'solid-js'
+import { dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
+import { createEffect, onCleanup } from 'solid-js'
 
 import type { DevKeyringProblem } from './platform'
 
 type KeyringNoticeCopy = Readonly<{ missing: string; fix: string }>
+
+const KEYRING_NOTICE_KEY = 'keyring-problem'
 
 export const keyringNoticeTitle = 'ADEA needs your system keyring to keep keys on this computer.'
 
@@ -30,19 +32,22 @@ export const keyringNoticeCopy: Readonly<Record<DevKeyringProblem, KeyringNotice
   },
 }
 
+/**
+ * A toast that stays until the keyring is fixed and ADEA restarts, so the Dev view keeps its
+ * layout under it. It renders nothing in place.
+ */
 export function KeyringNotice(props: { problem: DevKeyringProblem | undefined }) {
-  return (
-    <Show when={props.problem} keyed>
-      {(problem) => (
-        <div class="dev-keyring-notice p-3">
-          <Alert role="alert" data-keyring-problem={problem}>
-            <AlertTitle>{keyringNoticeTitle}</AlertTitle>
-            <AlertDescription>
-              {keyringNoticeCopy[problem].missing} {keyringNoticeCopy[problem].fix}
-            </AlertDescription>
-          </Alert>
-        </div>
-      )}
-    </Show>
+  createEffect(
+    () => props.problem,
+    (problem) => {
+      if (!problem) return dismissNotice(KEYRING_NOTICE_KEY)
+      notifyError(keyringNoticeTitle, {
+        key: KEYRING_NOTICE_KEY,
+        description: `${keyringNoticeCopy[problem].missing} ${keyringNoticeCopy[problem].fix}`,
+        persistent: true,
+      })
+    }
   )
+  onCleanup(() => dismissNotice(KEYRING_NOTICE_KEY))
+  return null
 }

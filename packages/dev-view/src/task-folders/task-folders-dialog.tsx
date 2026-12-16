@@ -16,7 +16,7 @@ import type {
   TaskFolderRemovePlan,
   TaskFolderReview,
 } from '@adea-ai/types/dev-runtime'
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -68,6 +68,8 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
   const [loaded, setLoaded] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(error, { key: 'task-folders-error' })
+  createNoticeToast(notice, { key: 'task-folders-notice', tone: 'success' })
   const [busy, setBusy] = createSignal(false)
   const [reviews, setReviews] = createSignal<ReadonlyMap<string, TaskFolderReview>>(new Map())
   const [removal, setRemoval] = createSignal<TaskFolderRemovePlan>()
@@ -244,20 +246,6 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       {/* The settings-size shell pads only its header band; the body takes the shared
           settings-panel padding and scrolls inside the dialog. */}
       <div class="conventional-settings-panel flex flex-col gap-4" data-dev-task-folders="">
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
-        <Show when={notice()}>
-          {(message) => (
-            <Text as="p" variant="caption" role="status">
-              {message()}
-            </Text>
-          )}
-        </Show>
         <Show
           when={view() === 'new'}
           fallback={
@@ -308,9 +296,9 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                           </div>
                           <Show when={folder.failure}>
                             {(failure) => (
-                              <Alert variant="destructive">
-                                <AlertDescription>{failure()}</AlertDescription>
-                              </Alert>
+                              <Text as="p" variant="caption" data-task-folder-failure="">
+                                {failure()}
+                              </Text>
                             )}
                           </Show>
                           <ul
@@ -377,13 +365,16 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                             when={removal()?.taskFolderId === folder.id ? removal() : undefined}
                           >
                             {(planned) => (
-                              <Alert variant={planned().blocked ? 'destructive' : 'default'}>
-                                <AlertTitle>
+                              <section
+                                class="flex flex-col gap-2 rounded-md border p-3"
+                                aria-label={`Remove ${folder.taskName}`}
+                              >
+                                <Text as="p">
                                   {planned().blocked
                                     ? 'This task folder cannot be removed yet'
                                     : `Remove ${planned().members.length} worktrees and the task folder?`}
-                                </AlertTitle>
-                                <AlertDescription>
+                                </Text>
+                                <Text as="div" variant="caption">
                                   <div class="flex flex-col gap-2">
                                     <ul class="flex flex-col gap-1">
                                       <For each={planned().members}>
@@ -423,8 +414,8 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                                       </Button>
                                     </div>
                                   </div>
-                                </AlertDescription>
-                              </Alert>
+                                </Text>
+                              </section>
                             )}
                           </Show>
                           <div class="flex flex-wrap gap-2">

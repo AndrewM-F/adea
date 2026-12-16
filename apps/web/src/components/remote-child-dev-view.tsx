@@ -49,7 +49,7 @@ export function RemoteChildSummary(
           <Show
             when={!props.failed}
             fallback={
-              <EmptyDescription role="alert">
+              <EmptyDescription>
                 This child session is unavailable or access has changed.
               </EmptyDescription>
             }

@@ -1,6 +1,6 @@
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Item } from '@adea-ai/ui/components/ui/item'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { createSignal, For, Show } from 'solid-js'
 
@@ -98,11 +98,13 @@ export type LeadApprovalDecisionProps = Readonly<{
 /**
  * The governed effects a lead turn waits on. The workspace owner approves or denies each one from
  * here; the machine verifies the decision end to end before the turn continues. Other members see
- * that the turn is waiting, without controls. A refused decision keeps the request and says why.
+ * that the turn is waiting, without controls. A refused decision keeps the request and a toast says
+ * why.
  */
 export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
   const [busy, setBusy] = createSignal<string>()
   const [failure, setFailure] = createSignal<Readonly<{ approvalId: string; message: string }>>()
+  createNoticeToast(() => failure()?.message, { key: 'lead-approval-decision-failed' })
   const decide = async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
     if (busy() || !props.onDecide) return
     setBusy(approval.approvalId)
@@ -137,9 +139,6 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                         </p>
                       }
                     >
-                      <Show when={failure()?.approvalId === approval.approvalId}>
-                        <EmptyDescription role="alert">{failure()?.message}</EmptyDescription>
-                      </Show>
                       <div class="flex gap-2">
                         <Button
                           size="sm"

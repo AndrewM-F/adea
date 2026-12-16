@@ -7,6 +7,7 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { For, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import type { DevRuntimeService } from '../platform'
 import { createFolderController } from './folder-controller'
@@ -32,14 +33,10 @@ function createController(props: { runtime: DevRuntimeService; scope: Scope; roo
   })
 }
 
-function FolderText(props: { folder: FolderController }) {
+function FolderText(props: { folder: FolderController; noticeKey: string }) {
+  createNoticeToast(() => props.folder.error(), { key: props.noticeKey })
   return (
     <>
-      <Show when={props.folder.error()}>
-        <p role="alert" class="px-3 pt-2 text-xs">
-          {props.folder.error()}
-        </p>
-      </Show>
       <Show when={props.folder.preview()}>
         {(preview) => (
           <div class="px-3 pt-2">
@@ -114,7 +111,7 @@ export function LocationFilesPane(props: {
       <Show when={!folder.loading() && folder.entries().length === 0 && !folder.error()}>
         <p class="px-3 text-xs text-muted-foreground">This folder is empty.</p>
       </Show>
-      <FolderText folder={folder} />
+      <FolderText folder={folder} noticeKey="location-files-error" />
     </section>
   )
 }
@@ -172,7 +169,7 @@ export function LocationChangesPane(props: {
           <p class="px-3 text-xs text-muted-foreground">No changes.</p>
         </Show>
       </Show>
-      <FolderText folder={folder} />
+      <FolderText folder={folder} noticeKey="location-changes-error" />
     </section>
   )
 }

@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { AgentThreads } = await import('../../src/agent-threads')
 const { childHandoff } = await import('../../src/agent-thread-handoff')
@@ -11,6 +12,7 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -157,7 +159,8 @@ const replyIds = (calls: unknown[]) =>
   calls
     .filter((entry) => (entry as unknown[])[0] === 'reply')
     .map((entry) => ((entry as unknown[])[2] as { requestId: string }).requestId)
-const alertText = () => document.querySelector('[role="alert"]')?.textContent
+/** A refused reply is a toast, so the reply box keeps its place. */
+const alertText = () => recordedToasts.filter((entry) => entry.tone === 'error').at(-1)?.title
 const draft = () => (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value
 /** Types a reply and waits until the box offers to send it. */
 const typeReply = async (text: string) => {

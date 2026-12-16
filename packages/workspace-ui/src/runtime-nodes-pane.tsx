@@ -43,6 +43,7 @@ import type {
   RelayThisDevice,
 } from './platform'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 
@@ -234,6 +235,7 @@ function ManagerChoiceSection(props: {
   )
   const [saving, setSaving] = createSignal(false)
   const [notice, setNotice] = createSignal<string | null>(null)
+  createNoticeToast(notice, { key: 'manager-choice-error' })
   const outdated = createMemo(
     () => new Map(props.choice.outdated.map((device) => [device.deviceId, device] as const))
   )
@@ -310,14 +312,11 @@ function ManagerChoiceSection(props: {
         </For>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <EmptyDescription role={blocked() ? 'alert' : 'status'}>{summary()}</EmptyDescription>
+        <EmptyDescription role="status">{summary()}</EmptyDescription>
         <Button size="sm" disabled={saving() || blocked()} onClick={() => void confirm()}>
           Confirm
         </Button>
       </div>
-      <Show when={notice()}>
-        {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
-      </Show>
     </SettingsSection>
   )
 }
@@ -383,6 +382,7 @@ function RuntimeNodesContent(props: {
   const [changeNotice, setChangeNotice] = createSignal<{ nodeId: string; text: string } | null>(
     null
   )
+  createNoticeToast(() => changeNotice()?.text, { key: 'machine-change-error' })
   async function change(nodeId: string, work: () => Promise<string>) {
     if (changing()) return
     setChanging(nodeId)
@@ -456,6 +456,21 @@ function RuntimeNodesContent(props: {
     const current = enrollment()
     return current !== null && Date.parse(current.expiresAt) <= now()
   }
+  // A renewed code and a failed retry are toasts; the row keeps its label, code and Retry button.
+  createNoticeToast(
+    () =>
+      enrollment() &&
+      !enrollment()!.denied &&
+      !enrollmentExpired() &&
+      now() < (activeObservation()?.renewalNoticeUntil ?? 0)
+        ? 'Code expired, asking again'
+        : undefined,
+    { key: 'enrollment-code-renewed', tone: 'info' }
+  )
+  createNoticeToast(
+    () => (enrollment()?.denied && retryFailed() ? 'Couldn’t ask again. Try retrying.' : undefined),
+    { key: 'enrollment-retry-error' }
+  )
   onSettled(() => {
     const read = props.pendingEnrollment
     if (!read) return
@@ -737,9 +752,7 @@ function RuntimeNodesContent(props: {
         <Show when={confirmingRevoke() === node.id}>
           <div class="flex flex-wrap items-center gap-2">
             <Show when={machine()?.genesis}>
-              <EmptyDescription role="alert" class="basis-full">
-                {GENESIS_REVOKE_WARNING}
-              </EmptyDescription>
+              <EmptyDescription class="basis-full">{GENESIS_REVOKE_WARNING}</EmptyDescription>
             </Show>
             <Button
               size="sm"
@@ -753,9 +766,6 @@ function RuntimeNodesContent(props: {
               Cancel
             </Button>
           </div>
-        </Show>
-        <Show when={changeNotice()?.nodeId === node.id ? changeNotice() : null}>
-          {(notice) => <EmptyDescription role="alert">{notice().text}</EmptyDescription>}
         </Show>
       </HostRow>
     )
@@ -871,18 +881,6 @@ function RuntimeNodesContent(props: {
                 </Badge>
               </Show>
             </SettingsRow>
-            <Show
-              when={
-                !pending().denied &&
-                !enrollmentExpired() &&
-                now() < (activeObservation()?.renewalNoticeUntil ?? 0)
-              }
-            >
-              <EmptyDescription role="status">Code expired, asking again</EmptyDescription>
-            </Show>
-            <Show when={pending().denied && retryFailed()}>
-              <EmptyDescription role="alert">Couldn’t ask again. Try retrying.</EmptyDescription>
-            </Show>
             <Show when={props.useRecoveryKey !== undefined}>
               <UseRecoveryKey
                 workspaceId={props.workspaceId}

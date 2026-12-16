@@ -1,4 +1,5 @@
 import type { ApiGroupSelection } from '@adea-ai/api-client'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import type {
   AgentSummary,
@@ -9,7 +10,6 @@ import type {
   WorkspaceSummary,
 } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Avatar, AvatarFallback, initialsFrom } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -22,10 +22,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { FieldError } from '@adea-ai/ui/components/ui/field'
 import { InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Bot, EllipsisVertical, Info, Lock, Search, X } from '@lucide/solid'
+import { Bot, EllipsisVertical, Lock, Search, X } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -231,11 +233,7 @@ function MemberPicker(props: {
           aria-invalid={props.problems[item.choice.key] ? 'true' : undefined}
         />
         <Show when={props.problems[item.choice.key]}>
-          {(problem) => (
-            <Text variant="caption" role="alert">
-              {problem()}
-            </Text>
-          )}
+          {(problem) => <FieldError match>{problem()}</FieldError>}
         </Show>
       </div>
     </li>
@@ -333,14 +331,6 @@ function MemberPicker(props: {
         </section>
       </div>
     </div>
-  )
-}
-
-function FailureAlert(props: { failure: GroupFailure }) {
-  return (
-    <Alert variant="destructive" role="alert" data-group-failure={props.failure.kind}>
-      <AlertDescription>{props.failure.text}</AlertDescription>
-    </Alert>
   )
 }
 
@@ -590,6 +580,39 @@ export function GroupManageDialog(props: {
     )
     return found?.label ?? 'Someone'
   }
+  // What happens while the dialog is open is told in toasts, so the roster keeps its place. A group
+  // that is gone fills the dialog in place instead, since nothing else is shown then.
+  const whileOpen = (text: () => string | false | null | undefined) => () =>
+    props.open && !hidden() && text()
+  createNoticeToast(
+    whileOpen(() => failure()?.text),
+    { key: 'group-manage-failure' }
+  )
+  createNoticeToast(
+    whileOpen(
+      () =>
+        stale() &&
+        concurrentChangeNotice(changes().joined.map(labelOf), changes().left.map(labelOf))
+    ),
+    { key: 'group-manage-stale', tone: 'warning' }
+  )
+  createNoticeToast(whileOpen(local), { key: 'group-manage-local' })
+  createNoticeToast(
+    whileOpen(() => saved() && 'Saved. The members shown are what the server now holds.'),
+    { key: 'group-manage-saved', tone: 'success' }
+  )
+  createNoticeToast(
+    whileOpen(() => standingFailed() && groupGrantCopy.standingUnavailable),
+    { key: 'group-manage-standing', tone: 'warning' }
+  )
+  createNoticeToast(
+    whileOpen(() => grantNote()?.error && grantNote()?.text),
+    { key: 'group-grant-note-error' }
+  )
+  createNoticeToast(
+    whileOpen(() => grantNote()?.error === false && grantNote()?.text),
+    { key: 'group-grant-note', tone: 'success' }
+  )
   const roleOf = (userId: string) => {
     const role = choices().humans.find((human) => human.userId === userId)?.role
     return role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Member'
@@ -796,15 +819,19 @@ export function GroupManageDialog(props: {
         when={!hidden()}
         fallback={
           <div class="grid gap-4" data-group-unavailable="">
-            <div class="flex flex-col items-center gap-2.5 py-6 text-center">
-              <Lock aria-hidden="true" class="text-muted-foreground size-5" />
-              <Text variant="body" tone="muted" role="alert" data-group-failure="unavailable">
-                {sameWorkspace()
+            <EmptyState
+              icon={<Lock aria-hidden="true" />}
+              headingLevel={3}
+              announceAs="alert"
+              data-group-failure="unavailable"
+              title="Not available"
+              detail={
+                sameWorkspace()
                   ? (failure()?.text ??
                     `You no longer have access to this ${addMode() ? 'conversation' : 'group'}.`)
-                  : 'This group belongs to a different workspace, so nothing about it is shown.'}
-              </Text>
-            </div>
+                  : 'This group belongs to a different workspace, so nothing about it is shown.'
+              }
+            />
             <Footer note={null}>
               <Button variant="outline" onClick={() => props.onClose()}>
                 Close
@@ -820,21 +847,6 @@ export function GroupManageDialog(props: {
           aria-busy={pending() ? 'true' : 'false'}
           data-group-manage={addMode() ? 'add' : 'manage'}
         >
-          <Show when={stale()}>
-            <div
-              class="bg-primary-subtle flex flex-wrap items-center gap-2 rounded-md px-3 py-2"
-              role="alert"
-              data-group-stale=""
-            >
-              <Info aria-hidden="true" class="text-primary size-4 shrink-0" />
-              <Text variant="caption" class="min-w-0 flex-1">
-                {concurrentChangeNotice(changes().joined.map(labelOf), changes().left.map(labelOf))}
-              </Text>
-              <Button size="xs" variant="outline" onClick={review}>
-                Review updated roster
-              </Button>
-            </div>
-          </Show>
           <Show when={canChange()}>
             <MemberPicker
               choices={choices()}
@@ -846,11 +858,18 @@ export function GroupManageDialog(props: {
             />
           </Show>
           <section class="flex flex-col gap-1" aria-label="Members">
-            <h3 class="px-1">
-              <Text variant="overline" tone="muted">
-                Members
-              </Text>
-            </h3>
+            <div class="flex min-h-6 items-center justify-between gap-2 px-1">
+              <h3>
+                <Text variant="overline" tone="muted">
+                  Members
+                </Text>
+              </h3>
+              <Show when={stale()}>
+                <Button size="xs" variant="outline" onClick={review} data-group-stale="">
+                  Review updated roster
+                </Button>
+              </Show>
+            </div>
             <ul class="flex flex-col" aria-label="Participants" data-group-roster="">
               <For each={rows()}>
                 {(row) => (
@@ -872,9 +891,9 @@ export function GroupManageDialog(props: {
                       <span class="truncate text-sm font-medium">{row.label}</span>
                       <SubLine code={row.code} text={row.sub} />
                       <Show when={row.problem}>
-                        <Text variant="caption" role="alert" data-roster-problem="">
+                        <FieldError match data-roster-problem="">
                           {row.problem}
-                        </Text>
+                        </FieldError>
                       </Show>
                     </span>
                     <Show when={row.tag}>
@@ -929,36 +948,6 @@ export function GroupManageDialog(props: {
           <Show when={draft().remove.length > 0}>
             <Text variant="caption" tone="muted" data-group-removal-notice="">
               {groupAudienceCopy.removal}
-            </Text>
-          </Show>
-          <Show when={standingFailed()}>
-            <Text variant="caption" tone="muted" role="status" data-group-standing-failed="">
-              {groupGrantCopy.standingUnavailable}
-            </Text>
-          </Show>
-          <Show when={grantNote()}>
-            {(note) => (
-              <Text
-                variant="caption"
-                tone={note().error ? undefined : 'muted'}
-                role={note().error ? 'alert' : 'status'}
-                data-group-grant-note={note().error ? 'error' : 'done'}
-              >
-                {note().text}
-              </Text>
-            )}
-          </Show>
-          <Show when={local()}>
-            {(text) => (
-              <Alert role="alert" data-group-local="">
-                <AlertDescription>{text()}</AlertDescription>
-              </Alert>
-            )}
-          </Show>
-          <Show when={failure()}>{(value) => <FailureAlert failure={value()} />}</Show>
-          <Show when={saved()}>
-            <Text variant="caption" role="status" data-group-saved="">
-              Saved. The members above are what the server now holds.
             </Text>
           </Show>
           <Show

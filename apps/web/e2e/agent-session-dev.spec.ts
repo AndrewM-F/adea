@@ -1,7 +1,6 @@
 import { expect } from '@playwright/test'
 import { resolve } from 'node:path'
 import { test } from './helpers/app-harness-test'
-import { appAlert } from './support/fixtures'
 
 // #1173: a session Octy runs for the workspace (a lead turn or a child job) has no project, so
 // Dev opens it in a read-only view keyed by runtimeSessionId. The view reads the session and its
@@ -52,10 +51,11 @@ test('Dev shows an Octy session read-only from its runtimeSessionId', async ({ p
     (window as unknown as { agentSessionHarness: Harness }).agentSessionHarness.failNext()
   )
   await page.getByRole('button', { name: 'Open Octy session in Dev' }).click()
-  await expect(appAlert(page)).toContainText('could not be read')
+  // Nothing else to show, so the failure takes the view's room in place.
+  await expect(view.getByText('This session could not be read right now.')).toBeVisible()
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(view.getByRole('heading', { name: 'Reviewer' })).toBeVisible()
-  await expect(appAlert(page)).toHaveCount(0)
+  await expect(view.getByText('This session could not be read right now.')).toHaveCount(0)
 
   const { operations, refused } = await report()
   expect(refused).toEqual([])

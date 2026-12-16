@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test'
-import { appAlert } from './support/fixtures'
 
 import {
   headlessKeyringAvailable,
@@ -75,9 +74,12 @@ for (const variant of VARIANTS) {
 
       test('the Dev view names the missing piece and how to fix it', async ({ page }) => {
         await page.goto(`${shell.origin}/?view=dev`)
-        const notice = appAlert(page).filter({ hasText: 'system keyring' })
+        // A toast that stays until it is fixed, so the Dev view keeps its layout under it.
+        const notice = page
+          .getByRole('region', { name: 'Notifications' })
+          .locator('[data-type="error"]')
+          .filter({ hasText: 'system keyring' })
         await expect(notice).toBeVisible({ timeout: 60_000 })
-        await expect(notice).toHaveAttribute('data-keyring-problem', variant.problem)
         await expect(notice).toContainText('ADEA needs your system keyring to keep keys')
         await expect(notice).toContainText(variant.missing)
         await expect(notice).toContainText(variant.fix)

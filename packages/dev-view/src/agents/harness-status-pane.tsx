@@ -6,6 +6,7 @@
  * transport offers jump-to-terminal instead of implying structured events.
  */
 import { For, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -69,6 +70,9 @@ export function HarnessStatusPane(props: {
   onResume?: (run: HarnessRun) => void
 }) {
   const status = () => deriveHarnessStatus(props.runs)
+  const hasReadErrors = () => (props.readErrors?.length ?? 0) > 0
+  createNoticeToast(() => props.readErrors?.join('\n'), { key: 'harness-status-read-error' })
+  createNoticeToast(() => props.actionError, { key: 'harness-status-action-error' })
   const resume = () => harnessResume(status().run, props.inventoryRows)
   const globalDefault = () => props.preferences.find((preference) => isGlobalDefault(preference))
   const defaultLabel = (): string => {
@@ -291,44 +295,34 @@ export function HarnessStatusPane(props: {
           No harnesses found. Rescan to look again.
         </p>
       </Show>
-      <Show when={props.onRescan}>
+      <Show when={props.onRescan || (hasReadErrors() && props.onRetry)}>
         <p class="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={props.busy}
-            onClick={() => props.onRescan?.()}
-          >
-            Rescan this computer
-          </Button>
-          <span class="text-muted-foreground text-xs">Detected on this computer only.</span>
-        </p>
-      </Show>
-      <Show when={(props.readErrors?.length ?? 0) > 0}>
-        <div role="alert" class="text-destructive flex flex-col gap-1 text-xs">
-          <For each={props.readErrors}>{(message) => <p>{message}</p>}</For>
-          <Show when={props.onRetry}>
-            <p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={props.busy}
-                onClick={() => props.onRetry?.()}
-              >
-                Try again
-              </Button>
-            </p>
+          <Show when={props.onRescan}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={props.busy}
+              onClick={() => props.onRescan?.()}
+            >
+              Rescan this computer
+            </Button>
           </Show>
-        </div>
-      </Show>
-      <Show when={props.actionError}>
-        {(message) => (
-          <p role="alert" class="text-destructive text-xs">
-            {message()}
-          </p>
-        )}
+          <Show when={hasReadErrors() && props.onRetry}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={props.busy}
+              onClick={() => props.onRetry?.()}
+            >
+              Try again
+            </Button>
+          </Show>
+          <Show when={props.onRescan}>
+            <span class="text-muted-foreground text-xs">Detected on this computer only.</span>
+          </Show>
+        </p>
       </Show>
     </section>
   )

@@ -13,13 +13,13 @@
 // keyboard, focus, screen-reader, zoom, and reduced-motion behavior comes
 // from the design system, not local markup.
 import { For, Show, createUniqueId } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { cn } from '@adea-ai/ui/lib/utils'
 
 import type { HandoffActivity, HandoffChildEvidence } from './model/handoff-observation'
 import {
@@ -324,13 +324,6 @@ function ChildEvidenceSection(props: {
           </Show>
         </p>
       </Show>
-      <Show when={props.childCancelNotice}>
-        {(notice) => (
-          <p class="dev-handoff__reason" role="status">
-            {notice()}
-          </p>
-        )}
-      </Show>
       <Show when={props.jobs.length > 0}>
         <ul class="dev-handoff__job-list" aria-label="Observed child jobs">
           <For each={props.jobs}>
@@ -378,7 +371,30 @@ export function DirectSessionHandoffControls(
   props: DirectSessionHandoffControlsProps
 ): JSX.Element {
   const baseId = createUniqueId()
-  const noticeId = handoffControlReasonId(baseId, 'notice')
+  // The section's notices are toasts so its controls keep their place; their remedies stay in
+  // the section's header row.
+  createNoticeToast(() => props.view.notice, {
+    key: `handoff-notice-${baseId}`,
+    tone: 'warning',
+  })
+  createNoticeToast(
+    () =>
+      props.actionError &&
+      (props.actionOutcomeUnknown
+        ? props.actionError
+        : `${props.actionError} Try the action again.`),
+    { key: `handoff-action-${baseId}` }
+  )
+  createNoticeToast(() => props.childCancelNotice, {
+    key: `handoff-child-cancel-${baseId}`,
+    tone: 'info',
+  })
+  const statusCheck = () =>
+    props.actionError && props.actionOutcomeUnknown
+      ? props.actionOutcomeUnknown === 'session_stop'
+        ? props.onReconnect
+        : (props.onRefreshLead ?? props.onReconnect)
+      : undefined
   const busyRow = (kind: HandoffControlKind): boolean =>
     (kind === 'lead_stop' || kind === 'session_stop' || kind === 'handoff_to_lead') &&
     props.busyAction !== undefined
@@ -415,6 +431,23 @@ export function DirectSessionHandoffControls(
             </Badge>
           )}
         </Show>
+        <Show when={props.view.notice && props.view.reconnectRequired && props.onReconnect}>
+          <Button type="button" variant="outline" size="sm" onClick={() => props.onReconnect?.()}>
+            Reconnect transcript
+          </Button>
+        </Show>
+        <Show when={props.view.notice && props.view.awaitingTurn && props.onRefreshLead}>
+          <Button type="button" variant="outline" size="sm" onClick={() => props.onRefreshLead?.()}>
+            Check lead status
+          </Button>
+        </Show>
+        <Show when={statusCheck()}>
+          {(check) => (
+            <Button type="button" variant="outline" size="sm" onClick={() => check()()}>
+              Check status
+            </Button>
+          )}
+        </Show>
       </div>
       <p class="dev-handoff__holder" data-holder={props.view.holder}>
         {HOLDER_LABELS[props.view.holder]}
@@ -424,35 +457,6 @@ export function DirectSessionHandoffControls(
       </p>
       <p class="dev-handoff__description">{props.view.description}</p>
       <p class="dev-handoff__preserved">Session, transcript and harness stay the same.</p>
-      <Show when={props.view.notice}>
-        <div
-          id={noticeId}
-          class={cn(
-            'flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground',
-            {
-              'dev-handoff__notice--offline': props.view.reconnectRequired,
-            }
-          )}
-          role="alert"
-        >
-          <p>{props.view.notice}</p>
-          <Show when={props.view.reconnectRequired && props.onReconnect}>
-            <Button type="button" variant="outline" size="sm" onClick={() => props.onReconnect?.()}>
-              Reconnect transcript
-            </Button>
-          </Show>
-          <Show when={props.view.awaitingTurn && props.onRefreshLead}>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => props.onRefreshLead?.()}
-            >
-              Check lead status
-            </Button>
-          </Show>
-        </div>
-      </Show>
       <Show when={props.view.activity}>
         {(activity) => <EvidenceStrip activity={activity()} />}
       </Show>
@@ -484,33 +488,6 @@ export function DirectSessionHandoffControls(
           )}
         </For>
       </div>
-      <Show when={props.actionError}>
-        <Show
-          when={props.actionOutcomeUnknown}
-          fallback={
-            <p class="dev-handoff__error" role="alert">
-              {props.actionError} Try the action again.
-            </p>
-          }
-        >
-          <div class="dev-handoff__error" data-outcome="unknown">
-            <p role="alert">{props.actionError}</p>
-            <Show
-              when={
-                props.actionOutcomeUnknown === 'session_stop'
-                  ? props.onReconnect
-                  : (props.onRefreshLead ?? props.onReconnect)
-              }
-            >
-              {(check) => (
-                <Button type="button" variant="outline" size="sm" onClick={() => check()()}>
-                  Check status
-                </Button>
-              )}
-            </Show>
-          </div>
-        </Show>
-      </Show>
       <Show when={props.view.draftPreserved}>
         <p class="dev-handoff__draft" role="status">
           Unsent drafts are preserved across handoff states.

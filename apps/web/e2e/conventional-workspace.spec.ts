@@ -1173,7 +1173,12 @@ test('loads older artifacts on demand and still resolves a transcript attachment
   expect(pageRequests.filter(({ before }) => before !== null)).toHaveLength(0)
 
   await load.click()
-  await expect(menu.getByRole('status')).toHaveText('Couldn’t load older artifacts. Try again.')
+  // The failure is a toast; the menu keeps its Load older button in place.
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Couldn’t load older artifacts. Try again.', { exact: true })
+  ).toBeVisible()
   await expect(menu.getByRole('button', { name: 'new-document-0.md' })).toBeVisible()
   await load.click()
   const olderOption = menu.getByRole('button', { name: older.filename, exact: true })
@@ -1316,7 +1321,12 @@ test('keeps the project draft and attachments after a failed send, then clears o
   ).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Send message' }).first().click()
 
-  await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
+  // A failed send is a toast, never a row above the composer.
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Not sent. Your draft is kept.', { exact: true })
+  ).toBeVisible()
   await expect(composer).toHaveValue(draft)
   await expect(page.getByLabel('Selected attachments')).toContainText('launch-brief.md')
   await composer.press('Enter')
@@ -2530,7 +2540,12 @@ test('a failed Task panel load reports on the board and a reload recovers', asyn
   await page.goto('/?view=agent&app=kanban')
   const card = page.getByRole('button', { name: 'Launch planning', exact: true })
   await card.click()
-  await expect(page.getByText('Couldn’t load task details. Reload.')).toBeVisible()
+  // Told in a toast, so the board keeps its layout.
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Couldn’t load task details. Reload.', { exact: true })
+  ).toBeVisible()
   // The board stays usable: no panel opened and nothing is left selected.
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Task board', exact: true })).toBeVisible()

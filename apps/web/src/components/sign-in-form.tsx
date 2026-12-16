@@ -1,6 +1,11 @@
 import { createEffect, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import type * as AuthClient from '@adea-ai/auth/client'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import {
+  createNoticeToast,
+  dismissNotice,
+  notifyError,
+  notifyInfo,
+} from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -15,6 +20,7 @@ type AuthView = 'form' | 'check-email'
 const LOAD_FAILURE_MESSAGE = 'Couldn’t load sign-in. Check your connection.'
 const CHECK_EMAIL_MESSAGE = 'Check your inbox for a verification link.'
 const RESEND_PENDING_LABEL = 'Requesting a verification link'
+const RESEND_NOTICE_KEY = 'sign-in-resend'
 const RESEND_GENERIC_MESSAGE = 'Check your inbox for a verification link.'
 const RESEND_RATE_LIMIT_MESSAGE = 'Too many attempts. Wait a moment, then try again.'
 const RESEND_DELIVERY_FAILED_MESSAGE =
@@ -76,10 +82,10 @@ export function SignInForm(props: {
   const [pending, setPending] = createSignal(false)
   const [interactiveReady, setInteractiveReady] = createSignal(false)
   const [resendPending, setResendPending] = createSignal(false)
-  const [resendStatus, setResendStatus] = createSignal('')
   const [displayName, setDisplayName] = createSignal('')
   const [emailValue, setEmailValue] = createSignal('')
   const loadAuthClient = () => (props.loadAuthClient ?? loadDefaultAuthClient)()
+  createNoticeToast(error, { key: 'sign-in-error' })
   let emailInput: HTMLInputElement | undefined
   let checkEmailTitle: HTMLHeadingElement | undefined
   let operationVersion = 0
@@ -107,7 +113,7 @@ export function SignInForm(props: {
     (returnTo, previous) => {
       if (previous === undefined || returnTo === previous) return
       invalidateOperations()
-      setResendStatus('')
+      dismissNotice(RESEND_NOTICE_KEY)
     }
   )
 
@@ -164,7 +170,7 @@ export function SignInForm(props: {
         // signups and synthetic duplicate signups. Keep the same generic
         // message for both, and never claim that the transport delivered mail.
         setView('check-email')
-        setResendStatus('')
+        dismissNotice(RESEND_NOTICE_KEY)
         queueMicrotask(() => {
           if (isCurrentOperation(operation) && view() === 'check-email') checkEmailTitle?.focus()
         })
@@ -186,7 +192,7 @@ export function SignInForm(props: {
     invalidateOperations()
     setMode(nextMode)
     setError('')
-    setResendStatus('')
+    dismissNotice(RESEND_NOTICE_KEY)
     setView('form')
     queueMicrotask(() => {
       if (isMounted && view() === 'form') emailInput?.focus()
@@ -196,7 +202,7 @@ export function SignInForm(props: {
   async function resendVerificationEmail() {
     if (pending() || resendPending() || view() !== 'check-email') return
     const email = emailValue()
-    setResendStatus('')
+    dismissNotice(RESEND_NOTICE_KEY)
     setResendPending(true)
     const operation = ++operationVersion
     let auth: typeof AuthClient | undefined
@@ -209,17 +215,15 @@ export function SignInForm(props: {
         callbackURL: props.returnTo,
       })
       if (!isCurrentOperation(operation)) return
-      setResendStatus(RESEND_GENERIC_MESSAGE)
+      notifyInfo(RESEND_GENERIC_MESSAGE, { key: RESEND_NOTICE_KEY })
     } catch (failure) {
       if (!isCurrentOperation(operation)) return
       const code = auth?.authErrorCode(failure) ?? null
-      setResendStatus(
-        code === 'over_request_rate_limit' || code === 'too_many_requests'
-          ? RESEND_RATE_LIMIT_MESSAGE
-          : code === 'email_delivery_failed'
-            ? RESEND_DELIVERY_FAILED_MESSAGE
-            : RESEND_GENERIC_MESSAGE
-      )
+      if (code === 'over_request_rate_limit' || code === 'too_many_requests')
+        notifyError(RESEND_RATE_LIMIT_MESSAGE, { key: RESEND_NOTICE_KEY })
+      else if (code === 'email_delivery_failed')
+        notifyError(RESEND_DELIVERY_FAILED_MESSAGE, { key: RESEND_NOTICE_KEY })
+      else notifyInfo(RESEND_GENERIC_MESSAGE, { key: RESEND_NOTICE_KEY })
     } finally {
       if (isCurrentOperation(operation)) setResendPending(false)
     }
@@ -303,14 +307,6 @@ export function SignInForm(props: {
                 </p>
               </Show>
 
-              <div role="status" aria-live="polite">
-                <Show when={error()}>
-                  <Alert variant="destructive" role="presentation">
-                    <AlertDescription>{error()}</AlertDescription>
-                  </Alert>
-                </Show>
-              </div>
-
               <Button type="submit" size="lg" disabled={!interactiveReady() || pending()}>
                 <Show when={pending()}>
                   <Spinner size="inline" label={false} />
@@ -335,16 +331,6 @@ export function SignInForm(props: {
             <p class="text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
               {CHECK_EMAIL_MESSAGE}
             </p>
-            <p
-              class="text-sm text-muted-foreground"
-              role="status"
-              aria-live="polite"
-              aria-atomic="true"
-            >
-              <Show when={resendPending()} fallback={resendStatus()}>
-                <Spinner size="inline" label={RESEND_PENDING_LABEL} />
-              </Show>
-            </p>
           </div>
           <div class="flex flex-wrap gap-2">
             <Button
@@ -353,7 +339,7 @@ export function SignInForm(props: {
               onClick={resendVerificationEmail}
             >
               <Show when={resendPending()}>
-                <Spinner size="inline" label={false} />
+                <Spinner size="inline" label={RESEND_PENDING_LABEL} />
               </Show>
               Send again
             </Button>

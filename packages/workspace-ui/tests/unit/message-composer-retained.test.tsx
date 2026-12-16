@@ -19,6 +19,7 @@ afterAll(async () => {
 })
 
 const { promisesSettled, until } = await import('./until')
+const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 const chips = () => [
   ...document.querySelectorAll('[aria-label="Selected attachments"] [data-slot="attachment"]'),
 ]
@@ -110,13 +111,14 @@ test('editing the retained text sends a new message with a new key', async () =>
   expect(view.settled()).toBe(0)
 })
 
-const status = () =>
-  document.querySelector(
-    '[aria-label="Message composer"] [data-slot="composer-notices"] > p[role="status"]'
-  )
+// A failed send is a toast, never a row above the field that would push the composer up.
+const notices = () => document.querySelector('[data-slot="composer-notices"]')
+const refusals = () =>
+  recordedToasts.filter((entry) => entry.tone === 'error' && entry.title === NOT_CONNECTED)
 const NOT_CONNECTED = 'Not sent. Connect one of your machines to send messages. Your draft is kept.'
 
 test('an opening message that failed elsewhere says why until the person sends again', async () => {
+  clearRecordedToasts()
   const root = document.createElement('div')
   document.body.append(root)
   const [failure, setFailure] = createSignal<string | undefined>(NOT_CONNECTED)
@@ -139,11 +141,14 @@ test('an opening message that failed elsewhere says why until the person sends a
     ),
     root
   )
-  await until(() => status()?.textContent === NOT_CONNECTED, 'the retained failure')
+  await until(() => refusals().length === 1, 'the retained failure')
+  expect(notices()?.textContent ?? '').not.toContain(NOT_CONNECTED)
   send(root)
   await until(() => sent.length === 1, 'the send')
-  await until(() => status() === null, 'the failure to clear')
+  await promisesSettled()
   expect(sent).toHaveLength(1)
+  // The send cleared the failure; it is not toasted again.
+  expect(refusals()).toHaveLength(1)
 })
 
 test('a send refused for want of a connected machine says so; any other failure keeps the draft', async () => {
@@ -171,9 +176,11 @@ test('a send refused for want of a connected machine says so; any other failure 
     ),
     root
   )
+  clearRecordedToasts()
   await promisesSettled()
   send(root)
-  await until(() => status()?.textContent === NOT_CONNECTED, 'the refusal')
+  await until(() => refusals().length === 1, 'the refusal')
+  expect(notices()?.textContent ?? '').not.toContain(NOT_CONNECTED)
 })
 
 test('a draft rewritten from outside stays in the field when another of its props changes', async () => {

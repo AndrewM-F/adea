@@ -1,11 +1,12 @@
-import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Item } from '@adea-ai/ui/components/ui/item'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import type { JSX } from '@solidjs/web'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 
 import { keyedRows } from './keyed-rows'
+import { createStandingToast } from './standing-toast'
 import type { RelayApprovalRequest, SpendAlertNotice } from './platform'
 import type { RelayAccessState } from './relay-access'
 
@@ -69,7 +70,7 @@ const requestLine = (request: ApprovalRequest) =>
 /**
  * The Requests section at the top of Agent view's Threads sidebar. Only the
  * main machine shows it; approving shares a key end to end, so each row shows
- * the code to compare first. A decision that fails keeps the row and says so.
+ * the code to compare first. A decision that fails keeps the row and says so in a toast.
  */
 export function ApprovalRequests(props: {
   requests: readonly ApprovalRequest[]
@@ -78,6 +79,9 @@ export function ApprovalRequests(props: {
 }) {
   const [busy, setBusy] = createSignal<string>()
   const [failed, setFailed] = createSignal<string>()
+  createNoticeToast(() => failed() && 'That did not work. Try again.', {
+    key: 'approval-request-failed',
+  })
   // Rows are keyed by request: a new request leaves the others' rows (and focus in them) alone.
   const rows = keyedRows(
     () => props.requests,
@@ -119,11 +123,6 @@ export function ApprovalRequests(props: {
                       Approve only if their screen shows{' '}
                       <code class="font-mono text-foreground">{row.item().code}</code>
                     </p>
-                    <Show when={failed() === row.key}>
-                      <EmptyDescription role="alert">
-                        That did not work. Try again.
-                      </EmptyDescription>
-                    </Show>
                     <div class="flex gap-2">
                       <Button
                         size="sm"
@@ -192,27 +191,28 @@ const ACCESS_COPY: Record<Exclude<RelayAccessState, 'approved'>, string> = {
 
 /**
  * This browser's side while the owner's main machine has not shared the workspace's history key
- * with it. The key is per workspace, so this sits above every thread rather than in one
- * conversation. Asking and comparing codes happen in Settings, where the session lives.
+ * with it. The key is per workspace, so a standing toast says so for the whole workspace rather
+ * than in one conversation. Asking and comparing codes happen in Settings, where the session lives.
  */
 export function ApprovalPending(props: {
   state: Exclude<RelayAccessState, 'approved'>
   onReview?: () => void
-}) {
-  return (
-    <Alert variant="info" role="status" aria-label="History access">
-      <AlertDescription>{ACCESS_COPY[props.state]}</AlertDescription>
-      <Show when={props.onReview}>
-        {(review) => (
-          <AlertAction>
-            <Button size="xs" variant="outline" onClick={() => review()()}>
+}): JSX.Element {
+  // Settings stays the place to ask and compare codes; the toast's button is a shortcut there.
+  createStandingToast(() => ({
+    tone: 'info',
+    title: ACCESS_COPY[props.state],
+    ...(props.onReview
+      ? {
+          action: () => (
+            <Button size="xs" variant="outline" onClick={() => props.onReview?.()}>
               {props.state === 'confirm_primary' ? 'Compare codes' : 'Ask in Settings'}
             </Button>
-          </AlertAction>
-        )}
-      </Show>
-    </Alert>
-  )
+          ),
+        }
+      : {}),
+  }))
+  return null
 }
 
 const dollars = (microunits: number) =>
@@ -227,16 +227,19 @@ export function spendAlertMessage(notice: SpendAlertNotice): string {
     : `${spent} New turns stop at the ${limit} limit.`
 }
 
-/** The spend alert above Threads: amount and limit, with a way to dismiss until the next report. */
-export function SpendAlertBanner(props: { notice: SpendAlertNotice; onDismiss: () => void }) {
-  return (
-    <Alert variant="warning" role="status" aria-label="Spend alert">
-      <AlertDescription>{spendAlertMessage(props.notice)}</AlertDescription>
-      <AlertAction>
-        <Button size="xs" variant="outline" onClick={() => props.onDismiss()}>
-          Dismiss
-        </Button>
-      </AlertAction>
-    </Alert>
-  )
+/** The spend alert, as a toast: amount and limit, with a way to dismiss until the next report. */
+export function SpendAlertBanner(props: {
+  notice: SpendAlertNotice
+  onDismiss: () => void
+}): JSX.Element {
+  createStandingToast(() => ({
+    tone: 'warning',
+    title: spendAlertMessage(props.notice),
+    action: () => (
+      <Button size="xs" variant="outline" onClick={() => props.onDismiss()}>
+        Dismiss
+      </Button>
+    ),
+  }))
+  return null
 }

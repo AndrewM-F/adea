@@ -2,12 +2,12 @@
 // or name a source, preview exactly what it holds, then pick skills and harnesses for the plan.
 // Popularity is shown as it is reported and never as trust; license, scripts and digest come from
 // the preview, which pins the source.
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader } from '@adea-ai/ui/components/ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { PathPicker } from '@adea-ai/dev-view/path-picker'
 import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
@@ -53,23 +53,24 @@ const toggle = <T,>(list: T[], item: T) =>
 const retryable = (failure: Failure, cooling: boolean) =>
   failure.code !== 'cancelled' && !(failure.code === 'rate-limited' && cooling)
 
-const FailureAlert = (props: { failure: Failure; onRetry?: () => void }) => (
-  <Alert variant={props.failure.code === 'cancelled' ? 'default' : 'destructive'}>
-    <AlertDescription>
-      <div class="flex min-w-0 flex-wrap items-center gap-2">
-        <span class="min-w-0 flex-1">
-          {skillsErrorCopy(props.failure.code, props.failure.retryAfterMs)}
-        </span>
-        <Show when={props.onRetry}>
-          {(retry) => (
-            <Button type="button" variant="outline" size="sm" onClick={() => retry()()}>
-              Try again
-            </Button>
-          )}
-        </Show>
-      </div>
-    </AlertDescription>
-  </Alert>
+/** A search that failed: the results' own room says why, with Try again when it can help. */
+const SearchFailure = (props: { failure: Failure; onRetry?: () => void }) => (
+  <Empty>
+    <EmptyHeader>
+      <EmptyDescription>
+        {skillsErrorCopy(props.failure.code, props.failure.retryAfterMs)}
+      </EmptyDescription>
+    </EmptyHeader>
+    <Show when={props.onRetry}>
+      {(retry) => (
+        <EmptyContent>
+          <Button type="button" variant="outline" size="sm" onClick={() => retry()()}>
+            Try again
+          </Button>
+        </EmptyContent>
+      )}
+    </Show>
+  </Empty>
 )
 
 function HitCard(props: { hit: SkillSearchHit; disabled: boolean; onPreview: () => void }) {
@@ -139,11 +140,9 @@ function PreviewView(props: {
             : 'Local folder, pinned by digest'}
         </span>
       </div>
-      <Alert variant="warning">
-        <AlertDescription>
-          Not reviewed by ADEA. Read a skill before you install it.
-        </AlertDescription>
-      </Alert>
+      <p class="text-sm text-muted-foreground">
+        Not reviewed by ADEA. Read a skill before you install it.
+      </p>
       <div role="group" aria-label="Skills" class="flex min-w-0 flex-col gap-2">
         <Show
           when={props.preview.skills.length > 0}
@@ -289,6 +288,20 @@ export default function SkillsBrowsePane(props: {
   const [previewing, setPreviewing] = createSignal<string>()
   const [preview, setPreview] = createSignal<{ preview: SkillPreview; picked?: string }>()
   const [previewFailure, setPreviewFailure] = createSignal<Failure>()
+  // A preview that failed or was cancelled is a toast; the search and its results stay put.
+  createNoticeToast(
+    () => {
+      const failure = previewFailure()
+      return failure && failure.code !== 'cancelled'
+        ? skillsErrorCopy(failure.code, failure.retryAfterMs)
+        : undefined
+    },
+    { key: 'skills-preview-error' }
+  )
+  createNoticeToast(
+    () => (previewFailure()?.code === 'cancelled' ? skillsErrorCopy('cancelled') : undefined),
+    { key: 'skills-preview-cancelled', tone: 'info' }
+  )
   const openPreview = async (input: string, picked?: string) => {
     cancel(previewing())
     const id = operationId('preview')
@@ -399,12 +412,11 @@ export default function SkillsBrowsePane(props: {
                 </Button>
               </div>
             </Show>
-            <Show when={previewFailure()}>{(failure) => <FailureAlert failure={failure()} />}</Show>
             <Show when={settled().length >= MIN_QUERY}>
               <Show
                 when={!results.error}
                 fallback={
-                  <FailureAlert
+                  <SearchFailure
                     failure={searchFailure()}
                     {...(retryable(searchFailure(), cooling()) ? { onRetry: searchAgain } : {})}
                   />

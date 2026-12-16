@@ -7,6 +7,8 @@
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import type { GitHubCheck, GitHubCommitSummary } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
+import { Empty, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -121,13 +123,12 @@ export function ChecksView(props: {
   const [selected, setSelected] = createSignal<string>()
   const [mode, setMode] = createSignal<'failures' | 'full'>('failures')
   const [rerunning, setRerunning] = createSignal(false)
-  const [copyStatus, setCopyStatus] = createSignal('')
+  // A copy's outcome is a toast; switching the log drops a copy still in flight.
   let copyGeneration = 0
   createEffect(
     () => [sha(), selected(), mode()],
     () => {
       copyGeneration++
-      setCopyStatus('')
     }
   )
   onCleanup(() => copyGeneration++)
@@ -355,33 +356,31 @@ export function ChecksView(props: {
                   disabled={!log() || shown().length === 0}
                   onClick={() => {
                     const generation = ++copyGeneration
-                    setCopyStatus('')
                     void writeClipboardText(
                       shown()
                         .map((line) => line.text)
                         .join('\n')
                     ).then(
                       () => {
-                        if (generation === copyGeneration) setCopyStatus('Log copied.')
+                        if (generation === copyGeneration)
+                          notifySuccess('Log copied.', { key: 'scm-log-copy' })
                       },
                       () => {
-                        if (generation === copyGeneration) setCopyStatus('Log could not be copied.')
+                        if (generation === copyGeneration)
+                          notifyError('Log could not be copied.', { key: 'scm-log-copy' })
                       }
                     )
                   }}
                 >
                   Copy
                 </Button>
-                <span class="dev-scm-caption" role="status">
-                  {copyStatus()}
-                </span>
               </div>
               <div class="dev-scm-log__body" role="log" aria-label="Log lines">
                 <Show when={!log.loading} fallback={<LoadingIndicator label="Loading the log" />}>
                   <Show when={log.error}>
-                    <p class="dev-scm-caption px-3" role="alert">
-                      {errorText(log.error)}
-                    </p>
+                    <Empty>
+                      <EmptyDescription>{errorText(log.error)}</EmptyDescription>
+                    </Empty>
                   </Show>
                   <Show when={log()?.truncated}>
                     <p class="dev-scm-caption px-3">Showing the end of a long log.</p>

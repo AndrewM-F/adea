@@ -1,8 +1,8 @@
 import type { WorkspaceEventStreamStatus } from '@adea-ai/data'
-import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createEffect, createSignal } from 'solid-js'
+
+import { createStandingToast } from './standing-toast'
 
 /**
  * What an open conversation says about its connection while it shows history it already loaded.
@@ -25,16 +25,19 @@ export function conversationConnection(
   return undefined
 }
 
-/** A reconnect shows a spinner named for it, not loading text; a failed refresh says what failed. */
+/** A reconnect is named for what it is; a failed refresh says what failed. */
+const RECONNECTING_COPY = 'Reconnecting'
 const REFRESH_FAILED_COPY = 'Couldn’t refresh. Showing earlier history.'
 
 /** A drop shorter than this (a server drain, a tab coming back) reconnects without a notice. */
 const CONVERSATION_CONNECTION_GRACE_MS = 3_000
 
 /**
- * The open conversation's connection notice: polite, above the composer, never covering the
- * transcript. It appears only once a problem has lasted the grace period, and goes as soon as
- * the connection or the refresh recovers. The history stays readable and the draft stays put.
+ * The open conversation's connection notice: a toast, so the transcript and the composer keep
+ * their place. It appears only once a problem has lasted the grace period, and goes as soon as
+ * the connection or the refresh recovers or the conversation closes. The history stays readable
+ * and the draft stays put. Retry is a shortcut: the stream reconnects and the history re-reads
+ * on their own.
  */
 export function ConversationConnectionNotice(
   props: Readonly<{
@@ -64,22 +67,18 @@ export function ConversationConnectionNotice(
       return () => clearTimeout(timer)
     }
   )
-  return (
-    <Show when={shown()}>
-      {(state) => (
-        <Alert role="status" data-conversation-connection={state()}>
-          <AlertDescription>
-            <Show when={state() === 'reconnecting'} fallback={REFRESH_FAILED_COPY}>
-              <Spinner size="inline" label="Reconnecting" />
-            </Show>
-          </AlertDescription>
-          <AlertAction>
-            <Button size="xs" variant="outline" onClick={() => props.onRetry()}>
-              Retry now
-            </Button>
-          </AlertAction>
-        </Alert>
-      )}
-    </Show>
-  )
+  createStandingToast(() => {
+    const state = shown()
+    if (!state) return undefined
+    return {
+      tone: state === 'reconnecting' ? 'info' : 'warning',
+      title: state === 'reconnecting' ? RECONNECTING_COPY : REFRESH_FAILED_COPY,
+      action: () => (
+        <Button size="xs" variant="outline" onClick={() => props.onRetry()}>
+          Retry now
+        </Button>
+      ),
+    }
+  })
+  return null
 }

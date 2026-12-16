@@ -29,7 +29,7 @@ import {
 import type { AllSessionsScan } from './all-sessions-scan'
 import { EntryList, ResultRow } from './history-parts'
 import { keepEqual } from '../source-control-app/model/keep-equal'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
@@ -93,6 +93,10 @@ function ResumeConfirm(props: {
     }
   }
   const heading = `Resume “${target.title}”?`
+  createNoticeToast(
+    () => (phase() === 'failed' ? `The run could not be resumed: ${refusal()}` : undefined),
+    { key: 'history-resume-error' }
+  )
   return (
     <div
       role="group"
@@ -109,11 +113,6 @@ function ResumeConfirm(props: {
       <Note>
         {`Starts generation ${target.nextGeneration} of run ${target.runNumber} in this session. Nothing already recorded is changed.`}
       </Note>
-      <Show when={phase() === 'failed'}>
-        <Alert variant="destructive">
-          <AlertDescription>The run could not be resumed: {refusal()}</AlertDescription>
-        </Alert>
-      </Show>
       <div class="flex justify-end gap-2">
         <Button
           ref={(element) => (cancel = element)}

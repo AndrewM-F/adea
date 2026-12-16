@@ -5,6 +5,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
+const { recordedToasts } = await import('./toast-recorder')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { MachineNotConnectedError } = await import('@adea-ai/api-client')
 const { publishMachineSelection } = await import('../../src/machine-selection')
@@ -112,7 +113,10 @@ test('sends a lead turn through the composer call, in the lead conversation', as
   })
   expect(typeof input.idempotencyKey).toBe('string')
   expect(sent).toEqual(['c-octy'])
-  expect(document.body.textContent).toContain('Sent to Octy.')
+  expect(recordedToasts).toContainEqual({
+    tone: 'success',
+    title: 'Sent to Octy. Follow it in the Lead thread.',
+  })
 })
 
 test('an offline chosen machine says so, and the turn is still sent to wait there', async () => {
@@ -155,9 +159,14 @@ test('a refused send keeps the draft and says why', async () => {
   textarea().dispatchEvent(new Event('input', { bubbles: true }))
   flush()
   await submit()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    'It can only continue there, so nothing was sent to another machine.'
-  )
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(
+    recordedToasts.some(
+      (entry) =>
+        entry.tone === 'error' &&
+        entry.title.includes('It can only continue there, so nothing was sent to another machine.')
+    )
+  ).toBe(true)
   expect(textarea().value).toBe('go')
 })
 

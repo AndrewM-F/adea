@@ -82,9 +82,12 @@ import {
 registerDesktopWindowOpacity()
 import { desktopRuntime } from '../lib/desktop-runtime'
 import { createDesktopSignInWait } from '../lib/desktop-sign-in-wait'
-import { startDesktopBrowserSignIn } from '../lib/desktop-sign-in-start'
-import { DesktopSignInLinkNotice } from './desktop-sign-in-link-notice'
-import { toast } from '@adea-ai/ui/components/ui/toast'
+import {
+  DESKTOP_SIGN_IN_LINK_MESSAGE,
+  startDesktopBrowserSignIn,
+} from '../lib/desktop-sign-in-start'
+import { DESKTOP_SIGN_IN_LINK_TITLE, DesktopSignInLinkNotice } from './desktop-sign-in-link-notice'
+import { Toaster, toast, type ToastOptions } from '@adea-ai/ui/components/ui/toast'
 import { SystemThemeSync } from './system-theme-sync'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import {
@@ -117,7 +120,6 @@ import { reportStartupWhenReady, startupMark } from '../lib/startup-marks'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
   desktopWorkspaceDeletion,
   retryPendingWorkspaceCloudCleanup,
@@ -695,57 +697,56 @@ export function DesktopWorkspaceEntry(props: {
   )
   onCleanup(dismissOfflineToast)
 
+  // The window's other notices are toasts too, each following its state: shown while it holds,
+  // taken down when it ends. As rows they pushed the full-height window around.
+  createStateToast(
+    () => (pendingCleanup().length > 0 ? true : undefined),
+    () => ({
+      title: 'Device cleanup pending. Stay online and retry.',
+      tone: 'warning',
+      persistent: true,
+      action: () => (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={cleanupBusy()}
+          onClick={() => void retryCleanup()}
+        >
+          Retry cleanup
+        </Button>
+      ),
+    })
+  )
+  createStateToast(signInLink, (link) => ({
+    title: DESKTOP_SIGN_IN_LINK_TITLE,
+    description: DESKTOP_SIGN_IN_LINK_MESSAGE,
+    tone: 'destructive',
+    persistent: true,
+    action: () => <DesktopSignInLinkNotice link={link} />,
+  }))
+  createStateToast(pendingRestoredSession, (restored) => ({
+    title: 'Your saved sign-in is ready. Save your work here before opening the saved workspace.',
+    tone: 'info',
+    persistent: true,
+    action: () => (
+      <Button variant="outline" size="sm" onClick={() => void openWorkspace(restored)}>
+        Open saved workspace
+      </Button>
+    ),
+  }))
+  createStateToast(
+    () => (accountGoneNotice() ? true : undefined),
+    () => ({ title: DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE, tone: 'info' })
+  )
+
   return (
     <>
       <SystemThemeSync />
-      {/* Notices float above the workspace. As rows above it they pushed the full-height window
-          down, so the app itself scrolled both ways and the title bar lost its width. */}
-      <div
-        data-desktop-notices
-        class="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4 [&>*]:pointer-events-auto [&>*]:w-full [&>*]:max-w-xl [&>*]:shadow-lg"
-      >
-        <Show when={pendingCleanup().length}>
-          <Alert>
-            <AlertDescription>
-              Device cleanup pending. Stay online and retry.
-              <Button
-                variant="outline"
-                disabled={cleanupBusy()}
-                onClick={() => void retryCleanup()}
-              >
-                Retry cleanup
-              </Button>
-            </AlertDescription>
-          </Alert>
-        </Show>
-        <Show when={signInLink()}>
-          {(link) => (
-            <DesktopSignInLinkNotice link={link()} onDismiss={() => setSignInLink(undefined)} />
-          )}
-        </Show>
-        <Show when={pendingRestoredSession()}>
-          {(restored) => (
-            <Alert role="status" data-desktop-restored-session-notice>
-              <AlertDescription>
-                Your saved sign-in is ready. Save your work here before opening the saved workspace.
-                <Button variant="outline" onClick={() => void openWorkspace(restored())}>
-                  Open saved workspace
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-        </Show>
-        <Show when={accountGoneNotice()}>
-          <Alert role="status" data-desktop-account-gone-notice>
-            <AlertDescription>
-              {DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE}
-              <Button variant="outline" onClick={() => setAccountGoneNotice(false)}>
-                Dismiss
-              </Button>
-            </AlertDescription>
-          </Alert>
-        </Show>
-      </div>
+      {/* The workspace shell mounts the toast region; before a workspace opens (start surface,
+          first workspace) this one shows the same toasts, so there is never a second region. */}
+      <Show when={!activeWorkspace()}>
+        <Toaster position="bottom-right" />
+      </Show>
       {/* Not keyed on the summary: a device-local Home's summary is rebuilt
           whenever its look changes (icon, name, accent), and remounting the
           whole workspace for that dropped Settings and stranded the window on
@@ -1405,4 +1406,24 @@ export function DesktopStartSurface(props: {
       </main>
     </Show>
   )
+}
+
+/**
+ * Shows a toast while `state` holds a value and takes it down when the value clears or changes,
+ * so a notice that follows app state never stacks and never outlives its state.
+ */
+function createStateToast<T>(
+  state: () => T | undefined,
+  options: (value: T) => ToastOptions
+): void {
+  let shown: number | undefined
+  const dismiss = () => {
+    if (shown !== undefined) toast.dismiss(shown)
+    shown = undefined
+  }
+  createEffect(state, (value) => {
+    dismiss()
+    if (value !== undefined) shown = toast.show(options(value))
+  })
+  onCleanup(dismiss)
 }

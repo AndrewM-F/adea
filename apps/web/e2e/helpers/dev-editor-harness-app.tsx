@@ -7,6 +7,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import { render } from '@solidjs/web'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 
 import { CodeEditor } from '../../../../packages/dev-view/src/editor/code-editor'
 import { setEditorPreferences } from '../../../../packages/dev-view/src/editor/editor-preferences'
@@ -168,6 +169,7 @@ render(
           />
         </div>
       ) : null}
+      <Toaster position="bottom-right" />
     </div>
   ),
   root

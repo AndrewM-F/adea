@@ -8,6 +8,7 @@ import type {
   WorkspaceSummary,
 } from '@adea-ai/types'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { render } from '@solidjs/web'
 import {
@@ -294,6 +295,7 @@ function Harness() {
         />
       </Show>
       <p>{EARLIER_SECRET}</p>
+      <Toaster />
     </main>
   )
 }

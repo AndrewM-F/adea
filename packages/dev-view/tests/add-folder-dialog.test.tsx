@@ -1,15 +1,39 @@
 // Add on another machine (adea#316, adea#326): a project gets an instance on this computer or on
 // another machine, or a new project is added on a machine. The DOM
 // is registered before Solid loads because its browser build decides what it is when imported.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record their titles instead of mounting a toaster. The mock keeps every
+// real export, and the real module goes back once this file is done.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string }) => shown(options.title),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
+}))
 
 const { render } = await import('@solidjs/web')
 const { AddFolderDialog } = await import('../src/sidebar/add-folder-dialog')
 
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -90,8 +114,9 @@ describe('AddFolderDialog', () => {
     buttonNamed('app  /home/me/app')!.click()
     await settle()
     expect(roots).toEqual(['root-1'])
-    // A refusal stays in the dialog.
-    expect(document.body.textContent).toContain('That folder is already in another project.')
+    // A refusal is a toast and the dialog stays open.
+    expect(toasts).toContain('That folder is already in another project.')
+    expect(document.body.textContent).toContain('Add App on a machine')
     const input = document.querySelector<HTMLInputElement>(
       'input[placeholder="/home/me/code/app"]'
     )!

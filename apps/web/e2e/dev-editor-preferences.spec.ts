@@ -110,7 +110,12 @@ test('autosave never overwrites a file that changed on disk: it stops at the con
     (window as unknown as Harness).devEditorHarness.changeOnDisk('changed elsewhere\n')
   )
   await typeAtEnd(page, editor, 'mine')
-  await expect(editor.getByRole('alert')).toBeVisible({ timeout: 5000 })
+  // The conflict is a toast; its ways out (Reload, Overwrite) sit in the editor's toolbar.
+  await expect(
+    page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText('Changed on disk since it was opened.')
+  ).toBeVisible({ timeout: 5000 })
   await page.waitForTimeout(2500)
   const { text, writes } = await report(page)
   expect(writes).toHaveLength(0)

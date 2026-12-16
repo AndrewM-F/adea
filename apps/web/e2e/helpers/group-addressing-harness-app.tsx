@@ -5,6 +5,7 @@ import { AgentHqQueryProvider } from '@adea-ai/data'
 import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
 import { createComponent, createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ConversationSurface } from '../../../../packages/workspace-ui/src/conversation-surface'
 
 /**
@@ -551,6 +552,7 @@ function Harness() {
         threadRootMessageId: null,
         workspaceId,
       })}
+      <Toaster />
     </AgentHqQueryProvider>
   )
 }

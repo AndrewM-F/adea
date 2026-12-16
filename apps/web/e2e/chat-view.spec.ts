@@ -16,7 +16,6 @@ import { resolve } from 'node:path'
 import type { ComposerDecisionInputs, DecisionResolutionRequest } from '@adea-ai/dev-view/chat'
 import { composerPill } from './helpers/composer-pills'
 import { test } from './helpers/app-harness-test'
-import { appAlert } from './support/fixtures'
 
 declare global {
   interface Window {
@@ -55,6 +54,10 @@ declare global {
     }
   }
 }
+
+// Send and launch failures are toasts, so the composer and the transcript keep their place.
+const toasts = (page: Page) => page.getByRole('region', { name: 'Notifications' })
+const errorToasts = (page: Page) => toasts(page).locator('[data-type="error"]')
 
 const workspace = {
   id: 'workspace-chat-e2e',
@@ -239,7 +242,7 @@ test('ChatView requires both decision inputs, resets hidden Customize state, and
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
   await composer.fill('Inspect the selected release candidate.')
   await page.getByRole('button', { name: 'Resolve & launch' }).click()
-  await expect(appAlert(page)).toContainText('Sign in to continue.')
+  await expect(toasts(page)).toContainText('Sign in to continue.')
 
   const decision = await page.evaluate(() => window.chatViewDecisionHarness.report())
   expect(decision.requestInputs).toEqual([
@@ -307,7 +310,7 @@ test('Customize model pin uses the searchable ModelSelector with disabled reason
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
   await composer.fill('Launch on the pinned model.')
   await page.getByRole('button', { name: 'Resolve & launch' }).click()
-  await expect(appAlert(page)).toContainText('Sign in to continue.')
+  await expect(toasts(page)).toContainText('Sign in to continue.')
   expect(
     (await page.evaluate(() => window.chatViewDecisionHarness.report())).requestInputs
   ).toEqual([
@@ -357,7 +360,7 @@ test('scope changes clear send errors without disabling sends in the new scope',
   await page.evaluate(() => window.chatViewDecisionHarness.failNextSend())
   await page.getByRole('textbox', { name: 'Message runtime' }).fill('Fail in the first scope.')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
-  await expect(appAlert(page)).toContainText('immediate send failed')
+  await expect(toasts(page)).toContainText('immediate send failed')
 
   const initial = await page.evaluate(() => window.chatViewDecisionHarness.report())
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
@@ -367,7 +370,7 @@ test('scope changes clear send errors without disabling sends in the new scope',
   await expect
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().workspaceId))
     .toBe('00000000-0000-4000-8000-000000000110')
-  await expect(appAlert(page)).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
   await expect
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().runtimeSessionId))
     .toBe(initial.runtimeSessionId)
@@ -381,7 +384,7 @@ test('scope changes clear send errors without disabling sends in the new scope',
   await expect
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().sends))
     .toEqual(['Fail in the first scope.', 'Send in the second scope.'])
-  await expect(appAlert(page)).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
@@ -394,7 +397,7 @@ test('a delayed send failure is ignored after an A-to-B scope switch', async ({ 
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().workspaceId))
     .toBe('00000000-0000-4000-8000-000000000110')
   await page.evaluate(async () => window.chatViewDecisionHarness.rejectPendingSend())
-  await expect(appAlert(page)).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
 
   await page.getByRole('textbox', { name: 'Message runtime' }).fill('Send in the active scope.')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -418,7 +421,7 @@ test('a delayed send failure stays fenced across an A-to-B-to-A scope switch', a
     .toBe('00000000-0000-4000-8000-000000000102')
 
   await page.evaluate(async () => window.chatViewDecisionHarness.rejectPendingSend())
-  await expect(appAlert(page)).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
   await page
     .getByRole('textbox', { name: 'Message runtime' })
     .fill('The current scope still sends.')
@@ -463,8 +466,8 @@ test('a delayed decision is fenced when its seam disappears and ordinary send re
   const result = await page.evaluate(() => window.chatViewDecisionHarness.report())
   expect(result.outcomes).toEqual([])
   expect(result.resolvedCallbacks).toBe(0)
-  await expect(appAlert(page)).toHaveCount(0)
-  await expect(page.locator('[data-chat-composer-location]')).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
+  await expect(toasts(page).getByText(/^Running on /)).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
@@ -486,8 +489,8 @@ test('a delayed decision stays fenced across an A-to-B-to-A Chat session switch'
   const result = await page.evaluate(() => window.chatViewDecisionHarness.report())
   expect(result.outcomes).toEqual([])
   expect(result.resolvedCallbacks).toBe(0)
-  await expect(appAlert(page)).toHaveCount(0)
-  await expect(page.locator('[data-chat-composer-location]')).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
+  await expect(toasts(page).getByText(/^Running on /)).toHaveCount(0)
 
   await page.evaluate(() => window.chatViewDecisionHarness.setSession('other'))
   await page.getByRole('textbox', { name: 'Message runtime' }).fill('Send in the new session.')
@@ -545,8 +548,8 @@ test('renders the canonical conversation surface: transcript rows, live status, 
   // sending clears the draft, and the busy surface offers Stop and Steer.
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
   await expect(composer).toBeEnabled()
-  // A usable composer says nothing about itself: the status line is empty.
-  await expect(page.locator('#dev-chat-composer-status')).toHaveText('')
+  // A usable composer says nothing about itself: it only asks for a message.
+  await expect(composer).toHaveAttribute('placeholder', 'Type something...')
   await composer.fill('Watch the staging rollout while I review.')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(composer).toHaveValue('')
@@ -632,9 +635,7 @@ test('persists typed drafts through remount and generation changes while fencing
   // failure without an unhandled page error.
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('chat-visual:reject-send')))
-  await expect(page.locator('[data-chat-visual-state]').getByRole('alert')).toContainText(
-    'visual send failed'
-  )
+  await expect(toasts(page)).toContainText('visual send failed')
   await expect(composer).toHaveValue('newer draft survives')
   await expect(page.locator('[data-chat-visual-state]')).toHaveAttribute(
     'data-chat-draft',
@@ -666,9 +667,7 @@ test('fences late sends when ChatView writes through the model fallback', async 
 
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('chat-visual:reject-send')))
-  await expect(page.locator('[data-chat-visual-state]').getByRole('alert')).toContainText(
-    'visual send failed'
-  )
+  await expect(toasts(page)).toContainText('visual send failed')
   await expect(composer).toHaveValue('new generation draft')
 })
 
@@ -682,8 +681,9 @@ test('gates the composer and renders approval and question resolution while atte
   // exact reason and refuses input instead of accepting a doomed send.
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
   await expect(composer).toBeDisabled()
-  await expect(page.locator('#dev-chat-composer-status')).toContainText(
-    'Waiting for approval before sending input.'
+  await expect(composer).toHaveAttribute(
+    'placeholder',
+    /Waiting for approval before sending input\./
   )
 
   // The approval row offers a real resolution path and renders its bounded
@@ -713,18 +713,23 @@ test('surfaces a transcript sequence gap and offers the reconnect recovery affor
   const errors = trackPageErrors(page)
   await openChatFixture(page, 'reconnect')
 
-  await expect(appAlert(page).filter({ hasText: 'Transcript has a gap' })).toBeVisible()
+  await expect(
+    toasts(page).getByText('Transcript has a gap. Reconnect to recover it.')
+  ).toBeVisible()
   const reconnect = page.getByRole('button', { name: 'Reconnect transcript' })
   await expect(reconnect).toBeEnabled()
   await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')
-  await expect(page.locator('#dev-chat-composer-status')).toContainText(
-    'Chat is unavailable while the runtime is disconnected.'
+  await expect(page.getByRole('textbox', { name: 'Message runtime' })).toHaveAttribute(
+    'placeholder',
+    /Chat is unavailable while the runtime is disconnected\./
   )
 
   // Reconnecting re-attaches the transcript stream; the gap is still reported
   // truthfully because the fixture stream cannot recover the missing range.
   await reconnect.click()
-  await expect(appAlert(page).filter({ hasText: 'Transcript has a gap' })).toBeVisible()
+  await expect(
+    toasts(page).getByText('Transcript has a gap. Reconnect to recover it.')
+  ).toBeVisible()
   await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')
 
   expect(errors).toEqual([])
@@ -807,7 +812,9 @@ test('repeated Dev↔Chat switches preserve the session state in the real window
 test('does not offer a steer action without an authorized host operation', async ({ page }) => {
   await openChatFixture(page, 'conversation')
   await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeDisabled()
-  await expect(page.getByText('Steer is unavailable on this host.', { exact: true })).toBeVisible()
+  // The disabled Steer button says why in its tooltip; nothing is added under the composer.
+  await page.getByRole('button', { name: 'Steer', exact: true }).hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Steer is unavailable on this host.')
 })
 
 test('restores an earlier reading position when the canonical Chat surface remounts', async ({
@@ -1075,7 +1082,7 @@ test('an image whose bytes are not that image is refused in words and never stag
     mimeType: 'image/png',
     buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
   })
-  await expect(page.locator('[data-chat-attach-refusal]')).toContainText(
+  await expect(toasts(page)).toContainText(
     'photo.png: This file is not the image its name says it is.'
   )
   await expect(page.getByRole('list', { name: 'Attached files' })).toHaveCount(0)

@@ -9,6 +9,7 @@ import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { createSignal, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { isWorkspaceLeadConversation } from './lead-conversation-model'
 import { leadTurnMachineMismatchCopy, leadTurnMessageConflictCopy } from './lead-turn-presentation'
@@ -71,7 +72,13 @@ export function VirtualSceneDispatch(props: {
   const [draft, setDraft] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
   const [sent, setSent] = createSignal(false)
+  // The outcome of a send is a toast; the scene keeps its layout.
+  createNoticeToast(error, { key: 'virtual-scene-dispatch-error' })
   const leadName = () => props.lead?.name ?? 'Octy'
+  createNoticeToast(() => sent() && `Sent to ${leadName()}. Follow it in the Lead thread.`, {
+    key: 'virtual-scene-dispatch-sent',
+    tone: 'success',
+  })
   const usable = () => isWorkspaceLeadConversation(props.leadChannel, props.lead)
   const readiness = () => dispatchReadiness(props.workspaceId)
   const begin = () => {
@@ -136,18 +143,6 @@ export function VirtualSceneDispatch(props: {
         </Show>
         <Show when={open() && readiness().note}>
           {(note) => <p class="text-xs text-muted-foreground">{note()}</p>}
-        </Show>
-        <Show when={error()}>
-          {(message) => (
-            <p class="text-xs text-destructive" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <Show when={sent()}>
-          <p class="text-xs text-muted-foreground" role="status">
-            Sent to {leadName()}. Follow it in the Lead thread.
-          </p>
         </Show>
       </div>
     </Show>

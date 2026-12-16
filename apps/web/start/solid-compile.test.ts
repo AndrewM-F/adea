@@ -27,12 +27,14 @@ describe('isClientOnlySolidSource', () => {
       'delete-account-form',
       'accept-invitation',
       'desktop-auth-complete',
+      'page-toaster',
     ])
       expect(isClientOnlySolidSource(`/repo/apps/web/src/components/${name}.tsx`)).toBe(false)
   })
 
   test('shared UI the server-rendered pages import stays hydratable', () => {
-    for (const name of ['button', 'input', 'label', 'alert', 'typography', 'text-link']) {
+    // Their feedback is a toast, so the toast module (its region mounts after hydration) is in that bundle too.
+    for (const name of ['button', 'input', 'label', 'alert', 'typography', 'text-link', 'toast']) {
       expect(
         isClientOnlySolidSource(
           `/repo/node_modules/@adea-ai/ui/src/components/ui/${name}/${name}.tsx`

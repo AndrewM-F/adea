@@ -40,6 +40,12 @@ const toggle = async (box: Locator) => {
   await box.page().locator(`[id="${labelId}"]`).click()
 }
 const dialog = (page: Page) => page.getByRole('dialog')
+// Outcomes are toasts, so the roster under them keeps its place.
+const toasts = (page: Page) => page.getByRole('region', { name: /^Notifications/ })
+const savedToast = (page: Page) =>
+  toasts(page).getByText('Saved. The members shown are what the server now holds.', {
+    exact: true,
+  })
 const harness = <T, A = undefined>(page: Page, run: (arg: A) => T, arg?: A) =>
   page.evaluate(run, arg as A)
 const people = (page: Page) => dialog(page).locator('[data-audience-people]')
@@ -161,9 +167,9 @@ test('a manager sees access dates, shares earlier messages, and revokes access f
     'Remove from group',
   ])
   await page.getByRole('menuitem', { name: 'Share earlier messages' }).click()
-  await expect(dialog(page).locator('[data-group-grant-note="done"]')).toHaveText(
-    'Alex · Member can now read earlier messages.'
-  )
+  await expect(
+    toasts(page).getByText('Alex · Member can now read earlier messages.', { exact: true })
+  ).toBeVisible()
 
   await memberAction(page, 'Alex · Member', 'Revoke access')
   await expect(dialog(page).locator('[data-group-revoke-notice]')).toContainText(
@@ -172,9 +178,9 @@ test('a manager sees access dates, shares earlier messages, and revokes access f
   await participants(page)
     .getByRole('button', { name: 'Confirm revoking access for Alex · Member' })
     .click()
-  await expect(dialog(page).locator('[data-group-grant-note="done"]')).toHaveText(
-    'Alex · Member no longer has access.'
-  )
+  await expect(
+    toasts(page).getByText('Alex · Member no longer has access.', { exact: true })
+  ).toBeVisible()
   await expect(
     participants(page).locator(`[data-roster-key="user:${ids.alexMember}"]`)
   ).toContainText('access revoked')
@@ -212,7 +218,7 @@ test('adding and removing saves against the version seen, naming everyone who st
   )
   await expect(saveButton(page)).toHaveText('Save')
   await saveButton(page).click()
-  await expect(dialog(page).locator('[data-group-saved]')).toBeVisible()
+  await expect(savedToast(page)).toBeVisible()
   const { saves } = await harness(page, () => window.audienceHarness.calls)
   expect(saves).toHaveLength(1)
   expect(saves[0]!.expectedVersion).toBe(4)
@@ -243,7 +249,10 @@ test('a group that changes under an open draft keeps the draft and asks for a re
   await toggle(agents(page).getByRole('checkbox', { name: 'Aria · Globex' }))
   await harness(page, () => window.audienceHarness.concurrentEdit())
   const stale = dialog(page).locator('[data-group-stale]')
-  await expect(stale).toContainText('Sam joined while you were editing. Your changes are kept.')
+  await expect(stale).toBeVisible()
+  await expect(toasts(page)).toContainText(
+    'Sam joined while you were editing. Your changes are kept.'
+  )
   await expect(participants(page).locator('[data-roster-tag="new"]')).toHaveText('New')
   await expect(saveButton(page)).toBeDisabled()
   await expect(agents(page).getByRole('checkbox', { name: 'Aria · Globex' })).toBeChecked()
@@ -251,7 +260,7 @@ test('a group that changes under an open draft keeps the draft and asks for a re
   await expect(stale).toHaveCount(0)
   await expect(participants(page)).toContainText('Sam')
   await saveButton(page).click()
-  await expect(dialog(page).locator('[data-group-saved]')).toBeVisible()
+  await expect(savedToast(page)).toBeVisible()
   const { saves } = await harness(page, () => window.audienceHarness.calls)
   expect(saves).toHaveLength(1)
   expect(saves[0]!.expectedVersion).toBe(5)
@@ -265,9 +274,7 @@ test('a stale version the page was not told about is refused, the draft stays, a
   await toggle(agents(page).getByRole('checkbox', { name: 'Aria · Globex' }))
   await harness(page, () => window.audienceHarness.nextSaveIsStale())
   await saveButton(page).click()
-  await expect(dialog(page).locator('[data-group-failure="conflict"]')).toContainText(
-    'Your changes are kept'
-  )
+  await expect(toasts(page)).toContainText('Your changes are kept')
   await expect(agents(page).getByRole('checkbox', { name: 'Aria · Globex' })).toBeChecked()
   expect((await harness(page, () => window.audienceHarness.calls)).staleReads).toBe(1)
   // The re-read group (version 5) arrives and is reviewed before anything is sent again.
@@ -329,7 +336,7 @@ for (const [label, mode] of [
     await expect(dialog(page)).not.toContainText('Sam')
     await expect(dialog(page)).not.toContainText('Aria')
     await expect(dialog(page).getByRole('list', { name: 'Participants' })).toHaveCount(0)
-    await expect(dialog(page).locator('[data-group-saved]')).toHaveCount(0)
+    await expect(savedToast(page)).toHaveCount(0)
     await expect(saveButton(page)).toHaveCount(0)
     await expect(
       dialog(page).getByRole('heading', { name: 'Manage group', level: 2 })
@@ -365,7 +372,7 @@ for (const [name, move] of Object.entries(moves)) {
     await harness(page, () => window.audienceHarness.releaseSave())
     await page.waitForTimeout(300)
     // The save did reach the server and is kept there, but nothing here claims it as this screen's save.
-    await expect(dialog(page).locator('[data-group-saved]')).toHaveCount(0)
+    await expect(savedToast(page)).toHaveCount(0)
     await expect(dialog(page).locator('[data-member-token]')).toHaveCount(0)
   })
 }
@@ -381,12 +388,12 @@ test('a roster save answered after another group was opened is never shown as sa
   await harness(page, () => window.audienceHarness.switchGroup('other'))
   await harness(page, () => window.audienceHarness.releaseSave())
   await page.waitForTimeout(300)
-  await expect(dialog(page).locator('[data-group-saved]')).toHaveCount(0)
+  await expect(savedToast(page)).toHaveCount(0)
   await expect(dialog(page)).toContainText('Offsite plan')
   // Coming back to the first group does not revive the answer either.
   await harness(page, () => window.audienceHarness.switchGroup('original'))
   await page.waitForTimeout(100)
-  await expect(dialog(page).locator('[data-group-saved]')).toHaveCount(0)
+  await expect(savedToast(page)).toHaveCount(0)
 })
 
 test('a save whose answer was lost after the server kept it says so, re-reads the group and does not save twice', async ({
@@ -396,7 +403,7 @@ test('a save whose answer was lost after the server kept it says so, re-reads th
   await toggle(agents(page).getByRole('checkbox', { name: 'Aria · Globex' }))
   await harness(page, () => window.audienceHarness.nextSave('lost'))
   await saveButton(page).click()
-  const failure = dialog(page).locator('[data-group-failure]')
+  const failure = toasts(page)
   await expect(failure).toContainText('not known whether your changes were saved')
   // A manage retry is not "the same request": it is checked against the current version.
   await expect(failure).toContainText('current version')
@@ -405,7 +412,8 @@ test('a save whose answer was lost after the server kept it says so, re-reads th
   const { staleReads } = await harness(page, () => window.audienceHarness.calls)
   expect(staleReads).toBeGreaterThanOrEqual(1)
   // The group was re-read: the committed save shows up as a change to review, and nothing is sent again.
-  await expect(dialog(page).locator('[data-group-stale]')).toContainText('Aria · Globex joined')
+  await expect(dialog(page).locator('[data-group-stale]')).toBeVisible()
+  await expect(toasts(page)).toContainText('Aria · Globex joined')
   await expect(dialog(page).getByRole('button', { name: 'Try again' })).toBeDisabled()
   await dialog(page).getByRole('button', { name: 'Review updated roster' }).click()
   await expect(dialog(page).locator('[data-group-draft-summary]')).toHaveText(
@@ -423,11 +431,11 @@ test('a save lost before the server saw it is retried against the current versio
   await toggle(agents(page).getByRole('checkbox', { name: 'Aria · Globex' }))
   await harness(page, () => window.audienceHarness.nextSave('lost-before'))
   await saveButton(page).click()
-  await expect(dialog(page).locator('[data-group-failure]')).toContainText('current version')
+  await expect(toasts(page)).toContainText('current version')
   // Meanwhile someone else's write lands first, which this page has not been told about.
   await harness(page, () => window.audienceHarness.nextSaveIsStale())
   await dialog(page).getByRole('button', { name: 'Try again' }).click()
-  await expect(dialog(page).locator('[data-group-failure="conflict"]')).toContainText(
+  await expect(toasts(page)).toContainText(
     'Your earlier save may have gone through, or someone else may have edited it'
   )
   const { saves } = await harness(page, () => window.audienceHarness.calls)
@@ -449,7 +457,7 @@ test('closing the manage dialog while a save is pending means a later answer sho
   await harness(page, () => window.audienceHarness.releaseSave())
   await page.waitForTimeout(300)
   // The save did reach the server and is kept there, but the reopened dialog does not claim it as a save.
-  await expect(dialog(page).locator('[data-group-saved]')).toHaveCount(0)
+  await expect(savedToast(page)).toHaveCount(0)
   await expect(dialog(page).locator('[data-member-token]')).toHaveCount(0)
 })
 
@@ -469,9 +477,7 @@ test('removing every person is refused before anything is sent', async ({ page }
   await memberAction(page, 'You', 'Remove from group')
   await memberAction(page, 'Alex · Member', 'Remove from group')
   await saveButton(page).click()
-  await expect(dialog(page).locator('[data-group-local]')).toContainText(
-    'A group needs at least one person'
-  )
+  await expect(toasts(page)).toContainText('A group needs at least one person')
   expect((await harness(page, () => window.audienceHarness.calls)).saves).toHaveLength(0)
 })
 

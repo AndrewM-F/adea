@@ -18,7 +18,7 @@ import {
 
 GlobalRegistrator.register()
 
-const { recordedTitles } = await import('./toast-recorder')
+const { recordedToasts, recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 const { promisesSettled } = await import('./until')
 
 const { render } = await import('@solidjs/web')
@@ -32,6 +32,7 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 
 afterAll(async () => {
@@ -170,11 +171,13 @@ describe('device sync settings', () => {
     ['offline', {}, 'Offline', "Offline. Changes sync when you're back."],
     ['unavailable', {}, 'Not running', 'Sign in to start syncing.'],
     ['failed', {}, 'Not synced', 'Sync hit a problem. It retries on its own.'],
-  ] as const)('the %s state shows its badge and note', async (state, extra, label, note) => {
+  ] as const)('the %s state shows its badge and a toast', async (state, extra, label, note) => {
     const { service } = fakeService({ state, ...extra })
     const container = mount(() => <DeviceSyncSettings service={service} />)
     await waitFor(() => badge(container) === label, `the ${label} badge`)
-    expect(text(container)).toContain(note)
+    await waitFor(() => recordedTitles().some((title) => title.includes(note)), 'the toast')
+    // A toast, so the sections keep their place.
+    expect(text(container)).not.toContain(note)
   })
 
   test('the switch asks the shell to turn sync off and on', async () => {
@@ -213,7 +216,13 @@ describe('device sync settings', () => {
     const container = mount(() => <DeviceSyncSettings service={failing} />)
     await waitFor(() => badge(container) === 'Up to date', 'the up-to-date badge')
     syncSwitch(container)!.click()
-    await waitFor(() => text(container).includes("Couldn't turn off sync."), 'the error')
+    await waitFor(
+      () =>
+        recordedToasts.some(
+          (entry) => entry.tone === 'error' && entry.title.includes("Couldn't turn off sync.")
+        ),
+      'the error toast'
+    )
     expect(badge(container)).toBe('Up to date')
   })
 

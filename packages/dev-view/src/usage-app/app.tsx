@@ -11,7 +11,7 @@ import { Stat } from '@adea-ai/ui/components/composites/stat'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Meter } from '@adea-ai/ui/components/ui/meter'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
   Dialog,
   DialogContent,
@@ -42,10 +42,10 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
-  X,
 } from '@lucide/solid'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import {
   For,
   Match,
@@ -54,6 +54,8 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  onCleanup,
+  untrack,
 } from 'solid-js'
 
 import type { DevRuntimeService } from '../platform'
@@ -570,6 +572,8 @@ function Bar(props: { percent: number; color: string; class: string }) {
   )
 }
 
+const CONSENT_NOTICE = 'usage-turn-on'
+
 function ConsentCard(props: {
   state: UsageAppState
   busy: boolean
@@ -578,6 +582,14 @@ function ConsentCard(props: {
   onCancel(): void
   openCredit(): void
 }) {
+  createEffect(
+    () => props.error,
+    (error) => {
+      if (error)
+        notifyError("Usage couldn't be turned on", { key: CONSENT_NOTICE, description: error })
+      else dismissNotice(CONSENT_NOTICE)
+    }
+  )
   return (
     <section class="dev-usage__consent" aria-labelledby="usage-consent-title">
       <div class="dev-usage__consent-head">
@@ -604,12 +616,6 @@ function ConsentCard(props: {
         checked against the version ADEA pins. Prices come from ccusage's own list unless you turn
         on online prices in Usage settings.
       </p>
-      <Show when={props.error}>
-        <Callout variant="destructive" size="sm" role="alert">
-          <CalloutTitle>Usage couldn't be turned on</CalloutTitle>
-          {props.error}
-        </Callout>
-      </Show>
       <div class="dev-usage__consent-actions">
         <CcusageMark size={20} decorative />
         <span class="dev-usage__muted dev-usage__small">
@@ -682,6 +688,45 @@ function UsageBody(props: {
   const hidden = createMemo(() => new Set(props.hiddenAgents))
   const series = createMemo(() => chartSeries(props.report, props.measure, hidden()))
   const colorOrder = createMemo(() => agentOrder(props.report, props.measure))
+  // Models without a price are a toast, so the report never moves under it. Its buttons are
+  // conveniences: online prices are also in Usage settings, and the Cost tile keeps the count.
+  const unpricedNote = createMemo(() => {
+    const models = props.daily.unpricedModels
+    if (models.length === 0 || !props.showCost || props.unpricedNoteDismissed) return undefined
+    return `${props.onlinePrices ? 'public' : 'bundled'}|${models.join(', ')}`
+  })
+  let unpricedToast: number | undefined
+  const takeUnpricedToast = () => {
+    if (unpricedToast !== undefined) toast.dismiss(unpricedToast)
+    unpricedToast = undefined
+  }
+  createEffect(unpricedNote, (note) => {
+    takeUnpricedToast()
+    if (!note) return
+    const models = untrack(() => props.daily.unpricedModels)
+    const online = untrack(() => props.onlinePrices)
+    unpricedToast = toast.show({
+      title: unpricedTitle(models.length, online ? 'public' : 'bundled'),
+      description: online
+        ? `${models.slice(0, 6).join(', ')}${models.length > 6 ? '…' : ''}`
+        : "Their tokens count; their cost doesn't.",
+      tone: 'info',
+      persistent: true,
+      action: () => (
+        <>
+          <Show when={!online}>
+            <Button variant="outline" size="sm" onClick={() => props.onOnlinePrices()}>
+              Look up prices
+            </Button>
+          </Show>
+          <Button variant="ghost" size="sm" onClick={() => props.onDismissUnpricedNote()}>
+            Don’t show again
+          </Button>
+        </>
+      ),
+    })
+  })
+  onCleanup(takeUnpricedToast)
   return (
     <>
       <div class="dev-usage__kpis">
@@ -724,50 +769,6 @@ function UsageBody(props: {
           deltaTone="neutral"
         />
       </div>
-
-      <Show
-        when={
-          props.daily.unpricedModels.length > 0 && props.showCost && !props.unpricedNoteDismissed
-        }
-      >
-        <div class="dev-usage__dismissible">
-          <Callout variant="info" size="sm" title={props.daily.unpricedModels.join(', ')}>
-            <Show
-              when={!props.onlinePrices}
-              fallback={
-                <>
-                  <CalloutTitle>
-                    {unpricedTitle(props.daily.unpricedModels.length, 'public')}
-                  </CalloutTitle>
-                  {props.daily.unpricedModels.slice(0, 6).join(', ')}
-                  {props.daily.unpricedModels.length > 6 ? '…' : ''}
-                </>
-              }
-            >
-              <CalloutTitle>
-                {unpricedTitle(props.daily.unpricedModels.length, 'bundled')}
-              </CalloutTitle>
-              <span class="dev-usage__callout-row">
-                Their tokens count; their cost doesn't.
-                <Button variant="outline" size="xs" onClick={props.onOnlinePrices}>
-                  Look up prices
-                </Button>
-              </span>
-            </Show>
-          </Callout>
-          <span class="dev-usage__dismiss">
-            <ActionButton
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Dismiss unpriced models note"
-              tooltip="Dismiss"
-              onClick={props.onDismissUnpricedNote}
-            >
-              <X aria-hidden="true" />
-            </ActionButton>
-          </span>
-        </div>
-      </Show>
 
       <Branch>
         <Match when={props.period === 'session'}>
@@ -1204,9 +1205,9 @@ function UsageLoading(props: { header?: boolean }) {
           <Skeleton class="h-8 w-96 max-w-full" />
         </div>
       </Show>
-      <Callout variant="info" size="sm" role="status">
+      <p class="dev-usage__muted dev-usage__small">
         Reading transcripts from your agents. This can take up to a minute.
-      </Callout>
+      </p>
       <UsageSkeleton />
     </div>
   )

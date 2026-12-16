@@ -15,7 +15,6 @@ import {
 } from '@adea-ai/dev-view/gitbutler'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { EXECUTION_MODE_LABELS, type ExecutionMode } from '@adea-ai/types/execution-mode'
-import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -202,6 +201,8 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
     const progress = state()?.install
     return progress?.state === 'failed' ? progress : undefined
   }
+  // A failed install is a toast; the row's own button offers Try again.
+  createNoticeToast(() => installFailed()?.message, { key: 'gitbutler-install-failed' })
 
   return (
     <div class="flex flex-col" data-slot="source-control">
@@ -288,7 +289,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                 </Match>
                 <Match when={state()?.gitbutler.state === 'missing' && !installing()}>
                   <Button type="button" size="sm" disabled={busy()} onClick={() => void install()}>
-                    Install
+                    {installFailed() ? 'Try again' : 'Install'}
                   </Button>
                 </Match>
               </SwitchCase>
@@ -316,49 +317,36 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
               </div>
             )}
           </Show>
-        </div>
-        <Show when={installed() && state()?.metrics === 'pending'}>
-          <Alert variant="info" data-slot="gitbutler-metrics">
-            <AlertDescription>GitButler sends usage metrics to GitButler.</AlertDescription>
-            <AlertAction>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={busy()}
-                onClick={() => void setMetrics('kept')}
-              >
-                Keep
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                disabled={busy()}
-                onClick={() => void setMetrics('off')}
-              >
-                Turn off
-              </Button>
-            </AlertAction>
-          </Alert>
-        </Show>
-        <Show when={installFailed()}>
-          {(failed) => (
-            <Alert variant="destructive" data-slot="gitbutler-install-failed">
-              <AlertDescription>{failed().message}</AlertDescription>
-              <AlertAction>
+          <Show when={installed() && state()?.metrics === 'pending'}>
+            <div
+              class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3"
+              data-slot="gitbutler-metrics"
+            >
+              <p class="min-w-0 flex-1 text-sm text-muted-foreground">
+                GitButler sends usage metrics to GitButler.
+              </p>
+              <div class="flex shrink-0 gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="xs"
                   disabled={busy()}
-                  onClick={() => void install()}
+                  onClick={() => void setMetrics('kept')}
                 >
-                  Try again
+                  Keep
                 </Button>
-              </AlertAction>
-            </Alert>
-          )}
-        </Show>
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={busy()}
+                  onClick={() => void setMetrics('off')}
+                >
+                  Turn off
+                </Button>
+              </div>
+            </div>
+          </Show>
+        </div>
         <p class="flex gap-3 text-xs text-muted-foreground" data-slot="gitbutler-credits">
           <a
             class="hover:text-foreground hover:underline"
@@ -482,6 +470,7 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
       : WORKTREE_LOCATION_PATHS[props.location === 'home' ? 'home' : 'project']
   const [changingFolder, setChangingFolder] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string | null>(null)
+  createNoticeToast(folderError, { key: 'worktree-folder-error' })
   /** The typed path field, shown after Choose folder… where there is no native picker. */
   const [typing, setTyping] = createSignal(false)
   const [typedFolder, setTypedFolder] = createSignal<string>()
@@ -573,13 +562,6 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
           </span>
         </div>
       </SettingsRow>
-      <Show when={folderError()}>
-        {(message) => (
-          <p class="px-4 py-2 text-xs text-destructive" role="alert">
-            {message()}
-          </p>
-        )}
-      </Show>
     </>
   )
 }

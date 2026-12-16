@@ -27,7 +27,7 @@ import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
 import { apiKeyProvider, providerName } from '@adea-ai/types/model-providers'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   AlertDialog,
@@ -283,6 +283,14 @@ function ProvidersContent(props: {
   const saveDefaults = useSetWorkspaceModelDefaultsMutation(props.client, workspaceId)
 
   const [notice, setNotice] = createSignal<Notice>()
+  // The outcome of the last action, as a toast: a bar under the list would move the pane.
+  createNoticeToast(() => (notice()?.tone === 'alert' ? notice()?.text : undefined), {
+    key: 'providers-notice-error',
+  })
+  createNoticeToast(() => (notice()?.tone === 'status' ? notice()?.text : undefined), {
+    key: 'providers-notice',
+    tone: 'success',
+  })
   const [step, setStep] = createSignal<Step>()
   const [harnesses, setHarnesses] = createSignal<readonly ConnectableHarness[]>()
   const [signingIn, setSigningIn] = createSignal<string>()
@@ -735,17 +743,6 @@ function ProvidersContent(props: {
           </Show>
         </Show>
       </SettingsSection>
-      <Show when={notice()}>
-        {(current) => (
-          <Alert
-            class="mt-4"
-            variant={current().tone === 'alert' ? 'destructive' : 'default'}
-            role={current().tone === 'alert' ? 'alert' : 'status'}
-          >
-            <AlertDescription>{current().text}</AlertDescription>
-          </Alert>
-        )}
-      </Show>
       <AddProviderDialog
         step={step()}
         onStep={(next) => {

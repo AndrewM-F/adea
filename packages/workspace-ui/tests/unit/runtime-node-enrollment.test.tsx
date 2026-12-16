@@ -9,6 +9,7 @@ const { createSignal } = await import('solid-js')
 const { AgentHqQueryProvider } = await import('@adea-ai/data/provider')
 const { default: RuntimeNodesPane } = await import('../../src/runtime-nodes-pane')
 const { until } = await import('./until')
+const { recordedTitles } = await import('./toast-recorder')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -259,7 +260,15 @@ test('with every approver offline, the waiting machine offers its recovery key',
       field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     }
     await submit('wrong')
-    await until(() => text().includes('does not match this workspace'), 'no match notice', 3_000)
+    await until(
+      () =>
+        recordedTitles().includes(
+          'That recovery key does not match this workspace, or it was replaced.'
+        ),
+      'no match toast',
+      3_000
+    )
+    expect(text()).not.toContain('does not match this workspace')
     await submit('ABCD-EFGH')
     await until(() => !text().includes('Waiting for approval'), 'approved machine', 3_000)
     expect(used).toEqual([

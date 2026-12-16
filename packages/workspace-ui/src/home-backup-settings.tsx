@@ -4,6 +4,7 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { createSignal, For, onSettled, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { HomeBackupHistory, WorkspaceHomeBackupService } from './platform'
 import { savePortableFile } from './workspace-portable-model'
 
@@ -26,6 +27,14 @@ export function HomeBackupSettings(props: {
   const [file, setFile] = createSignal<File>()
   const [busy, setBusy] = createSignal(false)
   const [status, setStatus] = createSignal<{ text: string; error?: boolean }>()
+  // The outcome floats as a toast; a line here pushed the rows under it down.
+  createNoticeToast(() => (status()?.error ? status()?.text : undefined), {
+    key: 'home-backup-error',
+  })
+  createNoticeToast(() => (status() && !status()?.error ? status()?.text : undefined), {
+    key: 'home-backup-done',
+    tone: 'success',
+  })
   const [restored, setRestored] = createSignal(false)
   const [history, setHistory] = createSignal<HomeBackupHistory>()
   const [selected, setSelected] = createSignal<string>()
@@ -130,13 +139,6 @@ export function HomeBackupSettings(props: {
         <EmptyDescription>
           <Spinner size="inline" label="Working on Home backup" />
         </EmptyDescription>
-      </Show>
-      <Show when={status()}>
-        {(result) => (
-          <EmptyDescription role={result().error ? 'alert' : 'status'}>
-            {result().text}
-          </EmptyDescription>
-        )}
       </Show>
       <Show when={restored()}>
         <SettingsRow label="Home restored">

@@ -3,6 +3,7 @@
 // install progress, and the actions that apply (Install, Retry, Cancel, Not now, Check again,
 // Copy command, Learn more). Nothing installs without a click here. A target that is offline or
 // read-only shows its last known state with every action off and says why.
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   ItemDescription,
@@ -14,7 +15,7 @@ import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import type { PrerequisiteId, PrerequisiteMode } from '@adea-ai/types/dev-runtime'
-import { For, Show } from 'solid-js'
+import { For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { PrerequisiteFleet } from './fleet'
@@ -151,17 +152,13 @@ export function MachinePrerequisiteList(
     const report = state().report
     return report ? prerequisiteRows(report, props.mode) : []
   }
+  createNoticeToast(() => state().error, {
+    key: `machine-prerequisites:${untrack(() => props.machineId)}`,
+  })
   return (
     <div class="flex min-w-0 flex-col gap-2" data-machine-prerequisites={props.machineId}>
       <Show when={state().loading && !state().report}>
         <Spinner size="inline" label="Checking" />
-      </Show>
-      <Show when={state().error}>
-        {(error) => (
-          <p class="text-sm text-destructive" role="alert">
-            {error()}
-          </p>
-        )}
       </Show>
       <Show when={state().report}>
         <PrerequisiteList

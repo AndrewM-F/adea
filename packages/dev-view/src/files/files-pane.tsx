@@ -9,6 +9,7 @@
 import { matchShortcut } from '../shortcuts'
 import type { FileEntry, Scope } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Copy, ExternalLink, FilePlus, Pencil, Trash2, RefreshCw, Search } from '@lucide/solid'
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -1582,6 +1583,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
 
   const runtimeReady = () => props.runtime.state().status === 'ready'
 
+  // Over a tree the reason is a toast; with no tree it takes the pane's room instead.
+  createNoticeToast(
+    () =>
+      runtimeReady() && (worktree() || (switching() && nodes().length > 0)) ? notice() : undefined,
+    { key: 'files-pane-notice' }
+  )
+
   return (
     <section
       class="dev-files"
@@ -1814,20 +1822,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
               }
             >
               {(shown) => (
-                <p class="dev-terminal-muted" role="alert">
-                  {shown()}
-                </p>
+                // Nothing else to show: the reason takes the pane's room.
+                <p class="dev-empty-state dev-files__empty">{shown()}</p>
               )}
             </Show>
           }
         >
-          <Show when={notice()}>
-            {(shown) => (
-              <p class="dev-terminal-muted" role="alert">
-                {shown()}
-              </p>
-            )}
-          </Show>
           <Show when={statusTruncated()}>
             <p class="dev-terminal-muted" role="status">
               Showing the first {GIT_STATUS_LIMIT} changed paths. This worktree has more, and

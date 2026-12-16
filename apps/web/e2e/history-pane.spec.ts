@@ -306,8 +306,11 @@ test.describe('all sessions', () => {
 
     await page.getByRole('button', { name: 'Resume Shell switcher' }).click()
     await dialog.getByRole('button', { name: 'Resume', exact: true }).click()
+    // The refusal is a toast, so the narrow pane keeps its place; Try again stays in the group.
     await expect(
-      dialog.getByText('The run could not be resumed: the runtime did not accept the request.')
+      page
+        .getByRole('region', { name: 'Notifications' })
+        .getByText('The run could not be resumed: the runtime did not accept the request.')
     ).toBeVisible()
     await dialog.getByRole('button', { name: 'Try again' }).click()
     await expect(dialog).toHaveCount(0)

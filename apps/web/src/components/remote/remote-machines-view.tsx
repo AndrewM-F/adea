@@ -5,6 +5,7 @@ import { createSignal, For, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Ellipsis, Laptop, RefreshCw } from '@lucide/solid'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -111,6 +112,7 @@ function MachineActions(props: {
   const [name, setName] = createSignal(props.machine.name)
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal<string>()
+  createNoticeToast(failed, { key: `remote-machine-change-${props.machine.id}` })
   const trimmed = () => name().trim()
   async function run(work: () => Promise<void>) {
     if (busy()) return
@@ -199,13 +201,6 @@ function MachineActions(props: {
             </div>
           </Match>
         </Switch>
-        <Show when={failed()}>
-          {(text) => (
-            <p role="alert" class="text-destructive">
-              {text()}
-            </p>
-          )}
-        </Show>
       </div>
     </ModalDialog>
   )

@@ -7,8 +7,10 @@ import {
   Show,
   createSignal,
   untrack,
+  createUniqueId,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+import { dismissNotice, notify, type NotifyTone } from '@adea-ai/app-ui/lib/notify'
 
 import type {
   ChatConversation,
@@ -35,7 +37,11 @@ import {
   type ChatDraftChange,
   type ChatInputAuthority,
 } from './chat-composer'
-import { ChatTranscript, ChatTranscriptNotices, type ChatTranscriptProps } from './chat-transcript'
+import {
+  ChatTranscript,
+  createChatTranscriptNoticeToasts,
+  type ChatTranscriptProps,
+} from './chat-transcript'
 import { useOutputDetail } from './output-detail'
 import { createFollowUpsBinding } from './chat-follow-ups'
 import { createAttachmentsBinding, type AttachmentsBinding } from './chat-attachments'
@@ -79,7 +85,7 @@ import './chat.css'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Chat, ChatHeader, ChatNotice } from '@adea-ai/ui/components/composites/chat'
+import { Chat, ChatHeader } from '@adea-ai/ui/components/composites/chat'
 
 /** Handoff section with provably reactive action state: the busy/error
  *  signals are read inside this component's own render, so no captured
@@ -1035,133 +1041,118 @@ export function ChatView(props: ChatViewProps): JSX.Element {
           : 'Live'
         : 'Disconnected'
 
+  // Keys name this chat pane, so two panes never replace each other's toasts.
+  const noticeKey = createUniqueId()
+  createChatTranscriptNoticeToasts(
+    {
+      get transcript() {
+        return transcript()
+      },
+      get projection() {
+        return projection()
+      },
+      get historyFailed() {
+        return history().failed
+      },
+      get onJumpToTerminal() {
+        return props.onJumpToTerminal
+      },
+    },
+    `chat-transcript-${noticeKey}`
+  )
+  // The conversation's standing conditions are toasts; their remedies stay in the header.
+  createConditionToast(
+    () =>
+      streamError() || needsReconnect()
+        ? { title: streamError() ?? 'Transcript needs a fresh runtime event window.' }
+        : undefined,
+    { key: `chat-transcript-reconnect-${noticeKey}`, tone: 'warning', persistent: true }
+  )
+  createConditionToast(
+    () => {
+      const run = endedRun()
+      if (run)
+        return {
+          title: "This session's harness has ended.",
+          description: handoffError() ?? restartError() ?? run.detail,
+        }
+      const message = handoffError()
+      if (!message) return undefined
+      return runsInTerminal() && !wrapsTerminal()
+        ? { title: 'This session runs in the terminal.', description: message }
+        : { title: 'The conversation stayed in chat.', description: message }
+    },
+    { key: `chat-session-state-${noticeKey}`, tone: 'warning' }
+  )
+
   return (
     <Chat
       data-dev-chat=""
       aria-label={`Conversation ${conversation().title}`}
       header={
-        <ChatHeader
-          title={<span data-chat-title="">{conversation().title}</span>}
-          status={
-            <StatusChip
-              data-chat-status=""
-              role="status"
-              tone={
-                streamState() === 'connecting'
-                  ? 'pending'
-                  : connected()
-                    ? endedRun()
-                      ? 'neutral'
-                      : 'success'
-                    : 'warning'
-              }
-              label={streamLabel()}
-            />
-          }
-          actions={
-            <>
-              <Show when={wrapsTerminal()}>
-                <Show when={props.onJumpToTerminal}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    data-chat-show-terminal=""
-                    onClick={() => props.onJumpToTerminal?.()}
-                  >
-                    Show Agent TUI
-                  </Button>
-                </Show>
-                <Show when={canContinueInChat()}>
+        <>
+          <ChatHeader
+            title={<span data-chat-title="">{conversation().title}</span>}
+            subtitle={agentActions.subtitle()}
+            status={
+              <StatusChip
+                data-chat-status=""
+                role="status"
+                tone={
+                  streamState() === 'connecting'
+                    ? 'pending'
+                    : connected()
+                      ? endedRun()
+                        ? 'neutral'
+                        : 'success'
+                      : 'warning'
+                }
+                label={streamLabel()}
+              />
+            }
+            actions={
+              <>
+                <Show when={streamError() || needsReconnect()}>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    data-chat-continue-in-chat=""
-                    disabled={handingOff()}
-                    onClick={() => void continueInChat()}
+                    onClick={() => void attach()}
+                    disabled={!props.model}
                   >
-                    <Show when={handingOff()}>
-                      <Spinner size="inline" label={false} />
-                    </Show>
-                    Continue in chat
+                    Reconnect transcript
                   </Button>
                 </Show>
-              </Show>
-              <Show when={canContinueInCli()}>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-chat-continue-in-cli=""
-                  disabled={handingOff() || restarting()}
-                  onClick={() => void continueInCli()}
-                >
-                  <Show when={handingOff()}>
-                    <Spinner size="inline" label={false} />
-                  </Show>
-                  Continue in CLI
-                </Button>
-              </Show>
-              {agentActions.header()}
-            </>
-          }
-        />
-      }
-      notices={
-        <>
-          {agentActions.notice()}
-          <Show when={streamError() || needsReconnect()}>
-            <ChatNotice
-              tone="warning"
-              live="assertive"
-              title={streamError() ?? 'Transcript needs a fresh runtime event window.'}
-              action={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void attach()}
-                  disabled={!props.model}
-                >
-                  Reconnect transcript
-                </Button>
-              }
-            />
-          </Show>
-          <Show when={!runsInTerminal() && !endedRun() && handoffError()}>
-            {(message) => (
-              <ChatNotice
-                data-chat-handoff-error=""
-                tone="warning"
-                live="polite"
-                title="The conversation stayed in chat."
-                description={message()}
-              />
-            )}
-          </Show>
-          <Show when={runsInTerminal() && !wrapsTerminal()}>
-            <ChatNotice
-              tone="info"
-              live="polite"
-              title="This session runs in the terminal."
-              description={handoffError()}
-              action={
-                <>
+                <Show when={endedRun() && canRestart()}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={restarting() || handingOff()}
+                    onClick={() => void restart()}
+                  >
+                    <Show when={restarting()}>
+                      <Spinner size="inline" label={false} />
+                    </Show>
+                    Start again
+                  </Button>
+                </Show>
+                <Show when={wrapsTerminal() || runsInTerminal() || endedRun()?.terminal}>
                   <Show when={props.onJumpToTerminal}>
                     <Button
                       type="button"
-                      variant={canContinueInChat() ? 'ghost' : 'outline'}
+                      variant="ghost"
                       size="sm"
+                      data-chat-show-terminal=""
                       onClick={() => props.onJumpToTerminal?.()}
                     >
                       Show Agent TUI
                     </Button>
                   </Show>
-                  <Show when={canContinueInChat()}>
+                  <Show when={canContinueInChat() && (wrapsTerminal() || runsInTerminal())}>
                     <Button
                       type="button"
-                      variant="default"
+                      variant="outline"
                       size="sm"
                       data-chat-continue-in-chat=""
                       disabled={handingOff()}
@@ -1173,55 +1164,27 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                       Continue in chat
                     </Button>
                   </Show>
-                </>
-              }
-            />
-          </Show>
-          <Show when={endedRun()}>
-            {(run) => (
-              <ChatNotice
-                data-chat-run-ended=""
-                tone="warning"
-                live="polite"
-                title="This session's harness has ended."
-                description={handoffError() ?? restartError() ?? run().detail}
-                action={
-                  <>
-                    <Show when={run().terminal && props.onJumpToTerminal}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => props.onJumpToTerminal?.()}
-                      >
-                        Show Agent TUI
-                      </Button>
+                </Show>
+                <Show when={canContinueInCli()}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-chat-continue-in-cli=""
+                    disabled={handingOff() || restarting()}
+                    onClick={() => void continueInCli()}
+                  >
+                    <Show when={handingOff()}>
+                      <Spinner size="inline" label={false} />
                     </Show>
-                    <Show when={canRestart()}>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={restarting() || handingOff()}
-                        onClick={() => void restart()}
-                      >
-                        <Show when={restarting()}>
-                          <Spinner size="inline" label={false} />
-                        </Show>
-                        Start again
-                      </Button>
-                    </Show>
-                  </>
-                }
-              />
-            )}
-          </Show>
-          <ChatTranscriptNotices
-            transcript={transcript()}
-            projection={projection()}
-            historyFailed={history().failed}
-            onJumpToTerminal={props.onJumpToTerminal}
+                    Continue in CLI
+                  </Button>
+                </Show>
+                {agentActions.header()}
+              </>
+            }
           />
+          {/* The handoff controls are a panel of the conversation, under its header. */}
           <Show when={suppliedHandoffView()}>
             {(view) => (
               <HandoffLiveSection
@@ -1407,4 +1370,26 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       </For>
     </Chat>
   )
+}
+
+type ConditionNotice = Readonly<{ title: string; description?: string | undefined }>
+
+/** Toasts `notice` each time its words change and takes the toast down when it clears. */
+function createConditionToast(
+  notice: () => ConditionNotice | undefined,
+  options: Readonly<{ key: string; tone: NotifyTone; persistent?: boolean }>
+): void {
+  const words = createMemo(() => {
+    const current = notice()
+    return current ? JSON.stringify([current.title, current.description ?? '']) : undefined
+  })
+  createEffect(words, (current) => {
+    if (!current) return dismissNotice(options.key)
+    const [title, description] = JSON.parse(current) as [string, string]
+    notify(options.tone, title, {
+      key: options.key,
+      ...(description ? { description } : {}),
+      ...(options.persistent ? { persistent: true } : {}),
+    })
+  })
 }

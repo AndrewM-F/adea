@@ -1,11 +1,10 @@
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
-import { Play, Plus, Search, X } from '@lucide/solid'
+import { Play, Plus, Search } from '@lucide/solid'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Avatar, AvatarFallback, initialsFrom } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import {
@@ -111,6 +110,8 @@ export function TaskBoard(props: Props) {
   const [creating, setCreating] = createSignal(false)
   const [query, setQuery] = createSignal('')
   const [boardError, setBoardError] = createSignal<string | null>(null)
+  // A failed load, start or move is a toast; the board keeps its place.
+  createNoticeToast(boardError, { key: 'task-board-error' })
   const selected = createMemo(() => props.tasks.find(({ id }) => id === props.selectedTaskId))
   // A function argument is a compute, so the component is returned from one.
   const [panel, setPanel] = createSignal<typeof TaskPanel | undefined>(() =>
@@ -312,23 +313,6 @@ export function TaskBoard(props: Props) {
           New task
         </Button>
       </header>
-      <Show when={boardError()}>
-        {(message) => (
-          <Alert variant="destructive" class="items-center">
-            <AlertDescription>{message()}</AlertDescription>
-            <ActionButton
-              variant="ghost"
-              size="icon-xs"
-              tooltip="Dismiss"
-              aria-label="Dismiss error"
-              class="ms-auto"
-              onClick={() => setBoardError(null)}
-            >
-              <X aria-hidden="true" />
-            </ActionButton>
-          </Alert>
-        )}
-      </Show>
       <Board
         columns={boardColumns()}
         items={taskRows()}

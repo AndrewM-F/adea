@@ -16,12 +16,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@adea-ai/ui/components/ui/dialog'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Plus, X } from '@lucide/solid'
 import { For, Show, createSignal } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import type { DevRuntimeService } from '../platform'
 import { createShownResource } from '../shown-resource'
@@ -64,6 +64,8 @@ function DesignToolsReady(props: { client: DesignClient }) {
   const state = (): DesignState => saved() ?? emptyDesignState
   const [error, setError] = createSignal<string>()
   const [serverOpen, setServerOpen] = createSignal(false)
+  // The add dialog shows its own failure beside its URL field.
+  createNoticeToast(() => (serverOpen() ? undefined : error()), { key: 'design-tools-save-error' })
 
   async function save(next: DesignState): Promise<boolean> {
     const previous = state()
@@ -129,9 +131,6 @@ function DesignToolsReady(props: { client: DesignClient }) {
           MCP server
         </Button>
       </SettingsRow>
-      <Show when={error()}>
-        {(message) => <EmptyDescription role="alert">{message()}</EmptyDescription>}
-      </Show>
       <AddServerDialog
         open={serverOpen()}
         onOpenChange={setServerOpen}

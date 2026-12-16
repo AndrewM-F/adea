@@ -18,7 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@adea-ai/ui/components/ui/alert-dialog'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -66,6 +66,13 @@ export function StopDialog(props: {
   const [force, setForce] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<DevError>()
+  createNoticeToast(
+    () => {
+      const failure = error()
+      return failure ? `${failure.message} (${failure.code})` : undefined
+    },
+    { key: 'resources-stop' }
+  )
 
   const row = () => props.intent?.row
   const foreign = () => {
@@ -294,16 +301,6 @@ export function StopDialog(props: {
             label="Force stop if it is still running after 10 seconds"
             description="Skips the process’s clean shutdown."
           />
-        </Show>
-
-        <Show when={error()}>
-          {(failure) => (
-            <Alert variant="destructive">
-              <AlertDescription>
-                {failure().message} <span class="dev-resources__code">({failure().code})</span>
-              </AlertDescription>
-            </Alert>
-          )}
         </Show>
 
         <AlertDialogFooter>

@@ -11,6 +11,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import { createSignal, For, Show, type Accessor } from 'solid-js'
 
 import { useAppHost, type AppSecrets } from './host'
@@ -71,21 +72,29 @@ function SecretControl(
   const [saved, setSaved] = createSignal(false)
   const [draft, setDraft] = createSignal('')
   const [busy, setBusy] = createSignal(false)
-  const [failure, setFailure] = createSignal<string>()
+  // A failed save is a toast, never a line under the row; a retry replaces it rather than stacking.
+  let failureToast: number | undefined
+  const clearFailure = () => {
+    if (failureToast !== undefined) toast.dismiss(failureToast)
+    failureToast = undefined
+  }
   void secrets.keys().then(
     (keys) => setSaved(keys.includes(field.key)),
     () => undefined
   )
   const run = async (change: () => Promise<void>, nowSaved: boolean) => {
     setBusy(true)
-    setFailure(undefined)
+    clearFailure()
     try {
       await change()
       setSaved(nowSaved)
       setDraft('')
       props.onSecretChange?.(field.key)
     } catch (error) {
-      setFailure(errorText(error))
+      failureToast = toast.error(`Not saved: ${errorText(error)}`, {
+        persistent: false,
+        duration: 7000,
+      })
     } finally {
       setBusy(false)
     }
@@ -120,13 +129,6 @@ function SecretControl(
           </Button>
         </Show>
       </div>
-      <Show when={failure()}>
-        {(message) => (
-          <span role="alert" class="text-destructive text-xs">
-            {`Not saved: ${message()}`}
-          </span>
-        )}
-      </Show>
     </div>
   )
 }

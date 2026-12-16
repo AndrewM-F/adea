@@ -36,7 +36,8 @@ import {
   ChangeSummary,
   type ChangeSummaryFile,
 } from '@adea-ai/ui/components/composites/change-summary'
-import { ChatNotice } from '@adea-ai/ui/components/composites/chat'
+import { toast } from '@adea-ai/ui/components/ui/toast'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ChatStart } from './chat-start'
 import {
   ChainOfThought,
@@ -301,55 +302,68 @@ function pinFirstVisibleEntry(scroller: HTMLElement): { restore: () => Promise<v
 
 /**
  * What the reader must know before reading any turn: a gap, an older generation,
- * bounded history, a terminal-only projection. They sit outside the scrolling
- * thread (the chat shell's notice row) so they cannot scroll away.
+ * bounded history, a terminal-only projection. Each is a toast that stays while its
+ * condition holds, so the thread and the composer never move when one comes or goes.
+ * `key` names the chat pane, so two panes never replace each other's toasts.
  */
-export function ChatTranscriptNotices(
+export function createChatTranscriptNoticeToasts(
   props: Pick<
     ChatTranscriptProps,
     'transcript' | 'projection' | 'onJumpToTerminal' | 'historyFailed'
-  >
-): JSX.Element {
+  >,
+  key: string
+): void {
   const availability = () => props.transcript?.availability
-  const historyNotice = () => {
-    const transcript = props.transcript
-    return transcript
-      ? transcriptHistoryNotice(transcript.retention, transcript.availability)
+  createNoticeToast(
+    () =>
+      availability()?.status === 'resync_required'
+        ? 'Transcript has a gap. Reconnect to recover it.'
+        : undefined,
+    { key: `${key}-gap`, tone: 'error', persistent: true }
+  )
+  createNoticeToast(
+    () =>
+      availability()?.status === 'stale_generation'
+        ? 'This transcript belongs to an older runtime generation.'
+        : undefined,
+    { key: `${key}-stale-generation`, tone: 'error', persistent: true }
+  )
+  createNoticeToast(
+    () => (props.historyFailed ? 'Earlier messages could not be loaded. Try again.' : undefined),
+    { key: `${key}-history-failed`, tone: 'warning', persistent: true }
+  )
+  createNoticeToast(
+    () => {
+      const transcript = props.transcript
+      return transcript
+        ? transcriptHistoryNotice(transcript.retention, transcript.availability)
+        : undefined
+    },
+    { key: `${key}-history`, tone: 'info' }
+  )
+  // The terminal projection's toast carries the way to the terminal as its action.
+  const fallback = createMemo(() =>
+    props.projection === 'terminal_fallback'
+      ? props.onJumpToTerminal
+        ? 'with-jump'
+        : 'plain'
       : undefined
+  )
+  let fallbackToast: number | undefined
+  const dismissFallback = () => {
+    if (fallbackToast !== undefined) toast.dismiss(fallbackToast)
+    fallbackToast = undefined
   }
-  return (
-    <>
-      <Show when={availability()?.status === 'resync_required'}>
-        <ChatNotice
-          tone="danger"
-          live="assertive"
-          title="Transcript has a gap. Reconnect to recover it."
-        />
-      </Show>
-      <Show when={availability()?.status === 'stale_generation'}>
-        <ChatNotice
-          tone="danger"
-          live="assertive"
-          title="This transcript belongs to an older runtime generation."
-        />
-      </Show>
-      <Show when={props.historyFailed}>
-        <ChatNotice
-          tone="warning"
-          live="polite"
-          title="Earlier messages could not be loaded. Try again."
-        />
-      </Show>
-      <Show when={historyNotice()}>
-        <ChatNotice tone="info" live="polite" title={historyNotice()!} />
-      </Show>
-      <Show when={props.projection === 'terminal_fallback'}>
-        <ChatNotice
-          tone="info"
-          live="polite"
-          title="Structured events unavailable; showing the terminal transcript projection."
-          action={
-            <Show when={props.onJumpToTerminal}>
+  createEffect(fallback, (current) => {
+    dismissFallback()
+    if (!current) return
+    fallbackToast = toast.show({
+      title: 'Structured events unavailable; showing the terminal transcript projection.',
+      tone: 'info',
+      persistent: true,
+      ...(current === 'with-jump'
+        ? {
+            action: () => (
               <Button
                 type="button"
                 variant="outline"
@@ -358,12 +372,12 @@ export function ChatTranscriptNotices(
               >
                 Jump to terminal
               </Button>
-            </Show>
+            ),
           }
-        />
-      </Show>
-    </>
-  )
+        : {}),
+    })
+  })
+  onCleanup(dismissFallback)
 }
 
 export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {

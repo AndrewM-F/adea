@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 import { ModelSelector } from '@adea-ai/ui/components/composites/model-selector'
 import { PromptInputButton } from '@adea-ai/ui/components/composites/prompt-input'
@@ -200,7 +201,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const sendRequests = createChatSendRequests()
   const [sendRevision, setSendRevision] = createSignal(0)
   const [mode, setMode] = createSignal<ComposerMode>(untrack(() => props.mode ?? 'auto'))
-  const [resolvedLocation, setResolvedLocation] = createSignal<string | undefined>(undefined)
   const [resolving, setResolving] = createSignal(false)
   const [resolutionStatus, setResolutionStatus] = createSignal<string>()
   const [sendStatus, setSendStatus] = createSignal<string>()
@@ -321,7 +321,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     ({ epoch, ready, mode: currentMode }) => {
       if (observedDecisionEpoch !== undefined && observedDecisionEpoch !== epoch) {
         setResolving(false)
-        setResolvedLocation(undefined)
         setResolutionStatus(undefined)
       }
       observedDecisionEpoch = epoch
@@ -330,7 +329,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         setMode('auto')
         props.onModeChange?.('auto')
       }
-      setResolvedLocation(undefined)
       setResolutionStatus(undefined)
     }
   )
@@ -444,8 +442,11 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         // Which location actually runs is the resolution's answer, not the
         // user's request: show it rather than implying the pin was honoured by
         // construction (#37/#186).
-        setResolvedLocation(resolvedLocationLabel(outcome.resolution))
-        setResolutionStatus('Launch decision received.')
+        setResolutionStatus(undefined)
+        notifySuccess('Launch decision received.', {
+          key: 'chat-composer-resolution-received',
+          description: `Running on ${resolvedLocationLabel(outcome.resolution)}`,
+        })
       } else setResolutionStatus(outcome.message)
     } catch (error) {
       if (isCurrent())
@@ -590,6 +591,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     stopInsertText?.()
     stopInsertFiles?.()
   })
+  createNoticeToast(() => (decisionReady() ? resolutionStatus() : undefined), {
+    key: 'chat-composer-resolution',
+  })
+  createNoticeToast(sendStatus, { key: 'chat-composer-send' })
   return (
     <ChatInput
       label="Chat composer"
@@ -616,7 +621,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       disabled={disabledReason() !== undefined}
       readOnly={sending()}
       inputLabel="Message runtime"
-      placeholder="Type something..."
+      placeholder={disabledReason() ?? 'Type something...'}
+      {...(disabledReason() ? { inputDescription: disabledReason() } : {})}
       sendableActions={{
         send: typeof props.onSend === 'function' && draft().text.trim().length > 0,
       }}
@@ -627,27 +633,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         <Show when={attachmentsVisible(props.attachments) ? props.attachments : undefined}>
           {(binding) => <ChatAttachments binding={binding()} />}
         </Show>
-      }
-      notices={
-        <div class="flex flex-col gap-0.5 text-xs text-muted-foreground">
-          <p id="dev-chat-composer-status" role="status">
-            <Show when={disabledReason()}>{(reason) => <>{reason()}</>}</Show>
-          </p>
-          <Show when={decisionReady() && resolvedLocation()}>
-            {(label) => (
-              <p data-chat-composer-location="" aria-live="polite">
-                Running on {label()}
-              </p>
-            )}
-          </Show>
-          <Show when={decisionReady() && resolutionStatus()}>
-            {(status) => <p role="alert">{status()}</p>}
-          </Show>
-          <Show when={sendStatus()}>{(status) => <p role="alert">{status()}</p>}</Show>
-          <Show when={props.busy && steerUnavailable()}>
-            <p role="status">Steer is unavailable on this host.</p>
-          </Show>
-        </div>
       }
       leadingActions={
         <>
@@ -794,7 +779,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             </PromptInputButton>
             <PromptInputButton
               aria-label="Steer"
-              tooltip="Steer: act on this now"
+              tooltip={
+                steerUnavailable() ? 'Steer is unavailable on this host.' : 'Steer: act on this now'
+              }
               disabled={disabled() || steerUnavailable() || draft().text.trim().length === 0}
               onClick={() =>
                 void submit({ text: draft().text, blocks: draft().blocks, action: 'steer' })

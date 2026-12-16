@@ -9,7 +9,7 @@ import '@adea-ai/app-ui/dev-view.css'
  * arrive as callbacks.
  */
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
@@ -55,6 +55,7 @@ export function AddFolderDialog(props: {
   )
   const [path, setPath] = createSignal('')
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'add-folder' })
   const [busy, setBusy] = createSignal(false)
   const pathId = `add-folder-path-${createUniqueId()}`
   const machineId = `add-folder-machine-${createUniqueId()}`
@@ -195,13 +196,6 @@ export function AddFolderDialog(props: {
                 : {})}
             />
           </div>
-        </Show>
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
         </Show>
         <Show when={where() === 'remote' || !props.addLocal}>
           <Button type="submit" disabled={busy() || path().trim() === ''}>

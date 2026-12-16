@@ -9,7 +9,6 @@
 // (`/?view=agent&chatE2e=visual`), so no database or runtime is needed — only
 // the bootstrap request is mocked.
 import { expect, test, type Page } from './helpers/visual'
-import { appAlert } from './support/fixtures'
 
 const workspace = {
   id: 'workspace-chat-visual-e2e',
@@ -99,9 +98,16 @@ for (const state of states) {
           await expect(page.getByRole('button', { name: 'Deny' })).toBeVisible()
           await expect(page.getByRole('button', { name: 'Submit answer' })).toBeDisabled()
           await expect(page.getByRole('textbox', { name: 'Message runtime' })).toBeDisabled()
-          await expect(page.locator('#dev-chat-composer-status')).toContainText('approval')
+          await expect(page.getByRole('textbox', { name: 'Message runtime' })).toHaveAttribute(
+            'placeholder',
+            /approval/
+          )
         } else {
-          await expect(appAlert(page).filter({ hasText: 'Transcript has a gap' })).toBeVisible()
+          await expect(
+            page
+              .getByRole('region', { name: 'Notifications' })
+              .getByText('Transcript has a gap. Reconnect to recover it.')
+          ).toBeVisible()
           await expect(page.getByRole('button', { name: 'Reconnect transcript' })).toBeVisible()
           await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')
         }

@@ -3,12 +3,36 @@
 // one structured follow-up to the session that owns the worktree and clear only what was sent.
 // The DOM is registered before the components load because Solid's browser build decides what
 // it is when imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevRuntimeService } from '../src/platform'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record their titles instead of mounting a toaster. The mock keeps every
+// real export, and the real module goes back once this file is done.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string }) => shown(options.title),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
+}))
+const toastText = () => toasts.join('\n')
 
 const { render } = await import('@solidjs/web')
 const { SourceControlPane } = await import('../src/source-control/source-control-pane')
@@ -127,6 +151,7 @@ afterEach(() => {
   localStorage.clear()
 })
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -215,10 +240,7 @@ describe('review notes in the Source Control pane', () => {
     expect(preview).toContain('+  run(2)')
     expect(preview).toContain('Name the magic number')
     sendButton(document.body)!.click()
-    await until(
-      () => (container.textContent ?? '').includes('Review not sent to Fix login'),
-      'the refusal'
-    )
+    await until(() => toastText().includes('Review not sent to Fix login'), 'the refusal')
     expect(container.textContent).toContain('Name the magic number')
 
     // Accepted: one enqueue to s1 generation 2, one deliver, and the sent note clears.
@@ -227,10 +249,7 @@ describe('review notes in the Source Control pane', () => {
     openSend().click()
     await until(() => sendButton(document.body) !== undefined, 'the send dialog again')
     sendButton(document.body)!.click()
-    await until(
-      () => (container.textContent ?? '').includes('Sent 1 note to Fix login.'),
-      'the sent notice'
-    )
+    await until(() => toastText().includes('Sent 1 note to Fix login.'), 'the sent notice')
     const queueCalls = calls.filter((call) => call.operation === 'dev.session.followUps')
     const enqueues = queueCalls.filter((call) => call.body.action === 'enqueue')
     expect(enqueues.length).toBe(2)

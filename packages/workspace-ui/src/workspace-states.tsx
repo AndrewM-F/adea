@@ -1,4 +1,4 @@
-import { AlertTriangle, Inbox, RefreshCw } from '@lucide/solid'
+import { AlertTriangle, Inbox } from '@lucide/solid'
 import { children as resolveChildren, createUniqueId, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { ApiClientError } from '@adea-ai/api-client'
@@ -7,11 +7,10 @@ import {
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
+  EmptyState,
   EmptyTitle,
 } from '@adea-ai/ui/components/ui/empty'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
-import { Button } from '@adea-ai/ui/components/ui/button'
-import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 export function WorkspaceSkeleton(props: { label?: string }) {
   return (
@@ -59,24 +58,16 @@ function errorCopy(error: unknown) {
   return 'Couldn’t load this. Nothing changed.'
 }
 
+/** A view whose data could not load: it takes the view's room and offers Retry. */
 export function WorkspaceError(props: { error: unknown; retry?: () => void }) {
   return (
-    <section class="conventional-error" role="alert">
-      <AlertTriangle aria-hidden="true" />
-      <div>
-        <Heading as="h2" size="card" tone="foreground">
-          Something interrupted the workspace
-        </Heading>
-        <p>{errorCopy(props.error)}</p>
-      </div>
-      <Show when={props.retry}>
-        {(retry) => (
-          <Button type="button" variant="secondary" onClick={() => retry()()}>
-            <RefreshCw aria-hidden="true" />
-            Retry
-          </Button>
-        )}
-      </Show>
-    </section>
+    <EmptyState
+      title="Something interrupted the workspace"
+      detail={errorCopy(props.error)}
+      headingLevel={2}
+      announceAs="alert"
+      icon={<AlertTriangle aria-hidden="true" />}
+      {...(props.retry ? { action: props.retry, actionLabel: 'Retry' } : {})}
+    />
   )
 }

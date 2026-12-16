@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 import { DeleteAccountForm } from '../../../components/delete-account-form'
+import { PageToaster } from '../../../components/page-toaster'
 
 export const Route = createFileRoute('/auth/delete-account')({
   head: () => ({ meta: [{ title: 'Delete your account | Octy' }] }),
@@ -36,6 +37,7 @@ function DeleteAccountPage() {
         </p>
         <DeleteAccountForm />
       </section>
+      <PageToaster />
     </main>
   )
 }

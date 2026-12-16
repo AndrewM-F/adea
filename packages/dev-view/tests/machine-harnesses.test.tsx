@@ -3,12 +3,35 @@
 // installs on a machine fail and retry on their own, and an unresolvable machine is never
 // replaced by this computer. The DOM is registered before Solid loads because its browser build
 // decides what it is when imported.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record their titles instead of mounting a toaster. The mock keeps every
+// real export, and the real module goes back once this file is done.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string }) => shown(options.title),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
+}))
 
 const { render } = await import('@solidjs/web')
 const { createRoot, Loading } = await import('solid-js')
@@ -16,6 +39,7 @@ const { createMachineHarnessesController, MachineHarnessesPanel } = await import
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -386,7 +410,7 @@ describe('MachineHarnessesPanel', () => {
     dispose()
   })
 
-  test('an install failure is shown above the Harnesses title, not under the list', async () => {
+  test('an install failure is a toast, so the list never moves', async () => {
     const { runtime } = fakeRuntime({
       'dev.harness.install': () => {
         throw new Error('installer exited')
@@ -396,11 +420,8 @@ describe('MachineHarnessesPanel', () => {
     await settle()
     container.querySelector<HTMLButtonElement>('[aria-label="Install Claude Code"]')!.click()
     await settle()
-    const notice = container.querySelector('[data-machine-harnesses-notice="install"]')
-    expect(notice?.getAttribute('role')).toBe('alert')
-    expect(notice?.textContent).toContain('Claude Code could not be installed.')
-    const section = container.querySelector('[aria-label="Harnesses on this computer"]')!
-    expect(notice!.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(toasts.join('\n')).toContain('Claude Code could not be installed.')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
     dispose()
   })
 

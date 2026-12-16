@@ -48,6 +48,7 @@ import { createEffect, createMemo, createSignal, For, lazy, Loading, Show } from
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { PluginLogo } from './plugin-logo'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 // Skills load when Skills is chosen, never with the plugin catalog.
 const SkillsPane = lazy(() => import('./skills-pane'))
@@ -316,7 +317,6 @@ function PluginDetail(props: {
   onUninstall?: () => void
   plugin: WorkspacePlugin
   saving: boolean
-  installError?: string
 }) {
   const activation = () => workspaceAppActivation(props.plugin)
   const installationNotice = () => {
@@ -369,7 +369,6 @@ function PluginDetail(props: {
       }
       status={
         <div class="grid min-w-0 gap-2">
-          <Show when={props.installError}>{(message) => <p role="alert">{message()}</p>}</Show>
           <Show when={props.plugin.installed}>
             <p role="status">
               <Check aria-hidden="true" class="mr-0.5 inline size-4 align-middle" /> Installed
@@ -550,12 +549,10 @@ export function PluginsDialog(props: {
   const [installFailure, setInstallFailure] = createSignal<
     { pluginId: string; message: string } | undefined
   >()
-  const installError = () => {
-    const failure = installFailure()
-    return failure && (!selectedId() || selectedId() === failure.pluginId)
-      ? failure.message
-      : undefined
-  }
+  // An install or uninstall refusal is a toast: the list and the detail keep their layout.
+  createNoticeToast(() => (props.open ? installFailure()?.message : undefined), {
+    key: 'plugins-install-error',
+  })
   const [catalogState, setCatalogState] = createSignal<
     'idle' | 'loading' | 'ready' | 'stale' | 'verification-failure' | 'unavailable'
   >('idle')
@@ -650,26 +647,21 @@ export function PluginsDialog(props: {
             ? `No plugins match “${query().trim()}”.`
             : 'No plugins match the current filters.',
         }
-  const notices = () => [
-    ...(catalogState() === 'stale' && status() === 'idle'
-      ? [
-          {
-            id: 'stale-catalog',
-            role: 'status' as const,
-            message: 'Registry offline. Showing the last good catalog.',
-          },
-        ]
-      : []),
-    ...(catalogState() === 'verification-failure' && status() === 'idle'
-      ? [
-          {
-            id: 'verification-failure',
-            role: 'alert' as const,
-            message: 'Latest catalog failed verification.',
-          },
-        ]
-      : []),
-  ]
+  // The catalog's own condition, while the list it describes is shown.
+  createNoticeToast(
+    () =>
+      props.open && catalogState() === 'stale' && status() === 'idle'
+        ? 'Registry offline. Showing the last good catalog.'
+        : undefined,
+    { key: 'plugins-catalog-stale', tone: 'warning', persistent: true }
+  )
+  createNoticeToast(
+    () =>
+      props.open && catalogState() === 'verification-failure' && status() === 'idle'
+        ? 'Latest catalog failed verification.'
+        : undefined,
+    { key: 'plugins-catalog-unverified', persistent: true }
+  )
 
   let installRevision = 0
   createEffect(
@@ -842,8 +834,6 @@ export function PluginsDialog(props: {
         loadingLabel="Loading plugins"
         status={catalogStatus()}
         catalogError={catalogError()}
-        installError={installError()}
-        notices={notices()}
         emptyState={emptyState()}
         groups={groups()}
         entries={entries()}
@@ -868,7 +858,6 @@ export function PluginsDialog(props: {
             }
             plugin={plugin}
             saving={status() === 'saving'}
-            installError={installError()}
           />
         )}
       />

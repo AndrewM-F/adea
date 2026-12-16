@@ -111,8 +111,11 @@ test('an older server without a receipt does not start an address request', asyn
   await aria(page).click()
   await page.evaluate(() => window.addressingHarness.omitNextAddressReceipt())
   await send(page, 'Message without receipt')
+  // A toast, so the composer keeps its place.
   await expect(
-    page.getByText('The message was posted, but addressing was not confirmed.')
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('The message was posted, but addressing was not confirmed.')
   ).toBeVisible()
   expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(0)
 })
@@ -288,7 +291,11 @@ test('a lost message response retried with the same recipients converges on one 
   const box = page.getByRole('textbox')
   await box.fill('Please answer')
   await box.press('Enter')
-  await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Not sent. Your draft is kept.', { exact: true })
+  ).toBeVisible()
   await box.press('Enter')
   await expect(box).toHaveValue('')
   await expect(addressed(page)).toContainText('Dispatched')
@@ -305,11 +312,19 @@ test('changing recipients after a lost message response sends the new choice, no
   const box = page.getByRole('textbox')
   await box.fill('Please answer')
   await box.press('Enter')
-  await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Not sent. Your draft is kept.', { exact: true })
+  ).toBeVisible()
   await guest(page).click()
   await box.press('Enter')
   await expect(box).toHaveValue('')
-  await expect(page.getByText('Not sent. Your draft is kept.')).toHaveCount(0)
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Not sent. Your draft is kept.', { exact: true })
+  ).toHaveCount(0)
   const sent = await page.evaluate(() => window.addressingHarness.calls.mentions)
   expect(sent.at(-1)).toEqual([
     '44444444-0000-4000-8000-0000000000d4',
@@ -319,6 +334,12 @@ test('changing recipients after a lost message response sends the new choice, no
   await expect(rows).toHaveCount(2)
 })
 
+/** The toast that says the addressed turns are no longer readable, so the composer keeps its place. */
+const unavailableToast = (page: Page) =>
+  page
+    .getByRole('region', { name: /^Notifications/ })
+    .getByText('Addressed turns are no longer available to you')
+
 test('a 404 on refresh clears the turns and Cancel, where a 503 kept them', async ({ page }) => {
   await open(page)
   await aria(page).click()
@@ -326,13 +347,13 @@ test('a 404 on refresh clears the turns and Cancel, where a 503 kept them', asyn
   await expect(addressed(page)).toContainText('Dispatched')
   await page.evaluate(() => window.addressingHarness.revokeReader(true))
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
-  await expect(page.getByText('Addressed turns are no longer available to you')).toBeVisible()
+  await expect(unavailableToast(page)).toBeVisible()
   await expect(addressed(page)).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Cancel turn for/ })).toHaveCount(0)
   // Access returns: a read restores what the server lists.
   await page.evaluate(() => window.addressingHarness.revokeReader(false))
   await page.getByRole('button', { name: 'Read again' }).click()
-  await expect(page.getByText('Addressed turns are no longer available to you')).toHaveCount(0)
+  await expect(unavailableToast(page)).toHaveCount(0)
   await expect(addressed(page)).toContainText('Dispatched')
 })
 
@@ -350,7 +371,7 @@ test('an address response that lands after access was denied restores nothing', 
   // delayed address response arrives.
   await page.evaluate(() => window.addressingHarness.revokeReader(true))
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
-  await expect(page.getByText('Addressed turns are no longer available to you')).toBeVisible()
+  await expect(unavailableToast(page)).toBeVisible()
   const readsBefore = await page.evaluate(() => window.addressingHarness.calls.list)
   await page.evaluate(() => window.addressingHarness.releaseAddress())
   // The late response lands and its follow-up read runs (and is refused again): wait for that, then
@@ -358,7 +379,7 @@ test('an address response that lands after access was denied restores nothing', 
   await expect
     .poll(() => page.evaluate(() => window.addressingHarness.calls.list))
     .toBeGreaterThan(readsBefore)
-  await expect(page.getByText('Addressed turns are no longer available to you')).toBeVisible()
+  await expect(unavailableToast(page)).toBeVisible()
   await expect(addressed(page)).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Cancel turn for/ })).toHaveCount(0)
 })

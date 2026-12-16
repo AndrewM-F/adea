@@ -5,7 +5,7 @@
  * control opened it (the "New worktree" row or a project's button).
  */
 import { displayBranch } from '../branch-name'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -73,6 +73,7 @@ function NewWorktreeForm(
   const [baseRef, setBaseRef] = createSignal(untrack(() => props.target.baseRefs[0] ?? 'HEAD'))
   const [startSession, setStartSession] = createSignal(true)
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'new-worktree' })
   const [busy, setBusy] = createSignal(false)
   const id = createUniqueId()
   const nameId = `dev-new-worktree-name-${id}`
@@ -151,13 +152,6 @@ function NewWorktreeForm(
           </div>
         </Show>
         <Checkbox checked={startSession()} onChange={setStartSession} label="Start a session" />
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
         <Show when={error() ? props.recovery?.() : undefined} keyed>
           {(recovery) => (
             <Button

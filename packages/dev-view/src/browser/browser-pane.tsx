@@ -152,6 +152,7 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { statusDotVariants } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { toast } from '@adea-ai/ui/components/ui/toast'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { dispatchInsertText, findInsertTextReceiver } from '../insert-text'
 import { ToolbarActionButton } from '../toolbar-action-button'
 
@@ -233,6 +234,11 @@ type AppliedResponsiveViewport = Readonly<{
   deviceScaleFactor: number
   mobile: boolean
 }>
+
+/** A typed failure as the pane's toasts word it: its code, then its message. */
+function describeError(error: DevError | undefined): string | undefined {
+  return error ? `${error.code}: ${error.message}` : undefined
+}
 
 function browserScopeKey(value: Scope | undefined): string | undefined {
   return value
@@ -1542,6 +1548,32 @@ export function BrowserPane(props: BrowserPaneProps) {
     const state = runtime().state()
     return state.status === 'unavailable' ? state.reason : 'loading'
   }
+  const browserReady = () =>
+    hasDevUtilitySession(utilityContext()) && availability().status === 'ready'
+  createNoticeToast(
+    () => {
+      const failure = lanes.error ?? ports.error
+      return browserReady() && failure ? describeError(commandError(failure)) : undefined
+    },
+    { key: 'browser-read-error' }
+  )
+  // Without a lane the viewport itself says the browser did not open, with Try again.
+  createNoticeToast(
+    () => (browserReady() && mountedLane() ? describeError(paneError()) : undefined),
+    {
+      key: 'browser-pane-error',
+    }
+  )
+  createNoticeToast(() => (browserReady() ? describeError(screenshotError()) : undefined), {
+    key: 'browser-screenshot-error',
+  })
+  createNoticeToast(
+    () =>
+      annotateMode() && activeLane() && activePageTarget()
+        ? describeError(annotationError())
+        : undefined,
+    { key: 'browser-annotation-error' }
+  )
 
   return (
     <section class="dev-browser" aria-label="Browser" data-dev-tool={devTool()}>
@@ -1906,13 +1938,6 @@ export function BrowserPane(props: BrowserPaneProps) {
                 />
               </div>
             </Show>
-            <Show when={annotationError()}>
-              {(shown) => (
-                <p class="dev-terminal-muted" role="alert" aria-label="Annotation error">
-                  {shown().code}: {shown().message}
-                </p>
-              )}
-            </Show>
             <Show when={annotationResult()}>
               {(shown) => (
                 <p
@@ -1943,27 +1968,6 @@ export function BrowserPane(props: BrowserPaneProps) {
           }
         >
           <div class="dev-browser__menu">
-            <Show when={lanes.error ?? ports.error}>
-              {(failure) => (
-                <p class="dev-terminal-muted" role="alert" aria-label="Browser read error">
-                  {commandError(failure()).code}: {commandError(failure()).message}
-                </p>
-              )}
-            </Show>
-            <Show when={paneError()}>
-              {(shown) => (
-                <p class="dev-terminal-muted" role="alert">
-                  {shown().code}: {shown().message}
-                </p>
-              )}
-            </Show>
-            <Show when={screenshotError()}>
-              {(shown) => (
-                <p class="dev-terminal-muted" role="alert" aria-label="Screenshot error">
-                  {shown().code}: {shown().message}
-                </p>
-              )}
-            </Show>
             <Show when={screenshotBusy() && !screenshotResult()}>
               <Spinner size="inline" label="Capturing screenshot" />
             </Show>

@@ -1,7 +1,8 @@
-// The notice desktop sign-in shows when the system browser did not open. The DOM is registered
-// before Solid loads because its browser build decides what it is when it is imported.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+// The body of the toast desktop sign-in shows when the system browser did not open. The DOM is
+// registered before Solid loads because its browser build decides what it is when it is imported.
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 
 GlobalRegistrator.register()
 
@@ -10,12 +11,21 @@ const { DesktopSignInLinkNotice } = await import('../src/components/desktop-sign
 
 const LINK = 'https://adea.example/api/auth/desktop/authorize?state=s'
 let dispose: (() => void) | undefined
+const toastTitles: string[] = []
+const showToast = spyOn(toast, 'show').mockImplementation((options) => {
+  toastTitles.push(options.title)
+  return toastTitles.length
+})
+const dismissToast = spyOn(toast, 'dismiss').mockImplementation(() => undefined)
 afterEach(() => {
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
+  toastTitles.length = 0
 })
 afterAll(async () => {
+  showToast.mockRestore()
+  dismissToast.mockRestore()
   await GlobalRegistrator.unregister()
 })
 
@@ -24,28 +34,20 @@ const settle = async () => {
 }
 
 function mount(writeClipboard: (text: string) => Promise<void>) {
-  const dismissed = { count: 0 }
   const host = document.createElement('div')
   document.body.append(host)
   dispose = render(
-    () => (
-      <DesktopSignInLinkNotice
-        link={LINK}
-        onDismiss={() => (dismissed.count += 1)}
-        writeClipboard={writeClipboard}
-      />
-    ),
+    () => <DesktopSignInLinkNotice link={LINK} writeClipboard={writeClipboard} />,
     host
   )
   const button = (label: string) =>
     [...host.querySelectorAll('button')].find((item) => item.textContent === label)
-  return { host, button, dismissed }
+  return { host, button }
 }
 
 test('shows the sign-in link and copies it', async () => {
   const copied: string[] = []
   const notice = mount(async (text) => void copied.push(text))
-  expect(notice.host.textContent).toContain('Couldn’t open your browser')
   expect(notice.host.querySelector<HTMLInputElement>('input')?.value).toBe(LINK)
   notice.button('Copy link')!.click()
   await settle()
@@ -53,13 +55,13 @@ test('shows the sign-in link and copies it', async () => {
   expect(notice.button('Copied')).toBeDefined()
 })
 
-test('a refused copy says to copy by hand; Dismiss closes it', async () => {
+test('a refused copy toasts to copy by hand and keeps the link selectable', async () => {
   const notice = mount(async () => {
     throw new Error('denied')
   })
   notice.button('Copy link')!.click()
   await settle()
-  expect(notice.host.textContent).toContain('Couldn’t copy. Select the link and copy it.')
-  notice.button('Dismiss')!.click()
-  expect(notice.dismissed.count).toBe(1)
+  expect(toastTitles).toEqual(['Couldn’t copy. Select the link and copy it.'])
+  expect(notice.host.querySelector<HTMLInputElement>('input')?.value).toBe(LINK)
+  expect(notice.button('Copy link')).toBeDefined()
 })

@@ -2,8 +2,7 @@ import type { CapabilitySnapshot, DevCapability, DevUtilityPane } from '@adea-ai
 import '@adea-ai/app-ui/dev-view.css'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import {
   SideRail,
@@ -11,7 +10,7 @@ import {
   SideRailItem,
   SideRailSection,
 } from '@adea-ai/ui/components/layout/side-rail'
-import { Maximize2, Minimize2, X } from '@lucide/solid'
+import { Maximize2, Minimize2, RotateCcw, X } from '@lucide/solid'
 import { For, Show, Loading, createEffect, createMemo, lazy, onCleanup } from 'solid-js'
 
 import { createShownResource } from './shown-resource'
@@ -78,6 +77,18 @@ export function SharedDevUtilityHost(props: {
   const context: DevUtilityContextReader = props.owner.context
   const fences = createDevUtilityFenceSource(context)
   onCleanup(() => fences.dispose())
+  // Lasts until the layout reads again, so it stays until dismissed; Retry sits in the heading.
+  createNoticeToast(
+    () => {
+      const state = props.owner.layoutLoadState()
+      if (state === 'unavailable')
+        return 'Saved layout settings could not load. Your current changes are kept for retry.'
+      if (state === 'corrupt' || state === 'unsupported')
+        return 'Stored layout settings could not be read. The original is kept for recovery.'
+      return undefined
+    },
+    { key: 'utility-layout-storage', tone: 'warning', persistent: true }
+  )
   const [capabilities] = createShownResource(
     () => scopeKey(context()),
     async (key): Promise<{ key: string; snapshot?: CapabilitySnapshot }> => {
@@ -232,6 +243,18 @@ export function SharedDevUtilityHost(props: {
           >
             {title()}
           </Heading>
+          <Show when={props.owner.layoutLoadState() === 'unavailable'}>
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              tooltip="Retry layout settings"
+              aria-label="Retry layout settings"
+              onClick={() => props.owner.retryLayoutStorage()}
+            >
+              <RotateCcw aria-hidden="true" />
+            </ActionButton>
+          </Show>
           <ActionButton
             type="button"
             variant="ghost"
@@ -266,32 +289,6 @@ export function SharedDevUtilityHost(props: {
           </ActionButton>
         </div>
         <div class="dev-utility-panel__content">
-          <Show
-            when={['unavailable', 'corrupt', 'unsupported'].includes(
-              props.owner.layoutLoadState() ?? ''
-            )}
-          >
-            <Alert>
-              <AlertDescription>
-                <Show
-                  when={props.owner.layoutLoadState() === 'unavailable'}
-                  fallback="Stored layout settings could not be read. The original is kept for recovery."
-                >
-                  Saved layout settings could not load. Your current changes are kept for retry.
-                </Show>
-              </AlertDescription>
-              <Show when={props.owner.layoutLoadState() === 'unavailable'}>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => props.owner.retryLayoutStorage()}
-                >
-                  Retry layout settings
-                </Button>
-              </Show>
-            </Alert>
-          </Show>
           <Loading fallback={<LoadingIndicator label="Loading pane" />}>
             {paneBody(selected())}
           </Loading>

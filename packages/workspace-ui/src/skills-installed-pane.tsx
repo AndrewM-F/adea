@@ -8,12 +8,12 @@ import {
   CatalogDetail,
   CatalogDetailSection,
 } from '@adea-ai/ui/components/composites/catalog-browser'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Empty, EmptyDescription, EmptyHeader } from '@adea-ai/ui/components/ui/empty'
 import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
 import type {
   SkillHarness,
@@ -108,6 +108,13 @@ function SkillDetail(props: {
   const [removeFrom, setRemoveFrom] = createSignal<SkillHarness[]>(installedFor())
   const [preparing, setPreparing] = createSignal(false)
   const [failure, setFailure] = createSignal<Failure>()
+  createNoticeToast(
+    () => {
+      const current = failure()
+      return current && skillsErrorCopy(current.code, current.retryAfterMs)
+    },
+    { key: 'skills-update-error' }
+  )
   const base = () => ({
     entryIds: [props.entry.id],
     skillScope: props.target.scope,
@@ -245,15 +252,6 @@ function SkillDetail(props: {
                 Remove
               </Button>
             </div>
-            <Show when={failure()}>
-              {(current) => (
-                <Alert variant="destructive">
-                  <AlertDescription>
-                    {skillsErrorCopy(current().code, current().retryAfterMs)}
-                  </AlertDescription>
-                </Alert>
-              )}
-            </Show>
           </CatalogDetailSection>
         </Show>
       </CatalogDetail>
@@ -287,6 +285,14 @@ export default function SkillsInstalledPane(props: {
     { defer: true }
   )
   const groups = () => groupSkillEntries(snapshot.latest?.entries ?? [])
+  // A rescan that fails over a list already shown is a toast; with no list, the pane says why.
+  createNoticeToast(
+    () =>
+      snapshot.error && snapshot.latest
+        ? skillsErrorCopy(failureOf(snapshot.error).code)
+        : undefined,
+    { key: 'skills-inventory-error' }
+  )
 
   return (
     <div class="flex min-w-0 flex-col gap-2" data-skills-installed>
@@ -307,17 +313,21 @@ export default function SkillsInstalledPane(props: {
                 <RefreshCw aria-hidden="true" />
               </ActionButton>
             </div>
-            <Show when={snapshot.error}>
-              <Alert variant="destructive">
-                <AlertDescription>
-                  {skillsErrorCopy(failureOf(snapshot.error).code)}
-                </AlertDescription>
-              </Alert>
-            </Show>
             <Show
               when={snapshot.latest}
               fallback={
-                <Show when={!snapshot.error}>
+                <Show
+                  when={!snapshot.error}
+                  fallback={
+                    <Empty>
+                      <EmptyHeader>
+                        <EmptyDescription>
+                          {skillsErrorCopy(failureOf(snapshot.error).code)}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  }
+                >
                   <LoadingIndicator label="Loading skills" />
                 </Show>
               }

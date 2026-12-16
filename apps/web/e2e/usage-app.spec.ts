@@ -70,7 +70,9 @@ test('the main view shows tiles, the chart, the agent table and the ccusage cred
     'href',
     'https://github.com/ccusage/ccusage'
   )
-  await expect(page.getByText('1 model has no bundled price')).toBeVisible()
+  // The unpriced-models note is a toast (this harness mounts no toaster); the Cost tile keeps
+  // the count in the page.
+  await expect(page.getByText('1 unpriced model not counted')).toBeVisible()
 })
 
 test('a month of bars keeps the chart height, and Sources switches take an agent off it', async ({

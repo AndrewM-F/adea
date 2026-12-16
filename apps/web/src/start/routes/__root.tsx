@@ -56,6 +56,7 @@ function RootStatePage(props: {
 }) {
   return (
     <main class="auth-shell">
+      {/* oxlint-disable-next-line adea/no-inline-alerts -- the whole page is this state; nothing moves */}
       <section
         class="auth-panel"
         role={props.alert ? 'alert' : undefined}

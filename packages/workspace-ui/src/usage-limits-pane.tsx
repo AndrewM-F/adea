@@ -16,7 +16,9 @@ import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -176,6 +178,10 @@ export function UsageLimitsPane(props: {
   const [accounts, setAccounts] = createSignal<readonly UsageLimitAccount[]>()
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
+  // A sign-in or change that failed is a toast; the rows keep their place.
+  createNoticeToast(error, { key: 'usage-limits-error' })
+  // A list that could not be read: the section says so in place of the rows.
+  const [loadFailed, setLoadFailed] = createSignal(false)
   const [keyFor, setKeyFor] = createSignal<UsageLimitProvider>()
   const [key, setKey] = createSignal('')
 
@@ -183,7 +189,7 @@ export function UsageLimitsPane(props: {
     void props.service
       .read()
       .then(setAccounts)
-      .catch(() => setError('Usage limits are unavailable.'))
+      .catch(() => setLoadFailed(true))
   })
 
   const [renewing, setRenewing] = createSignal<UsageLimitProvider>()
@@ -232,17 +238,24 @@ export function UsageLimitsPane(props: {
       <Show
         when={accounts()}
         fallback={
-          <For each={[0, 1, 2, 3]}>
-            {() => (
-              <div class="flex items-center gap-3 p-4">
-                <Skeleton class="size-8" />
-                <div class="flex flex-1 flex-col gap-1.5">
-                  <Skeleton class="h-3.5 w-24" />
-                  <Skeleton class="h-3 w-48" />
+          <Show
+            when={!loadFailed()}
+            fallback={
+              <EmptyDescription class="m-4">Usage limits are unavailable.</EmptyDescription>
+            }
+          >
+            <For each={[0, 1, 2, 3]}>
+              {() => (
+                <div class="flex items-center gap-3 p-4">
+                  <Skeleton class="size-8" />
+                  <div class="flex flex-1 flex-col gap-1.5">
+                    <Skeleton class="h-3.5 w-24" />
+                    <Skeleton class="h-3 w-48" />
+                  </div>
                 </div>
-              </div>
-            )}
-          </For>
+              )}
+            </For>
+          </Show>
         }
       >
         <For each={accounts()}>
@@ -448,13 +461,6 @@ export function UsageLimitsPane(props: {
             </>
           )}
         </For>
-      </Show>
-      <Show when={error()}>
-        {(message) => (
-          <p role="alert" class="p-4 text-sm text-destructive">
-            {message()}
-          </p>
-        )}
       </Show>
     </SettingsSection>
   )

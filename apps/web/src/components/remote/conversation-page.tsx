@@ -1,5 +1,5 @@
 import { createAsyncResource } from '../../lib/async-resource'
-import { createSignal, Match, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, Match, onCleanup, Switch } from 'solid-js'
 import { Link } from '@tanstack/solid-router'
 import { ArrowLeft } from '@lucide/solid'
 import {
@@ -12,9 +12,9 @@ import {
 } from '@adea-ai/data'
 import { AgentHqQueryProvider, useWorkspaceEventStream } from '@adea-ai/data/provider'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
-import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import { ConversationSurface } from '@adea-ai/workspace-ui/conversation-surface'
 import { chosenMachine } from '@adea-ai/workspace-ui/machine-selection'
 
@@ -69,6 +69,32 @@ function Conversation(props: ConversationProps) {
   const [threadDraft, setThreadDraft] = createSignal('')
   const [threadRoot, setThreadRoot] = createSignal<string | null>(null)
 
+  // Sealed until the main machine approves this browser: a toast says so while it holds, and
+  // goes when it ends. Approvals stays reachable from the app's own navigation too.
+  let approvalToast: number | undefined
+  const dismissApprovalToast = () => {
+    if (approvalToast !== undefined) toast.dismiss(approvalToast)
+    approvalToast = undefined
+  }
+  createEffect(
+    () => access() === 'needs_approval' && channel() !== undefined,
+    (needsApproval) => {
+      dismissApprovalToast()
+      if (!needsApproval) return
+      approvalToast = toast.show({
+        title: 'Approve this browser to read and send',
+        tone: 'info',
+        persistent: true,
+        action: () => (
+          <Link to="/approvals" class="text-primary text-sm font-medium">
+            Ask your devices
+          </Link>
+        ),
+      })
+    }
+  )
+  onCleanup(dismissApprovalToast)
+
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-3">
       <Switch>
@@ -97,14 +123,6 @@ function Conversation(props: ConversationProps) {
         <Match when={channel()}>
           {(current) => (
             <>
-              <Show when={access() === 'needs_approval'}>
-                <Callout variant="info" size="sm">
-                  <CalloutTitle>Approve this browser to read and send</CalloutTitle>
-                  <Link to="/approvals" class="text-primary font-medium">
-                    Ask your devices
-                  </Link>
-                </Callout>
-              </Show>
               <div class="flex min-h-0 flex-1 flex-col">
                 <ConversationSurface
                   showWorkspaceMachinePicker={access() === 'connected' || access() === 'no_machine'}

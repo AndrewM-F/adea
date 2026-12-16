@@ -4,6 +4,7 @@ import { AgentHqQueryProvider } from '@adea-ai/data'
 import { createSignal, Show } from 'solid-js'
 import { render } from '@solidjs/web'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { LeadTurnModelChoices } from '../../../../packages/workspace-ui/src/lead-turn-model-choices'
 import {
   createLeadModelRequestResolver,
@@ -308,6 +309,7 @@ function Harness() {
       <p aria-label="Message posts">{posts()}</p>
       <p aria-label="Selection resolutions">{resolves()}</p>
       <p aria-label="Resolved efforts">{resolvedEfforts().join(',')}</p>
+      <Toaster />
     </>
   )
 }

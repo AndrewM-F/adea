@@ -1,7 +1,7 @@
 import type { AgentHqApiClient, ApiPortableImportResult } from '@adea-ai/api-client'
 import { useImportPortableWorkspaceMutation } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -80,12 +80,15 @@ function PointList(props: { icon: JSX.Element; items: readonly string[]; label: 
   )
 }
 
-function FailureAlert(props: { failure: PortableFailure }) {
-  return (
-    <Alert variant={props.failure.tone}>
-      <AlertDescription>{props.failure.message}</AlertDescription>
-    </Alert>
-  )
+/** Toasts a failure of `key`'s action in its tone while it stands; the row keeps its layout. */
+function createFailureToast(key: string, failure: () => PortableFailure | undefined) {
+  createNoticeToast(() => (failure()?.tone === 'destructive' ? failure()?.message : undefined), {
+    key,
+  })
+  createNoticeToast(() => (failure()?.tone === 'warning' ? failure()?.message : undefined), {
+    key: `${key}-warning`,
+    tone: 'warning',
+  })
 }
 
 type ExportState =
@@ -134,6 +137,19 @@ export function WorkspaceExportSettings(props: {
     const current = state()
     return current.kind === 'failed' ? current : undefined
   }
+  createFailureToast('workspace-export-failed', () => failed()?.failure)
+  createNoticeToast(
+    () => {
+      const finished = done()
+      if (!finished) return undefined
+      const records =
+        finished.records === undefined
+          ? ''
+          : `, ${finished.records.toLocaleString('en-US')} records`
+      return `Downloaded ${finished.fileName} (${formatPortableBytes(finished.bytes)}${records}).`
+    },
+    { key: 'workspace-export-done', tone: 'success' }
+  )
   const trigger = (label = 'Export…', disabled = false) => (
     <Button variant="outline" disabled={disabled} onClick={() => setState({ kind: 'review' })}>
       <Download aria-hidden="true" />
@@ -147,21 +163,6 @@ export function WorkspaceExportSettings(props: {
       fallback={
         <SettingsRow label="Export workspace" description={EXPORT_DESCRIPTION}>
           <div class="flex flex-col gap-2">
-            <Show when={done()}>
-              {(finished) => (
-                <p role="status" class="flex items-center gap-2">
-                  <Check aria-hidden="true" class="text-success" />
-                  <span>
-                    Downloaded {finished().fileName} ({formatPortableBytes(finished().bytes)}
-                    {finished().records === undefined
-                      ? ''
-                      : `, ${finished().records?.toLocaleString('en-US')} records`}
-                    ).
-                  </span>
-                </p>
-              )}
-            </Show>
-            <Show when={failed()}>{(refused) => <FailureAlert failure={refused().failure} />}</Show>
             <div>
               {trigger(done() ? 'Export again' : 'Export…', failed()?.failure.final === true)}
             </div>
@@ -316,6 +317,11 @@ export function WorkspaceRestoreSettings(props: {
     const current = state()
     return current.kind === 'rejected' ? current : undefined
   }
+  createFailureToast('workspace-restore-file', () => rejected()?.failure)
+  createFailureToast('workspace-restore-failed', () => reviewing()?.failure)
+  createFailureToast('workspace-restore-open', () =>
+    openFailure() ? OPEN_RESTORED_FAILURE : undefined
+  )
 
   return (
     <>
@@ -340,9 +346,6 @@ export function WorkspaceRestoreSettings(props: {
         fallback={
           <SettingsRow label="Restore from export" description={RESTORE_DESCRIPTION}>
             <div class="flex flex-col gap-2">
-              <Show when={rejected()}>
-                {(refused) => <FailureAlert failure={refused().failure} />}
-              </Show>
               <div>
                 <Button variant="outline" onClick={() => picker()?.click()}>
                   <Upload aria-hidden="true" />
@@ -415,9 +418,6 @@ export function WorkspaceRestoreSettings(props: {
                   label="What happens"
                   items={RESTORE_EFFECTS}
                 />
-                <Show when={current().failure}>
-                  {(failure) => <FailureAlert failure={failure()} />}
-                </Show>
                 <div class="flex items-center gap-2">
                   <Button
                     disabled={current().kind === 'restoring'}
@@ -462,9 +462,6 @@ export function WorkspaceRestoreSettings(props: {
                   label="Not restored"
                   items={NOT_RESTORED}
                 />
-                <Show when={openFailure()}>
-                  <FailureAlert failure={OPEN_RESTORED_FAILURE} />
-                </Show>
                 <div class="flex items-center gap-2">
                   <Show when={props.onOpenWorkspace}>
                     {(onOpen) => (

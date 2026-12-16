@@ -15,6 +15,7 @@ import type {
   PeerMachine,
 } from '@adea-ai/types/dev-runtime'
 import { sshFolderHostId } from '@adea-ai/types/machine-host'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
@@ -259,6 +260,7 @@ export function OctyMachinesPane(props: {
   onSetHere: (access: OctyAccessChoice) => void
   onSetSsh: (row: OctySshRow, access: OctyAccessChoice) => void
 }) {
+  createNoticeToast(() => props.error, { key: 'octy-machines' })
   return (
     <SettingsSection title="Machines" help={OCTY_MACHINES_HELP} aria-label="Octy’s machines">
       <ul aria-label="Octy’s access by machine" class="flex flex-col divide-y divide-border">
@@ -323,9 +325,6 @@ export function OctyMachinesPane(props: {
           )}
         </For>
       </ul>
-      <Show when={props.error}>
-        {(message) => <EmptyDescription role="alert">{message()}</EmptyDescription>}
-      </Show>
     </SettingsSection>
   )
 }

@@ -27,6 +27,7 @@ import {
   type CookieFixtureLane,
 } from './dev-browser-pane-cookie-fixtures'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import type {
   BrowserLane,
   BrowserTarget,
@@ -1087,6 +1088,7 @@ dispose = render(() => {
           <BrowserPane context={utilityContext} />
         </Loading>
       )}
+      <Toaster position="bottom-right" />
     </>
   )
 }, root)

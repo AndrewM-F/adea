@@ -11,10 +11,10 @@
  * banner counted.
  */
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import type { DevError, MutationPlan, Worktree } from '@adea-ai/types/dev-runtime'
 import { ChevronLeft, Lock, Square, TriangleAlert } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -78,7 +78,6 @@ export function CleanupReview(props: {
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set())
   const [checks, setChecks] = createSignal<ReadonlyMap<string, WorktreeCheck>>(new Map())
   const [running, setRunning] = createSignal(false)
-  const [failures, setFailures] = createSignal<readonly string[]>([])
 
   // Every archived worktree is planned, at most CHECKS_IN_FLIGHT at a time, so
   // none is left "checking" for good. A newer candidate list retires the
@@ -217,7 +216,13 @@ export function CleanupReview(props: {
       }
     }
     setRunning(false)
-    setFailures(failed)
+    if (failed.length === 1) notifyError(failed[0]!, { key: 'resources-cleanup' })
+    else if (failed.length > 1)
+      notifyError(`${failed.length} items weren’t cleaned up.`, {
+        key: 'resources-cleanup',
+        description: failed.join('\n'),
+      })
+    else dismissNotice('resources-cleanup')
     if (failed.length === 0)
       props.onFinished(`Cleaned up ${done} ${done === 1 ? 'item' : 'items'}.`)
   }
@@ -400,16 +405,6 @@ export function CleanupReview(props: {
             </ul>
           </section>
         </Show>
-      </Show>
-
-      <Show when={failures().length > 0}>
-        <Alert variant="destructive">
-          <AlertDescription>
-            <For each={failures()}>
-              {(failure) => <span class="dev-resources__failure">{failure}</span>}
-            </For>
-          </AlertDescription>
-        </Alert>
       </Show>
 
       <div class="dev-resources__setting-line">

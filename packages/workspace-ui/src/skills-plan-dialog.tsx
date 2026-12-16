@@ -2,11 +2,11 @@
 // Apply: the dialog lists every path, the lock file, conflicts with their choices, harnesses that
 // will see the change, and what to restart. Focus stays in the dialog and returns to the opener.
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Empty, EmptyDescription, EmptyHeader } from '@adea-ai/ui/components/ui/empty'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
@@ -101,20 +101,18 @@ export function SkillPlanBody(props: {
         </Show>
       </section>
       <Show when={props.plan.conflicts.length > 0}>
-        <Alert variant="warning" role="group" aria-label="Conflicts">
-          <AlertTitle>Conflicts</AlertTitle>
-          <AlertDescription>
-            <ul class="flex flex-col gap-1">
-              <For each={props.plan.conflicts}>
-                {(conflict) => (
-                  <li data-plan-conflict={conflict.kind}>
-                    {conflict.reason}: <code class="text-xs break-all">{conflict.path}</code>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </AlertDescription>
-        </Alert>
+        <section aria-label="Conflicts" class="flex flex-col gap-1">
+          <strong class="text-sm">Conflicts</strong>
+          <ul class="flex flex-col gap-1 text-sm">
+            <For each={props.plan.conflicts}>
+              {(conflict) => (
+                <li data-plan-conflict={conflict.kind}>
+                  {conflict.reason}: <code class="text-xs break-all">{conflict.path}</code>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
       </Show>
       <Show when={choices().length > 0}>
         <RadioGroup
@@ -128,11 +126,9 @@ export function SkillPlanBody(props: {
         </RadioGroup>
       </Show>
       <Show when={props.plan.alsoVisibleTo.length > 0}>
-        <Alert variant="info">
-          <AlertDescription>
-            {`${harnessNames(props.plan.alsoVisibleTo)} also reads this folder.`}
-          </AlertDescription>
-        </Alert>
+        <p class="text-sm text-muted-foreground">
+          {`${harnessNames(props.plan.alsoVisibleTo)} also reads this folder.`}
+        </p>
       </Show>
       <Show when={props.plan.warnings.length > 0}>
         <ul aria-label="Warnings" class="flex flex-col gap-1 text-sm text-muted-foreground">
@@ -189,6 +185,10 @@ export default function SkillsPlanDialog(props: {
   const [applying, setApplying] = createSignal<string>()
   const [receipt, setReceipt] = createSignal<SkillReceipt>()
   const [failure, setFailure] = createSignal<Failure>()
+  // A failed apply is a toast; the plan stays in view to review or apply again.
+  createNoticeToast(() => failure() && skillsErrorCopy(failure()!.code), {
+    key: 'skills-apply-error',
+  })
 
   const cancelRunning = () => {
     const running = applying() ?? (plan.loading ? planOperation() : undefined)
@@ -262,9 +262,11 @@ export default function SkillsPlanDialog(props: {
         <Show
           when={!plan.error}
           fallback={
-            <Alert variant="destructive">
-              <AlertDescription>{skillsErrorCopy(failureOf(plan.error).code)}</AlertDescription>
-            </Alert>
+            <Empty>
+              <EmptyHeader>
+                <EmptyDescription>{skillsErrorCopy(failureOf(plan.error).code)}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           }
         >
           <Show
@@ -273,13 +275,6 @@ export default function SkillsPlanDialog(props: {
           >
             <SkillPlanBody plan={plan.latest!} choice={choice()} onChoose={setChoice} />
           </Show>
-        </Show>
-        <Show when={failure()}>
-          {(current) => (
-            <Alert variant="destructive">
-              <AlertDescription>{skillsErrorCopy(current().code)}</AlertDescription>
-            </Alert>
-          )}
         </Show>
       </Show>
     </ModalDialog>

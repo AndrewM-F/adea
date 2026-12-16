@@ -1,9 +1,10 @@
 // The forgotten-password page asks for a link without revealing whether an address has an
 // account, and sets a new password once with the emailed token. The auth client is injected
-// through the `loadAuthClient` prop, so no module mock is registered.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+// through the `loadAuthClient` prop, so no module mock is registered; toasts are recorded with a spy.
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { normalizeEmail } from '@adea-ai/auth/client'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 
 GlobalRegistrator.register({ url: 'https://octy.test/auth/reset-password' })
 
@@ -39,6 +40,13 @@ type Loader = NonNullable<Props['loadAuthClient']>
 const loadFake: Loader = () => Promise.resolve(fakeClient as never)
 
 const disposers: Array<() => void> = []
+const toastTitles: string[] = []
+const showToast = spyOn(toast, 'show').mockImplementation((options) => {
+  toastTitles.push(options.title)
+  return toastTitles.length
+})
+const dismissToast = spyOn(toast, 'dismiss').mockImplementation(() => undefined)
+const lastToast = () => toastTitles.at(-1) ?? ''
 
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
@@ -47,9 +55,12 @@ afterEach(() => {
   resets.length = 0
   requestError = null
   resetError = null
+  toastTitles.length = 0
 })
 
 afterAll(async () => {
+  showToast.mockRestore()
+  dismissToast.mockRestore()
   await GlobalRegistrator.unregister()
 })
 
@@ -110,7 +121,7 @@ describe('asking for a reset link', () => {
     await settle()
 
     expect(container.querySelector('form')).not.toBeNull()
-    expect(text(container, 'alert')).toContain('Couldn’t send the link')
+    expect(lastToast()).toContain('Couldn’t send the link')
     expect(container.textContent).not.toContain('If that email has an account')
     expect(container.textContent).not.toContain('private detail')
   })
@@ -124,14 +135,14 @@ describe('asking for a reset link', () => {
     await settle()
 
     expect(container.querySelector('form')).not.toBeNull()
-    expect(text(container, 'alert')).toContain('Too many attempts')
+    expect(lastToast()).toContain('Too many attempts')
     expect(submit(container).disabled).toBe(false)
   })
 
   test('an expired or used link explains itself and offers a new one', async () => {
     const container = mount({ invalidLink: true })
     await settle()
-    expect(text(container, 'alert')).toContain('Link expired or used')
+    expect(lastToast()).toContain('Link expired or used')
     expect(input(container, 'email')).not.toBeNull()
   })
 })
@@ -163,6 +174,7 @@ describe('choosing a new password', () => {
 
     expect(resets).toEqual([])
     expect(text(container, 'alert')).toContain('do not match')
+    expect(toastTitles).toEqual([])
   })
 
   test('a refused token switches to asking for a new link, without the provider message', async () => {
@@ -174,7 +186,7 @@ describe('choosing a new password', () => {
     submit(container).click()
     await settle()
 
-    expect(text(container, 'alert')).toContain('Link expired or used')
+    expect(lastToast()).toContain('Link expired or used')
     expect(container.textContent).not.toContain('private detail')
     expect(input(container, 'email')).not.toBeNull()
   })
@@ -190,7 +202,7 @@ describe('choosing a new password', () => {
     submit(container).click()
     await settle()
 
-    expect(text(container, 'alert')).toContain('Couldn’t load')
+    expect(lastToast()).toContain('Couldn’t load')
     expect(submit(container).disabled).toBe(false)
   })
 })

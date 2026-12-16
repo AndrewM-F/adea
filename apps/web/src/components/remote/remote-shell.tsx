@@ -16,6 +16,7 @@ const PromptLinkReview = lazyComponent(
   { ssr: false }
 )
 import { CircleUser, House, MessagesSquare, ShieldCheck, Users } from '@lucide/solid'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 
 /**
  * Octy's frame. A phone gets the mockups' bottom tab bar; a wider window gets the
@@ -110,6 +111,8 @@ export function RemoteShell(props: { children: JSX.Element }) {
           </nav>
         </Show>
       </div>
+      {/* Page feedback floats here, so a message never moves the page under the reader. */}
+      <Toaster position="top-right" />
     </div>
   )
 }

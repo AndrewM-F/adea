@@ -328,12 +328,6 @@
   flex-direction: column;
   gap: 0.625rem;
 }
-.dev-usage__callout-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
 
 /* The loading layout: the skeleton keeps the page's own gaps, and every bar shows one shared wave.
    The ui library's shimmer sweeps a gradient sized to each bar, so bars of different widths sweep

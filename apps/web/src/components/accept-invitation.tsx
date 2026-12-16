@@ -115,9 +115,7 @@ export function AcceptInvitation() {
         <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
           This invitation can’t be used
         </Heading>
-        <p class="auth-introduction" role="alert">
-          It may be expired or used. Ask for a new link.
-        </p>
+        <p class="auth-introduction">It may be expired or used. Ask for a new link.</p>
         <a href="/">Open ADEA</a>
       </Match>
       <Match when={status() === 'unavailable'}>
@@ -125,9 +123,7 @@ export function AcceptInvitation() {
         <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
           This invitation could not be checked
         </Heading>
-        <p class="auth-introduction" role="alert">
-          Couldn't reach the invitation. Try again.
-        </p>
+        <p class="auth-introduction">Couldn't reach the invitation. Try again.</p>
         <Button type="button" onClick={() => void loadPreview()}>
           Try again
         </Button>

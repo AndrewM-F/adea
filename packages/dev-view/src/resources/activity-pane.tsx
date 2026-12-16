@@ -8,6 +8,7 @@
  */
 import type { DevError, HarnessRun } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import './resources-pane.css'
 import { Square } from '@lucide/solid'
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
@@ -67,6 +68,13 @@ export function ActivityPane(props: ActivityPaneProps) {
     runtimeSessionId === context().runtimeSessionId ? context().sessionGeneration : undefined
 
   const [actionError, setActionError] = createSignal<DevError | undefined>(undefined)
+  createNoticeToast(
+    () => {
+      const error = actionError()
+      return error ? `${error.code}: ${error.message}` : undefined
+    },
+    { key: 'resources-activity-action' }
+  )
   const [busy, setBusy] = createSignal(false)
   createEffect(contextKey, () => {
     setActionError(undefined)
@@ -178,11 +186,6 @@ export function ActivityPane(props: ActivityPaneProps) {
                 )}
               </For>
             </ul>
-          </Show>
-          <Show when={actionError() !== undefined}>
-            <p class="dev-resources__error" role="alert">
-              {actionError()!.code}: {actionError()!.message}
-            </p>
           </Show>
         </Show>
       </Show>

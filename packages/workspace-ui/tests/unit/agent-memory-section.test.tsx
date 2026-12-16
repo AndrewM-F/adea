@@ -9,6 +9,7 @@ import type { AgentSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
+const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { AgentMemorySection } = await import('../../src/agent-memory-section')
 const { until } = await import('./until')
@@ -17,6 +18,7 @@ const mounted: (() => void)[] = []
 afterEach(() => {
   for (const dispose of mounted.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -67,7 +69,11 @@ test('lists, saves and forgets an Agent’s facts', async () => {
   textarea.dispatchEvent(new Event('input', { bubbles: true }))
   await until(() => button('Remember')?.disabled === false, 'Remember enabled')
   button('Remember')!.click()
-  await until(() => host.textContent?.includes('could not be updated') ?? false, 'save error')
+  await until(
+    () => recordedTitles().includes('Memory could not be updated. Try again.'),
+    'save error toast'
+  )
+  expect(host.textContent).not.toContain('could not be updated')
   button('Remember')!.click()
   await until(() => host.textContent?.includes('Prefers short answers') ?? false, 'new fact')
   expect(keys).toHaveLength(2)
