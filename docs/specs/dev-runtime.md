@@ -257,8 +257,10 @@ Remote is a location, not a mode. The shared contract is
   can publish again.
 - Port inventory for a Sandbox session checks its checkout on the owning
   host, reads the guest's TCP listeners and returns records keyed to its current
-  generation. It reports listeners as unverified until ownership is established.
-  Paired inventory reads require full access and the selected session and
+  generation. With Python 3 and the Linux guest TCP table available, an
+  unambiguous IPv4 wildcard or loopback listener on port 1024 or higher gets a
+  verified ID tied to the guest's network namespace and socket inode. Other
+  listeners remain advisory. Paired inventory reads require full access and the selected session and
   checkout. The inventory response itself carries no forwarding URL.
 - For a Local or Worktree session on a supported host, port inventory observes
   IPv4 TCP listeners on loopback or wildcard binds and associates a listener
@@ -270,14 +272,18 @@ Remote is a location, not a mode. The shared contract is
   lane supplied by its provider.
 - The paired host's preview transport accepts an observed listener ID, session
   and checkout over the existing encrypted Direct Dev route. A full direct grant
-  and a current Local or Worktree session are required. The host connects only to
-  IPv4 loopback on the identified port (1024 or higher) and rechecks the listener
-  before passing any application bytes. Each connection is peer-owned, uses
-  ordered bounded byte exchanges, and expires after 30 seconds idle. Grant
-  revocation, session archive or replacement, host detachment and explicit close
-  release the socket. An uncertain exchange is never replayed. Account relay,
-  forwarded SSH sessions and Sandbox connections have no preview transport
-  through this handler.
+  and a current Local, Worktree or Sandbox session are required. The execution
+  provider connects only to IPv4 loopback on the selected port and rechecks the
+  listener before forwarding bytes. For Sandbox, a fixed guest relay opens
+  the connection inside the selected ready guest through Docker Sandboxes stdio,
+  without publishing a host port. Adea checks the guest is running before
+  calling `sbx exec`. If an external stop races that call, Docker can start
+  the guest, but a changed socket identity prevents the old selection from
+  forwarding. Each connection is peer-owned, uses ordered bounded byte
+  exchanges, and expires after 30 seconds idle. Grant revocation, session
+  archive or replacement, host detachment and explicit close release the
+  connection. An uncertain exchange is never replayed. Account relay and
+  forwarded SSH sessions have no preview transport through this handler.
 - A controlling desktop can expose one such listener through its own IPv4
   loopback HTTP endpoint with a unique, unguessable `.localhost` host name.
   The endpoint checks the host and browser origin, forwards HTTP and WebSocket

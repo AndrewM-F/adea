@@ -131,7 +131,11 @@ import {
 import { createProcessSampler } from './resources/sample-processes'
 import { createCappedCommandRunner, type CappedCommandRunner } from './resources/capped-command'
 import { observeSessionPorts } from './resources/session-ports'
-import { createPeerPreviewStream, type PeerPreviewSelection } from './peer/preview-stream'
+import {
+  createPeerPreviewStream,
+  type PeerPreviewSelection,
+  type PeerPreviewTarget,
+} from './peer/preview-stream'
 import {
   createForeignStopAuthority,
   createLiveIdentityObserver,
@@ -1480,7 +1484,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // against this app's own grants (peerReach), since this app holds their keys.
   let resolvePreview: (
     selection: PeerPreviewSelection
-  ) => Promise<Readonly<{ port: number; current(): boolean }> | undefined> = async () => undefined
+  ) => Promise<PeerPreviewTarget | undefined> = async () => undefined
   const peerDevHostFor = (scope: Scope, grantsDir: string, direct = false) => {
     const store = createControlGrantStore({ path: controlGrantsPath(grantsDir) })
     return createPeerDevRuntimeHost({
@@ -2223,15 +2227,17 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
                   .items.map((bookmark) => bookmark.canonicalRoot)),
           }))
         : undefined
-    if (terminal && runResourceCommand) {
+    if (sandboxSessions || (terminal && runResourceCommand)) {
       const scope = input.scope
       resolvePreview = async ({ runtimeSessionId, worktreeId, listenerId }) => {
         const initial = projectSession?.getSession(runtimeSessionId)
         if (!initial || initial.worktreeId !== worktreeId || initial.archived) return undefined
+        const mode = sessionResourceMode(scope, runtimeSessionId)
+        if (mode !== 'host' && mode !== 'sandbox') return undefined
         const current = () => {
           const session = projectSession?.getSession(runtimeSessionId)
           return (
-            sessionResourceMode(scope, runtimeSessionId) === 'host' &&
+            sessionResourceMode(scope, runtimeSessionId) === mode &&
             session?.archived === false &&
             session.generation === initial.generation &&
             session.version === initial.version &&
@@ -2239,6 +2245,17 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           )
         }
         if (!current()) return undefined
+        if (mode === 'sandbox') {
+          const target = await sandboxSessions?.resolvePreview(
+            runtimeSessionId,
+            worktreeId,
+            listenerId
+          )
+          return target && current()
+            ? { ...target, current: () => current() && target.current() }
+            : undefined
+        }
+        if (!terminal || !runResourceCommand) return undefined
         const ports = await observeSessionPorts(runResourceCommand, () =>
           terminal.observeSessionProcesses(runtimeSessionId, worktreeId)
         )
@@ -2291,19 +2308,37 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           sessionId,
           worktreeId
         )
+        const verified = await sandboxSessions.previewListeners(sessionId, worktreeId)
+        const current = projectSession?.getSession(sessionId)
+        if (
+          sessionResourceMode(scope, sessionId) !== 'sandbox' ||
+          current?.archived !== false ||
+          current.version !== session.version ||
+          current.generation !== session.generation ||
+          current.worktreeId !== worktreeId
+        )
+          return refuse('stale_generation', 'Refresh the Dev session before inspecting its ports.')
+        const selected = new Map(
+          verified
+            .filter((entry) => entry.generation === generation)
+            .map((entry) => [entry.port, entry.id])
+        )
         const observedAt = new Date().toISOString()
-        return ports.map((port) => ({
-          id: `${sandboxId}:${generation}:${port}`,
-          scope,
-          protocol: 'tcp',
-          host: sandboxId,
-          port,
-          owner: 'unknown',
-          runtimeSessionId: sessionId,
-          generation,
-          state: 'observed',
-          observedAt,
-        }))
+        return [...new Set([...ports, ...selected.keys()])].map((port) => {
+          const id = selected.get(port)
+          return {
+            id: id ?? `${sandboxId}:${generation}:${port}`,
+            scope,
+            protocol: 'tcp',
+            host: sandboxId,
+            port,
+            owner: id ? 'adea' : 'unknown',
+            runtimeSessionId: sessionId,
+            generation,
+            state: 'observed',
+            observedAt,
+          }
+        })
       },
       ...(supervisionView ? { supervision: supervisionView } : {}),
       ...(supervisionRecords ? { supervisionRecords } : {}),

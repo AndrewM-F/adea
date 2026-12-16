@@ -22,6 +22,7 @@ import type {
 } from '../../../../../../../packages/types/src/sandbox-session'
 import { withTelemetryOptOut } from '../../../telemetry-opt-out'
 import { ProviderExecutionError } from '../common'
+import { sandboxPreviewId, type GuestPreviewListener } from './guest-preview'
 import type { SandboxGitIndexRequest } from './guest-git-index'
 import type { SandboxFileSave } from './guest-file-write'
 import { answerGuestRead, SandboxGuestError, type SandboxGuestRequest } from './guest-bridge'
@@ -109,6 +110,22 @@ export type SandboxSessions = Readonly<{
     sessionId: string,
     worktreeId: string
   ): Promise<Readonly<{ sandboxId: string; generation: number; ports: readonly number[] }>>
+  previewListeners(
+    sessionId: string,
+    worktreeId: string
+  ): Promise<readonly Readonly<{ id: string; port: number; generation: number }>[]>
+  resolvePreview(
+    sessionId: string,
+    worktreeId: string,
+    id: string
+  ): Promise<
+    | Readonly<{
+        port: number
+        current(): boolean
+        connect(signal: AbortSignal): ReturnType<SandboxExecutionProvider['openPreview']>
+      }>
+    | undefined
+  >
   isSandboxSession(sessionId: string): boolean
   /**
    * Whether the session's sandbox has the harness of `family`, once the sandbox is made; undefined
@@ -237,6 +254,22 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
   async function resumed(sessionId: string): Promise<SessionExecutionContext | undefined> {
     const stored = input.provider.storedContext(sessionId)
     return stored ? input.provider.resume(stored) : undefined
+  }
+
+  async function previewContext(sessionId: string, worktreeId: string) {
+    guestMutationContext(sessionId, worktreeId)
+    const context = await resumed(sessionId)
+    if (context?.state !== 'ready' || context.resource.kind !== 'sandbox')
+      throw devError('invalid_state', 'The sandbox must be running to inspect its ports.')
+    return { context, name: context.resource.sandboxId }
+  }
+
+  function previewId(
+    context: SessionExecutionContext,
+    name: string,
+    listener: GuestPreviewListener
+  ) {
+    return sandboxPreviewId(name, context.generation, listener)
   }
 
   async function status(sessionId: string): Promise<SandboxSessionReport> {
@@ -419,17 +452,47 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
     },
 
     async listeningPorts(sessionId, worktreeId) {
-      if (sandboxSession(sessionId).worktreeId !== worktreeId)
-        throw devError('identity_mismatch', 'The checkout does not belong to the Sandbox session.')
-      if (pending.has(sessionId)) throw devError('invalid_state', 'Session starting', true)
-      const context = await resumed(sessionId)
-      if (context?.state !== 'ready' || context.resource.kind !== 'sandbox')
-        throw devError('invalid_state', 'The sandbox must be running to inspect its ports.')
+      const { context, name } = await previewContext(sessionId, worktreeId)
       try {
         const ports = await input.provider.listeningPorts(context)
-        return { sandboxId: context.resource.sandboxId, generation: context.generation, ports }
+        return { sandboxId: name, generation: context.generation, ports }
       } catch (error) {
         throw sandboxDevError(error)
+      }
+    },
+
+    async previewListeners(sessionId, worktreeId) {
+      const { context, name } = await previewContext(sessionId, worktreeId)
+      try {
+        const listeners = await input.provider.previewListeners(context)
+        return listeners.map((listener) => ({
+          id: previewId(context, name, listener),
+          port: listener.port,
+          generation: context.generation,
+        }))
+      } catch (error) {
+        throw sandboxDevError(error)
+      }
+    },
+
+    async resolvePreview(sessionId, worktreeId, id) {
+      const { context, name } = await previewContext(sessionId, worktreeId)
+      const current = () => {
+        const stored = input.provider.storedContext(sessionId)
+        return (
+          stored?.generation === context.generation &&
+          stored.resource.kind === 'sandbox' &&
+          stored.resource.sandboxId === name &&
+          input.session(sessionId)?.worktreeId === worktreeId
+        )
+      }
+      const listeners = await input.provider.previewListeners(context)
+      const listener = listeners.find((entry) => previewId(context, name, entry) === id)
+      if (!listener || !current()) return undefined
+      return {
+        port: listener.port,
+        current,
+        connect: (signal) => input.provider.openPreview(context, listener, signal),
       }
     },
 
