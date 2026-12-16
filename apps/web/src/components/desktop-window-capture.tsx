@@ -15,12 +15,19 @@ const WindowCaptureReview = lazyComponent(() =>
 
 export function DesktopWindowCapture() {
   const [captureId, setCaptureId] = createSignal<string>()
+  let disposed = false
+  let unlisten: (() => void) | undefined
+  onCleanup(() => {
+    disposed = true
+    unlisten?.()
+  })
+
   onSettled(() => {
-    let disposed = false
-    let unlisten: (() => void) | undefined
+    if (disposed) return
     void listen<{ captureId?: unknown; windowId?: unknown } | null>(
       'desktop-window-capture-ready',
       (event) => {
+        if (disposed) return
         const payload = event?.payload
         if (typeof payload?.captureId !== 'string') return
         if (payload.windowId !== currentDesktopWindow()) return
@@ -30,10 +37,6 @@ export function DesktopWindowCapture() {
     ).then((dispose) => {
       if (disposed) dispose()
       else unlisten = dispose
-    })
-    onCleanup(() => {
-      disposed = true
-      unlisten?.()
     })
   })
   return (
