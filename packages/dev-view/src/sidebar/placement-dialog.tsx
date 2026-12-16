@@ -63,6 +63,8 @@ const exclusionText: Readonly<Record<string, string>> = {
   busy: 'Machine is busy',
   reference_unavailable: 'Reference checkout unavailable',
   different_checkout: 'Different repository, branch, or commit',
+  checkout_not_equivalent: 'Checkout must be clean, on a named branch, with a supported origin',
+  checkout_changed: 'Checkout changed during verification',
   stale: 'Capacity report expired',
   mode_unavailable: 'Execution mode unavailable',
   harness_unavailable: 'Harness readiness unavailable',

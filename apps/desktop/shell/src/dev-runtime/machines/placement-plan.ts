@@ -182,6 +182,8 @@ type Exclusion =
   | 'busy'
   | 'reference_unavailable'
   | 'different_checkout'
+  | 'checkout_not_equivalent'
+  | 'checkout_changed'
   | 'stale'
   | 'mode_unavailable'
   | 'harness_unavailable'
@@ -235,14 +237,18 @@ async function probeTarget(
     const observation = parseObservation(value, target)
     return { target, probe: observation ? { observation } : { reason: 'unavailable' } }
   } catch (error) {
-    const code = record(error)?.code
-    const reason =
-      code === 'permission_denied'
-        ? 'grant_required'
-        : code === 'limit_exceeded'
-          ? 'busy'
-          : 'unavailable'
-    return { target, probe: { reason } }
+    switch (record(error)?.code) {
+      case 'permission_denied':
+        return { target, probe: { reason: 'grant_required' } }
+      case 'limit_exceeded':
+        return { target, probe: { reason: 'busy' } }
+      case 'incompatible':
+        return { target, probe: { reason: 'checkout_not_equivalent' } }
+      case 'plan_stale':
+        return { target, probe: { reason: 'checkout_changed' } }
+      default:
+        return { target, probe: { reason: 'unavailable' } }
+    }
   } finally {
     cancel?.()
   }

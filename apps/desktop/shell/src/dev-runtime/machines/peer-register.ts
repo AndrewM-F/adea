@@ -18,7 +18,10 @@ import type {
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
-import { unwrapPeerAnswer } from '../../../../../../packages/types/src/peer-dev-answer'
+import {
+  unwrapPeerAnswer,
+  type PeerDevAnswer,
+} from '../../../../../../packages/types/src/peer-dev-answer'
 import {
   isPeerDevOperation,
   PEER_IDEMPOTENCY_KEY,
@@ -45,6 +48,35 @@ type Seen = {
 
 function devError(code: DevError['code'], message: string, retryable = false): DevError {
   return { code, retryable, message }
+}
+
+function placementRefusal(answer: PeerDevAnswer, name: string): DevError | undefined {
+  if (answer.kind === 'refused')
+    return answer.reason === 'busy'
+      ? devError('limit_exceeded', `${name} is busy. Compare machines again.`, true)
+      : undefined
+  const refusal = answer.body as { code?: unknown } | null
+  switch (answer.status) {
+    case 403:
+      return devError(
+        'permission_denied',
+        `Full Direct access to ${name} is required for placement.`
+      )
+    case 404:
+      return devError('not_found', `The selected checkout is unavailable on ${name}.`)
+    case 429:
+      return devError('limit_exceeded', `${name} is busy. Compare machines again.`, true)
+    case 409:
+      if (refusal?.code === 'checkout_not_equivalent')
+        return devError('incompatible', `The checkout on ${name} is not eligible for placement.`)
+      if (refusal?.code === 'checkout_changed')
+        return devError('plan_stale', `The checkout on ${name} changed. Compare machines again.`)
+      if (refusal?.code === 'placement_capability_changed')
+        return devError(
+          'capability_unavailable',
+          `Placement requirements changed on ${name}. Compare machines again.`
+        )
+  }
 }
 
 function sameScope(left: Scope, right: Scope): boolean {
@@ -100,6 +132,13 @@ export function registerPeerRuntime(input: {
     const answer = await input.direct.peerDev(machineId, request)
     if (answer.kind === 'refused' && (answer.reason === 'revoked' || answer.reason === 'no_grant'))
       seen.set(machineId, { at: now(), grant: 'revoked' })
+    if (
+      request.operation === 'peer.placement.inspect' ||
+      request.operation === 'peer.placement.start'
+    ) {
+      const error = placementRefusal(answer, name)
+      if (error) throw error
+    }
     return unwrapPeerAnswer(answer, request.operation, name)
   }
 
