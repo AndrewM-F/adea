@@ -1625,6 +1625,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.sandbox.gitIndex': {
+    body: "{ runtimeSessionId: string(1..256); expectedGeneration: integer(0..2147483647); worktreeId: string(1..256); expectedIndexSha: sha256; expectedHeadSha: string(1..64); expectedHeadRef: string(0..512); action: 'stage'|'unstage'|'commit'; paths?: string[]<=500; message?: string(1..10000) }",
+    capabilities: ['dev.git.write'],
+    reply: 'SandboxGitIndexResult',
+    resource: null,
+    stream: null,
+  },
   'dev.sandbox.saveFile': {
     body: "{ runtimeSessionId: string(1..256); expectedGeneration: integer(0..2147483647); worktreeId: string(1..256); path: string(1..4096); expectedIdentity: FileIdentity; contentBase64: string(0..43692); eolPolicy: 'preserve'|'lf'|'crlf' }",
     capabilities: ['dev.files.write'],

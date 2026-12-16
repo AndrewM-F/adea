@@ -67,6 +67,7 @@ import { terminalAppearanceEnv } from '../../terminal/terminal-appearance'
 import { porcelainPaths } from '../worktree-session-environment'
 import { ensureBinding, signInServices } from './credential-binding'
 import { KEYRING_LOCKED_MESSAGE, SBX_KEYRING_LOCKED, type SbxResult, type SbxRun } from './sbx'
+import { changeGuestGitIndex, type SandboxGitIndexRequest } from './guest-git-index'
 import { saveGuestFile, type SandboxFileSave } from './guest-file-write'
 import type { SandboxRecord, SandboxStore } from './store'
 
@@ -597,6 +598,10 @@ export type SandboxExecutionProvider = ExecutionProvider &
       context: SessionExecutionContext,
       request: SandboxFileSave
     ): ReturnType<typeof saveGuestFile>
+    changeGuestIndex(
+      context: SessionExecutionContext,
+      request: SandboxGitIndexRequest
+    ): ReturnType<typeof changeGuestGitIndex>
     publishPort(context: SessionExecutionContext, guestPort: number): Promise<SandboxPort>
     unpublishPort(context: SessionExecutionContext, hostPort: number): Promise<void>
     workState(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
@@ -1967,6 +1972,51 @@ export function createSandboxExecutionProvider(
             ),
           request,
           now().toISOString()
+        )
+      })
+    },
+
+    changeGuestIndex(context, request) {
+      return withLifecycle(context.sessionId, async () => {
+        if (request.expectedGeneration !== context.generation)
+          throw new ExecutionError(
+            'stale_context',
+            'Refresh the sandbox before changing its index.'
+          )
+        const stored = requireRecord(context)
+        let allowedCommon = ''
+        if (stored.source === 'worktree') {
+          const common = await input.git(
+            ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+            stored.basePath
+          )
+          allowedCommon = lastLine(common.stdout)
+          if (common.exitCode !== 0 || !allowedCommon.startsWith('/'))
+            throw new ExecutionError(
+              'context_unavailable',
+              'The shared Git directory could not be verified.'
+            )
+        }
+        const record = await runningGuest(context, true)
+        return changeGuestGitIndex(
+          (script, args, stdin) =>
+            input.sbx(
+              [
+                'exec',
+                '--no-progress',
+                ...(stdin === undefined ? [] : ['-i']),
+                record.name,
+                'sh',
+                '-c',
+                script,
+                'sh',
+                record.guestPath,
+                ...args,
+              ],
+              { stdin, timeoutMs: 60_000 }
+            ),
+          request,
+          allowedCommon
         )
       })
     },

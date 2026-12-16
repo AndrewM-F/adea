@@ -17,6 +17,7 @@ import type {
   DevCapability,
   DevUtilityPane,
   DevStreamFrame,
+  GitStatus,
   PaneLeaf,
   Scope,
 } from '@adea-ai/types/dev-runtime'
@@ -3525,6 +3526,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     const [guestEpoch, setGuestEpoch] = createCurrentSignal(0)
                     const [restartingGuest, setRestartingGuest] = createCurrentSignal(false)
                     let lastStaleGuest: string | undefined
+                    let observedGuestIndex:
+                      | { context: SessionExecutionContext; status: GitStatus }
+                      | undefined
                     onCleanup(() => resolver.dispose())
                     const authority = (): SessionRoutingAuthority => ({
                       runtimeHostId: deviceFolderHostId(initial.scope.runtimeNodeId),
@@ -3614,6 +3618,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             .then((reply) => {
                               const key = `${context.sessionId}\u0000${context.generation}`
                               if (
+                                reply.ok &&
+                                command.operation === 'dev.git.status' &&
+                                guestContext() === context
+                              )
+                                observedGuestIndex = { context, status: reply.value as GitStatus }
+                              if (
                                 !reply.ok &&
                                 reply.error.code === 'stale_generation' &&
                                 lastStaleGuest !== key &&
@@ -3646,8 +3656,30 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         manageFileEntries={false}
                         splitEditor={false}
                         indexOnly
-                        allowStagedCommit={!inSandbox() && peer().access === 'full'}
-                        stageFiles={!inSandbox()}
+                        allowStagedCommit={peer().access === 'full'}
+                        stageFiles={peer().access === 'full'}
+                        changeGuestIndex={
+                          inSandbox()
+                            ? async (request) => {
+                                const context = guestContext()
+                                if (
+                                  selectedPeer()?.leafId !== leafId ||
+                                  peer().access !== 'full' ||
+                                  context?.state !== 'ready' ||
+                                  context.sessionId !== peer().session.id ||
+                                  observedGuestIndex?.context !== context ||
+                                  observedGuestIndex.status.worktreeId !== request.worktreeId ||
+                                  observedGuestIndex.status.indexSha !== request.expectedIndexSha ||
+                                  (observedGuestIndex.status.headSha ?? 'unborn') !==
+                                    request.expectedHeadSha ||
+                                  (observedGuestIndex.status.headRef ?? '') !==
+                                    request.expectedHeadRef
+                                )
+                                  throw new Error('Refresh the Sandbox session and try again.')
+                                await guest.gitIndex(context.sessionId, context.generation, request)
+                              }
+                            : undefined
+                        }
                         runtimeSessionId={peer().session.id}
                         sessionWorktreeId={peer().session.worktreeId}
                         sessionToolLabel={(tool) => {

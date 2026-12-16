@@ -16,3 +16,14 @@ export type SandboxGuestOperation = (typeof SANDBOX_GUEST_OPERATIONS)[number]
 export function isSandboxGuestOperation(value: unknown): value is SandboxGuestOperation {
   return (SANDBOX_GUEST_OPERATIONS as readonly unknown[]).includes(value)
 }
+
+export type SandboxGitIndexInput = Readonly<{
+  worktreeId: string
+  expectedIndexSha: string
+  expectedHeadSha: string
+  expectedHeadRef: string
+}> &
+  Readonly<
+    | { action: 'stage' | 'unstage'; paths: readonly string[] }
+    | { action: 'commit'; message: string }
+  >

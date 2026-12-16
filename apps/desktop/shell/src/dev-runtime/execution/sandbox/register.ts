@@ -3,6 +3,7 @@
 // the session's own record, never from anything the client sends.
 import type { DevOperation } from '../../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../../packages/types/src/dev-runtime'
+import { SandboxGuestError } from './guest-bridge'
 import type { SandboxFileSave } from './guest-file-write'
 import type { SandboxGuestOperation } from '../../../../../../../packages/types/src/sandbox-session'
 import type { ChannelAuthority } from '../../channel/authority'
@@ -22,6 +23,42 @@ export function registerSandboxRuntime(
         decoded.runtimeSessionId as string,
         typeof decoded.expectedGeneration === 'number' ? decoded.expectedGeneration : undefined
       )
+    },
+    'dev.sandbox.gitIndex': async (body) => {
+      const decoded = devOperationDecoders['dev.sandbox.gitIndex'].request(body)
+      const action = decoded.action as 'stage' | 'unstage' | 'commit'
+      const base = {
+        expectedGeneration: decoded.expectedGeneration as number,
+        worktreeId: decoded.worktreeId as string,
+        expectedIndexSha: decoded.expectedIndexSha as string,
+        expectedHeadSha: decoded.expectedHeadSha as string,
+        expectedHeadRef: decoded.expectedHeadRef as string,
+      }
+      if (!/^(?:unborn|[a-f0-9]{40}|[a-f0-9]{64})$/.test(base.expectedHeadSha))
+        throw new SandboxGuestError(
+          'invalid_state',
+          'Refresh the sandbox branch before changing its index.'
+        )
+      const sessionId = decoded.runtimeSessionId as string
+      if (action === 'commit') {
+        if (
+          decoded.paths !== undefined ||
+          typeof decoded.message !== 'string' ||
+          !decoded.message.trim()
+        )
+          throw new SandboxGuestError(
+            'invalid_state',
+            'A commit needs a message and the staged index.'
+          )
+        return input.sessions.gitIndex(sessionId, { ...base, action, message: decoded.message })
+      }
+      if (decoded.message !== undefined || !Array.isArray(decoded.paths) || !decoded.paths.length)
+        throw new SandboxGuestError('invalid_state', 'Select files in the sandbox checkout.')
+      return input.sessions.gitIndex(sessionId, {
+        ...base,
+        action,
+        paths: decoded.paths as string[],
+      })
     },
     'dev.sandbox.saveFile': async (body) => {
       const decoded = devOperationDecoders['dev.sandbox.saveFile'].request(body)

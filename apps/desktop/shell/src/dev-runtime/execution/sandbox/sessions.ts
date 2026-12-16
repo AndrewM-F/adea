@@ -22,6 +22,7 @@ import type {
 } from '../../../../../../../packages/types/src/sandbox-session'
 import { withTelemetryOptOut } from '../../../telemetry-opt-out'
 import { ProviderExecutionError } from '../common'
+import type { SandboxGitIndexRequest } from './guest-git-index'
 import type { SandboxFileSave } from './guest-file-write'
 import { answerGuestRead, SandboxGuestError, type SandboxGuestRequest } from './guest-bridge'
 import {
@@ -99,6 +100,10 @@ export type SandboxSessions = Readonly<{
   ): Promise<SandboxTerminalLaunch>
   /** One guest read, answered as the read it stands for. */
   saveFile(sessionId: string, request: SandboxFileSave): Promise<FileWriteResult>
+  gitIndex(
+    sessionId: string,
+    request: SandboxGitIndexRequest
+  ): ReturnType<SandboxExecutionProvider['changeGuestIndex']>
   guest(sessionId: string, request: SandboxGuestRequest): Promise<unknown>
   isSandboxSession(sessionId: string): boolean
   /**
@@ -191,6 +196,15 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
     if (!session || session.executionMode !== 'sandbox')
       throw devError('not_found', 'the session is not a Sandbox session on this machine')
     return session
+  }
+
+  function guestMutationContext(sessionId: string, worktreeId: string) {
+    if (sandboxSession(sessionId).worktreeId !== worktreeId)
+      throw devError('identity_mismatch', 'The checkout does not belong to the Sandbox session.')
+    if (pending.has(sessionId)) throw devError('invalid_state', 'Session starting', true)
+    const context = input.provider.storedContext(sessionId)
+    if (!context) throw devError('invalid_state', 'Session unavailable')
+    return context
   }
 
   async function readiness() {
@@ -351,13 +365,17 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
     },
 
     async saveFile(sessionId, request) {
-      const session = sandboxSession(sessionId)
-      if (request.worktreeId !== session.worktreeId)
-        throw devError('identity_mismatch', 'The checkout does not belong to the Sandbox session.')
-      if (pending.has(sessionId)) throw devError('invalid_state', 'Session starting', true)
-      const context = input.provider.storedContext(sessionId)
-      if (!context) throw devError('invalid_state', 'Session unavailable')
-      return input.provider.saveGuestFile(context, request)
+      return input.provider.saveGuestFile(
+        guestMutationContext(sessionId, request.worktreeId),
+        request
+      )
+    },
+
+    async gitIndex(sessionId, request) {
+      return input.provider.changeGuestIndex(
+        guestMutationContext(sessionId, request.worktreeId),
+        request
+      )
     },
 
     async guest(sessionId, request) {

@@ -95,6 +95,7 @@ export function FileSourceControlSlot(props: {
   indexOnly?: boolean
   allowStagedCommit?: boolean
   stageFiles?: boolean
+  changeGuestIndex?: Parameters<typeof SourceControlPane>[0]['changeGuestIndex']
   runtimeSessionId: string | undefined
   /**
    * The selected session's own worktree, so the Files and Source Control
@@ -281,6 +282,7 @@ export function FileSourceControlSlot(props: {
           indexOnly={props.indexOnly}
           allowStagedCommit={props.allowStagedCommit}
           stageFiles={props.stageFiles}
+          changeGuestIndex={props.changeGuestIndex}
         />
       ) : (
         <PaneProviderState title="Source control" state={props.capabilityOf(pane)} />

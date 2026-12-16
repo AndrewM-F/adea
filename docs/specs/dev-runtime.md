@@ -308,6 +308,12 @@ Remote is a location, not a mode. The shared contract is
   digests, writes into a temporary file in the same directory and renames it after
   rechecking the destination. File content travels through standard input. The
   provider holds the session lifecycle guard during the save.
+- `dev.sandbox.gitIndex` stages and unstages whole files or commits the staged
+  index in the selected Sandbox checkout. The host requires the guest generation,
+  checkout, index fingerprint and branch observed by Source Control. The guest
+  uses Git's index lock and a private index copy, then atomically replaces the real
+  index. Git runs normal commit hooks in the guest. A linked Worktree source must
+  resolve its Git metadata under the repository's mounted common directory.
 
 ### Local and Worktree providers (adea#327, adea#328)
 
@@ -5273,7 +5279,9 @@ own scope, `channel_unauthorized` otherwise).
   most 96 KiB and binds to the same checkout and guest generation as metadata reads. Complete
   file reads carry a content digest. A peer with full access can edit and save existing text
   files up to 32 KiB in that guest. The editor binds its saves to the guest it opened and keeps
-  unsaved edits when the file changed. Guest staging still requires a separate provider contract.
+  unsaved edits when the file changed. Paired Source Control can stage, unstage and commit
+  through that guest. It checks the index and branch before acting, and commits run the
+  checkout's Git hooks inside the guest.
 - A full grant can stage and unstage on a paired checkout using its current worktree
   generation. The paired stage and unstage
   replies include up to six status entries and the updated index fingerprint. Controllers can

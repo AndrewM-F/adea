@@ -1431,6 +1431,12 @@
       "body": "{ runtimeSessionId: string(1..256); expectedGeneration?: integer(0..2147483647) }",
       "reply": "SandboxSessionReport"
     },
+    "dev.sandbox.gitIndex": {
+      "capabilities": ["dev.git.write"],
+      "resource": null,
+      "body": "{ runtimeSessionId: string(1..256); expectedGeneration: integer(0..2147483647); worktreeId: string(1..256); expectedIndexSha: sha256; expectedHeadSha: string(1..64); expectedHeadRef: string(0..512); action: 'stage'|'unstage'|'commit'; paths?: string[]<=500; message?: string(1..10000) }",
+      "reply": "SandboxGitIndexResult"
+    },
     "dev.sandbox.saveFile": {
       "capabilities": ["dev.files.write"],
       "resource": null,
