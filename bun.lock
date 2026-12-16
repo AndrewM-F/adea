@@ -6,7 +6,7 @@
       "name": "adea",
       "devDependencies": {
         "@adea-ai/app-framework": "0.78.37",
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@babel/core": "^8.1.0",
         "@babel/parser": "^8.1.0",
         "@babel/preset-typescript": "^8.0.7",
@@ -83,7 +83,7 @@
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@adea-ai/voice": "0.8.42",
         "@adea-ai/workspace-nav": "workspace:*",
         "@adea-ai/workspace-ui": "workspace:*",
@@ -108,6 +108,7 @@
         "drizzle-orm": "^0.45.4",
         "miniflare": "5.20261001.0-alpha",
         "tailwindcss": "^4.3.5",
+        "terser": "5.51.4",
         "vite": "^8.3.7",
         "wrangler": "4.171.1",
       },
@@ -136,7 +137,7 @@
       "name": "@adea-ai/app-sdk",
       "version": "0.158.0",
       "dependencies": {
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@lucide/solid": "1.88.0",
         "@solidjs/web": "2.0.5",
         "solid-js": "2.0.5",
@@ -160,7 +161,7 @@
         "@adea-ai/dev-view": "workspace:*",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@adea-ai/workspace-ui": "workspace:*",
         "@lucide/solid": "1.88.0",
         "@solidjs/web": "2.0.5",
@@ -175,7 +176,7 @@
       "name": "@adea-ai/audio",
       "version": "0.156.0",
       "dependencies": {
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@lucide/solid": "1.88.0",
         "@solidjs/web": "2.0.5",
         "solid-js": "2.0.5",
@@ -239,7 +240,7 @@
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@adea-ai/workspace-nav": "workspace:*",
         "@codemirror/commands": "^6.11.1",
         "@codemirror/lang-css": "^6.3.1",
@@ -298,7 +299,7 @@
       "name": "@adea-ai/app-ui",
       "version": "0.162.0",
       "dependencies": {
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@lucide/solid": "1.88.0",
         "@solidjs/web": "2.0.5",
         "solid-js": "2.0.5",
@@ -315,7 +316,7 @@
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@lucide/solid": "1.88.0",
         "@solidjs/web": "2.0.5",
         "solid-js": "2.0.5",
@@ -341,7 +342,7 @@
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
-        "@adea-ai/ui": "0.181.0",
+        "@adea-ai/ui": "0.181.3",
         "@adea-ai/workspace-nav": "workspace:*",
         "@jsquash/webp": "1.5.0",
         "@lucide/solid": "1.88.0",
@@ -426,7 +427,7 @@
 
     "@adea-ai/types": ["@adea-ai/types@workspace:packages/types"],
 
-    "@adea-ai/ui": ["@adea-ai/ui@0.181.0", "", { "dependencies": { "@adea-ai/themes": "^0.13.39", "@fontsource-variable/geist": "^5.3.1", "@fontsource-variable/geist-mono": "^5.3.1", "@fontsource-variable/jetbrains-mono": "^5.3.1", "@fontsource-variable/space-grotesk": "^5.3.1", "@lucide/solid": "1.88.0", "@ui-sdk/core": "0.1.0-beta.25", "@ui-sdk/solid": "0.1.0-beta.25", "class-variance-authority": "^0.7.1", "cn": "^0.5.2", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@babel/core": "^8.1.5", "@babel/parser": "^8.1.5", "@babel/preset-typescript": "^8.1.5", "@solidjs/web": "^2.0.5", "chart.js": "^4.6.3", "solid-js": "^2.0.5", "vite": "^8.4.1" }, "optionalPeers": ["@babel/core", "@babel/parser", "@babel/preset-typescript", "chart.js", "vite"] }, "sha512-6g/luTlUiOb+dgog1UfOkuEOcouwCmkigH69aM1CQ4gn5DRSPCl9sJlSDlPuxW6e3k6xpS+nxNpfeSrCqcVz7A=="],
+    "@adea-ai/ui": ["@adea-ai/ui@0.181.3", "", { "dependencies": { "@adea-ai/themes": "^0.13.39", "@fontsource-variable/geist": "^5.3.1", "@fontsource-variable/geist-mono": "^5.3.1", "@fontsource-variable/jetbrains-mono": "^5.3.1", "@fontsource-variable/space-grotesk": "^5.3.1", "@lucide/solid": "1.88.0", "@ui-sdk/core": "0.1.0-beta.25", "@ui-sdk/solid": "0.1.0-beta.25", "class-variance-authority": "^0.7.1", "cn": "^0.5.2", "tw-animate-css": "^1.4.0" }, "peerDependencies": { "@babel/core": "^8.1.5", "@babel/parser": "^8.1.5", "@babel/preset-typescript": "^8.1.5", "@solidjs/web": "^2.0.5", "chart.js": "^4.6.3", "solid-js": "^2.0.5", "vite": "^8.4.1" }, "optionalPeers": ["@babel/core", "@babel/parser", "@babel/preset-typescript", "chart.js", "vite"] }, "sha512-H0tL/CjIKF7HUB7+0GjDFJfBeEVm7yn9T2SOB0RILOJubwCWjEs/QNqB0krR7wnn43p4af8pe7/oF/Ha0/gCZg=="],
 
     "@adea-ai/voice": ["@adea-ai/voice@0.8.42", "", { "dependencies": { "phonon-tts": "0.8.1" }, "bin": { "adea-voice-helpers": "dist/cli/helpers-cli.js" } }, "sha512-XwxkaHwg10TtPIcDRuzFH3g7Vj2QOta0EJFlyvORBotcHCSZyDoRE4VniuPBw9jtJOL6UwU0Ky7FVUEWVb2RFQ=="],
 
@@ -787,6 +788,8 @@
     "@jridgewell/remapping": ["@jridgewell/remapping@2.3.5", "", { "dependencies": { "@jridgewell/gen-mapping": "^0.3.5", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-LI9u/+laYG4Ds1TDKSJW2YPrIlcVYOwi2fUC6xB43lueCjgxV4lffOCZCtYFiH6TNOX+tQKXx97T4IKHbhyHEQ=="],
 
     "@jridgewell/resolve-uri": ["@jridgewell/resolve-uri@3.1.3", "", {}, "sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g=="],
+
+    "@jridgewell/source-map": ["@jridgewell/source-map@0.3.11", "", { "dependencies": { "@jridgewell/gen-mapping": "^0.3.5", "@jridgewell/trace-mapping": "^0.3.25" } }, "sha512-ZMp1V8ZFcPG5dIWnQLr3NSI1MiCU7UETdS/A0G8V/XWHvJv3ZsFqutJn1Y5RPmAPX6F3BiE397OqveU/9NCuIA=="],
 
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
@@ -1338,6 +1341,8 @@
 
     "abort-controller": ["abort-controller@3.0.0", "", { "dependencies": { "event-target-shim": "^5.0.0" } }, "sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg=="],
 
+    "acorn": ["acorn@8.19.2", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA=="],
+
     "agent-cli-detector": ["agent-cli-detector@0.1.8", "", { "bin": { "agent-cli-detector": "dist/cli.js" } }, "sha512-o9iM2eTePg7zrZQNoC80Dgljvz53u6MT0EPeBshRKipEl2K3825mthxQCGsYkHob7pFZ/VCwKXMJJ5qa8Z44EA=="],
 
     "agentkeepalive": ["agentkeepalive@4.6.0", "", { "dependencies": { "humanize-ms": "^1.2.1" } }, "sha512-kja8j7PjmncONqaTsB8fQ+wE2mSU2DJ9D4XKoJ5PFWIdRMa6SLSN1ff4mOr4jCbfRSsxR4keIiySJU0N9T5hIQ=="],
@@ -1804,7 +1809,7 @@
 
     "solid-js": ["solid-js@2.0.5", "", { "dependencies": { "@solidjs/signals": "^2.0.5", "seroval": "^1.8.0", "seroval-plugins": "^1.8.0" } }, "sha512-NCckQA6aM+SJQqRJr8Cnb6l7xqKrwW1srq6Ebz09LH7cOFlj8lUxY9UmrnMjjzlPW2Ylq+hyyp+0f2hHyfN8lA=="],
 
-    "source-map": ["source-map@0.7.6", "", {}, "sha512-i5uvt8C3ikiWeNZSVZNWcfZPItFQOsYTUAOkcUPGd8DqDy1uOUikjt5dG+uRlwyvR108Fb9DOd4GvXfT0N2/uQ=="],
+    "source-map": ["source-map@0.6.1", "", {}, "sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g=="],
 
     "source-map-js": ["source-map-js@1.3.0", "", {}, "sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q=="],
 
@@ -1835,6 +1840,8 @@
     "tapable": ["tapable@2.3.4", "", {}, "sha512-NHFiWnAbMJxNNpBwiO7jJVGDuqMxT9/oV8v57RR+fgBQShkJil5inGD8/xWy0hjLyHQyX1tu27QANhlz3KBqCg=="],
 
     "tar": ["tar@8.1.4", "", {}, "sha512-ECla8hXoVFtWxeDk4vZe7841EcAwLBP+W6YqKHZ95O+GEiyw5xI94UF6fKe4jTg+fa+njyf2iaBLtpn3zzPx/g=="],
+
+    "terser": ["terser@5.51.4", "", { "dependencies": { "@jridgewell/source-map": "^0.3.3", "acorn": "^8.15.0", "commander": "^2.20.0", "source-map-support": "~0.5.20" }, "bin": { "terser": "bin/terser" } }, "sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw=="],
 
     "through2": ["through2@4.0.2", "", { "dependencies": { "readable-stream": "3" } }, "sha512-iOqSav00cVxEEICeD7TjLB1sueEL+81Wpzp2bY17uZjZN0pWZPuo4suZ/61VujxmqSGFfgOcNuTZ85QJwNZQpw=="],
 
@@ -1966,6 +1973,8 @@
 
     "@jridgewell/remapping/@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 
+    "@jridgewell/source-map/@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
+
     "@oxc-resolver/binding-wasm32-wasi/@emnapi/core": ["@emnapi/core@2.0.0-beta.3", "", { "dependencies": { "@emnapi/wasi-threads": "2.2.0", "tslib": "^2.4.0" } }, "sha512-KA+gOBtbifRATmUa/Gpf5C2B2EJ0r4brHUT3XSgACeHREcuiObXH56xd+B3fFsEFbUT04VBEe6MuZiCtMp0tQg=="],
 
     "@oxc-resolver/binding-wasm32-wasi/@emnapi/runtime": ["@emnapi/runtime@2.0.0-beta.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-ayb/PyyLzpwRyFVxeC0uoEHu59QlB1iWGcGsOpXQcaB/Dc+uGfBmNmpCHp3HmTT0t8lSsMmg3j7+tdJW/TlHjQ=="],
@@ -2016,6 +2025,8 @@
 
     "@tanstack/start-plugin-core/@babel/types": ["@babel/types@7.29.15", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.15", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-/XKpKDakL//LZ66bq1XsZOswuqeI5MZqPLDu18o3XdkU1fNJ7bdPtzgnc4ZNS+bBGHV0FJG8jjb8SwcC3nNVQQ=="],
 
+    "@tanstack/start-plugin-core/source-map": ["source-map@0.7.6", "", {}, "sha512-i5uvt8C3ikiWeNZSVZNWcfZPItFQOsYTUAOkcUPGd8DqDy1uOUikjt5dG+uRlwyvR108Fb9DOd4GvXfT0N2/uQ=="],
+
     "@testing-library/dom/@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.7", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
 
     "@vitest/browser/magic-string": ["magic-string@1.4.5", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.6.0" } }, "sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w=="],
@@ -2050,7 +2061,7 @@
 
     "simple-plist/bplist-parser": ["bplist-parser@0.3.1", "", { "dependencies": { "big-integer": "1.6.x" } }, "sha512-PyJxiNtA5T2PlLIeBot4lbp7rj4OadzjnMZD/G5zuBNt8ei/yCU7+wW0h2bag9vr8c+/WuRWmSxbqAl9hL1rBA=="],
 
-    "source-map-support/source-map": ["source-map@0.6.1", "", {}, "sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g=="],
+    "terser/commander": ["commander@2.20.3", "", {}, "sha512-GpVkmM8vF2vQUkj2LvZmD35JxeJOLCwJ9cUkugyk2nuhbv3+mJvpLYYt+0+USMxE+oj+ey/lJEnhZw75x/OMcQ=="],
 
     "vite-plus/oxfmt": ["oxfmt@0.81.0", "", { "dependencies": { "tinypool": "2.2.0" }, "optionalDependencies": { "@oxfmt/binding-android-arm-eabi": "0.81.0", "@oxfmt/binding-android-arm64": "0.81.0", "@oxfmt/binding-darwin-arm64": "0.81.0", "@oxfmt/binding-darwin-x64": "0.81.0", "@oxfmt/binding-freebsd-x64": "0.81.0", "@oxfmt/binding-linux-arm-gnueabihf": "0.81.0", "@oxfmt/binding-linux-arm-musleabihf": "0.81.0", "@oxfmt/binding-linux-arm64-gnu": "0.81.0", "@oxfmt/binding-linux-arm64-musl": "0.81.0", "@oxfmt/binding-linux-ppc64-gnu": "0.81.0", "@oxfmt/binding-linux-riscv64-gnu": "0.81.0", "@oxfmt/binding-linux-riscv64-musl": "0.81.0", "@oxfmt/binding-linux-s390x-gnu": "0.81.0", "@oxfmt/binding-linux-x64-gnu": "0.81.0", "@oxfmt/binding-linux-x64-musl": "0.81.0", "@oxfmt/binding-openharmony-arm64": "0.81.0", "@oxfmt/binding-win32-arm64-msvc": "0.81.0", "@oxfmt/binding-win32-ia32-msvc": "0.81.0", "@oxfmt/binding-win32-x64-msvc": "0.81.0" }, "peerDependencies": { "@astrojs/compiler-rs": "^0.5.0", "svelte": "^5.0.0", "vite-plus": "*" }, "optionalPeers": ["@astrojs/compiler-rs", "svelte", "vite-plus"], "bin": { "oxfmt": "bin/oxfmt" } }, "sha512-EIuSGUDB9hoHgppuQzTKI3DI1UJzPFTUrf3GGPqSef1tbdY1UNHsy240cOsPDxHFdvW6PJLr3WHS2RG1qvnd8Q=="],
 

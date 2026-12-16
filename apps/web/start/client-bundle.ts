@@ -341,7 +341,7 @@ export const clientCodeSplitting = {
     // shared icon scaffolding once instead of paying a separate chunk for each.
     {
       name: 'startup-shell-icons',
-      test: /@lucide\/solid\/dist\/source\/icons\/(archive-arrow-up|audio-lines|bell|blocks|box|boxes|chart-column|circle-question-mark|eighth-notes|gauge|git-branch|house|inbox|key-round|keyboard|list-todo|message-square-text|messages-square|network|palette|plug|rotate-ccw-clock|server|settings-2|target|triangle-exclamation-point|user-round|brain|camera|circle|circle-check|circle-exclamation-point|cloud|code|cpu|folder|folder-git-2|globe|info|layers|log-in|map|package|refresh-cw|search|settings|smartphone|sparkles|terminal|users|wrench|x)\.jsx$/,
+      test: /@lucide\/solid\/dist\/source\/icons\/(archive-arrow-up|audio-lines|bell|blocks|box|boxes|chart-column|circle-question-mark|eighth-notes|gauge|git-branch|house|inbox|key-round|keyboard|layout-grid|list-todo|message-square-text|messages-square|network|palette|plug|rotate-ccw-clock|server|settings-2|target|triangle-exclamation-point|user-round|brain|camera|circle|circle-check|circle-exclamation-point|cloud|code|cpu|folder|folder-git-2|globe|info|layers|log-in|map|package|refresh-cw|search|settings|smartphone|sparkles|terminal|users|wrench|x)\.jsx$/,
       includeDependenciesRecursively: false,
       minShareCount: 2,
     },

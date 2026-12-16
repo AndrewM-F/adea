@@ -23,6 +23,7 @@ import {
 import { PUBLIC_ENV_NAMES } from './start/client-policy.ts'
 import { lucideIconData } from './start/lucide-icon-data.ts'
 import { solidPlugins } from './start/solid-compile.ts'
+import { compressDesktopDevChunks } from './start/compress-desktop-dev-chunks.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
 import { themeStylesheets } from './start/theme-stylesheets.ts'
 
@@ -231,6 +232,7 @@ export default defineConfig(({ command, mode }) => {
       adeaTailwindSources(root),
       themeStylesheets(),
       protectClientGraph(),
+      compressDesktopDevChunks(),
       clientAssets.plugin,
     ],
   }
