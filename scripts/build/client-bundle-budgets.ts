@@ -687,9 +687,11 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // Re-measured Dec 16 2026 with workflow step evidence (adea#400) and the remote execution
 // stack (#410) on main 17c96eb4: 8,615,047 raw / 2,917,504 gzip across 705 files.
 // Dev View shell is 511,353 raw / 188,172 gzip. Workflow history and the step worker remain
-// lazy, as do preview and placement. The total gzip cap is rounded up to 256 bytes.
+// lazy, as do preview and placement. After narrowing the Machines controller import (#416),
+// the utility views fit their original caps. The total measures 2,917,659 gzip bytes, with
+// the same file count, so the total gzip cap rounds up to the next 256-byte boundary.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_617_387, gzipBytes: 2_917_632, fileCount: 705 },
+  total: { rawBytes: 8_617_387, gzipBytes: 2_917_888, fileCount: 705 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

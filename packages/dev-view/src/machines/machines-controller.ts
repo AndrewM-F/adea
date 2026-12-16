@@ -9,7 +9,7 @@
  * command line or a raw Core call: every action is a typed dev.machine.*
  * operation the runtime authorizes.
  */
-import { RESTART_DESKTOP_IN_FULL_MODE } from '@adea-ai/types/dev-runtime'
+import { RESTART_DESKTOP_IN_FULL_MODE } from '@adea-ai/types/dev-runtime-errors'
 import type {
   AskpassPrompt,
   DevError,
