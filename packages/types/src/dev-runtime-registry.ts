@@ -1604,6 +1604,20 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.peer.previewOpen': {
+    body: '{ machineId: string(1..64); runtimeSessionId: string(1..256); worktreeId: string(1..256); listenerId: string(64..64) }',
+    capabilities: ['dev.machine.manage'],
+    reply: 'PeerPreviewEndpoint',
+    resource: null,
+    stream: null,
+  },
+  'dev.peer.previewClose': {
+    body: '{ previewId: string(36..36) }',
+    capabilities: ['dev.machine.manage'],
+    reply: 'PeerPreviewClosed',
+    resource: null,
+    stream: null,
+  },
   'dev.peer.projects': {
     body: '{ machineId: string(1..64); cursor?: string; limit?: integer(1..500) }',
     capabilities: ['dev.machine.read'],

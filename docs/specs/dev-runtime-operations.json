@@ -1413,6 +1413,18 @@
       "body": "{ refresh?: boolean }",
       "reply": "Page<PeerMachine>"
     },
+    "dev.peer.previewOpen": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ machineId: string(1..64); runtimeSessionId: string(1..256); worktreeId: string(1..256); listenerId: string(64..64) }",
+      "reply": "PeerPreviewEndpoint"
+    },
+    "dev.peer.previewClose": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ previewId: string(36..36) }",
+      "reply": "PeerPreviewClosed"
+    },
     "dev.peer.projects": {
       "capabilities": ["dev.machine.read"],
       "resource": null,

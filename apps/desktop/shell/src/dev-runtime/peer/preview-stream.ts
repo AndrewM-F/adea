@@ -143,12 +143,15 @@ export function createPeerPreviewStream(input: {
   }
 
   async function exchange(lease: Lease, body: Record<string, unknown>) {
-    const { sequence, data, eof } = body
+    const { sequence, data, eof, read } = body
     if (
-      Object.keys(body).some((key) => !['leaseId', 'sequence', 'data', 'eof'].includes(key)) ||
+      Object.keys(body).some(
+        (key) => !['leaseId', 'sequence', 'data', 'eof', 'read'].includes(key)
+      ) ||
       sequence !== lease.next ||
       (data !== undefined && typeof data !== 'string') ||
-      (eof !== undefined && eof !== true)
+      (eof !== undefined && eof !== true) ||
+      (read !== undefined && read !== false)
     )
       return error(409, 'invalid_preview_sequence')
     if (lease.exchanging) return error(429, 'busy')
@@ -172,9 +175,10 @@ export function createPeerPreviewStream(input: {
       }
       if (eof) socket.end()
       clearTimeout(writeDeadline)
-      await waitForOutput(socket)
+      if (read !== false) await waitForOutput(socket)
       if (!live(lease)) return error(404, 'preview_unavailable')
-      const count = Math.min(socket.readableLength, PEER_PREVIEW_MAX_CHUNK_BYTES)
+      const count =
+        read === false ? 0 : Math.min(socket.readableLength, PEER_PREVIEW_MAX_CHUNK_BYTES)
       const chunk = count ? (socket.read(count) as Buffer | null) : null
       const end = (socket.readableEnded || socket.destroyed) && socket.readableLength === 0
       if (end && socket.writableEnded) close(lease)

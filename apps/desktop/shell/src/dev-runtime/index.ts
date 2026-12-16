@@ -1098,13 +1098,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       }),
     })
   // Dev work on the machines this app controls directly (adea#315).
-  if (directMachines && input.scope)
-    registerPeerRuntime({
-      authority: input.authority,
-      scope: input.scope,
-      direct: directMachines,
-      meta: machineMeta,
-    })
+  const peerRuntime =
+    directMachines && input.scope
+      ? registerPeerRuntime({
+          authority: input.authority,
+          scope: input.scope,
+          direct: directMachines,
+          meta: machineMeta,
+        })
+      : undefined
   if (input.scope && (machineRoots || directMachines))
     registerMachineMetaRuntime({
       authority: input.authority,
@@ -2232,6 +2234,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             sessionResourceMode(scope, runtimeSessionId) === 'host' &&
             session?.archived === false &&
             session.generation === initial.generation &&
+            session.version === initial.version &&
             session.worktreeId === worktreeId
           )
         }
@@ -2409,6 +2412,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       projectActions?.dispose()
       git?.statusWatchers.stopAll()
       directPeerDev?.detach()
+      peerRuntime?.dispose()
       peerBridge?.stop()
       accountPeerDev?.detach()
       folderSync?.stop()

@@ -26,6 +26,7 @@ import { terminalStatusLabel } from '../locations/location-controller'
 import type { DevRuntimeService } from '../platform'
 import type { DevNavPeerTarget } from '../sidebar/dev-nav-model'
 import { createPeerSessionController } from './peer-session-controller'
+import { PeerPreviewPorts } from './peer-preview-ports'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 const RuntimeTerminalPane = lazy(() =>
@@ -78,6 +79,18 @@ export function PeerSessionPane(props: PeerSessionPaneProps) {
           </Badge>
         </Show>
       </header>
+
+      <Show when={operate() && !props.target.machineId.startsWith('account:')}>
+        <PeerPreviewPorts
+          runtime={props.runtime}
+          session={{
+            machineId: props.target.machineId,
+            scope: props.target.scope,
+            sessionId: props.target.session.id,
+            worktreeId: props.target.session.worktreeId,
+          }}
+        />
+      </Show>
 
       <Toolbar class="mx-3 mb-2 flex-wrap" aria-label="Terminals">
         <For each={controller.terminals()}>
