@@ -4,41 +4,55 @@
  * a named list of steps (an agent step with its prompt, or a person's approval), optional typed
  * inputs, and an optional schedule. Every save is a new version. Run now runs the version shown.
  * A schedule runs unattended only after the person approves that exact version, and saving again
- * withdraws the approval. History lists runs newest first, and a queued or running run can be
- * cancelled.
+ * withdraws the approval. History lists runs newest first with each step's evidence: a queued or
+ * running run can be paused, resumed or cancelled, and an approval step waiting for a person is
+ * approved or rejected here. A workflow's webhook lets a signed request start its approved version;
+ * the secret is shown once when it is set or rotated and never again. Agent steps run as Dev
+ * sessions in the checkout the person picks for this computer's step worker.
  *
  * Hidden entirely until the host says it serves workflows, so it stays out of sight on a host
  * from before the capability shipped.
  */
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Snippet } from '@adea-ai/ui/components/composites/snippet'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 
 import type {
   UserWorkflow,
+  UserWorkflowCheckout,
   UserWorkflowInputValues,
   UserWorkflowRun,
+  UserWorkflowStepRun,
+  UserWorkflowStepWorker,
+  UserWorkflowWebhookSetup,
   UserWorkflowsService,
 } from './platform'
 import {
   MAX_INPUTS,
   MAX_STEPS,
   RUN_STATE_LABELS,
+  STEP_STATE_LABELS,
   draftFromSpec,
   draftProblems,
   emptyDraft,
+  failureText,
   newStep,
   runIsActive,
   runSummary,
   specFromDraft,
+  stepDetail,
+  stepSessionId,
+  webhookExample,
   workflowErrorMessage,
   workflowTrust,
   type WorkflowDraft,
@@ -50,6 +64,16 @@ const stepCount = (count: number) => (count === 1 ? '1 step' : `${count} steps`)
 
 type Editing = { workflow?: UserWorkflow; draft: WorkflowDraft }
 type RunForm = { workflow: UserWorkflow; values: Record<string, string | boolean> }
+/** How often open history is read again while one of its runs is still going. */
+const LIVE_HISTORY_MS = 5_000
+const stepBadge = (state: UserWorkflowStepRun['state']) =>
+  state === 'succeeded'
+    ? 'success'
+    : state === 'failed'
+      ? 'destructive'
+      : state === 'waiting' || state === 'running'
+        ? 'info'
+        : 'outline'
 
 export function UserWorkflowsPane(props: { service: UserWorkflowsService; workspaceId: string }) {
   const [available, setAvailable] = createSignal(false)
@@ -62,6 +86,9 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
   const [runForm, setRunForm] = createSignal<RunForm>()
   const [historyFor, setHistoryFor] = createSignal<string>()
   const [runs, setRuns] = createSignal<readonly UserWorkflowRun[]>()
+  const [webhookSetup, setWebhookSetup] = createSignal<UserWorkflowWebhookSetup>()
+  const [worker, setWorker] = createSignal<UserWorkflowStepWorker>()
+  const [checkouts, setCheckouts] = createSignal<readonly UserWorkflowCheckout[]>()
 
   const refresh = async () => {
     try {
@@ -71,12 +98,47 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
       setError(workflowErrorMessage(failure))
     }
   }
+  // The step worker's state is this computer's own; a host without it just shows no choice.
+  const refreshWorker = async () => {
+    const [status, list] = await Promise.all([
+      props.service.stepWorker(props.workspaceId).catch(() => undefined),
+      props.service.checkouts(props.workspaceId).catch(() => []),
+    ])
+    setWorker(status)
+    setCheckouts(list)
+  }
 
   onSettled(() => {
     void props.service.available(props.workspaceId).then((served) => {
       setAvailable(served)
-      if (served) void refresh()
+      if (served) {
+        void refresh()
+        void refreshWorker()
+      }
     })
+  })
+
+  // Open history with a run still going is read again until it settles, without a skeleton.
+  const live = createMemo(
+    () => historyFor() !== undefined && (runs() ?? []).some((run) => runIsActive(run))
+  )
+  createEffect(live, (on) => {
+    if (!on) return
+    const timer = setInterval(() => {
+      const workflowId = historyFor()
+      if (!workflowId) return
+      void props.service
+        .runs(props.workspaceId, workflowId)
+        .then((answer) => {
+          if (historyFor() === workflowId) setRuns(answer)
+        })
+        .catch(() => undefined)
+      void props.service
+        .stepWorker(props.workspaceId)
+        .then(setWorker)
+        .catch(() => undefined)
+    }, LIVE_HISTORY_MS)
+    return () => clearInterval(timer)
   })
 
   const act = async <T,>(key: string, change: () => Promise<T>): Promise<T | undefined> => {
@@ -142,14 +204,52 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
     return values
   }
 
-  const cancelRun = async (run: UserWorkflowRun) => {
-    const cancelled = await act(`cancel:${run.runId}`, () =>
-      props.service.cancel(props.workspaceId, run.runId)
-    )
-    if (cancelled)
+  const changeRun = async (key: string, change: () => Promise<UserWorkflowRun>) => {
+    const next = await act(key, change)
+    if (next)
       setRuns((current) =>
-        (current ?? []).map((entry) => (entry.runId === cancelled.runId ? cancelled : entry))
+        (current ?? []).map((entry) => (entry.runId === next.runId ? next : entry))
       )
+  }
+  const cancelRun = (run: UserWorkflowRun) =>
+    changeRun(`cancel:${run.runId}`, () => props.service.cancel(props.workspaceId, run.runId))
+  const pauseRun = (run: UserWorkflowRun) =>
+    changeRun(`pause:${run.runId}`, () =>
+      run.paused
+        ? props.service.resume(props.workspaceId, run.runId)
+        : props.service.pause(props.workspaceId, run.runId)
+    )
+  const decide = (
+    run: UserWorkflowRun,
+    step: UserWorkflowStepRun,
+    decision: 'approve' | 'reject'
+  ) =>
+    changeRun(`decide:${run.runId}`, () =>
+      props.service.decide(props.workspaceId, run.runId, step.stepId, decision)
+    )
+
+  const enableWebhook = async (workflow: UserWorkflow) => {
+    const setup = await act(`webhook:${workflow.workflowId}`, () =>
+      props.service.enableWebhook(props.workspaceId, workflow.workflowId)
+    )
+    if (!setup) return
+    replace(setup.workflow)
+    setWebhookSetup(setup)
+  }
+  const disableWebhook = async (workflow: UserWorkflow) => {
+    const next = await act(`webhook:${workflow.workflowId}`, () =>
+      props.service.disableWebhook(props.workspaceId, workflow.workflowId)
+    )
+    if (!next) return
+    replace(next)
+    if (webhookSetup()?.workflow.workflowId === workflow.workflowId) setWebhookSetup(undefined)
+  }
+
+  const chooseCheckout = async (worktreeId: string | null) => {
+    const next = await act('worker', () =>
+      props.service.setStepWorker(props.workspaceId, worktreeId)
+    )
+    if (next) setWorker(next)
   }
 
   const edit = (workflow?: UserWorkflow) => {
@@ -208,6 +308,12 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
             >
               {(list) => (
                 <>
+                  <StepWorkerRow
+                    worker={worker()}
+                    checkouts={checkouts()}
+                    busy={busy() !== undefined}
+                    onChoose={(worktreeId) => void chooseCheckout(worktreeId)}
+                  />
                   <Show
                     when={list().length > 0}
                     fallback={
@@ -251,6 +357,9 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                 <Show when={workflowTrust(workflow) === 'needs-approval'}>
                                   <Badge variant="warning">Needs approval</Badge>
                                 </Show>
+                                <Show when={workflow.webhook}>
+                                  <Badge variant="outline">Webhook</Badge>
+                                </Show>
                                 <Button
                                   size="sm"
                                   disabled={busy() !== undefined}
@@ -277,7 +386,9 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                       ).then((approved) => approved && replace(approved))
                                     }
                                   >
-                                    Approve schedule
+                                    {workflow.spec.schedule
+                                      ? 'Approve schedule'
+                                      : 'Approve for webhook'}
                                   </Button>
                                 </Show>
                                 <Show when={workflowTrust(workflow) === 'approved'}>
@@ -297,6 +408,36 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                     }
                                   >
                                     Revoke approval
+                                  </Button>
+                                </Show>
+                                <Show
+                                  when={workflow.webhook}
+                                  fallback={
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={busy() !== undefined}
+                                      onClick={() => void enableWebhook(workflow)}
+                                    >
+                                      Set up webhook
+                                    </Button>
+                                  }
+                                >
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={busy() !== undefined}
+                                    onClick={() => void enableWebhook(workflow)}
+                                  >
+                                    Rotate secret
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={busy() !== undefined}
+                                    onClick={() => void disableWebhook(workflow)}
+                                  >
+                                    Turn off webhook
                                   </Button>
                                 </Show>
                                 <Button
@@ -323,6 +464,20 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                 </Button>
                               </div>
                             </div>
+                            <Show
+                              when={
+                                webhookSetup()?.workflow.workflowId === workflow.workflowId
+                                  ? webhookSetup()
+                                  : undefined
+                              }
+                            >
+                              {(setup) => (
+                                <WebhookSetupPanel
+                                  setup={setup()}
+                                  onDone={() => setWebhookSetup(undefined)}
+                                />
+                              )}
+                            </Show>
                             <Show when={runForm()?.workflow.workflowId === workflow.workflowId}>
                               <form
                                 aria-label={`Run ${workflow.spec.name}`}
@@ -420,40 +575,16 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                     >
                                       <For each={history()}>
                                         {(run) => (
-                                          <li
-                                            data-slot="user-workflow-run"
-                                            data-run-id={run.runId}
-                                            class="flex items-center justify-between gap-3 text-sm"
-                                          >
-                                            <span class="flex min-w-0 items-center gap-2">
-                                              <Badge
-                                                variant={
-                                                  run.state === 'succeeded'
-                                                    ? 'success'
-                                                    : run.state === 'failed'
-                                                      ? 'destructive'
-                                                      : runIsActive(run)
-                                                        ? 'info'
-                                                        : 'outline'
-                                                }
-                                              >
-                                                {RUN_STATE_LABELS[run.state]}
-                                              </Badge>
-                                              <span class="truncate text-muted-foreground">
-                                                {runSummary(run, when)}
-                                              </span>
-                                            </span>
-                                            <Show when={runIsActive(run)}>
-                                              <Button
-                                                size="sm"
-                                                variant="ghost"
-                                                disabled={busy() !== undefined}
-                                                onClick={() => void cancelRun(run)}
-                                              >
-                                                Cancel run
-                                              </Button>
-                                            </Show>
-                                          </li>
+                                          <RunEntry
+                                            run={run}
+                                            workflow={workflow}
+                                            busy={busy() !== undefined}
+                                            onCancel={() => void cancelRun(run)}
+                                            onPause={() => void pauseRun(run)}
+                                            onDecide={(step, decision) =>
+                                              void decide(run, step, decision)
+                                            }
+                                          />
                                         )}
                                       </For>
                                     </ul>
@@ -489,6 +620,227 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
         </Show>
       </SettingsSection>
     </Show>
+  )
+}
+
+function StepWorkerRow(props: {
+  worker: UserWorkflowStepWorker | undefined
+  checkouts: readonly UserWorkflowCheckout[] | undefined
+  busy: boolean
+  onChoose: (worktreeId: string | null) => void
+}) {
+  const options = () => [
+    { value: '', label: 'Not on this computer' },
+    ...(props.checkouts ?? []).map((checkout) => ({
+      value: checkout.worktreeId,
+      label: checkout.label,
+    })),
+  ]
+  return (
+    <Show when={props.worker}>
+      {(worker) => (
+        <SettingsRow
+          label="Agent steps"
+          description="Agent steps run here as Dev sessions in this checkout. Open one in Dev to read or continue it."
+        >
+          <div class="flex flex-col items-end gap-1">
+            <NativeSelect
+              aria-label="Checkout for agent steps"
+              size="sm"
+              disabled={props.busy || (props.checkouts ?? []).length === 0}
+              value={worker().worktreeId ?? ''}
+              options={options()}
+              onChange={(event) => props.onChoose(event.currentTarget.value || null)}
+            />
+            <Show when={(props.checkouts ?? []).length === 0}>
+              <span class="text-sm text-muted-foreground">Add a project in Dev to choose one.</span>
+            </Show>
+            <Show
+              when={worker().current}
+              fallback={
+                <Show when={worker().last}>
+                  {(last) => (
+                    <span
+                      class="text-sm text-muted-foreground"
+                      data-slot="user-workflow-worker-last"
+                    >
+                      {`Last: ${last().title} · ${
+                        last().outcome === 'succeeded'
+                          ? 'Done'
+                          : `Failed${last().failureCode ? ` (${failureText(last().failureCode!)})` : ''}`
+                      } · ${when(last().at)}`}
+                    </span>
+                  )}
+                </Show>
+              }
+            >
+              {(current) => (
+                <span
+                  class="flex items-center gap-2 text-sm text-muted-foreground"
+                  data-slot="user-workflow-worker-current"
+                >
+                  <Spinner size="inline" label={false} />
+                  {`Working on ${current().title}`}
+                </span>
+              )}
+            </Show>
+          </div>
+        </SettingsRow>
+      )}
+    </Show>
+  )
+}
+
+function WebhookSetupPanel(props: { setup: UserWorkflowWebhookSetup; onDone: () => void }) {
+  return (
+    <section
+      aria-label="Webhook setup"
+      data-slot="user-workflow-webhook-setup"
+      class="flex flex-col gap-3 rounded-lg border border-border p-3"
+    >
+      <p class="text-sm font-medium">Copy the secret now. It is not shown again.</p>
+      <Snippet label="Webhook secret" size="sm" code={props.setup.secret} />
+      <p class="text-sm text-muted-foreground">
+        A sender on this computer posts JSON to this address. The address can change when the agent
+        host restarts.
+      </p>
+      <Snippet label="Delivery address" size="sm" code={props.setup.endpoint.url} />
+      <p class="text-sm text-muted-foreground">
+        {`Sign the exact body with HMAC-SHA256 using the secret, and send sha256= followed by the hex digest in the ${props.setup.endpoint.signatureHeader} header. Keys are sorted with no spaces. sentAt must be within 5 minutes, and each deliveryId is used once. Only the approved version runs.`}
+      </p>
+      <CodeBlock
+        language="json"
+        size="sm"
+        code={webhookExample(props.setup.workflow.workflowId, props.setup.endpoint.workspaceId)}
+      />
+      <div>
+        <Button size="sm" onClick={() => props.onDone()}>
+          Done
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+function RunEntry(props: {
+  run: UserWorkflowRun
+  workflow: UserWorkflow
+  busy: boolean
+  onCancel: () => void
+  onPause: () => void
+  onDecide: (step: UserWorkflowStepRun, decision: 'approve' | 'reject') => void
+}) {
+  const title = (stepId: string) =>
+    props.workflow.spec.steps.find((step) => step.id === stepId)?.title ?? stepId
+  return (
+    <li
+      data-slot="user-workflow-run"
+      data-run-id={props.run.runId}
+      class="flex flex-col gap-2 text-sm"
+    >
+      <div class="flex items-center justify-between gap-3">
+        <span class="flex min-w-0 items-center gap-2">
+          <Badge
+            variant={
+              props.run.state === 'succeeded'
+                ? 'success'
+                : props.run.state === 'failed'
+                  ? 'destructive'
+                  : runIsActive(props.run)
+                    ? 'info'
+                    : 'outline'
+            }
+          >
+            {RUN_STATE_LABELS[props.run.state]}
+          </Badge>
+          <Show when={props.run.paused && runIsActive(props.run)}>
+            <Badge variant="warning">Paused</Badge>
+          </Show>
+          <span class="truncate text-muted-foreground">{runSummary(props.run, when)}</span>
+        </span>
+        <Show when={runIsActive(props.run)}>
+          <span class="flex shrink-0 items-center gap-1">
+            <Button size="sm" variant="ghost" disabled={props.busy} onClick={() => props.onPause()}>
+              {props.run.paused ? 'Resume' : 'Pause'}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={props.busy}
+              onClick={() => props.onCancel()}
+            >
+              Cancel run
+            </Button>
+          </span>
+        </Show>
+      </div>
+      <Show when={props.run.failure}>
+        {(failure) => (
+          <span class="text-destructive">
+            {failure().stepId
+              ? `${title(failure().stepId!)}: ${failureText(failure().code)}`
+              : failureText(failure().code)}
+          </span>
+        )}
+      </Show>
+      <Show when={(props.run.steps ?? []).length > 0}>
+        <ol
+          class="flex flex-col gap-2 border-l border-border pl-3"
+          aria-label={`Steps of this run`}
+        >
+          <For each={props.run.steps ?? []}>
+            {(step) => (
+              <li
+                data-slot="user-workflow-step-run"
+                data-step-id={step.stepId}
+                class="flex flex-col gap-1"
+              >
+                <div class="flex items-center justify-between gap-3">
+                  <span class="flex min-w-0 items-center gap-2">
+                    <Badge variant={stepBadge(step.state)}>{STEP_STATE_LABELS[step.state]}</Badge>
+                    <span class="truncate">{title(step.stepId)}</span>
+                  </span>
+                  <Show
+                    when={
+                      step.kind === 'approval' && step.state === 'waiting' && runIsActive(props.run)
+                    }
+                  >
+                    <span class="flex shrink-0 items-center gap-1">
+                      <Button
+                        size="sm"
+                        disabled={props.busy}
+                        onClick={() => props.onDecide(step, 'approve')}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={props.busy}
+                        onClick={() => props.onDecide(step, 'reject')}
+                      >
+                        Reject
+                      </Button>
+                    </span>
+                  </Show>
+                </div>
+                <Show when={stepDetail(step, when)}>
+                  {(detail) => <span class="text-muted-foreground">{detail()}</span>}
+                </Show>
+                <Show when={step.summary}>
+                  {(summary) => <span class="text-pretty">{summary()}</span>}
+                </Show>
+                <Show when={stepSessionId(step)}>
+                  <span class="text-muted-foreground">
+                    In Dev on this computer: {`Workflow · ${title(step.stepId)}`}
+                  </span>
+                </Show>
+              </li>
+            )}
+          </For>
+        </ol>
+      </Show>
+    </li>
   )
 }
 

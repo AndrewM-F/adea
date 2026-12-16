@@ -3,11 +3,16 @@
 // Every reply is decoded strictly to the fields the window shows; a refusal is its code only.
 import type {
   UserWorkflow,
+  UserWorkflowCheckout,
   UserWorkflowInput,
   UserWorkflowRun,
   UserWorkflowRunState,
   UserWorkflowSpec,
   UserWorkflowStep,
+  UserWorkflowStepRun,
+  UserWorkflowStepRunState,
+  UserWorkflowStepWorker,
+  UserWorkflowWebhookEndpoint,
   UserWorkflowsService,
 } from '@adea-ai/workspace-ui/platform'
 
@@ -37,6 +42,23 @@ const count = (value: unknown): number => {
   return value
 }
 const optionalText = (value: unknown) => (typeof value === 'string' ? value : undefined)
+const STEP_STATES: readonly UserWorkflowStepRunState[] = [
+  'pending',
+  'waiting',
+  'running',
+  'succeeded',
+  'failed',
+  'cancelled',
+]
+/** Optional text fields, kept only when present. */
+function texts<K extends string>(item: Fields, keys: readonly K[]): Partial<Record<K, string>> {
+  const out: Partial<Record<K, string>> = {}
+  for (const key of keys) {
+    const value = optionalText(item[key])
+    if (value !== undefined) out[key] = value
+  }
+  return out
+}
 
 function decodeInput(value: unknown): UserWorkflowInput {
   const item = record(value)
@@ -91,6 +113,7 @@ export function decodeUserWorkflow(value: unknown): UserWorkflow {
   const item = record(value)
   const approval = item.approval === undefined ? undefined : record(item.approval)
   const nextRunAt = optionalText(item.nextRunAt)
+  const webhook = item.webhook === undefined ? undefined : record(item.webhook)
   return {
     workflowId: text(item.workflowId),
     version: count(item.version),
@@ -107,14 +130,40 @@ export function decodeUserWorkflow(value: unknown): UserWorkflow {
         }
       : {}),
     ...(nextRunAt === undefined ? {} : { nextRunAt }),
+    ...(webhook ? { webhook: { configuredAt: text(webhook.configuredAt) } } : {}),
+  }
+}
+
+function decodeStepRun(value: unknown): UserWorkflowStepRun {
+  const item = record(value)
+  if (item.kind !== 'agent' && item.kind !== 'approval') throw new Error('corrupt_state')
+  if (!STEP_STATES.includes(item.state as UserWorkflowStepRunState))
+    throw new Error('corrupt_state')
+  return {
+    stepId: text(item.stepId),
+    kind: item.kind,
+    state: item.state as UserWorkflowStepRunState,
+    attempts: count(item.attempts),
+    ...texts(item, [
+      'startedAt',
+      'waitingSince',
+      'finishedAt',
+      'summary',
+      'outputReference',
+      'failureCode',
+    ] as const),
   }
 }
 
 export function decodeUserWorkflowRun(value: unknown): UserWorkflowRun {
   const item = record(value)
   if (!RUN_STATES.includes(item.state as UserWorkflowRunState)) throw new Error('corrupt_state')
-  if (item.trigger !== 'manual' && item.trigger !== 'schedule') throw new Error('corrupt_state')
-  const scheduledFor = optionalText(item.scheduledFor)
+  if (item.trigger !== 'manual' && item.trigger !== 'schedule' && item.trigger !== 'webhook')
+    throw new Error('corrupt_state')
+  const paused = item.paused === undefined ? undefined : record(item.paused)
+  const failure = item.failure === undefined ? undefined : record(item.failure)
+  if (item.steps !== undefined && !Array.isArray(item.steps)) throw new Error('corrupt_state')
+  const failedStep = failure ? optionalText(failure.stepId) : undefined
   return {
     runId: text(item.runId),
     workflowId: text(item.workflowId),
@@ -123,8 +172,66 @@ export function decodeUserWorkflowRun(value: unknown): UserWorkflowRun {
     state: item.state as UserWorkflowRunState,
     createdAt: text(item.createdAt),
     updatedAt: text(item.updatedAt),
-    ...(scheduledFor === undefined ? {} : { scheduledFor }),
+    ...texts(item, ['scheduledFor', 'finishedAt'] as const),
+    ...(paused ? { paused: { at: text(paused.at) } } : {}),
+    ...(Array.isArray(item.steps) ? { steps: item.steps.map(decodeStepRun) } : {}),
+    ...(failure
+      ? {
+          failure: {
+            code: text(failure.code),
+            ...(failedStep === undefined ? {} : { stepId: failedStep }),
+          },
+        }
+      : {}),
   }
+}
+
+function decodeEndpoint(value: unknown): UserWorkflowWebhookEndpoint {
+  const item = record(value)
+  return {
+    url: text(item.url),
+    workspaceId: text(item.workspaceId),
+    signatureHeader: text(item.signatureHeader),
+  }
+}
+
+function decodeStepWorker(value: Fields): UserWorkflowStepWorker {
+  const current = value.current === undefined ? undefined : record(value.current)
+  const last = value.last === undefined ? undefined : record(value.last)
+  if (last && last.outcome !== 'succeeded' && last.outcome !== 'failed')
+    throw new Error('corrupt_state')
+  const failureCode = last ? optionalText(last.failureCode) : undefined
+  return {
+    enabled: value.enabled === true,
+    ...texts(value, ['worktreeId'] as const),
+    ...(current
+      ? {
+          current: {
+            runId: text(current.runId),
+            stepId: text(current.stepId),
+            title: text(current.title),
+            startedAt: text(current.startedAt),
+          },
+        }
+      : {}),
+    ...(last
+      ? {
+          last: {
+            runId: text(last.runId),
+            stepId: text(last.stepId),
+            title: text(last.title),
+            outcome: last.outcome as 'succeeded' | 'failed',
+            at: text(last.at),
+            ...(failureCode === undefined ? {} : { failureCode }),
+          },
+        }
+      : {}),
+  }
+}
+
+function decodeCheckout(value: unknown): UserWorkflowCheckout {
+  const item = record(value)
+  return { worktreeId: text(item.worktreeId), label: text(item.label) }
 }
 
 const call = (workspaceId: string, operation: string, input: Fields = {}) =>
@@ -157,4 +264,40 @@ export const desktopUserWorkflowsService: UserWorkflowsService = Object.freeze({
   },
   cancel: async (workspaceId, runId) =>
     decodeUserWorkflowRun((await call(workspaceId, 'cancel', { runId })).run),
+  pause: async (workspaceId, runId) =>
+    decodeUserWorkflowRun((await call(workspaceId, 'pause', { runId })).run),
+  resume: async (workspaceId, runId) =>
+    decodeUserWorkflowRun((await call(workspaceId, 'resume', { runId })).run),
+  decide: async (workspaceId, runId, stepId, decision, note) =>
+    decodeUserWorkflowRun(
+      (
+        await call(workspaceId, 'decide', {
+          runId,
+          stepId,
+          decision,
+          ...(note?.trim() ? { note: note.trim() } : {}),
+        })
+      ).run
+    ),
+  enableWebhook: async (workspaceId, workflowId) => {
+    const answer = await call(workspaceId, 'webhook', { workflowId, enabled: true })
+    return {
+      workflow: decodeUserWorkflow(answer.workflow),
+      secret: text(answer.secret),
+      endpoint: decodeEndpoint(answer.endpoint),
+    }
+  },
+  disableWebhook: async (workspaceId, workflowId) =>
+    decodeUserWorkflow(
+      (await call(workspaceId, 'webhook', { workflowId, enabled: false })).workflow
+    ),
+  webhookEndpoint: async (workspaceId) => decodeEndpoint(await call(workspaceId, 'endpoint')),
+  stepWorker: async (workspaceId) => decodeStepWorker(await call(workspaceId, 'worker')),
+  setStepWorker: async (workspaceId, worktreeId) =>
+    decodeStepWorker(await call(workspaceId, 'workerSet', { worktreeId })),
+  checkouts: async (workspaceId) => {
+    const checkouts = (await call(workspaceId, 'checkouts')).checkouts
+    if (!Array.isArray(checkouts)) throw new Error('corrupt_state')
+    return checkouts.map(decodeCheckout)
+  },
 })

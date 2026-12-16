@@ -970,19 +970,87 @@ export type UserWorkflow = Readonly<{
   approval?: Readonly<{ version: number; specDigest: string; approvedAt: string }>
   /** The next unattended run of an approved schedule. */
   nextRunAt?: string
+  /** Present while signed webhook deliveries may start runs. The secret is never read back. */
+  webhook?: Readonly<{ configuredAt: string }>
 }>
 
 export type UserWorkflowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+
+/**
+ * One step's evidence in a run. `waiting` is an agent step queued for a step worker, or an approval
+ * step waiting for a person; `running` is an agent step a worker holds.
+ */
+export type UserWorkflowStepRunState =
+  | 'pending'
+  | 'waiting'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+
+export type UserWorkflowStepRun = Readonly<{
+  stepId: string
+  kind: 'agent' | 'approval'
+  state: UserWorkflowStepRunState
+  attempts: number
+  startedAt?: string
+  waitingSince?: string
+  finishedAt?: string
+  /** The worker's fixed account of the outcome, or the person's decision note. */
+  summary?: string
+  /** An opaque pointer to the output: `dev-session:<id>` for a step run in a Dev session. */
+  outputReference?: string
+  failureCode?: string
+}>
 
 export type UserWorkflowRun = Readonly<{
   runId: string
   workflowId: string
   version: number
-  trigger: 'manual' | 'schedule'
+  trigger: 'manual' | 'schedule' | 'webhook'
   state: UserWorkflowRunState
   createdAt: string
   updatedAt: string
   scheduledFor?: string
+  /** Present while the run is paused: no further step starts until it resumes. */
+  paused?: Readonly<{ at: string }>
+  /** Step evidence in definition order, once the run has started. */
+  steps?: readonly UserWorkflowStepRun[]
+  failure?: Readonly<{ stepId?: string; code: string }>
+  finishedAt?: string
+}>
+
+/** Where and how a sender delivers to a workflow's webhook on this computer's agent host. */
+export type UserWorkflowWebhookEndpoint = Readonly<{
+  url: string
+  /** The Control Plane workspace id a delivery names. */
+  workspaceId: string
+  signatureHeader: string
+}>
+
+/** The answer to turning a webhook on or rotating it: the only time the secret is shown. */
+export type UserWorkflowWebhookSetup = Readonly<{
+  workflow: UserWorkflow
+  secret: string
+  endpoint: UserWorkflowWebhookEndpoint
+}>
+
+/** A checkout on this computer the step worker can run agent steps in. */
+export type UserWorkflowCheckout = Readonly<{ worktreeId: string; label: string }>
+
+/** This computer's step worker: whether it runs agent steps, where, and what it did last. */
+export type UserWorkflowStepWorker = Readonly<{
+  enabled: boolean
+  worktreeId?: string
+  current?: Readonly<{ runId: string; stepId: string; title: string; startedAt: string }>
+  last?: Readonly<{
+    runId: string
+    stepId: string
+    title: string
+    outcome: 'succeeded' | 'failed'
+    failureCode?: string
+    at: string
+  }>
 }>
 
 export type UserWorkflowInputValues = Readonly<Record<string, string | number | boolean>>
@@ -1017,6 +1085,24 @@ export type UserWorkflowsService = Readonly<{
   /** Newest first; one workflow's runs, or every workflow's. */
   runs(workspaceId: string, workflowId?: string): Promise<readonly UserWorkflowRun[]>
   cancel(workspaceId: string, runId: string): Promise<UserWorkflowRun>
+  pause(workspaceId: string, runId: string): Promise<UserWorkflowRun>
+  resume(workspaceId: string, runId: string): Promise<UserWorkflowRun>
+  /** Answers an approval step that waits for a person. */
+  decide(
+    workspaceId: string,
+    runId: string,
+    stepId: string,
+    decision: 'approve' | 'reject',
+    note?: string
+  ): Promise<UserWorkflowRun>
+  /** Turns the webhook on with a new secret (also how it is rotated); shown once in the answer. */
+  enableWebhook(workspaceId: string, workflowId: string): Promise<UserWorkflowWebhookSetup>
+  disableWebhook(workspaceId: string, workflowId: string): Promise<UserWorkflow>
+  webhookEndpoint(workspaceId: string): Promise<UserWorkflowWebhookEndpoint>
+  stepWorker(workspaceId: string): Promise<UserWorkflowStepWorker>
+  /** Runs agent steps in this checkout, or stops running them with null. */
+  setStepWorker(workspaceId: string, worktreeId: string | null): Promise<UserWorkflowStepWorker>
+  checkouts(workspaceId: string): Promise<readonly UserWorkflowCheckout[]>
 }>
 
 export type UsageLimitsService = Readonly<{

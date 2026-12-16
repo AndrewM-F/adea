@@ -683,18 +683,27 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // The prompt link review, guest pages, Dev sessions companion, provider accounts and workflows
 // pages are lazy chunks; the Dev views grow only by the peer-dev operation table. Startup and
 // every other view stay inside their caps. These caps are set to exactly the measured values.
+//
+// Re-measured Dec 16 2026 for workflow step evidence, pause, approvals, webhooks and the step
+// worker (adea#400), against main d854fc7 with a plain `vite build --config vite.desktop.config.ts`,
+// both builds on the same machine:
+//   total      +13,078 raw / +3,974 gzip / +1 file
+//   Dev View shell gzip +8; Dev terminal gzip +1; Dev editor gzip +6
+// The new history, webhook and step-worker parts ride in the Workflows pane's own lazy chunk; the
+// Dev views move only by renamed chunk references. Startup and every other view stay inside their
+// caps. Each cap grows by exactly its measured delta.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_604_309, gzipBytes: 2_910_362, fileCount: 701 },
+  total: { rawBytes: 8_617_387, gzipBytes: 2_914_336, fileCount: 702 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
-    devShell: { rawBytes: 511_211, gzipBytes: 188_345 },
+    devShell: { rawBytes: 511_211, gzipBytes: 188_353 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_127_000, gzipBytes: 356_492 },
-    devEditor: { rawBytes: 897_000, gzipBytes: 314_036 },
+    devTerminal: { rawBytes: 1_127_000, gzipBytes: 356_493 },
+    devEditor: { rawBytes: 897_000, gzipBytes: 314_042 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }
