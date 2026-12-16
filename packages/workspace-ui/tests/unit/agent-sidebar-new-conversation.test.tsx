@@ -1,0 +1,91 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { AgentSummary } from '@adea-ai/types'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { AgentSidebar } = await import('../../src/agent-sidebar')
+const { until } = await import('./until')
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  dispose = undefined
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const agent = (id: string, name: string, overrides: Partial<AgentSummary> = {}) =>
+  ({ id, lifecycleState: 'active', name, ...overrides }) as unknown as AgentSummary
+const OCTY = agent('lead', 'Octy', { isWorkspaceLead: true })
+const RESEARCH = agent('research', 'Research Bot')
+
+const control = (label: string) =>
+  document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)
+const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+
+/** Picks a menu item the way a mouse does: press, release, then the click the release makes. */
+const choose = (item: HTMLElement) => {
+  for (const type of ['pointerdown', 'pointerup'])
+    item.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0 }))
+  item.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+}
+
+function mount(agents: readonly AgentSummary[], started: (string | undefined)[]) {
+  dispose = render(
+    () => (
+      <AgentSidebar
+        view="agent"
+        activeWorkspace={undefined}
+        host={{} as never}
+        agents={agents}
+        channelBusy={false}
+        mobileOpen
+        newConversationActive
+        navigation={{ directAgentChannels: [], groupChannels: [], projects: [] }}
+        readState={[]}
+        selectedChannelId={null}
+        onArchiveChannel={async () => undefined}
+        onCreateConversation={(agentId) => started.push(agentId)}
+        onMarkAllRead={() => undefined}
+        onMarkChannelUnread={async () => undefined}
+        onOpenAgents={() => undefined}
+        onRenameChannel={async () => undefined}
+        onSelectChannel={() => undefined}
+        onToggleMobile={() => undefined}
+      />
+    ),
+    document.body
+  )
+}
+
+test('New conversation is the one way in: no separate "Start with an Agent" row', async () => {
+  const started: (string | undefined)[] = []
+  mount([RESEARCH, OCTY], started)
+  await until(() => control('New conversation') !== null, 'the New conversation button')
+  expect(document.body.textContent).not.toContain('Start with an Agent')
+  expect(document.querySelectorAll('[data-new-conversation-row]')).toHaveLength(1)
+  control('New conversation')!.click()
+  expect(started).toEqual([undefined])
+})
+
+test('the chevron starts a conversation with any Agent, the lead marked as the default', async () => {
+  const started: (string | undefined)[] = []
+  mount([RESEARCH, OCTY], started)
+  await until(() => control('New conversation with…') !== null, 'the agent menu')
+  control('New conversation with…')!.click()
+  await until(() => menuItems().length === 2, 'one item per Agent')
+  expect(menuItems().map((item) => item.textContent)).toEqual(['OctyDefault', 'Research Bot'])
+  choose(menuItems()[1]!)
+  await until(() => started.length === 1, 'the start')
+  expect(started).toEqual(['research'])
+})
+
+test('with only one Agent there is nothing to pick, so no chevron', async () => {
+  mount([OCTY], [])
+  await until(() => control('New conversation') !== null, 'the New conversation button')
+  expect(control('New conversation with…')).toBeNull()
+})

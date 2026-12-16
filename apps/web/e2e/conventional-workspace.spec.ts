@@ -1451,9 +1451,11 @@ test('renders empty and populated workspace states', async ({ page }) => {
   await mockWorkspace(page, true)
   await page.goto('/')
   await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
+  // New conversation is the one way to start one; there is no separate "Start with an Agent" row.
   await expect(
-    workspaceNav(page).getByRole('button', { name: 'Start with an Agent', exact: true })
+    workspaceNav(page).getByRole('button', { name: 'New conversation', exact: true }).first()
   ).toBeVisible()
+  await expect(workspaceNav(page).getByText('Start with an Agent')).toHaveCount(0)
   // The sidebar holds the selected workspace alone: no account-wide block.
   await expect(page.getByText('Across your workspaces')).toHaveCount(0)
   // Threads holds no machine controls: the composer and Settings, Machines own them.

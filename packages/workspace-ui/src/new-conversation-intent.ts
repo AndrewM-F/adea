@@ -6,19 +6,22 @@ import { createSignal } from 'solid-js'
  * and a stale one never reopens the empty chat later.
  */
 const [requests, setRequests] = createSignal(0)
-let pending = false
+let pending: NewConversationRequest | undefined
 
-export function requestNewConversation() {
-  pending = true
+/** A waiting New conversation: the Agent it starts with, or the default Agent when absent. */
+export type NewConversationRequest = Readonly<{ agentId?: string }>
+
+export function requestNewConversation(agentId?: string) {
+  pending = agentId ? { agentId } : {}
   setRequests((count) => count + 1)
 }
 
 /** Tracks requests; reading it inside an effect re-runs the effect when a new one arrives. */
 export const newConversationRequests = requests
 
-/** Whether a request is waiting, clearing it so only one surface answers it. */
-export function takeNewConversationRequest(): boolean {
+/** The waiting request, if any, clearing it so only one surface answers it. */
+export function takeNewConversationRequest(): NewConversationRequest | undefined {
   const waiting = pending
-  pending = false
+  pending = undefined
   return waiting
 }

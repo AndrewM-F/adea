@@ -29,9 +29,6 @@ export class Conversations {
   get newConversation() {
     return this.list.getByRole('button', { name: 'New conversation', exact: true }).first()
   }
-  get startWithAgent() {
-    return this.list.getByRole('button', { name: 'Start with an Agent', exact: true })
-  }
   get resizeHandle() {
     return this.sidebar.getByRole('separator', { name: 'Resize workspace navigation' })
   }

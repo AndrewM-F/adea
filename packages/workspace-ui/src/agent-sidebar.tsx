@@ -18,7 +18,9 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
@@ -31,7 +33,17 @@ import {
   SidebarNavRow,
   SidebarNavSection,
 } from '@adea-ai/ui/components/layout/sidebar-nav'
-import { Bot, Ellipsis, FolderSync, MessageCircle, Plus, Users, X } from '@lucide/solid'
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  Ellipsis,
+  FolderSync,
+  MessageCircle,
+  Plus,
+  Users,
+  X,
+} from '@lucide/solid'
 import {
   createMemo,
   createProjection,
@@ -58,6 +70,7 @@ import { NavMenuItems } from '@adea-ai/workspace-nav/nav-row-menu'
 import { createRowActions, RowActionPlaceholder } from '@adea-ai/workspace-nav/row-actions'
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { keyedRows } from './keyed-rows'
+import { newConversationAgents } from './new-conversation-model'
 import { staticIcon } from './static-icon'
 import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-tooltip'
 import { SidebarToggleButton } from './sidebar-toggle-button'
@@ -373,10 +386,63 @@ function GlobalQuickActions(props: {
 
 /** The title the server gives an Agent's default direct lane (db createDirectAgentChannel). */
 /**
+ * The chevron beside New conversation: starts one with a chosen Agent, the default (the workspace
+ * lead) marked, as New session's chevron starts a session in a chosen execution mode.
+ */
+function NewConversationMenu(props: {
+  agents: readonly AgentSummary[]
+  disabled?: boolean
+  onStart: (agentId: string) => void
+  portalMount?: HTMLElement
+  tooltips?: boolean
+  touchTarget?: 'comfortable'
+}) {
+  return (
+    <DropdownMenu placement="bottom-end" gutter={4}>
+      <DropdownMenuTrigger
+        as={ActionButton}
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        class="w-4"
+        touchTarget={props.touchTarget}
+        tooltip={props.tooltips === false ? undefined : 'Start with another Agent'}
+        aria-label="New conversation with…"
+        disabled={props.disabled}
+        data-new-conversation-menu=""
+      >
+        <ChevronDown aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent hideArrow portalMount={props.portalMount}>
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Start with</DropdownMenuLabel>
+          <For each={props.agents} keyed={(agent) => agent.id}>
+            {(agent, index) => (
+              <DropdownMenuItem
+                data-new-conversation-agent={agent().id}
+                onSelect={() => props.onStart(agent().id)}
+              >
+                <AgentAvatarMark src={agentAvatarSrc(agent())} class="size-4 shrink-0" />
+                <span class="truncate">{agent().name}</span>
+                <Show when={index() === 0}>
+                  <span class="ps-2 text-xs text-muted-foreground">Default</span>
+                  <Check class="ms-auto size-4" aria-hidden="true" />
+                </Show>
+              </DropdownMenuItem>
+            )}
+          </For>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/**
  * The selected workspace's Conversations section: the durable agents' direct
- * conversations, then group conversations. "+" starts a
- * conversation with the workspace's lead Agent. Presentational: the host owns
- * the data and every action.
+ * conversations, then group conversations. "+" is the one way to start a conversation: it opens a
+ * New conversation with the default Agent (the workspace lead), and the chevron beside it starts one
+ * with any other active Agent, as New session's chevron picks an execution mode. Presentational: the
+ * host owns the data and every action.
  */
 function ConversationsSection(props: {
   agents: readonly AgentSummary[]
@@ -390,9 +456,9 @@ function ConversationsSection(props: {
   onArchive: (channel: ChannelSummary) => void
   onCopyLink: (channel: ChannelSummary) => void
   onMarkUnread: (channel: ChannelSummary) => void
-  onCreateConversation: () => void
+  /** Opens a New conversation, with `agentId` chosen, or the default Agent (the lead) without it. */
+  onCreateConversation: (agentId?: string) => void
   onIntent?: (channelId: string) => void
-  onOpenAgents: () => void
   onRename: (channel: ChannelSummary) => void
   onSelect: (channelId: string) => void
   portalMount?: HTMLElement
@@ -400,6 +466,8 @@ function ConversationsSection(props: {
   touchTarget?: 'comfortable'
 }) {
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
+  // Who a conversation can start with, the default (the lead) first.
+  const startChoices = createMemo(() => newConversationAgents(props.agents))
   // The default lane reads as the Agent; a named topic keeps its title, so several
   // topics with one Agent stay distinguishable in the list.
   const directLabel = (channel: ChannelSummary) => conversationDisplayLabel(channel, agentById())
@@ -523,18 +591,34 @@ function ConversationsSection(props: {
       aria-label="Conversations"
       actionVisibility="always"
       action={
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          touchTarget={props.touchTarget}
-          tooltip={props.tooltips === false ? undefined : 'New conversation with the lead Agent'}
-          aria-label="New conversation"
-          disabled={props.createDisabled}
-          onClick={() => props.onCreateConversation()}
-        >
-          <Plus aria-hidden="true" />
-        </ActionButton>
+        <span class="flex items-center">
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            touchTarget={props.touchTarget}
+            tooltip={
+              props.tooltips === false
+                ? undefined
+                : `New conversation with ${startChoices()[0]?.name ?? 'the lead Agent'}`
+            }
+            aria-label="New conversation"
+            disabled={props.createDisabled}
+            onClick={() => props.onCreateConversation()}
+          >
+            <Plus aria-hidden="true" />
+          </ActionButton>
+          <Show when={startChoices().length > 1}>
+            <NewConversationMenu
+              agents={startChoices()}
+              disabled={props.createDisabled}
+              portalMount={props.portalMount}
+              tooltips={props.tooltips}
+              touchTarget={props.touchTarget}
+              onStart={(agentId) => props.onCreateConversation(agentId)}
+            />
+          </Show>
+        </span>
       }
     >
       <ContextMenu>
@@ -583,12 +667,6 @@ function ConversationsSection(props: {
           </Show>
         </ContextMenuContent>
       </ContextMenu>
-      <Show when={!props.directChannels.length && !props.groupChannels.length}>
-        <SidebarNavButton type="button" onClick={() => props.onOpenAgents()}>
-          <MessageCircle aria-hidden="true" />
-          <span class="min-w-0 truncate">Start with an Agent</span>
-        </SidebarNavButton>
-      </Show>
     </SidebarNavSection>
   )
 }
@@ -668,7 +746,8 @@ type Props = Readonly<{
   deleteUndoMs?: number
   /** Fires on hover/focus of a channel affordance — prefetch before click. */
   onChannelIntent?: (channelId: string) => void
-  onCreateConversation: () => void
+  /** Opens a New conversation, with `agentId` chosen, or the default Agent without it. */
+  onCreateConversation: (agentId?: string) => void
   /** An empty New conversation is open in place of a selected one. */
   newConversationActive?: boolean
   onMarkAllRead: () => void | Promise<void>
@@ -912,12 +991,8 @@ export function AgentSidebar(props: Props) {
           onArchive={archiveChannel}
           onCopyLink={copyChannelLink}
           onMarkUnread={markChannelUnread}
-          onCreateConversation={() => props.onCreateConversation()}
+          onCreateConversation={(agentId) => props.onCreateConversation(agentId)}
           onIntent={(channelId) => props.onChannelIntent?.(channelId)}
-          onOpenAgents={() => {
-            props.onOpenAgents()
-            closeSheet()
-          }}
           onRename={setRenaming}
           onSelect={(channelId) => {
             props.onSelectChannel(channelId)

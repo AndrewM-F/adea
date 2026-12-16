@@ -301,7 +301,8 @@ export function ConventionalWorkspaceShell(props: {
   }
   // Virtual view's New conversation arrives here once the Agent view is showing.
   createEffect(newConversationRequests, () => {
-    if (takeNewConversationRequest()) openNewConversation()
+    const request = takeNewConversationRequest()
+    if (request) openNewConversation(request.agentId)
   })
   // Agent view's conversation page shows only a conversation the person opened: with none
   // selected, the selected one gone, or only a project conversation the workspace picked on its own
@@ -652,7 +653,7 @@ export function ConventionalWorkspaceShell(props: {
                 navigation={controller.navigation()}
                 onArchiveChannel={controller.channelActions.archive}
                 newConversationActive={newConversation() && chatSurface() === 'conversation'}
-                onCreateConversation={() => openNewConversation()}
+                onCreateConversation={(agentId) => openNewConversation(agentId)}
                 onRenameChannel={controller.channelActions.rename}
                 onOpenAgents={() => {
                   setSelectedArtifactId(null)

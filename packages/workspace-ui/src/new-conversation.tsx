@@ -113,6 +113,11 @@ export function NewConversationSurface(props: {
   const artifactPager = useArtifactOlderPages(props.client, () => props.workspaceId)
   const choices = createMemo(() => newConversationAgents(props.agents))
   const [chosenAgentId, setChosenAgentId] = createSignal<string>()
+  // Starting again with another Agent (the sidebar's New conversation menu) replaces a pick made here.
+  createEffect(
+    () => props.initialAgentId,
+    () => setChosenAgentId(undefined)
+  )
   const agent = createMemo(
     () =>
       choices().find(({ id }) => id === (chosenAgentId() ?? props.initialAgentId)) ?? choices()[0]
@@ -334,13 +339,13 @@ export function NewConversationSurface(props: {
                     onChange={(id: string) => setChosenAgentId(id)}
                   >
                     <For each={choices()} keyed={(choice) => choice.id}>
-                      {(choice) => (
+                      {(choice, index) => (
                         <DropdownMenuRadioItem value={choice().id}>
                           <span class="flex min-w-0 flex-col">
                             <span class="truncate">{choice().name}</span>
-                            <Show when={choice().isWorkspaceLead || choice().roleSummary}>
+                            <Show when={index() === 0 || choice().roleSummary}>
                               <span class="text-muted-foreground truncate text-xs">
-                                {choice().isWorkspaceLead ? 'Workspace lead' : choice().roleSummary}
+                                {index() === 0 ? 'Default' : choice().roleSummary}
                               </span>
                             </Show>
                           </span>
