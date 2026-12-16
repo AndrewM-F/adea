@@ -157,6 +157,8 @@ describe('desktop packaging and single-UI client boundary', () => {
       '@adea-ai/runtime-gateway-protocol':
         apiManifest.dependencies['@adea-ai/runtime-gateway-protocol'],
       // The host notification preference projection shared with the web client.
+      // The desktop-side client ranks Direct session placement for the selected runtime.
+      '@adea-ai/runtime-sdk': expect.stringMatching(/^\d+\.\d+\.\d+$/),
       '@adea-ai/types': 'workspace:*',
       // The shell's voice host (shell/src/voice.ts), pinned to the Voice app-framework's voice
       // host runs, so both use one copy.
