@@ -260,6 +260,14 @@ Remote is a location, not a mode. The shared contract is
   generation. It reports listeners as unverified until ownership is established.
   Paired inventory reads require full access and the selected session and
   checkout. The inventory response itself carries no forwarding URL.
+- For a Local or Worktree session on a supported host, port inventory observes
+  IPv4 TCP listeners on loopback or wildcard binds and associates a listener
+  with a terminal whose Herdr Core holder belongs to that session and checkout.
+  The process ancestry, user and start identity must agree across the observations.
+  A port reported by multiple processes is left out of this scoped list. These
+  records are advisory. A forwarding provider must recheck ownership at attach,
+  and the Ports menu can open a discovered service only with an explicit preview
+  lane supplied by its provider.
 - A terminal launch of Pi in a guest that lacks it downloads Pi's standalone
   Linux release. The download must finish successfully before extraction, and
   extraction must finish successfully before Pi starts. A failed installation

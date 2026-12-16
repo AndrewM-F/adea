@@ -66,7 +66,7 @@ export function buildPortNavigationRequest(
   lanes: readonly BrowserNavigationLane[],
   activeLane: BrowserNavigationLane | undefined
 ): BrowserNavigationRequest | null {
-  if (!isPreviewableRow(row)) return null
+  if (!isPreviewableRow(row) || (row.source === 'scanner' && !row.preview)) return null
 
   const lane = row.preview
     ? lanes.find((candidate) => candidate.id === row.preview?.browserLaneId)

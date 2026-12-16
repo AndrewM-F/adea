@@ -130,6 +130,7 @@ import {
 } from './resources/policy'
 import { createProcessSampler } from './resources/sample-processes'
 import { createCappedCommandRunner, type CappedCommandRunner } from './resources/capped-command'
+import { observeSessionPorts } from './resources/session-ports'
 import {
   createForeignStopAuthority,
   createLiveIdentityObserver,
@@ -2215,7 +2216,24 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         if (!mode || !session) return refuse('not_found', 'No such Dev session on this machine.')
         if (worktreeId !== undefined && session.worktreeId !== worktreeId)
           return refuse('identity_mismatch', 'The checkout does not belong to this Dev session.')
-        if (mode === 'host') return undefined
+        if (mode === 'host') {
+          if (!terminal || !runResourceCommand || input.ownedServices) return undefined
+          const observed = await observeSessionPorts(runResourceCommand, () =>
+            terminal.observeSessionProcesses(sessionId, session.worktreeId)
+          )
+          const current = projectSession?.getSession(sessionId)
+          if (
+            !current ||
+            current.archived ||
+            current.generation !== session.generation ||
+            current.worktreeId !== session.worktreeId
+          )
+            return refuse(
+              'stale_generation',
+              'Refresh the Dev session before inspecting its ports.'
+            )
+          return observed
+        }
         if (mode !== 'sandbox' || !sandboxSessions)
           return refuse('capability_unavailable', 'This session has no port provider here.')
         if (!worktreeId)
