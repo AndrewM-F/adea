@@ -7,6 +7,7 @@ import type {
 } from '@adea-ai/dev-view/chat/model'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import { isPasteBlock } from '@adea-ai/ui/components/conversation/paste-tokens'
 
 type DesktopChatDraftIdentity = Readonly<{
   runtimeSessionId: string
@@ -40,6 +41,24 @@ export type DesktopChatModelHost = Readonly<{
     draft: string | ChatDraftValue,
     expectedRevision?: number
   ): ChatConversation | undefined
+  /**
+   * The conversation with the session's unsent draft from another ADEA window (a pop-out,
+   * adea#404) when this window holds none, or as it was. Call once a conversation is attached.
+   */
+  restoreDraft(scope: Scope, conversation: ChatConversation): ChatConversation
+  /** Calls `listener` with a session id when another window changed that session's draft. */
+  subscribeDrafts(listener: (runtimeSessionId: string) => void): () => void
+}>
+
+/** The browser surfaces the cross-window draft mirror uses: `localStorage` and the window. */
+export type DesktopChatDraftSync = Readonly<{
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
+  events: Readonly<{
+    addEventListener(
+      type: 'storage',
+      listener: (event: Readonly<{ key: string | null; newValue: string | null }>) => void
+    ): void
+  }>
 }>
 
 export function createDesktopChatDraftChangeHandler(
@@ -141,6 +160,75 @@ function scopeKey(scope: Scope): string {
   return `${scope.accountId}\u0000${scope.workspaceId}\u0000${scope.runtimeNodeId}`
 }
 
+// Unsent drafts are mirrored per session so every ADEA window of a session (the main window and
+// its pop-outs, adea#404) shows one draft, and closing a pop-out keeps it. The key carries the
+// exact account, workspace and runtime node, so a draft never crosses a signed-in scope. Bounded:
+// a sent or cleared draft removes its entry, at most MAX_MIRRORED_DRAFTS are kept, and a draft
+// larger than MAX_MIRRORED_DRAFT_CHARS stays in its own window only.
+const DRAFT_STORAGE_PREFIX = 'adea:dev-chat-draft:v1:'
+export const MAX_MIRRORED_DRAFTS = 20
+const MAX_MIRRORED_DRAFT_CHARS = 256_000
+
+type MirroredDraft = Readonly<{ generation: number; at: number } & ChatDraftValue>
+
+function draftScopePrefix(scope: Scope): string {
+  return `${DRAFT_STORAGE_PREFIX}${[scope.accountId, scope.workspaceId, scope.runtimeNodeId]
+    .map(encodeURIComponent)
+    .join('/')}/`
+}
+
+function parseMirroredDraft(raw: string | null): MirroredDraft | undefined {
+  if (raw === null) return undefined
+  try {
+    const value = JSON.parse(raw) as Partial<Record<keyof MirroredDraft, unknown>>
+    if (
+      !Number.isSafeInteger(value.generation) ||
+      typeof value.text !== 'string' ||
+      !Array.isArray(value.blocks)
+    )
+      return undefined
+    return {
+      generation: value.generation as number,
+      at: typeof value.at === 'number' ? value.at : 0,
+      text: value.text,
+      blocks: value.blocks.filter(isPasteBlock),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function sameDraftValue(
+  left: Readonly<{ text: string; blocks: ChatDraftValue['blocks'] }>,
+  right: Readonly<{ text: string; blocks: ChatDraftValue['blocks'] }>
+): boolean {
+  return (
+    left.text === right.text &&
+    left.blocks.length === right.blocks.length &&
+    left.blocks.every((block, index) => {
+      const other = right.blocks[index]
+      return (
+        other !== undefined &&
+        block.id === other.id &&
+        block.seq === other.seq &&
+        block.lines === other.lines &&
+        block.content === other.content
+      )
+    })
+  )
+}
+
+const conversationIn = (
+  current: ChatConversationModel,
+  runtimeSessionId: string
+): ChatConversation | undefined => {
+  try {
+    return current.switchTo(runtimeSessionId)
+  } catch {
+    return undefined
+  }
+}
+
 function readingKey(identity: DesktopChatDraftIdentity): string {
   return `${identity.runtimeSessionId}\u0000${identity.generation}`
 }
@@ -152,17 +240,92 @@ function readingKey(identity: DesktopChatDraftIdentity): string {
  */
 export function createDesktopChatModelHost(
   runtime: DevRuntimeService,
-  options: Pick<ConversationModelOptions, 'initialModel'> = {}
+  options: Pick<ConversationModelOptions, 'initialModel'> &
+    Readonly<{ draftSync?: DesktopChatDraftSync }> = {}
 ): DesktopChatModelHost {
   let activeKey: string | undefined
+  let activeScope: Scope | undefined
   let model: ChatConversationModel | undefined
   const readingPositions = new Map<string, DesktopChatReadingPosition>()
+  const draftListeners = new Set<(runtimeSessionId: string) => void>()
+  const sync = options.draftSync
+
+  const readMirror = (scope: Scope, runtimeSessionId: string): MirroredDraft | undefined => {
+    try {
+      return parseMirroredDraft(
+        sync?.storage.getItem(
+          `${draftScopePrefix(scope)}${encodeURIComponent(runtimeSessionId)}`
+        ) ?? null
+      )
+    } catch {
+      return undefined
+    }
+  }
+
+  const writeMirror = (
+    scope: Scope,
+    runtimeSessionId: string,
+    generation: number,
+    draft: Readonly<{ text: string; blocks: ChatDraftValue['blocks'] }>
+  ) => {
+    if (!sync) return
+    const key = `${draftScopePrefix(scope)}${encodeURIComponent(runtimeSessionId)}`
+    try {
+      const size =
+        draft.text.length + draft.blocks.reduce((total, block) => total + block.content.length, 0)
+      if (draft.text.length === 0 || size > MAX_MIRRORED_DRAFT_CHARS) {
+        sync.storage.removeItem(key)
+        return
+      }
+      const record: MirroredDraft = {
+        generation,
+        at: Date.now(),
+        text: draft.text,
+        blocks: draft.blocks,
+      }
+      const known = sync.storage.getItem(key) !== null
+      sync.storage.setItem(key, JSON.stringify(record))
+      if (known) return
+      const mirrored: { key: string; at: number }[] = []
+      for (let index = 0; index < sync.storage.length; index++) {
+        const name = sync.storage.key(index)
+        if (name === null || !name.startsWith(DRAFT_STORAGE_PREFIX)) continue
+        mirrored.push({
+          key: name,
+          at: parseMirroredDraft(sync.storage.getItem(name))?.at ?? 0,
+        })
+      }
+      mirrored.sort((left, right) => left.at - right.at)
+      for (const entry of mirrored.slice(0, Math.max(0, mirrored.length - MAX_MIRRORED_DRAFTS)))
+        sync.storage.removeItem(entry.key)
+    } catch {
+      // Storage refused (quota, blocked): the draft stays in this window only.
+    }
+  }
+
+  // Another window wrote a session's draft: this window's model takes it, and the mounted chat
+  // for that session is told. Storage events reach only the other windows, so this never echoes.
+  sync?.events.addEventListener('storage', (event) => {
+    if (!model || !activeScope || event.key === null) return
+    const prefix = draftScopePrefix(activeScope)
+    if (!event.key.startsWith(prefix)) return
+    const runtimeSessionId = decodeURIComponent(event.key.slice(prefix.length))
+    const current = conversationIn(model, runtimeSessionId)
+    if (!current) return
+    const mirrored = parseMirroredDraft(event.newValue)
+    if (mirrored && mirrored.generation !== current.generation) return
+    const next = mirrored ?? { text: '', blocks: [] }
+    if (sameDraftValue({ text: current.draft, blocks: current.draftBlocks }, next)) return
+    model.setDraft(runtimeSessionId, { text: next.text, blocks: next.blocks })
+    for (const listener of draftListeners) listener(runtimeSessionId)
+  })
 
   const activate = (scope: Scope): ChatConversationModel => {
     const key = scopeKey(scope)
     if (model && activeKey === key) return model
     readingPositions.clear()
     activeKey = key
+    activeScope = scope
     model = createChatConversationModel(runtime, scope, options)
     return model
   }
@@ -194,12 +357,46 @@ export function createDesktopChatModelHost(
     setDraft(scope, identity, draft, expectedRevision) {
       if (!model || activeKey !== scopeKey(scope) || identity.scopeKey !== scopeKey(scope))
         return undefined
-      return model.setDraftIfCurrent(
+      const next = model.setDraftIfCurrent(
         identity.runtimeSessionId,
         identity.generation,
         draft,
         expectedRevision
       )
+      if (next)
+        writeMirror(scope, identity.runtimeSessionId, identity.generation, {
+          text: next.draft,
+          blocks: next.draftBlocks,
+        })
+      return next
+    },
+    restoreDraft(scope, conversation) {
+      if (!sync || !model || activeKey !== scopeKey(scope) || !sameScopeKey(conversation, scope))
+        return conversation
+      const mirrored = readMirror(scope, conversation.runtimeSessionId)
+      const held = {
+        text: conversation.draft,
+        blocks: conversation.draftBlocks,
+      }
+      if (mirrored && mirrored.generation === conversation.generation) {
+        if (sameDraftValue(held, mirrored)) return conversation
+        return model.setDraft(conversation.runtimeSessionId, {
+          text: mirrored.text,
+          blocks: mirrored.blocks,
+        })
+      }
+      // This window held a draft the other windows have not seen yet: share it. An entry left
+      // from an older generation goes.
+      if (held.text.length > 0 || mirrored)
+        writeMirror(scope, conversation.runtimeSessionId, conversation.generation, held)
+      return conversation
+    },
+    subscribeDrafts(listener) {
+      draftListeners.add(listener)
+      return () => draftListeners.delete(listener)
     },
   }
 }
+
+const sameScopeKey = (conversation: ChatConversation, scope: Scope) =>
+  scopeKey(conversation.scope) === scopeKey(scope)

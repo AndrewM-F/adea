@@ -323,6 +323,12 @@ export type WindowOpacityHost = Readonly<{
   refresh(): Promise<WindowOpacitySnapshot>
   /** The native window's focus, for helpers that fade focused and unfocused windows apart. */
   setFocused(focused: boolean): void
+  /**
+   * A window this shell just constructed (a pop-out, adea#404): give it the current level. The
+   * helpers only reach the windows present when they run, and the same level is not re-sent, so
+   * a window opened later would otherwise keep its default, opaque background.
+   */
+  windowOpened(): Promise<void>
   dispose(): void
 }>
 
@@ -495,6 +501,14 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
         last = { ...last, focused }
         options.publish(WINDOW_OPACITY_CHANGED_EVENT, last)
       }
+    },
+    async windowOpened() {
+      const current = last ?? (await refresh())
+      if (disposed) return
+      // Same rule as a first apply: a never-faded macOS or Windows shell stays untouched at Opaque.
+      if (current.effective === 'opaque' && applied === undefined && options.platform !== 'linux')
+        return
+      await enqueue(current.effective, true)
     },
     dispose() {
       disposed = true

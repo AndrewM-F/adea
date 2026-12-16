@@ -202,7 +202,8 @@ export function DevSessionChat(
             return
           }
           next.switchTo(attached.runtimeSessionId)
-          setConversation(attached)
+          // The unsent draft typed for this session in another ADEA window (adea#404).
+          setConversation(modelHost.restoreDraft(target.scope, attached))
         })
         .catch((error: unknown) => {
           // A failed read (the runtime is restarting or unreachable) is not a session without a
@@ -218,6 +219,17 @@ export function DevSessionChat(
     }
   )
   onCleanup(() => lifecycle.invalidate())
+  // Another window of this session changed its unsent draft: show it here too (adea#404).
+  createEffect(
+    () => props.modelHost,
+    (modelHost) =>
+      modelHost.subscribeDrafts((runtimeSessionId) => {
+        const active = untrack(conversation)
+        const current = untrack(model)
+        if (!active || !current || active.runtimeSessionId !== runtimeSessionId) return
+        setConversation(current.switchTo(runtimeSessionId))
+      })
+  )
 
   // The naming style is chosen in Settings > Agents. A conversation that is already open takes the
   // new name at once instead of keeping the one it was attached with.

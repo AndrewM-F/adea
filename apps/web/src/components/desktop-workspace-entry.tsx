@@ -964,6 +964,10 @@ function DesktopWorkspace(props: {
   const [chatModelHost] = createAsyncResource(chatModelWanted, () =>
     import('../lib/desktop-chat-host').then(({ createDesktopChatModelHost }) =>
       createDesktopChatModelHost(devRuntime, {
+        // One unsent draft per session across the main window and its pop-outs (adea#404).
+        ...(typeof window === 'undefined'
+          ? {}
+          : { draftSync: { storage: window.localStorage, events: window } }),
         initialModel: async () => {
           if (!props.hostedWorkspaceReachable) return { kind: 'harness_default' }
           const { readDirectLaunchModel } =

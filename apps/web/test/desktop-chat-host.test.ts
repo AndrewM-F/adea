@@ -6,6 +6,7 @@ import {
   createDesktopChatModelHost,
   createDesktopChatLifecycleFence,
   createDesktopChatDraftChangeHandler,
+  MAX_MIRRORED_DRAFTS,
 } from '../src/lib/desktop-chat-host'
 import {
   chatDraftScopeKey,
@@ -363,5 +364,216 @@ describe('desktop chat host initial model', () => {
           operation === 'dev.session.create' || operation.startsWith('dev.session.launch')
       )
     ).toBe(false)
+  })
+})
+
+// adea#404 P4: the main window and a session's pop-out are separate renderers with one origin.
+// Each holds its own chat model; the unsent draft reaches the other window through localStorage
+// and its storage event, which the browser delivers to every other window of the origin.
+function sharedStorage() {
+  const items = new Map<string, string>()
+  type Listener = (event: { key: string | null; newValue: string | null }) => void
+  const windows: Listener[][] = []
+  const storage = {
+    get length() {
+      return items.size
+    },
+    key: (index: number) => [...items.keys()][index] ?? null,
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem(key: string, value: string) {
+      const previous = items.get(key)
+      items.set(key, value)
+      if (previous !== value) notify(key, value)
+    },
+    removeItem(key: string) {
+      if (!items.delete(key)) return
+      notify(key, null)
+    },
+  }
+  let writer: Listener[] | undefined
+  const notify = (key: string, newValue: string | null) => {
+    for (const listeners of windows)
+      if (listeners !== writer) for (const listener of listeners) listener({ key, newValue })
+  }
+  return {
+    items,
+    /** One window: its storage writes reach only the other windows, as the storage event does. */
+    window() {
+      const listeners: Listener[] = []
+      windows.push(listeners)
+      const own = {
+        get length() {
+          return storage.length
+        },
+        key: storage.key,
+        getItem: storage.getItem,
+        setItem(key: string, value: string) {
+          writer = listeners
+          storage.setItem(key, value)
+          writer = undefined
+        },
+        removeItem(key: string) {
+          writer = listeners
+          storage.removeItem(key)
+          writer = undefined
+        },
+      }
+      return {
+        storage: own,
+        events: {
+          addEventListener: (_type: 'storage', listener: Listener) => listeners.push(listener),
+        },
+      }
+    },
+  }
+}
+
+function sessionRuntime() {
+  return {
+    ...createUnavailableDevRuntimeService(),
+    execute: async (command: { operation: string }) => {
+      const value =
+        command.operation === 'dev.project.list'
+          ? {
+              items: [
+                {
+                  id: 'project-1',
+                  scope: SCOPE,
+                  repoIds: ['repo-1'],
+                  lifecycle: 'ready',
+                  version: 1,
+                },
+              ],
+              observedAt: '2026-12-16T10:00:00.000Z',
+            }
+          : command.operation === 'dev.session.list'
+            ? {
+                items: [session(SCOPE)],
+                observedAt: '2026-12-16T10:00:00.000Z',
+              }
+            : { items: [], observedAt: '2026-12-16T10:00:00.000Z' }
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: 'request-1',
+        ok: true,
+        value,
+        observedAt: '2026-12-16T10:00:00.000Z',
+      } as never
+    },
+  }
+}
+
+async function openWindow(shared: ReturnType<typeof sharedStorage>) {
+  const host = createDesktopChatModelHost(sessionRuntime(), {
+    draftSync: shared.window(),
+  })
+  const model = host.get(SCOPE)
+  await model.list()
+  const attached = model.project().conversations[0]
+  if (!attached) throw new Error('no conversation')
+  const changed: string[] = []
+  host.subscribeDrafts((id) => changed.push(id))
+  return {
+    host,
+    model,
+    conversation: host.restoreDraft(SCOPE, attached),
+    changed,
+  }
+}
+
+const identity = (conversation: { runtimeSessionId: string; generation: number }) => ({
+  runtimeSessionId: conversation.runtimeSessionId,
+  generation: conversation.generation,
+  scopeKey: DRAFT_SCOPE_KEY,
+})
+
+const foreignDraft = (generation: number) =>
+  JSON.stringify({ generation, at: 1, text: 'not for this window', blocks: [] })
+
+const draftPrefix = (scope: Scope) =>
+  `adea:dev-chat-draft:v1:${[scope.accountId, scope.workspaceId, scope.runtimeNodeId].join('/')}/`
+
+describe('desktop chat draft across windows', () => {
+  test('a draft typed in one window shows in the other, both ways, and a send clears both', async () => {
+    const shared = sharedStorage()
+    const main = await openWindow(shared)
+    const popOut = await openWindow(shared)
+    const id = popOut.conversation.runtimeSessionId
+
+    popOut.host.setDraft(SCOPE, identity(popOut.conversation), 'unsent from the pop-out')
+    expect(main.changed).toEqual([id])
+    expect(popOut.changed).toEqual([])
+    expect(main.model.switchTo(id).draft).toBe('unsent from the pop-out')
+
+    main.host.setDraft(SCOPE, identity(main.conversation), 'edited in the main window')
+    expect(popOut.model.switchTo(id).draft).toBe('edited in the main window')
+
+    // Sending clears the draft; the other window must not keep a copy that could be sent twice.
+    popOut.host.setDraft(SCOPE, identity(popOut.conversation), '')
+    expect(main.model.switchTo(id).draft).toBe('')
+    expect(shared.items.size).toBe(0)
+  })
+
+  test('the draft survives closing the pop-out, and a window opened later starts with it', async () => {
+    const shared = sharedStorage()
+    const main = await openWindow(shared)
+    const pasted = {
+      id: 'paste-1',
+      seq: 1,
+      lines: 3,
+      content: 'one\ntwo\nthree',
+    }
+    {
+      const popOut = await openWindow(shared)
+      popOut.host.setDraft(SCOPE, identity(popOut.conversation), {
+        text: 'keep [ Paste #1 · 3 lines ] this',
+        blocks: [pasted],
+      })
+      // The pop-out closes: its model goes with it.
+    }
+    const id = main.conversation.runtimeSessionId
+    expect(main.model.switchTo(id)).toMatchObject({
+      draft: 'keep [ Paste #1 · 3 lines ] this',
+      draftBlocks: [pasted],
+    })
+    const reopened = await openWindow(shared)
+    expect(reopened.conversation).toMatchObject({
+      draft: 'keep [ Paste #1 · 3 lines ] this',
+      draftBlocks: [pasted],
+    })
+  })
+
+  test('a draft from another account, workspace or generation is not taken', async () => {
+    const shared = sharedStorage()
+    const main = await openWindow(shared)
+    const other = shared.window()
+    const id = main.conversation.runtimeSessionId
+    other.storage.setItem(`${draftPrefix(OTHER_SCOPE)}${id}`, foreignDraft(1))
+    other.storage.setItem(`${draftPrefix(OTHER_WORKSPACE_SCOPE)}${id}`, foreignDraft(1))
+    other.storage.setItem(`${draftPrefix(SCOPE)}${id}`, foreignDraft(2))
+    expect(main.changed).toEqual([])
+    expect(main.model.switchTo(id).draft).toBe('')
+  })
+
+  test('keeps a bounded number of drafts', async () => {
+    const shared = sharedStorage()
+    const main = await openWindow(shared)
+    const writer = shared.window()
+    for (let index = 0; index < MAX_MIRRORED_DRAFTS + 5; index++)
+      writer.storage.setItem(
+        `adea:dev-chat-draft:v1:a/b/c/session-${index}`,
+        JSON.stringify({
+          generation: 1,
+          at: index + 1,
+          text: 'old',
+          blocks: [],
+        })
+      )
+    main.host.setDraft(SCOPE, identity(main.conversation), 'newest')
+    expect(shared.items.size).toBe(MAX_MIRRORED_DRAFTS)
+    expect(
+      [...shared.items.keys()].some((key) => key.endsWith(main.conversation.runtimeSessionId))
+    ).toBe(true)
   })
 })
