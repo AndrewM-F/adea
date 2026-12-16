@@ -29,6 +29,8 @@ export type HistoryControl = Readonly<{
   /** Start reading a new stream; forgets any load still running for the old one. */
   attach: (source: HistorySource | undefined) => void
   detach: () => void
+  /** Drop the stream without notifying the view during its unmount. */
+  dispose: () => void
   /** Re-read `hasOlder` after the transcript changed (an event arrived, a page landed). */
   refresh: () => void
   load: () => Promise<void>
@@ -43,6 +45,7 @@ export function createHistoryControl(
   let attachment = 0
   let running: Promise<void> | undefined
   let state = IDLE
+  let disposed = false
   const set = (next: Partial<HistoryControlState>) => {
     const merged = { ...state, ...next }
     if (
@@ -52,7 +55,7 @@ export function createHistoryControl(
     )
       return
     state = merged
-    publish(state)
+    if (!disposed) publish(state)
   }
   const readHasOlder = () => {
     try {
@@ -62,6 +65,7 @@ export function createHistoryControl(
     }
   }
   const attach = (next: HistorySource | undefined) => {
+    if (disposed) return
     attachment += 1
     source = next
     running = undefined
@@ -94,6 +98,12 @@ export function createHistoryControl(
   return {
     attach,
     detach: () => attach(undefined),
+    dispose: () => {
+      disposed = true
+      attachment += 1
+      source = undefined
+      running = undefined
+    },
     refresh: () => set({ hasOlder: readHasOlder() }),
     load,
   }

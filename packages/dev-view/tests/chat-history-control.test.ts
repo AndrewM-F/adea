@@ -120,6 +120,23 @@ describe('chat history control', () => {
     expect(last()).toEqual({ hasOlder: false, loading: false, failed: false })
   })
 
+  test('disposal does not publish, including after an outstanding load settles', async () => {
+    const { history, states } = control()
+    let reject!: (error: Error) => void
+    const stream = source({ load: () => new Promise<void>((_, fail) => (reject = fail)) })
+    history.attach(stream)
+    const pending = history.load()
+    const before = [...states]
+    history.dispose()
+    reject(new Error('load ended after unmount'))
+    await pending
+    history.attach(stream)
+    history.refresh()
+    await history.load()
+    expect(states).toEqual(before)
+    expect(stream.loads).toBe(1)
+  })
+
   test('there is nothing to load when the stream says none remains', async () => {
     const { history } = control()
     const stream = source({ older: false })
