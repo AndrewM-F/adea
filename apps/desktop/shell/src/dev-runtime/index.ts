@@ -131,6 +131,7 @@ import {
 import { createProcessSampler } from './resources/sample-processes'
 import { createCappedCommandRunner, type CappedCommandRunner } from './resources/capped-command'
 import { observeSessionPorts } from './resources/session-ports'
+import { createPeerPreviewStream, type PeerPreviewSelection } from './peer/preview-stream'
 import {
   createForeignStopAuthority,
   createLiveIdentityObserver,
@@ -1475,7 +1476,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // Each route has its own host, bound to the grant store that admits its requests: one revoked
   // there loses its terminal viewers here within a second (round-2 N8). Both check SSH machines
   // against this app's own grants (peerReach), since this app holds their keys.
-  const peerDevHostFor = (scope: Scope, grantsDir: string) => {
+  let resolvePreview: (
+    selection: PeerPreviewSelection
+  ) => Promise<Readonly<{ port: number; current(): boolean }> | undefined> = async () => undefined
+  const peerDevHostFor = (scope: Scope, grantsDir: string, direct = false) => {
     const store = createControlGrantStore({ path: controlGrantsPath(grantsDir) })
     return createPeerDevRuntimeHost({
       scope,
@@ -1483,6 +1487,24 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       label: () => directPairLabel(),
       worktreeSessions: () => worktreeRuntime !== undefined,
       sandboxSessions: async () => (await sandboxSessions?.readiness())?.state === 'ready',
+      ...(direct
+        ? {
+            preview: createPeerPreviewStream({
+              resolve: (selection) => resolvePreview(selection),
+              granted: (peerId) =>
+                store
+                  .list()
+                  .some(
+                    (grant) =>
+                      grant.peerId === peerId &&
+                      grant.via === 'direct' &&
+                      grant.access === 'full' &&
+                      grant.target === undefined &&
+                      grant.revokedAt === undefined
+                  ),
+            }),
+          }
+        : {}),
       sessionResourceMode: (runtimeSessionId) => sessionResourceMode(scope, runtimeSessionId),
       ...(terminal
         ? {
@@ -1519,7 +1541,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // Serve authenticates and admits requests before dispatching to this host. A co-located
   // headless runtime can use it directly; the desktop still uses the loopback bridge.
   const directPeerDev =
-    input.serveDataDir && input.scope ? peerDevHostFor(input.scope, input.serveDataDir) : undefined
+    input.serveDataDir && input.scope
+      ? peerDevHostFor(input.scope, input.serveDataDir, true)
+      : undefined
   const peerBridge: PeerDevBridge | undefined =
     input.serveDataDir && directPeerDev && input.peerDevBridge !== false
       ? (() => {
@@ -2197,6 +2221,28 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
                   .items.map((bookmark) => bookmark.canonicalRoot)),
           }))
         : undefined
+    if (terminal && runResourceCommand) {
+      const scope = input.scope
+      resolvePreview = async ({ runtimeSessionId, worktreeId, listenerId }) => {
+        const initial = projectSession?.getSession(runtimeSessionId)
+        if (!initial || initial.worktreeId !== worktreeId || initial.archived) return undefined
+        const current = () => {
+          const session = projectSession?.getSession(runtimeSessionId)
+          return (
+            sessionResourceMode(scope, runtimeSessionId) === 'host' &&
+            session?.archived === false &&
+            session.generation === initial.generation &&
+            session.worktreeId === worktreeId
+          )
+        }
+        if (!current()) return undefined
+        const ports = await observeSessionPorts(runResourceCommand, () =>
+          terminal.observeSessionProcesses(runtimeSessionId, worktreeId)
+        )
+        const match = ports.find((port) => port.id === listenerId)
+        return match && current() ? { port: match.port, current } : undefined
+      }
+    }
     resources = registerResourcesRuntime({
       authority: input.authority,
       scope: input.scope,

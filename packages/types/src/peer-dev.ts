@@ -36,6 +36,8 @@ export const PEER_DEV_OCTY_RELAY_SCHEMA_VERSION = 3
 export const PEER_DEV_MAX_ENVELOPE = 256 * 1024
 /** The most bytes one request's JSON body may have once opened. */
 export const PEER_DEV_MAX_BODY_BYTES = 64 * 1024
+/** A preview chunk, before encoding inside the authenticated Dev envelope. */
+export const PEER_PREVIEW_MAX_CHUNK_BYTES = 24 * 1024
 /** A file read window that fits in a sealed envelope after base64 encoding. */
 export const PEER_FILE_MAX_READ_BYTES = 96 * 1024
 /** A text save that fits in the opened request body after base64 encoding. */
@@ -96,6 +98,9 @@ export const PEER_DEV_OPERATIONS = {
   'peer.hello': 'read',
   'peer.terminal.read': 'read',
   'peer.terminal.write': 'operate',
+  'peer.preview.open': 'operate',
+  'peer.preview.exchange': 'operate',
+  'peer.preview.close': 'operate',
   'dev.project.list': 'read',
   'dev.project.get': 'read',
   'dev.project.folderList': 'read',

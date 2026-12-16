@@ -286,6 +286,9 @@ describe('Dev work on a directly paired machine', () => {
       'dev.resources.processes',
       'dev.resources.metrics',
       'dev.resources.ports',
+      'peer.preview.open',
+      'peer.preview.exchange',
+      'peer.preview.close',
       'dev.terminal.create',
       'peer.terminal.write',
       // Remote control (adea#407): answering a prompt, follow-ups and the default launch.

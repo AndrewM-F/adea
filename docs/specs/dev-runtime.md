@@ -268,6 +268,16 @@ Remote is a location, not a mode. The shared contract is
   records are advisory. A forwarding provider must recheck ownership at attach,
   and the Ports menu can open a discovered service only with an explicit preview
   lane supplied by its provider.
+- The paired host's preview transport accepts an observed listener ID, session
+  and checkout over the existing encrypted Direct Dev route. A full direct grant
+  and a current Local or Worktree session are required. The host connects only to
+  IPv4 loopback on the identified port (1024 or higher) and rechecks the listener
+  before passing any application bytes. Each connection is peer-owned, uses
+  ordered bounded byte exchanges, and expires after 30 seconds idle. Grant
+  revocation, session archive or replacement, host detachment and explicit close
+  release the socket. An uncertain exchange is never replayed. Account relay,
+  forwarded SSH sessions and Sandbox connections have no preview transport
+  through this handler.
 - A terminal launch of Pi in a guest that lacks it downloads Pi's standalone
   Linux release. The download must finish successfully before extraction, and
   extraction must finish successfully before Pi starts. A failed installation

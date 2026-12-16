@@ -42,6 +42,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import type { PeerDevCaller, PeerDevHost } from '../../pi-device/direct-dev'
 import { createPeerTerminalPump, PeerTerminalError, type OpenViewer } from './terminal-pump'
+import type { createPeerPreviewStream } from './preview-stream'
 
 const UINT64 = /^(0|[1-9][0-9]{0,19})$/
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
@@ -229,6 +230,7 @@ export function createPeerDevRuntimeHost(input: {
   label: () => string
   worktreeSessions?: () => boolean
   sandboxSessions?: () => Promise<boolean>
+  preview?: ReturnType<typeof createPeerPreviewStream>
   sessionResourceMode?: (runtimeSessionId: string) => 'host' | 'sandbox' | 'external' | undefined
   /** The terminal runtime's peer viewer; absent, terminal reads and writes are unavailable. */
   openViewer?: OpenViewer
@@ -473,6 +475,10 @@ export function createPeerDevRuntimeHost(input: {
       }
     if (request.operation === 'peer.terminal.read' || request.operation === 'peer.terminal.write')
       return terminal(request, caller)
+    if (request.operation.startsWith('peer.preview.'))
+      return input.preview
+        ? input.preview.handle(request, caller)
+        : refused(404, 'preview_unavailable', 'Preview is unavailable on this route')
     if (request.operation.startsWith('peer.sync.'))
       return input.folderSync
         ? input.folderSync.handle(request, caller)
@@ -644,6 +650,7 @@ export function createPeerDevRuntimeHost(input: {
   return Object.assign(host, {
     detach: (peerId?: string) => {
       pump?.detach(peerId)
+      input.preview?.detach(peerId)
       if (peerId === undefined && grantTimer) {
         clearInterval(grantTimer)
         grantTimer = undefined
