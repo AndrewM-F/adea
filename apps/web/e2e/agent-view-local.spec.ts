@@ -120,8 +120,8 @@ test('private messaging setup follows the local host capability', async ({ page 
 })
 
 /**
- * Opens the Octy direct conversation as a person does: from the Agents roster the first time,
- * and from the Conversations list once it exists. Octy's main direct conversation is listed
+ * Opens the Octy direct conversation as a person does: from the Agents roster's Open chat the first
+ * time, and from the Conversations list once it exists. Octy's main direct conversation is listed
  * under the agent's name; only later topics are named after their first message.
  */
 async function openOctyConversation(page: Page, existing = true) {
@@ -131,7 +131,7 @@ async function openOctyConversation(page: Page, existing = true) {
       .getByRole('button', { name: 'Octy', exact: true })
       .click()
   } else {
-    await page.getByText('Start with an Agent').first().click()
+    await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
     await page.getByRole('button', { name: 'Open chat' }).click()
   }
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()

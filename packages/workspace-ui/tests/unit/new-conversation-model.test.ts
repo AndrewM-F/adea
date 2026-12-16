@@ -76,7 +76,7 @@ describe('model and project pills', () => {
 
 describe('a New conversation asked for from Virtual view', () => {
   test('is taken once, and announces itself to whoever tracks requests', () => {
-    expect(takeNewConversationRequest()).toBe(false)
+    expect(takeNewConversationRequest()).toBeUndefined()
     // The request comes from a handler, outside any owner; the tracker reads it in a root.
     const tracked = createRoot((dispose) => ({ requests: newConversationRequests, dispose }))
     const before = tracked.requests()
@@ -84,7 +84,13 @@ describe('a New conversation asked for from Virtual view', () => {
     flush()
     expect(tracked.requests()).toBe(before + 1)
     tracked.dispose()
-    expect(takeNewConversationRequest()).toBe(true)
-    expect(takeNewConversationRequest()).toBe(false)
+    expect(takeNewConversationRequest()).toEqual({})
+    expect(takeNewConversationRequest()).toBeUndefined()
+  })
+
+  test('carries the Agent it starts with', () => {
+    requestNewConversation('agent-2')
+    expect(takeNewConversationRequest()).toEqual({ agentId: 'agent-2' })
+    expect(takeNewConversationRequest()).toBeUndefined()
   })
 })

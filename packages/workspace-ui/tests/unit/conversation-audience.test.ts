@@ -46,6 +46,6 @@ test('Virtual uses audience-qualified lists and opens New conversation in Agent 
   expect(virtual).toContain("decision.action === 'clear'")
   expect(virtual).not.toContain('settledData(channels)')
   // New conversation is the Agent view's empty chat: Virtual hands the request over and switches views.
-  expect(virtual).toContain('requestNewConversation()')
+  expect(virtual).toContain('requestNewConversation(agentId)')
   expect(virtual).not.toContain('CreateGroupDialog')
 })

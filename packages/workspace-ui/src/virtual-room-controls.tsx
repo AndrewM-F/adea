@@ -227,9 +227,9 @@ export function VirtualRoomControls(props: {
         navigation={navigation()}
         onArchiveChannel={archiveChannel}
         onChannelIntent={prefetchChannelMessages}
-        onCreateConversation={() => {
+        onCreateConversation={(agentId) => {
           // The empty chat lives in Agent view; it opens there once the switch lands.
-          requestNewConversation()
+          requestNewConversation(agentId)
           routeToAgent('conversation')
         }}
         onMarkAllRead={() => markAllReadMutation.mutateAsync().then(() => undefined)}
