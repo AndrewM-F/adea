@@ -1,8 +1,7 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/solid-router'
 import type { JSX } from '@solidjs/web'
 import { ThemeScript } from '@adea-ai/app-framework/appearance-host'
-import { TextLink } from '@adea-ai/ui/components/ui/text-link'
-import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { RootStatePage } from '../root-state-page'
 import { restoreNativeHistoryScript } from '../../lib/native-history'
 import { PRODUCT } from '../../lib/product'
 import { THEME_STYLESHEETS } from '../../lib/theme-stylesheets'
@@ -44,35 +43,6 @@ export type WorkspaceSearch = {
   workspace?: string
 }
 
-/** The router-level fallbacks share the entry surfaces' standard treatment —
- * the centred auth-shell panel with the app eyebrow, the display headline and
- * the inline link action — instead of bare unstyled document flow. */
-function RootStatePage(props: {
-  alert?: boolean
-  eyebrow: string
-  title: string
-  detail: string
-  actionLabel: string
-}) {
-  return (
-    <main class="auth-shell">
-      {/* oxlint-disable-next-line adea/no-inline-alerts -- the whole page is this state; nothing moves */}
-      <section
-        class="auth-panel"
-        role={props.alert ? 'alert' : undefined}
-        aria-labelledby="root-state-title"
-      >
-        <p class="auth-eyebrow">{props.eyebrow}</p>
-        <Heading as="h1" size="display" data-auth-title id="root-state-title">
-          {props.title}
-        </Heading>
-        <p class="auth-introduction">{props.detail}</p>
-        <TextLink href="/">{props.actionLabel}</TextLink>
-      </section>
-    </main>
-  )
-}
-
 export const Route = createRootRoute({
   validateSearch: (search: Record<string, unknown>): WorkspaceSearch => search as WorkspaceSearch,
   head: () => ({
@@ -108,7 +78,7 @@ export const Route = createRootRoute({
     console.error(`[route] Unable to open the app: ${error?.stack ?? String(error)}`),
   errorComponent: () => (
     <RootStatePage
-      alert
+      focusOnShow
       eyebrow={PRODUCT.name}
       title={`Unable to open ${PRODUCT.name}`}
       detail={`${PRODUCT.name} couldn't open. Reload to try again.`}
