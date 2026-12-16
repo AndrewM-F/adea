@@ -109,6 +109,7 @@ test('lists the runtime’s machines under its preference scope, with Add machin
 
 test('the running client-only desktop offers only outbound Direct pairing', async () => {
   const commands: DevCommand[] = []
+  const secondaryReply = Promise.withResolvers<void>()
   const runtime = {
     ready: Promise.resolve(),
     state: () => ({ status: 'ready' }),
@@ -132,6 +133,12 @@ test('the running client-only desktop offers only outbound Direct pairing', asyn
           },
         }
       }
+      if (
+        command.operation === 'dev.machine.roots' ||
+        command.operation === 'dev.peer.list' ||
+        command.operation === 'dev.machine.grantList'
+      )
+        await secondaryReply.promise
       if (command.operation === 'dev.machine.nearby') {
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
         return {
@@ -150,6 +157,13 @@ test('the running client-only desktop offers only outbound Direct pairing', asyn
       (entry) => entry.textContent === 'Add machine'
     )
     expect(button).toBeDefined()
+    expect(
+      commands.some(
+        (command) =>
+          command.operation === 'dev.machine.roots' || command.operation === 'dev.peer.list'
+      )
+    ).toBe(false)
+    expect(commands.some((command) => command.operation === 'dev.machine.grantList')).toBe(true)
     button!.click()
     await settle()
     // The sheet is portalled outside the Settings container.
@@ -180,6 +194,7 @@ test('the running client-only desktop offers only outbound Direct pairing', asyn
       direction: 'this-controls-it',
     })
   } finally {
+    secondaryReply.resolve()
     dispose()
   }
 })

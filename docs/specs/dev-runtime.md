@@ -228,7 +228,9 @@ Remote is a location, not a mode. The shared contract is
   result with the `desktop.restartInFullMode` remediation action. Add Machine
   uses that action from the local machine list to offer only outbound Direct
   pairing during a client-only launch. It keeps nearby discovery and invites
-  available. Forwarded SSH and account-relay execution are unavailable in this mode.
+  available without reading SSH roots or account peers. A pending access list does not
+  hold the Add machine controls. Forwarded SSH and account-relay execution are unavailable
+  in this mode.
 - To return to full mode, turn off Client-only mode and restart Adea with no
   environment override. Both modes use the same data directory and preserve
   existing Herdr sessions for full mode.

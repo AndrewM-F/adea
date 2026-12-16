@@ -5,8 +5,9 @@
  * holds it (workspace-ui machine-settings.tsx) may draw the section itself (`frame`), to list the
  * machines its workspace knows in the same table.
  */
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { Show } from 'solid-js'
+import { Loading, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { AdeaInstall } from '@adea-ai/types/dev-runtime'
@@ -133,7 +134,11 @@ function MachinesSettingsBody(props: {
   hideEntry?: ((entry: DirectoryEntry) => boolean) | undefined
   thisInstall?: AdeaInstall | undefined
 }) {
-  const after = () => <ControlLinksSection context={() => settingsContext(props.runtime)} />
+  const after = () => (
+    <Loading fallback={<LoadingIndicator label="Loading machine access" />}>
+      <ControlLinksSection context={() => settingsContext(props.runtime)} />
+    </Loading>
+  )
   return (
     <>
       <MachinesSectionBody
