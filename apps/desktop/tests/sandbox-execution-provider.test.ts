@@ -18,6 +18,7 @@ import {
   createSandboxExecutionProvider,
   forgeCloneUrl,
   guestBinding,
+  guestListeningPorts,
   parseSbxList,
   parseWorkStatus,
   sandboxCapability,
@@ -959,6 +960,18 @@ describe('ports', () => {
     expect(guestBinding('LISTEN 0 5 [::]:8080 [::]:*', 8080)).toBe('all')
     expect(guestBinding('tcp 0 0 127.0.0.1:5173 0.0.0.0:* LISTEN', 5173)).toBe('loopback_only')
     expect(guestBinding('', 5173)).toBe('not_listening')
+    expect(
+      guestListeningPorts(
+        [
+          'LISTEN 0 5 0.0.0.0:8080 0.0.0.0:*',
+          'LISTEN 0 5 [::]:8080 [::]:*',
+          'tcp 0 0 127.0.0.1:5173 0.0.0.0:* LISTEN',
+          'tcp 0 0 127.0.0.1:6000 127.0.0.1:3000 ESTABLISHED',
+          'LISTEN 0 5 192.168.1.2:9000 0.0.0.0:*',
+          'LISTEN 0 5 [::1]:1234junk [::]:*',
+        ].join('\n')
+      )
+    ).toEqual([5173, 8080])
   })
 
   test('stop removes only the session mappings and a prior context cannot publish after restart', async () => {
@@ -981,14 +994,18 @@ describe('ports', () => {
     const { made, sbx, base, store } = provider()
     const context = await made.prepare(request(base))
     const name = sandboxName(context.sessionId)
+    expect(await made.listeningPorts(context)).toEqual([3000, 3001])
     await made.publishPort(context, 3000)
     await sbx.run(['stop', name], {})
 
     const before = sbx.calls.length
+    await expect(made.listeningPorts(context)).rejects.toMatchObject({
+      code: 'context_unavailable',
+    })
     await expect(made.publishPort(context, 3001)).rejects.toMatchObject({
       code: 'context_unavailable',
     })
-    expect(sbx.calls.slice(before).map(([verb]) => verb)).toEqual(['ls'])
+    expect(sbx.calls.slice(before).map(([verb]) => verb)).toEqual(['ls', 'ls'])
     const stopped = await made.resume(context)
     await made.restart(stopped, stopped.generation)
     expect([...sbx.sandboxes.get(name)!.ports]).toEqual([])

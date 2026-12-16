@@ -682,6 +682,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     // comes from the host's launch records, never from the scan itself.
     const page = await readDevUtilityCommand<PortsPage>(fence, 'dev.resources.ports', {
       runtimeSessionId: fence.context.runtimeSessionId!,
+      ...(fence.context.worktreeId ? { worktreeId: fence.context.worktreeId } : {}),
     })
     if (!page) return { items: [] as PortRecord[] }
     return {

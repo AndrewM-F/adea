@@ -105,6 +105,10 @@ export type SandboxSessions = Readonly<{
     request: SandboxGitIndexRequest
   ): ReturnType<SandboxExecutionProvider['changeGuestIndex']>
   guest(sessionId: string, request: SandboxGuestRequest): Promise<unknown>
+  listeningPorts(
+    sessionId: string,
+    worktreeId: string
+  ): Promise<Readonly<{ sandboxId: string; generation: number; ports: readonly number[] }>>
   isSandboxSession(sessionId: string): boolean
   /**
    * Whether the session's sandbox has the harness of `family`, once the sandbox is made; undefined
@@ -409,6 +413,21 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
             'The sandbox changed during the read. Refresh the session.'
           )
         return { operation: request.operation, value }
+      } catch (error) {
+        throw sandboxDevError(error)
+      }
+    },
+
+    async listeningPorts(sessionId, worktreeId) {
+      if (sandboxSession(sessionId).worktreeId !== worktreeId)
+        throw devError('identity_mismatch', 'The checkout does not belong to the Sandbox session.')
+      if (pending.has(sessionId)) throw devError('invalid_state', 'Session starting', true)
+      const context = await resumed(sessionId)
+      if (context?.state !== 'ready' || context.resource.kind !== 'sandbox')
+        throw devError('invalid_state', 'The sandbox must be running to inspect its ports.')
+      try {
+        const ports = await input.provider.listeningPorts(context)
+        return { sandboxId: context.resource.sandboxId, generation: context.generation, ports }
       } catch (error) {
         throw sandboxDevError(error)
       }

@@ -1443,12 +1443,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   function sessionResourceMode(scope: Scope, runtimeSessionId: string) {
     const session = projectSession?.getSession(runtimeSessionId)
     if (!session || !sameScope(session.scope, scope)) return undefined
-    return session.executionMode === 'sandbox' ||
-      (session.hostId !== undefined &&
-        session.hostId !== 'local' &&
-        session.hostId !== deviceFolderHostId(scope.runtimeNodeId))
-      ? 'external'
-      : 'host'
+    if (
+      session.hostId !== undefined &&
+      session.hostId !== 'local' &&
+      session.hostId !== deviceFolderHostId(scope.runtimeNodeId)
+    )
+      return 'external'
+    return session.executionMode === 'sandbox' ? 'sandbox' : 'host'
   }
 
   // Dev work another machine asks of this one (adea#315) runs here, in this machine's own scope.
@@ -2161,6 +2162,44 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       authority: input.authority,
       scope: input.scope,
       ports: browserDevices.ports,
+      sessionPorts: async (sessionId, worktreeId) => {
+        const scope = input.scope!
+        const mode = sessionResourceMode(scope, sessionId)
+        const session = projectSession?.getSession(sessionId)
+        const refuse = (code: DevError['code'], message: string): never => {
+          throw {
+            code,
+            message,
+            retryable: false,
+            observedAt: new Date().toISOString(),
+          } satisfies DevError
+        }
+        if (!mode || !session) return refuse('not_found', 'No such Dev session on this machine.')
+        if (worktreeId !== undefined && session.worktreeId !== worktreeId)
+          return refuse('identity_mismatch', 'The checkout does not belong to this Dev session.')
+        if (mode === 'host') return undefined
+        if (mode !== 'sandbox' || !sandboxSessions)
+          return refuse('capability_unavailable', 'This session has no port provider here.')
+        if (!worktreeId)
+          return refuse('identity_mismatch', 'Select the Sandbox checkout to inspect ports.')
+        const { sandboxId, generation, ports } = await sandboxSessions.listeningPorts(
+          sessionId,
+          worktreeId
+        )
+        const observedAt = new Date().toISOString()
+        return ports.map((port) => ({
+          id: `${sandboxId}:${generation}:${port}`,
+          scope,
+          protocol: 'tcp',
+          host: sandboxId,
+          port,
+          owner: 'unknown',
+          runtimeSessionId: sessionId,
+          generation,
+          state: 'observed',
+          observedAt,
+        }))
+      },
       ...(supervisionView ? { supervision: supervisionView } : {}),
       ...(supervisionRecords ? { supervisionRecords } : {}),
       retainedData,

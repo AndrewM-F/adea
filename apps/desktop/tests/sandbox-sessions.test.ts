@@ -124,6 +124,24 @@ async function started(options: Parameters<typeof setup>[0] = {}) {
   return made
 }
 
+test('port discovery reads only the session guest and refuses another checkout', async () => {
+  const { sessions, sbx } = await started()
+  const before = sbx.calls.length
+  await expect(sessions.listeningPorts('session-1', 'another-checkout')).rejects.toMatchObject({
+    code: 'identity_mismatch',
+  })
+  expect(sbx.calls).toHaveLength(before)
+  const inventory = await sessions.listeningPorts('session-1', WORKTREE)
+  expect(inventory).toMatchObject({
+    sandboxId: sandboxName('session-1'),
+    ports: [3000, 3001],
+  })
+  expect(inventory.generation).toBe((await sessions.status('session-1')).generation)
+  const scan = sbx.calls.find((args) => args.some((arg) => arg.includes('ss -ltnH')))
+  expect(scan?.slice(0, 2)).toEqual(['exec', sandboxName('session-1')])
+  expect(sbx.calls.some((args) => args[0] === 'port')).toBe(false)
+})
+
 describe('warm sandbox ahead of a Sandbox-default project', () => {
   test('made only for the project whose default is Sandbox, with the saved source and kits', async () => {
     const { provider } = setup()
