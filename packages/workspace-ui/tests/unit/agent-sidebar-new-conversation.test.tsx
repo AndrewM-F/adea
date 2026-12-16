@@ -75,8 +75,8 @@ test('New conversation is the one way in: no separate "Start with an Agent" row'
 test('the chevron starts a conversation with any Agent, the lead marked as the default', async () => {
   const started: (string | undefined)[] = []
   mount([RESEARCH, OCTY], started)
-  await until(() => control('New conversation with…') !== null, 'the agent menu')
-  control('New conversation with…')!.click()
+  await until(() => control('Start with another Agent') !== null, 'the agent menu')
+  control('Start with another Agent')!.click()
   await until(() => menuItems().length === 2, 'one item per Agent')
   expect(menuItems().map((item) => item.textContent)).toEqual(['OctyDefault', 'Research Bot'])
   choose(menuItems()[1]!)
@@ -87,5 +87,5 @@ test('the chevron starts a conversation with any Agent, the lead marked as the d
 test('with only one Agent there is nothing to pick, so no chevron', async () => {
   mount([OCTY], [])
   await until(() => control('New conversation') !== null, 'the New conversation button')
-  expect(control('New conversation with…')).toBeNull()
+  expect(control('Start with another Agent')).toBeNull()
 })

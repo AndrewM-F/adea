@@ -3578,9 +3578,8 @@ test('Agent profile remediation preserves the exact pin across blocked states an
     const card = page
       .getByRole('article')
       .filter({ has: page.getByRole('heading', { name: `${state} Agent`, exact: true }) })
-    // The card names the profile; the exact pin stays in its tooltip.
-    await expect(card.locator('dd').nth(1)).toHaveAttribute('title', new RegExp(profileVersion))
-    await expect(card.locator('dd').nth(1)).toHaveAttribute('title', new RegExp(profileId))
+    // The card shows no profile line; the blocked state is its warning chip, and the exact pin
+    // stays on the customization form (checked below).
     await expect(card).not.toContainText('Ready')
     await expect(card.locator('[data-slot="status-chip"][title]')).toHaveAttribute(
       'title',
