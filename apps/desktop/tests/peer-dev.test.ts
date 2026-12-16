@@ -15,7 +15,10 @@ import {
   sealAuthenticatedRelayCommand,
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
-import { formatDirectPairInvite } from '../../../packages/types/src/direct-pair'
+import {
+  DIRECT_KEYRING_PATH,
+  formatDirectPairInvite,
+} from '../../../packages/types/src/direct-pair'
 import {
   PEER_DEV_COMMAND_LIFETIME_MS,
   PEER_DEV_RELAY_SCHEMA_VERSION,
@@ -286,6 +289,58 @@ describe('Dev work on a directly paired machine', () => {
     await expect(session.dev(ask('peer.hello'))).rejects.toThrow()
     expect(c.seen).toHaveLength(0)
     expect(b.seen).toHaveLength(0)
+  })
+
+  test('uses another verified route for the next command after an ambiguous write', async () => {
+    const host = await machine(49)
+    const substitute = await machine(50)
+    const paired = await host.pairApp()
+    const other = await substitute.pairApp()
+    const primary = paired.record.addresses[0]!
+    const secondary = '127.0.0.2:4100'
+    const posts: string[] = []
+    let primaryOffline = false
+    let time = Date.now()
+    const fetchRoute = (async (input, init) => {
+      const url = new URL(String(input))
+      const route = url.host
+      if (url.pathname === DIRECT_KEYRING_PATH) {
+        if (route === primary && primaryOffline) throw new TypeError('Route offline')
+        if (route === secondary) {
+          await Bun.sleep(25)
+          return Response.json({ keyring: paired.keyring })
+        }
+        return Response.json({ keyring: route === primary ? paired.keyring : other.keyring })
+      }
+      posts.push(route)
+      if (route === secondary) url.host = primary
+      const response = await fetch(url, init)
+      if (route === primary && !primaryOffline) {
+        primaryOffline = true
+        await response.body?.cancel()
+        throw new TypeError('Reply lost after delivery')
+      }
+      return response
+    }) as typeof fetch
+    const session = await openDirectMachineSession(
+      { ...paired.record, addresses: [other.record.addresses[0]!, primary, secondary] },
+      { fetchImpl: fetchRoute, now: () => new Date(time) }
+    )
+
+    await expect(
+      session.dev(ask('dev.session.create', { projectId: 'p', repoId: 'r', worktreeId: 'w' }))
+    ).rejects.toMatchObject({ code: 'RELAY_OUTCOME_UNKNOWN', resend: undefined })
+    expect(posts).toEqual([primary])
+    expect(host.seen.map(({ request }) => request.operation)).toEqual(['dev.session.create'])
+
+    expect((await session.dev(ask('peer.hello'))).status).toBe(200)
+    expect(posts).toEqual([primary, secondary])
+    expect(substitute.seen).toHaveLength(0)
+
+    primaryOffline = false
+    time += 1_000
+    await session.keyring({ refresh: true })
+    expect(session.routes()[0]).toBe(primary)
   })
 })
 

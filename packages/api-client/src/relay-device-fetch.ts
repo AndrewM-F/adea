@@ -44,6 +44,8 @@ export type RelayDeviceOptions = Readonly<{
   runtimeNodeId: string
   /** The machine's relay device id, as its keyring entry names it. */
   deviceId: string
+  /** Attempt one POST. The caller must reconcile an ambiguous result before sending again. */
+  singleAttempt?: boolean
   /** Waits before a rate-limited call is sent again; a timer by default. */
   sleep?: (ms: number) => Promise<void>
   /** How long each sealed command stays valid; the session's default when left out. */
@@ -212,12 +214,22 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     let answer: Response
     try {
       answer = await options.post(route, sealed.envelope)
-    } catch {
+    } catch (error) {
+      if (options.singleAttempt) throw error
       throw new RelayDeviceError('RELAY_UNAVAILABLE', 0, resend)
     }
     const answered: unknown = await answer.json().catch(() => null)
     if (answer.status !== 200) {
       const code = relayCode(answered)
+      if (options.singleAttempt)
+        throw new RelayDeviceError(
+          code,
+          answer.status,
+          undefined,
+          relayRateLimited(answer.status, answered)
+            ? relayRateLimitWaitMs(answer.headers, answered, attempt)
+            : undefined
+        )
       // A rate limit is waited out, a bounded number of times and never sooner than it asks, with
       // the same sealed envelope; a wait longer than the cap is the caller's to schedule.
       if (relayRateLimited(answer.status, answered)) {
@@ -238,7 +250,12 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
       const retriable = answer.status >= 500 || code === 'RELAY_DEVICE_OFFLINE'
       throw new RelayDeviceError(code, answer.status, retriable ? resend : undefined)
     }
-    return openAnswer(sealed.open, answered, answer.status)
+    try {
+      return await openAnswer(sealed.open, answered, answer.status)
+    } catch (error) {
+      if (options.singleAttempt) throw new RelayDeviceError('RELAY_OUTCOME_UNKNOWN', answer.status)
+      throw error
+    }
   }
   return async (request: DeviceRequest): Promise<RelayDeviceAnswer> =>
     send(await sealRequest(options, request, options.lifetimeMs))

@@ -183,6 +183,10 @@ function pairFailure(error: unknown): DirectMachineError {
   }
 }
 
+function sameSession(left: DirectMachineRecord, right: DirectMachineRecord): boolean {
+  return left.signingSeed === right.signingSeed && left.addresses === right.addresses
+}
+
 function find(machines: readonly Stored[], id: string): Stored {
   const found = machines.find((machine) => machine.id === id)
   if (!found) throw new DirectMachineError('unknown_machine', 'no paired machine has that id')
@@ -265,6 +269,36 @@ export function createDirectMachines(options: {
       })
     }
     cache = [...machines]
+  }
+
+  function startSession(current: Stored): ReturnType<typeof openSession> {
+    return openSession(current.record, {
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      now,
+      onRevision: (revision) =>
+        void serial(async () => {
+          const machines = read()
+          const latest = machines.find((machine) => machine.id === current.id)
+          if (
+            !latest ||
+            !sameSession(latest.record, current.record) ||
+            latest.record.revision >= revision
+          )
+            return
+          write(replace(machines, { ...latest, record: { ...latest.record, revision } }))
+        }).catch(() => undefined),
+    })
+  }
+
+  function sessionFor(current: Stored): ReturnType<typeof openSession> {
+    const cached = devSessions.get(current.id)
+    if (cached && sameSession(current.record, cached.record)) return cached.session
+    const session = startSession(current)
+    devSessions.set(current.id, { record: current.record, session })
+    void session.catch(() => {
+      if (devSessions.get(current.id)?.session === session) devSessions.delete(current.id)
+    })
+    return session
   }
 
   /** Offers the machine just paired a code for this machine's listener; never fails the pairing. */
@@ -420,33 +454,29 @@ export function createDirectMachines(options: {
     },
 
     /** Reads the machine's signed keyring: reachable, unreachable, or revoked for good. */
-    check(id: string): Promise<DirectMachine> {
+    async check(id: string): Promise<DirectMachine> {
+      const current = find(read(), id)
+      if (current.state === 'revoked') return summary(current)
+      let state: DirectMachineState
+      try {
+        const session = await sessionFor(current)
+        await session.keyring({ refresh: true })
+        state = 'reachable'
+      } catch (error) {
+        state = error instanceof DirectPairSessionRevokedError ? 'revoked' : 'unreachable'
+      }
       return serial(async () => {
-        const current = find(read(), id)
-        let revision = current.record.revision
-        let state: DirectMachineState
-        try {
-          const session = await openSession(current.record, {
-            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-            onRevision: (next) => {
-              revision = next
-            },
-          })
-          await session.keyring()
-          state = 'reachable'
-        } catch (error) {
-          state = error instanceof DirectPairSessionRevokedError ? 'revoked' : 'unreachable'
-        }
         const machines = read()
         const latest = find(machines, id)
+        if (!sameSession(latest.record, current.record) || latest.state === 'revoked')
+          return summary(latest)
         const next: Stored = {
           ...latest,
-          // Revoked is final: a later answer never brings the session back.
-          state: latest.state === 'revoked' ? 'revoked' : state,
+          state,
           checkedAt: now().toISOString(),
-          record: { ...latest.record, revision: Math.max(latest.record.revision, revision) },
         }
         write(replace(machines, next))
+        if (state === 'revoked') devSessions.delete(id)
         return summary(next)
       })
     },
@@ -508,17 +538,7 @@ export function createDirectMachines(options: {
      * sees is kept, so an older one is never trusted again.
      */
     async session(id: string) {
-      const current = find(read(), id)
-      return openSession(current.record, {
-        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-        onRevision: (revision) =>
-          void serial(async () => {
-            const machines = read()
-            const latest = machines.find((machine) => machine.id === id)
-            if (!latest || latest.record.revision >= revision) return
-            write(replace(machines, { ...latest, record: { ...latest.record, revision } }))
-          }).catch(() => undefined),
-      })
+      return startSession(find(read(), id))
     },
 
     /**
@@ -533,23 +553,23 @@ export function createDirectMachines(options: {
         return { kind: 'refused', reason: 'revoked', code: 'DIRECT_SESSION_REVOKED' }
       if (current.direction === 'it-controls-this')
         return { kind: 'refused', reason: 'no_grant', code: 'DIRECT_ONE_WAY' }
-      let cachedSession = devSessions.get(id)
-      if (cachedSession?.record !== current.record) {
-        cachedSession = { record: current.record, session: this.session(id) }
-        devSessions.set(id, cachedSession)
-        cachedSession.session.catch(() => devSessions.delete(id))
-      }
       const markRevoked = () =>
         serial(async () => {
           const machines = read()
           const latest = machines.find((machine) => machine.id === id)
-          if (!latest || latest.state === 'revoked') return
+          if (!latest || latest.state === 'revoked' || !sameSession(current.record, latest.record))
+            return
           write(replace(machines, { ...latest, state: 'revoked', checkedAt: now().toISOString() }))
           devSessions.delete(id)
         }).catch(() => undefined)
       return slot(id, async () => {
         try {
-          const session = await cachedSession!.session
+          const latest = read().find((machine) => machine.id === id)
+          if (!latest || !sameSession(current.record, latest.record))
+            return { kind: 'refused', reason: 'no_grant', code: 'DIRECT_SESSION_CHANGED' }
+          if (latest.state === 'revoked')
+            return { kind: 'refused', reason: 'revoked', code: 'DIRECT_SESSION_REVOKED' }
+          const session = await sessionFor(latest)
           const answer = await session.dev({
             method: 'POST',
             path: PEER_DEV_REQUEST_PATH,
@@ -565,11 +585,8 @@ export function createDirectMachines(options: {
               code: 'DIRECT_SESSION_REVOKED',
             }
           }
-          if (error instanceof RelayDeviceError) {
-            const refused = peerRefusalFromRelay(error.code, error.status)
-            if (refused.code === 'RELAY_SENDER_REVOKED') await markRevoked()
-            return refused
-          }
+          if (error instanceof RelayDeviceError)
+            return peerRefusalFromRelay(error.code, error.status)
           if (error instanceof DirectPairError)
             return {
               kind: 'refused' as const,
@@ -594,6 +611,7 @@ export function createDirectMachines(options: {
         const machines = read()
         const removed = find(machines, id)
         write(machines.filter((machine) => machine.id !== id))
+        devSessions.delete(id)
         return summary(removed)
       })
     },
