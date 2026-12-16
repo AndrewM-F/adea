@@ -585,6 +585,15 @@ function infoFrom(view: CoreMachineView): MachineInfo {
   }
 }
 
+function sanitizeCoreMessage(message: string): string {
+  // Core echoes the full `--via` SSH wrapper command in errors like `hc is not installed on ...`.
+  // Strip internal askpass/ControlPath flags so user-facing errors name only the target host.
+  return message.replace(
+    /\/usr\/bin\/env\s+SSH_ASKPASS=\S+.*?\bssh\b(?:\s+-[^\s]+(?:\s+[^\s]+)?)*\s+(\S+)/g,
+    '$1'
+  )
+}
+
 function mapped(error: unknown): never {
   if (error instanceof CoreError) {
     const known: Record<string, MachineErrorCode> = {
@@ -597,7 +606,7 @@ function mapped(error: unknown): never {
       needs_update: 'needs_update',
     }
     const code = known[error.kind]
-    if (code) throw new MachineError(code, error.message)
+    if (code) throw new MachineError(code, sanitizeCoreMessage(error.message))
   }
   throw error
 }
