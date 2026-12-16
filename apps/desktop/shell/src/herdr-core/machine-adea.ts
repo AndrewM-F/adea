@@ -18,6 +18,7 @@ import {
 } from '../../../../../packages/types/src/dev-runtime'
 import { parseDirectPairInvite } from '../../../../../packages/types/src/direct-pair'
 import type { DirectMachine } from '../../../../../packages/types/src/dev-runtime'
+import { CoreError } from './connection'
 import type { Machines } from './machines'
 
 export type MachineAdeaErrorCode =
@@ -39,11 +40,14 @@ export class MachineAdeaError extends Error {
 
 // Built, not written out: the official installer, the same one the install page gives.
 const INSTALLER_URL = ['https', '//adea.dev/install.sh'].join(':')
+const WINDOWS_INSTALLER_URL = ['https', '//adea.dev/install.ps1'].join(':')
+const INSTALL_TIMEOUT_SECONDS = 600
 
-/** Prints `OS <uname -s>`, then `ADEA <path>` and `VERSION <adea --version>` when installed. */
+/** Prints platform information and the installed Adea version, when available. */
 export const CHECK_SCRIPT = `
 os=$(uname -s 2>/dev/null || echo unknown)
 printf 'OS %s\\n' "$os"
+printf 'ARCH %s\\n' "$(uname -m 2>/dev/null || true)"
 a=$(command -v adea 2>/dev/null || true)
 if [ -z "$a" ] && [ -x "$HOME/.local/bin/adea" ]; then a="$HOME/.local/bin/adea"; fi
 if [ -n "$a" ]; then
@@ -80,27 +84,98 @@ function adeaArgv(args: readonly string[]): readonly string[] {
   return ['/bin/sh', '-c', RUN_ADEA_SCRIPT, 'sh', ...args]
 }
 
+const WINDOWS_ADEA = String.raw`
+$cliHome = if ($env:ADEA_CLI_HOME) { $env:ADEA_CLI_HOME } else {
+  Join-Path $env:LOCALAPPDATA 'Programs\adea-cli'
+}
+$launcher = Join-Path $cliHome 'bin\adea.cmd'
+if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
+  $launcher = (Get-Command adea.cmd -CommandType Application -ErrorAction SilentlyContinue).Source
+}
+`
+
+const WINDOWS_CHECK = `
+Write-Output 'OS Windows'
+$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else {
+  $env:PROCESSOR_ARCHITECTURE
+}
+Write-Output "ARCH $arch"
+${WINDOWS_ADEA}
+if ($launcher) {
+  Write-Output "ADEA $launcher"
+  $version = & $launcher --version
+  if ($LASTEXITCODE -eq 0) { Write-Output "VERSION $version" }
+}
+exit 0
+`
+
+const WINDOWS_INSTALL = `
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$env:ADEA_INSTALL = 'server'
+if (-not (Test-Path (Join-Path $env:SystemRoot 'System32/tar.exe'))) {
+  throw 'Adea Server requires Windows tar.exe (Windows 10 version 1803 or later).'
+}
+$installer = (Invoke-WebRequest -UseBasicParsing -Uri '${WINDOWS_INSTALLER_URL}').Content
+& ([ScriptBlock]::Create($installer))
+`
+
+function powershellArgv(script: string): readonly string[] {
+  return [
+    'powershell.exe',
+    '-NoProfile',
+    '-NonInteractive',
+    '-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64'),
+  ]
+}
+
+function windowsAdeaArgv(args: readonly string[], hasInput: boolean): readonly string[] {
+  // Only command words, options and a validated workspace UUID reach the Windows command shim.
+  if (!args.every((arg) => /^[a-z0-9=-]+$/i.test(arg)))
+    throw new MachineAdeaError('invalid', 'unsupported Windows Adea command argument')
+  return powershellArgv(`
+${WINDOWS_ADEA}
+if (-not $launcher) { exit 127 }
+$cliArgs = @(${args.map((arg) => `'${arg}'`).join(', ')})
+${hasInput ? '[Console]::In.ReadToEnd() | ' : ''}& $launcher @cliArgs
+exit $LASTEXITCODE
+`)
+}
+
 export type MachineCheck = Readonly<{
-  os: 'linux' | 'macos' | 'other'
+  os: 'linux' | 'macos' | 'windows' | 'other'
+  arch?: string
   adea?: string
   version?: string
 }>
 
 export function parseCheck(stdout: string): MachineCheck {
   let os: MachineCheck['os'] = 'other'
+  let arch: string | undefined
   let adea: string | undefined
   let version: string | undefined
   for (const line of stdout.split('\n')) {
     if (line.startsWith('OS ')) {
       const name = line.slice(3).trim()
-      os = name === 'Linux' ? 'linux' : name === 'Darwin' ? 'macos' : 'other'
+      if (name === 'Linux') os = 'linux'
+      if (name === 'Darwin') os = 'macos'
+      if (name === 'Windows') os = 'windows'
+    } else if (line.startsWith('ARCH ')) {
+      const name = line.slice(5).trim().toLowerCase()
+      if (/^[a-z0-9_]{1,32}$/.test(name)) arch = name
     } else if (line.startsWith('ADEA ')) adea = line.slice(5).trim() || undefined
     else if (line.startsWith('VERSION ')) {
       const found = /\d+\.\d+\.\d+[0-9A-Za-z.+-]*/.exec(line.slice(8))
       version = found?.[0]
     }
   }
-  return { os, ...(adea ? { adea } : {}), ...(version ? { version } : {}) }
+  return {
+    os,
+    ...(arch ? { arch } : {}),
+    ...(adea ? { adea } : {}),
+    ...(version ? { version } : {}),
+  }
 }
 
 /** The first line of `adea pair`'s output that is a pairing invite. */
@@ -192,7 +267,16 @@ export type MachineAdea = {
   service(machine: string, action: MachineAdeaAction): Promise<MachineAdeaService>
 }
 
-const UNSUPPORTED = 'Adea is set up over SSH on Linux and macOS only. Install it there by hand.'
+const UNSUPPORTED =
+  'SSH setup requires Linux, macOS, or Windows x64 with PowerShell. Install Adea on the machine manually.'
+
+function cannotStart(error: unknown, program: string) {
+  return (
+    error instanceof CoreError &&
+    error.kind === 'spawn_failed' &&
+    error.message.startsWith(`cannot start ${program}:`)
+  )
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -207,7 +291,7 @@ export function createMachineAdea(input: {
 }): MachineAdea {
   const sleep = input.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const busy = new Set<string>()
-  const osOf = new Map<string, MachineCheck['os']>()
+  const checkByMachine = new Map<string, MachineCheck>()
 
   const exec = (machine: string, argv: readonly string[], timeoutSeconds: number, stdin?: string) =>
     input.machines.exec(machine, {
@@ -216,9 +300,21 @@ export function createMachineAdea(input: {
       ...(stdin !== undefined ? { input: stdin } : {}),
     })
 
+  const checkedCoreIds = new Map<string, string>()
   const known = async (machine: string) => {
-    if (!(await input.machines.list()).some((entry) => entry.name === machine))
+    const entry = (await input.machines.list()).find((candidate) => candidate.name === machine)
+    if (!entry) {
+      checkedCoreIds.delete(machine)
+      checkByMachine.delete(machine)
       throw new MachineAdeaError('invalid', `no SSH machine named ${machine}`)
+    }
+    const checkedCoreId = checkedCoreIds.get(machine)
+    if (entry.coreId && checkedCoreId && entry.coreId !== checkedCoreId) {
+      checkedCoreIds.delete(machine)
+      checkByMachine.delete(machine)
+      throw new MachineAdeaError('invalid', 'The SSH host changed. Verify it and reopen setup.')
+    }
+    if (entry.coreId) checkedCoreIds.set(machine, entry.coreId)
   }
 
   const connectedCoreId = async (machine: string): Promise<string | undefined> =>
@@ -227,21 +323,35 @@ export function createMachineAdea(input: {
     )?.coreId
 
   const check = async (machine: string): Promise<MachineCheck> => {
-    const result = await exec(machine, ['/bin/sh', '-c', CHECK_SCRIPT, 'sh'], 30)
-    // No POSIX shell there (a Windows machine): Adea is installed there by hand.
+    const posix = await exec(machine, ['/bin/sh', '-c', CHECK_SCRIPT, 'sh'], 20).catch(
+      (error: unknown) => {
+        if (cannotStart(error, '/bin/sh')) return undefined
+        throw error
+      }
+    )
+    const probeWindows = !posix || posix.code === 126 || posix.code === 127
+    const result = probeWindows
+      ? await exec(machine, powershellArgv(WINDOWS_CHECK), 20).catch((error: unknown) => {
+          if (cannotStart(error, 'powershell.exe'))
+            throw new MachineAdeaError('unsupported', UNSUPPORTED)
+          throw error
+        })
+      : posix
     if (result.code === 126 || result.code === 127)
       throw new MachineAdeaError('unsupported', UNSUPPORTED)
     if (result.code !== 0) throw new MachineAdeaError('failed', reasonOf(result))
     const found = parseCheck(result.stdout)
-    osOf.set(machine, found.os)
+    if (found.os === 'other' || (found.os === 'windows' && found.arch !== 'amd64'))
+      throw new MachineAdeaError('unsupported', UNSUPPORTED)
+    checkByMachine.set(machine, found)
     return found
   }
 
+  const platform = async (machine: string) => checkByMachine.get(machine) ?? (await check(machine))
+
   /** On Linux a headless machine has no keychain to answer a service: the file store is used. */
-  const storeArgs = async (machine: string): Promise<string[]> => {
-    const os = osOf.get(machine) ?? (await check(machine)).os
-    return os === 'linux' ? ['--secret-store', 'file'] : []
-  }
+  const storeArgs = async (machine: string): Promise<string[]> =>
+    (await platform(machine)).os === 'linux' ? ['--secret-store', 'file'] : []
 
   const adea = async (
     machine: string,
@@ -249,7 +359,9 @@ export function createMachineAdea(input: {
     timeoutSeconds = 60,
     stdin?: string
   ) => {
-    const result = await exec(machine, adeaArgv(args), timeoutSeconds, stdin)
+    const { os } = await platform(machine)
+    const argv = os === 'windows' ? windowsAdeaArgv(args, stdin !== undefined) : adeaArgv(args)
+    const result = await exec(machine, argv, timeoutSeconds, stdin)
     if (result.code === 127)
       throw new MachineAdeaError('not_installed', `Adea is not installed on ${machine}`)
     if (usageRefusal(result))
@@ -264,7 +376,11 @@ export function createMachineAdea(input: {
     stdin?: string
   ) => {
     const result = await adea(machine, args, timeoutSeconds, stdin)
-    if (result.code !== 0) throw new MachineAdeaError('failed', reasonOf(result))
+    if (result.code !== 0)
+      throw new MachineAdeaError(
+        'failed',
+        stdin === undefined ? reasonOf(result) : 'Adea sign-in did not finish. Start sign-in again.'
+      )
     return result
   }
 
@@ -287,14 +403,27 @@ export function createMachineAdea(input: {
   > = {
     async check({ machine }) {
       const found = await check(machine)
-      if (found.os === 'other') throw new MachineAdeaError('unsupported', UNSUPPORTED)
-      return { os: found.os, ...(found.version ? { version: found.version } : {}) }
+      return {
+        os: found.os,
+        ...(found.arch ? { arch: found.arch } : {}),
+        ...(found.version ? { version: found.version } : {}),
+      }
     },
 
     async install({ machine, install }) {
       if (install !== 'server' && install !== 'desktop')
         throw new MachineAdeaError('invalid', 'choose Adea Server or Adea Desktop')
-      const result = await exec(machine, ['/bin/sh', '-c', INSTALL_SCRIPT, 'sh', install], 900)
+      const { os } = await platform(machine)
+      if (os === 'windows' && install === 'desktop')
+        throw new MachineAdeaError(
+          'unsupported',
+          'SSH can install Adea Server on Windows. Open the Adea Desktop installer on the machine to install the app.'
+        )
+      const argv =
+        os === 'windows'
+          ? powershellArgv(WINDOWS_INSTALL)
+          : ['/bin/sh', '-c', INSTALL_SCRIPT, 'sh', install]
+      const result = await exec(machine, argv, INSTALL_TIMEOUT_SECONDS)
       if (result.timedOut) throw new MachineAdeaError('failed', 'the installer took too long')
       if (result.code !== 0) throw new MachineAdeaError('failed', reasonOf(result))
       const found = await check(machine)
@@ -341,14 +470,18 @@ export function createMachineAdea(input: {
         120
       )
       // A Linux user unit starts at boot only while the user lingers; a refusal only adds a note.
-      if (osOf.get(machine) === 'linux') {
+      const { os } = await platform(machine)
+      if (os === 'linux') {
         const linger = await exec(machine, ['loginctl', 'enable-linger'], 30).catch(() => undefined)
         if (!linger || linger.code !== 0)
           return { note: `To start at boot, run sudo loginctl enable-linger on ${machine}.` }
       }
-      return connect === 'account'
-        ? { note: `Approve ${machine} in Your machines when it asks.` }
-        : {}
+      const approval =
+        connect === 'account' ? `Approve ${machine} in Your machines when it asks.` : ''
+      const logon =
+        os === 'windows' ? 'The Windows service runs while your Windows user is signed in.' : ''
+      const note = [approval, logon].filter(Boolean).join(' ')
+      return note ? { note } : {}
     },
 
     async pair({ machine }) {

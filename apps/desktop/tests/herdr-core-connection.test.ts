@@ -133,6 +133,28 @@ describe('the frame decoder', () => {
 })
 
 describe('a framed Herdr Core connection', () => {
+  test('machine exec keeps its execution budget while ordinary calls still time out', async () => {
+    let execId: number | undefined
+    const fake = scriptedCore(({ id, method }) => {
+      if (method === 'machine.exec') execId = id
+      return new Uint8Array()
+    })
+    const conn = await connectCore({
+      transport: fake.transport,
+      pinnedVersion: pin.version,
+      requestTimeoutMs: 50,
+    })
+    const run = conn.request('machine.exec', { timeout: 600 }).catch((error: unknown) => error)
+    try {
+      await expect(conn.request('machine.list')).rejects.toMatchObject({ kind: 'timeout' })
+      expect(execId).toBeDefined()
+      fake.push(reply(execId!, { code: 0 }))
+      await expect(run).resolves.toEqual({ code: 0 })
+    } finally {
+      conn.close()
+    }
+  })
+
   test('output that follows the attach reply in the same read reaches the stream', async () => {
     const core = scriptedCore((message) =>
       joined(

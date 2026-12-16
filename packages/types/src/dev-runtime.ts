@@ -2222,8 +2222,9 @@ export type MachineAdeaAction = (typeof MACHINE_ADEA_ACTIONS)[number]
 export type MachineAdeaStep = Readonly<{
   machine: string
   step: MachineAdeaStepName
-  /** The machine's OS, from `check`; Adea is set up only on Linux and macOS over SSH. */
-  os?: 'linux' | 'macos' | 'other'
+  /** The machine's OS and architecture, from `check`. */
+  os?: 'linux' | 'macos' | 'windows' | 'other'
+  arch?: string
   /** The `adea` version there, once it is installed. */
   version?: string
   /** `signIn`: the page the person opens on this computer to approve the machine's sign-in. */
@@ -5564,14 +5565,18 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['machine', 'step'],
-      ['os', 'version', 'authorizeUrl', 'directId', 'note'],
+      ['os', 'arch', 'version', 'authorizeUrl', 'directId', 'note'],
       path
     )
     stringValue(item.machine, `${path}.machine`, 1, 32)
     if (!(MACHINE_ADEA_STEPS as readonly unknown[]).includes(item.step))
       fail(`${path}.step`, 'expected a set-up step')
-    if (item.os !== undefined && !['linux', 'macos', 'other'].includes(item.os as string))
-      fail(`${path}.os`, 'expected linux, macos or other')
+    if (
+      item.os !== undefined &&
+      !['linux', 'macos', 'windows', 'other'].includes(item.os as string)
+    )
+      fail(`${path}.os`, 'expected linux, macos, windows or other')
+    if (item.arch !== undefined) stringValue(item.arch, `${path}.arch`, 1, 32)
     if (item.version !== undefined) stringValue(item.version, `${path}.version`, 1, 64)
     if (item.authorizeUrl !== undefined) {
       stringValue(item.authorizeUrl, `${path}.authorizeUrl`, 1, 4096)

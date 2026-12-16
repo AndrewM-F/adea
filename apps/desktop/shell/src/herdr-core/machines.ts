@@ -631,6 +631,15 @@ async function installAndAdd(
   } catch {
     /* the message below says what is known */
   }
+  if (
+    failure.error?.kind === 'install_failed' &&
+    failure.error.message?.endsWith(' runs Windows')
+  ) {
+    throw new MachineError(
+      'hc_missing',
+      'Install Herdr Core on the Windows machine with its PowerShell installer, then add the SSH machine again.'
+    )
+  }
   mapped(
     new CoreError(
       failure.error?.kind ?? 'unreachable',
