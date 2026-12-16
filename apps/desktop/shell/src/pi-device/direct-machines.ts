@@ -30,6 +30,7 @@ import { openJson, sealJson } from './sealed-json'
 import { sealDirectReverseOffer, sendDirectReverseOffer } from './direct-reverse-offer'
 import { RelayDeviceError } from '@adea-ai/api-client/relay-device-fetch'
 import {
+  PEER_DEV_IN_FLIGHT_PER_PEER,
   PEER_DEV_REQUEST_PATH,
   type PeerDevRequest,
 } from '../../../../../packages/types/src/peer-dev'
@@ -58,8 +59,11 @@ import {
 } from '../../../../../packages/types/src/peer-dev-answer'
 export type { PeerDevAnswer }
 
-/** Dev requests one app keeps open to one machine at once (the listener allows eight per address). */
-const PEER_DEV_CONCURRENCY = 6
+/** Leave room for input and other control requests while output reads wait for new bytes. */
+const TERMINAL_READ_CONCURRENCY = PEER_DEV_IN_FLIGHT_PER_PEER - 1
+const INPUT_ECHO_WINDOW_MS = 250
+const INPUT_ECHO_WAIT_MS = 30
+const PEER_DEV_MAX_WAITING = 32
 
 export type DirectMachineErrorCode =
   | 'invite_invalid'
@@ -241,18 +245,79 @@ export function createDirectMachines(options: {
       connection?: () => DirectConnection
     }
   >()
-  const devSlots = new Map<string, { open: number; waiting: Array<() => void> }>()
-  const slot = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
+  type Slot = 'control' | 'output' | 'echo'
+  type Waiter = { request: PeerDevRequest; enter: (slot: Slot) => void }
+  type Slots = {
+    open: number
+    outputReads: number
+    echoRead: boolean
+    recentInput?: { terminalId: string; at: number }
+    waiting: Waiter[]
+  }
+  const devSlots = new Map<string, Slots>()
+
+  function availableSlot(state: Slots, request: PeerDevRequest): Slot | undefined {
+    if (state.open >= PEER_DEV_IN_FLIGHT_PER_PEER) return undefined
+    if (request.operation !== 'peer.terminal.read') return 'control'
+    if (state.outputReads < TERMINAL_READ_CONCURRENCY) return 'output'
+    const recent = state.recentInput
+    if (
+      !state.echoRead &&
+      recent &&
+      recent.terminalId === request.body.terminalId &&
+      performance.now() - recent.at < INPUT_ECHO_WINDOW_MS
+    )
+      return 'echo'
+    return undefined
+  }
+
+  const slot = async (
+    id: string,
+    request: PeerDevRequest,
+    run: (request: PeerDevRequest) => Promise<PeerDevAnswer>
+  ): Promise<PeerDevAnswer> => {
     let state = devSlots.get(id)
-    if (!state) devSlots.set(id, (state = { open: 0, waiting: [] }))
-    while (state.open >= PEER_DEV_CONCURRENCY)
-      await new Promise<void>((resolve) => state!.waiting.push(resolve))
-    state.open += 1
+    if (!state)
+      devSlots.set(id, (state = { open: 0, outputReads: 0, echoRead: false, waiting: [] }))
+    const slots = state
+    const available = availableSlot(slots, request)
+    if (slots.waiting.length >= PEER_DEV_MAX_WAITING && !available)
+      return { kind: 'refused', reason: 'busy', code: 'DIRECT_MACHINE_BUSY' }
+    const enter = (kind: Slot) => {
+      slots.open += 1
+      if (kind === 'output') slots.outputReads += 1
+      if (kind === 'echo') slots.echoRead = true
+      if (
+        request.operation === 'peer.terminal.write' &&
+        typeof request.body.terminalId === 'string'
+      )
+        slots.recentInput = { terminalId: request.body.terminalId, at: performance.now() }
+      return kind
+    }
+    const admission = available
+      ? enter(available)
+      : await new Promise<Slot>((resolve) =>
+          slots.waiting.push({ request, enter: (kind) => resolve(enter(kind)) })
+        )
     try {
-      return await run()
+      const wait = request.body.waitMs
+      return await run(
+        admission === 'echo' && typeof wait === 'number' && wait > INPUT_ECHO_WAIT_MS
+          ? { ...request, body: { ...request.body, waitMs: INPUT_ECHO_WAIT_MS } }
+          : request
+      )
     } finally {
-      state.open -= 1
-      state.waiting.shift()?.()
+      slots.open -= 1
+      if (admission === 'output') slots.outputReads -= 1
+      if (admission === 'echo') slots.echoRead = false
+      for (const [index, pending] of slots.waiting.entries()) {
+        const kind = availableSlot(slots, pending.request)
+        if (!kind) continue
+        slots.waiting.splice(index, 1)
+        pending.enter(kind)
+        break
+      }
+      if (slots.open === 0 && slots.waiting.length === 0) devSlots.delete(id)
     }
   }
 
@@ -614,7 +679,7 @@ export function createDirectMachines(options: {
             return
           write(replace(machines, { ...latest, state: 'revoked', checkedAt: now().toISOString() }))
         }).catch(() => undefined)
-      return slot(id, async () => {
+      return slot(id, request, async (admitted) => {
         try {
           const latest = read().find((machine) => machine.id === id)
           if (!latest || !sameSession(current.record, latest.record))
@@ -625,7 +690,7 @@ export function createDirectMachines(options: {
           const answer = await session.dev({
             method: 'POST',
             path: PEER_DEV_REQUEST_PATH,
-            body: request,
+            body: admitted,
           })
           return { kind: 'answered' as const, status: answer.status, body: answer.body }
         } catch (error) {

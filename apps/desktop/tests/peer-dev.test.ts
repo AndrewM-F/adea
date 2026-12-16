@@ -18,6 +18,7 @@ import {
 import {
   DIRECT_KEYRING_PATH,
   formatDirectPairInvite,
+  generateDirectPairCode,
 } from '../../../packages/types/src/direct-pair'
 import {
   PEER_DEV_COMMAND_LIFETIME_MS,
@@ -54,7 +55,7 @@ import {
   createPersistentReplayStore,
   PERSISTENT_REPLAY_MAX,
 } from '../shell/src/pi-device/persistent-replay'
-import { createDirectMachines } from '../shell/src/pi-device/direct-machines'
+import { createDirectMachines, type PeerDevAnswer } from '../shell/src/pi-device/direct-machines'
 import { controlGrantsPath, createControlGrantStore } from '../shell/src/pi-device/control-grants'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
@@ -1418,6 +1419,84 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
 })
 
 describe('this app’s view of the machines it controls', () => {
+  test('terminal output polls leave a slot for keystrokes on the same machine', async () => {
+    const held = Promise.withResolvers<void>()
+    const saturated = Promise.withResolvers<void>()
+    let reads = 0
+    const server = await machine(52, async ({ operation, body }) => {
+      if (operation === 'peer.terminal.read') {
+        if (body.terminalId === 'interactive-terminal') return { status: 200, body }
+        if (++reads === PEER_DEV_IN_FLIGHT_PER_PEER - 1) saturated.resolve()
+        await held.promise
+      }
+      return { status: 200, body: {} }
+    })
+    const paired = await server.pairApp()
+    const direct = createDirectMachines({
+      path: join(server.dataDir, 'fixture-paired-machines.json'),
+      key: () => Buffer.alloc(32, 7),
+      pair: async () => paired,
+      dialable: loopback,
+    })
+    const { id } = await direct.pair({
+      invite: {
+        addresses: [...paired.record.addresses],
+        code: generateDirectPairCode((length) => new Uint8Array(length)),
+      },
+      name: 'server',
+    })
+    const polls = Array.from({ length: PEER_DEV_IN_FLIGHT_PER_PEER }, (_, index) =>
+      direct.peerDev(id, {
+        v: 1,
+        operation: 'peer.terminal.read',
+        body: { terminalId: `term-${index}`, generation: 1, fromSequence: '0', waitMs: 1_500 },
+      })
+    )
+    try {
+      await saturated.promise
+      const typed = Promise.withResolvers<PeerDevAnswer | 'timed_out'>()
+      const timer = setTimeout(() => typed.resolve('timed_out'), 1_000)
+      try {
+        void direct
+          .peerDev(id, {
+            v: 1,
+            operation: 'peer.terminal.write',
+            body: { terminalId: 'interactive-terminal', generation: 1, data: 'YQ' },
+          })
+          .then(typed.resolve, typed.reject)
+        expect(await typed.promise).toMatchObject({ kind: 'answered', status: 200 })
+        const echo = Promise.withResolvers<PeerDevAnswer | 'timed_out'>()
+        const echoTimer = setTimeout(() => echo.resolve('timed_out'), 1_000)
+        try {
+          void direct
+            .peerDev(id, {
+              v: 1,
+              operation: 'peer.terminal.read',
+              body: {
+                terminalId: 'interactive-terminal',
+                generation: 1,
+                fromSequence: '0',
+                waitMs: 1_500,
+              },
+            })
+            .then(echo.resolve, echo.reject)
+          expect(await echo.promise).toMatchObject({
+            kind: 'answered',
+            body: { waitMs: 30 },
+          })
+        } finally {
+          clearTimeout(echoTimer)
+        }
+        expect(reads).toBe(PEER_DEV_IN_FLIGHT_PER_PEER - 1)
+      } finally {
+        clearTimeout(timer)
+      }
+    } finally {
+      held.resolve()
+      await Promise.all(polls)
+    }
+  })
+
   test('lists a machine by the scope it answered with, refuses one that claims this one’s', async () => {
     const b = await machine(48)
     const c = await machine(49, async (request, caller) =>
