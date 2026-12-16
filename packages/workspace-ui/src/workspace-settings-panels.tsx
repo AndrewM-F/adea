@@ -377,6 +377,8 @@ export function PairedMachinesBody(props: {
   client?: AgentHqApiClient
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
+  /** A local client-only workspace has just its Direct directory. */
+  accountInventory?: boolean
   /** Draws these machines in the Your machines table (runtime-nodes-pane.tsx `frame`). */
   frame?: (parts: RuntimeNodeRows) => JSX.Element
   thisNodeId?: string
@@ -384,7 +386,8 @@ export function PairedMachinesBody(props: {
   pageLinks?: (machineId: string, title: string) => JSX.Element
 }) {
   const relay = () => props.services?.relayApprovals
-  const client = () => props.client ?? props.services?.client
+  const client = () =>
+    props.accountInventory === false ? undefined : (props.client ?? props.services?.client)
   return (
     <Loading fallback={<LoadingIndicator label="Loading machines" />}>
       {/* The account's machines reach the directory (and their pages) over the connected machine. */}
@@ -400,7 +403,7 @@ export function PairedMachinesBody(props: {
         )}
       </Show>
       <RuntimeNodesPane
-        client={props.client ?? props.services?.client}
+        client={client()}
         nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
         pendingEnrollment={relay()?.pendingEnrollment}
         retryEnrollment={relay()?.retryEnrollment}

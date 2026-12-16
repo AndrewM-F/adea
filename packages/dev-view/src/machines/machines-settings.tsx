@@ -51,7 +51,12 @@ export function MachinesSettings(props: {
 }) {
   const unavailable = () =>
     props.frame ? (
-      props.frame({ action: undefined, rows: unavailableRows(), Section: MachinesSection })
+      props.frame({
+        action: undefined,
+        rows: unavailableRows(),
+        Section: MachinesSection,
+        clientOnly: () => false,
+      })
     ) : (
       <MachinesSection>{unavailableRows()}</MachinesSection>
     )

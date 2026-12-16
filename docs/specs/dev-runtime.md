@@ -229,7 +229,9 @@ Remote is a location, not a mode. The shared contract is
   uses that action from the local machine list to offer only outbound Direct
   pairing during a client-only launch. It keeps nearby discovery and invites
   available without reading SSH roots or account peers. A pending access list does not
-  hold the Add machine controls. Forwarded SSH and account-relay execution are unavailable
+  hold the Add machine controls. For a signed-out or device-local desktop workspace,
+  the Machines page reads the local Direct directory without querying account inventory.
+  Forwarded SSH and account-relay execution are unavailable
   in this mode.
 - If the macOS Keychain times out reading or creating the shared device seed,
   later seed-dependent requests keep the same typed refusal for 30 seconds.

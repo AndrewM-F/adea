@@ -1,5 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
-import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { AgentHqApiClient } from '@adea-ai/api-client'
+import type { DevCommand } from '@adea-ai/types/dev-runtime'
+import { RESTART_DESKTOP_IN_FULL_MODE } from '@adea-ai/types/dev-runtime-errors'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -7,6 +9,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { AgentHqQueryProvider } = await import('@adea-ai/data/provider')
+const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 const { default: RuntimeNodesPane } = await import('../../src/runtime-nodes-pane')
 const { until } = await import('./until')
 const { recordedTitles } = await import('./toast-recorder')
@@ -14,6 +17,99 @@ const { recordedTitles } = await import('./toast-recorder')
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
+
+const pairingMethods = () => document.querySelector('[aria-label="Ways to add a machine"]')
+
+test.each([
+  ['device-local guest', false, false, false],
+  ['signed-out guest in a hosted workspace', false, true, false],
+  ['signed-in desktop in a device-local workspace', true, false, false],
+  ['signed-in desktop in a hosted workspace', true, true, true],
+] as const)(
+  'client-only machine settings for %s',
+  async (_label, authenticated, hosted, readsInventory) => {
+    const requests: string[] = []
+    const client = new AgentHqApiClient({
+      baseUrl: 'https://adea.test/api',
+      fetchImpl: async (input) => {
+        requests.push(String(input))
+        return Response.json({ code: 'unavailable' }, { status: 503 })
+      },
+    })
+    const scope = { accountId: 'guest', workspaceId: 'local-home', runtimeNodeId: 'local-node' }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => (
+        <AgentHqQueryProvider>
+          <WorkspaceSettingsPanel
+            section="machines"
+            accountAuthenticated={authenticated}
+            hosted={hosted}
+            accountLabel="Guest"
+            agents={[]}
+            busy={false}
+            client={client}
+            onClose={() => {}}
+            onSelectSection={() => {}}
+            onOpenAgents={() => {}}
+            onSignIn={() => {}}
+            onSignOut={() => {}}
+            workspace={{ id: scope.workspaceId, name: 'Home' } as never}
+            services={{
+              app: { name: 'Adea', platform: 'desktop' },
+              client,
+              devRuntime: {
+                ready: Promise.resolve(),
+                state: () => ({ status: 'ready' }),
+                preferenceScope: () => scope,
+                execute: async (command: DevCommand) => ({
+                  schemaVersion: 1,
+                  operation: command.operation,
+                  requestId: command.requestId,
+                  ...(command.operation === 'dev.machine.list'
+                    ? {
+                        ok: false,
+                        error: {
+                          code: 'capability_unavailable',
+                          retryable: false,
+                          message: 'Client-only mode',
+                          remediation: { action: RESTART_DESKTOP_IN_FULL_MODE },
+                        },
+                      }
+                    : { ok: true, value: { items: [] } }),
+                }),
+              } as never,
+            }}
+          />
+        </AgentHqQueryProvider>
+      ),
+      root
+    )
+    try {
+      const addMachine = () =>
+        [...root.querySelectorAll('button')].find(
+          (button) => button.textContent?.trim() === 'Add machine'
+        )
+      await until(() => Boolean(addMachine()), 'Add machine', 3_000)
+      addMachine()!.click()
+      await until(
+        () => pairingMethods()?.textContent?.includes('Direct pair') === true,
+        'Direct pairing',
+        3_000
+      )
+      expect(pairingMethods()?.textContent).not.toContain('Adea Connect')
+      if (readsInventory) {
+        expect(requests.some((request) => request.endsWith('/runtime-nodes'))).toBe(true)
+      } else {
+        expect(requests).toEqual([])
+      }
+    } finally {
+      dispose()
+      root.remove()
+    }
+  }
+)
 
 test('Machines shows only the active workspace’s unexpired approval code', async () => {
   const client = {
