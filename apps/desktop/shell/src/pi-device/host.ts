@@ -1247,7 +1247,11 @@ export function startPiHost(
     if (inspection.status === 'unavailable') {
       // Named in the host's log: a listing that always fails keeps the host from ever starting.
       notReadyReason = `PI_HOST_STORE_INSPECTION_UNAVAILABLE: ${inspection.reason}`
-      errorLog(`${notReadyReason}; retrying`)
+      const remediation =
+        inspection.reason === 'lsof_unavailable'
+          ? '; check that lsof is installed and available on the service PATH'
+          : ''
+      errorLog(`${notReadyReason}${remediation}; retrying`)
       holdOrRetry()
       return
     }
