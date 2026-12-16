@@ -812,6 +812,8 @@ type HarnessRun = {
   nativeConversationId?: string
   /** The run whose conversation this run resumed (launchHarness `resumeFromHarnessRunId`). */
   resumedFrom?: string
+  /** The isolated provider account it launched under (launchHarness `providerProfileId`). */
+  providerProfileId?: string
   state: HarnessRunState
   generation: number
   startedAt?: string
@@ -5509,6 +5511,39 @@ own scope, `channel_unauthorized` otherwise).
   "{machine} · Approve on {machine}". Opening a session shows its terminals in a pane titled "{session} on {machine}". New session
   on such a row starts the session on the machine in the project's main checkout and opens its
   first terminal there. A `view` grant shows the terminals read-only.
+- **Remote control of a session (adea#407).** The same route carries the control half of a
+  session, for another machine's window and for the web and phone companion (`/dev`,
+  `apps/web/src/lib/remote-dev.ts`). `dev.harness.runs` (read tier, filtered by machine like the
+  other lists) returns each run's `pendingApprovals` from the host's live approval authority.
+  `dev.session.answerHarnessApproval` and `dev.session.followUps` (operate tier) run through that
+  authority and the session's follow-up queue unchanged. The answer must name the session, its
+  generation, the run, the request and the effect digest it read. A follow-up must name the
+  session generation and the queue version it read, and delivery is the queue's own one-at-a-time
+  `deliver`. A moved session is `stale_generation` and a moved queue is `stale_version`, and
+  neither is replayed. A new session is `dev.session.create` in a ready checkout, then
+  `dev.session.launchDefault` with the machine's default harness in a terminal, fenced on the
+  generation the create returned. The machine refuses three things even under a `full` grant.
+  Octy's grant (`octy:{workspace}`) may not answer a permission prompt, because a person answers
+  those. A follow-up may not carry `attachmentIds`, because attachments are uploads on the
+  machine itself. A grant that was revoked or narrowed to `view` refuses the next request before
+  the Dev Runtime sees it.
+- A request may carry an `idempotencyKey` of 1–96 printable ASCII characters, which a follow-up
+  change needs. The machine prefixes it with a digest of the grant's peer id
+  (`peerIdempotencyKey`) before the Dev Runtime sees it, so one sender can never replay or collide
+  with another sender's change. The window's peer router passes the key of its own command through
+  when it fits, and leaves it out when it does not.
+- On `/dev`, a full grant shows **New session** for each online machine. Each session's sheet
+  shows the prompts it waits on with **Approve** and **Deny**, and its follow-up queue with
+  **Send**/**Queue**, **Send next** and **Remove**. When the machine cannot confirm a delivery, the
+  sheet says so and never resends it. A `view` grant reads the prompts and nothing else. A link
+  `/dev?workspace={id}&machine=account:{runtime node id}&session={id}` opens that session's sheet
+  when its machine lists the session to this browser. Any other query opens nothing, and a session
+  that is not listed shows "That session is not here". The address bar follows the open sheet.
+  **Alert me when a session needs me** asks for the browser's notification permission and keeps
+  the choice in this browser only. While it is on, a hidden page reads every minute. When a session
+  newly needs the person, it shows a notification with that session's link: "{session} on
+  {machine} needs you", never the agent's words. The first read only remembers what already
+  waits. There is no server push yet: a closed page alerts nobody.
 
 #### Approved roots
 
@@ -6640,6 +6675,56 @@ never for a provider that ran and refused or failed (`unavailable`,
 `spawn_failed`, `timeout`): telling someone their runtime is gone when a
 package manager just failed is a wrong diagnosis, so those keep what the
 runtime said. An untyped failure is not evidence of a disconnect either.
+
+## Provider accounts (adea#403)
+
+A harness whose own CLI keeps its subscription sign-in in a folder it can be
+pointed at can run under a separate account on this machine. Each account is
+a **provider profile**: a config home ADEA owns at
+`<data>/provider-profiles/<uuid>/` (0700), listed in
+`<data>/provider-profiles/profiles.json` (0600, atomic, `schemaVersion: 1`;
+an unreadable store fails closed `corrupt_state`), at most 16. Families are
+capability-gated: `claude-code` (`CLAUDE_CONFIG_DIR`; sign-in in
+`.credentials.json`, or on macOS the Keychain item
+`Claude Code-credentials-<first 8 hex of sha256(home)>`; account in
+`.claude.json` `oauthAccount`) and `codex` (`CODEX_HOME`, created with
+`cli_auth_credentials_store = "file"` so the sign-in stays in `auth.json`).
+Any other family refuses `capability_unavailable`.
+
+- **Sign in / remove.** Sign in runs the tool's own flow with only that home
+  in its environment (`claude auth login`, `codex login`; API-key variables
+  removed). Remove refuses `invalid_state` while an active run launched under
+  the profile, then runs the tool's own sign-out in that home (`claude auth
+  logout`, `codex logout`) and deletes the home. The machine's own sign-in
+  (system default) is never read for a profile, copied, refreshed or rewritten;
+  a profile never leaves the machine.
+- **Identity.** Two sign-ins are the same account only when the provider's ids
+  match: Claude `oauthAccount.accountUuid` + `organizationUuid`, Codex id-token
+  `chatgpt_user_id` (else `sub`) + `chatgpt_account_id`. The account key is
+  `sha256("adea.provider-account.v1\n<family>\n<org>\n<user>")[0..32]`, equal
+  on every machine; a display name or email is never used. Unreadable ids are
+  `unverified` and match nothing.
+- **Launch.** `dev.session.launchHarness` takes `providerProfileId`
+  (UUID). The host resolves it through `providerProfileEnv` before anything
+  starts: `not_found` (unknown), `identity_mismatch` (another family),
+  `auth_required` (signed out). Only a terminal launch can carry it
+  (`capability_unavailable` otherwise: the structured lane would run on the
+  system sign-in). The home reaches that terminal child, the native-config
+  probe and folder trust only; the run and `run.created` record the profile
+  id, never the path. `dev.session.resumeHarness` keeps the prior run's
+  profile. A workspace-bound API key and a profile together refuse
+  `invalid_state` (one payer per launch).
+- **Usage limits.** Each signed-in profile is read like the system sign-in
+  (its own token, its own session logs; never refreshed by ADEA) and listed as
+  its own row with `profileId`, `profileLabel`, `identity`, `accountKey`,
+  `basis` (`provider` | `session_log`) and `fetchedAt`. A row whose verified
+  key an earlier row already shows carries `sameAccountAs`; Home counts it
+  once. A macOS Keychain profile waits for Connect, as the system one does.
+- **Client.** Settings › Machines › Providers › Accounts lists, adds, signs in
+  and removes profiles (`provider_profiles_*` desktop commands; strict
+  decoders in `apps/web/src/lib/desktop-provider-profiles.ts`). The New Thread
+  page offers "Account" (System sign-in, or a signed-in profile of the chosen
+  harness) for a terminal launch.
 
 ## Worktree lifecycle
 
@@ -7964,7 +8049,10 @@ before anything starts: `not_found`/`identity_mismatch` for a run that is not
 this session's, `invalid_state` while that run or any run is active, while its
 terminal still runs, or while a structured connection is open, and
 `capability_unavailable` when the family cannot reopen a conversation over
-that transport or the earlier run recorded no conversation id.
+that transport or the earlier run recorded no conversation id. A conversation
+reopens only under the provider account it ran under: the launch must name the
+earlier run's `providerProfileId` (or none, for the system sign-in), else
+`invalid_state` (see Provider accounts).
 
 Dev view chat uses it in two places. Start again, or a message sent after the
 harness ended, relaunches with the ended run's id (`relaunch`). Continue in

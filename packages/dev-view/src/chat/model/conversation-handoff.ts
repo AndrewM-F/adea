@@ -258,13 +258,15 @@ export async function handoffStructuredRunToTerminal(
   }
 }
 
-/** The same installation, profile, model and level as `run`. */
+/** The same installation, profile, model, level and provider account as `run`. */
 const sameHarness = (run: HarnessRun): ConversationLaunchInput => ({
   harnessInstallationId: run.installationId,
   agentProfileId: run.agentProfile.id,
   agentProfileVersion: run.agentProfile.version,
   ...(run.modelId !== undefined ? { modelId: run.modelId } : { harnessDefaultModel: true }),
   ...(run.effort !== undefined ? { effort: run.effort } : {}),
+  // The conversation stays with the account it ran under; the host refuses any other.
+  ...(run.providerProfileId !== undefined ? { providerProfileId: run.providerProfileId } : {}),
 })
 
 const readRuns = async (

@@ -20,6 +20,7 @@ import { devOperationDecoders } from '../../../../../../packages/types/src/dev-r
 import { unwrapPeerAnswer } from '../../../../../../packages/types/src/peer-dev-answer'
 import {
   isPeerDevOperation,
+  PEER_IDEMPOTENCY_KEY,
   parsePeerHello,
   parsePeerResource,
   type PeerDevRequest,
@@ -234,6 +235,11 @@ export function registerPeerRuntime(input: {
         operation,
         body: body.body as Record<string, unknown>,
         ...(resource ? { resource } : {}),
+        // The window's key for a change it may send again; the machine scopes it to this app.
+        ...(command.idempotencyKey !== undefined &&
+        PEER_IDEMPOTENCY_KEY.test(command.idempotencyKey)
+          ? { idempotencyKey: command.idempotencyKey }
+          : {}),
       })
     },
   }

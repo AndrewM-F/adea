@@ -732,3 +732,42 @@ async function readPullRequests(
   for (const pr of prs) targets.set(pr.id, { kind: 'url', url: pr.url })
   return { state: 'connected', rows: homePullRequestRows(prs, viewers) }
 }
+
+/**
+ * The projects on this machine and the forge repositories bound to them, for a prompt link
+ * (adea#398) to name its project from. Read from this window's own authorized registry; nothing
+ * is fetched from the forge and no repository is cloned or scanned.
+ */
+export async function readPromptLinkProjects(runtime: DevRuntimeService): Promise<
+  readonly Readonly<{
+    projectId: string
+    name: string
+    provider: 'github' | 'gitlab' | 'other'
+    host: string
+    ownerPath: string
+  }>[]
+> {
+  const scope = runtime.preferenceScope?.()
+  if (!scope || runtime.state().status !== 'ready') return []
+  const scm = createScmClient(runtime, scope)
+  const [projects, repos] = await Promise.all([scm.projects(), scm.repos()])
+  const names = homeProjectNames(projects, repos)
+  const byId = new Map(repos.map((repo) => [repo.id, repo]))
+  return projects.flatMap((project) =>
+    project.lifecycle === 'archived'
+      ? []
+      : project.repoIds.flatMap((repoId) => {
+          const remote = byId.get(repoId)?.remote
+          if (!remote) return []
+          return [
+            {
+              projectId: project.id,
+              name: names.get(project.id) ?? remote.ownerPath,
+              provider: remote.provider,
+              host: remote.host,
+              ownerPath: remote.ownerPath,
+            },
+          ]
+        })
+  )
+}

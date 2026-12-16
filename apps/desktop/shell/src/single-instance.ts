@@ -23,8 +23,13 @@ const ACTIVATE = 'adea-activate\n'
 /** A later launch that carries a URL the OS opened (the sign-in callback) sends it after this. */
 export const OPEN_URL_PREFIX = 'adea-open-url '
 const ACTIVATED = 'activated\n'
-/** The longest request: the open-url prefix, a callback URL (2048 at most) and its newline. */
-const MAX_REQUEST_LENGTH = OPEN_URL_PREFIX.length + 2048 + 1
+/**
+ * The longest URL handed over: a sign-in callback is well under 2 KiB, a prompt link (adea#398)
+ * carries up to 8 KiB of payload after `adea://prompt/v1/`.
+ */
+export const OPEN_URL_MAX_LENGTH = 8256
+/** The longest request: the open-url prefix, a URL and its newline. */
+const MAX_REQUEST_LENGTH = OPEN_URL_PREFIX.length + OPEN_URL_MAX_LENGTH + 1
 /** Linux's `sun_path` holds 108 bytes, its terminator included. */
 const MAX_SOCKET_PATH_BYTES = 107
 const DEFAULT_TIMEOUT_MS = 1500
@@ -70,7 +75,7 @@ export function activateRunningInstance(
   openUrl?: string
 ): Promise<boolean> {
   const request =
-    openUrl && !/[\r\n]/.test(openUrl) && openUrl.length <= 2048
+    openUrl && !/[\r\n]/.test(openUrl) && openUrl.length <= OPEN_URL_MAX_LENGTH
       ? `${OPEN_URL_PREFIX}${openUrl}\n`
       : ACTIVATE
   return new Promise((resolve) => {

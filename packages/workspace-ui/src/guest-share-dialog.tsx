@@ -1,0 +1,497 @@
+// Share a conversation with a guest (adea#409): the owner picks recent messages, sees exactly what
+// the guest will see, picks how long the link lives and whether the guest may suggest a reply. The
+// guest never joins the workspace, never sends to an agent and sees nothing but this snapshot. The
+// same dialog lists the owner's links with when they were opened, revokes them, and shows the
+// guest's suggestions, which become a draft only when the owner says so.
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { ApiGuestShare, GuestShareLifetime } from '@adea-ai/api-client/guest-shares'
+import type { AgentSummary, OpenedMessage } from '@adea-ai/types'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Callout } from '@adea-ai/ui/components/ui/callout'
+import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { FormField } from '@adea-ai/ui/components/ui/field'
+import { Input } from '@adea-ai/ui/components/ui/input'
+import {
+  ItemDescription,
+  ItemGroup,
+  ItemGroupEntry,
+  ItemTitle,
+} from '@adea-ai/ui/components/ui/item'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
+import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
+import { toast } from '@adea-ai/ui/components/ui/toast'
+import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
+import { Text } from '@adea-ai/ui/components/ui/typography'
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
+
+import {
+  createGuestShare,
+  decideGuestSuggestion,
+  guestShareKeys,
+  guestShareState,
+  guestSnapshot,
+  type GuestSuggestion,
+  isLiveGuestShare,
+  listGuestShares,
+  readGuestSuggestions,
+  revokeGuestShare,
+  shareableMessages,
+} from './guest-share-model'
+
+const LIFETIMES: readonly Readonly<{ value: GuestShareLifetime; label: string }>[] = [
+  { value: '1h', label: '1 hour' },
+  { value: '24h', label: '24 hours' },
+  { value: '7d', label: '7 days' },
+]
+/** How many of the latest messages start chosen. */
+const CHOSEN_AT_START = 10
+
+const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const at = (iso: string) => when.format(new Date(iso))
+
+export type GuestShareDialogProps = {
+  client: Pick<AgentHqApiClient, 'relayJson'>
+  workspaceId: string
+  channelId: string
+  title: string
+  messages: readonly OpenedMessage[]
+  agents: ReadonlyMap<string, AgentSummary>
+  currentUserId?: string
+  /** The web origin the guest opens the link on. */
+  linkOrigin: string
+  /** Puts a suggestion the owner chose into this conversation's composer, unsent. */
+  onUseSuggestion: (text: string) => void
+  onClose: () => void
+}
+
+export function GuestShareDialog(props: GuestShareDialogProps) {
+  const keys = guestShareKeys()
+  const [step, setStep] = createSignal<'list' | 'compose' | 'created'>('list')
+  const [shares, setShares] = createSignal<readonly ApiGuestShare[] | 'off' | 'failed'>()
+  const [busy, setBusy] = createSignal(false)
+  const [link, setLink] = createSignal('')
+  const [sharedBy, setSharedBy] = createSignal('')
+  const [lifetime, setLifetime] = createSignal<GuestShareLifetime>('24h')
+  const [allowFeedback, setAllowFeedback] = createSignal(false)
+  const shareable = createMemo(() =>
+    shareableMessages(props.messages, props.agents, props.currentUserId, sharedBy().trim() || 'Me')
+  )
+  const [chosen, setChosen] = createSignal<ReadonlySet<string>>(new Set())
+  const chosenMessages = createMemo(() => shareable().filter(({ id }) => chosen().has(id)))
+
+  const load = async () => {
+    try {
+      const read = await listGuestShares(props.client, props.workspaceId, props.channelId)
+      if (read !== 'off')
+        keys.keepOnly(read.filter((share) => isLiveGuestShare(share)).map(({ id }) => id))
+      setShares(read)
+    } catch {
+      setShares('failed')
+    }
+  }
+  onSettled(() => {
+    void load()
+  })
+
+  const compose = () => {
+    setChosen(
+      new Set(
+        shareable()
+          .slice(-CHOSEN_AT_START)
+          .map(({ id }) => id)
+      )
+    )
+    setStep('compose')
+  }
+  const toggle = (id: string) => {
+    const next = new Set(chosen())
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setChosen(next)
+  }
+  const create = async () => {
+    if (!chosenMessages().length || !sharedBy().trim()) return
+    setBusy(true)
+    try {
+      const created = await createGuestShare(props.client, {
+        workspaceId: props.workspaceId,
+        channelId: props.channelId,
+        origin: props.linkOrigin,
+        snapshot: guestSnapshot(props.title, sharedBy().trim(), chosenMessages()),
+        lifetime: lifetime(),
+        allowFeedback: allowFeedback(),
+        keys,
+      })
+      setLink(created.link)
+      setStep('created')
+      void load()
+    } catch {
+      toast.error('The guest link could not be made. Try again.', { persistent: false })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link())
+      toast.success('Guest link copied', {
+        description: 'Send it to one person. It opens in the first browser that uses it.',
+      })
+    } catch {
+      toast.error('The link could not be copied.', { persistent: false })
+    }
+  }
+  const revoke = async (shareId: string) => {
+    setBusy(true)
+    try {
+      await revokeGuestShare(props.client, props.workspaceId, shareId)
+      toast.success('Guest link revoked', {
+        description: 'It stops working now. Anything the guest already copied stays with them.',
+      })
+      await load()
+    } catch {
+      toast.error('The link could not be revoked. Try again.', { persistent: false })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <ModalDialog
+      open
+      size="fit"
+      title={
+        step() === 'compose'
+          ? 'Share with a guest'
+          : step() === 'created'
+            ? 'Guest link ready'
+            : 'Guest links'
+      }
+      onClose={() => props.onClose()}
+      footer={
+        <div class="flex flex-wrap justify-end gap-2">
+          <Switch>
+            <Match when={step() === 'compose'}>
+              <Button type="button" variant="ghost" onClick={() => setStep('list')}>
+                Back
+              </Button>
+              <Button
+                type="button"
+                disabled={busy() || !chosenMessages().length || !sharedBy().trim()}
+                onClick={() => void create()}
+              >
+                <Show when={busy()}>
+                  <Spinner size="inline" label={false} />
+                </Show>
+                Make link
+              </Button>
+            </Match>
+            <Match when={step() === 'created'}>
+              <Button type="button" variant="ghost" onClick={() => setStep('list')}>
+                Done
+              </Button>
+              <Button type="button" onClick={() => void copy()}>
+                Copy link
+              </Button>
+            </Match>
+            <Match when={step() === 'list'}>
+              <Button type="button" variant="ghost" onClick={() => props.onClose()}>
+                Close
+              </Button>
+              <Show when={Array.isArray(shares())}>
+                <Button type="button" disabled={!shareable().length} onClick={compose}>
+                  New guest link
+                </Button>
+              </Show>
+            </Match>
+          </Switch>
+        </div>
+      }
+    >
+      <Switch>
+        <Match when={step() === 'compose'}>
+          <div class="flex flex-col gap-4 text-sm" data-guest-share-compose="">
+            <Text tone="muted">
+              The guest sees only the messages you pick, as they are now. They can’t see the rest of
+              this conversation, your workspace, files or machines, and can’t message anyone.
+            </Text>
+            <FormField label="Your name, as the guest sees it">
+              <Input
+                name="guest-share-shared-by"
+                maxlength={120}
+                value={sharedBy()}
+                placeholder="For example: Sam"
+                onInput={(event) => setSharedBy(event.currentTarget.value)}
+              />
+            </FormField>
+            <div class="flex flex-col gap-2">
+              <Text variant="label">Messages to show</Text>
+              <div class="flex max-h-64 flex-col gap-2 overflow-y-auto">
+                <For each={shareable()}>
+                  {(message) => (
+                    <Checkbox
+                      checked={chosen().has(message.id)}
+                      onChange={() => toggle(message.id)}
+                      label={`${message.author} · ${at(message.at)}`}
+                      description={
+                        message.text.length > 160 ? `${message.text.slice(0, 160)}…` : message.text
+                      }
+                    />
+                  )}
+                </For>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <Text variant="label">Link works for</Text>
+              <ToggleGroup
+                aria-label="How long the link works"
+                value={lifetime()}
+                onChange={(value: string | null) =>
+                  value && setLifetime(value as GuestShareLifetime)
+                }
+              >
+                <For each={LIFETIMES}>
+                  {(option) => (
+                    <ToggleGroupItem value={option.value} variant="outline" size="sm">
+                      {option.label}
+                    </ToggleGroupItem>
+                  )}
+                </For>
+              </ToggleGroup>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex flex-col">
+                <Text variant="label">Let the guest suggest a reply</Text>
+                <Text variant="caption" tone="muted">
+                  Suggestions wait for you. Nothing reaches the conversation unless you use it.
+                </Text>
+              </div>
+              <Toggle
+                checked={allowFeedback()}
+                onChange={(checked: boolean) => setAllowFeedback(checked)}
+                aria-label="Let the guest suggest a reply"
+                children={false}
+              />
+            </div>
+            <div class="flex flex-col gap-2" data-guest-share-preview="">
+              <Text variant="label">What the guest sees</Text>
+              <div class="border-border flex max-h-64 flex-col gap-3 overflow-y-auto rounded-md border p-3">
+                <Text variant="overline" as="p">
+                  {props.title}
+                </Text>
+                <Show
+                  when={chosenMessages().length}
+                  fallback={<Text tone="muted">Pick at least one message.</Text>}
+                >
+                  <For each={chosenMessages()}>
+                    {(message) => (
+                      <div class="flex flex-col gap-0.5">
+                        <Text variant="label">{message.author}</Text>
+                        <p class="whitespace-pre-wrap break-words">{message.text}</p>
+                      </div>
+                    )}
+                  </For>
+                </Show>
+              </div>
+            </div>
+          </div>
+        </Match>
+        <Match when={step() === 'created'}>
+          <div class="flex flex-col gap-3 text-sm" data-guest-share-created="">
+            <Callout>
+              Copy the link now. ADEA can’t show it again: the relay keeps only a scrambled copy it
+              can’t read.
+            </Callout>
+            <Input readonly aria-label="Guest link" value={link()} />
+            <Text tone="muted">
+              The link opens in the first browser that uses it and nowhere else. Revoke it any time
+              from Guest links. What the guest already read or copied can’t be taken back.
+            </Text>
+          </div>
+        </Match>
+        <Match when={step() === 'list'}>
+          <Switch>
+            <Match when={shares() === undefined}>
+              <div class="flex justify-center p-4">
+                <Spinner label="Loading guest links" />
+              </div>
+            </Match>
+            <Match when={shares() === 'off'}>
+              <Text tone="muted">Guest links aren’t turned on for this ADEA.</Text>
+            </Match>
+            <Match when={shares() === 'failed'}>
+              <Text tone="muted">Guest links could not be loaded. Close and try again.</Text>
+            </Match>
+            <Match
+              when={Array.isArray(shares()) ? (shares() as readonly ApiGuestShare[]) : undefined}
+            >
+              {(list) => (
+                <Show
+                  when={list().length}
+                  fallback={
+                    <Text tone="muted">
+                      No guest links yet. A guest link shows someone outside the workspace a few
+                      messages you pick, read-only, for up to 7 days.
+                    </Text>
+                  }
+                >
+                  <ItemGroup>
+                    <For each={list()}>
+                      {(share) => (
+                        <GuestShareRow
+                          share={share}
+                          busy={busy()}
+                          client={props.client}
+                          workspaceId={props.workspaceId}
+                          shareKey={keys.get(share.id)}
+                          onRevoke={() => void revoke(share.id)}
+                          onUseSuggestion={(text) => {
+                            props.onUseSuggestion(text)
+                            props.onClose()
+                          }}
+                        />
+                      )}
+                    </For>
+                  </ItemGroup>
+                </Show>
+              )}
+            </Match>
+          </Switch>
+        </Match>
+      </Switch>
+    </ModalDialog>
+  )
+}
+
+function GuestShareRow(props: {
+  share: ApiGuestShare
+  busy: boolean
+  client: Pick<AgentHqApiClient, 'relayJson'>
+  workspaceId: string
+  shareKey: string | undefined
+  onRevoke: () => void
+  onUseSuggestion: (text: string) => void
+}) {
+  const live = () => isLiveGuestShare(props.share)
+  const [suggestions, setSuggestions] = createSignal<readonly GuestSuggestion[]>()
+  const [failed, setFailed] = createSignal(false)
+  const showSuggestions = async () => {
+    setFailed(false)
+    try {
+      setSuggestions(
+        await readGuestSuggestions(props.client, props.workspaceId, props.share.id, props.shareKey)
+      )
+    } catch {
+      setFailed(true)
+    }
+  }
+  const decide = async (suggestion: GuestSuggestion, decision: 'used' | 'dismissed') => {
+    try {
+      await decideGuestSuggestion(props.client, props.workspaceId, suggestion.id, decision)
+      setSuggestions((list) => list?.filter(({ id }) => id !== suggestion.id))
+      if (decision === 'used' && suggestion.text) props.onUseSuggestion(suggestion.text)
+    } catch {
+      toast.error('That suggestion could not be updated. Try again.', { persistent: false })
+    }
+  }
+  return (
+    <ItemGroupEntry
+      variant="outline"
+      data-guest-share-id={props.share.id}
+      trailing={
+        <div class="flex items-center gap-2">
+          <StatusChip
+            tone={live() ? (props.share.firstOpenedAt ? 'success' : 'info') : 'neutral'}
+            label={guestShareState(props.share)}
+          />
+          <Show when={live() && props.share.allowFeedback && suggestions() === undefined}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void showSuggestions()}
+            >
+              Suggestions
+            </Button>
+          </Show>
+          <Show when={live()}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={props.busy}
+              onClick={() => props.onRevoke()}
+            >
+              Revoke
+            </Button>
+          </Show>
+        </div>
+      }
+    >
+      <ItemTitle>Made {at(props.share.createdAt)}</ItemTitle>
+      <ItemDescription>
+        {props.share.revokedAt
+          ? `Revoked ${at(props.share.revokedAt)}`
+          : `${live() ? 'Works until' : 'Ended'} ${at(props.share.expiresAt)}`}
+        {props.share.lastOpenedAt ? ` · Last opened ${at(props.share.lastOpenedAt)}` : ''}
+      </ItemDescription>
+      <Show when={failed()}>
+        <Text variant="caption" tone="muted">
+          Suggestions could not be loaded.
+        </Text>
+      </Show>
+      <Show when={suggestions()}>
+        {(list) => (
+          <div class="flex flex-col gap-2 pt-2">
+            <Show
+              when={list().length}
+              fallback={
+                <Text variant="caption" tone="muted">
+                  No suggestions waiting.
+                </Text>
+              }
+            >
+              <For each={list()}>
+                {(suggestion) => (
+                  <div class="border-border flex flex-col gap-2 rounded-md border p-2">
+                    <Show
+                      when={suggestion.text}
+                      fallback={
+                        <Text variant="caption" tone="muted">
+                          This suggestion can only be read on the device that made the link.
+                        </Text>
+                      }
+                    >
+                      {(text) => <p class="whitespace-pre-wrap break-words text-sm">{text()}</p>}
+                    </Show>
+                    <div class="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void decide(suggestion, 'dismissed')}
+                      >
+                        Dismiss
+                      </Button>
+                      <Show when={suggestion.text}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => void decide(suggestion, 'used')}
+                        >
+                          Use as draft
+                        </Button>
+                      </Show>
+                    </div>
+                  </div>
+                )}
+              </For>
+            </Show>
+          </div>
+        )}
+      </Show>
+    </ItemGroupEntry>
+  )
+}

@@ -163,6 +163,7 @@ import {
   registerWindowsUrlScheme,
   withOpenUrlSource,
 } from '../url-scheme'
+import { createPromptLinkInbox, DESKTOP_PROMPT_LINK_EVENT } from '../prompt-link-inbox'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { createWindowOpacityHost, windowOpacityApplierFor } from '../window-opacity'
 import { createNativeWindowOpacity, prepareSeeThroughWebView } from '../window-opacity-native'
@@ -182,7 +183,14 @@ import {
   isolatedCredentialServiceName,
   readsHostSignIns,
 } from '../desktop-profile'
-import { createUsageLimitsHost, USAGE_LIMIT_PROVIDERS } from '../usage-limits'
+import {
+  createUsageLimitsHost,
+  defaultKeychainHas,
+  runProviderCli,
+  USAGE_LIMIT_PROVIDERS,
+} from '../usage-limits'
+import { createProviderProfiles, findProviderCli } from '../provider-profiles'
+import { RUN_ACTIVE_STATES } from '../dev-runtime/harness/status'
 import { createAppCoreHost } from '../herdr-core'
 import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
@@ -215,6 +223,7 @@ import { createPiHostSwitch, piHostSwitchPath } from '../pi-device/host-switch'
 import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
+import { createUserWorkflowsHost } from '../pi-device/local-workflows'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
 import { idleUpdateCheckAllowed, nonessentialTrafficDisabled } from '../network-policy'
@@ -1050,8 +1059,22 @@ const usageLimitKeys = await createPlatformKeychainPort({
   onWriteFailure: (problem) =>
     shellLog(`desktop shell: the OS keyring refused a usage key write (${problem})`),
 })
+// Separate provider sign-ins a harness can run under (adea#403): each a config home ADEA owns, signed
+// in by the tool's own browser flow. Never the machine's own sign-in, which stays the default.
+const providerProfiles = createProviderProfiles({
+  root: join(DATA_DIR, 'provider-profiles'),
+  findCli: findProviderCli,
+  runCli: runProviderCli,
+  keychainHas: defaultKeychainHas,
+  activeRuns: (profileId) =>
+    (host?.harness?.history.list() ?? []).filter(
+      (run) => run.providerProfileId === profileId && RUN_ACTIVE_STATES.includes(run.state)
+    ).length,
+  systemIdentity: (family) => usageLimits.systemIdentity(family === 'codex' ? 'codex' : 'claude'),
+})
 const usageLimits = createUsageLimitsHost({
   stateDir: join(DATA_DIR, 'usage'),
+  profiles: () => providerProfiles.sources(),
   // An isolated profile (a named profile or its own data directory) never reads the real install's
   // Claude Code, Codex, Cursor or OpenCode sign-ins; only keys pasted into it. The Adea (Dev)
   // developer app is the developer's own app, so it reads them like the default install.
@@ -1156,11 +1179,22 @@ const windowCapture = createWindowCaptureHost({
   publish: (event, payload) => gateway.publish(event, payload),
   shortcuts: electrobunGlobalShortcuts(electrobunBun),
 })
+// Prompt links (adea#398): held until the page takes them; announced once the gateway exists.
+let announcePromptLink: () => void = () => undefined
+const promptLinkInbox = createPromptLinkInbox({
+  schemes: [AUTH_CALLBACK_SCHEME],
+  announce: () => announcePromptLink(),
+  present: () => presentDesktopShellWindow(),
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
+  promptLinks: { take: () => promptLinkInbox.take() },
   macPermissions,
   appWindows,
   windowCapture,
   usageLimits,
+  providerProfiles,
+  // User-authored workflows (adea#400), answered by this machine's Pi host, never the cloud.
+  userWorkflows: createUserWorkflowsHost({ host: () => piDevice.localHost() }),
   authStore,
   appVersion: APP_VERSION,
   localAgent,
@@ -1331,6 +1365,8 @@ const gateway = createChannelGateway({
   shellOrigin: SHELL_ORIGIN,
 })
 
+announcePromptLink = () => gateway.publish(DESKTOP_PROMPT_LINK_EVENT, null)
+
 // The receiver half of the packaged deep link: validate the callback strictly,
 // bind it to the pending PKCE attempt, then queue it into the existing handoff
 // — `desktop-state/auth-callback.json`, read once by
@@ -1384,6 +1420,12 @@ const authCallbackReceiver = createDesktopAuthCallbackReceiver({
   },
 })
 authCallbackChannel.attach((rawUrl) => {
+  // A prompt link (adea#398) shares the scheme and channel; it never reaches the sign-in receiver.
+  const prompt = promptLinkInbox.receive(rawUrl)
+  if (prompt !== 'not_prompt') {
+    shellLog(`desktop shell: ${prompt === 'delivered' ? 'held' : 'refused'} a prompt link`)
+    return
+  }
   void authCallbackReceiver.receive({
     rawUrl,
     targetInstanceId: authCallbackInstanceId,
@@ -1502,6 +1544,7 @@ function composeHost(scope = identity.currentScope()): {
         appMcpServers: (cwd) => appPackages.mcpServers(cwd),
         // A new session's harness opens on the session, not on its folder trust prompt.
         trustHarnessFolders: true,
+        providerProfileEnv: (profileId, family) => providerProfiles.launchEnv(profileId, family),
         askpassNotification: {
           windowFocused: () => desktopWindowFocused,
           enabled: () => readNotificationPreferences(DATA_DIR).enabledKinds.has('awaiting_input'),

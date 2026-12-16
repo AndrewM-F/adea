@@ -135,6 +135,13 @@ export const PEER_DEV_OPERATIONS = {
   'dev.terminal.resize': 'operate',
   'dev.terminal.signal': 'operate',
   'dev.terminal.terminate': 'operate',
+  // Remote control of a running session (adea#407): the harness's runs and the permission prompts
+  // its host holds are read with `view`; answering a prompt and the session's follow-up queue
+  // change what the agent does, so they need `full`. Both run through the host's own approval
+  // authority and follow-up queue, with their session, generation, digest and version checks.
+  'dev.harness.runs': 'read',
+  'dev.session.answerHarnessApproval': 'operate',
+  'dev.session.followUps': 'operate',
   // The machine's own harnesses (#332): discovery and install run there, never on the asker.
   'dev.harness.inventory': 'read',
   'dev.harness.installStatus': 'read',
@@ -187,7 +194,15 @@ export type PeerDevRequest = Readonly<{
   operation: PeerDevOperation
   body: Readonly<Record<string, unknown>>
   resource?: PeerResourceBinding
+  /**
+   * The asking side's key for a change it may send again (a follow-up after a lost answer). The
+   * machine scopes it to the sender before the Dev Runtime sees it, so two senders never share one.
+   */
+  idempotencyKey?: string
 }>
+
+/** An idempotency key a sender may name: printable ASCII, room left for the machine's prefix. */
+export const PEER_IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,96}$/
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -221,7 +236,7 @@ export function parsePeerResource(value: unknown): PeerResourceBinding | undefin
  */
 export function parsePeerDevRequest(value: unknown): PeerDevRequest | undefined {
   if (!isRecord(value)) return undefined
-  const allowed = new Set(['v', 'operation', 'body', 'resource'])
+  const allowed = new Set(['v', 'operation', 'body', 'resource', 'idempotencyKey'])
   if (Object.keys(value).some((key) => !allowed.has(key))) return undefined
   if (value.v !== 1 || !isPeerDevOperation(value.operation) || !isRecord(value.body))
     return undefined
@@ -231,11 +246,15 @@ export function parsePeerDevRequest(value: unknown): PeerDevRequest | undefined 
     resource = parsePeerResource(value.resource)
     if (!resource) return undefined
   }
+  const key = value.idempotencyKey
+  if (key !== undefined && (typeof key !== 'string' || !PEER_IDEMPOTENCY_KEY.test(key)))
+    return undefined
   return {
     v: 1,
     operation: value.operation,
     body: value.body,
     ...(resource ? { resource } : {}),
+    ...(typeof key === 'string' ? { idempotencyKey: key } : {}),
   }
 }
 

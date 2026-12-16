@@ -635,6 +635,21 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 1f07520 that measures startup 1,372,344 / 489,534 and total 8,267,833 / 2,788,530 across 645
 // files, so the caps stay where they were.
 //
+// Re-measured Dec 15 2026 for prompt links, the Dev sessions companion page and guest links
+// (adea#398, #407, #409), against main 6fe4690, which measures 8,267,924 raw / 2,788,652 gzip
+// across 645 files:
+//   total      8,330,730 raw / 2,812,156 gzip / 654 files (+62,806 / +23,504, +9 files)
+// Every new surface is its own lazy chunk (the prompt link review, the guest share dialog and its
+// model, the guest page, the Dev sessions page and its relay reader); startup grows 3,526 raw /
+// 992 gzip for the hash watcher and the copy action, inside its cap. The total cap grows by
+// exactly that delta, so the headroom stays what it was.
+//
+// Re-measured the same day for the control half of the Dev sessions companion (adea#407: start a
+// session, answer permission prompts, follow-ups, session links and alerts), against the build
+// above: total 8,347,744 raw / 2,817,008 gzip / 655 files (+17,014 / +4,852, +1 file), in the Dev
+// sessions page's lazy chunks; startup measures 1,376,073 / 490,582, inside its cap. The total cap
+// grows by exactly that delta again.
+//
 // Re-measured Dec 15 2026 for Switch agent, Fork from turn and Compare agents (adea#399, #402),
 // against main 6fe4690, which measures 8,267,924 raw / 2,788,652 gzip across 645 files:
 //   total      8,327,932 raw / 2,812,154 gzip / 660 files (+60,008 / +23,502, +15 files)
@@ -658,18 +673,28 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // last set (paired sandbox restart, file save and Git index in the Dev shell; the external agent
 // connections on the Agents page). Startup and every
 // other view stay inside their caps. These caps are set to exactly the measured values.
+//
+// Re-measured Dec 16 2026 for prompt links, guest links and remote Dev session control (adea#398,
+// #407, #409) and isolated provider accounts and user workflows (adea#400), merged onto main
+// bb61532 with a plain `vite build --config vite.desktop.config.ts`:
+//   total      8,604,309 raw / 2,910,362 gzip / 701 files (+115,838 / +41,068, +9 files)
+//   Dev View shell 511,211 / 188,345 (+270 / +91); Dev terminal gzip 356,492 (+363, which includes
+//   main's terminal cell refit); Dev editor gzip 314,036 (+90)
+// The prompt link review, guest pages, Dev sessions companion, provider accounts and workflows
+// pages are lazy chunks; the Dev views grow only by the peer-dev operation table. Startup and
+// every other view stay inside their caps. These caps are set to exactly the measured values.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_488_471, gzipBytes: 2_869_294, fileCount: 692 },
+  total: { rawBytes: 8_604_309, gzipBytes: 2_910_362, fileCount: 701 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
-    devShell: { rawBytes: 510_941, gzipBytes: 188_254 },
+    devShell: { rawBytes: 511_211, gzipBytes: 188_345 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_127_000, gzipBytes: 356_129 },
-    devEditor: { rawBytes: 897_000, gzipBytes: 313_946 },
+    devTerminal: { rawBytes: 1_127_000, gzipBytes: 356_492 },
+    devEditor: { rawBytes: 897_000, gzipBytes: 314_036 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

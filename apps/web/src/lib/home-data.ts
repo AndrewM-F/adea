@@ -211,6 +211,8 @@ export function limitUsage(
   const rows: HomeUsage[] = []
   for (const account of accounts ?? []) {
     if (!account.connected) continue
+    // The same provider account (proven by its own ids) signed in twice is counted once.
+    if (account.sameAccountAs) continue
     if (account.state !== 'ok' && !account.stale) continue
     const tightest = tightestUsageWindow(account.windows)
     const balance = account.balance
@@ -232,11 +234,14 @@ export function limitUsage(
         : undefined
     // The provider names the ring ("Claude week"); the plan goes in the tooltip, since a gauge
     // label would show "Max week" in place of the provider.
+    const name = account.profileLabel ? `${account.label} (${account.profileLabel})` : account.label
     rows.push({
-      id: `limit:${account.provider}`,
+      id: account.profileId
+        ? `limit:${account.provider}:${account.profileId}`
+        : `limit:${account.provider}`,
       ...(account.kind ? { kind: account.kind } : {}),
       ...(account.family ? { family: account.family } : {}),
-      label: tightest ? `${account.label} · ${tightest.label}` : account.label,
+      label: tightest ? `${name} · ${tightest.label}` : name,
       ...(tightest ? { percentLeft: Math.round(100 - tightest.usedPercent) } : {}),
       ...(balanceText ? { balanceLabel: balanceText } : {}),
       resets: [

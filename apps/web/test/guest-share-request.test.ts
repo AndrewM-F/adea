@@ -1,0 +1,305 @@
+import { describe, expect, test } from 'bun:test'
+
+import {
+  guestSha256Hex,
+  newGuestShareSecret,
+  openGuestText,
+  sealGuestText,
+} from '@adea-ai/api-client/guest-shares'
+import type { GuestFeedbackRecord, GuestShareRecord } from '@adea-ai/db'
+
+import {
+  type GuestShareStore,
+  guestFeedbackDecisionResponse,
+  guestShareCreateResponse,
+  guestShareFeedbackListResponse,
+  guestShareFeedbackResponse,
+  guestShareListResponse,
+  guestShareOpenResponse,
+  guestShareRevokeResponse,
+  guestSharesEnabled,
+} from '../src/server/guest-share-request'
+import type { WorkspacePrincipalResolution } from '../src/server/workspace-principal'
+
+const owner: WorkspacePrincipalResolution = {
+  clearTemporaryCredential: false,
+  principal: { kind: 'user', userId: 'u-owner' },
+  sessionRotated: false,
+  temporary: false,
+}
+const stranger: WorkspacePrincipalResolution = {
+  ...owner,
+  principal: { kind: 'user', userId: 'u-stranger' },
+}
+const WORKSPACE = '00000000-0000-4000-8000-00000000000a'
+const CHANNEL = '00000000-0000-4000-8000-00000000000b'
+
+type Row = GuestShareRecord & {
+  owner: string
+  tokenDigest: string
+  binding: string | null
+  sealed: string | null
+}
+
+/** A store with the database's rules: owner-only, single browser binding, expiry, revoke. */
+function memoryStore(clock: { now: Date }) {
+  let next = 0
+  const id = () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`
+  const rows: Row[] = []
+  const feedback: (GuestFeedbackRecord & { state: string })[] = []
+  const view = (row: Row): GuestShareRecord => ({ ...row, bound: row.binding !== null })
+  const live = (row: Row) => !row.revokedAt && row.sealed && row.expiresAt > clock.now
+  const store: GuestShareStore = {
+    async create(principal, input) {
+      const row: Row = {
+        id: id(),
+        workspaceId: input.workspaceId,
+        channelId: input.channelId,
+        owner: principal.userId,
+        tokenDigest: input.tokenDigest,
+        binding: null,
+        sealed: input.sealed,
+        allowFeedback: input.allowFeedback,
+        expiresAt: input.expiresAt,
+        revokedAt: null,
+        firstOpenedAt: null,
+        lastOpenedAt: null,
+        openCount: 0,
+        bound: false,
+        createdAt: clock.now,
+      }
+      rows.push(row)
+      return view(row)
+    },
+    async list(principal, workspaceId, channelId) {
+      return rows
+        .filter((row) => row.owner === principal.userId && row.channelId === channelId)
+        .filter((row) => row.workspaceId === workspaceId)
+        .map(view)
+    },
+    async revoke(principal, workspaceId, shareId) {
+      const row = rows.find((item) => item.id === shareId && item.owner === principal.userId)
+      if (!row || row.workspaceId !== workspaceId) return undefined
+      row.revokedAt ??= clock.now
+      row.sealed = null
+      return view(row)
+    },
+    async feedback(principal, _workspaceId, shareId) {
+      const row = rows.find((item) => item.id === shareId && item.owner === principal.userId)
+      if (!row) return undefined
+      return feedback.filter((item) => item.shareId === shareId && item.state === 'pending')
+    },
+    async decide(principal, _workspaceId, feedbackId, decision) {
+      const item = feedback.find((entry) => entry.id === feedbackId)
+      const row = rows.find((entry) => entry.id === item?.shareId)
+      if (!item || row?.owner !== principal.userId || item.state !== 'pending') return false
+      item.state = decision
+      return true
+    },
+    async open(input) {
+      const row = rows.find((item) => item.id === input.shareId)
+      if (!row || row.tokenDigest !== input.tokenDigest || !live(row)) return { status: 'missing' }
+      row.binding ??= input.bindingDigest
+      if (row.binding !== input.bindingDigest) return { status: 'missing' }
+      row.openCount += 1
+      return {
+        status: 'open',
+        sealed: row.sealed!,
+        expiresAt: row.expiresAt,
+        allowFeedback: row.allowFeedback,
+      }
+    },
+    async submit(input) {
+      const row = rows.find((item) => item.id === input.shareId)
+      if (!row || row.tokenDigest !== input.tokenDigest || !live(row)) return 'missing'
+      if (!row.allowFeedback || row.binding !== input.bindingDigest) return 'missing'
+      feedback.push({
+        id: id(),
+        shareId: row.id,
+        sealed: input.sealed,
+        createdAt: clock.now,
+        state: 'pending',
+      })
+      return 'queued'
+    },
+  }
+  return { store, rows }
+}
+
+const json = (body: unknown, method = 'POST') =>
+  new Request('https://adea.test/api', {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+async function share(store: GuestShareStore, clock: { now: Date }, allowFeedback = true) {
+  const key = newGuestShareSecret()
+  const token = newGuestShareSecret()
+  const sealed = await sealGuestText(key, 'snapshot', '{"v":1}')
+  const response = await guestShareCreateResponse(
+    json({ sealed, lifetime: '1h', allowFeedback }),
+    store,
+    owner,
+    WORKSPACE,
+    CHANNEL,
+    token,
+    clock.now
+  )
+  expect(response.status).toBe(201)
+  const body = (await response.json()) as { share: { id: string }; token: string }
+  return { shareId: body.share.id, token: body.token, key }
+}
+
+const open = (store: GuestShareStore, body: Record<string, unknown>) =>
+  guestShareOpenResponse(json(body), store)
+
+describe('guest share routes', () => {
+  test('are off unless the deployment turns them on', () => {
+    expect(guestSharesEnabled({})).toBe(false)
+    expect(guestSharesEnabled({ ADEA_GUEST_SHARES: 'true' })).toBe(false)
+    expect(guestSharesEnabled({ ADEA_GUEST_SHARES: 'enabled' })).toBe(true)
+  })
+
+  test('open in the first browser only, and answer every refusal the same way', async () => {
+    const clock = { now: new Date('2026-12-15T10:00:00Z') }
+    const { store } = memoryStore(clock)
+    const link = await share(store, clock)
+    const first = newGuestShareSecret()
+    const opened = await open(store, {
+      shareId: link.shareId,
+      token: link.token,
+      binding: first,
+    })
+    expect(opened.status).toBe(200)
+    expect(opened.headers.get('cache-control')).toBe('private, no-store')
+    expect(opened.headers.get('referrer-policy')).toBe('no-referrer')
+    const body = (await opened.json()) as { sealed: string }
+    expect(await openGuestText(link.key, 'snapshot', body.sealed)).toBe('{"v":1}')
+    // The relay never sees the key.
+    expect(JSON.stringify(body)).not.toContain(link.key)
+
+    const refusals = [
+      // Another browser with the right link.
+      { shareId: link.shareId, token: link.token, binding: newGuestShareSecret() },
+      // A forged token.
+      { shareId: link.shareId, token: newGuestShareSecret(), binding: first },
+      // Extra fields, a malformed id, and the key sent where it never belongs.
+      { shareId: link.shareId, token: link.token, binding: first, key: link.key },
+      { shareId: 'nope', token: link.token, binding: first },
+    ]
+    const answers = await Promise.all(refusals.map((refusal) => open(store, refusal)))
+    for (const answer of answers) {
+      expect(answer.status).toBe(404)
+      expect(await answer.json()).toEqual({ code: 'not_found', message: 'Not found' })
+    }
+    // The bound browser still opens it on a reload.
+    expect(
+      (await open(store, { shareId: link.shareId, token: link.token, binding: first })).status
+    ).toBe(200)
+  })
+
+  test('stop at expiry and on revoke, and revoke is the owner’s alone', async () => {
+    const clock = { now: new Date('2026-12-15T10:00:00Z') }
+    const { store } = memoryStore(clock)
+    const expiring = await share(store, clock)
+    const binding = newGuestShareSecret()
+    const credentials = { shareId: expiring.shareId, token: expiring.token, binding }
+    expect((await open(store, credentials)).status).toBe(200)
+    clock.now = new Date('2026-12-15T11:00:01Z')
+    expect((await open(store, credentials)).status).toBe(404)
+
+    const revoked = await share(store, clock)
+    const again = { shareId: revoked.shareId, token: revoked.token, binding }
+    expect((await open(store, again)).status).toBe(200)
+    const denied = await guestShareRevokeResponse(
+      new Request('https://adea.test/api', { method: 'DELETE' }),
+      store,
+      stranger,
+      WORKSPACE,
+      revoked.shareId
+    )
+    expect(denied.status).toBe(404)
+    expect((await open(store, again)).status).toBe(200)
+    const done = await guestShareRevokeResponse(
+      new Request('https://adea.test/api', { method: 'DELETE' }),
+      store,
+      owner,
+      WORKSPACE,
+      revoked.shareId
+    )
+    expect(done.status).toBe(200)
+    expect((await open(store, again)).status).toBe(404)
+  })
+
+  test('create refuses anything but a sealed snapshot and a known lifetime', async () => {
+    const clock = { now: new Date('2026-12-15T10:00:00Z') }
+    const { store } = memoryStore(clock)
+    const create = (body: unknown) =>
+      guestShareCreateResponse(json(body), store, owner, WORKSPACE, CHANNEL, 'x', clock.now)
+    expect((await create({ sealed: 'plain text!', lifetime: '1h' })).status).toBe(400)
+    expect((await create({ sealed: 'abc', lifetime: '30d' })).status).toBe(400)
+    expect((await create({ sealed: 'abc', lifetime: '1h', channelId: CHANNEL })).status).toBe(400)
+    const list = await guestShareListResponse(
+      new Request('https://adea.test/api'),
+      store,
+      owner,
+      WORKSPACE,
+      CHANNEL
+    )
+    expect(await list.json()).toEqual({ shares: [] })
+  })
+
+  test('a suggestion waits for the owner, sealed, until they use or dismiss it', async () => {
+    const clock = { now: new Date('2026-12-15T10:00:00Z') }
+    const { store } = memoryStore(clock)
+    const link = await share(store, clock)
+    const binding = newGuestShareSecret()
+    await open(store, { shareId: link.shareId, token: link.token, binding })
+    const sealed = await sealGuestText(link.key, 'feedback', 'Try the smaller fix first.')
+    const fromElsewhere = await guestShareFeedbackResponse(
+      json({ shareId: link.shareId, token: link.token, binding: newGuestShareSecret(), sealed }),
+      store
+    )
+    expect(fromElsewhere.status).toBe(404)
+    const sent = await guestShareFeedbackResponse(
+      json({ shareId: link.shareId, token: link.token, binding, sealed }),
+      store
+    )
+    expect(sent.status).toBe(202)
+    const listed = (await (
+      await guestShareFeedbackListResponse(
+        new Request('https://adea.test/api'),
+        store,
+        owner,
+        WORKSPACE,
+        link.shareId
+      )
+    ).json()) as { feedback: { id: string; sealed: string }[] }
+    expect(listed.feedback).toHaveLength(1)
+    expect(await openGuestText(link.key, 'feedback', listed.feedback[0]!.sealed)).toBe(
+      'Try the smaller fix first.'
+    )
+    // A snapshot key cannot pass a suggestion off as the snapshot.
+    await expect(openGuestText(link.key, 'snapshot', listed.feedback[0]!.sealed)).rejects.toThrow()
+    const decide = (who: WorkspacePrincipalResolution) =>
+      guestFeedbackDecisionResponse(
+        json({ decision: 'dismissed' }),
+        store,
+        who,
+        WORKSPACE,
+        listed.feedback[0]!.id
+      )
+    expect((await decide(stranger)).status).toBe(404)
+    expect((await decide(owner)).status).toBe(200)
+    expect((await decide(owner)).status).toBe(404)
+  })
+
+  test('the stored digest is the token’s SHA-256, never the token', async () => {
+    const clock = { now: new Date('2026-12-15T10:00:00Z') }
+    const { store, rows } = memoryStore(clock)
+    const link = await share(store, clock)
+    expect(rows[0]!.tokenDigest).toBe(await guestSha256Hex(link.token))
+    expect(JSON.stringify(rows)).not.toContain(link.token)
+  })
+})

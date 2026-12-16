@@ -18,7 +18,9 @@ import {
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { providerName } from '@adea-ai/types/model-providers'
 import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
-import { Bot, Folder } from '@lucide/solid'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { toast } from '@adea-ai/ui/components/ui/toast'
+import { Bot, Folder, Link } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -32,6 +34,7 @@ import { WorkspaceMachinePicker } from './machine-picker'
 import { MessageComposer, type ComposerSubmission } from './message-composer'
 import { MessageRow } from './message-row'
 import { ModelSetupLine, useModelSetup } from './model-setup'
+import { copyPromptLink } from './prompt-link-copy'
 import { PromptSuggestions } from './prompt-templates-ui'
 import { ProviderMark } from './provider-mark'
 import {
@@ -107,6 +110,8 @@ export function NewConversationSurface(props: {
   onDraftChange: (value: string) => void
   onStart: (start: NewConversationStart) => Promise<void>
   projects: readonly ProjectSummary[]
+  /** The shareable web URL for a prompt link payload; absent hides Copy prompt link. */
+  promptLinkUrl?: (payload: string) => string
   voice?: VoiceClient
   workspaceId: string
 }) {
@@ -425,6 +430,29 @@ export function NewConversationSurface(props: {
         />
         <Show when={isLead()}>
           <ModelSetupLine setup={setup} />
+        </Show>
+        <Show when={props.promptLinkUrl && props.draft.trim() ? props.promptLinkUrl : undefined}>
+          {(webUrl) => (
+            <div class="flex justify-end">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void copyPromptLink(props.draft, webUrl()).then((outcome) =>
+                    outcome.ok
+                      ? toast.success('Prompt link copied', {
+                          description: 'Opening it shows the prompt as a draft. Nothing is sent.',
+                        })
+                      : toast.error(outcome.message, { persistent: false })
+                  )
+                }
+              >
+                <Link aria-hidden="true" />
+                Copy prompt link
+              </Button>
+            </div>
+          )}
         </Show>
         <PromptSuggestions
           suggestions={NEW_CONVERSATION_SUGGESTIONS}

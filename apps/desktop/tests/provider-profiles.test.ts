@@ -1,0 +1,343 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  claudeAccountIdentity,
+  claudeKeychainService,
+  codexAccountIdentity,
+  createProviderProfiles,
+  providerAccountKey,
+  type ProviderProfilesInput,
+} from '../shell/src/provider-profiles'
+import {
+  createUsageLimitsHost,
+  markSameAccounts,
+  type UsageLimitsFetch,
+} from '../shell/src/usage-limits'
+
+const NOW = Date.parse('2026-12-15T12:00:00Z')
+const scratch: string[] = []
+const tempDir = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-profiles-'))
+  scratch.push(dir)
+  return dir
+}
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+// Fake credentials are built by concatenation so no scanner mistakes a fixture for a real secret.
+const CANARY = ['canary', 'access', 'token', 'do-not-log'].join('-')
+const jwt = (payload: Record<string, unknown>) =>
+  ['e30', Buffer.from(JSON.stringify(payload)).toString('base64url'), 'sig'].join('.')
+const write = (path: string, value: unknown) => {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, JSON.stringify(value))
+}
+
+type Call = { argv: readonly string[]; env: Readonly<Record<string, string>> }
+
+function harness(overrides: Partial<ProviderProfilesInput> = {}) {
+  const root = join(tempDir(), 'provider-profiles')
+  const calls: Call[] = []
+  const signInAs: { claude?: { user: string; org?: string }; codex?: { user: string } } = {}
+  const active = new Map<string, number>()
+  const profiles = createProviderProfiles({
+    root,
+    platform: 'linux',
+    now: () => NOW,
+    findCli: (family) => (family === 'codex' ? '/bin/codex' : '/bin/claude'),
+    // Stands in for the tool's own browser sign-in: it writes only inside the home it was given.
+    runCli: async (argv, env) => {
+      calls.push({ argv, env })
+      const claudeHome = env.CLAUDE_CONFIG_DIR
+      const codexHome = env.CODEX_HOME
+      if (argv.includes('login') && claudeHome && signInAs.claude) {
+        write(join(claudeHome, '.credentials.json'), {
+          claudeAiOauth: { accessToken: CANARY, expiresAt: NOW + 3_600_000 },
+        })
+        write(join(claudeHome, '.claude.json'), {
+          oauthAccount: {
+            accountUuid: signInAs.claude.user,
+            organizationUuid: signInAs.claude.org,
+            emailAddress: 'same@example.com',
+          },
+        })
+      }
+      if (argv.includes('login') && codexHome && signInAs.codex) {
+        write(join(codexHome, 'auth.json'), {
+          tokens: {
+            access_token: CANARY,
+            id_token: jwt({
+              'https://api.openai.com/auth': {
+                chatgpt_user_id: signInAs.codex.user,
+                chatgpt_account_id: 'acct-1',
+              },
+            }),
+          },
+        })
+      }
+      if (argv.includes('logout') && claudeHome)
+        rmSync(join(claudeHome, '.credentials.json'), { force: true })
+      return 0
+    },
+    activeRuns: (id) => active.get(id) ?? 0,
+    ...overrides,
+  })
+  return { profiles, root, calls, signInAs, active }
+}
+
+describe('isolated provider profiles', () => {
+  test('two accounts sign in independently, each in its own owner-only home', async () => {
+    const { profiles, root, calls, signInAs } = harness()
+    const work = await profiles.add({ family: 'claude-code', label: 'Work' })
+    const personal = await profiles.add({ family: 'claude-code', label: 'Personal' })
+    expect(work.signedIn).toBe(false)
+    signInAs.claude = { user: 'user-a', org: 'org-a' }
+    await profiles.signIn(work.id)
+    signInAs.claude = { user: 'user-b', org: 'org-b' }
+    await profiles.signIn(personal.id)
+
+    expect(calls.map((call) => call.argv)).toEqual([
+      ['/bin/claude', 'auth', 'login'],
+      ['/bin/claude', 'auth', 'login'],
+    ])
+    expect(calls[0]!.env).toEqual({ CLAUDE_CONFIG_DIR: join(root, work.id) })
+    expect(calls[1]!.env).toEqual({ CLAUDE_CONFIG_DIR: join(root, personal.id) })
+    expect((statSync(join(root, work.id)).mode & 0o777).toString(8)).toBe('700')
+    expect((statSync(join(root, 'profiles.json')).mode & 0o777).toString(8)).toBe('600')
+
+    const listed = await profiles.list()
+    expect(listed.map((entry) => [entry.label, entry.signedIn, entry.identity])).toEqual([
+      ['Work', true, 'verified'],
+      ['Personal', true, 'verified'],
+    ])
+    // Two different accounts with the same email are never "the same account".
+    expect(listed.some((entry) => entry.sameAsProfileId)).toBe(false)
+    // Nothing the renderer receives carries a path or a token.
+    const wire = JSON.stringify(listed)
+    expect(wire).not.toContain(CANARY)
+    expect(wire).not.toContain(root)
+    expect(wire).not.toContain('example.com')
+  })
+
+  test('the same provider account twice is recognised by its ids, not its email', async () => {
+    const own = claudeAccountIdentity('/nonexistent')
+    expect(own).toEqual({ state: 'unverified' })
+    const { profiles, signInAs } = harness({
+      systemIdentity: () => ({
+        state: 'verified',
+        accountKey: providerAccountKey('claude-code', { user: 'user-a', org: 'org-a' }),
+      }),
+    })
+    const first = await profiles.add({ family: 'claude-code', label: 'One' })
+    const second = await profiles.add({ family: 'claude-code', label: 'Two' })
+    signInAs.claude = { user: 'user-a', org: 'org-a' }
+    await profiles.signIn(first.id)
+    await profiles.signIn(second.id)
+    const [one, two] = await profiles.list()
+    expect(one).toMatchObject({ sameAsSystemDefault: true })
+    expect(one!.sameAsProfileId).toBeUndefined()
+    expect(two).toMatchObject({ sameAsSystemDefault: true, sameAsProfileId: first.id })
+  })
+
+  test('launch environment: only that home, refused for another family or signed out', async () => {
+    const { profiles, root, signInAs } = harness()
+    const codex = await profiles.add({ family: 'codex', label: 'Team' })
+    expect(readFileSync(join(root, codex.id, 'config.toml'), 'utf8')).toContain(
+      'cli_auth_credentials_store = "file"'
+    )
+    await expect(profiles.launchEnv(codex.id, 'codex')).rejects.toMatchObject({
+      code: 'auth_required',
+    })
+    signInAs.codex = { user: 'user-c' }
+    await profiles.signIn(codex.id)
+    expect(await profiles.launchEnv(codex.id, 'codex')).toEqual({
+      CODEX_HOME: join(root, codex.id),
+    })
+    await expect(profiles.launchEnv(codex.id, 'claude-code')).rejects.toMatchObject({
+      code: 'identity_mismatch',
+    })
+    await expect(
+      profiles.launchEnv('00000000-0000-4000-8000-000000000000', 'codex')
+    ).rejects.toMatchObject({ code: 'not_found' })
+    expect(codexAccountIdentity(join(root, codex.id, 'auth.json'))).toEqual({
+      state: 'verified',
+      accountKey: providerAccountKey('codex', { user: 'user-c', org: 'acct-1' }),
+    })
+  })
+
+  test('remove signs the tool out of that home, deletes it, and is refused while a run uses it', async () => {
+    const { profiles, root, calls, signInAs, active } = harness()
+    const work = await profiles.add({ family: 'claude-code', label: 'Work' })
+    signInAs.claude = { user: 'user-a' }
+    await profiles.signIn(work.id)
+    active.set(work.id, 1)
+    await expect(profiles.remove(work.id)).rejects.toMatchObject({ code: 'invalid_state' })
+    expect(existsSync(join(root, work.id))).toBe(true)
+    active.set(work.id, 0)
+    await profiles.remove(work.id)
+    expect(calls.at(-1)).toEqual({
+      argv: ['/bin/claude', 'auth', 'logout'],
+      env: { CLAUDE_CONFIG_DIR: join(root, work.id) },
+    })
+    expect(existsSync(join(root, work.id))).toBe(false)
+    expect(await profiles.list()).toEqual([])
+  })
+
+  test('capability gate, names and limits', async () => {
+    const { profiles } = harness()
+    await expect(profiles.add({ family: 'opencode', label: 'X' })).rejects.toMatchObject({
+      code: 'capability_unavailable',
+    })
+    await expect(profiles.add({ family: 'codex', label: '' })).rejects.toMatchObject({
+      code: 'invalid_state',
+    })
+    await profiles.add({ family: 'codex', label: 'Work' })
+    await expect(profiles.add({ family: 'codex', label: 'work' })).rejects.toMatchObject({
+      code: 'name_collision',
+    })
+    // The same name under another harness is another account.
+    await profiles.add({ family: 'claude-code', label: 'Work' })
+    expect(() => profiles.homeOf('../escape')).toThrow()
+  })
+
+  test('macOS: a Claude profile signed in to the Keychain is found by its own item name', async () => {
+    const seen: string[] = []
+    const { profiles, root } = harness({
+      platform: 'darwin',
+      keychainHas: async (service) => {
+        seen.push(service)
+        return true
+      },
+    })
+    const work = await profiles.add({ family: 'claude-code', label: 'Work' })
+    expect((await profiles.list())[0]!.signedIn).toBe(true)
+    expect(new Set(seen)).toEqual(new Set([claudeKeychainService(join(root, work.id))]))
+    expect(seen[0]).toMatch(/^Claude Code-credentials-[0-9a-f]{8}$/)
+  })
+})
+
+describe('usage limits per account', () => {
+  function usage(home: string, profileHome: string, fetch: UsageLimitsFetch) {
+    return createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      home,
+      platform: 'linux',
+      env: {},
+      fetch,
+      now: () => NOW,
+      profiles: () => [{ id: 'p1', family: 'claude-code', label: 'Work', home: profileHome }],
+    })
+  }
+
+  test('each account reads its own windows with its own token; one account is counted once', async () => {
+    const home = tempDir()
+    const profileHome = join(home, 'profile')
+    const ownToken = ['own', 'token'].join('-')
+    write(join(home, '.claude', '.credentials.json'), {
+      claudeAiOauth: { accessToken: ownToken, expiresAt: NOW + 3_600_000 },
+    })
+    write(join(home, '.claude.json'), { oauthAccount: { accountUuid: 'user-a' } })
+    write(join(profileHome, '.credentials.json'), {
+      claudeAiOauth: { accessToken: CANARY, expiresAt: NOW + 3_600_000 },
+    })
+    write(join(profileHome, '.claude.json'), { oauthAccount: { accountUuid: 'user-b' } })
+    const seen: string[] = []
+    const host = usage(home, profileHome, async (_url, init) => {
+      const token = init.headers.Authorization!.slice('Bearer '.length)
+      seen.push(token)
+      return {
+        status: 200,
+        json: async () => ({
+          five_hour: {
+            utilization: token === CANARY ? 80 : 10,
+            resets_at: '2026-12-15T14:00:00Z',
+          },
+        }),
+      }
+    })
+    const rows = (await host.read({ refresh: true })).filter((row) => row.provider === 'claude')
+    expect(rows.map((row) => [row.profileLabel, row.windows[0]?.usedPercent, row.basis])).toEqual([
+      [undefined, 10, 'provider'],
+      ['Work', 80, 'provider'],
+    ])
+    expect(new Set(seen)).toEqual(new Set([ownToken, CANARY]))
+    expect(rows.every((row) => row.identity === 'verified' && !row.sameAccountAs)).toBe(true)
+    expect(JSON.stringify(rows)).not.toContain(CANARY)
+    expect(JSON.stringify(rows)).not.toContain(profileHome)
+
+    // Now the profile is signed in to the same account as the machine's own sign-in.
+    write(join(profileHome, '.claude.json'), { oauthAccount: { accountUuid: 'user-a' } })
+    const again = (await host.read()).filter((row) => row.provider === 'claude')
+    expect(again[1]!.sameAccountAs).toBe('Claude')
+  })
+
+  test('a signed-out profile reads as missing and asks for nothing', async () => {
+    const home = tempDir()
+    let requests = 0
+    const host = usage(home, join(home, 'gone'), async () => {
+      requests += 1
+      return { status: 500, json: async () => ({}) }
+    })
+    const row = (await host.read()).find((entry) => entry.profileId === 'p1')!
+    expect(row).toMatchObject({ state: 'missing', detected: false, identity: 'unverified' })
+    expect(requests).toBe(0)
+  })
+
+  test('an expired profile token is expired, never refreshed by ADEA', async () => {
+    const home = tempDir()
+    const profileHome = join(home, 'profile')
+    write(join(profileHome, '.credentials.json'), {
+      claudeAiOauth: { accessToken: CANARY, expiresAt: NOW - 1 },
+    })
+    let requests = 0
+    const host = usage(home, profileHome, async () => {
+      requests += 1
+      return { status: 200, json: async () => ({}) }
+    })
+    const row = (await host.read({ refresh: true })).find((entry) => entry.profileId === 'p1')!
+    expect(row.state).toBe('expired')
+    expect(row.renew).toBeUndefined()
+    expect(requests).toBe(0)
+  })
+
+  test('only verified identities are matched', () => {
+    const base = {
+      provider: 'codex' as const,
+      kind: 'subscription' as const,
+      family: 'codex',
+      label: 'ChatGPT',
+      source: 's',
+      detected: true,
+      connected: true,
+      needsConsent: false,
+      acceptsKey: false,
+      hasKey: false,
+      state: 'ok' as const,
+      windows: [],
+    }
+    const marked = markSameAccounts([
+      { ...base, identity: 'unverified' },
+      { ...base, profileId: 'a', profileLabel: 'A', identity: 'unverified' },
+      { ...base, profileId: 'b', profileLabel: 'B', identity: 'verified', accountKey: 'k' },
+      { ...base, profileId: 'c', profileLabel: 'C', identity: 'verified', accountKey: 'k' },
+    ])
+    expect(marked.map((row) => row.sameAccountAs)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      'ChatGPT (B)',
+    ])
+  })
+})

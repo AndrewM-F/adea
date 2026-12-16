@@ -36,6 +36,11 @@
       "development": "./src/relay-device-fetch.ts",
       "import": "./dist/relay-device-fetch.js"
     },
+    "./guest-shares": {
+      "types": "./dist/guest-shares.d.ts",
+      "development": "./src/guest-shares.ts",
+      "import": "./dist/guest-shares.js"
+    },
     "./external-agents": {
       "types": "./dist/external-agents.d.ts",
       "development": "./src/external-agents.ts",

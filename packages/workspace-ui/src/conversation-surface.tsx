@@ -19,7 +19,7 @@ import {
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { CHAT_INPUT_FRAME_CLASS } from '@adea-ai/dev-view/chat/chat-input'
-import { Info, MailCheck, Search, UserPlus } from '@lucide/solid'
+import { Info, MailCheck, Search, Share2, UserPlus } from '@lucide/solid'
 import {
   createEffect,
   createMemo,
@@ -108,6 +108,12 @@ const GroupRoster = lazy(() =>
 const MessageTurns = lazy(() =>
   loadGroupAddressing().then((module) => ({ default: module.MessageTurns }))
 )
+// Guest links (adea#409) load their dialog only once the owner opens it.
+const GuestShareDialog = lazy(() =>
+  import('./guest-share-dialog').then((module) => ({ default: module.GuestShareDialog }))
+)
+/** Whether each workspace's relay answers guest links: asked once per workspace per session. */
+const guestSharesOn = new Map<string, Promise<boolean>>()
 // Adding people to a direct conversation loads its picker only once someone opens it.
 const DirectConversationAddPeople = lazy(() =>
   import('./direct-conversation-add-people').then((module) => ({
@@ -273,6 +279,8 @@ export function ConversationSurface(props: {
    */
   desktopVoiceMode?: boolean
   workspaceId: string
+  /** Desktop-only: guest links of this conversation, opened on this web origin. */
+  guestShares?: Readonly<{ linkOrigin: string }>
 }) {
   const active = useViewActive()
   const audienceEpoch = useWorkspaceState(
@@ -375,6 +383,27 @@ export function ConversationSurface(props: {
   // filed in a project stays in it as a group.
   const canAddPeople = () => canAddPeopleToConversation(props.channel)
   const [addingPeople, setAddingPeople] = createSignal(false)
+  const [sharingWithGuest, setSharingWithGuest] = createSignal(false)
+  const [guestSharesAvailable, setGuestSharesAvailable] = createSignal(false)
+  createEffect(
+    () => (props.guestShares ? [props.workspaceId, props.channel?.id] : undefined),
+    (target) => {
+      setGuestSharesAvailable(false)
+      const [workspaceId, channelId] = target ?? []
+      if (!workspaceId || !channelId) return
+      let asked = guestSharesOn.get(workspaceId)
+      if (!asked) {
+        asked = import('./guest-share-model')
+          .then(({ listGuestShares }) => listGuestShares(props.client, workspaceId, channelId))
+          .then((read) => read !== 'off')
+          .catch(() => false)
+        guestSharesOn.set(workspaceId, asked)
+      }
+      void asked.then((on) => {
+        if (workspaceId === props.workspaceId) setGuestSharesAvailable(on)
+      })
+    }
+  )
   createEffect(canAddPeople, (can) => {
     if (!can) setAddingPeople(false)
   })
@@ -1257,6 +1286,19 @@ export function ConversationSurface(props: {
                       </ActionButton>
                     )}
                   </Show>
+                  <Show when={guestSharesAvailable() ? props.guestShares : undefined}>
+                    <ActionButton
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Share with a guest"
+                      tooltip="Share with a guest"
+                      tooltipSide="top"
+                      data-conversation-guest-share=""
+                      onClick={() => setSharingWithGuest(true)}
+                    >
+                      <Share2 aria-hidden="true" />
+                    </ActionButton>
+                  </Show>
                   <Show when={canAddPeople()}>
                     <ActionButton
                       variant="ghost"
@@ -1304,6 +1346,26 @@ export function ConversationSurface(props: {
                 {(value) => (
                   <Loading fallback={null}>
                     <GroupRoster addressing={value()} />
+                  </Loading>
+                )}
+              </Show>
+              <Show when={sharingWithGuest() ? props.guestShares : undefined}>
+                {(guestShares) => (
+                  <Loading fallback={null}>
+                    <GuestShareDialog
+                      client={props.client}
+                      workspaceId={props.workspaceId}
+                      channelId={channel().id}
+                      title={directAgent() ? directAgent()!.name : channel().title}
+                      messages={rootMessages()}
+                      agents={agentById()}
+                      currentUserId={props.currentUserId}
+                      linkOrigin={guestShares().linkOrigin}
+                      onUseSuggestion={(text) =>
+                        props.onDraftChange(props.draft.trim() ? `${props.draft}\n\n${text}` : text)
+                      }
+                      onClose={() => setSharingWithGuest(false)}
+                    />
                   </Loading>
                 )}
               </Show>

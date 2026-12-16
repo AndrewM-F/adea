@@ -1,6 +1,20 @@
 import { Link, useLocation } from '@tanstack/solid-router'
-import { For, Show } from 'solid-js'
+import { createSignal, For, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
+
+import lazyComponent from '../lazy-component'
+import { desktopPromptLinkUrl, watchPromptLinks } from '../../lib/prompt-link-host'
+
+// A prompt link (adea#398) opened on the web: Octy has no new conversation composer, so the review
+// hands the same draft to ADEA on this computer. Its chunk loads only when a link arrives.
+const PromptLinkReview = lazyComponent(
+  () =>
+    import('@adea-ai/workspace-ui/prompt-link-review').then(
+      ({ PromptLinkReview: Review }) => Review
+    ),
+  { ssr: false }
+)
 import { CircleUser, House, MessagesSquare, ShieldCheck, Users } from '@lucide/solid'
 
 /**
@@ -26,8 +40,24 @@ const CONVERSATION_PATH = /^\/chat\/[^/]+\/[^/]+\/?$/
 export function RemoteShell(props: { children: JSX.Element }) {
   const location = useLocation()
   const fill = () => CONVERSATION_PATH.test(location().pathname)
+  const [promptLink, setPromptLink] = createSignal<PromptLinkResult>()
+  onSettled(() => watchPromptLinks(window, (result) => setPromptLink(() => result)))
   return (
     <div class="bg-background text-foreground flex min-h-dvh">
+      <Show when={promptLink()}>
+        {(result) => (
+          <PromptLinkReview
+            result={result()}
+            existingDraft=""
+            onOpenInDesktop={() =>
+              void desktopPromptLinkUrl(result()).then((url) => {
+                if (url) window.location.assign(url)
+              })
+            }
+            onClose={() => setPromptLink(undefined)}
+          />
+        )}
+      </Show>
       <nav
         aria-label="Octy"
         class="border-sidebar-border bg-sidebar text-sidebar-foreground sticky top-0 hidden h-dvh w-56 shrink-0 flex-col gap-1 border-e px-3 py-4 md:flex"

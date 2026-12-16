@@ -1,0 +1,272 @@
+/*
+ * Settings › Machines › Octy › Workflows (adea#400): the editor's draft of a user-authored workflow,
+ * the checks it gets before Save (the same rules the Control Plane applies again on the host), and
+ * the words the section uses for a workflow's trust and a run's state. Pure: no service, no DOM.
+ */
+import type {
+  UserWorkflow,
+  UserWorkflowInput,
+  UserWorkflowRun,
+  UserWorkflowRunState,
+  UserWorkflowSpec,
+  UserWorkflowStep,
+} from './platform'
+
+export type StepDraft = {
+  /** The saved step's id; empty for a new step, which gets one from its title on save. */
+  id: string
+  title: string
+  kind: UserWorkflowStep['kind']
+  prompt: string
+  maxAttempts: number
+}
+
+export type InputDraft = {
+  name: string
+  type: UserWorkflowInput['type']
+  required: boolean
+}
+
+export type WorkflowDraft = {
+  name: string
+  description: string
+  steps: StepDraft[]
+  inputs: InputDraft[]
+  scheduled: boolean
+  cron: string
+  timeZone: string
+  overlap: 'skip' | 'queue'
+  maxConcurrentRuns: number
+}
+
+/** A field the draft is wrong in (`name`, `steps.0.prompt`, `schedule.cron`…) and why. */
+export type DraftProblem = Readonly<{ field: string; message: string }>
+
+const STEP_ID = /^[a-z][a-z0-9-]{0,63}$/
+const INPUT_NAME = /^[a-z][a-zA-Z0-9_]{0,63}$/
+const CRON_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0, 59],
+  [0, 23],
+  [1, 31],
+  [1, 12],
+  [0, 7],
+]
+const CRON_PART = /^(\*|\d{1,2}(?:-\d{1,2})?)(?:\/(\d{1,2}))?$/
+
+export const MAX_STEPS = 32
+export const MAX_INPUTS = 32
+
+export function newStep(): StepDraft {
+  return { id: '', title: '', kind: 'agent', prompt: '', maxAttempts: 1 }
+}
+
+export function emptyDraft(timeZone: string): WorkflowDraft {
+  return {
+    name: '',
+    description: '',
+    steps: [newStep()],
+    inputs: [],
+    scheduled: false,
+    cron: '0 9 * * 1-5',
+    timeZone,
+    overlap: 'skip',
+    maxConcurrentRuns: 1,
+  }
+}
+
+export function draftFromSpec(spec: UserWorkflowSpec, timeZone: string): WorkflowDraft {
+  return {
+    name: spec.name,
+    description: spec.description ?? '',
+    steps: spec.steps.map((step) => ({
+      id: step.id,
+      title: step.title,
+      kind: step.kind,
+      prompt: step.prompt ?? '',
+      maxAttempts: step.maxAttempts,
+    })),
+    inputs: spec.inputs.map((input) => ({ ...input })),
+    scheduled: spec.schedule !== undefined,
+    cron: spec.schedule?.cron ?? '0 9 * * 1-5',
+    timeZone: spec.schedule?.timeZone ?? timeZone,
+    overlap: spec.schedule?.overlap ?? 'skip',
+    maxConcurrentRuns: spec.maxConcurrentRuns,
+  }
+}
+
+/** A step id from a title, unique among `taken`: `review-the-diff`, `review-the-diff-2`. */
+export function stepIdFor(title: string, taken: ReadonlySet<string>): string {
+  const base =
+    title
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9]+/g, '-')
+      .replaceAll(/^-+|-+$/g, '')
+      .replace(/^[^a-z]+/, '')
+      .slice(0, 56) || 'step'
+  let id = base
+  for (let suffix = 2; taken.has(id); suffix += 1) id = `${base}-${suffix}`
+  return id
+}
+
+export function isCronExpression(expression: string): boolean {
+  const fields = expression.trim().split(/\s+/)
+  if (fields.length !== 5) return false
+  return fields.every((field, index) => {
+    const [min, max] = CRON_RANGES[index]!
+    return field.split(',').every((part) => {
+      const match = CRON_PART.exec(part)
+      if (!match) return false
+      if (match[2] !== undefined && Number(match[2]) < 1) return false
+      if (match[1] === '*') return true
+      const [from, to = from] = match[1]!.split('-').map(Number) as [number, number?]
+      return from >= min && to <= max && from <= to
+    })
+  })
+}
+
+export function isTimeZone(timeZone: string): boolean {
+  if (!timeZone.trim()) return false
+  try {
+    return Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone.length > 0
+  } catch {
+    return false
+  }
+}
+
+export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
+  const problems: DraftProblem[] = []
+  const add = (field: string, message: string) => problems.push({ field, message })
+  if (!draft.name.trim()) add('name', 'Give the workflow a name.')
+  else if (draft.name.trim().length > 120) add('name', 'Keep the name under 120 characters.')
+  if (draft.description.length > 2000)
+    add('description', 'Keep the description under 2,000 characters.')
+  if (draft.steps.length === 0) add('steps', 'Add at least one step.')
+  if (draft.steps.length > MAX_STEPS) add('steps', `A workflow has at most ${MAX_STEPS} steps.`)
+  draft.steps.forEach((step, index) => {
+    if (!step.title.trim()) add(`steps.${index}.title`, 'Give the step a title.')
+    else if (step.title.trim().length > 200)
+      add(`steps.${index}.title`, 'Keep the title under 200 characters.')
+    if (step.kind === 'agent' && !step.prompt.trim())
+      add(`steps.${index}.prompt`, 'Say what the agent should do.')
+    if (step.prompt.length > 8000)
+      add(`steps.${index}.prompt`, 'Keep the prompt under 8,000 characters.')
+  })
+  if (draft.inputs.length > MAX_INPUTS)
+    add('inputs', `A workflow has at most ${MAX_INPUTS} inputs.`)
+  const names = new Set<string>()
+  draft.inputs.forEach((input, index) => {
+    if (!INPUT_NAME.test(input.name))
+      add(
+        `inputs.${index}.name`,
+        'Start with a lowercase letter; use letters, digits and underscores.'
+      )
+    else if (names.has(input.name)) add(`inputs.${index}.name`, 'Each input needs its own name.')
+    names.add(input.name)
+  })
+  if (draft.scheduled) {
+    if (!isCronExpression(draft.cron))
+      add('schedule.cron', 'Use five cron fields: minute hour day month weekday.')
+    if (!isTimeZone(draft.timeZone))
+      add('schedule.timeZone', 'Use a time zone such as Europe/London.')
+    if (draft.inputs.some((input) => input.required))
+      add('schedule', 'A scheduled workflow cannot have required inputs.')
+  }
+  return problems
+}
+
+/** The spec a valid draft saves as. New steps get ids from their titles. */
+export function specFromDraft(draft: WorkflowDraft): UserWorkflowSpec {
+  const taken = new Set(draft.steps.map((step) => step.id).filter((id) => STEP_ID.test(id)))
+  const description = draft.description.trim()
+  return {
+    name: draft.name.trim(),
+    ...(description ? { description } : {}),
+    inputs: draft.inputs.map((input) => ({
+      name: input.name,
+      type: input.type,
+      required: input.required,
+    })),
+    steps: draft.steps.map((step) => {
+      let id = step.id
+      if (!STEP_ID.test(id)) {
+        id = stepIdFor(step.title, taken)
+        taken.add(id)
+      }
+      const prompt = step.prompt.trim()
+      return {
+        id,
+        title: step.title.trim(),
+        kind: step.kind,
+        ...(step.kind === 'agent' || prompt ? { prompt } : {}),
+        maxAttempts: step.kind === 'approval' ? 1 : step.maxAttempts,
+      }
+    }),
+    ...(draft.scheduled
+      ? {
+          schedule: {
+            cron: draft.cron.trim().split(/\s+/).join(' '),
+            timeZone: draft.timeZone.trim(),
+            overlap: draft.overlap,
+          },
+        }
+      : {}),
+    maxConcurrentRuns: draft.maxConcurrentRuns,
+  }
+}
+
+/** Whether a scheduled workflow may run unattended: only the exact version that was approved. */
+export function workflowTrust(workflow: UserWorkflow): 'manual' | 'approved' | 'needs-approval' {
+  if (!workflow.spec.schedule) return 'manual'
+  return workflow.approval?.version === workflow.version &&
+    workflow.approval.specDigest === workflow.specDigest
+    ? 'approved'
+    : 'needs-approval'
+}
+
+export const RUN_STATE_LABELS: Readonly<Record<UserWorkflowRunState, string>> = {
+  queued: 'Queued',
+  running: 'Running',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+}
+
+export function runIsActive(run: UserWorkflowRun): boolean {
+  return run.state === 'queued' || run.state === 'running'
+}
+
+/** The sentence for a refusal code the shell passes on; never the host's own text. */
+export function workflowErrorMessage(error: unknown): string {
+  const code = error instanceof Error ? error.message : ''
+  switch (code) {
+    case 'USER_WORKFLOW_VERSION_CONFLICT':
+      return 'Someone saved a newer version. Reopen the workflow to edit that one.'
+    case 'USER_WORKFLOW_NOT_FOUND':
+      return 'That workflow no longer exists.'
+    case 'USER_WORKFLOW_LIMIT_REACHED':
+      return 'This workspace already has the 100 workflows it can keep.'
+    case 'USER_WORKFLOW_INPUT_INVALID':
+      return 'The inputs do not match what the workflow asks for.'
+    case 'USER_WORKFLOW_CONCURRENCY_LIMIT':
+      return 'This workflow is already running as often as it may at once.'
+    case 'USER_WORKFLOW_RUN_NOT_FOUND':
+      return 'That run no longer exists.'
+    case 'USER_WORKFLOW_RUN_SETTLED':
+      return 'That run has already finished.'
+    case 'VALIDATION_ERROR':
+    case 'invalid_request':
+      return 'The agent host refused the workflow as written. Check each field.'
+    case 'pi_device_unavailable':
+      return 'The agent host on this computer is not running.'
+    case 'user_workflows_unsupported':
+      return 'The agent host on this computer does not support workflows yet.'
+    default:
+      return 'That did not finish. Try again.'
+  }
+}
+
+/** The run's line in history: when, how it started, and which version ran. */
+export function runSummary(run: UserWorkflowRun, format: (iso: string) => string): string {
+  const started = run.trigger === 'schedule' ? 'On schedule' : 'Run now'
+  return `${started} · v${run.version} · ${format(run.scheduledFor ?? run.createdAt)}`
+}

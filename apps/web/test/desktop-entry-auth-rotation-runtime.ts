@@ -30,6 +30,8 @@ const runtime: DesktopRuntime = {
   },
   authorizationUrl: () => unexpectedOperation('authorizationUrl'),
   deleteAccountUrl: () => unexpectedOperation('deleteAccountUrl'),
+  promptLinkUrl: () => unexpectedOperation('promptLinkUrl'),
+  guestLinkOrigin: () => unexpectedOperation('guestLinkOrigin'),
   createClient(session?: DesktopSession) {
     recordClientCreated(session)
     // The real bootstrap function and deletion attachment use this external API

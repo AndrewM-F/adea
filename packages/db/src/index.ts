@@ -711,3 +711,20 @@ export {
   type ExternalAgentReplyTarget,
   type ExternalAgentSeal,
 } from './external-agents'
+export {
+  createGuestShare,
+  decideGuestFeedback,
+  GUEST_FEEDBACK_PENDING_MAX,
+  GUEST_SHARE_MAX_LIFETIME_MS,
+  GUEST_SHARE_REFUSED_OPENS_MAX,
+  GUEST_SHARES_PER_CHANNEL,
+  GuestShareLimitError,
+  listGuestFeedback,
+  listGuestShares,
+  openGuestShare,
+  revokeGuestShare,
+  submitGuestFeedback,
+  type GuestFeedbackRecord,
+  type GuestShareOpen,
+  type GuestShareRecord,
+} from './guest-shares'

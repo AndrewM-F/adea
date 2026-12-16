@@ -320,6 +320,16 @@ export type HarnessRuntimeInput = {
     harnessId: string
     operation: string
   }) => HarnessAccountResolution
+  /**
+   * Isolated provider accounts (adea#403, provider-profiles.ts): the environment that points the
+   * harness's own CLI at one profile's config home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Rejects
+   * with a typed `{ code, message }` for an unknown, signed-out or other-family profile. Absent,
+   * a launch naming a profile refuses `capability_unavailable`.
+   */
+  providerProfileEnv?: (
+    profileId: string,
+    family: string | undefined
+  ) => Promise<Readonly<Record<string, string>>>
   audit?: AuthorityAudit
   now?: () => number
 }
@@ -955,6 +965,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     nativeConversationId?: string
     resumedFrom?: string
     alongside?: true
+    providerProfileId?: string
     diagnostics?: readonly HarnessRunDiagnostic[]
   }): HarnessRun {
     if (!Number.isSafeInteger(params.agentProfileVersion) || params.agentProfileVersion < 1) {
@@ -984,6 +995,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         : {}),
       ...(params.resumedFrom !== undefined ? { resumedFrom: params.resumedFrom } : {}),
       ...(params.alongside ? { alongside: true as const } : {}),
+      ...(params.providerProfileId !== undefined
+        ? { providerProfileId: params.providerProfileId }
+        : {}),
       state: params.state,
       generation: params.generation,
       startedAt: at,
@@ -2243,12 +2257,21 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     session: RuntimeSession,
     installation: ResolvedHarnessInstallation,
     priorRunId: string,
-    terminal: boolean
+    terminal: boolean,
+    providerProfileId?: string
   ): { priorRunId: string; conversationId: string } {
     const prior = runs.get(priorRunId)
     if (!prior) throw devError('not_found', 'harness run not found')
     if (prior.runtimeSessionId !== session.id)
       throw devError('identity_mismatch', 'harness run belongs to another runtime session')
+    // A conversation lives in the account (config home) it started under, and that account pays
+    // for it: reopening it under another one would change the payer and lose the conversation.
+    // Another account starts a new conversation, the safe native-session boundary (adea#403).
+    if (prior.providerProfileId !== providerProfileId)
+      throw devError(
+        'invalid_state',
+        'the earlier conversation ran under another account; start a new conversation to use this one'
+      )
     if (RUN_ACTIVE_STATES.includes(prior.state))
       throw devError(
         'invalid_state',
@@ -2322,6 +2345,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     alongside?: boolean
     /** An ended run of this session whose conversation the new run reopens. */
     resumeFromHarnessRunId?: string
+    /** The isolated provider account the harness runs under (adea#403); absent: system default. */
+    providerProfileId?: string
   }): Promise<HarnessRun> {
     if (params.alongside === true && params.attachTerminal !== true)
       throw devError(
@@ -2375,9 +2400,43 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
             params.session,
             installation,
             params.resumeFromHarnessRunId,
-            attachTerminal === true
+            attachTerminal === true,
+            params.providerProfileId
           )
     const { account, injectAccount } = admitLaunch(installation, attachTerminal === true)
+    // The profile's config home reaches only the terminal child; the structured lane would run on
+    // the machine's own sign-in, so it never stands in for a chosen account. One payer per launch:
+    // a workspace-bound API key and a profile together are refused, never merged.
+    let profileEnv: Readonly<Record<string, string>> = {}
+    if (params.providerProfileId !== undefined) {
+      if (attachTerminal !== true)
+        throw devError(
+          'capability_unavailable',
+          'a harness runs under a chosen account only in a terminal for now'
+        )
+      if (account?.connection === 'workspace')
+        throw devError(
+          'invalid_state',
+          'this workspace binds an API key for this harness; remove it to launch under an account'
+        )
+      if (!input.providerProfileEnv)
+        throw devError('capability_unavailable', 'provider accounts are unavailable on this host')
+      try {
+        profileEnv = await input.providerProfileEnv(params.providerProfileId, installation.family)
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code: unknown }).code)
+            : 'unavailable'
+        const message = error instanceof Error ? error.message : 'the account could not be resolved'
+        throw devError(
+          (['not_found', 'identity_mismatch', 'auth_required', 'invalid_state'].includes(code)
+            ? code
+            : 'unavailable') as Parameters<typeof devError>[0],
+          message
+        )
+      }
+    }
     if (injectAccount && lane.readyFor(params.session.id)) {
       throw devError(
         'invalid_state',
@@ -2472,7 +2531,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         family: installation.family,
         executable: installation.executableIdentity,
         cwd: isolationCwd ?? process.cwd(),
-        env: process.env,
+        env: { ...process.env, ...profileEnv },
         ...nativeSettingsFor(installation.id),
       })
       if (!isolation.ok)
@@ -2484,7 +2543,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         input.trustFolder?.({
           family: installation.family,
           folder: isolationCwd,
-          env: { ...process.env, ...isolation.env },
+          env: { ...process.env, ...profileEnv, ...isolation.env },
         })
       const fullscreen = harnessTerminalFullscreenDefaults(installation.family)
       if (installation.family === 'opencode' && openCodeServesOnPort(installation.version)) {
@@ -2499,6 +2558,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       }
       const terminalEnv: Record<string, string> = {
         ...fullscreen.env,
+        ...profileEnv,
         ...isolation.env,
         ...(openCodeServer ? { OPENCODE_SERVER_PASSWORD: openCodeServer.password } : {}),
       }
@@ -2576,6 +2636,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ? { nativeConversationId }
         : {}),
       ...(resume ? { resumedFrom: resume.priorRunId } : {}),
+      ...(params.providerProfileId !== undefined
+        ? { providerProfileId: params.providerProfileId }
+        : {}),
       ...(alongside ? { alongside: true as const } : {}),
       ...(memory.preamble?.diagnostic ? { diagnostics: [memory.preamble.diagnostic] } : {}),
       state: 'starting',
@@ -2610,6 +2673,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           : {}),
         ...(run.resumedFrom !== undefined ? { resumedFrom: run.resumedFrom } : {}),
         ...(run.alongside === true ? { alongside: true } : {}),
+        // The isolated account the harness runs under: its id, never its folder or sign-in.
+        ...(run.providerProfileId !== undefined
+          ? { providerProfileId: run.providerProfileId }
+          : {}),
         // Account provenance: which binding the launch resolved — the
         // profile id, never the secret.
         ...(account
@@ -3245,6 +3312,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(typeof body.resumeFromHarnessRunId === 'string'
           ? { resumeFromHarnessRunId: body.resumeFromHarnessRunId }
           : {}),
+        ...(typeof body.providerProfileId === 'string'
+          ? { providerProfileId: body.providerProfileId }
+          : {}),
       })
     },
     'dev.session.launchDefault': async (command) => {
@@ -3402,6 +3472,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...harnessNameOf(installation.family),
         ...(prior.modelId !== undefined ? { modelId: prior.modelId } : {}),
         ...(prior.effort !== undefined ? { effort: prior.effort } : {}),
+        // A resumed run keeps the account it launched under: never a quiet change of payer.
+        ...(prior.providerProfileId !== undefined
+          ? { providerProfileId: prior.providerProfileId }
+          : {}),
         state: 'working',
         generation: prior.generation + 1,
       })

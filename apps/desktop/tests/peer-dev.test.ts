@@ -288,15 +288,41 @@ describe('Dev work on a directly paired machine', () => {
       'dev.resources.ports',
       'dev.terminal.create',
       'peer.terminal.write',
+      // Remote control (adea#407): answering a prompt, follow-ups and the default launch.
+      'dev.session.answerHarnessApproval',
+      'dev.session.followUps',
+      'dev.session.launchDefault',
     ] as const)
       expect(await refusal(session.dev(ask(operation)))).toEqual({
         status: 403,
         code: 'CONTROL_GRANT_VIEW_ONLY',
       })
+    // What waits on the person is read with view.
+    expect((await session.dev(ask('dev.harness.runs'))).status).toBe(200)
     expect(b.seen.map(({ request }) => request.operation)).toEqual([
       'peer.hello',
       'dev.project.list',
+      'dev.harness.runs',
     ])
+  })
+
+  test('a revoked grant refuses the next answer or follow-up before the Dev Runtime sees it', async () => {
+    const b = await machine(61)
+    const paired = await b.pairApp()
+    const session = await openDirectMachineSession(paired.record)
+    expect((await session.dev(ask('dev.harness.runs'))).status).toBe(200)
+    const [grant] = b.grants.list()
+    b.grants.revoke(grant!.id)
+    for (const operation of [
+      'dev.session.answerHarnessApproval',
+      'dev.session.followUps',
+      'dev.session.launchDefault',
+    ] as const)
+      expect(await refusal(session.dev(ask(operation)))).toEqual({
+        status: 403,
+        code: 'CONTROL_GRANT_REVOKED',
+      })
+    expect(b.seen.map(({ request }) => request.operation)).toEqual(['dev.harness.runs'])
   })
 
   test('a revoked grant refuses the very next request, before the key is dropped', async () => {

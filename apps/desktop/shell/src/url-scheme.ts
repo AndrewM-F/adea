@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { OPEN_URL_PREFIX } from './single-instance'
+import { OPEN_URL_MAX_LENGTH, OPEN_URL_PREFIX } from './single-instance'
 
 /** A source of URLs the OS opened, shaped like Electrobun's `open-url` event. */
 export type OpenUrlSource = Readonly<{
@@ -63,7 +63,9 @@ export function withOpenUrlSource<T extends OpenUrlApp>(app: T, source: OpenUrlS
 /** The first argument that is a URL of `scheme` (a cold start opened with the callback). */
 export function openUrlFromArgv(argv: readonly string[], scheme: string): string | undefined {
   const prefix = `${scheme}:`
-  return argv.find((arg) => arg.toLowerCase().startsWith(prefix) && arg.length <= 2048)
+  return argv.find(
+    (arg) => arg.toLowerCase().startsWith(prefix) && arg.length <= OPEN_URL_MAX_LENGTH
+  )
 }
 
 /** Quotes one Exec argument per the Desktop Entry spec. */
@@ -101,7 +103,7 @@ function start() {
   spawn(launcher, [url], { detached: true, stdio: 'ignore' }).unref()
   process.exit(0)
 }
-if (!url || url.length > 2048 || /[\\r\\n]/.test(url)) process.exit(1)
+if (!url || url.length > ${OPEN_URL_MAX_LENGTH} || /[\\r\\n]/.test(url)) process.exit(1)
 let reply = ''
 const socket = createConnection(socketPath)
 const timer = setTimeout(() => { socket.destroy(); start() }, 1500)

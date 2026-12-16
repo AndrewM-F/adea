@@ -37,6 +37,7 @@ import {
   type PeerDevRequest,
   type PeerHello,
   PEER_DEV_OPERATIONS,
+  PEER_IDEMPOTENCY_KEY,
   PEER_FILE_MAX_READ_BYTES,
   PEER_FILE_MAX_WRITE_BYTES,
   PEER_TERMINAL_MAX_READ_BYTES,
@@ -387,8 +388,14 @@ export function createPeerRouter(input: {
   const exec = async (
     self: Scope,
     machineId: string,
-    command: Pick<DevCommand, 'operation' | 'requestId' | 'body' | 'resource'>
+    command: Pick<DevCommand, 'operation' | 'requestId' | 'body' | 'resource' | 'idempotencyKey'>
   ): Promise<DevReply> => {
+    // A change the window may send again (a queued follow-up) keeps its key on the way; the
+    // machine scopes it to this sender. A key the peer protocol cannot carry is left out.
+    const key =
+      command.idempotencyKey !== undefined && PEER_IDEMPOTENCY_KEY.test(command.idempotencyKey)
+        ? command.idempotencyKey
+        : undefined
     if (isAccountPeer(machineId)) {
       try {
         const value = await accountCall(machineId, {
@@ -396,6 +403,7 @@ export function createPeerRouter(input: {
           operation: command.operation as PeerDevRequest['operation'],
           body: (command.body ?? {}) as Record<string, unknown>,
           ...(command.resource ? { resource: command.resource as PeerDevRequest['resource'] } : {}),
+          ...(key ? { idempotencyKey: key } : {}),
         })
         return {
           schemaVersion: 1,
@@ -427,6 +435,7 @@ export function createPeerRouter(input: {
         body: command.body,
         ...(command.resource ? { binding: command.resource } : {}),
       },
+      ...(key ? { idempotencyKey: key } : {}),
     })
     const reply = await input.execute(wrapped)
     return reply.ok

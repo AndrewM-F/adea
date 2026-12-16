@@ -1,6 +1,6 @@
 import { createAsyncResource } from '../../lib/async-resource'
 import { createSignal, For, Show } from 'solid-js'
-import { ChevronRight, KeyRound, Laptop, Trash2 } from '@lucide/solid'
+import { ChevronRight, KeyRound, Laptop, SquareTerminal, Trash2 } from '@lucide/solid'
 import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { itemVariants } from '@adea-ai/ui/components/ui/item'
@@ -10,6 +10,7 @@ import { RemotePageHeader, RemoteSection } from './remote-shell'
 
 const LINKS = [
   { href: '/machines', label: 'Machines', icon: Laptop },
+  { href: '/dev', label: 'Dev sessions', icon: SquareTerminal },
   { href: '/auth/reset-password?returnTo=%2Fme', label: 'Change password', icon: KeyRound },
   { href: '/auth/delete-account', label: 'Delete account', icon: Trash2, danger: true },
 ] as const

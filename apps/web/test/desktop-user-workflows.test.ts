@@ -1,0 +1,75 @@
+// The Workflows section's replies are decoded strictly to the fields the window shows.
+import { expect, test } from 'bun:test'
+
+import { decodeUserWorkflow, decodeUserWorkflowRun } from '../src/lib/desktop-user-workflows'
+
+const DIGEST = `sha256:${'a'.repeat(64)}`
+const stored = {
+  workflowId: 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+  workspaceId: 'wsp_01JABCDEF0123456789ABCDEFG',
+  version: 2,
+  specDigest: DIGEST,
+  createdBy: 'svc_agent-hq',
+  createdAt: '2026-12-15T10:00:00Z',
+  updatedAt: '2026-12-15T10:00:00Z',
+  spec: {
+    name: 'Nightly',
+    inputs: [{ name: 'branch', type: 'string', required: false }],
+    steps: [{ id: 'check', title: 'Check', kind: 'agent', prompt: 'Check', maxAttempts: 1 }],
+    schedule: { cron: '0 2 * * *', timeZone: 'UTC', overlap: 'queue' },
+    maxConcurrentRuns: 1,
+  },
+  approval: {
+    version: 2,
+    specDigest: DIGEST,
+    approvedBy: 'svc_agent-hq',
+    approvedAt: '2026-12-15T10:01:00Z',
+  },
+  nextRunAt: '2026-12-16T02:00:00Z',
+}
+
+test('a workflow keeps only what the section shows', () => {
+  const workflow = decodeUserWorkflow(stored)
+  expect(workflow).toEqual({
+    workflowId: stored.workflowId,
+    version: 2,
+    specDigest: DIGEST,
+    updatedAt: stored.updatedAt,
+    spec: stored.spec,
+    approval: { version: 2, specDigest: DIGEST, approvedAt: '2026-12-15T10:01:00Z' },
+    nextRunAt: stored.nextRunAt,
+  } as typeof workflow)
+  expect(() => decodeUserWorkflow({ ...stored, version: '2' })).toThrow('corrupt_state')
+  expect(() =>
+    decodeUserWorkflow({ ...stored, spec: { ...stored.spec, steps: [{ kind: 'shell' }] } })
+  ).toThrow('corrupt_state')
+})
+
+test('a run decodes its state and trigger, nothing unknown', () => {
+  const run = {
+    runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+    workflowId: stored.workflowId,
+    workspaceId: stored.workspaceId,
+    version: 2,
+    specDigest: DIGEST,
+    trigger: 'schedule',
+    state: 'queued',
+    inputs: {},
+    requestedBy: 'svc_agent-hq',
+    createdAt: '2026-12-16T02:00:01Z',
+    updatedAt: '2026-12-16T02:00:01Z',
+    scheduledFor: '2026-12-16T02:00:00Z',
+  }
+  expect(decodeUserWorkflowRun(run)).toEqual({
+    runId: run.runId,
+    workflowId: run.workflowId,
+    version: 2,
+    trigger: 'schedule',
+    state: 'queued',
+    createdAt: run.createdAt,
+    updatedAt: run.updatedAt,
+    scheduledFor: run.scheduledFor,
+  })
+  expect(() => decodeUserWorkflowRun({ ...run, state: 'paused' })).toThrow('corrupt_state')
+  expect(() => decodeUserWorkflowRun({ ...run, trigger: 'webhook' })).toThrow('corrupt_state')
+})

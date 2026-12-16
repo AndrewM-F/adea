@@ -37,6 +37,8 @@ import {
 } from '../lib/desktop-dev-runtime'
 import { desktopServiceClisService } from '../lib/desktop-service-clis'
 import { desktopUsageLimitsService } from '../lib/desktop-usage-limits'
+import { desktopProviderProfilesService } from '../lib/desktop-provider-profiles'
+import { desktopUserWorkflowsService } from '../lib/desktop-user-workflows'
 import { createDesktopWorkspaceConnectionsService } from '../lib/desktop-workspace-connections'
 import {
   createDesktopDevScopeSelector,
@@ -473,11 +475,13 @@ export function DesktopWorkspaceEntry(props: {
     let unlisten: (() => void) | undefined
     let unlistenSettings: (() => void) | undefined
     let unlistenRefused: (() => void) | undefined
+    let unlistenPromptLink: (() => void) | undefined
     const cleanup = () => {
       disposed = true
       stopWatchingLocalActivity()
       unlisten?.()
       unlistenSettings?.()
+      unlistenPromptLink?.()
       unlistenRefused?.()
       signInWait.settle()
     }
@@ -544,6 +548,22 @@ export function DesktopWorkspaceEntry(props: {
     }).then((dispose) => {
       if (disposed) return dispose()
       unlistenSettings = dispose
+    })
+
+    // A prompt link the OS opened (adea#398): the shell holds it; the page takes it into the
+    // fragment, where the workspace's review reads and clears it. Taken on mount too, for a link
+    // that arrived before the page did.
+    const takePromptLink = () =>
+      void invoke<string | null>('desktop_prompt_link_take')
+        .then((hash) => {
+          if (!disposed && typeof hash === 'string' && hash.startsWith('#prompt/v1/'))
+            window.location.hash = hash
+        })
+        .catch(() => undefined)
+    void listen('desktop-prompt-link', takePromptLink).then((dispose) => {
+      if (disposed) return dispose()
+      unlistenPromptLink = dispose
+      takePromptLink()
     })
 
     void listen('desktop-auth-callback-ready', () => void receiveCallback()).then((dispose) => {
@@ -1098,6 +1118,8 @@ function DesktopWorkspace(props: {
       history: (workspaceId) => invoke('local_home_backup', { operation: 'history', workspaceId }),
     },
     usageLimits: desktopUsageLimitsService,
+    providerProfiles: desktopProviderProfilesService,
+    userWorkflows: desktopUserWorkflowsService,
     capabilities: desktopCapabilityProvider,
     client: props.client,
     connections,
@@ -1110,6 +1132,13 @@ function DesktopWorkspace(props: {
     voice,
     // Voice mode in Agent conversations runs here only, over the shell's voice helpers.
     desktopVoiceMode: true,
+    // A copied prompt link names the cloud origin, never this window's loopback one.
+    promptLinks: { webUrl: (payload: string) => desktopRuntime().promptLinkUrl(payload) },
+    guestShares: {
+      get linkOrigin() {
+        return desktopRuntime().guestLinkOrigin()
+      },
+    },
     relayApprovals: desktopRelayApprovals,
     // Signed in, the window drives the workspace's other machines (a VPS) over the relay.
     selfRelaySession: desktopSelfRelaySession,

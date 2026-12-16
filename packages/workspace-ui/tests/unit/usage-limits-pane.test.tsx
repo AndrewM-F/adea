@@ -257,3 +257,48 @@ test('a provider the Providers list shows as connected never reads "Not signed i
   expect(notSignedIn.map((row) => row.getAttribute('data-provider'))).toEqual(['cursor'])
   expect(document.querySelector('[data-usage-renew]')).toBeNull()
 })
+
+test('an isolated account row names its profile, its source and freshness, and is counted once', async () => {
+  const { usageLimitDetail } = await import('../../src/usage-limits-pane')
+  const now = Date.parse('2026-12-15T12:00:00Z')
+  const work = account({
+    state: 'ok',
+    connected: true,
+    profileId: 'p1',
+    profileLabel: 'Work',
+    basis: 'provider',
+    fetchedAt: '2026-12-15T11:55:00Z',
+    windows: [{ id: '5h', label: '5-hour', usedPercent: 50, resetsAt: '2026-12-15T14:00:00Z' }],
+  })
+  expect(usageLimitDetail(work, now)).toContain('5-hour resets')
+  expect(usageLimitDetail(work, now)).toContain('Read 5 min ago · Reported by Claude')
+  expect(usageLimitSummary({ ...work, sameAccountAs: 'Claude' })).toBe(
+    'Same account as Claude · counted once'
+  )
+  expect(usageLimitDetail({ ...work, sameAccountAs: 'Claude' }, now)).toBeUndefined()
+
+  const toggled: Array<[string, boolean, string | undefined]> = []
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(
+    () => (
+      <UsageLimitsPane
+        service={{
+          read: async () => [account({ state: 'ok', connected: true, needsConsent: false }), work],
+          connect: async (provider, connected, _key, profileId) => {
+            toggled.push([provider, connected, profileId])
+            return [work]
+          },
+        }}
+      />
+    ),
+    container
+  )
+  await settle()
+  const row = container.querySelector('[data-profile-id="p1"]')!
+  expect(row.textContent).toContain('Claude · Work')
+  const toggle = row.querySelector<HTMLElement>('[role="switch"], input[type="checkbox"]')!
+  toggle.click()
+  await settle()
+  expect(toggled).toEqual([['claude', false, 'p1']])
+})
