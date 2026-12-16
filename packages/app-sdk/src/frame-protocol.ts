@@ -174,7 +174,7 @@ export type AppDescriptor = Readonly<{
     id: string
     title: string
     defaultShown?: boolean
-    defaultColumn?: 0 | 1
+    defaultColumn?: 0 | 1 | 2
   }>[]
   settingsPages: readonly Readonly<{
     id: string
@@ -251,7 +251,7 @@ export function checkDescriptor(value: unknown, id: string): AppDescriptor {
       id: contributionId(item, 'widget'),
       title: label(item, 'title'),
       ...(typeof item.defaultShown === 'boolean' ? { defaultShown: item.defaultShown } : {}),
-      ...(item.defaultColumn === 0 || item.defaultColumn === 1
+      ...(item.defaultColumn === 0 || item.defaultColumn === 1 || item.defaultColumn === 2
         ? { defaultColumn: item.defaultColumn }
         : {}),
     })),

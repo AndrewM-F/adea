@@ -11,6 +11,12 @@ export type HomeBackgroundMode = 'catalog' | 'color' | 'rotate' | 'upload'
 export type HomeRotation = 'hourly' | 'daily' | 'launch'
 export type HomeClock = '12h' | '24h' | 'off'
 export type HomeUsageView = 'bars' | 'gauges'
+/** How many widget columns a wide window shows: Auto is three on a color, two over an image. */
+export type HomeColumnsChoice = 'auto' | '2' | '3'
+/** A column of Home's stored layout. */
+export type HomeColumnIndex = 0 | 1 | 2
+/** How many columns Home draws: one on narrow windows, up to three on wide ones. */
+export type HomeColumnCount = 1 | 2 | 3
 
 /**
  * A widget's key on Home: a built-in app's widget id (`usage`), an installed app's id and widget id
@@ -23,12 +29,20 @@ export type HomeWidgetPlacement = Readonly<{
   id: HomeWidgetId
   /** Shown until the person hides it in Customize. */
   defaultShown?: boolean
-  /** The column it joins at the end of; the second by default. */
-  defaultColumn?: 0 | 1
+  /** The column it joins at the end of; the second by default (the last in two columns). */
+  defaultColumn?: HomeColumnIndex
 }>
 
 /** Home's two columns, each top to bottom, holding every widget (shown or hidden). */
 export type HomeLayout = readonly [readonly HomeWidgetId[], readonly HomeWidgetId[]]
+/** Home's three columns, the layout of a three-column Home, kept apart from the two-column one. */
+export type HomeLayout3 = readonly [
+  readonly HomeWidgetId[],
+  readonly HomeWidgetId[],
+  readonly HomeWidgetId[],
+]
+/** Either layout. */
+export type HomeColumns = HomeLayout | HomeLayout3
 
 /**
  * Where the built-in widgets start on a fresh profile. Any other widget joins its default column's
@@ -38,6 +52,13 @@ export const defaultHomeLayout: HomeLayout = Object.freeze([
   Object.freeze(['running', 'pull-requests', 'usage', 'tasks']),
   Object.freeze(['needs-you', 'reminders', 'recent']),
 ]) as HomeLayout
+
+/** Where the built-in widgets start in three columns. */
+export const defaultHomeLayout3: HomeLayout3 = Object.freeze([
+  Object.freeze(['running', 'pull-requests', 'tasks']),
+  Object.freeze(['needs-you', 'recent']),
+  Object.freeze(['usage', 'reminders']),
+]) as HomeLayout3
 
 /**
  * Plain colors: the theme's own background first, then a few muted theme grounds. `token` is the
@@ -98,7 +119,16 @@ export type HomeSettingsV1 = Readonly<{
   dim: number
   /** The person's show or hide choice per widget; a widget with none uses its default. */
   widgets: Readonly<Record<HomeWidgetId, boolean>>
+  /** The two-column layout, used over an image (and with Columns at 2). */
   layout: HomeLayout
+  /** The three-column layout, used on a color (and with Columns at 3). */
+  layout3: HomeLayout3
+  /**
+   * False while `layout3` is a two-column layout the person arranged before Home had three
+   * columns, its third column empty: Home fills it once, the first time it draws three.
+   */
+  layout3Arranged: boolean
+  columns: HomeColumnsChoice
   usageView: HomeUsageView
   clock: HomeClock
   greeting: boolean
@@ -110,8 +140,8 @@ export const HOME_SETTINGS_STORAGE_KEY = 'adea:home-settings:v1'
 
 export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
   version: 1,
-  // Each theme's first scene until the person picks another scene, a color or an upload.
-  background: 'catalog',
+  // The theme's own background until the person picks a scene, a color or an upload.
+  background: 'color',
   backgroundChosen: false,
   catalog: Object.freeze({
     dark: homeCatalogFor('dark')[0]?.id ?? 'rainy-studio',
@@ -123,6 +153,9 @@ export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
   dim: 20,
   widgets: Object.freeze({}),
   layout: defaultHomeLayout,
+  layout3: defaultHomeLayout3,
+  layout3Arranged: true,
+  columns: 'auto',
   usageView: 'gauges',
   clock: '24h',
   greeting: true,
@@ -134,6 +167,7 @@ const MODES: readonly HomeBackgroundMode[] = ['catalog', 'color', 'rotate', 'upl
 const ROTATIONS: readonly HomeRotation[] = ['hourly', 'daily', 'launch']
 const CLOCKS: readonly HomeClock[] = ['12h', '24h', 'off']
 const USAGE_VIEWS: readonly HomeUsageView[] = ['bars', 'gauges']
+const COLUMN_CHOICES: readonly HomeColumnsChoice[] = ['auto', '2', '3']
 
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return allowed.includes(value as T) ? (value as T) : fallback
@@ -163,6 +197,8 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
   const dim = typeof r.dim === 'number' && Number.isFinite(r.dim) ? r.dim : d.dim
   const catalog = normalizeHomeCatalogPick(r)
   const background = normalizeHomeBackgroundChoice(r, catalog)
+  const layout = normalizeHomeLayout(r.layout)
+  const { layout3, arranged } = normalizeHomeLayout3(r.layout3, layout)
   return Object.freeze({
     version: 1,
     ...background,
@@ -172,7 +208,10 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
     rotation: pick(r.rotation, ROTATIONS, d.rotation),
     dim: Math.min(80, Math.max(0, Math.round(dim / 5) * 5)),
     widgets: Object.freeze(widgets),
-    layout: normalizeHomeLayout(r.layout),
+    layout,
+    layout3,
+    layout3Arranged: arranged && r.layout3Arranged !== false,
+    columns: pick(r.columns, COLUMN_CHOICES, d.columns),
     usageView: pick(r.usageView, USAGE_VIEWS, d.usageView),
     clock: pick(r.clock, CLOCKS, d.clock),
     greeting: flag(r.greeting, d.greeting),
@@ -184,7 +223,8 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
 /**
  * The stored background mode and whether the person chose it. Records from before the flag
  * existed stored the default of their day (each theme's first scene) on any write, so that exact
- * record reads as never chosen and gets today's default; any other mode or scene was a pick.
+ * record reads as never chosen and gets today's default (the theme's color); any other mode or
+ * scene was a pick.
  */
 function normalizeHomeBackgroundChoice(
   r: Record<string, unknown>,
@@ -224,15 +264,13 @@ function normalizeHomeCatalogPick(r: Record<string, unknown>): HomeSettingsV1['c
 const MAX_WIDGETS = 64
 const WIDGET_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 
-/**
- * A stored layout with repeated and malformed ids dropped and the built-in widgets it lacks back in
- * their default column. Ids of widgets Home does not offer now are kept (an installed app's, whose
- * app registers later); `homeLayoutFor` places the widgets Home has.
- */
-export function normalizeHomeLayout(raw: unknown): HomeLayout {
-  if (!Array.isArray(raw) || raw.length !== 2) return defaultHomeLayout
+const freezeColumns = <L extends HomeColumns>(columns: readonly (readonly HomeWidgetId[])[]): L =>
+  Object.freeze(columns.map((ids) => Object.freeze([...ids]))) as unknown as L
+
+/** A stored column list with repeated and malformed ids dropped (the first place of an id wins). */
+function storedColumns(raw: readonly unknown[]): HomeWidgetId[][] {
   const seen = new Set<string>()
-  const columns = raw.map((column) =>
+  return raw.map((column) =>
     (Array.isArray(column) ? column : []).filter((id): id is HomeWidgetId => {
       if (typeof id !== 'string' || !WIDGET_ID.test(id) || seen.has(id)) return false
       if (seen.size >= MAX_WIDGETS) return false
@@ -240,26 +278,73 @@ export function normalizeHomeLayout(raw: unknown): HomeLayout {
       return true
     })
   )
-  defaultHomeLayout.forEach((column, index) => {
+}
+
+/** Adds the built-in widgets `columns` lacks at the end of their column in `defaults`. */
+function withBuiltIns<L extends HomeColumns>(columns: HomeWidgetId[][], defaults: L): L {
+  const seen = new Set(columns.flat())
+  defaults.forEach((column, index) => {
     for (const id of column) if (!seen.has(id)) columns[index]!.push(id)
   })
-  return Object.freeze([Object.freeze(columns[0]!), Object.freeze(columns[1]!)]) as HomeLayout
+  return freezeColumns<L>(columns)
+}
+
+/**
+ * A stored two-column layout with repeated and malformed ids dropped and the built-in widgets it
+ * lacks back in their default column. Ids of widgets Home does not offer now are kept (an
+ * installed app's, whose app registers later); `homeLayoutFor` places the widgets Home has.
+ */
+export function normalizeHomeLayout(raw: unknown): HomeLayout {
+  if (!Array.isArray(raw) || raw.length !== 2) return defaultHomeLayout
+  return withBuiltIns(storedColumns(raw), defaultHomeLayout)
+}
+
+const isBuiltIn = (id: HomeWidgetId) => defaultHomeLayout.some((ids) => ids.includes(id))
+
+/** Whether a two-column layout holds the built-in widgets in the default order. */
+function isDefaultTwoColumnOrder(layout: HomeLayout): boolean {
+  return defaultHomeLayout.every((ids, index) => {
+    const builtIn = layout[index].filter(isBuiltIn)
+    return builtIn.length === ids.length && ids.every((id, at) => builtIn[at] === id)
+  })
+}
+
+/**
+ * The stored three-column layout, repaired like the two-column one. A record from before Home had
+ * three columns has none: a two-column layout still in the default order takes the three-column
+ * default (with any installed app's widget left in its column); one the person arranged keeps its
+ * two columns with the third empty, and `arranged` is false until Home first fills the third
+ * (`balanceHomeLayout`).
+ */
+export function normalizeHomeLayout3(
+  raw: unknown,
+  layout: HomeLayout
+): { layout3: HomeLayout3; arranged: boolean } {
+  if (Array.isArray(raw) && raw.length === 3)
+    return { layout3: withBuiltIns(storedColumns(raw), defaultHomeLayout3), arranged: true }
+  if (isDefaultTwoColumnOrder(layout)) {
+    const columns = defaultHomeLayout3.map((ids) => [...ids])
+    layout.forEach((ids, index) => columns[index]!.push(...ids.filter((id) => !isBuiltIn(id))))
+    return { layout3: freezeColumns<HomeLayout3>(columns), arranged: true }
+  }
+  return { layout3: freezeColumns<HomeLayout3>([layout[0], layout[1], []]), arranged: false }
 }
 
 /**
  * The layout of the widgets Home offers now: the stored order of the ones it has, then any it has
- * not placed yet at the end of their default column.
+ * not placed yet at the end of their default column (the last one when the layout has fewer).
  */
-export function homeLayoutFor(
-  layout: HomeLayout,
+export function homeLayoutFor<L extends HomeColumns>(
+  layout: L,
   widgets: readonly HomeWidgetPlacement[]
-): HomeLayout {
+): L {
   const offered = new Set(widgets.map((widget) => widget.id))
   const columns = layout.map((column) => column.filter((id) => offered.has(id)))
   const placed = new Set(columns.flat())
   for (const widget of widgets)
-    if (!placed.has(widget.id)) columns[widget.defaultColumn ?? 1]!.push(widget.id)
-  return Object.freeze([Object.freeze(columns[0]!), Object.freeze(columns[1]!)]) as HomeLayout
+    if (!placed.has(widget.id))
+      columns[Math.min(widget.defaultColumn ?? 1, columns.length - 1)]!.push(widget.id)
+  return freezeColumns<L>(columns)
 }
 
 /** Whether a widget is on Home: the person's choice, else the widget's default. */
@@ -267,62 +352,138 @@ export function homeWidgetShown(settings: HomeSettingsV1, widget: HomeWidgetPlac
   return settings.widgets[widget.id] ?? widget.defaultShown ?? false
 }
 
+/** Window widths (CSS px) from which Home draws two, then three, widget columns. */
+export const HOME_TWO_COLUMNS_MIN = 900
+export const HOME_THREE_COLUMNS_MIN = 1280
+
+/**
+ * How many columns Home's layout has for a background: what the person asked for, where Auto is
+ * three on a plain color (two leave the page empty) and two over an image (the scene shows on the
+ * right).
+ */
+export function homeLayoutColumns(
+  choice: HomeColumnsChoice,
+  background: HomeBackground['kind']
+): 2 | 3 {
+  if (choice === 'auto') return background === 'color' ? 3 : 2
+  return choice === '3' ? 3 : 2
+}
+
+/**
+ * How many columns Home draws: the layout's (`homeLayoutColumns`), capped by the window's width:
+ * three from 1280 px, two from 900 px, else one.
+ */
+export function homeColumnCount(
+  choice: HomeColumnsChoice,
+  background: HomeBackground['kind'],
+  width: number
+): HomeColumnCount {
+  if (width < HOME_TWO_COLUMNS_MIN) return 1
+  return width < HOME_THREE_COLUMNS_MIN ? 2 : homeLayoutColumns(choice, background)
+}
+
+/**
+ * The layout as Home draws it in `count` columns, every widget (shown or hidden) in order: its own
+ * columns, or every column stacked in one.
+ */
+export function homeDisplayColumns(layout: HomeColumns, count: HomeColumnCount): HomeWidgetId[][] {
+  return count === 1 ? [layout.flat()] : layout.map((ids) => [...ids])
+}
+
 /** The shown widgets per column, with empty columns removed. */
 export function homeColumns(
-  layout: HomeLayout,
-  shown: (id: HomeWidgetId) => boolean
+  layout: HomeColumns,
+  shown: (id: HomeWidgetId) => boolean,
+  count: HomeColumnCount = 2
 ): HomeWidgetId[][] {
-  return layout.map((column) => column.filter(shown)).filter((column) => column.length)
+  return homeDisplayColumns(layout, count)
+    .map((column) => column.filter(shown))
+    .filter((column) => column.length)
 }
 
 /**
- * Moves a widget into `column`, just before `before` (or to the end when
- * `before` is missing or is the widget itself).
+ * Moves a widget into column `column`, just before `before` (or to the end when `before` is
+ * missing or is the widget itself). `single` is Home drawn in one column: the columns stack, and
+ * the widget joins the column of the card it lands before (else after).
  */
-export function moveHomeWidget(
-  layout: HomeLayout,
+export function moveHomeWidget<L extends HomeColumns>(
+  layout: L,
   id: HomeWidgetId,
-  column: 0 | 1,
-  before?: HomeWidgetId
-): HomeLayout {
+  column: number,
+  before?: HomeWidgetId,
+  single = false
+): L {
+  const display = (single ? [layout.flat()] : layout.map((ids) => [...ids])).map((ids) =>
+    ids.filter((candidate) => candidate !== id)
+  )
+  const into = display[Math.min(Math.max(column, 0), display.length - 1)]!
+  const at = before && before !== id ? into.indexOf(before) : -1
+  into.splice(at < 0 ? into.length : at, 0, id)
+  if (!single) return freezeColumns<L>(display)
+  const order = into
+  const index = order.indexOf(id)
+  const neighbour = order[index + 1] ?? order[index - 1]
+  const target = neighbour === undefined ? 0 : layout.findIndex((ids) => ids.includes(neighbour))
   const next = layout.map((ids) => ids.filter((candidate) => candidate !== id))
-  const target = next[column]!
-  const at = before && before !== id ? target.indexOf(before) : -1
-  target.splice(at < 0 ? target.length : at, 0, id)
-  return Object.freeze([Object.freeze(next[0]!), Object.freeze(next[1]!)]) as HomeLayout
+  const ids = next[target]!
+  const position = order[index + 1] === undefined ? ids.length : ids.indexOf(order[index + 1]!)
+  ids.splice(position, 0, id)
+  return freezeColumns<L>(next)
 }
 
 /**
- * The keyboard move (Alt+Arrow) over shown widgets: Up and Down swap with the
- * neighbouring shown card; Left and Right carry the card to the other column at
- * the same visible position. In one column (narrow windows) only Up and Down move.
+ * The keyboard move (Alt+Arrow) over shown widgets: Up and Down swap with the neighbouring shown
+ * card; Left and Right carry the card to the next column at the same visible position. In one
+ * column (`single`, narrow windows) only Up and Down move, through the stacked columns.
  */
-export function stepHomeWidget(
-  layout: HomeLayout,
+export function stepHomeWidget<L extends HomeColumns>(
+  layout: L,
   id: HomeWidgetId,
   direction: 'up' | 'down' | 'left' | 'right',
   shown: (id: HomeWidgetId) => boolean,
-  singleColumn = false
-): HomeLayout {
-  const from = layout[0].includes(id) ? 0 : 1
-  const visible = (column: 0 | 1) =>
-    layout[column].filter((candidate) => shown(candidate) || candidate === id)
+  single = false
+): L {
+  const display = single ? [layout.flat()] : layout
+  const from = display.findIndex((ids) => ids.includes(id))
+  if (from < 0) return layout
+  const visible = (column: number) =>
+    (display[column] ?? []).filter((candidate) => shown(candidate) || candidate === id)
   const own = visible(from)
   const index = own.indexOf(id)
-  if (direction === 'up') {
-    if (index > 0) return moveHomeWidget(layout, id, from, own[index - 1])
-    if (singleColumn && from === 1) return moveHomeWidget(layout, id, 0)
-    return layout
+  if (direction === 'up')
+    return index > 0 ? moveHomeWidget(layout, id, from, own[index - 1], single) : layout
+  if (direction === 'down')
+    return index < own.length - 1
+      ? moveHomeWidget(layout, id, from, own[index + 2], single)
+      : layout
+  const to = from + (direction === 'left' ? -1 : 1)
+  if (to < 0 || to >= display.length) return layout
+  return moveHomeWidget(layout, id, to, visible(to)[index], single)
+}
+
+/**
+ * Fills the empty third column of a three-column layout made from a two-column one the person
+ * arranged: the last shown cards of the fuller of the first two columns move to the top of the
+ * third until it holds a third of the shown cards. With fewer than three shown cards nothing moves.
+ */
+export function balanceHomeLayout(
+  layout: HomeLayout3,
+  shown: (id: HomeWidgetId) => boolean
+): HomeLayout3 {
+  const columns = layout.map((ids) => [...ids])
+  const count = (column: number) => columns[column]!.filter(shown).length
+  const total = count(0) + count(1) + count(2)
+  if (total < 3) return layout
+  let moved = false
+  while (count(2) < Math.floor(total / 3)) {
+    const from = count(0) >= count(1) ? 0 : 1
+    const last = columns[from]!.findLast(shown)
+    if (last === undefined) break
+    columns[from] = columns[from]!.filter((candidate) => candidate !== last)
+    columns[2]!.unshift(last)
+    moved = true
   }
-  if (direction === 'down') {
-    if (index < own.length - 1) return moveHomeWidget(layout, id, from, own[index + 2])
-    if (singleColumn && from === 0) return moveHomeWidget(layout, id, 1, visible(1)[0])
-    return layout
-  }
-  if (singleColumn) return layout
-  const to = direction === 'left' ? 0 : 1
-  if (to === from) return layout
-  return moveHomeWidget(layout, id, to, visible(to)[index])
+  return moved ? freezeColumns<HomeLayout3>(columns) : layout
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>

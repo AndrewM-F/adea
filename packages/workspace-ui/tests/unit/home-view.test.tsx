@@ -48,6 +48,12 @@ test('hidden widgets reflow and an empty column collapses', () => {
   const layout = defaultHomeSettings.layout
   expect(homeColumns(layout, only(['needs-you', 'usage']))).toEqual([['usage'], ['needs-you']])
   expect(homeColumns(layout, only(['running', 'tasks']))).toEqual([['running', 'tasks']])
+  expect(
+    homeColumns(defaultHomeSettings.layout3, only(['running', 'needs-you', 'reminders']), 3)
+  ).toEqual([['running'], ['needs-you'], ['reminders']])
+  expect(homeColumns(defaultHomeSettings.layout3, only(['running', 'reminders']), 1)).toEqual([
+    ['running', 'reminders'],
+  ])
   expect(homeColumns(layout, () => false)).toEqual([])
 })
 

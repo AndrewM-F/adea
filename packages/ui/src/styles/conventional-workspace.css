@@ -1504,6 +1504,11 @@
     max(calc(var(--spacing) * 192), 64vw)
   );
 }
+/* Three columns (a plain color, home-settings.ts homeColumnCount) have no art to leave room for:
+   the column takes the page, up to 100rem at the default size. */
+[data-home-page][data-home-columns='3'] {
+  max-width: min(calc(var(--spacing) * 400 * var(--font-ui-scale, 1)), 100%);
+}
 @media (min-width: 900px) {
   [data-home-grid] {
     max-height: calc(var(--spacing) * 160 * var(--font-ui-scale, 1));

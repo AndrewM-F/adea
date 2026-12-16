@@ -125,10 +125,13 @@ test('every built-in widget comes from its app: Home’s own, Pull requests and 
   ])
 })
 
-test('Home starts on the theme’s first scene, with the greeting and empty widget states', async () => {
+test('Home starts on the theme’s color, with the greeting and empty widget states', async () => {
   dispose = render(() => <Home userName="Andrew" />, document.body)
   await settle()
-  expect(document.querySelector('img')?.getAttribute('src')).toBe('/home/rainy-studio.webp')
+  expect(document.querySelector('img')).toBeNull()
+  expect(document.querySelector('[data-home-ground]')?.getAttribute('data-home-ground')).toBe(
+    'theme'
+  )
   expect(text()).toContain(', Andrew')
   expect(text()).toContain('All clear')
   expect(text()).toContain('Nothing running')

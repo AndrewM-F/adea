@@ -11,8 +11,12 @@ import {
   homeUsageSections,
   homeUsageShown,
   isDarkHomeColor,
+  balanceHomeLayout,
   defaultHomeLayout,
+  defaultHomeLayout3,
   defaultHomeSettings,
+  homeColumnCount,
+  homeDisplayColumns,
   moveHomeWidget,
   normalizeHomeLayout,
   stepHomeWidget,
@@ -36,17 +40,18 @@ const context = (theme: 'dark' | 'light', hasUpload = false) => ({
 })
 
 describe('home settings', () => {
-  test("defaults to each theme's first scene, with the theme color ready, dimmed 20%", () => {
-    expect(defaultHomeSettings.background).toBe('catalog')
+  test("defaults to the theme's color, with each theme's first scene ready, dimmed 20%", () => {
+    expect(defaultHomeSettings.background).toBe('color')
     expect(defaultHomeSettings.color).toBe('theme')
     expect(defaultHomeSettings.backgroundChosen).toBe(false)
-    expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toMatchObject({
-      kind: 'image',
-      src: '/home/rainy-studio.webp',
+    expect(defaultHomeSettings.columns).toBe('auto')
+    expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toEqual({
+      kind: 'color',
+      swatch: 'bg-background',
     })
-    expect(resolveHomeBackground(defaultHomeSettings, context('light'))).toMatchObject({
-      kind: 'image',
-      src: '/home/koi-garden.webp',
+    expect(resolveHomeBackground(defaultHomeSettings, context('light'))).toEqual({
+      kind: 'color',
+      swatch: 'bg-background',
     })
     expect(defaultHomeSettings.catalog).toEqual({ dark: 'rainy-studio', light: 'koi-garden' })
     expect(defaultHomeSettings.dim).toBe(20)
@@ -61,7 +66,7 @@ describe('home settings', () => {
       widgets: { tasks: true, running: 'yes' },
       catalog: { dark: 'missing', light: 'seaside-balcony' },
     })
-    expect(settings.background).toBe('catalog')
+    expect(settings.background).toBe('color')
     expect(settings.dim).toBe(80)
     expect(settings.clock).toBe('12h')
     expect(settings.widgets.tasks).toBe(true)
@@ -94,7 +99,7 @@ describe('home settings', () => {
       catalog: { dark: 'rainy-studio', light: 'koi-garden' },
       clock: '12h',
     })
-    expect(settings.background).toBe('catalog')
+    expect(settings.background).toBe('color')
     expect(settings.backgroundChosen).toBe(false)
     expect(settings.clock).toBe('12h')
   })
@@ -122,10 +127,10 @@ describe('home settings', () => {
     expect(chosen.backgroundChosen).toBe(true)
     const unchosen = normalizeHomeSettings({
       version: 1,
-      background: 'color',
+      background: 'catalog',
       backgroundChosen: false,
     })
-    expect(unchosen.background).toBe('catalog')
+    expect(unchosen.background).toBe('color')
   })
 
   test('rejects records from another version', () => {
@@ -148,11 +153,32 @@ describe('home settings', () => {
 
 const all = () => true
 const hideTasks = (id: string) => id !== 'tasks'
+const hideTasksAndRecent = (id: string) => id !== 'tasks' && id !== 'recent'
 
 describe('home layout', () => {
   test('defaults to Running, PRs and Usage on the left; Needs you and Reminders on the right', () => {
     expect(defaultHomeSettings.layout[0].slice(0, 3)).toEqual(['running', 'pull-requests', 'usage'])
     expect(defaultHomeSettings.layout[1].slice(0, 2)).toEqual(['needs-you', 'reminders'])
+  })
+
+  test('three columns start with Usage and Reminders in the third', () => {
+    expect(defaultHomeSettings.layout3).toEqual([
+      ['running', 'pull-requests', 'tasks'],
+      ['needs-you', 'recent'],
+      ['usage', 'reminders'],
+    ])
+    expect(homeDisplayColumns(defaultHomeSettings.layout3, 1)).toEqual([
+      ['running', 'pull-requests', 'tasks', 'needs-you', 'recent', 'usage', 'reminders'],
+    ])
+  })
+
+  test('draws three columns on a color, two over an image, and fewer on narrow windows', () => {
+    expect(homeColumnCount('auto', 'color', 1440)).toBe(3)
+    expect(homeColumnCount('auto', 'image', 1440)).toBe(2)
+    expect(homeColumnCount('3', 'image', 1440)).toBe(3)
+    expect(homeColumnCount('2', 'color', 1440)).toBe(2)
+    expect(homeColumnCount('auto', 'color', 1100)).toBe(2)
+    expect(homeColumnCount('3', 'color', 800)).toBe(1)
   })
 
   test('moves a card before another, or to the end of a column', () => {
@@ -164,6 +190,24 @@ describe('home layout', () => {
       'reminders',
       'recent',
       'running',
+    ])
+    expect(moveHomeWidget(defaultHomeLayout3, 'running', 2)[2]).toEqual([
+      'usage',
+      'reminders',
+      'running',
+    ])
+  })
+
+  test('in one column a card joins the column of the card it lands before', () => {
+    const stacked = moveHomeWidget(defaultHomeLayout3, 'running', 0, 'reminders', true)
+    expect(stacked).toEqual([
+      ['pull-requests', 'tasks'],
+      ['needs-you', 'recent'],
+      ['usage', 'running', 'reminders'],
+    ])
+    expect(moveHomeWidget(defaultHomeLayout3, 'usage', 0, undefined, true)[2]).toEqual([
+      'reminders',
+      'usage',
     ])
   })
 
@@ -181,10 +225,18 @@ describe('home layout', () => {
       'usage',
       'tasks',
     ])
+    expect(stepHomeWidget(defaultHomeLayout3, 'needs-you', 'right', all)[2]).toEqual([
+      'needs-you',
+      'usage',
+      'reminders',
+    ])
+    expect(stepHomeWidget(defaultHomeLayout3, 'usage', 'right', all)).toBe(defaultHomeLayout3)
     expect(stepHomeWidget(defaultHomeLayout, 'running', 'right', all, true)).toBe(defaultHomeLayout)
-    expect(stepHomeWidget(defaultHomeLayout, 'needs-you', 'up', all, true)[0].at(-1)).toBe(
-      'needs-you'
-    )
+    // Stacked, Needs you steps up past Tasks into the first column's end.
+    expect(stepHomeWidget(defaultHomeLayout, 'needs-you', 'up', all, true)[0].slice(-2)).toEqual([
+      'needs-you',
+      'tasks',
+    ])
   })
 
   test('a stored layout survives, repaired, and Reset restores the default', () => {
@@ -195,6 +247,54 @@ describe('home layout', () => {
     expect(
       normalizeHomeSettings({ ...defaultHomeSettings, layout: [['tasks'], []] }).layout[0][0]
     ).toBe('tasks')
+    const layout3 = normalizeHomeSettings({
+      ...defaultHomeSettings,
+      layout3: [['usage', 'usage'], ['running'], []],
+    }).layout3
+    expect(layout3).toEqual([
+      ['usage', 'pull-requests', 'tasks'],
+      ['running', 'needs-you', 'recent'],
+      ['reminders'],
+    ])
+  })
+
+  test('a record from before three columns', () => {
+    // Its two columns still in the default order: three columns start from their default, and an
+    // installed app's widget stays in its column.
+    const untouched = normalizeHomeSettings({
+      version: 1,
+      layout: [
+        ['running', 'pull-requests', 'usage', 'tasks', 'dev-example-notes-today'],
+        ['needs-you', 'reminders', 'recent'],
+      ],
+    })
+    expect(untouched.layout3[0]).toEqual([
+      'running',
+      'pull-requests',
+      'tasks',
+      'dev-example-notes-today',
+    ])
+    expect(untouched.layout3Arranged).toBe(true)
+    // Arranged by the person: three columns start from it, and the third fills once.
+    const arranged = normalizeHomeSettings({
+      version: 1,
+      layout: [
+        ['needs-you', 'running', 'usage'],
+        ['pull-requests', 'reminders'],
+      ],
+    })
+    expect(arranged.layout3Arranged).toBe(false)
+    expect(arranged.layout3).toEqual([
+      ['needs-you', 'running', 'usage', 'tasks'],
+      ['pull-requests', 'reminders', 'recent'],
+      [],
+    ])
+    expect(balanceHomeLayout(arranged.layout3, hideTasksAndRecent)).toEqual([
+      ['needs-you', 'running', 'tasks'],
+      ['pull-requests', 'reminders', 'recent'],
+      ['usage'],
+    ])
+    expect(normalizeHomeSettings(JSON.parse(JSON.stringify(arranged))).layout3Arranged).toBe(false)
   })
 
   test('a widget Home does not offer keeps its place; a new one joins its default column', () => {
@@ -208,11 +308,17 @@ describe('home layout', () => {
       { id: 'usage' },
       { id: 'needs-you' },
       { id: 'dev-example-calendar-week', defaultColumn: 0 as const },
+      { id: 'dev-example-weather-now', defaultColumn: 2 as const },
       { id: 'dev-example-mail-inbox' },
     ]
     expect(homeLayoutFor(stored, offered)).toEqual([
       ['running', 'usage', 'dev-example-calendar-week'],
+      ['needs-you', 'dev-example-weather-now', 'dev-example-mail-inbox'],
+    ])
+    expect(homeLayoutFor(defaultHomeLayout3, offered)).toEqual([
+      ['running', 'dev-example-calendar-week'],
       ['needs-you', 'dev-example-mail-inbox'],
+      ['usage', 'dev-example-weather-now'],
     ])
   })
 })

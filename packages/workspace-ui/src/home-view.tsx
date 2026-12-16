@@ -15,6 +15,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  flush,
   For,
   lazy,
   Loading,
@@ -25,7 +26,12 @@ import {
 } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import {
+  balanceHomeLayout,
   formatHomeClock,
+  HOME_COLORS,
+  homeColumnCount,
+  homeDisplayColumns,
+  homeLayoutColumns,
   homeGreeting,
   homeLayoutFor,
   homeWidgetShown,
@@ -35,7 +41,7 @@ import {
   readHomeSettings,
   resolveHomeBackground,
   writeHomeSettings,
-  type HomeLayout,
+  type HomeColumns,
   type HomeSettingsV1,
   type HomeWidgetId,
 } from './home-settings'
@@ -118,24 +124,21 @@ function useDocumentTheme() {
   return theme
 }
 
-/** Wide windows lay Home out in two columns; drag and drop only works there. */
-function useWide() {
-  const query = '(min-width: 900px)'
-  const [wide, setWide] = createSignal(
-    typeof matchMedia === 'undefined' ? true : matchMedia(query).matches
-  )
+/**
+ * The window's width, which sets how many columns Home draws (`homeColumnCount`): one on narrow
+ * windows, up to three on wide ones. Drag and drop works from two columns up.
+ */
+const windowWidth = () => (typeof window === 'undefined' ? 1440 : window.innerWidth)
+
+function useWindowWidth() {
+  const [width, setWidth] = createSignal(windowWidth())
+  const change = () => setWidth(windowWidth())
   onSettled(() => {
-    if (typeof matchMedia === 'undefined') return
-    const list = matchMedia(query)
-    const change = () => setWide(list.matches)
-    list.addEventListener('change', change)
+    if (typeof window === 'undefined') return
     window.addEventListener('resize', change)
-    return () => {
-      list.removeEventListener('change', change)
-      window.removeEventListener('resize', change)
-    }
+    return () => window.removeEventListener('resize', change)
   })
-  return wide
+  return width
 }
 
 const launchSeed = Math.floor(Math.random() * 1_000_000)
@@ -145,11 +148,35 @@ type WidgetDrag = {
   draggable: boolean
   dragging: boolean
   drop?: 'before' | 'after'
-  onDragStart: (event: DragEvent) => void
+  onDragStart: (event: DragEvent, card: HTMLElement | undefined) => void
   onDragEnd: () => void
   onDragOver: (event: DragEvent) => void
   onDrop: (event: DragEvent) => void
   onKeyDown: (event: KeyboardEvent) => void
+}
+
+/**
+ * The card that follows the pointer while a widget moves, as a pane does in the Dev view: a copy
+ * of the card at its own size, lifted with a shadow, off screen until the browser takes it as the
+ * drag image. The copy is inert and carries none of the card's ids or measured markers.
+ */
+function createDragPreview(card: HTMLElement): HTMLElement {
+  const preview = card.cloneNode(true) as HTMLElement
+  for (const element of [preview, ...preview.querySelectorAll<HTMLElement>('*')]) {
+    for (const name of ['id', 'data-home-widget', 'data-home-list', 'data-home-row', 'draggable'])
+      element.removeAttribute(name)
+  }
+  preview.className = cn(
+    card.className,
+    'pointer-events-none fixed -left-full top-0 z-(--z-dialog) opacity-100 shadow-xl ring-1 ring-primary/40'
+  )
+  preview.style.width = `${card.offsetWidth}px`
+  preview.style.height = `${card.offsetHeight}px`
+  preview.setAttribute('data-home-drag-preview', '')
+  preview.setAttribute('aria-hidden', 'true')
+  preview.inert = true
+  document.body.append(preview)
+  return preview
 }
 
 const dropSide = (event: DragEvent) => {
@@ -188,18 +215,18 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
       <span class="truncate text-sm font-semibold">{props.entry.title}</span>
     </span>
   )
+  let card: HTMLElement | undefined
   return (
     <section
+      ref={(element) => (card = element)}
       aria-label={props.entry.title}
       data-home-widget={props.entry.id}
+      data-drag-source={props.drag.dragging ? '' : undefined}
+      data-drop-placement={props.drag.drop}
       aria-busy={current().pending ? 'true' : undefined}
       class={cn(
-        'group/widget flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-foreground/10 bg-card/60 px-2.5 pt-2.5 pb-2 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150 transition-opacity',
-        {
-          'opacity-60': props.drag.dragging,
-          'border-t-2 border-t-primary': props.drag.drop === 'before',
-          'border-b-2 border-b-primary': props.drag.drop === 'after',
-        }
+        'group/widget relative flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-foreground/10 bg-card/60 px-2.5 pt-2.5 pb-2 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150 transition-opacity motion-reduce:transition-none',
+        { 'opacity-40': props.drag.dragging }
       )}
       onDragOver={(event) => props.drag.onDragOver(event)}
       onDrop={(event) => props.drag.onDrop(event)}
@@ -209,7 +236,7 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
           'cursor-grab active:cursor-grabbing': props.drag.draggable,
         })}
         draggable={props.drag.draggable ? 'true' : 'false'}
-        onDragStart={(event) => props.drag.onDragStart(event)}
+        onDragStart={(event) => props.drag.onDragStart(event, card)}
         onDragEnd={() => props.drag.onDragEnd()}
       >
         <h2 class="flex min-w-0 flex-1">
@@ -259,15 +286,29 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
       <div class={current().pending ? 'hidden' : 'contents'}>
         <AppWidgetFrameProvider frame={frame}>{props.entry.body()}</AppWidgetFrameProvider>
       </div>
+      {/* Where the moving card lands, drawn as the Dev view marks a pane's drop side: the half of
+        this card it goes before or after. */}
+      <Show when={props.drag.drop}>
+        {(side) => (
+          <div
+            aria-hidden="true"
+            data-home-drop-mark={side()}
+            class={cn(
+              'pointer-events-none absolute inset-x-0 h-1/2 rounded-2xl border-2 border-primary bg-primary/10',
+              side() === 'before' ? 'top-0' : 'bottom-0'
+            )}
+          />
+        )}
+      </Show>
     </section>
   )
 }
 
 /**
- * Home: a full-bleed looping background with a dark veil on the left, and the
- * day's essentials laid over it (clock, greeting, focus, and a two-column grid
- * of widgets) kept to the left so the scene shows on the right. The widgets are the apps' own
- * (`AppWidget`): Home lays out their cards and each body draws its content.
+ * Home: a plain color or a full-bleed looping background with a dark veil on the left, and the
+ * day's essentials laid over it (clock, greeting, focus, and a grid of widgets: three columns on a
+ * color, two over a scene so it shows on the right, fewer on narrower windows). The widgets are
+ * the apps' own (`AppWidget`): Home lays out their cards and each body draws its content.
  */
 export function HomeView(props: HomeViewProps) {
   const [settings, setSettings] = createSignal<HomeSettingsV1>(readHomeSettings(storage))
@@ -329,23 +370,31 @@ export function HomeView(props: HomeViewProps) {
     const bg = background()
     return bg.kind === 'image' ? bg.src : bg.kind === 'upload' ? uploadUrl() : undefined
   }
-  const colorClass = () => {
+  /**
+   * The color Home paints, as a CSS value: a theme ground's variable or the custom `#rrggbb`.
+   * It reaches CSS as `--home-ground`, so the window layers (Appearance › Window Opacity) can
+   * paint it at their level instead of solid (globals.css § Window layers).
+   */
+  const ground = () => {
     const bg = background()
-    return bg.kind === 'color' ? bg.swatch : 'bg-background'
+    if (bg.kind !== 'color') return undefined
+    if (bg.custom) return bg.custom
+    const color = HOME_COLORS.find((candidate) => candidate.swatch === bg.swatch) ?? HOME_COLORS[0]
+    return `var(${color.token})`
   }
-  /** A custom color paints inline; the theme grounds are classes. */
-  const customColor = () => {
+  /** `theme` when Home shows the theme's own background, which the window's base already paints. */
+  const groundKind = () => {
     const bg = background()
-    return bg.kind === 'color' ? bg.custom : undefined
+    if (bg.kind !== 'color') return undefined
+    return !bg.custom && bg.swatch === 'bg-background' ? 'theme' : 'color'
   }
-  // The picked color is a runtime value, not a token, so it reaches CSS as a custom property.
   const [homeRoot, setHomeRoot] = createSignal<HTMLDivElement>()
   createEffect(
-    () => ({ element: homeRoot(), color: customColor() }),
+    () => ({ element: homeRoot(), color: ground() }),
     ({ element, color }) => {
       if (!element) return
-      if (color) element.style.setProperty('--home-custom-color', color)
-      else element.style.removeProperty('--home-custom-color')
+      if (color) element.style.setProperty('--home-ground', color)
+      else element.style.removeProperty('--home-ground')
     }
   )
   // A dark custom color reads like a scene: the header switches to the light scrim foreground.
@@ -360,26 +409,66 @@ export function HomeView(props: HomeViewProps) {
     const widget = entry(id)
     return widget !== undefined && homeWidgetShown(settings(), widget)
   }
+  const width = useWindowWidth()
+  const backgroundKind = () => (background().kind === 'color' ? 'color' : 'image')
+  /** How many columns Home draws: the person's choice for this background, capped by the width. */
+  const count = createMemo(() => homeColumnCount(settings().columns, backgroundKind(), width()))
+  /**
+   * Which layout Home draws: the three-column one in three columns, the two-column one in two (a
+   * window too narrow for three wraps into the two-column arrangement), and in one column the
+   * layout the background uses, stacked.
+   */
+  const threeColumns = () =>
+    count() === 3 ||
+    (count() === 1 && homeLayoutColumns(settings().columns, backgroundKind()) === 3)
   /** Home's layout of the widgets it offers now. */
-  const placed = createMemo(() => homeLayoutFor(settings().layout, props.widgets))
-  /** Shown widgets per layout column, keeping each column's index; empty columns drop out. */
-  const columns = createMemo(() =>
-    placed()
-      .map((ids, index) => ({ index: index as 0 | 1, ids: ids.filter(shown) }))
-      .filter((column) => column.ids.length)
+  const placed = createMemo((): HomeColumns =>
+    threeColumns()
+      ? homeLayoutFor(settings().layout3, props.widgets)
+      : homeLayoutFor(settings().layout, props.widgets)
   )
-  const wide = useWide()
-  const singleColumn = () => !wide() || columns().length < 2
+  const wide = () => count() > 1
   const [dragging, setDragging] = createSignal<HomeWidgetId>()
   const [dropAt, setDropAt] = createSignal<{ id: HomeWidgetId; side: 'before' | 'after' }>()
+  /** The column the moving card lands at the end of, while the pointer is over its free space. */
+  const [dropColumn, setDropColumn] = createSignal<number>()
+  /**
+   * Shown widgets per drawn column, keeping each column's index. Empty columns drop out, except
+   * while a card moves: then every column shows, so an empty one is a place to drop it.
+   */
+  const columns = createMemo(() =>
+    homeDisplayColumns(placed(), count())
+      .map((ids, index) => ({ index, ids: ids.filter(shown) }))
+      .filter((column) => column.ids.length || (dragging() && wide()))
+  )
   const [announcement, setAnnouncement] = createSignal('')
-  const setLayout = (layout: HomeLayout) => update({ ...settings(), layout })
+  const setLayout = (layout: HomeColumns) =>
+    update(
+      layout.length === 3
+        ? { ...settings(), layout3: layout, layout3Arranged: true }
+        : { ...settings(), layout }
+    )
+  // A two-column layout arranged before Home had three columns fills its third column once, the
+  // first time Home draws three.
+  createEffect(
+    () => ({ current: settings(), layout: placed(), columns: count() }),
+    ({ current, layout, columns: drawn }) => {
+      if (current.layout3Arranged || drawn !== 3 || layout.length !== 3) return
+      setLayout(balanceHomeLayout(layout, shown))
+    }
+  )
+  let preview: HTMLElement | undefined
   const endDrag = () => {
     setDragging(undefined)
     setDropAt(undefined)
+    setDropColumn(undefined)
+    flush()
+    preview?.remove()
+    preview = undefined
   }
+  onCleanup(() => preview?.remove())
 
-  const dragFor = (id: HomeWidgetId, column: 0 | 1): WidgetDrag => ({
+  const dragFor = (id: HomeWidgetId, column: number): WidgetDrag => ({
     get draggable() {
       return wide()
     },
@@ -390,10 +479,26 @@ export function HomeView(props: HomeViewProps) {
       const at = dropAt()
       return at?.id === id ? at.side : undefined
     },
-    onDragStart: (event) => {
+    // Drag events run outside any flush, as in the Dev view's split layout: each handler flushes
+    // what it writes, so the next event of the gesture reads it and the marks paint at once.
+    onDragStart: (event, card) => {
       setDragging(id)
-      event.dataTransfer?.setData('text/plain', titleOf(id))
-      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+      flush()
+      const transfer = event.dataTransfer
+      if (!transfer) return
+      transfer.setData('text/plain', titleOf(id))
+      transfer.effectAllowed = 'move'
+      // The card itself follows the pointer, held where it was picked up.
+      if (card && typeof transfer.setDragImage === 'function') {
+        preview?.remove()
+        preview = createDragPreview(card)
+        const frame = card.getBoundingClientRect()
+        transfer.setDragImage(
+          preview,
+          Math.max(0, Math.round(event.clientX - frame.left)),
+          Math.max(0, Math.round(event.clientY - frame.top))
+        )
+      }
     },
     onDragEnd: endDrag,
     onDragOver: (event) => {
@@ -402,16 +507,20 @@ export function HomeView(props: HomeViewProps) {
       event.preventDefault()
       event.stopPropagation()
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+      setDropColumn(undefined)
       setDropAt({ id, side: dropSide(event) })
+      flush()
     },
     onDrop: (event) => {
       const moving = dragging()
       if (!moving || moving === id) return
       event.preventDefault()
       event.stopPropagation()
-      const ids = placed()[column].filter((candidate) => candidate !== moving)
+      const ids = (homeDisplayColumns(placed(), count())[column] ?? []).filter(
+        (candidate) => candidate !== moving
+      )
       const before = dropSide(event) === 'before' ? id : ids[ids.indexOf(id) + 1]
-      setLayout(moveHomeWidget(placed(), moving, column, before))
+      setLayout(moveHomeWidget(placed(), moving, column, before, count() === 1))
       endDrag()
     },
     onKeyDown: (event) => {
@@ -420,7 +529,7 @@ export function HomeView(props: HomeViewProps) {
       )
       if (!direction) return
       event.preventDefault()
-      const next = stepHomeWidget(placed(), id, direction, shown, singleColumn())
+      const next = stepHomeWidget(placed(), id, direction, shown, count() === 1)
       if (next === placed()) return
       setLayout(next)
       setAnnouncement(`${titleOf(id)} moved.`)
@@ -499,9 +608,10 @@ export function HomeView(props: HomeViewProps) {
     <HomeSettingsProvider value={{ settings, update }}>
       <div
         ref={setHomeRoot}
+        data-home-ground={groundKind()}
         class={cn(
           'relative isolate size-full min-h-0 overflow-hidden',
-          customColor() ? 'bg-(--home-custom-color)' : colorClass()
+          ground() ? 'bg-(--home-ground)' : 'bg-background'
         )}
       >
         <Show when={imageSrc()}>
@@ -542,6 +652,7 @@ export function HomeView(props: HomeViewProps) {
           truncating; the art keeps the rest. */}
         <div
           data-home-page
+          data-home-columns={count()}
           class="flex h-full flex-col overflow-y-auto ps-14 pe-6 pt-6 pb-6 min-[900px]:overflow-hidden"
         >
           {/* On a scene the header sits on the widgets' frosted card, a little more opaque, so the
@@ -562,7 +673,7 @@ export function HomeView(props: HomeViewProps) {
               </p>
             </Show>
             <div
-              class={cn('flex min-w-0 flex-1 flex-col gap-2', {
+              class={cn('flex min-w-0 flex-1 flex-col gap-2 min-[900px]:max-w-3xl', {
                 'min-[900px]:border-s min-[900px]:border-foreground/20 min-[900px]:ps-7':
                   settings().clock !== 'off',
               })}
@@ -657,7 +768,8 @@ export function HomeView(props: HomeViewProps) {
               class={cn(
                 'mt-5 grid shrink-0 grid-cols-1 gap-3.5 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:shrink',
                 {
-                  'min-[900px]:grid-cols-2': columns().length > 1,
+                  'min-[900px]:grid-cols-2': columns().length === 2,
+                  'min-[900px]:grid-cols-3': columns().length >= 3,
                 }
               )}
             >
@@ -665,17 +777,38 @@ export function HomeView(props: HomeViewProps) {
                 {(column) => (
                   <div
                     data-home-column
-                    class="flex min-w-0 flex-col gap-3.5 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
+                    data-drop-target={dropColumn() === column.index ? '' : undefined}
+                    class={cn(
+                      'flex min-w-0 flex-col gap-3.5 rounded-2xl min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden',
+                      {
+                        // While a card moves, each column's free space is a drop area; the one
+                        // under the pointer lights up as the Dev view lights a pane's drop side.
+                        'outline-2 -outline-offset-2 outline-dashed outline-foreground/20':
+                          dragging() !== undefined && dropColumn() !== column.index,
+                        'bg-primary/10 outline-2 -outline-offset-2 outline-primary':
+                          dropColumn() === column.index,
+                      }
+                    )}
                     onDragOver={(event) => {
                       if (!dragging()) return
                       event.preventDefault()
+                      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
                       setDropAt(undefined)
+                      setDropColumn(column.index)
+                      flush()
+                    }}
+                    onDragLeave={(event) => {
+                      const into = event.relatedTarget
+                      if (into instanceof Node && event.currentTarget.contains(into)) return
+                      if (dropColumn() === column.index) setDropColumn(undefined)
                     }}
                     onDrop={(event) => {
                       const moving = dragging()
                       if (!moving) return
                       event.preventDefault()
-                      setLayout(moveHomeWidget(placed(), moving, column.index))
+                      setLayout(
+                        moveHomeWidget(placed(), moving, column.index, undefined, count() === 1)
+                      )
                       endDrag()
                     }}
                   >

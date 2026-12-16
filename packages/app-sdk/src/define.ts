@@ -55,8 +55,8 @@ export type AppWidget = Readonly<{
   icon: AppIcon
   /** On Home on a fresh profile; the person shows or hides any widget in Customize. */
   defaultShown?: boolean
-  /** Which of Home's two columns it starts in on a fresh profile (the second by default). */
-  defaultColumn?: 0 | 1
+  /** Which of Home's three columns it starts in on a fresh profile (the second by default). */
+  defaultColumn?: 0 | 1 | 2
   body: AppViewLoader
 }>
 
