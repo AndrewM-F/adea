@@ -1213,7 +1213,11 @@ test.describe('a stream that ends is not shown as live', () => {
     await close(page, { code: 'normal' })
     await expect(status(page)).toHaveText(/Disconnected/)
     await expect(status(page)).not.toHaveText(/Live/)
-    await expect(page.getByText('The live stream closed. Reconnect to continue.')).toBeVisible()
+    await expect(
+      page
+        .getByRole('region', { name: 'Notifications' })
+        .getByText('The live stream closed. Reconnect to continue.', { exact: true })
+    ).toBeVisible()
     await page.getByRole('button', { name: 'Reconnect transcript' }).click()
     await expect(status(page)).toHaveText(/Live/)
     const second = await opens(page)
@@ -1252,7 +1256,11 @@ test.describe('a stream that ends is not shown as live', () => {
     await openCanvas(page, 'stream-close')
     await expect(status(page)).toHaveText(/Disconnected/)
     await expect(status(page)).not.toHaveText(/Live/)
-    await expect(page.getByText('The live stream closed. Reconnect to continue.')).toBeVisible()
+    await expect(
+      page
+        .getByRole('region', { name: 'Notifications' })
+        .getByText('The live stream closed. Reconnect to continue.', { exact: true })
+    ).toBeVisible()
     await reconnect(page).click()
     await expect(status(page)).toHaveText(/Live/)
     expect(await opens(page)).toHaveLength(2)

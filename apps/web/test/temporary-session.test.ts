@@ -6,6 +6,10 @@ import {
   readTemporaryCredential,
 } from '../src/server/temporary-session'
 
+function withCookie(cookie: string) {
+  return new Request('https://hq.example/api/workspaces', { headers: { cookie } })
+}
+
 describe('temporary workspace credentials', () => {
   test('creates opaque credentials and stores only a deterministic digest', async () => {
     const first = createTemporaryCredential()
@@ -35,5 +39,15 @@ describe('temporary workspace credentials', () => {
       },
     })
     expect(readTemporaryCredential(request)).toBeNull()
+  })
+  test('decodes the temporary cookie and rejects an invalid encoded value', () => {
+    const value = `adea_tmp_${'c'.repeat(43)}`
+    expect(
+      readTemporaryCredential(
+        withCookie(`theme=dark; agent_hq_temporary_session=%61${value.slice(1)}`)
+      )
+    ).toBe(value)
+    expect(readTemporaryCredential(withCookie('agent_hq_temporary_session=%ZZ'))).toBeNull()
+    expect(readTemporaryCredential(withCookie('theme=dark'))).toBeNull()
   })
 })

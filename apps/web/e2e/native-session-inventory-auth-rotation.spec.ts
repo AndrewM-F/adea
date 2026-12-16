@@ -23,6 +23,7 @@ async function mount(page: Page, query = '') {
     })
   })
   await page.goto(`/test/desktop-entry-auth-rotation.html${query}`)
+  await page.waitForFunction(() => window.desktopEntryAuthRotation !== undefined)
   const report = () =>
     page.evaluate(() =>
       (

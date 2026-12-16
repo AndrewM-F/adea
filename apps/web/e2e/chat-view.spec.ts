@@ -842,7 +842,7 @@ test('follows appended runtime rows only while the reader keeps follow intent', 
   page,
 }) => {
   const errors = trackPageErrors(page)
-  await page.setViewportSize({ width: 900, height: 420 })
+  await page.setViewportSize({ width: 900, height: 380 })
   await openChatFixture(page, 'streaming')
   const transcript = page.getByLabel('Conversation transcript')
   const distance = () =>
@@ -1337,9 +1337,11 @@ test('a file that cannot be read is refused in words and the rest of the selecti
   const list = page.getByRole('list', { name: 'Attached files' })
   await expect(list.getByText('ok.txt')).toBeVisible()
   await expect(list.getByText('gone.txt')).toHaveCount(0)
-  const refusal = page.locator('[data-chat-attach-refusal]')
-  await expect(refusal).toContainText('gone.txt: Couldn’t read this file.')
-  await expect(refusal).not.toContainText('secret')
+  const notice = page.getByRole('region', { name: 'Notifications' })
+  await expect(
+    notice.getByText('gone.txt: Couldn’t read this file. Choose it again.')
+  ).toBeVisible()
+  await expect(notice).not.toContainText('secret')
   expect(errors).toEqual([])
 })
 

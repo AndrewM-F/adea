@@ -40,6 +40,8 @@ import {
   devStreamGrantProofMessage,
   encodeCbor,
 } from '../src/dev-runtime'
+import * as runtime from '../src/dev-runtime'
+import * as video from '../src/dev-runtime-video'
 import * as devOperationMetadataModule from '../src/dev-runtime-metadata'
 import * as treeShakableDevOperationMetadataModule from '../src/dev-runtime-operation-metadata/index'
 import {
@@ -2480,4 +2482,12 @@ describe('dev.peer.list', () => {
       decodePeerMachine({ ...machine, install: { kind: 'cli', version: '0.158.0' } })
     ).toThrow(/install/)
   })
+})
+
+test('video relay helpers have a narrow module and compatible runtime exports', () => {
+  expect(video.assertDevStreamRelayEnvelope).toBe(runtime.assertDevStreamRelayEnvelope)
+  expect(video.decodeDevStreamRelayBase64).toBe(runtime.decodeDevStreamRelayBase64)
+  expect(video.decodeDevStreamRelayVideoChunk).toBe(runtime.decodeDevStreamRelayVideoChunk)
+  expect(video.encodeDevStreamVideoRelayChunks).toBe(runtime.encodeDevStreamVideoRelayChunks)
+  expect(video.BROWSER_VIDEO_FRAME_BYTES_MAX).toBe(runtime.BROWSER_VIDEO_FRAME_BYTES_MAX)
 })
