@@ -719,10 +719,13 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // would be refused again, so the next attach starts from the beginning of the window.
   let cursorRejected = false
 
-  const detach = () => {
+  const closeAttachment = () => {
     attachment += 1
     closeStream?.()
     closeStream = undefined
+  }
+  const detach = () => {
+    closeAttachment()
     historyControl.detach()
   }
 
@@ -842,7 +845,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       })
     }
   )
-  onCleanup(detach)
+  onCleanup(() => {
+    closeAttachment()
+    historyControl.dispose()
+  })
 
   const connected = () => props.connected ?? streamState() === 'connected'
   const status = () => transcript().availability.status
