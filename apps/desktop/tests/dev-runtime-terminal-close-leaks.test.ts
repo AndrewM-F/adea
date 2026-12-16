@@ -359,6 +359,91 @@ describe('Closing a pane or tab ends what runs in it', () => {
     }
   })
 
+  test('paired session resources observe only its live Core process and sample its memory', async () => {
+    const app = await boot({ serve: true })
+    try {
+      const project = await addProject(app, 'paired-resources')
+      const session = await newSession(app, project.projectId, project.primary)
+      const another = await newSession(app, project.projectId, project.primary)
+      const own = await openShell(app, session, project.primary)
+      const other = await openShell(app, another, project.primary)
+      const recordId = app.coreRecord(own.terminalId)?.labels['adea.process']
+      expect(typeof recordId).toBe('string')
+      const query = (
+        operation: 'dev.resources.processes' | 'dev.resources.metrics',
+        access: 'full' | 'view' = 'full'
+      ) =>
+        app.host.directPeerDev!(
+          {
+            v: 1,
+            operation,
+            body: { runtimeSessionId: session.id, worktreeId: project.primary.id },
+          },
+          { peerId: 'key:paired', peerLabel: 'Paired test', access }
+        )
+      expect(await query('dev.resources.processes', 'view')).toMatchObject({
+        body: { ok: false, error: { code: 'permission_denied' } },
+      })
+      expect(await query('dev.resources.processes')).toMatchObject({
+        body: {
+          ok: true,
+          value: {
+            items: [
+              {
+                id: recordId,
+                ownerKind: 'terminal',
+                ownerId: own.terminalId,
+                pid: own.pid,
+                scope: SCOPE,
+                runtimeSessionId: session.id,
+                worktreeId: project.primary.id,
+                generation: 1,
+                state: 'running',
+                startIdentity: expect.any(String),
+                executableIdentity: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+              },
+            ],
+          },
+        },
+      })
+      expect(await query('dev.resources.metrics')).toMatchObject({
+        body: {
+          ok: true,
+          value: {
+            items: [
+              {
+                ownerId: recordId,
+                processRecordId: recordId,
+                runtimeSessionId: session.id,
+                generation: 1,
+                residentBytes: expect.stringMatching(/^[1-9]\d*$/),
+              },
+            ],
+          },
+        },
+      })
+      await app.host.directPeerDev!(
+        {
+          v: 1,
+          operation: 'dev.terminal.terminate',
+          resource: { kind: 'terminal', id: own.terminalId, generation: 1 },
+          body: {
+            terminalId: own.terminalId,
+            expectedGeneration: 1,
+            confirmationId: 'paired-resources-fixture',
+          },
+        },
+        { peerId: 'key:paired', peerLabel: 'Paired test', access: 'full' }
+      )
+      expect(await query('dev.resources.processes')).toMatchObject({
+        body: { ok: true, value: { items: [] } },
+      })
+      expect(processAlive(other.pid)).toBe(true)
+    } finally {
+      await app.dispose()
+    }
+  })
+
   test("a launch drops ended terminals no session knows; its own and other workspaces' shells stay", async () => {
     const app = await boot()
     let second: Awaited<ReturnType<App['launch']>> | undefined

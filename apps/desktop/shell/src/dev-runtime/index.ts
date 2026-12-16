@@ -1439,6 +1439,17 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     },
   }
 
+  function sessionResourceMode(scope: Scope, runtimeSessionId: string) {
+    const session = projectSession?.getSession(runtimeSessionId)
+    if (!session || !sameScope(session.scope, scope)) return undefined
+    return session.executionMode === 'sandbox' ||
+      (session.hostId !== undefined &&
+        session.hostId !== 'local' &&
+        session.hostId !== deviceFolderHostId(scope.runtimeNodeId))
+      ? 'external'
+      : 'host'
+  }
+
   // Dev work another machine asks of this one (adea#315) runs here, in this machine's own scope.
   // Each route has its own host, bound to the grant store that admits its requests: one revoked
   // there loses its terminal viewers here within a second (round-2 N8). Both check SSH machines
@@ -1451,16 +1462,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       label: () => directPairLabel(),
       worktreeSessions: () => worktreeRuntime !== undefined,
       sandboxSessions: async () => (await sandboxSessions?.readiness())?.state === 'ready',
-      sessionResourceMode(runtimeSessionId) {
-        const session = projectSession?.getSession(runtimeSessionId)
-        if (!session || !sameScope(session.scope, scope)) return undefined
-        return session.executionMode === 'sandbox' ||
-          (session.hostId !== undefined &&
-            session.hostId !== 'local' &&
-            session.hostId !== deviceFolderHostId(scope.runtimeNodeId))
-          ? 'external'
-          : 'host'
-      },
+      sessionResourceMode: (runtimeSessionId) => sessionResourceMode(scope, runtimeSessionId),
       ...(terminal
         ? {
             openViewer: terminal.openPeerViewer,
@@ -2163,6 +2165,14 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       retainedData,
       usage,
       sampleProcesses,
+      ...(terminal
+        ? {
+            terminalProcesses: (sessionId, worktreeId) =>
+              sessionResourceMode(input.scope!, sessionId) === 'host'
+                ? terminal.observeSessionProcesses(sessionId, worktreeId)
+                : Promise.resolve([]),
+          }
+        : {}),
       preferences: resourcePreferences,
       ...(machine ? { machine } : {}),
       ...(foreignStop ? { foreignStop } : {}),

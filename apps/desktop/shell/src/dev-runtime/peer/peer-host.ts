@@ -449,6 +449,12 @@ export function createPeerDevRuntimeHost(input: {
       )
     const sessionResourceRead = isPeerSessionResourceRead(request.operation)
     if (sessionResourceRead) {
+      if (caller.access !== 'full')
+        return devRefusal(
+          request,
+          'permission_denied',
+          'Full access is required to inspect resources.'
+        )
       const id = request.body.runtimeSessionId
       if (typeof id !== 'string' || id.length === 0)
         return devRefusal(

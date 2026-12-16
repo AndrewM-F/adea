@@ -15,6 +15,10 @@ import {
   type CoreStreamClose,
   type CoreTerminal,
 } from '../../herdr-core'
+import {
+  observeNativeTerminalProcesses,
+  type TerminalProcessObservation,
+} from '../resources/terminal-processes'
 import { foregroundProgramLabel } from './foreground-program-label'
 import { terminalAppearanceEnv } from './terminal-appearance'
 
@@ -140,6 +144,10 @@ export type TerminalBackend = {
     env?: Readonly<Record<string, string>>
   }): Promise<AdeaTerminal>
   list(): readonly AdeaTerminal[]
+  observeSessionProcesses(
+    runtimeSessionId: string,
+    worktreeId?: string
+  ): Promise<readonly TerminalProcessObservation[]>
   get(terminalId: string): AdeaTerminal | undefined
   /**
    * Attaches a viewer at the terminal's last requested size; Core paints the current screen first
@@ -201,6 +209,7 @@ export function mapCoreError(error: unknown): { code: string; message: string } 
         invalid_params: 'invalid_state',
         name_taken: 'invalid_state',
         finished: 'invalid_state',
+        process_inventory_unsupported: 'capability_unavailable',
       }[error.kind] ?? 'invalid_state'
     return { code, message: error.message }
   }
@@ -476,6 +485,103 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     health: () => {
       const status = core.state().status
       return status === 'ready' ? 'healthy' : status === 'unavailable' ? 'faulted' : 'degraded'
+    },
+    async observeSessionProcesses(runtimeSessionId, worktreeId) {
+      if (process.platform !== 'darwin' && process.platform !== 'linux') {
+        throw new CoreError(
+          'process_inventory_unsupported',
+          'Terminal metrics require a macOS or Linux host'
+        )
+      }
+      await core.ready
+      const connection = core.connection()
+      const labels = {
+        [LABEL.account]: scope.accountId,
+        [LABEL.workspace]: scope.workspaceId,
+        [LABEL.node]: scope.runtimeNodeId,
+        [LABEL.session]: runtimeSessionId,
+        ...(worktreeId === undefined ? {} : { [LABEL.worktree]: worktreeId }),
+      }
+      const list = () =>
+        connection.request<{ terminals: CoreTerminal[] }>('terminal.list', { labels })
+      const status = () =>
+        connection.request<{ holders: readonly { pid: number; instance: string }[] }>(
+          'server.status'
+        )
+      const { terminals } = await list()
+      const candidates = new Map<number, AdeaTerminal>()
+      for (const record of terminals) {
+        const pid = record.pid
+        if (
+          record.state !== 'live' ||
+          record.reason === 'spawn_pending' ||
+          !/^t\d+$/.test(record.address) ||
+          pid == null ||
+          !Number.isSafeInteger(pid) ||
+          pid <= 0
+        )
+          continue
+        const terminal = adopt(record)
+        const current = terminal && backend.get(terminal.terminalId)
+        if (
+          !terminal ||
+          current?.core.pid !== pid ||
+          terminal.runtimeSessionId !== runtimeSessionId ||
+          (worktreeId !== undefined && terminal.worktreeId !== worktreeId)
+        )
+          continue
+        candidates.set(pid, terminal)
+      }
+      if (candidates.size === 0) return []
+
+      // The PTY holder is separate from the Core daemon. A local PID alone
+      // does not prove it still belongs to the holder that owns the session.
+      const before = await status()
+      const holderByPid = new Map(before.holders.map((holder) => [holder.pid, holder.instance]))
+      const native = await observeNativeTerminalProcesses([...candidates.keys()])
+      const [current, after] = await Promise.all([list(), status()])
+      const currentByAddress = new Map(current.terminals.map((record) => [record.address, record]))
+      const currentHolders = new Map(after.holders.map((holder) => [holder.pid, holder.instance]))
+      const result: TerminalProcessObservation[] = []
+      for (const [pid, terminal] of candidates) {
+        const process = native.get(pid)
+        if (!process) continue
+        const instance = holderByPid.get(process.parentPid)
+        const record = currentByAddress.get(terminal.core.address)
+        const mirror = backend.get(terminal.terminalId)
+        if (
+          instance === undefined ||
+          instance !== currentHolders.get(process.parentPid) ||
+          record?.pid !== pid ||
+          record.state !== 'live' ||
+          record.reason === 'spawn_pending' ||
+          record.created_ms !== terminal.core.created_ms ||
+          record.name !== terminal.core.name ||
+          record.labels[LABEL.process] !== terminal.processRecordId ||
+          record.labels[LABEL.worktree] !== terminal.worktreeId ||
+          mirror?.core.pid !== pid ||
+          mirror.generation !== terminal.generation
+        )
+          continue
+        result.push({
+          record: {
+            id: terminal.processRecordId,
+            scope,
+            runtimeSessionId,
+            worktreeId: terminal.worktreeId,
+            ownerKind: 'terminal',
+            ownerId: terminal.terminalId,
+            pid,
+            startIdentity: process.started,
+            executableIdentity: process.executable,
+            processGroupIdentity: process.group,
+            generation: terminal.generation,
+            state: 'running',
+          },
+          sample: process.sample,
+        })
+      }
+      return result
     },
     async create(spec) {
       const labels: Record<string, string> = {
