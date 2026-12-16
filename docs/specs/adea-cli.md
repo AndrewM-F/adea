@@ -92,6 +92,11 @@ under `<CLI data dir>/dev-host`. Herdr Core uses a session derived from that dir
 which keeps the server's terminals apart from the desktop's. Existing desktop-linked
 servers can omit `--dev-runtime` to continue using the desktop's scope and projects.
 
+On Unix hosts without a login runtime directory, Herdr Core normally puts its sockets
+beside its session state. If the default holder path would exceed the platform's socket
+limit, serve gives Core a stable, owner-only runtime directory under `/tmp`. The Core
+session name and durable state directory stay the same.
+
 Stopping serve closes its Dev connection and peer viewers. Herdr Core owns its terminal
 processes, so those still running can be reattached on the next start. A host reboot or OS
 login-session teardown can end those processes. Saved Dev sessions and available terminal

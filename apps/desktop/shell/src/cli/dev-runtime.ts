@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { createDevRuntimeHost } from '../dev-runtime'
@@ -27,6 +27,34 @@ export type HeadlessDevRuntime = Readonly<{
   dispatch: PeerDevHost
   stop(): Promise<void>
 }>
+
+function headlessCoreEnvironment(
+  env: Readonly<Record<string, string | undefined>>,
+  sessionName: string
+) {
+  if (
+    (process.platform !== 'linux' && process.platform !== 'darwin') ||
+    env.XDG_RUNTIME_DIR ||
+    env.HC_SOCKET
+  )
+    return env
+  const uid = process.getuid!()
+  if (statSync(`/run/user/${uid}`, { throwIfNoEntry: false })?.isDirectory()) return env
+
+  // With no login runtime, pinned Herdr Core places sockets in its session state directory.
+  // Include the eight-hex-digit holder suffix in the Unix socket length check.
+  const stateHome = env.XDG_STATE_HOME || join(env.HOME || '/', '.local', 'state')
+  const holder = join(stateHome, 'herdr-core', sessionName, `${sessionName}.holder.00000000.sock`)
+  const socketLimit = process.platform === 'linux' ? 107 : 103
+  if (Buffer.byteLength(holder) <= socketLimit) return env
+
+  const runtimeDir = `/tmp/adea-herdr-${uid}`
+  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 })
+  const info = lstatSync(runtimeDir)
+  if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o777) !== 0o700)
+    throw new Error('the Herdr Core socket directory must be owner-only')
+  return { ...env, XDG_RUNTIME_DIR: runtimeDir }
+}
 
 /** Composes the same host as the desktop, under the server's durable guest identity. */
 export function startHeadlessDevRuntime(input: {
@@ -71,11 +99,12 @@ export function startHeadlessDevRuntime(input: {
     shellOrigin: CLI_SHELL_ORIGIN,
     invoke: () => ({ ok: false, error: 'desktop bridge is unavailable in adea serve' }),
   })
+  const sessionName = dataDirCoreSessionName(dataDir)
   const core = createAppCoreHost({
     entryDir: input.entryDir,
     bundledDir: join(input.entryDir, 'herdr-core'),
-    sessionName: dataDirCoreSessionName(dataDir),
-    env: input.env,
+    sessionName,
+    env: headlessCoreEnvironment(input.env, sessionName),
   })
   const unsubscribe = core.onState((state) => {
     if (state.status === 'ready' || state.status === 'unavailable')
