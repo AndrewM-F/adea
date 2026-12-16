@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.162.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.161.0...v0.162.0) (2026-12-16)
+
+
+### Features
+
+* **agents:** connect owned agents to private Telegram chats ([b1ba4f6](https://gitlab.com/adea-ai/ade/adea/commit/b1ba4f6fb938a9b0471ae77be0c0c8aca76b1e0c)), refs [#408](https://gitlab.com/adea-ai/ade/adea/issues/408)
+* **agents:** show every external agent connection on the Agents page ([9622100](https://gitlab.com/adea-ai/ade/adea/commit/962210095555fbaccf67d5e4aacea21b49e678b4))
+* **cli:** allow direct Dev pairing on enrolled headless servers ([54510bd](https://gitlab.com/adea-ai/ade/adea/commit/54510bd121b626b1036bd60bd1e180d4197d1fa4))
+* **desktop:** pop-out windows for Dev projects and sessions, and window capture to a chat draft ([50a920d](https://gitlab.com/adea-ai/ade/adea/commit/50a920dbab222986db5fbe10e03bcf88d4dab313))
+* **dev-runtime:** close paired terminals on their owning host ([18f97ed](https://gitlab.com/adea-ai/ade/adea/commit/18f97edcebef57b5490e889a9decb89d6d137204))
+* **dev-runtime:** commit staged changes on paired checkouts ([b26a399](https://gitlab.com/adea-ai/ade/adea/commit/b26a399bdacfc62f646d6692c47913eb2061eaad))
+* **dev-runtime:** discover ports in the selected Sandbox guest ([2772aac](https://gitlab.com/adea-ai/ade/adea/commit/2772aac92195fc249b0b343662cf288c146fa0ba))
+* **dev-runtime:** inspect paired Herdr terminal processes ([209d76f](https://gitlab.com/adea-ai/ade/adea/commit/209d76f32f1ff308decb71f48bccfae5dd214b27))
+* **dev-runtime:** mutate Git index in paired Sandbox sessions ([0200a37](https://gitlab.com/adea-ai/ade/adea/commit/0200a37e585d979348f46ebebb427549b84c0555))
+* **dev-runtime:** preview files from paired sandbox guests ([45db1fb](https://gitlab.com/adea-ai/ade/adea/commit/45db1fbd36b48aa6141d78950720ac9b7ebcb8ad))
+* **dev-runtime:** refresh paired panes from worktree watcher revisions ([b091214](https://gitlab.com/adea-ai/ade/adea/commit/b091214c94236aa955403adaa795bc6c99ff52ab))
+* **dev-runtime:** restart stopped paired sandbox sessions safely ([2783516](https://gitlab.com/adea-ai/ade/adea/commit/278351667c4d8c570aa90eef13e26527ca2e8c55))
+* **dev-runtime:** save files in paired Sandbox sessions ([bf6363d](https://gitlab.com/adea-ai/ade/adea/commit/bf6363dac55eb0f5dd68be62838f9447de127a10))
+* **dev-runtime:** scope paired resource reads to a Dev session ([566d674](https://gitlab.com/adea-ai/ade/adea/commit/566d674ba1836548f6d2b621e8c61e95d79bb7cf))
+* **dev-view:** switch agent, fork from turn and compare agents ([de02597](https://gitlab.com/adea-ai/ade/adea/commit/de025973e5e820ac0d449bc106127bed3d45441d))
+* **machines:** group remote routes by verified host identity ([f179a88](https://gitlab.com/adea-ai/ade/adea/commit/f179a88843dc83324be39862f4c745e16a2c08db))
+* **machines:** show verified direct route diagnostics ([685c293](https://gitlab.com/adea-ai/ade/adea/commit/685c2934c7cbbfb2884eff1f393f785d50342f5b))
+* **machines:** verify new direct addresses on reconnect ([06db0d6](https://gitlab.com/adea-ai/ade/adea/commit/06db0d6321dc595126dc58879d486a47bc43cf6b))
+
+
+### Bug Fixes
+
+* **dev-runtime:** close published Sandbox ports with the session ([4e1e285](https://gitlab.com/adea-ai/ade/adea/commit/4e1e28592e063ffd59e6377ae7ddaa2369f73f2b))
+* **dev-runtime:** fence paired sandbox reads to their guest generation ([608ae16](https://gitlab.com/adea-ai/ade/adea/commit/608ae16e1e2983deb0ccb1b69705a91e20c2fb6a))
+* **dev-view:** draw the Chat UI first run like Agent view's new conversation ([6bc771f](https://gitlab.com/adea-ai/ade/adea/commit/6bc771ff34c295bc622e5cfea8e483285d5ba10c))
+* **machines:** configure Dev Runtime in direct server setup ([145b594](https://gitlab.com/adea-ai/ade/adea/commit/145b5946b29b5bb693eb50ae9e3d90dd9bd613c2))
+* **machines:** recover direct routes without replaying commands ([46ef0eb](https://gitlab.com/adea-ai/ade/adea/commit/46ef0ebfaf039946ea986bae71da30bfd6f68077))
+* prune old leftover views (Dev chat new conversation, empty states, duplicate Permissions) ([90b0f96](https://gitlab.com/adea-ai/ade/adea/commit/90b0f961e60f94d914ea02cba3802f2ffe7e01b8))
+
+
+### Performance
+
+* **machines:** prioritize terminal input and echo over long polls ([ceab03f](https://gitlab.com/adea-ai/ade/adea/commit/ceab03fd4137ac790dfa19f37ca10b45c53b42f9))
+
+
+### Maintenance
+
+* **app-sdk:** release 0.158.0 ([45092f8](https://gitlab.com/adea-ai/ade/adea/commit/45092f82704fc76b29f21ebd5d8a0dff6e14cdb9))
+* **apps:** drop the host timer for the third-party app index ([1a630c1](https://gitlab.com/adea-ai/ade/adea/commit/1a630c1e390f3fbd5513cb1749e9b5349da4b287))
+
 ## [0.161.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.160.0...v0.161.0) (2026-12-15)
 
 
