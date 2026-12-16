@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { Socket } from 'node:net'
+import type { Duplex } from 'node:stream'
 
 import { decodeDevStreamRelayBase64 } from '../../../../../../packages/types/src/dev-runtime-video'
 import { PEER_PREVIEW_MAX_CHUNK_BYTES } from '../../../../../../packages/types/src/peer-dev'
@@ -19,10 +20,17 @@ export type PeerPreviewSelection = Readonly<{
   listenerId: string
 }>
 
+export type PeerPreviewTarget = Readonly<{
+  port: number
+  current(): boolean
+  connect?(signal: AbortSignal): Promise<Duplex>
+}>
+
 type Lease = {
   id: string
   peerId: string
-  socket: Socket
+  socket?: Duplex
+  abort: AbortController
   current?: () => boolean
   expiresAt: number
   next: number
@@ -31,7 +39,7 @@ type Lease = {
 
 const error = (status: number, code: string) => ({ status, body: { code } })
 
-function waitForOutput(socket: Socket): Promise<void> {
+function waitForOutput(socket: Duplex): Promise<void> {
   if (socket.readableLength || socket.readableEnded || socket.destroyed) return Promise.resolve()
   return new Promise((resolve) => {
     const timeout = setTimeout(done, READ_WAIT_MS)
@@ -50,16 +58,15 @@ function waitForOutput(socket: Socket): Promise<void> {
 
 export function createPeerPreviewStream(input: {
   granted: (peerId: string) => boolean
-  resolve: (
-    selection: PeerPreviewSelection
-  ) => Promise<Readonly<{ port: number; current(): boolean }> | undefined>
+  resolve: (selection: PeerPreviewSelection) => Promise<PeerPreviewTarget | undefined>
 }) {
   const leases = new Map<string, Lease>()
   let sweep: ReturnType<typeof setInterval> | undefined
 
   function close(lease: Lease) {
     leases.delete(lease.id)
-    lease.socket.destroy()
+    lease.abort.abort()
+    lease.socket?.destroy()
     if (!leases.size && sweep) {
       clearInterval(sweep)
       sweep = undefined
@@ -99,16 +106,14 @@ export function createPeerPreviewStream(input: {
     )
       return error(429, 'busy')
 
-    const socket = new Socket({ allowHalfOpen: true })
     const lease: Lease = {
       id: randomUUID(),
       peerId,
-      socket,
+      abort: new AbortController(),
       expiresAt: Date.now() + IDLE_MS,
       next: 0,
       exchanging: false,
     }
-    socket.on('error', () => close(lease))
     leases.set(lease.id, lease)
     sweep ??= setInterval(() => {
       for (const entry of leases.values()) if (!live(entry)) close(entry)
@@ -127,13 +132,29 @@ export function createPeerPreviewStream(input: {
         return error(404, 'preview_unavailable')
       }
       lease.current = target.current
-      socket.connect({ host: '127.0.0.1', port: target.port })
-      await once(socket, 'connect', { signal: AbortSignal.timeout(IO_TIMEOUT_MS) })
-      socket.setNoDelay()
-      const confirmed = await input.resolve(selection)
-      if (!live(lease) || confirmed?.port !== target.port) {
-        close(lease)
-        return error(404, 'preview_unavailable')
+      if (target.connect) {
+        const stream = await target.connect(lease.abort.signal)
+        lease.socket = stream
+        stream.on('error', () => close(lease))
+        if (!live(lease) || stream.destroyed) {
+          close(lease)
+          return error(404, 'preview_unavailable')
+        }
+      } else {
+        const socket = new Socket({ allowHalfOpen: true })
+        lease.socket = socket
+        const connected = once(socket, 'connect', {
+          signal: AbortSignal.any([lease.abort.signal, AbortSignal.timeout(IO_TIMEOUT_MS)]),
+        })
+        socket.on('error', () => close(lease))
+        socket.connect({ host: '127.0.0.1', port: target.port })
+        await connected
+        socket.setNoDelay()
+        const confirmed = await input.resolve(selection)
+        if (!live(lease) || confirmed?.port !== target.port || confirmed.connect) {
+          close(lease)
+          return error(404, 'preview_unavailable')
+        }
       }
       return { status: 200, body: { leaseId: lease.id } } as const
     } catch {
@@ -156,6 +177,7 @@ export function createPeerPreviewStream(input: {
       return error(409, 'invalid_preview_sequence')
     if (lease.exchanging) return error(429, 'busy')
     const socket = lease.socket
+    if (!socket) return error(404, 'preview_unavailable')
     if ((data || eof) && socket.writableEnded) return error(409, 'preview_write_closed')
     let bytes: Uint8Array | undefined
     try {

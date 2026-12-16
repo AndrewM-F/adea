@@ -69,6 +69,12 @@ import { ensureBinding, signInServices } from './credential-binding'
 import { KEYRING_LOCKED_MESSAGE, SBX_KEYRING_LOCKED, type SbxResult, type SbxRun } from './sbx'
 import { changeGuestGitIndex, type SandboxGitIndexRequest } from './guest-git-index'
 import { saveGuestFile, type SandboxFileSave } from './guest-file-write'
+import {
+  guestPreviewListArgs,
+  openGuestPreview,
+  parseGuestPreviewListeners,
+  type GuestPreviewListener,
+} from './guest-preview'
 import type { SandboxRecord, SandboxStore } from './store'
 
 /** The oldest `sbx` the provider runs: the release its device runs proved. */
@@ -630,6 +636,12 @@ export type SandboxExecutionProvider = ExecutionProvider &
       request: SandboxGitIndexRequest
     ): ReturnType<typeof changeGuestGitIndex>
     listeningPorts(context: SessionExecutionContext): Promise<readonly number[]>
+    previewListeners(context: SessionExecutionContext): Promise<readonly GuestPreviewListener[]>
+    openPreview(
+      context: SessionExecutionContext,
+      listener: GuestPreviewListener,
+      signal: AbortSignal
+    ): ReturnType<typeof openGuestPreview>
     publishPort(context: SessionExecutionContext, guestPort: number): Promise<SandboxPort>
     unpublishPort(context: SessionExecutionContext, hostPort: number): Promise<void>
     workState(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
@@ -2085,6 +2097,22 @@ export function createSandboxExecutionProvider(
         if (listing.exitCode !== 0)
           throw new ExecutionError('context_unavailable', 'Could not inspect the sandbox ports.')
         return guestListeningPorts(listing.stdout)
+      })
+    },
+
+    previewListeners(context) {
+      return withLifecycle(context.sessionId, async () => {
+        const { name } = await runningGuest(routableExecutionContext(context), true)
+        const result = await sbx(guestPreviewListArgs(name), 5_000)
+        return result.exitCode === 0 ? parseGuestPreviewListeners(result.stdout) : []
+      })
+    },
+
+    openPreview(context, listener, signal) {
+      return withLifecycle(context.sessionId, async () => {
+        signal.throwIfAborted()
+        const { name } = await runningGuest(routableExecutionContext(context), true)
+        return openGuestPreview(name, listener, signal)
       })
     },
 

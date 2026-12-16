@@ -84,6 +84,16 @@ export function findSbx(facts: HostFacts = readHostFacts()): string | undefined 
   return findExecutable(facts, ['sbx'], fileProbe, sbxExtraDirs(facts))
 }
 
+/** Starts a Sandbox CLI command with the same restricted environment for streaming and bounded calls. */
+export function spawnSbx(executable: string, args: readonly string[], facts: HostFacts) {
+  return spawn(executable, args, {
+    env: sbxChildEnv(facts),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    shell: false,
+    windowsHide: true,
+  })
+}
+
 /** The real runner: finds `sbx` on each call (an install may have just put it there). */
 export function createSbxRunner(facts: HostFacts = readHostFacts()): SbxRun {
   return (args, options = {}) =>
@@ -93,12 +103,7 @@ export function createSbxRunner(facts: HostFacts = readHostFacts()): SbxRun {
         reject(new Error('Docker Sandboxes (sbx) is not installed'))
         return
       }
-      const child = spawn(executable, [...args], {
-        env: sbxChildEnv(facts),
-        stdio: ['pipe', 'pipe', 'pipe'],
-        shell: false,
-        windowsHide: true,
-      })
+      const child = spawnSbx(executable, args, facts)
       let stdout = ''
       let stderr = ''
       // Output past the cap is cut, and a cut answer is never a success: a delete's export must

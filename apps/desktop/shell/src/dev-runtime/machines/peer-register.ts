@@ -252,8 +252,7 @@ export function registerPeerRuntime(input: {
                 sameScope(entry.scope, scope) &&
                 entry.owner === 'adea' &&
                 entry.state === 'observed' &&
-                entry.protocol === 'tcp' &&
-                entry.host === '127.0.0.1'
+                entry.protocol === 'tcp'
             )
           : undefined
         if (!port)
