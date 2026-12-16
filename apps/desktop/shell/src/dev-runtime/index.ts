@@ -18,7 +18,6 @@ import { dirname, join } from 'node:path'
 import { isPathInside } from '../path-contains'
 
 import {
-  devOperationDefinitions,
   deviceFolderHostId,
   parseFolderHostId,
   parseGitRemoteConfig,
@@ -94,10 +93,10 @@ import {
   registerControlLinksRuntime,
   sshTargetAccess,
 } from './machines/control-register'
-import { registerDirectMachinesRuntime } from './machines/direct-register'
+import { registerDirectMachineClient } from './machines/direct-client'
 import { registerMachineAdeaRuntime } from './machines/adea-register'
-import { createLanBrowser, type LanBrowser } from '../lan/lan-discovery'
-import { registerPeerRuntime } from './machines/peer-register'
+import type { LanBrowser } from '../lan/lan-discovery'
+import { completeRuntimeRegistration } from './registration'
 import { createFolderSyncPeerHost } from './folder-sync/peer-sync-host'
 import { projectRootOf, registerFolderSyncRuntime } from './folder-sync/register'
 import {
@@ -230,16 +229,6 @@ import { fileSandboxStore } from './execution/sandbox/store'
 import { machinePrerequisitesOf } from './execution/prerequisites'
 import type { MachinePrerequisites } from '../../../../../packages/types/src/machine-prerequisites'
 
-type DevProviderKind = 'provider' | 'typed_unavailable'
-
-type DevRuntimeHostRegistration = Readonly<{
-  /** operation → how the shipped shell serves it. */
-  matrix: Readonly<Record<DevOperation, DevProviderKind>>
-  providers: readonly DevOperation[]
-  typedUnavailable: readonly DevOperation[]
-  unavailableReason: Readonly<Record<string, string>>
-}>
-
 export type DevRuntimeHost = Readonly<{
   roots: RootBookmarkAuthority
   vault: CredentialVault
@@ -296,7 +285,7 @@ export type DevRuntimeHost = Readonly<{
   accountPeerDev?: PeerDevHost
   /** Direct-pair host, using the serve grant store; also available without a loopback bridge. */
   directPeerDev?: PeerDevHost
-  registration: DevRuntimeHostRegistration
+  registration: ReturnType<typeof completeRuntimeRegistration>
   /**
    * Releases what this composition holds on longer-lived objects: its binding listener, its
    * terminal backend's Core subscriptions and streams, and its git watchers. A recomposition (a
@@ -1055,15 +1044,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   const directMachines =
     input.directMachines ??
     (credentialStore ? createDeviceDirectMachines(input.dataDir, credentialStore) : undefined)
-  if (directMachines && input.scope)
-    registerDirectMachinesRuntime({
-      authority: input.authority,
-      scope: input.scope,
-      direct: directMachines,
-      meta: machineMeta,
-      // Browses only while Add machine asks, and stops a minute after (lan-discovery.ts).
-      lan: input.lanBrowser ?? createLanBrowser(),
-    })
+  const peerRuntime =
+    directMachines && input.scope
+      ? registerDirectMachineClient({
+          authority: input.authority,
+          scope: input.scope,
+          direct: directMachines,
+          meta: machineMeta,
+          ...(input.lanBrowser ? { lan: input.lanBrowser } : {}),
+        })
+      : undefined
   // Setting Adea up on an SSH machine, and managing it, over that SSH connection. A machine paired
   // this way takes the SSH machine's nickname and kind: it is the same machine.
   if (machineRoots && input.scope)
@@ -1101,16 +1091,6 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           : {}),
       }),
     })
-  // Dev work on the machines this app controls directly (adea#315).
-  const peerRuntime =
-    directMachines && input.scope
-      ? registerPeerRuntime({
-          authority: input.authority,
-          scope: input.scope,
-          direct: directMachines,
-          meta: machineMeta,
-        })
-      : undefined
   if (input.scope && (machineRoots || directMachines))
     registerMachineMetaRuntime({
       authority: input.authority,
@@ -2372,34 +2352,6 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     input.authority.revokeAllChannels()
   })
 
-  const unavailableReasons = new Map<string, string>()
-  const registeredAtComposition = new Set<DevOperation>(input.authority.registeredOperations())
-  for (const operation of Object.keys(devOperationDefinitions) as DevOperation[]) {
-    if (registeredAtComposition.has(operation)) continue
-    unavailableReasons.set(operation, 'no host adapter is available for this operation')
-    input.authority.registerCommandProvider(operation, () => {
-      throw {
-        code: 'capability_unavailable',
-        retryable: true,
-        message: `no host adapter is available for ${operation}`,
-        observedAt: new Date().toISOString(),
-      } satisfies DevError
-    })
-  }
-
-  const providers = (Object.keys(devOperationDefinitions) as DevOperation[]).filter(
-    (operation) => !unavailableReasons.has(operation)
-  )
-  const typedUnavailable = (Object.keys(devOperationDefinitions) as DevOperation[]).filter(
-    (operation) => unavailableReasons.has(operation)
-  )
-  const matrix = Object.fromEntries(
-    (Object.keys(devOperationDefinitions) as DevOperation[]).map((operation) => [
-      operation,
-      unavailableReasons.has(operation) ? ('typed_unavailable' as const) : ('provider' as const),
-    ])
-  ) as Record<DevOperation, DevProviderKind>
-
   return {
     roots,
     vault,
@@ -2436,12 +2388,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(usage ? { usage } : {}),
     ...(accountPeerDev ? { accountPeerDev } : {}),
     ...(directPeerDev ? { directPeerDev } : {}),
-    registration: Object.freeze({
-      matrix: Object.freeze(matrix),
-      providers: Object.freeze(providers),
-      typedUnavailable: Object.freeze(typedUnavailable),
-      unavailableReason: Object.freeze(Object.fromEntries(unavailableReasons)),
-    }),
+    registration: completeRuntimeRegistration(input.authority),
     dispose: () => {
       stopRevokingOnRebind()
       projectActions?.dispose()
