@@ -25,6 +25,7 @@ import type {
   ResourcePreferences,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { parseLsofOutput } from '../browser/port-inventory'
+import { readLinuxProcListeningServices } from './linux-proc-ports'
 import { classifyAdeaTree, summarizeAdeaMemory } from './adea-memory'
 import { completed, type CappedCommandRunner } from './capped-command'
 import { macFootprintReader, type FootprintReader } from './process-footprint'
@@ -476,9 +477,14 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       !result.spawnFailed &&
       (result.exitCode === 0 || (result.exitCode === 1 && result.stdout.trim() === ''))
     let byPid: Map<number, number[]> | undefined
-    if (trustworthy) {
+    const discovered = trustworthy
+      ? parseLsofOutput(result.stdout)
+      : process.platform === 'linux' && result.spawnFailed
+        ? readLinuxProcListeningServices({ ipv4Only: false })
+        : undefined
+    if (discovered) {
       byPid = new Map()
-      for (const service of parseLsofOutput(result.stdout)) {
+      for (const service of discovered) {
         if (service.pid === null) continue
         if (service.port < prefs.portRange.from || service.port > prefs.portRange.to) continue
         const ports = byPid.get(service.pid) ?? []
