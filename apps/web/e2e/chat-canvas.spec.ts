@@ -676,7 +676,7 @@ test.describe('cancellation and failure', () => {
   test('the empty state invites a first message and shows no activity', async ({ page }) => {
     const errors = trackPageErrors(page)
     await openCanvas(page, 'empty')
-    await expect(page.getByText('No runtime events yet.')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
     await expect(traceLines(page)).toHaveCount(0)
     expect(errors).toEqual([])
   })

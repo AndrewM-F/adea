@@ -3,7 +3,15 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
-import { Heading } from '@adea-ai/ui/components/ui/typography'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@adea-ai/ui/components/ui/empty'
+import { LayoutGrid } from '@lucide/solid'
 
 import {
   describeWorkspaceCreationContext,
@@ -30,37 +38,52 @@ export function WorkspaceEmpty(props: {
       setPending(false)
     }
   }
+  // The shared empty state, like every other empty view: glyph, title, detail, then the form.
   return (
-    <section
-      class="flex min-h-screen flex-col items-center justify-center gap-4"
-      aria-label="No workspaces"
-    >
-      <Heading as="h1" size="display">
-        No workspaces yet
-      </Heading>
-      <p>Create a workspace to start fresh.</p>
-      <p>{describeWorkspaceCreationContext(props.creationContext)}</p>
-      <Label for="empty-new-workspace">New workspace name</Label>
-      <Input
-        id="empty-new-workspace"
-        class="max-w-sm"
-        value={name()}
-        disabled={pending()}
-        maxlength={80}
-        onInput={(event) => setName(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') void create()
-        }}
-      />
-      <Show when={error()}>
-        <p role="alert">{error()}</p>
-      </Show>
-      <Button disabled={pending() || !name().trim()} onClick={() => void create()}>
-        <Show when={pending()}>
-          <Spinner size="inline" label={false} />
-        </Show>
-        Create workspace
-      </Button>
+    <section class="flex min-h-screen" aria-label="No workspaces">
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <LayoutGrid aria-hidden="true" />
+          </EmptyMedia>
+          <EmptyTitle role="heading" aria-level={1}>
+            No workspaces yet
+          </EmptyTitle>
+          <EmptyDescription>
+            Create a workspace to start fresh.{' '}
+            {describeWorkspaceCreationContext(props.creationContext)}
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <form
+            class="flex w-full flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void create()
+            }}
+          >
+            <Label for="empty-new-workspace">New workspace name</Label>
+            <Input
+              id="empty-new-workspace"
+              value={name()}
+              disabled={pending()}
+              maxlength={80}
+              onInput={(event) => setName(event.currentTarget.value)}
+            />
+            <Show when={error()}>
+              <p role="alert" class="text-sm text-destructive">
+                {error()}
+              </p>
+            </Show>
+            <Button type="submit" disabled={pending() || !name().trim()}>
+              <Show when={pending()}>
+                <Spinner size="inline" label={false} />
+              </Show>
+              Create workspace
+            </Button>
+          </form>
+        </EmptyContent>
+      </Empty>
     </section>
   )
 }

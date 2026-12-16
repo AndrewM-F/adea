@@ -38,7 +38,7 @@ export function StartSurfaceSettings(props: StartSurfaceSettingsProps) {
     hasPermissions: Boolean(props.permissionsService),
     render: (id: StartSurfaceSettingsSection) => (
       <Show
-        when={id === 'permissions'}
+        when={id === 'machine-permissions'}
         fallback={
           id === 'device-sync' ? (
             <DeviceSyncSettings service={props.deviceSync} />

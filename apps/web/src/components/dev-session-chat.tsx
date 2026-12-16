@@ -78,6 +78,7 @@ import {
   agentChoicesFromFacts,
 } from '../lib/dev-launch-decision'
 import { chatSessionNeedsLaunch, DevSessionLaunch, liveHarnessOffer } from './dev-session-launch'
+import { RemoteChildSummary } from './remote-child-dev-view'
 
 type WorktreePage = Readonly<{ items: readonly DesktopFirstRunWorktree[] }>
 
@@ -690,48 +691,39 @@ export function DevSessionChat(
               <Show
                 when={!remoteSession()}
                 fallback={
-                  <section aria-label="Remote child session">
-                    <Button
-                      variant="outline"
-                      onClick={() => {
+                  <section aria-label="Remote child session" class="flex h-full flex-col">
+                    <RemoteChildSummary
+                      backLabel="Back to conversation"
+                      onBack={() => {
                         remoteRequest++
                         setRemoteSession(undefined)
                       }}
-                    >
-                      Back to conversation
-                    </Button>
-                    <h2>Remote child session</h2>
-                    <p>Read-only view of the existing child session.</p>
-                    <p>Session {remoteSession()?.id}</p>
-                    <p>Child {remoteSession()?.remote.delegationId}</p>
-                    <p>Transcript isn't available here.</p>
-                    <Show when={props.onOpenRemoteDev}>
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          const session = remoteSession()
-                          if (session)
-                            props.onOpenRemoteDev?.({
-                              scope: session.scope,
-                              intentId: session.remote.intentId,
-                              delegationId: session.remote.delegationId,
-                            })
-                        }}
-                      >
-                        Open in Dev
-                      </Button>
-                    </Show>
-                    <Button
-                      variant="outline"
-                      disabled={remoteOpening()}
-                      onClick={() => {
+                      session={remoteSession()}
+                      busy={remoteOpening()}
+                      actions={
+                        <Show when={props.onOpenRemoteDev}>
+                          <Button
+                            variant="outline"
+                            onClick={() => {
+                              const session = remoteSession()
+                              if (session)
+                                props.onOpenRemoteDev?.({
+                                  scope: session.scope,
+                                  intentId: session.remote.intentId,
+                                  delegationId: session.remote.delegationId,
+                                })
+                            }}
+                          >
+                            Open in Dev
+                          </Button>
+                        </Show>
+                      }
+                      onRecheck={() => {
                         const child = remoteSession()?.remote.delegationId
                         setRemoteSession(undefined)
                         if (child) void openChild(child)
                       }}
-                    >
-                      Recheck access
-                    </Button>
+                    />
                   </section>
                 }
               >
@@ -829,8 +821,8 @@ type FirstRunState = Readonly<{
 }>
 
 /**
- * Dev view's first run on the desktop: identity, a harness to run on, model
- * access, a project and an agent, then the first conversation. It shows only
+ * Dev view's first run on the desktop: a harness to run on and a project, then
+ * the first conversation. It shows only
  * while the runtime has no session; the attached conversation opens as chat.
  */
 export function DevFirstRun(
@@ -894,7 +886,7 @@ export function DevFirstRun(
     request: number,
     input: ReturnType<typeof loadInput> = loadInput()
   ): Promise<FirstRunState | undefined> {
-    const { runtime, client, workspaceId, temporary, modelHost } = input
+    const { runtime, client, workspaceId, modelHost } = input
     await runtime.ready?.catch(() => undefined)
     if (!lifecycle.isCurrent(request)) return undefined
     const scope = runtime.preferenceScope?.()
@@ -914,7 +906,6 @@ export function DevFirstRun(
       ])
       const resolve = (agents: Parameters<typeof resolveDesktopFirstRun>[0]['agents']) =>
         resolveDesktopFirstRun({
-          temporary,
           harness,
           projection,
           worktrees: worktreePage.items,
@@ -985,16 +976,10 @@ export function DevFirstRun(
             port={onboarding().port}
             onAction={async (kind) => {
               if (kind === 'sign_in') return props.onSignIn()
-              if (kind === 'add_project' || kind === 'set_up_agent') props.onAddProject()
+              if (kind === 'add_project') props.onAddProject()
               if (kind === 'new_session') {
                 const projectId = onboarding().sessionProjectId
                 if (projectId) props.onNewSession?.(projectId)
-              }
-              if (kind === 'retry_access') {
-                const nextRequest = lifecycle.begin()
-                setState(undefined)
-                const next = await load(nextRequest)
-                if (lifecycle.isCurrent(nextRequest) && next) setState(next)
               }
             }}
             onHarnessInstalled={() => {

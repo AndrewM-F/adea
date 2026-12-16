@@ -10,34 +10,33 @@ import type { DevRuntimeService } from '../../platform'
 import { ChatRuntimeError, executeChatCommand } from '../model/commands'
 import type { ChatConversationModel } from '../model'
 
-export type FirstRunIdentity = 'choice' | 'loading' | 'guest' | 'signed_in' | 'auth_required'
-export type FirstRunModelAccess = 'unknown' | 'none' | 'byok' | 'provisioned' | 'free-tier'
 /**
  * Whether this device has a harness to run the conversation on. ADEA bundles none: with none
  * installed, first run offers the install picker (Claude Code, Codex, Pi, and more).
  */
 export type FirstRunHarness = Readonly<{ state: 'checking' | 'none' | 'ready' }>
+/**
+ * What first run needs before the first message. Identity and model access never gate it: a guest
+ * and a signed-in owner start the same way, on their own harness, and an agent profile always
+ * resolves (this machine's own lead profile stands in when the workspace offers none).
+ */
 export type FirstRunFacts = Readonly<{
-  identity: FirstRunIdentity
   harness: FirstRunHarness
-  modelAccess: FirstRunModelAccess
   projectReady: boolean
   /** A project has a repository but no ready session worktree yet (e.g. just created). */
   repositoryReady?: boolean
-  agentProfileReady: boolean
+  /** The launch was refused for want of an account session. */
+  authRequired?: boolean
 }>
 export type FirstRunActionKind =
-  | 'guest'
   | 'sign_in'
   | 'install_harness'
-  | 'retry_access'
   | 'add_project'
   | 'new_session'
-  | 'set_up_agent'
   | 'start'
 export type FirstRunAction = Readonly<{ kind: FirstRunActionKind; label: string }>
 export type FirstRunProjection = Readonly<{
-  stage: 'identity' | 'harness' | 'model_access' | 'project' | 'agent' | 'compose'
+  stage: 'sign_in' | 'harness' | 'project' | 'compose'
   heading: string
   message: string
   actions: readonly FirstRunAction[]
@@ -57,50 +56,13 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
     busy = false
   ): FirstRunProjection => ({ stage, heading, message, actions, busy })
 
-  if (facts.identity === 'loading')
+  if (facts.authRequired)
     return projection(
-      'identity',
-      'Opening your workspace',
-      'Checking your account or guest access.',
-      [],
-      true
-    )
-  if (facts.identity === 'choice')
-    return projection(
-      'identity',
-      'Start with ADEA',
-      'Continue as a guest or sign in to save your work.',
-      [action('guest', 'Continue as guest'), action('sign_in', 'Sign in')]
-    )
-  if (facts.identity === 'auth_required')
-    return projection(
-      'identity',
+      'sign_in',
       'Sign in to continue',
       'Your workspace needs an account session.',
       [action('sign_in', 'Sign in')]
     )
-
-  // Identity never gates the conversation: a guest and a signed-in owner
-  // traverse the same stages. Model access on the desktop is the user's own
-  // harness (BYOK is the default model-access path), so `byok` proceeds
-  // exactly like a provisioned grant would; sign-in exists for features
-  // that genuinely need an account, not to start a conversation.
-  if (facts.modelAccess === 'none')
-    return projection(
-      'model_access',
-      'Model access is needed',
-      'Model access is not available for this workspace yet.',
-      [action('retry_access', 'Check model access')]
-    )
-  if (facts.modelAccess === 'unknown')
-    return projection(
-      'model_access',
-      'Checking model access',
-      'Checking what is available for this workspace.',
-      [],
-      true
-    )
-
   if (facts.harness.state === 'checking')
     return projection(
       'harness',
@@ -124,10 +86,6 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
   if (!facts.projectReady)
     return projection('project', 'Add a repository to start', 'Add a project to get started.', [
       action('add_project', 'Add a project'),
-    ])
-  if (!facts.agentProfileReady)
-    return projection('agent', 'Agent setup needs attention', 'Set up an agent profile to start.', [
-      action('set_up_agent', 'Open agent setup'),
     ])
   return projection(
     'compose',

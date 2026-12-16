@@ -56,7 +56,6 @@ describe('Adea settings sections', () => {
       'keyboard',
       'privacy-data',
       'device-sync',
-      'permissions',
       'archived-sessions',
     ])
     expect(Object.keys(workspaceScopedSettingsSections)).toEqual([
@@ -84,7 +83,7 @@ describe('Adea settings sections', () => {
     )
   })
 
-  test('Archived sessions closes Data & access, after Permissions', () => {
+  test('Archived sessions closes Data & access', () => {
     expect(groupOf('archived-sessions')).toBe('Data & access')
     expect(labelOf('archived-sessions')).toBe('Archived sessions')
     expect(settingsSections.at(-1)).toBe('archived-sessions')

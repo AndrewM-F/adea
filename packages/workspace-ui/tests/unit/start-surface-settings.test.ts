@@ -23,9 +23,13 @@ describe('Settings on the start surface', () => {
     expect(build(true).map((section) => section.id)).toEqual([
       'keyboard',
       'device-sync',
-      'permissions',
+      'machine-permissions',
     ])
-    expect([...startSurfaceSettingsSections]).toEqual(['keyboard', 'device-sync', 'permissions'])
+    expect([...startSurfaceSettingsSections]).toEqual([
+      'keyboard',
+      'device-sync',
+      'machine-permissions',
+    ])
   })
 
   test('leaves Permissions out when the host has no permissions service', () => {
@@ -45,6 +49,6 @@ describe('Settings on the start surface', () => {
   test('each section renders its own panel', () => {
     rendered.length = 0
     for (const section of build(true)) section.render()
-    expect(rendered).toEqual(['keyboard', 'device-sync', 'permissions'])
+    expect(rendered).toEqual(['keyboard', 'device-sync', 'machine-permissions'])
   })
 })

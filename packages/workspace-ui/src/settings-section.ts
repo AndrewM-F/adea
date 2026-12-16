@@ -38,7 +38,6 @@ export const settingsSections = [
   'keyboard',
   'privacy-data',
   'device-sync',
-  'permissions',
   'archived-sessions',
 ] as const
 

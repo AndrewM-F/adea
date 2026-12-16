@@ -20,7 +20,7 @@ import {
   MessageFooter,
   MessageText,
 } from '@adea-ai/ui/components/ui/message'
-import { ChatEmpty } from '@adea-ai/ui/components/composites/chat'
+import { ChatStart } from './chat-start'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 
 import type { TuiKey } from './model/tui-reply'
@@ -39,10 +39,7 @@ export function TuiTranscript(props: {
       aria-label="Conversation transcript"
       resetKey={props.resetKey}
     >
-      <Show
-        when={props.turns.length > 0}
-        fallback={<ChatEmpty title="No messages yet." description="Replies show up here." />}
-      >
+      <Show when={props.turns.length > 0} fallback={<ChatStart />}>
         {/* Keyed by id: each screen read makes a new turn object, and keying by object would
             remount the reply on every read. */}
         <For each={props.turns} keyed={(turn) => turn.id}>

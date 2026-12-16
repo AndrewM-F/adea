@@ -6,11 +6,13 @@
  * caller-owned callbacks only.
  */
 import type { HarnessRun } from '@adea-ai/types/dev-runtime'
+import { History } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { buildRunHistoryRows, type RunHistoryRow } from './run-history-model'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 
 export function RunHistoryPane(props: {
   runs: readonly HarnessRun[]
@@ -82,7 +84,16 @@ export function RunHistoryPane(props: {
 
   return (
     <section aria-label="Run history" class="dev-run-history">
-      <Show when={rows().length > 0} fallback={<p>No harness runs yet.</p>}>
+      <Show
+        when={rows().length > 0}
+        fallback={
+          <EmptyState
+            icon={<History aria-hidden="true" />}
+            title="No harness runs yet"
+            detail="Each agent run in this session shows up here."
+          />
+        }
+      >
         {body()}
       </Show>
     </section>

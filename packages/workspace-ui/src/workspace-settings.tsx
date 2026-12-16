@@ -344,8 +344,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       .catch(() => {
         if (!disposed) setSaveState('error')
       })
-    if (props.section === 'permissions' || props.section === 'machine-permissions')
-      void refreshCapabilities(false)
+    if (props.section === 'machine-permissions') void refreshCapabilities(false)
     const privateContent = props.services?.privateContent
     const health = privateContent?.health?.bind(privateContent)
     const workspaceId = props.workspace.id
@@ -701,12 +700,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             sessionTitle={props.sessionTitle}
           />
         </Loading>
-      </Show>
-      <Show when={props.section === 'permissions'}>
-        <Loading fallback={null}>
-          <PermissionsPane service={props.permissionsService} />
-        </Loading>
-        {capabilitiesSection()}
       </Show>
       <Show when={isMachineScopedSection(props.section) && props.section} keyed>
         {(section) => (

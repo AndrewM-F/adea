@@ -1,11 +1,9 @@
 /**
- * Dev view's New Thread page: what a chat session shows before an agent runs in it.
+ * Dev view's new conversation: what a chat session shows before an agent runs in it. It is laid
+ * out like Agent view's new conversation (new-conversation.tsx), one question over the composer.
  *
  * Ported to Solid from t3code (https://github.com/pingdotgg/t3code, MIT, Copyright (c) 2026
  * T3 Tools Inc.) at revision b883156e269de2002873aebdef6019f336b687a7:
- * - apps/web/src/components/ChatView.tsx: the draft-hero layout, a headline above a centered
- *   composer with the context strip under the card.
- * - apps/web/src/components/chat/DraftHeroProjectHeading.tsx: "What should we build in <project>?"
  * - apps/web/src/components/chat/ComposerSurface.tsx ContextStrip and BranchToolbar.tsx: the row
  *   naming where the agent runs.
  * T3's composer card, ProviderModelPicker (provider-grouped, searchable, with effort) and send
@@ -15,7 +13,8 @@
 import { createAsyncResource } from '../lib/async-resource'
 import { createSignal, onSettled, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { GitBranch, Monitor, SquareTerminal } from '@lucide/solid'
+import { FolderOpen, GitBranch, Monitor, SquareTerminal } from '@lucide/solid'
+import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { MessageComposer } from '@adea-ai/ui/components/conversation'
@@ -249,26 +248,25 @@ export function DevSessionLaunch(
           : 'No harness ready. Check Settings › Agents.'
 
   return (
-    // ChatView.tsx draft hero: the composer is centered and the headline sits out of flow above it.
+    // Laid out like Agent view's new conversation: one question over a centered composer.
     <section
-      class="relative flex h-full w-full min-w-0 items-center overflow-y-auto px-4"
-      aria-label="New thread"
+      class="flex h-full w-full min-w-0 flex-col items-center justify-center gap-3.5 overflow-y-auto px-4 py-10 sm:px-10 sm:pb-20"
+      aria-label="New conversation"
       data-dev-session-launch=""
     >
-      <div class="relative mx-auto w-full max-w-3xl">
-        <div class="absolute inset-x-0 bottom-full pb-4">
-          <DraftHeroProjectHeading projectName={props.projectName} />
-        </div>
-
+      <Heading as="h1" size="title" class="text-center">
+        What should we work on?
+      </Heading>
+      <div class="flex w-full max-w-180 flex-col gap-1">
         <MessageComposer
           value={prompt()}
           onValueChange={setPrompt}
           onSubmit={launch}
           inputRef={setInput}
           inputId="dev-session-launch-prompt"
-          inputLabel="First message"
-          placeholder="Ask anything. The agent starts in this session’s worktree."
-          submitLabel="Start agent"
+          inputLabel="Your first message"
+          placeholder="Message your agent…"
+          submitLabel="Start conversation"
           disabled={blockedReason() !== undefined && (known() !== undefined || !facts.loading)}
           leading={
             <ModelSelector
@@ -350,6 +348,14 @@ export function DevSessionLaunch(
             <Monitor class="size-4" aria-hidden="true" />
             Local
           </span>
+          <Show when={props.projectName}>
+            {(name) => (
+              <span class="inline-flex min-w-0 items-center gap-1.5" title={name()}>
+                <FolderOpen class="size-4 shrink-0" aria-hidden="true" />
+                <span class="truncate">{name()}</span>
+              </span>
+            )}
+          </Show>
           <Show when={props.branch}>
             {(branch) => (
               <span class="inline-flex min-w-0 items-center gap-1.5" title={branch()}>
@@ -371,70 +377,5 @@ export function DevSessionLaunch(
         </div>
       </div>
     </section>
-  )
-}
-
-/**
- * T3's DraftHeroProjectHeading: one line ("What should we build in <project>?") when it fits
- * the container, otherwise the project name stacks under the question.
- */
-function DraftHeroProjectHeading(props: Readonly<{ projectName?: string }>): JSX.Element {
-  const [container, setContainer] = createSignal<HTMLDivElement>()
-  const [inline, setInline] = createSignal<HTMLSpanElement>()
-  const [fitsInline, setFitsInline] = createSignal(false)
-  onSettled(() => {
-    const outer = container()
-    const line = inline()
-    if (!outer || !line || typeof ResizeObserver === 'undefined') return
-    // Measure the full inline heading independently of its current layout, so moving the
-    // name below it cannot make the fit check oscillate.
-    const update = () =>
-      setFitsInline(line.getBoundingClientRect().width <= outer.getBoundingClientRect().width)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(outer)
-    observer.observe(line)
-    return () => observer.disconnect()
-  })
-
-  return (
-    <Show
-      when={props.projectName}
-      fallback={
-        <h1 class="w-full text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
-          What should we build?
-        </h1>
-      }
-    >
-      {(name) => (
-        <div ref={setContainer} class="group/draft-hero relative w-full" data-inline={fitsInline()}>
-          <span
-            aria-hidden="true"
-            class="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden"
-          >
-            <span
-              ref={setInline}
-              class="flex w-max items-baseline gap-2 text-3xl font-normal tracking-tight whitespace-nowrap"
-            >
-              <span>What should we build in</span>
-              <span>
-                <span class="font-medium">{name()}</span>?
-              </span>
-            </span>
-          </span>
-          <h1 class="flex w-full flex-col items-center justify-center gap-2 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl lg:group-data-[inline=true]/draft-hero:flex-row">
-            <span class="max-w-full lg:group-data-[inline=true]/draft-hero:shrink-0">
-              What should we build
-              <span class="lg:group-data-[inline=true]/draft-hero:hidden">?</span>
-              <span class="hidden lg:group-data-[inline=true]/draft-hero:inline"> in</span>
-            </span>
-            <span class="flex max-w-full min-w-0 items-baseline justify-center text-base tracking-normal lg:group-data-[inline=true]/draft-hero:text-3xl lg:group-data-[inline=true]/draft-hero:tracking-tight">
-              <span class="block min-w-0 truncate font-medium">{name()}</span>
-              <span class="hidden shrink-0 lg:group-data-[inline=true]/draft-hero:inline">?</span>
-            </span>
-          </h1>
-        </div>
-      )}
-    </Show>
   )
 }

@@ -93,7 +93,7 @@ ships a NOTICE file, its attribution is reproduced in Appendix B.
    63130cf7 (work log), 5211acfe95a0c6d82a60e2524b5e46b47fe67a3e (installers)
    Portions:
      apps/web/src/components/dev-session-launch.tsx
-       draft hero, project heading, composer surface, branch toolbar
+       composer surface, branch toolbar
      apps/desktop/shell/src/herdr-core/ssh-config.ts
        SSH host discovery, Include globs and known_hosts reading
      scripts/install.sh, scripts/install.ps1

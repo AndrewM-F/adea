@@ -183,6 +183,12 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   ],
   'machine-connections': [['Command-line tools', ['gh', 'glab', 'wrangler', 'cli', 'tools']]],
   'machine-permissions': [
+    [
+      'Permissions',
+      ['accessibility', 'screen recording', 'microphone', 'camera', 'full disk access', 'macos'],
+      { flash: false },
+    ],
+    ['Capabilities', ['tools', 'device capabilities', 'local capabilities']],
     ['Sandboxes', ['isolation', 'sandbox', 'capabilities']],
     ['Approved folders', ['roots', 'allowed folders', 'access', 'permissions']],
     ['Who can use it', ['ssh access', 'grant', 'controllers', 'who can control', 'revoke']],
@@ -342,14 +348,6 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['What syncs', ['sync', 'include']],
     ['Storage', ['space', 'disk', 'used']],
     ['Folders', ['folder sync', 'git', 'files', 'machines', 'project', 'branch']],
-  ],
-  permissions: [
-    [
-      'Permissions',
-      ['accessibility', 'screen recording', 'microphone', 'camera', 'full disk access', 'macos'],
-      { flash: false },
-    ],
-    ['Capabilities', ['tools', 'device capabilities', 'local capabilities']],
   ],
   'archived-sessions': [
     [

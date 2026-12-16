@@ -1031,12 +1031,9 @@ export function ConversationSurface(props: {
   return (
     <Show
       when={props.channel}
-      fallback={
-        <WorkspaceEmpty
-          title="Choose a conversation"
-          detail="Agents, threads and history in one place."
-        />
-      }
+      // Agent view never parks on an empty conversation page (conversationStranded moves it to
+      // the Agents page), so nothing is drawn for the moment before it does.
+      fallback={null}
     >
       {(channel) => (
         <ConversationPane
@@ -1440,14 +1437,12 @@ export function ConversationSurface(props: {
                 </>
               }
             >
-              <WorkspaceEmpty
-                title={
-                  directAgent()
-                    ? `Start a direct conversation with ${directAgent()!.name}`
-                    : `Start the ${channel().title} conversation`
-                }
-                detail="Messages stay across sessions."
-              />
+              {/* A conversation with no message yet reads like a new one: the question alone. */}
+              <div class="flex min-h-full items-center justify-center px-4 py-10">
+                <Heading as="h2" size="title" class="text-center">
+                  What should we work on?
+                </Heading>
+              </div>
             </Show>
           </MessageScroller>
         </ConversationPane>

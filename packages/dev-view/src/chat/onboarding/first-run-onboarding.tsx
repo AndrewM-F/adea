@@ -72,7 +72,7 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   const [notice, setNotice] = createSignal<string>()
   const facts = createMemo<FirstRunFacts>(() => ({
     ...props.facts,
-    identity: authRequired() ? 'auth_required' : props.facts.identity,
+    authRequired: authRequired() || props.facts.authRequired === true,
     harness: harness() ?? props.facts.harness,
   }))
   const state = createMemo(() => projectFirstRun(facts()))

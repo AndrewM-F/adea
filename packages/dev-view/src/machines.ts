@@ -1,4 +1,4 @@
-// Settings › Machines › Your machines, and the add-machine picker onboarding reuses (adea#331).
+// Settings › Machines › Your machines, and the info hint onboarding reuses (adea#331).
 export {
   MachinesSettings,
   SshMachineAdeaSettings,
@@ -31,11 +31,7 @@ export {
   type MachineHarnessView,
   type MachineHarnessesController,
 } from './machines/machine-harnesses-controller'
-export {
-  AddMachinePicker,
-  InfoHint,
-  type AddMachinePickerProps,
-} from './machines/add-machine-picker'
+export { InfoHint } from './machines/add-machine-picker'
 export {
   buildMachineDirectory,
   findMachineEntry,

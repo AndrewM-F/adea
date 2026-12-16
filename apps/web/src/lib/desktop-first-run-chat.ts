@@ -18,7 +18,6 @@ export type DesktopFirstRunResolution = Readonly<{
 }>
 
 type ResolutionInput = Readonly<{
-  temporary: boolean
   harness: FirstRunFacts['harness']
   projection: DevWorkspaceProjection
   worktrees: readonly DesktopFirstRunWorktree[]
@@ -42,11 +41,8 @@ export function deviceLeadAgent(): AgentSummary {
  * launch field comes from a canonical runtime or workspace record; an absent
  * project, worktree, or AgentProfile stays absent.
  *
- * Model access is the user's own harness under BYOK — the default path — so
- * both guests and signed-in owners project `byok` and traverse onboarding
- * identically. A CP-provisioned entitlement (#552's future client-facing
- * projection) is additive when it arrives: it may grant cloud models, but it
- * never gates the conversation, and identity never gates it either.
+ * Identity and model access never gate the conversation: guests and signed-in
+ * owners run on their own harness and traverse onboarding identically.
  */
 export function resolveDesktopFirstRun(input: ResolutionInput): DesktopFirstRunResolution {
   const project = input.projection.projects.find((candidate) => candidate.repoIds.length > 0)
@@ -68,7 +64,6 @@ export function resolveDesktopFirstRun(input: ResolutionInput): DesktopFirstRunR
       /^[1-9]\d*$/.test(candidate.profile.version) &&
       Number.isSafeInteger(Number(candidate.profile.version))
   )
-  const agentProfileReady = agent !== undefined
   const context =
     projectReady && agent
       ? {
@@ -82,12 +77,9 @@ export function resolveDesktopFirstRun(input: ResolutionInput): DesktopFirstRunR
 
   return {
     facts: {
-      identity: input.temporary ? 'guest' : 'signed_in',
       harness: input.harness,
-      modelAccess: 'byok',
       projectReady,
       ...(project !== undefined && !projectReady ? { repositoryReady: true } : {}),
-      agentProfileReady,
     },
     ...(context ? { context } : {}),
     ...(project !== undefined && !projectReady ? { sessionProjectId: project.id } : {}),

@@ -36,7 +36,8 @@ import {
   ChangeSummary,
   type ChangeSummaryFile,
 } from '@adea-ai/ui/components/composites/change-summary'
-import { ChatEmpty, ChatNotice } from '@adea-ai/ui/components/composites/chat'
+import { ChatNotice } from '@adea-ai/ui/components/composites/chat'
+import { ChatStart } from './chat-start'
 import {
   ChainOfThought,
   ChainOfThoughtStep,
@@ -535,15 +536,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
         setThreadElement(element)
       }}
     >
-      <Show
-        when={hasEntries()}
-        fallback={
-          <ChatEmpty
-            title="No runtime events yet."
-            description="Messages and activity show up here."
-          />
-        }
-      >
+      <Show when={hasEntries()} fallback={<ChatStart />}>
         {/* Side room so the thread never runs to the pane's edges, and room for the rail. */}
         <div
           class={cn('px-4 @min-[40rem]/chat-thread:px-8', railShown() && CHAT_HISTORY_RAIL_GUTTER)}

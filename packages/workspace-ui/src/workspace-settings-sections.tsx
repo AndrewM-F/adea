@@ -118,7 +118,11 @@ export function workspaceSettingsSections(options: {
 }
 
 /** The device sections Settings can show before any workspace has opened. */
-export const startSurfaceSettingsSections = ['keyboard', 'device-sync', 'permissions'] as const
+export const startSurfaceSettingsSections = [
+  'keyboard',
+  'device-sync',
+  'machine-permissions',
+] as const
 
 export type StartSurfaceSettingsSection = (typeof startSurfaceSettingsSections)[number]
 
@@ -133,7 +137,7 @@ export function startSurfaceSettings(options: {
 }): ApplicationSettingsSection[] {
   const pages = settingsPageContributions()
   return startSurfaceSettingsSections
-    .filter((section) => section !== 'permissions' || options.hasPermissions)
+    .filter((section) => section !== 'machine-permissions' || options.hasPermissions)
     .flatMap((section) => {
       const page = pages.find((candidate) => candidate.key === section)
       return page
