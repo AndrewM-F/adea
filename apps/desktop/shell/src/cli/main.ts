@@ -255,9 +255,11 @@ export function waitForSignal(
 ): Promise<void> {
   return new Promise((resolve) => {
     let stopping = false
+    let requestedStop: ReturnType<typeof setInterval> | undefined
     const stop = () => {
       if (stopping) return
       stopping = true
+      if (requestedStop) clearInterval(requestedStop)
       void Promise.resolve()
         .then(() => handle.stop())
         .then(
@@ -265,6 +267,10 @@ export function waitForSignal(
           () => resolve()
         )
     }
+    if (handle.stopRequested)
+      requestedStop = setInterval(() => {
+        if (handle.stopRequested?.()) stop()
+      }, 250)
     onSignal('SIGINT', stop)
     onSignal('SIGTERM', stop)
     // Closing the terminal a foreground serve runs in: stop cleanly, so its status and lock say so.

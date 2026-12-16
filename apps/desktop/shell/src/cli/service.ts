@@ -21,7 +21,7 @@ import { dirname, join, posix, win32 } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
 import { LAUNCHD_LABEL, serviceUnitPath, SYSTEMD_UNIT, WINDOWS_TASK } from './service-units'
-import { liveServeProcess, processAlive } from './state'
+import { liveServeProcess, processAlive, requestServeStop } from './state'
 import { cliPlatform, installedLauncher, locateCliInstall } from './update'
 
 /** One service manager run; a non-zero status is a failure the operator sees verbatim. */
@@ -366,6 +366,41 @@ async function hostAnswers(port: number): Promise<boolean> {
   }
 }
 
+async function waitForServeStopped(
+  target: Readonly<{ pid: number; hostPort: number }>,
+  options: ServeStopOptions,
+  timeoutMs: number
+): Promise<boolean> {
+  const alive = options.alive ?? processAlive
+  const ready = options.ready ?? hostAnswers
+  const now = options.now ?? Date.now
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  const deadline = now() + timeoutMs
+  for (;;) {
+    if (!alive(target.pid) && !(await ready(target.hostPort))) return true
+    if (now() >= deadline) return false
+    await sleep(250)
+  }
+}
+
+async function requestGracefulServiceStop(
+  plan: ServicePlan,
+  options: ServeStopOptions
+): Promise<void> {
+  if (!plan.serveProcess) return
+  const { dataDir } = plan.serveProcess
+  const target = liveServeProcess(dataDir, options.now, options.alive)
+  if (!target?.stopRequestId) return
+  try {
+    requestServeStop(dataDir, target.stopRequestId)
+  } catch {
+    // Fall back to the service manager when the data directory cannot accept the request.
+    return
+  }
+  await waitForServeStopped(target, options, Math.min(options.timeoutMs ?? 8_000, 8_000))
+}
+
 /**
  * Ends the serve a Windows task left running, with its whole tree, and waits until neither the
  * process nor its Pi host answers. `none` when no serve of this data directory runs; the pid when
@@ -382,20 +417,13 @@ async function stopServeProcess(
   const now = options.now ?? Date.now
   const target = liveServeProcess(plan.serveProcess.dataDir, now, alive)
   if (!target) return 'none'
-  const ready = options.ready ?? hostAnswers
-  const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-  // /T takes the Pi host the serve started with it; /F because a console-less Bun has no window to
-  // close. A failure here is judged by what still runs below, not by taskkill's own status.
+  // /T takes the Pi host the unresponsive serve started with it; /F forces termination.
+  // A failure here is judged by what still runs below.
   run([plan.serveProcess.taskkill, '/T', '/F', '/PID', String(target.pid)])
-  const deadline = now() + (options.timeoutMs ?? 15_000)
-  for (;;) {
-    if (!alive(target.pid) && !(await ready(target.hostPort))) {
-      logStopped(plan, by, now)
-      return 'stopped'
-    }
-    if (now() >= deadline) return { running: target.pid }
-    await sleep(250)
-  }
+  if (!(await waitForServeStopped(target, options, options.timeoutMs ?? 15_000)))
+    return { running: target.pid }
+  logStopped(plan, by, now)
+  return 'stopped'
 }
 
 /**
@@ -431,6 +459,7 @@ export async function installService(
   const replacing = existsSync(plan.path)
   // A service that is not running, or not loaded, has nothing to let go of.
   if (replacing) {
+    await requestGracefulServiceStop(plan, options)
     for (const argv of plan.replace) run(argv)
     // The old serve holds the data directory's lock: the new one would not start beside it.
     const stopped = await stopServeProcess(plan, run, 'install', options)
@@ -463,6 +492,7 @@ export async function uninstallService(
   run: ServiceRunner = runCommand,
   options: ServeStopOptions = {}
 ): Promise<ServiceResult> {
+  await requestGracefulServiceStop(plan, options)
   // A service that is already stopped or was never loaded still gets its file removed.
   for (const argv of plan.stop) run(argv)
   const stopped = await stopServeProcess(plan, run, 'uninstall', options)
@@ -493,6 +523,7 @@ export async function controlService(
       lines: ['The service is not installed: run adea service install'],
     }
   const lines: string[] = []
+  if (action !== 'start') await requestGracefulServiceStop(plan, options)
   for (const step of plan.control[action]) {
     // A Windows task's serve outlives /End, so it is ended before /Run starts another.
     if (action !== 'start' && step.argv.includes('/Run')) {

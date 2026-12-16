@@ -9,6 +9,7 @@
 // `relay-approvals.json` until `adea sessions approve <code>` (or `deny`) answers it, after the
 // operator compared both codes. `adea sessions revoke <code>` takes an approved key back the same
 // way: serve revokes it in the next signed keyring revision, which also rotates the content key.
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 
@@ -48,6 +49,7 @@ import {
 } from './sign-in'
 import {
   cliSyncFolderConflict,
+  isServeStopRequested,
   readCliConfig,
   readRelayApprovals,
   readRelayRevocations,
@@ -255,6 +257,7 @@ export type ServeHandle = Readonly<{
   reconcile(): Promise<PiDeviceStatus>
   refreshSession(): Promise<string>
   stop(): Promise<boolean>
+  stopRequested?(): boolean
 }>
 
 /**
@@ -276,6 +279,7 @@ export function startServe(options: ServeOptions): ServeHandle {
   // The Control Plane workspace of the host running now, for `adea run` to find its keyring.
   let hostWorkspaceId: (() => string | null) | undefined
   const startedAt = new Date(now()).toISOString()
+  const stopRequestId = process.platform === 'win32' ? randomUUID() : undefined
   const displayName = options.displayName ?? hostname()
   let lastLine = serveStatusLine('starting')
   let direct: DirectService | undefined
@@ -343,6 +347,7 @@ export function startServe(options: ServeOptions): ServeHandle {
         ...(reason ? { reason } : {}),
         ...(direct ? { listening: direct.routes } : {}),
         ...(devRuntime ? { devRuntime: 'headless' } : {}),
+        ...(stopRequestId ? { stopRequestId } : {}),
         displayName,
         startedAt,
         updatedAt: new Date(now()).toISOString(),
@@ -548,6 +553,9 @@ export function startServe(options: ServeOptions): ServeHandle {
   background('session refresh', checkSession)
 
   return {
+    ...(stopRequestId
+      ? { stopRequested: () => isServeStopRequested(options.dataDir, stopRequestId) }
+      : {}),
     reconcile: () => manager.reconcile(),
     refreshSession,
     async stop() {
