@@ -65,7 +65,10 @@ test('no account: add a provider from the list, and its models are ready to choo
   await secret.fill(AGENT_VIEW_LOCAL_API_KEY)
   await form.getByRole('button', { name: 'Connect' }).click()
   // The model connection is registered and the lead gets its first model without another step.
-  await expect(panel.getByRole('status').filter({ hasText: /^OpenAI connected\./u })).toBeVisible({
+  // The outcome is a toast, so the Providers list keeps its place.
+  await expect(
+    page.getByRole('region', { name: 'Notifications' }).filter({ hasText: /OpenAI connected\./u })
+  ).toBeVisible({
     timeout: 30_000,
   })
   await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()

@@ -3549,7 +3549,10 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await form.getByRole('combobox', { name: 'Profile' }).click()
   await page.getByRole('option', { name: /^Octy/ }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
-  await expect(form.getByRole('alert')).toContainText('review the current version')
+  // The refusal is a toast, so the form keeps its place.
+  const toasts = page.getByRole('region', { name: 'Notifications' })
+  await expect(toasts).toContainText('review the current version')
+  await expect(toasts).not.toContainText('private-provider-canary')
   await expect(form).not.toContainText('private-provider-canary')
 })
 
