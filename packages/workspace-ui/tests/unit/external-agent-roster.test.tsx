@@ -92,13 +92,13 @@ function mount(withService: boolean, agents: readonly AgentSummary[] = [grok]) {
 }
 
 describe('an agent that lives with a provider', () => {
-  test('its card names the provider, the link state and the shared memory, not a profile', async () => {
+  test('its card shows the provider mark and the link state, not a profile or project', async () => {
     const root = mount(true)
     await until(() => root.textContent?.includes('Research Bot') ?? false)
-    expect(root.textContent).toContain('Grok Bot')
-    expect(root.textContent).toContain('Waiting for its first answer')
-    expect(root.textContent).toContain('Shares one memory across chats')
+    expect(root.textContent).toContain('Waiting')
+    expect(root.querySelector('svg[viewBox="0 0 1024 1024"]')).not.toBeNull()
     expect(root.textContent).not.toContain('Profile')
+    expect(root.textContent).not.toContain('Project')
     expect(
       [...root.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Connect agent')
     ).toBe(true)
