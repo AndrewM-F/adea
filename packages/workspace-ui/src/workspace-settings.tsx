@@ -699,6 +699,27 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           />
         </Loading>
       </Show>
+      <Show
+        when={
+          props.section === 'machines' &&
+          props.services?.app?.platform === 'desktop' &&
+          props.services.settings
+        }
+      >
+        <Section title="This computer">
+          <SettingsRow
+            label="Client-only mode"
+            description="After you restart Adea, use directly paired machines with local Dev execution off. Turn this off and restart to restore local execution."
+          >
+            <Switch
+              checked={preferences().desktopClientOnly === true}
+              onChange={(desktopClientOnly) => void save({ ...preferences(), desktopClientOnly })}
+              aria-label="Client-only mode"
+              children={false}
+            />
+          </SettingsRow>
+        </Section>
+      </Show>
       <Show when={isMachineScopedSection(props.section) && props.section} keyed>
         {(section) => (
           <Loading fallback={<LoadingIndicator label="Loading machines" />}>

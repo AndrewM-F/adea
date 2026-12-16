@@ -83,6 +83,16 @@ describe('workspace preferences boundary', () => {
     expect(normalizeWorkspacePreferences({ sandboxHarnesses: [] }).sandboxHarnesses).toEqual([])
   })
 
+  test('keeps an explicit desktop launch preference and ignores unrecognized values', () => {
+    expect(normalizeWorkspacePreferences({ desktopClientOnly: true }).desktopClientOnly).toBe(true)
+    expect(normalizeWorkspacePreferences({ desktopClientOnly: false }).desktopClientOnly).toBe(
+      false
+    )
+    expect(
+      normalizeWorkspacePreferences({ desktopClientOnly: 'true' }).desktopClientOnly
+    ).toBeUndefined()
+  })
+
   test('the execution mode keeps a known mode and drops anything else (adea#325)', () => {
     expect(normalizeWorkspacePreferences({ executionMode: 'worktree' }).executionMode).toBe(
       'worktree'

@@ -184,6 +184,7 @@ import {
   isolatedCredentialServiceName,
   readsHostSignIns,
 } from '../desktop-profile'
+import { createDesktopPreferencesStore } from '../desktop-preferences-store'
 import {
   createUsageLimitsHost,
   defaultKeychainHas,
@@ -299,7 +300,13 @@ assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
 // ADEA_DATA_DIR, else the platform's per-user data directory (desktop-profile.ts), the same
 // formula the browser engine uses for lane profiles.
 const DATA_DIR = desktopDataDir()
-const clientOnly = process.env.ADEA_DESKTOP_CLIENT_ONLY === '1'
+const savedDesktopPreferences = createDesktopPreferencesStore(join(DATA_DIR, 'desktop-state'))
+const launchMode = process.env.ADEA_DESKTOP_CLIENT_ONLY
+const clientOnly =
+  launchMode === '1' ||
+  (launchMode !== '0' &&
+    (savedDesktopPreferences.load() as { desktopClientOnly?: unknown } | null)
+      ?.desktopClientOnly === true)
 // Console plus `<data dir>/logs/shell.log`: a packaged app's stdout is /dev/null (#267).
 const shellLog = createShellLog(DATA_DIR)
 // A Dock or Finder launch has launchd's bare PATH; add the login shell's so installed harnesses and
