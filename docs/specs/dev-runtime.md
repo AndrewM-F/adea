@@ -251,7 +251,9 @@ Remote is a location, not a mode. The shared contract is
   readiness and capacity before projecting eligible candidates into the
   Control Plane Runtime SDK. It returns ranked choices, score reasons and
   machine exclusions. Unknown metrics and saturated candidates are excluded.
-  A failed explicit choice produces no selected machine.
+  Manual-only machines enter the candidate list only when explicitly chosen.
+  The reference checkout is still observed to prove equivalence. A failed
+  explicit choice produces no selected machine.
 - The plan uses the existing encrypted Direct route. The SDK evaluates and
   ranks a local-to-each-host connection projection without starting a Control
   Plane connection. The plan does not change host preferences or create a
@@ -266,8 +268,9 @@ Remote is a location, not a mode. The shared contract is
 - On the desktop, choose **Choose a machine…** from a directly paired
   project's New session options. The project supplies the reference checkout.
   Choose the other project checkouts and their placement preferences, compare
-  them, then confirm **Start session**. Adea shows reasons and exclusions before
-  starting. The normal New session action continues to start on the project's
+  them, then confirm **Start session**. A change to the candidate checkouts
+  invalidates the comparison, including an in-flight comparison. Adea shows
+  reasons and exclusions before starting. The normal New session action continues to start on the project's
   owning machine.
 
 ### Sandbox sessions (adea#329)
