@@ -53,7 +53,8 @@ function shell(peers: () => PeerMachine[]) {
           ...(next === undefined ? { closed: 'exited' } : {}),
         })
       }
-      if (body.peerOperation === 'peer.terminal.write') return ok(command, { written: 1 })
+      if (body.peerOperation === 'peer.terminal.write')
+        return ok(command, { written: atob(body.body.data as string).length })
       return ok(command, { items: [], observedAt: new Date().toISOString() })
     }
     return ok(command, { local: true })
@@ -294,6 +295,62 @@ describe('commands for machines this app controls', () => {
     )
     expect(reply).toMatchObject({ ok: false, error: { code: 'unsupported_capability' } })
   })
+
+  test.each([undefined, 1, 4])(
+    'a terminal write receipt of %s bytes stops queued input without retrying the write',
+    async (written) => {
+      const host = shell(() => [machine('live')])
+      const router = createPeerRouter({
+        execute: async (command) => {
+          const reply = await host.execute(command)
+          if (
+            command.operation === 'dev.peer.exec' &&
+            (command.body as { peerOperation?: string }).peerOperation === 'peer.terminal.write'
+          )
+            return ok(command, written === undefined ? {} : { written })
+          return reply
+        },
+        self: () => SELF,
+        sleep: async () => undefined,
+      })
+      const input = await router.execute(
+        buildDevCommand({
+          operation: 'dev.terminal.input',
+          scope: PEER,
+          resource: { kind: 'terminal', id: 't1', generation: 2 },
+          body: { terminalId: 't1', expectedGeneration: 2, direction: 'write', fromSequence: '0' },
+        })
+      )
+      if (!input.ok) throw new Error('input grant refused')
+      const frames: DevStreamFrame[] = []
+      const closed = Promise.withResolvers<void>()
+      const socket = router.streams(undefined).connect(input.value as DevStreamGrant, {
+        onFrame: (frame) => frames.push(frame),
+        onClose: () => closed.resolve(),
+      })
+      socket.send({
+        type: 'input',
+        sequence: '0',
+        generation: 2,
+        bytes: new Uint8Array([97, 98, 99]),
+      })
+      socket.send({ type: 'input', sequence: '3', generation: 2, bytes: new Uint8Array([13]) })
+
+      await closed.promise
+      while (socket.bufferedAmount > 0) await Bun.sleep(1)
+      expect(frames.at(-1)).toMatchObject({
+        type: 'error',
+        error: {
+          code: 'remote_unavailable',
+          retryable: false,
+          message: 'The machine did not confirm all terminal input.',
+        },
+      })
+      expect(
+        host.peerCalls.filter(({ peerOperation }) => peerOperation === 'peer.terminal.write')
+      ).toHaveLength(1)
+    }
+  )
 
   test('a terminal on the machine streams through reads and writes there', async () => {
     const host = shell(() => [machine('live')])

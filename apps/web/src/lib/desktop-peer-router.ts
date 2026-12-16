@@ -704,7 +704,17 @@ export function createPeerRouter(input: {
           try {
             if (!open) return
             const reply = await call('peer.terminal.write', { data: toBase64(bytes) })
-            if (!reply.ok) fail(reply.error)
+            if (!reply.ok) {
+              fail(reply.error)
+              return
+            }
+            const receipt = reply.value as { written?: unknown } | null
+            if (receipt?.written !== bytes.byteLength)
+              fail({
+                code: 'remote_unavailable',
+                retryable: false,
+                message: 'The machine did not confirm all terminal input.',
+              })
           } catch {
             fail({
               code: 'remote_unavailable',
