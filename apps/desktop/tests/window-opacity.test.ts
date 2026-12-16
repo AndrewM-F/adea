@@ -3,7 +3,7 @@
 // folder and `hyprctl` is scripted.
 import { describe, expect, test } from 'bun:test'
 import { createWindowOptions } from '@adea-ai/app-framework/window-options'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -358,6 +358,61 @@ describe('window opacity host', () => {
     expect((await host.snapshot()).effective).toBe('opaque')
     expect(levels).toEqual([])
     host.dispose()
+  })
+
+  // adea#404 P5: a pop-out opened after the pick must be faded too. The helpers reach only the
+  // windows present when they run, and the host does not re-send a level it already applied.
+  for (const platform of ['darwin', 'win32', 'linux'] as const) {
+    test(`gives a window opened after the pick the current level (${platform})`, async () => {
+      const windows: Record<string, WindowOpacityLevel | undefined> = { main: undefined }
+      const host = createWindowOpacityHost({
+        platform,
+        env: {},
+        home: scratch(),
+        preferencesFile: preferencesFile({ windowOpacity: 'transparent' }),
+        readSystem: () => null,
+        applier: {
+          layers: platform !== 'linux',
+          apply: async (level) => {
+            for (const id of Object.keys(windows)) windows[id] = level
+          },
+        },
+        publish: () => undefined,
+      })
+      await host.snapshot()
+      expect(windows.main).toEqual(WINDOW_OPACITY_LEVELS.transparent)
+
+      windows.popout = undefined
+      // The same pick again is deduplicated: this alone leaves the new window as it opened.
+      await host.refresh()
+      expect(windows.popout).toBeUndefined()
+      await host.windowOpened()
+      expect(windows.popout).toEqual(WINDOW_OPACITY_LEVELS.transparent)
+      expect(windows.main).toEqual(WINDOW_OPACITY_LEVELS.transparent)
+      host.dispose()
+    })
+  }
+
+  test('leaves a new macOS or Windows window alone while nothing was ever faded', async () => {
+    const { levels, applier } = recordingApplier()
+    const host = createWindowOpacityHost({
+      platform: 'darwin',
+      env: {},
+      home: scratch(),
+      preferencesFile: preferencesFile({}),
+      applier,
+      publish: () => undefined,
+    })
+    await host.windowOpened()
+    expect(levels).toEqual([])
+    host.dispose()
+  })
+
+  test('the shell gives each pop-out window the current level when it is constructed', () => {
+    const source = readFileSync(join(import.meta.dir, '../shell/src/bun/index.ts'), 'utf8')
+    const popOut = source.slice(source.indexOf('const appWindows = createAppWindows('))
+    const construct = popOut.slice(0, popOut.indexOf('return {'))
+    expect(construct).toContain('windowOpacity.windowOpened()')
   })
 
   test('passes the window focus to the helper', () => {

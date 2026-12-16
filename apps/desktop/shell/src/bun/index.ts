@@ -1094,14 +1094,19 @@ const appWindows = createAppWindows({
           ...nativeWindowProfileOptions(nativeAcceptanceProfile),
         }),
     })
+    // Appearance › Window Opacity reaches only the windows present when it was applied: give
+    // this new native window the current level too (adea#404).
+    void windowOpacity.windowOpened()
     // Any ADEA window in front counts as the app being in front (notification suppression).
     window.on('focus', () => {
       lastFocusedAppWindow = id
       desktopWindowFocused = true
+      windowOpacity.setFocused(true)
       wakeRelayApprovals()
     })
     window.on('blur', () => {
       desktopWindowFocused = false
+      windowOpacity.setFocused(false)
     })
     window.on('close', () => appWindows.closed(id))
     // Electrobun reports moves and resizes with the new frame where it can; a shell that does not
