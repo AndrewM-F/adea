@@ -134,6 +134,9 @@ export function previewEnv(source: EnvSource = process.env) {
   }
 }
 
+/** The guest link routes' per-address budget; wrangler.jsonc's `ratelimits` entry matches it. */
+export const GUEST_SHARE_LIMIT = { namespace: '4090', simple: { limit: 30, period: 60 } } as const
+
 export function productionEnv() {
   return {
     AUTH_EMAIL: bindings.sendEmail({ allowedSenderAddresses: ['team@adea.dev'] }),
@@ -176,6 +179,12 @@ export function productionEnv() {
     // Better Auth's scrypt (src/server/password-hasher.ts), production only: on Workers Free a
     // password hash exceeds the request's 10 ms CPU limit. Stores nothing. Mirrored in wrangler.jsonc.
     PASSWORD_HASHER: bindings.durableObject({ worker: 'octy-web', exportName: 'PasswordHasher' }),
+    // The per-address budget of the guest link routes (#409, src/server/effect/guest-shares.ts):
+    // counts only, keyed by a digest of the address, nothing stored. Mirrored in wrangler.jsonc.
+    GUEST_SHARE_LIMITER: bindings.rateLimit(GUEST_SHARE_LIMIT),
+    // Guest links of one conversation (#409), on after two internal security reviews. Mirrored in
+    // wrangler.jsonc.
+    ADEA_GUEST_SHARES: bindings.text('enabled'),
   }
 }
 

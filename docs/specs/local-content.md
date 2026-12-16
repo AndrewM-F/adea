@@ -382,29 +382,61 @@ accept new exports; the importer maps it back.
 ## Guest links of one conversation (adea#409)
 
 A guest link shows someone outside the workspace a snapshot of messages the owner picked. It is a
-narrow exception to the boundary above and ships turned off: every route answers 404 unless the
-deployment sets `ADEA_GUEST_SHARES=enabled`, which waits for the design's security review.
+narrow exception to the boundary above. Every route answers 404 unless the deployment sets
+`ADEA_GUEST_SHARES=enabled`. Production sets it (`apps/web/wrangler.jsonc` and
+`cloudflare.config.ts`) after two internal security reviews of the design and its code (December
+2026); unsetting it turns the feature off again.
 
+- **Who may share.** A signed-in (not temporary) account that can write the conversation, by the
+  same check a message write passes (`authorizeConversationWriteEffect`: the workspace write role
+  or a members-only project's editor), in a workspace that is neither archived nor waiting for
+  deletion. The owner's writes (create, revoke, decide) must come from this origin or a trusted
+  desktop window and, when they carry a body, be JSON.
 - **What leaves the device.** The owner's window builds the snapshot (display labels, text and
   times only: no ids, workspace, project, file or machine metadata), seals it with AES-GCM under a
-  fresh 256-bit key with associated data `adea-guest-snapshot-v1`, and sends only the ciphertext.
-  The key stays in that window's storage (`adea.guest-share-keys.v1`, pruned to live shares).
+  fresh 256-bit key with associated data `adea-guest-snapshot-v1`, and sends only the ciphertext. A
+  snapshot that seals past 400,000 characters is refused in the window, before anything is sent.
+  The key stays in that window's storage (`adea.guest-share-keys.v1`, with its share's conversation
+  and expiry), and is dropped when the share expires or its conversation's list shows it ended.
 - **The link.** `https://<cloud>/guest#<share id>.<token>.<key>`. The relay makes the 256-bit
   capability token, answers it once and stores only its SHA-256 (`conversation_guest_shares`,
   migration 0088). Token and key ride in the fragment, so neither reaches a server log, a Referer
-  or the relay's history; the page clears the fragment on load and sends `no-referrer`.
-- **One browser.** The first open binds the share, atomically, to the SHA-256 of a secret the
-  guest's browser makes and keeps. Any other browser, a forged token, an expired or revoked share,
-  and an owner who can no longer read the conversation all get the same 404; refused opens past
-  `GUEST_SHARE_REFUSED_OPENS_MAX` revoke the share.
-- **Lifetime and revoke.** 1 hour, 24 hours or 7 days, at most 5 live links per conversation.
-  Revoke and expiry drop the stored ciphertext; the guest page re-checks every minute while it
-  shows, so it stops showing within a minute. What the guest already read or copied cannot be
-  recalled, and the owner's dialog says so.
-- **Suggestions.** Only when the owner allowed them, from the bound browser, sealed with the same
-  key under `adea-guest-feedback-v1`, at most 10 waiting. They sit in
-  `conversation_guest_feedback` until the owner uses (a draft in their composer, unsent) or
-  dismisses them. A guest never sends to the conversation or to an agent.
+  or the relay's history; the page clears the fragment on load and sends `no-referrer`. The page
+  answers with its own Content-Security-Policy (scripts from this origin or with the response's
+  nonce, fetches to this origin only, `frame-ancestors 'none'`, `base-uri 'none'`,
+  `form-action 'none'`) and `X-Frame-Options: DENY`.
+- **One browser.** A browser that never opened the link shows "Open shared conversation" first,
+  so a link scanner that loads the page binds nothing. The first open binds the share, atomically,
+  to the SHA-256 of a secret the guest's browser makes and keeps, and the owner's list shows when
+  it was first opened. Any other browser, a forged token, an expired or revoked share, and an owner
+  who can no longer read the conversation (or whose workspace is archived or waiting for deletion)
+  all get the same 404; refused opens past `GUEST_SHARE_REFUSED_OPENS_MAX` revoke the share. The
+  page's minute re-checks are sent as `recheck`: they never bind and are not counted as opens.
+- **Limits.** 1 hour, 24 hours or 7 days. At most 5 live links per conversation, 20 live per
+  person and 50 live per workspace; at most 30 made per person and 100 per workspace in any 24
+  hours, revoked ones included. A create holds the workspace row and the owner's membership
+  `FOR SHARE`, so an archive, a deletion request or a removal racing it either waits and then
+  revokes the new link or wins and refuses the create; the counts and the insert run under the
+  workspace's and then the owner's advisory lock, so concurrent creates cannot pass a cap together.
+  The unauthenticated `/api/guest-shares/*` routes allow 30 calls a minute per address, an IPv6
+  address counted by its /64 (the Workers rate-limit binding `GUEST_SHARE_LIMITER`, keyed by a
+  digest of the address; this isolate's own count where the binding is absent or fails), answering
+  429 past it.
+- **Lifetime and revoke.** Revoke drops the stored ciphertext and the waiting suggestions at once;
+  archiving the workspace, asking to delete it, and removing the owner from it revoke the owner's
+  links there, and deleting the owner's account revokes all of them. The guest page re-checks every
+  minute while it shows, so it stops showing within a minute. What the guest already read or
+  copied cannot be recalled, and the owner's dialog says so.
+- **Expiry and retention.** There is no scheduler on the relay, so the owner's list sweeps, a
+  bounded batch at a time: it drops expired ciphertext, the suggestions of ended shares and the
+  ones the owner already decided, and deletes share rows 30 days after they ended
+  (`GUEST_SHARE_RETENTION_MS`). A guest's open of an expired share drops that share's ciphertext
+  itself.
+- **Suggestions.** Only when the owner allowed them, from the bound browser, while the owner still
+  reads the conversation, sealed with the same key under `adea-guest-feedback-v1`, at most 10
+  waiting. They sit in `conversation_guest_feedback` until the owner uses (a draft in their
+  composer, unsent) or dismisses them; listing and deciding re-check that the owner still reads the
+  conversation. A guest never sends to the conversation or to an agent.
 - **No events.** Guest shares write no workspace events; the owner reads their list on demand.
 
 ## Who may call it

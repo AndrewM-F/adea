@@ -136,6 +136,12 @@ function Document(props: { children: JSX.Element }) {
           // so it must be captured here, at first script execution.
           innerHTML={`window.__ADEA_INITIAL_HASH__ ??= window.location.hash`}
         />
+        <script
+          // The guest link page's CSP allows no `eval` (`guestDocumentPolicy`). Zod probes for it
+          // with `Function('')` the first time it parses an object, which the browser reports as a
+          // violation; jitless skips the probe. Static, so hydration keeps the server's nonce.
+          innerHTML={`if (location.pathname === '/guest') (globalThis.__zod_globalConfig ??= {}).jitless = true`}
+        />
         {/* Must run before the router wraps history (see native-history.ts). */}
         <script innerHTML={restoreNativeHistoryScript} />
       </head>

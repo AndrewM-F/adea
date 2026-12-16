@@ -63,6 +63,9 @@
     // issuer must equal the Control Plane's CONTROL_PLANE_SERVICE_AUTH_ISSUER.
     "CONTROL_PLANE_SIGNING_KEY_ID": "octy-web-signer-2026-10-30",
     "CONTROL_PLANE_SIGNING_ISSUER": "https://m9-certification.control-plane.invalid",
+    // Guest links of one conversation (#409), on after two internal security reviews.
+    // Mirrored in cloudflare.config.ts.
+    "ADEA_GUEST_SHARES": "enabled",
   },
   // The Pi device relay: one object per Control Plane workspace holding the socket of the
   // machine that serves its Pi turns (src/server/pi-device-relay.ts). It routes frames only and
@@ -77,6 +80,16 @@
     "PiDeviceRelay": { "type": "durable-object", "storage": "sqlite" },
     "PasswordHasher": { "type": "durable-object", "storage": "sqlite" },
   },
+  // The per-address budget of the unauthenticated guest link routes (#409,
+  // src/server/effect/guest-shares.ts): 30 calls a minute, keyed by a digest of the address.
+  // Counts only, nothing stored. Mirrored in cloudflare.config.ts.
+  "ratelimits": [
+    {
+      "name": "GUEST_SHARE_LIMITER",
+      "namespace_id": "4090",
+      "simple": { "limit": 30, "period": 60 },
+    },
+  ],
   // Console diagnostics only (error codes, statuses, request ids). Cloudflare would otherwise keep
   // an invocation log per request with the visitor's country, headers and full URL, and a trace
   // of every subrequest. Both stay off, query strings are redacted from what remains, and nothing

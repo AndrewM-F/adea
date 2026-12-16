@@ -690,8 +690,16 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // lazy, as do preview and placement. After narrowing the Machines controller import (#416),
 // the utility views fit their original caps. The total measures 2,917,659 gzip bytes, with
 // the same file count, so the total gzip cap rounds up to the next 256-byte boundary.
+//
+// Re-measured Dec 16 2026 for the guest links security review fixes (adea#409, rounds 1 and 2)
+// with a plain `vite build --config vite.desktop.config.ts` and `start/check-client.ts --desktop`:
+// main ad8b045c measures 8,612,453 raw / 2,917,298 gzip across 705 files, the fixes 8,614,839 raw /
+// 2,918,126 gzip (+2,386 / +828, no new file: the guest page's open step, the dialog's refusal
+// toasts and the kept keys' conversation and expiry, all in their existing lazy chunks). Startup
+// and every view stay inside their caps. The total gzip cap is that measured main plus the delta,
+// 2,918,126; the raw total still fits.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_617_387, gzipBytes: 2_917_888, fileCount: 705 },
+  total: { rawBytes: 8_617_387, gzipBytes: 2_918_126, fileCount: 705 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

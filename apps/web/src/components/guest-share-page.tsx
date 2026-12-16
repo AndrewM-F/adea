@@ -1,7 +1,8 @@
 // The page a guest link opens (adea#409): a read-only snapshot of the messages the owner chose, and
 // when the owner allowed it, a box to suggest a reply the owner reviews. No sign-in, no workspace,
-// no way to message anyone. The page asks again every minute while it shows, so a revoked or
-// expired link stops showing.
+// no way to message anyone. A browser that never opened the link asks first, so a link scanner that
+// loads the page binds nothing; one that did opens straight away. The page asks again every minute
+// while it shows, so a revoked or expired link stops showing.
 import type { GuestLink } from '@adea-ai/api-client/guest-shares'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { notifyError, notifySuccess, notifyWarning } from '@adea-ai/app-ui/lib/notify'
@@ -15,6 +16,7 @@ import { createSignal, For, Match, onCleanup, onSettled, Show, Switch } from 'so
 import {
   type GuestOpened,
   guestBinding,
+  keptGuestBinding,
   openGuestShare,
   suggestToOwner,
   takeGuestLink,
@@ -25,16 +27,19 @@ const RECHECK_MS = 60_000
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 export function GuestSharePage() {
-  const [state, setState] = createSignal<'loading' | 'open' | 'gone' | 'unreachable'>('loading')
+  const [state, setState] = createSignal<'loading' | 'ask' | 'open' | 'gone' | 'unreachable'>(
+    'loading'
+  )
   const [opened, setOpened] = createSignal<GuestOpened>()
   const [suggestion, setSuggestion] = createSignal('')
   const [sending, setSending] = createSignal(false)
   let link: GuestLink | undefined
   let binding = ''
+  let timer: number | undefined
 
-  const check = async () => {
+  const check = async (recheck: boolean) => {
     if (!link) return
-    const outcome = await openGuestShare(link, binding)
+    const outcome = await openGuestShare(link, binding, fetch, { recheck })
     if (outcome.status === 'open') {
       setOpened(outcome.opened)
       setState('open')
@@ -45,23 +50,48 @@ export function GuestSharePage() {
     if (outcome.status === 'gone' || !opened()) setState(outcome.status)
   }
 
-  onSettled(() => {
-    link = takeGuestLink()
-    if (!link) {
-      setState('gone')
-      return
-    }
+  const watch = () => {
+    timer ??= window.setInterval(() => {
+      if (document.visibilityState === 'visible' && state() === 'open') void check(true)
+    }, RECHECK_MS)
+  }
+
+  /** The first open binds the link to this browser, so it waits for the guest's own click. */
+  const openHere = async () => {
+    if (!link) return
     try {
       binding = guestBinding(link.shareId)
     } catch {
       setState('unreachable')
       return
     }
-    void check()
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && state() !== 'gone') void check()
-    }, RECHECK_MS)
-    onCleanup(() => window.clearInterval(timer))
+    setState('loading')
+    await check(false)
+    watch()
+  }
+
+  onSettled(() => {
+    link = takeGuestLink()
+    if (!link) {
+      setState('gone')
+      return
+    }
+    let kept: string | undefined
+    try {
+      kept = keptGuestBinding(link.shareId)
+    } catch {
+      setState('unreachable')
+      return
+    }
+    if (!kept) {
+      setState('ask')
+      return
+    }
+    binding = kept
+    void check(false).then(watch)
+  })
+  onCleanup(() => {
+    if (timer !== undefined) window.clearInterval(timer)
   })
 
   const send = async () => {
@@ -90,6 +120,19 @@ export function GuestSharePage() {
         <Switch>
           <Match when={state() === 'loading'}>
             <Spinner label="Opening the shared conversation" />
+          </Match>
+          <Match when={state() === 'ask'}>
+            <p class="auth-eyebrow">Shared from ADEA</p>
+            <Heading as="h1" size="display" id="guest-share-title">
+              A conversation was shared with you
+            </Heading>
+            <p class="auth-introduction">
+              It opens read-only, in this browser only. Once it’s open here, the link won’t open
+              anywhere else.
+            </p>
+            <Button type="button" onClick={() => void openHere()}>
+              Open shared conversation
+            </Button>
           </Match>
           <Match when={state() === 'gone'}>
             <p class="auth-eyebrow">Shared from ADEA</p>

@@ -14,6 +14,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from './schema'
+import { revokeOwnerGuestShares } from './guest-share-revocation'
 import { appendWorkspaceEvent } from './transactions'
 import { lockWorkspaceMembership } from './workspaces'
 
@@ -39,6 +40,7 @@ import { lockWorkspaceMembership } from './workspaces'
  * - every machine (runtime node) the account paired is revoked, so its relay socket, Pi service
  *   calls and device sync stop at once, and every pairing challenge it opened and nobody used goes;
  * - every pending invitation the account sent is revoked;
+ * - every guest link the account made is revoked and its sealed snapshot dropped;
  * - the auth identity is revoked and the user row becomes a nameless, disabled tombstone. The row
  *   stays because messages and tasks other members can still see name it as their author.
  *
@@ -186,6 +188,8 @@ export async function deleteAccountForAuthIdentity(
       .where(eq(workspaceMemberships.userId, userId))
       .returning({ id: workspaceMemberships.id })
     await transaction.delete(projectMembers).where(eq(projectMembers.userId, userId))
+    // Guest links the account made (#409) stop with its memberships, and their ciphertext goes.
+    await revokeOwnerGuestShares(transaction, userId, now)
 
     // Machines the account paired: revoked, so relay, Pi service trust and sync end now.
     const machines = await transaction

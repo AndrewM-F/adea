@@ -170,3 +170,71 @@ export async function finalizeDynamicResponse(
     headers,
   })
 }
+
+/** The guest link page (#409); see `guestDocumentPolicy`. */
+const GUEST_DOCUMENT_PATH = '/guest'
+
+/**
+ * The guest page's Content-Security-Policy. Scripts run only from this origin or with the
+ * response's nonce, so nothing a snapshot could carry runs, and every fetch, image and font stays on
+ * this origin, so the link's key, which the page holds, has nowhere else to go. No page may frame it,
+ * no form posts anywhere, and no `<base>` can move its relative URLs. Inline style attributes stay
+ * allowed: the shared toasts and dialogs set them from script.
+ */
+export function guestContentSecurityPolicy(nonce: string): string {
+  return [
+    "default-src 'none'",
+    `script-src 'self' 'nonce-${nonce}'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ')
+}
+
+function newNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
+/**
+ * The guest page's document answer: a strict CSP with a fresh nonce, never framed, never a
+ * Referer. The page renders client-only (the snapshot is opened and shown in the browser), so the
+ * server's HTML carries the app's own scripts and nothing from a share; each of them gets the
+ * nonce here. Any other response is returned as it is.
+ */
+export function guestDocumentPolicy(
+  response: Response,
+  request: Request,
+  nonce: string = newNonce()
+): Response {
+  if (new URL(request.url).pathname !== GUEST_DOCUMENT_PATH) return response
+  if (request.method !== 'GET' && request.method !== 'HEAD') return response
+  if (!response.headers.get('content-type')?.toLowerCase().startsWith('text/html')) return response
+  const rewritten = new HTMLRewriter()
+    .on('script', {
+      element(element) {
+        element.setAttribute('nonce', nonce)
+      },
+    })
+    .transform(response)
+  const headers = new Headers(response.headers)
+  headers.set('Content-Security-Policy', guestContentSecurityPolicy(nonce))
+  headers.set('X-Frame-Options', 'DENY')
+  headers.set('Referrer-Policy', 'no-referrer')
+  headers.set('X-Content-Type-Options', 'nosniff')
+  // The rewrite changes the body's length.
+  headers.delete('Content-Length')
+  return new Response(rewritten.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}

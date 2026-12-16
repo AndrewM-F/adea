@@ -246,9 +246,15 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
       return typeof tokens?.access_token === 'string'
     }
     if (existsSync(join(home, '.credentials.json'))) return true
-    if (platform === 'darwin' && input.keychainHas)
-      return input.keychainHas(claudeKeychainService(home)).catch(() => false)
-    return false
+    if (platform !== 'darwin') return false
+    if (
+      input.keychainHas &&
+      (await input.keychainHas(claudeKeychainService(home)).catch(() => false))
+    )
+      return true
+    // The Keychain item's name is Claude Code's own detail and could change; the account it writes
+    // to `<home>/.claude.json` on sign-in (and clears on sign-out) says the same thing.
+    return claudeAccountIdentity(join(home, '.claude.json')).state === 'verified'
   }
   function identityOf(id: string): ProviderAccountIdentity {
     const profile = need(id)

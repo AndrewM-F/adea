@@ -1,17 +1,18 @@
 // Guest links (adea#409): the owner's window seals only the messages they chose, keeps the key on
 // this device, and a guest's suggestion becomes a draft only when the owner uses it.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { GuestShareDialog } = await import('../../src/guest-share-dialog')
-const { guestShareKeys, guestSnapshot, shareableMessages } =
+const { createGuestShare, GuestShareRefused, guestShareKeys, guestSnapshot, shareableMessages } =
   await import('../../src/guest-share-model')
 const { openGuestText, parseGuestLinkHash, sealGuestText } =
   await import('@adea-ai/api-client/guest-shares')
 const { ApiClientError } = await import('@adea-ai/api-client')
+const { toast } = await import('@adea-ai/ui/components/ui/toast')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -72,13 +73,41 @@ test('labels messages the way a guest sees them and drops ones with no text', ()
   expect(JSON.stringify(snapshot)).not.toContain('"w"')
 })
 
-test('the key stays on this device and only live shares keep theirs', () => {
+const listed = (id: string, live: boolean) =>
+  ({
+    id,
+    allowFeedback: false,
+    expiresAt: live ? '2099-01-01T00:00:00.000Z' : '2000-01-01T00:00:00.000Z',
+    revokedAt: null,
+    firstOpenedAt: null,
+    lastOpenedAt: null,
+    openCount: 0,
+    bound: false,
+    createdAt: '2026-12-15T09:00:00.000Z',
+  }) as const
+
+test('the key stays on this device; a conversation prunes only its own ended links', () => {
   const keys = guestShareKeys(localStorage)
-  keys.set('s1', 'k1')
-  keys.set('s2', 'k2')
-  keys.keepOnly(['s2'])
+  const later = { expiresAt: '2099-01-01T00:00:00.000Z' }
+  keys.set('s1', 'k1', { channelId: 'c1', ...later })
+  keys.set('s2', 'k2', { channelId: 'c1', ...later })
+  // Another conversation's live link (review finding 5: it used to be dropped here).
+  keys.set('s3', 'k3', { channelId: 'c2', ...later })
+  // Any conversation's expired link goes, whichever list is read.
+  keys.set('s4', 'k4', { channelId: 'c2', expiresAt: '2000-01-01T00:00:00.000Z' })
+  keys.prune('c1', [listed('s2', true)])
   expect(keys.get('s1')).toBeUndefined()
   expect(keys.get('s2')).toBe('k2')
+  expect(keys.get('s3')).toBe('k3')
+  expect(keys.get('s4')).toBeUndefined()
+})
+
+test('a key kept before its conversation was recorded goes only when its list ends it', () => {
+  localStorage.setItem('adea.guest-share-keys.v1', JSON.stringify({ old1: 'k1', old2: 'k2' }))
+  const keys = guestShareKeys(localStorage)
+  keys.prune('c1', [listed('old1', false)])
+  expect(keys.get('old1')).toBeUndefined()
+  expect(keys.get('old2')).toBe('k2')
 })
 
 test('seals the chosen messages, shows the link once, and keeps the key here', async () => {
@@ -91,7 +120,7 @@ test('seals the chosen messages, shows the link once, and keeps the key here', a
         const share = {
           id: '00000000-0000-4000-8000-000000000001',
           allowFeedback: true,
-          expiresAt: '2026-12-16T09:00:00.000Z',
+          expiresAt: '2099-12-16T09:00:00.000Z',
           revokedAt: null,
           firstOpenedAt: null,
           lastOpenedAt: null,
@@ -160,7 +189,10 @@ test('seals the chosen messages, shows the link once, and keeps the key here', a
 test('a suggestion becomes a draft only when the owner uses it', async () => {
   const shareId = '00000000-0000-4000-8000-000000000002'
   const key = 'K'.repeat(43)
-  guestShareKeys(localStorage).set(shareId, key)
+  guestShareKeys(localStorage).set(shareId, key, {
+    channelId: '00000000-0000-4000-8000-00000000000b',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+  })
   const sealed = await sealGuestText(key, 'feedback', 'Ship the smaller fix.')
   const decisions: string[] = []
   const drafts: string[] = []
@@ -209,6 +241,8 @@ test('a suggestion becomes a draft only when the owner uses it', async () => {
   )
   await settle()
   expect(document.body.textContent).toContain('Opened once')
+  // The owner sees when the link was first opened, so a scanner's or a stranger's open shows.
+  expect(document.body.textContent).toContain('First opened')
   buttonNamed('Suggestions')!.click()
   await settle()
   expect(document.body.textContent).toContain('Ship the smaller fix.')
@@ -246,4 +280,90 @@ test('says so when this ADEA has guest links off', async () => {
   await settle()
   expect(document.body.textContent).toContain('Guest links aren’t turned on for this ADEA.')
   expect(buttonNamed('New guest link')).toBeUndefined()
+})
+
+test('a snapshot too long for one link is refused here, with a toast, and nothing is sent', async () => {
+  const posts: string[] = []
+  const client = {
+    async relayJson<T>(path: string, init: RequestInit): Promise<T> {
+      if (init.method === 'POST') posts.push(path)
+      return { shares: [] } as T
+    },
+  }
+  const long = Array.from({ length: 60 }, (_, index) =>
+    message(`m${String(index + 10)}`, { kind: 'user', userId: 'me' }, 'x'.repeat(8000))
+  )
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <GuestShareDialog
+        client={client}
+        workspaceId="00000000-0000-4000-8000-00000000000a"
+        channelId="00000000-0000-4000-8000-00000000000b"
+        title="Long thread"
+        messages={long}
+        agents={agents}
+        currentUserId="me"
+        linkOrigin="https://adea.example"
+        onUseSuggestion={() => undefined}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  buttonNamed('New guest link')!.click()
+  await settle()
+  // Choose every message the dialog offers (it starts with the latest ten).
+  for (const box of document.querySelectorAll<HTMLInputElement>(
+    '[data-guest-share-compose] input[type="checkbox"]'
+  )) {
+    if (box.checked) continue
+    box.click()
+    await settle()
+  }
+  const name = document.querySelector<HTMLInputElement>('input[name="guest-share-shared-by"]')!
+  name.value = 'Sam'
+  name.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  const errors = spyOn(toast, 'error')
+  try {
+    buttonNamed('Make link')!.click()
+    // Sealing 400 KB takes a moment on a busy machine: wait for the toast, not a fixed tick count.
+    for (let tries = 0; tries < 300 && errors.mock.calls.length === 0; tries += 1)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(posts).toEqual([])
+    expect(errors.mock.calls.map(([text]) => text)).toEqual([
+      'These messages are too long for one link. Pick fewer or shorter messages.',
+    ])
+  } finally {
+    errors.mockRestore()
+  }
+})
+
+const refusedWith = async (status: number, code: string) => {
+  const client = {
+    async relayJson<T>(): Promise<T> {
+      throw new ApiClientError('refused', status, code)
+    },
+  }
+  const error = await createGuestShare(client, {
+    workspaceId: '00000000-0000-4000-8000-00000000000a',
+    channelId: '00000000-0000-4000-8000-00000000000b',
+    origin: 'https://adea.example',
+    snapshot: guestSnapshot('T', 'Sam', []),
+    lifetime: '1h',
+    allowFeedback: false,
+    keys: guestShareKeys(localStorage),
+  }).catch((caught: unknown) => caught)
+  expect(error).toBeInstanceOf(GuestShareRefused)
+  return (error as InstanceType<typeof GuestShareRefused>).reason
+}
+
+test('each refusal the owner can act on is told apart', async () => {
+  expect(await refusedWith(409, 'guest_share_limit')).toBe('too_many_here')
+  expect(await refusedWith(409, 'guest_share_live_limit')).toBe('too_many_live')
+  expect(await refusedWith(429, 'guest_share_rate_limit')).toBe('too_many_recently')
+  expect(await refusedWith(403, 'guest_share_account_required')).toBe('account')
 })

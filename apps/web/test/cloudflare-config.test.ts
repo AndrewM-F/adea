@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import config, { previewEnv, productionEnv } from '../cloudflare.config'
+import { GUEST_REQUESTS_PER_MINUTE } from '../src/server/guest-share-request'
 
 type Resolved = {
   accountId: string
@@ -237,6 +238,28 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(wrangler.migrations).toBeUndefined()
   })
 
+  test('the guest link routes have one per-address budget, in both configs and the code', async () => {
+    const production = evaluate({ isPreview: false, mode: undefined }) as unknown as {
+      worker: { env: Record<string, unknown> }
+    }
+    expect(production.worker.env.GUEST_SHARE_LIMITER).toEqual({
+      type: 'rate-limit',
+      namespace: '4090',
+      simple: { limit: GUEST_REQUESTS_PER_MINUTE, period: 60 },
+    })
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    const wrangler = JSON.parse(
+      text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
+    ) as { ratelimits?: unknown }
+    expect(wrangler.ratelimits).toEqual([
+      {
+        name: 'GUEST_SHARE_LIMITER',
+        namespace_id: '4090',
+        simple: { limit: GUEST_REQUESTS_PER_MINUTE, period: 60 },
+      },
+    ])
+  })
+
   test('the Worker runs next to the production database, in both configs', async () => {
     const production = evaluate({ isPreview: false, mode: undefined }) as unknown as {
       worker: { placement?: unknown }
@@ -257,6 +280,7 @@ describe('cloudflare.config.ts preview isolation', () => {
   test('a production build keeps the full production binding set', () => {
     const production = evaluate({ isPreview: false, mode: undefined }).worker.env
     expect(Object.keys(production).toSorted()).toEqual([
+      'ADEA_GUEST_SHARES',
       'ADEA_SIM_ORIGIN',
       'ASSETS',
       'AUTH_BASE_URL',
@@ -272,6 +296,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'CONTROL_PLANE_SIGNING_KEY',
       'CONTROL_PLANE_SIGNING_KEY_ID',
       'DATABASE_URL',
+      'GUEST_SHARE_LIMITER',
       'HYPERDRIVE',
       'PASSWORD_HASHER',
       'PI_DEVICE_RELAY',
@@ -329,6 +354,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(wrangler.workers_dev).toBe(false)
     expect(wrangler.secrets_store_secrets).toBeUndefined()
     for (const name of [
+      'ADEA_GUEST_SHARES',
       'AUTH_BASE_URL',
       'AUTH_TRUSTED_ORIGINS',
       'AUTH_EMAIL_PROVIDER',
@@ -338,6 +364,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       expect(worker.env[name]).toEqual({ type: 'text', value: wrangler.vars[name] })
     }
     expect(wrangler.vars.AUTH_BASE_URL).toBe('https://octy.ink')
+    expect(wrangler.vars.ADEA_GUEST_SHARES).toBe('enabled')
     // The Sim frame origin is production-only; local dev runs from wrangler.jsonc.
     expect(worker.env.ADEA_SIM_ORIGIN).toEqual({
       type: 'text',

@@ -3,9 +3,9 @@
  * owner's session; the guest's two routes (`/api/guest-shares/open`, `/api/guest-shares/feedback`)
  * need none: the capability token in the link is the guest's only credential, sent in the body,
  * never the URL. The relay stores ciphertext and digests only, answers every guest refusal with
- * the same 404, and the whole feature answers 404 unless `ADEA_GUEST_SHARES=enabled`, which stays
- * off until the design passes its security review. Handlers answer their own errors; the store is
- * passed in so tests run without a database.
+ * the same 404, and the whole feature answers 404 unless `ADEA_GUEST_SHARES=enabled` (production
+ * sets it in wrangler.jsonc and cloudflare.config.ts). Handlers answer their own errors; the store
+ * is passed in so tests run without a database.
  */
 import {
   type ApiGuestFeedback,
@@ -21,6 +21,7 @@ import {
 import type { GuestFeedbackRecord, GuestShareOpen, GuestShareRecord } from '@adea-ai/db'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
+import { trustedDesktopWorkspaceRequest } from './desktop-workspace'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
 
@@ -58,7 +59,12 @@ export type GuestShareStore = Readonly<{
     decision: 'used' | 'dismissed'
   ): Promise<boolean>
   open(
-    input: Readonly<{ shareId: string; tokenDigest: string; bindingDigest: string }>
+    input: Readonly<{
+      shareId: string
+      tokenDigest: string
+      bindingDigest: string
+      recheck?: boolean
+    }>
   ): Promise<GuestShareOpen>
   submit(
     input: Readonly<{ shareId: string; tokenDigest: string; bindingDigest: string; sealed: string }>
@@ -70,12 +76,82 @@ export function guestSharesEnabled(environment: Readonly<Record<string, string |
   return environment.ADEA_GUEST_SHARES === 'enabled'
 }
 
+/**
+ * Guest calls one address may make a minute. The page opens once and asks again every minute while
+ * it shows, so a guest stays far below it; a scanner or a script hammering tokens does not.
+ */
+export const GUEST_REQUESTS_PER_MINUTE = 30
+
+const addressGroups = (part: string | undefined) => (part ? part.split(':') : [])
+/** An embedded IPv4 tail (`::ffff:1.2.3.4`) fills two IPv6 groups. */
+const groupWidth = (list: string[]) =>
+  list.reduce((total, group) => total + (group.includes('.') ? 2 : 1), 0)
+
+/**
+ * The part of a client address the guest routes count against. An IPv4 address is one bucket; an
+ * IPv6 address counts by its /64 prefix, since one subscriber is routinely handed a whole /64 and
+ * could otherwise step through it to dodge the budget. An IPv4-mapped IPv6 address counts as the
+ * IPv4 address. Anything unreadable is its own bucket.
+ */
+export function guestAddressBucket(address: string): string {
+  const raw = address.trim().toLowerCase()
+  if (!raw.includes(':')) return raw
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(raw)
+  if (mapped) return mapped[1]!
+  const bare = raw.split('%')[0]!
+  const halves = bare.split('::')
+  if (halves.length > 2) return raw
+  const head = addressGroups(halves[0])
+  const tail = addressGroups(halves[1])
+  const missing = 8 - groupWidth(head) - groupWidth(tail)
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return raw
+  const full = [...head, ...Array.from({ length: Math.max(missing, 0) }, () => '0'), ...tail]
+  const prefix = full.slice(0, 4)
+  if (!prefix.every((group) => /^[0-9a-f]{1,4}$/u.test(group))) return raw
+  return `${prefix.map((group) => Number.parseInt(group, 16).toString(16)).join(':')}::/64`
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BODY_MAX_BYTES = GUEST_SNAPSHOT_MAX_SEALED + 1024
 /** Headers on every answer: never cached, never a Referer to anywhere. */
 const PRIVATE = {
   'cache-control': 'private, no-store',
   'referrer-policy': 'no-referrer',
+}
+
+/**
+ * The owner's writes (create, revoke, decide) answer only the app itself: a desktop window from a
+ * trusted origin, or a browser page of this origin. A browser's cross-site request is refused before
+ * the session is read, so a cookie cannot be ridden from another site, and a body must be JSON,
+ * which a plain cross-site form cannot send. Reads and non-browser clients (no Origin, no
+ * Sec-Fetch-Site) pass, as on the other cookie-authenticated destructive routes.
+ */
+const writeRefused = () =>
+  Response.json(
+    { code: 'workspace_unavailable', message: 'Workspace unavailable' },
+    { status: 403, headers: { ...PRIVATE, vary: 'Origin' } }
+  )
+
+export function guestShareWriteRefusal(
+  request: Request,
+  trustedOrigins: readonly string[]
+): Response | null {
+  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS')
+    return null
+  if (!trustedDesktopWorkspaceRequest(request, trustedOrigins)) {
+    const origin = request.headers.get('origin')
+    if (request.headers.get('sec-fetch-site') === 'cross-site') return writeRefused()
+    if (origin && origin !== new URL(request.url).origin) return writeRefused()
+  }
+  if (request.method === 'POST') {
+    const type = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+    if (type !== 'application/json')
+      return Response.json(
+        { code: 'unsupported_media_type', message: 'Send JSON' },
+        { status: 415, headers: PRIVATE }
+      )
+  }
+  return null
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -105,9 +181,16 @@ const missing = (resolution: WorkspacePrincipalResolution, request: Request) =>
   answer(resolution, request, 404, { code: 'not_found', message: 'Not found' })
 
 /** A guest route's answer: no session, nothing cached, no Referer. */
-function guestAnswer(status: number, body: unknown) {
-  return Response.json(body, { status, headers: PRIVATE })
+function guestAnswer(status: number, body: unknown, headers: Record<string, string> = {}) {
+  return Response.json(body, { status, headers: { ...PRIVATE, ...headers } })
 }
+/** One address asked too often; says nothing about any share. */
+export const guestTooManyRequests = (retryAfterSeconds: number) =>
+  guestAnswer(
+    429,
+    { code: 'too_many_requests', message: 'Too many requests' },
+    { 'retry-after': String(Math.max(1, Math.ceil(retryAfterSeconds))) }
+  )
 /** The one refusal a guest ever sees, whatever the reason. */
 export const guestMissing = () => guestAnswer(404, { code: 'not_found', message: 'Not found' })
 
@@ -152,9 +235,20 @@ export async function guestShareListResponse(
   }
 }
 
+/** A temporary (unclaimed) session may not publish anything outside the workspace. */
+export const guestShareAccountRequired = (
+  resolution: WorkspacePrincipalResolution,
+  request: Request
+) =>
+  answer(resolution, request, 403, {
+    code: 'guest_share_account_required',
+    message: 'Sign in to share with a guest',
+  })
+
 /**
  * POST …/channels/:channelId/guest-shares: the owner shares a snapshot their window already sealed.
- * The capability token is made here, answered once, and kept only as its digest.
+ * The capability token is made here, answered once, and kept only as its digest. The route has
+ * already refused a temporary session and checked that the owner can write the conversation.
  */
 export async function guestShareCreateResponse(
   request: Request,
@@ -166,6 +260,7 @@ export async function guestShareCreateResponse(
   now = new Date()
 ): Promise<Response> {
   if (!UUID.test(workspaceId) || !UUID.test(channelId)) return missing(resolution, request)
+  if (resolution.temporary) return guestShareAccountRequired(resolution, request)
   let body: unknown
   try {
     body = await readBody(request)
@@ -194,11 +289,23 @@ export async function guestShareCreateResponse(
     return answer(resolution, request, 201, { share: shareView(row), token })
   } catch (error) {
     if (unreachable(error)) return missing(resolution, request)
-    if (errorName(error) === 'GuestShareLimitError')
-      return answer(resolution, request, 409, {
-        code: 'guest_share_limit',
-        message: 'Too many live guest links for this conversation',
+    if (errorName(error) === 'GuestShareLimitError') {
+      const limit = (error as { limit?: string }).limit
+      if (limit === 'shares')
+        return answer(resolution, request, 409, {
+          code: 'guest_share_limit',
+          message: 'Too many live guest links for this conversation',
+        })
+      if (limit === 'owner_live')
+        return answer(resolution, request, 409, {
+          code: 'guest_share_live_limit',
+          message: 'Too many live guest links',
+        })
+      return answer(resolution, request, 429, {
+        code: 'guest_share_rate_limit',
+        message: 'Too many guest links were made recently',
       })
+    }
     throw error
   }
 }
@@ -271,7 +378,10 @@ async function guestCredentials(
   }
 }
 
-/** POST /api/guest-shares/open `{ shareId, token, binding }`: the sealed snapshot, or 404. */
+/**
+ * POST /api/guest-shares/open `{ shareId, token, binding, recheck? }`: the sealed snapshot, or 404.
+ * `recheck` is the open page asking again while it shows: it never binds and is not counted.
+ */
 export async function guestShareOpenResponse(
   request: Request,
   store: Pick<GuestShareStore, 'open'>
@@ -282,10 +392,17 @@ export async function guestShareOpenResponse(
   } catch {
     return guestMissing()
   }
-  if (!isRecord(body) || !onlyKeys(body, ['shareId', 'token', 'binding'])) return guestMissing()
+  if (
+    !isRecord(body) ||
+    !onlyKeys(body, ['shareId', 'token', 'binding', 'recheck']) ||
+    (body.recheck !== undefined && typeof body.recheck !== 'boolean')
+  )
+    return guestMissing()
   const credentials = await guestCredentials(body)
   if (!credentials) return guestMissing()
-  const opened = await store.open(credentials)
+  const opened = await store.open(
+    body.recheck === true ? { ...credentials, recheck: true } : credentials
+  )
   if (opened.status !== 'open') return guestMissing()
   return guestAnswer(200, {
     sealed: opened.sealed,

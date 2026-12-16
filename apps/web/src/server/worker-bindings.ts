@@ -14,6 +14,11 @@ import type { RelayNamespace } from './pi-device-relay'
 import { Data, Effect } from 'effect'
 import { runEffectPromise } from './effect/promise-boundary'
 
+/** A Workers rate-limiting binding (`ratelimits` in wrangler.jsonc). */
+export type GuestShareLimiter = {
+  limit(options: { key: string }): Promise<{ success: boolean }>
+}
+
 export interface WorkerBindings {
   AUTH_HYPERDRIVE?: Pick<Hyperdrive, 'connectionString'>
   /** One relay object per Control Plane workspace (`server/pi-device-relay`). */
@@ -22,6 +27,8 @@ export interface WorkerBindings {
   PASSWORD_HASHER?: PasswordHasherNamespace
   AUTH_EMAIL?: SendEmail
   HYPERDRIVE?: { connectionString?: string | undefined }
+  /** The per-address budget of the guest link routes (`server/effect/guest-shares`, #409). */
+  GUEST_SHARE_LIMITER?: GuestShareLimiter
 }
 
 let bindings: WorkerBindings | undefined
