@@ -1,6 +1,9 @@
 import { join } from 'node:path'
 
-import type { Scope } from '../../../../../packages/types/src/dev-runtime'
+import {
+  RESTART_DESKTOP_IN_FULL_MODE,
+  type Scope,
+} from '../../../../../packages/types/src/dev-runtime'
 import { createMachineMeta } from '../herdr-core/machine-meta'
 import type { DirectMachines } from '../pi-device/direct-machines'
 import type { ChannelAuthority } from './channel/authority'
@@ -41,7 +44,8 @@ export function createClientOnlyDevRuntime(input: {
   return {
     registration: completeRuntimeRegistration(
       authority,
-      'This operation is unavailable in client-only mode. Use a directly paired machine or restart Adea in full mode.'
+      'This operation is unavailable in client-only mode. Use a directly paired machine or restart Adea in full mode.',
+      { action: RESTART_DESKTOP_IN_FULL_MODE }
     ),
     dispose() {
       stopRevoking()

@@ -9,6 +9,7 @@
  * command line or a raw Core call: every action is a typed dev.machine.*
  * operation the runtime authorizes.
  */
+import { RESTART_DESKTOP_IN_FULL_MODE } from '@adea-ai/types/dev-runtime'
 import type {
   AskpassPrompt,
   DevError,
@@ -241,11 +242,15 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
         if (scope && page) machineStatusFor(scope).observe(page.items, startedAt)
         return { contextKey: key, items: page?.items ?? [] }
       } catch (error) {
-        // A host without machine support says so once; the rest of the pane stays usable.
+        const refusal = typedError(error)
+        const clientOnly =
+          refusal?.code === 'capability_unavailable' &&
+          refusal.remediation?.action === RESTART_DESKTOP_IN_FULL_MODE
         return {
           contextKey: key,
           items: [] as readonly Machine[],
-          failure: failureMessage(error, "Couldn't read the machines."),
+          clientOnly,
+          failure: clientOnly ? undefined : failureMessage(error, "Couldn't read the machines."),
         }
       }
     },
@@ -347,9 +352,9 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   })
   const currentRoots = (): readonly MachineRoot[] =>
     roots()?.contextKey === contextKey() ? (roots()?.items ?? []) : []
-  const readError = (): string | undefined => {
-    const result = machines() as { contextKey?: string; failure?: string } | undefined
-    return result?.contextKey === contextKey() ? result?.failure : undefined
+  const currentMachineRead = () => {
+    const result = machines()
+    return result?.contextKey === contextKey() ? result : undefined
   }
 
   async function perform<T>(
@@ -751,7 +756,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     pairNearby,
     refreshPeers,
     roots: currentRoots,
-    readError,
+    readError: () => currentMachineRead()?.failure,
+    clientOnly: () => currentMachineRead()?.clientOnly === true,
     busy,
     actionError,
     add,

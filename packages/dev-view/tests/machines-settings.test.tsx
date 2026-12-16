@@ -4,7 +4,12 @@
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import {
+  RESTART_DESKTOP_IN_FULL_MODE,
+  type DevCommand,
+  type DevReply,
+  type Scope,
+} from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
@@ -100,6 +105,83 @@ test('lists the runtime’s machines under its preference scope, with Add machin
   const list = commands.find((command) => command.operation === 'dev.machine.list')
   expect(list?.scope).toEqual(SCOPE)
   dispose()
+})
+
+test('the running client-only desktop offers only outbound Direct pairing', async () => {
+  const commands: DevCommand[] = []
+  const runtime = {
+    ready: Promise.resolve(),
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => SCOPE,
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      commands.push(command)
+      const envelope = {
+        schemaVersion: 1 as const,
+        operation: command.operation,
+        requestId: command.requestId,
+      }
+      if (command.operation === 'dev.machine.list') {
+        return {
+          ...envelope,
+          ok: false,
+          error: {
+            code: 'capability_unavailable',
+            retryable: false,
+            message: 'Local machines are unavailable in client-only mode.',
+            remediation: { action: RESTART_DESKTOP_IN_FULL_MODE },
+          },
+        }
+      }
+      if (command.operation === 'dev.machine.nearby') {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        return {
+          ...envelope,
+          ok: true,
+          value: { status: 'on', items: [], observedAt: new Date().toISOString() },
+        } as DevReply
+      }
+      return { ...envelope, ok: true, value: { items: [] } } as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const { container, dispose } = mount(runtime)
+  try {
+    await settle()
+    const button = [...container.querySelectorAll('button')].find(
+      (entry) => entry.textContent === 'Add machine'
+    )
+    expect(button).toBeDefined()
+    button!.click()
+    await settle()
+    // The sheet is portalled outside the Settings container.
+    const ways = document.querySelector('[aria-label="Ways to add a machine"]')
+    expect(ways).not.toBeNull()
+    expect(ways?.textContent).toContain('Direct pair')
+    expect(ways?.textContent).not.toContain('SSH')
+    expect(ways?.textContent).not.toContain('Adea Connect')
+    expect(commands.some((command) => command.operation === 'dev.machine.sshHosts')).toBe(false)
+
+    const direct = [...ways!.querySelectorAll('button')].find((entry) =>
+      entry.textContent?.includes('Direct pair')
+    )
+    expect(direct).toBeDefined()
+    direct!.click()
+    await settle()
+    expect(document.querySelector('[aria-label="Direction"]')).toBeNull()
+    expect(commands.filter((command) => command.operation === 'dev.machine.nearby')).toHaveLength(1)
+    const form = document.querySelector<HTMLFormElement>('form[aria-label="Pair with a code"]')
+    expect(form).not.toBeNull()
+    const invite = form!.querySelector<HTMLInputElement>('input[name="invite"]')!
+    invite.value = 'adea-pair:01ab23cd@192.0.2.1:3290'
+    form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await settle()
+    expect(
+      commands.find((command) => command.operation === 'dev.machine.directPair')?.body
+    ).toMatchObject({
+      direction: 'this-controls-it',
+    })
+  } finally {
+    dispose()
+  }
 })
 
 test('a paired machine shows Direct pair and the Adea install it reported', async () => {

@@ -47,7 +47,10 @@ export function MachinesSection(props: MachinesSectionProps) {
         busy={machines.busy()}
         add={machines.add()}
         configHosts={machines.configHosts()}
-        onOpenAdd={() => void machines.loadConfigHosts()}
+        clientOnly={machines.clientOnly()}
+        onOpenAdd={() => {
+          if (!machines.clientOnly()) void machines.loadConfigHosts()
+        }}
         gitStatus={machines.gitStatus}
         onStartAdd={(draft) => void machines.startAdd(draft)}
         onAddAll={(drafts) => void machines.addAll(drafts)}

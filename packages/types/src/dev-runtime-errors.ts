@@ -78,6 +78,8 @@ export const devErrorCodes = [
   'no_new_version',
 ] as const
 
+export const RESTART_DESKTOP_IN_FULL_MODE = 'desktop.restartInFullMode'
+
 export type DevErrorCode = (typeof devErrorCodes)[number]
 export type DevError = Readonly<{
   code: DevErrorCode

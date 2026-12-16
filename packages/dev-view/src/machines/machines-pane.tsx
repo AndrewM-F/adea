@@ -304,6 +304,8 @@ export function MachinesPane(props: {
   onUseDirect?: (id: string | undefined) => void
   /** Questions ssh is waiting on while it dials a machine. */
   prompts?: readonly AskpassPrompt[]
+  /** Whether the running desktop can add only outbound Direct pairings. */
+  clientOnly?: boolean
   /** Answers one, or cancels it with `undefined`. */
   onAnswerPrompt?: (id: string, secret: string | undefined) => void
   /** Lists folders on this device for the Key file field's typeahead. */
@@ -715,20 +717,12 @@ export function MachinesPane(props: {
           inProgress={props.add.step !== 'idle'}
           progress={progress}
           canPair={props.onPair !== undefined}
+          clientOnly={props.clientOnly ?? false}
           thisComputerOs={thisComputerOs()}
           {...(sheetMethod() ? { initialMethod: sheetMethod()! } : {})}
-          {...(props.nearby ? { nearby: props.nearby } : {})}
-          {...(props.watchNearby ? { watchNearby: props.watchNearby } : {})}
-          {...(props.onPairNearby
-            ? {
-                onPairNearby: (
-                  machine: NearbyMachine,
-                  code: string,
-                  name: string,
-                  options: { direction: MachineDirection; kind?: MachineKind }
-                ) => props.onPairNearby?.(machine, code, name, options),
-              }
-            : {})}
+          nearby={props.nearby}
+          watchNearby={props.watchNearby}
+          onPairNearby={props.onPairNearby}
           {...(props.browse ? { browse: props.browse } : {})}
           {...(props.adeaSetup
             ? {

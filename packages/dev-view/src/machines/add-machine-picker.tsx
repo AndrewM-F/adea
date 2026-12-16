@@ -272,12 +272,14 @@ export type AddMachinePickerProps = {
   inProgress: boolean
   /** Pairing (by code and nearby) is offered only where the runtime pairs directly. */
   canPair: boolean
+  /** The running desktop only offers outbound Direct pairing in this mode. */
+  clientOnly?: boolean
   /** This computer's OS, shown on its row. */
   thisComputerOs?: string | undefined
   /** What local discovery sees; undefined until first read. */
   nearby?: NearbyMachines | undefined
   /** Starts reading nearby machines; the returned function stops it. */
-  watchNearby?: () => () => void
+  watchNearby?: (() => () => void) | undefined
   browse?: PathBrowse
   onStartAdd: (draft: MachineDraft) => void
   onAddAll: (drafts: readonly MachineDraft[]) => void
@@ -286,12 +288,14 @@ export type AddMachinePickerProps = {
     name: string,
     options: { direction: MachineDirection; kind?: MachineKind }
   ) => void
-  onPairNearby?: (
-    machine: NearbyMachine,
-    code: string,
-    name: string,
-    options: { direction: MachineDirection; kind?: MachineKind }
-  ) => void
+  onPairNearby?:
+    | ((
+        machine: NearbyMachine,
+        code: string,
+        name: string,
+        options: { direction: MachineDirection; kind?: MachineKind }
+      ) => void)
+    | undefined
   /** Shows the account-paired machines. */
   onShowPaired: () => void
   /** Opens at one way in (Pair from the directory opens Direct pair, with the nearby machines). */
@@ -316,6 +320,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
   )
   const [direction, setDirection] = createSignal<MachineDirection>('this-controls-it')
   const [directionChosen, setDirectionChosen] = createSignal(false)
+  const pairingDirection = () => (props.clientOnly ? 'this-controls-it' : direction())
   const [query, setQuery] = createSignal('')
   const [typed, setTyped] = createSignal('')
   const [pairingWith, setPairingWith] = createSignal<string | undefined>()
@@ -323,14 +328,14 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
   const [takenBefore, setTakenBefore] = createSignal<readonly string[]>(untrack(() => props.taken))
   const step = () => {
     const chosen = method()
-    if (!chosen) return 'method' as const
+    if (!chosen || (props.clientOnly && chosen !== 'pairing')) return 'method' as const
     // SSH only ever goes one way (this computer controls it), so it asks no direction.
     if (chosen === 'account' || chosen === 'ssh') return chosen
-    if (!directionChosen()) return 'direction' as const
+    if (!props.clientOnly && !directionChosen()) return 'direction' as const
     return chosen
   }
   const back = () => {
-    if (directionChosen() && method() === 'pairing') setDirectionChosen(false)
+    if (!props.clientOnly && directionChosen() && method() === 'pairing') setDirectionChosen(false)
     else setMethod(undefined)
   }
   const choose = (next: AddWay) => {
@@ -523,7 +528,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
         if (!isPairInvite(invite)) return
         const name = String(data.get('name') ?? '').trim() || pairNameFor(invite, props.taken)
         const kind = String(data.get('kind') ?? '') as MachineKind
-        props.onPair(invite, name, { direction: direction(), ...(kind ? { kind } : {}) })
+        props.onPair(invite, name, { direction: pairingDirection(), ...(kind ? { kind } : {}) })
       }}
     >
       <Label for={inviteId}>Pairing line</Label>
@@ -576,7 +581,7 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
             String(data.get('name') ?? '').trim() || machineNameFor(machine.label, props.taken)
           const kind = String(data.get('kind') ?? '') as MachineKind
           props.onPairNearby?.(machine, typedCode, name, {
-            direction: direction(),
+            direction: pairingDirection(),
             ...(kind ? { kind } : {}),
           })
         }}
@@ -716,7 +721,8 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
     </Show>
   )
 
-  const available = () => METHODS.filter((entry) => entry.method !== 'pairing' || props.canPair)
+  const available = () =>
+    METHODS.filter((entry) => (entry.method === 'pairing' ? props.canPair : !props.clientOnly))
 
   const body = (
     <div class="dev-machines-sheet flex flex-col gap-4 text-xs">
@@ -736,6 +742,12 @@ export function AddMachinePicker(props: AddMachinePickerProps) {
               </ListRowControl>
             </li>
           </ul>
+          <Show when={props.clientOnly}>
+            <p class="text-muted-foreground">
+              Client-only mode supports Direct pairing. Restart in full mode to use SSH or Adea
+              Connect.
+            </p>
+          </Show>
           <ul aria-label="Ways to add a machine" class="flex flex-col gap-1">
             <For each={available()}>
               {(entry) => (

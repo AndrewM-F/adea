@@ -5,7 +5,11 @@ import {
 } from '../../../../../packages/types/src/dev-runtime'
 import type { ChannelAuthority } from './channel/authority'
 
-export function completeRuntimeRegistration(authority: ChannelAuthority, reason?: string) {
+export function completeRuntimeRegistration(
+  authority: ChannelAuthority,
+  reason?: string,
+  remediation?: DevError['remediation']
+) {
   const providers: DevOperation[] = []
   const typedUnavailable: DevOperation[] = []
   const unavailableReason: Record<string, string> = {}
@@ -25,6 +29,7 @@ export function completeRuntimeRegistration(authority: ChannelAuthority, reason?
         code: 'capability_unavailable',
         retryable: reason === undefined,
         message: reason ?? `no host adapter is available for ${operation}`,
+        ...(remediation ? { remediation } : {}),
         observedAt: new Date().toISOString(),
       } satisfies DevError
     })

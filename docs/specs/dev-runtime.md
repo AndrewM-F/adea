@@ -225,7 +225,10 @@ Remote is a location, not a mode. The shared contract is
 - This launch excludes the local Dev Runtime host, Herdr Core startup, inbound
   Dev Runtime routes, automatic Pi/Cortana startup and automatic app MCP
   sidecar startup. A command requiring local execution gets an unavailable
-  result. Forwarded SSH and account-relay execution are unavailable in this mode.
+  result with the `desktop.restartInFullMode` remediation action. Add Machine
+  uses that action from the local machine list to offer only outbound Direct
+  pairing during a client-only launch. It keeps nearby discovery and invites
+  available. Forwarded SSH and account-relay execution are unavailable in this mode.
 - To return to full mode, turn off Client-only mode and restart Adea with no
   environment override. Both modes use the same data directory and preserve
   existing Herdr sessions for full mode.
