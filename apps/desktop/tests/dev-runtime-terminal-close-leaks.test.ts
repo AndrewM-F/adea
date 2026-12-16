@@ -70,7 +70,7 @@ function recordingProgram(directory: string, name: string): { path: string; star
 }
 
 /** The host as bun/index.ts composes it, on a real Core, with a recording login shell. */
-async function boot() {
+async function boot(options: { serve?: boolean } = {}) {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-close-leaks-')))
   const stateDir = join(dataDir, 'desktop-state')
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
@@ -78,6 +78,8 @@ async function boot() {
   const programs = join(dataDir, 'programs')
   mkdirSync(programs)
   const shell = recordingProgram(programs, 'login-shell')
+  const serveDataDir = join(dataDir, 'serve')
+  if (options.serve) mkdirSync(serveDataDir)
   // Its own Core, so every terminal in it is one this test started.
   const core: TestCore = await startTestCore()
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
@@ -118,6 +120,7 @@ async function boot() {
       resolveDns: () => Promise.resolve([]),
       core: coreHost,
       shellDetection: testShellDetection(shell.path),
+      ...(options.serve ? { serveDataDir, peerDevBridge: false } : {}),
     })
     const execute = channelExecutor(authority)
     return { host, execute, run: async (command: DevCommand) => okValue(await execute(command)) }
@@ -290,6 +293,71 @@ describe('Closing a pane or tab ends what runs in it', () => {
       await app.dispose()
     }
   }, 60_000)
+
+  test('a paired terminal close ends only the selected Dev terminal and a fresh shell can open', async () => {
+    const app = await boot({ serve: true })
+    try {
+      const project = await addProject(app, 'paired')
+      const session = await newSession(app, project.projectId, project.primary)
+      const closed = await openShell(app, session, project.primary)
+      const other = await openShell(app, session, project.primary)
+      const external = await coreTerminal(app, {
+        scope: SCOPE,
+        runtimeSessionId: randomUUID(),
+        argv: [app.shell.path],
+        keep: true,
+      })
+      const send = (terminalId: string, generation: number) =>
+        app.host.directPeerDev!(
+          {
+            v: 1,
+            operation: 'dev.terminal.terminate',
+            body: {
+              terminalId,
+              expectedGeneration: generation,
+              confirmationId: 'paired-close-fixture',
+            },
+            resource: { kind: 'terminal', id: terminalId, generation },
+          },
+          { peerId: 'key:paired', peerLabel: 'Paired test', access: 'full' }
+        )
+      expect(await send(external, 1)).toMatchObject({
+        body: { ok: false, error: { code: 'not_found' } },
+      })
+      expect(await send(closed.terminalId, 0)).toMatchObject({
+        body: { ok: false, error: { code: 'stale_generation' } },
+      })
+      expect(processAlive(closed.pid)).toBe(true)
+      expect(await send(closed.terminalId, 1)).toMatchObject({
+        body: { ok: true, value: { id: closed.terminalId, state: 'exited' } },
+      })
+      expect(await send(closed.terminalId, 1)).toMatchObject({
+        body: { ok: false, error: { code: 'not_found' } },
+      })
+      expect(processAlive(closed.pid)).toBe(false)
+      expect(processAlive(other.pid)).toBe(true)
+      expect(app.coreRecord(external)?.state).toBe('live')
+      const answer = await app.host.directPeerDev!(
+        {
+          v: 1,
+          operation: 'dev.terminal.create',
+          body: {
+            runtimeSessionId: session.id,
+            worktreeId: project.primary.id,
+            cols: 80,
+            rows: 24,
+          },
+        },
+        { peerId: 'key:paired', peerLabel: 'Paired test', access: 'full' }
+      )
+      expect(answer).toMatchObject({ body: { ok: true, value: { runtimeSessionId: session.id } } })
+      const fresh = (answer.body as { value: { id: string } }).value.id
+      expect(fresh).not.toBe(closed.terminalId)
+      expect(processAlive(await livePid(app, fresh))).toBe(true)
+    } finally {
+      await app.dispose()
+    }
+  })
 
   test("a launch drops ended terminals no session knows; its own and other workspaces' shells stay", async () => {
     const app = await boot()

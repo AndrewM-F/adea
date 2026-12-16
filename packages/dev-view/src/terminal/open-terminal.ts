@@ -31,6 +31,8 @@ export async function terminateSessionTerminal(options: {
   runtimeSessionId: string
   worktreeId: string
   terminalId: string
+  /** Pins an already confirmed terminal generation, even if the process changes during the read. */
+  expectedGeneration?: number
   /**
    * Asked after the record is read and right before the terminate is sent. A cleanup decided
    * earlier answers false when the terminal has a pane again, and nothing is issued.
@@ -47,6 +49,11 @@ export async function terminateSessionTerminal(options: {
     },
   })
   if (resolved.status !== 'ready') return false
+  if (
+    options.expectedGeneration !== undefined &&
+    resolved.terminal.generation !== options.expectedGeneration
+  )
+    return false
   if (options.stillWanted && !options.stillWanted()) return false
   const terminal = resolved.terminal
   const command = buildDevCommandFromMetadata(devOperationMetadataFor_dev_terminal_terminate, {

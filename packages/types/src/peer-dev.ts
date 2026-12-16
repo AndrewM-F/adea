@@ -128,6 +128,7 @@ export const PEER_DEV_OPERATIONS = {
   'dev.terminal.create': 'operate',
   'dev.terminal.resize': 'operate',
   'dev.terminal.signal': 'operate',
+  'dev.terminal.terminate': 'operate',
   // The machine's own harnesses (#332): discovery and install run there, never on the asker.
   'dev.harness.inventory': 'read',
   'dev.harness.installStatus': 'read',
