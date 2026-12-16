@@ -198,7 +198,10 @@ export function createPeerPreviewStream(input: {
       if (eof) socket.end()
       clearTimeout(writeDeadline)
       if (read !== false) await waitForOutput(socket)
-      if (!live(lease)) return error(404, 'preview_unavailable')
+      if (!live(lease)) {
+        close(lease)
+        return error(404, 'preview_unavailable')
+      }
       const count =
         read === false ? 0 : Math.min(socket.readableLength, PEER_PREVIEW_MAX_CHUNK_BYTES)
       const chunk = count ? (socket.read(count) as Buffer | null) : null
