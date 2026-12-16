@@ -454,6 +454,11 @@ A checkout run is named by its runtime and script.
 | macOS    | `~/Library/LaunchAgents/dev.adea.cli.plist`              | `launchctl bootstrap gui/<uid>`; `KeepAlive`          |
 | Windows  | Task Scheduler task `Adea CLI` running `cli/service.cmd` | `schtasks /Create /XML cli/service-task.xml`, `/Run`  |
 
+On Linux, install `lsof` and make it available on the user service's PATH before running
+`adea service install`. Serve uses it to check for a process holding the Pi store before
+reopening an existing store. Service installation refuses a missing `lsof` before it writes
+the unit. An existing service logs the prerequisite when it cannot inspect the store.
+
 The unit file is written with mode 0600 and the service runs with a 077 umask. Before writing it,
 install opens the chosen secret store, so a keychain that cannot answer without a terminal stops
 the install and names `--secret-store file`. A failing service manager command is reported
