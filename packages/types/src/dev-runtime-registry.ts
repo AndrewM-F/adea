@@ -1604,6 +1604,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.peer.placementPlan': {
+    body: '{ plan: PeerOperationBody }',
+    capabilities: ['dev.machine.manage'],
+    reply: 'PeerReply',
+    resource: null,
+    stream: null,
+  },
   'dev.peer.previewOpen': {
     body: '{ machineId: string(1..64); runtimeSessionId: string(1..256); worktreeId: string(1..256); listenerId: string(64..64) }',
     capabilities: ['dev.machine.manage'],

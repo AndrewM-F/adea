@@ -32,6 +32,7 @@ import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
 import { randomUUID } from 'node:crypto'
 import { startDirectPreview } from '../peer/preview-controller'
+import { parsePlacementPlan, planDirectPlacement } from './placement-plan'
 
 /** How long one machine's `peer.hello` answer stands before the list asks again. */
 const HELLO_TTL_MS = 30_000
@@ -72,6 +73,7 @@ export function registerPeerRuntime(input: {
   const seen = new Map<string, Seen>()
   const previews = new Map<string, Awaited<ReturnType<typeof startDirectPreview>>>()
   let pendingPreviews = 0
+  let pendingPlans = 0
   let disposed = false
 
   const requireScope = (command: DevCommand) => {
@@ -221,6 +223,31 @@ export function registerPeerRuntime(input: {
           ...(body.limit !== undefined ? { limit: body.limit } : {}),
         },
       })
+    },
+    'dev.peer.placementPlan': async (command) => {
+      requireScope(command)
+      if (disposed) throw devError('remote_unavailable', 'The Direct client has closed.')
+      const body = devOperationDecoders['dev.peer.placementPlan'].request(command.body)
+      const plan = parsePlacementPlan(body.plan)
+      if (!plan)
+        throw devError('invalid_state', 'Select registered Direct machine checkouts for placement.')
+      if (pendingPlans >= 2)
+        throw devError('limit_exceeded', 'Too many placement plans in progress.', true)
+      pendingPlans += 1
+      try {
+        return await planDirectPlacement(
+          plan,
+          (target) =>
+            call(target.machineId, {
+              v: 1,
+              operation: 'peer.placement.inspect',
+              body: { worktreeId: target.worktreeId },
+            }),
+          now
+        )
+      } finally {
+        pendingPlans -= 1
+      }
     },
     'dev.peer.previewOpen': async (command) => {
       requireScope(command)

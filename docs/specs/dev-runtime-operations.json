@@ -1413,6 +1413,12 @@
       "body": "{ refresh?: boolean }",
       "reply": "Page<PeerMachine>"
     },
+    "dev.peer.placementPlan": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ plan: PeerOperationBody }",
+      "reply": "PeerReply"
+    },
     "dev.peer.previewOpen": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
