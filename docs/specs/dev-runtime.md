@@ -5205,8 +5205,11 @@ and the directory joins the routes on one row.
   URL is passed on), which the window opens on this computer; `signInFinish` sends the pasted
   `adea://auth/callback?…` link to `adea login --finish` on stdin, then `adea workspace use` with
   this scope's workspace. `service` runs `adea service install` (`--listen` or `--listen=lan` for
-  Direct pair), and on Linux tries `loginctl enable-linger` (a refusal only adds a note). `pair`
-  runs `adea pair` there (asking again for up to half a minute while the listener starts) and
+  Direct pair), and on Linux tries `loginctl enable-linger` (a refusal only adds a note).
+  The Direct pair setup for a selected Adea Server also passes `--dev-runtime` so the
+  managed service can own the paired Dev sessions. A direct service request from an earlier
+  client that omits the install kind retains its existing behavior.
+  `pair` runs `adea pair` there (asking again for up to half a minute while the listener starts) and
   completes the direct pairing from this computer with the code it printed; the code never reaches
   the window, and the paired machine takes the SSH machine's nickname and kind. On Linux every
   `adea` call names `--secret-store file`. A failed step is `invalid_state` and retryable; an `adea`

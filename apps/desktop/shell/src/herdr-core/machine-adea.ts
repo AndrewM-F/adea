@@ -325,12 +325,21 @@ export function createMachineAdea(input: {
       return {}
     },
 
-    async service({ machine, connect, listen }) {
+    async service({ machine, connect, listen, install }) {
       if (connect !== 'account' && connect !== 'direct')
         throw new MachineAdeaError('invalid', 'choose Adea Connect or Direct pair')
-      const scope =
-        connect === 'direct' ? [listen === 'lan' ? '--listen=lan' : '--listen'] : ([] as string[])
-      await must(machine, [...(await storeArgs(machine)), 'service', 'install', ...scope], 120)
+      const directFlags =
+        connect === 'direct'
+          ? [
+              listen === 'lan' ? '--listen=lan' : '--listen',
+              ...(install === 'server' ? ['--dev-runtime'] : []),
+            ]
+          : []
+      await must(
+        machine,
+        [...(await storeArgs(machine)), 'service', 'install', ...directFlags],
+        120
+      )
       // A Linux user unit starts at boot only while the user lingers; a refusal only adds a note.
       if (osOf.get(machine) === 'linux') {
         const linger = await exec(machine, ['loginctl', 'enable-linger'], 30).catch(() => undefined)
