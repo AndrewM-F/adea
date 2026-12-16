@@ -460,9 +460,10 @@ old command line), on macOS the loaded agent is booted out before `bootstrap` (w
 loaded label), and on Windows the running task is ended before `/Run` (a no-op while it runs).
 Systemd arguments holding `%` are quoted with the `%` doubled, so no specifier is expanded.
 On Windows the task is registered from a task XML (UTF-16), not `/SC ONLOGON`, which means any
-user's logon and needs an administrator: its logon trigger and principal both name the current
-user (`USERDOMAIN\USERNAME`), with `LeastPrivilege` and no time limit, so a standard user can
-install it. The script path is the XML's whole `Command` element, so a space in it (the default
+user's logon and needs an administrator: its logon trigger and principal both use the current
+access token's user SID from System32's `whoami.exe`. The CLI refuses installation if it cannot
+read that SID. The task uses `LeastPrivilege` and has no time limit, so a standard user can install
+it. The script path is the XML's whole `Command` element, so a space in it (the default
 `Adea CLI` data directory) needs no quoting. `schtasks.exe` is run by its absolute path under
 `%SystemRoot%\System32`, never from PATH. `uninstall` removes the XML with the script.
 `schtasks /End` ends only the `cmd` running the script, not the serve it started, so uninstall

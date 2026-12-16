@@ -1879,6 +1879,60 @@ describe('adea service', () => {
     expect(await runCli(['service', 'uninstall'], { ...base, openStore: () => store })).toBe(0)
     expect(runs.at(-2)).toBe('systemctl --user disable --now adea.service')
   })
+
+  test('adea service install on Windows uses the current token SID for the task', async () => {
+    const dataDir = scratch()
+    const calls: Array<readonly string[]> = []
+    const sid = 'S-1-5-21-100-200-300-1001'
+    const errors: string[] = []
+    const io: CliIo = {
+      out: () => {},
+      err: (line) => errors.push(line),
+      readLine: async () => null,
+      readSecret: async () => null,
+      environment: {
+        ADEA_DATA_DIR: dataDir,
+        SystemRoot: 'D:\\Windows',
+        USERDOMAIN: 'WORKGROUP',
+        USERNAME: 'test',
+      },
+      entryDir: scratch(),
+      platform: 'win32',
+      home: scratch(),
+      selfCommand: () => ['C:\\Adea\\adea.cmd'],
+      openStore: () => createInMemoryVaultKeyStore(),
+      serviceRunner: (argv) => {
+        calls.push(argv)
+        return {
+          status: 0,
+          stderr: '',
+          stdout: argv[0]?.endsWith('whoami.exe') ? `"PC\\test","${sid}"\r\n` : '',
+        }
+      },
+    }
+    expect(await runCli(['service', 'install', '--listen=lan', '--dev-runtime'], io)).toBe(0)
+    expect(calls[0]).toEqual(['D:\\Windows\\System32\\whoami.exe', '/user', '/fo', 'csv', '/nh'])
+    const taskFile = join(dataDir, 'cli', 'service-task.xml')
+    const task = readFileSync(taskFile, 'utf16le')
+    expect(task.match(/<UserId>[^<]+<\/UserId>/g)).toEqual([
+      `<UserId>${sid}</UserId>`,
+      `<UserId>${sid}</UserId>`,
+    ])
+
+    calls.length = 0
+    expect(
+      await runCli(['service', 'install'], {
+        ...io,
+        serviceRunner: (argv) => {
+          calls.push(argv)
+          return { status: 0, stderr: '', stdout: '"PC\\test","invalid"' }
+        },
+      })
+    ).toBe(1)
+    expect(errors.at(-1)).toContain('could not identify the current user')
+    expect(calls).toHaveLength(1)
+    expect(readFileSync(taskFile, 'utf16le')).toBe(task)
+  })
 })
 
 describe('adea run (local check, adea-ai/adea#258)', () => {

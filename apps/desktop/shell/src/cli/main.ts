@@ -885,9 +885,11 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           serviceLogs,
           servicePlan,
           uninstallService,
+          windowsTaskUser,
         } = await import('./service')
+        const platform = io.platform ?? process.platform
         const plan = servicePlan({
-          platform: io.platform ?? process.platform,
+          platform,
           command: [
             ...(io.selfCommand ?? selfCommand)(),
             'serve',
@@ -902,13 +904,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           dataDir,
           home: io.home,
           user: io.environment.USER,
-          // Windows: the task runs as, and starts at the logon of, this user only.
-          ...(io.environment.USERNAME
-            ? {
-                windowsUser: io.environment.USERDOMAIN
-                  ? `${io.environment.USERDOMAIN}\\${io.environment.USERNAME}`
-                  : io.environment.USERNAME,
-              }
+          ...(action === 'install' && platform === 'win32'
+            ? { windowsUser: windowsTaskUser(io.environment.SystemRoot, io.serviceRunner) }
             : {}),
           ...(io.environment.SystemRoot ? { systemRoot: io.environment.SystemRoot } : {}),
         })
