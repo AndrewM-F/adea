@@ -249,6 +249,12 @@ Remote is a location, not a mode. The shared contract is
   `dev.sandbox.restart` starts a stopped sandbox
   again; its files are kept, its panes start fresh: Dev view launches each
   open terminal pane again once the sandbox reads ready.
+- The Sandbox provider publishes only host-loopback ports for a ready
+  session's current generation. It removes the session's registered mappings
+  before stopping, archiving, restarting or removing the sandbox. The cleanup
+  targets each recorded host and guest port pair so that user-managed mappings
+  are outside its scope. A stopped guest needs an explicit restart before it
+  can publish again.
 - A terminal launch of Pi in a guest that lacks it downloads Pi's standalone
   Linux release. The download must finish successfully before extraction, and
   extraction must finish successfully before Pi starts. A failed installation

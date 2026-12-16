@@ -960,6 +960,40 @@ describe('ports', () => {
     expect(guestBinding('tcp 0 0 127.0.0.1:5173 0.0.0.0:* LISTEN', 5173)).toBe('loopback_only')
     expect(guestBinding('', 5173)).toBe('not_listening')
   })
+
+  test('stop removes only the session mappings and a prior context cannot publish after restart', async () => {
+    const { made, sbx, base, store } = provider()
+    const context = await made.prepare(request(base))
+    const name = sandboxName(context.sessionId)
+    const box = sbx.sandboxes.get(name)!
+    await sbx.run(['port', 'publish', name, '41234:3000'], {})
+    await made.publishPort(context, 3000)
+
+    const stopped = await made.stop(context)
+    expect([...box.ports]).toEqual(['41234:3000'])
+    expect(store.get(context.sessionId)?.ports).toEqual([])
+    const restarted = await made.restart(stopped, stopped.generation)
+    await expect(made.publishPort(context, 3000)).rejects.toMatchObject({ code: 'stale_context' })
+    expect(await made.publishPort(restarted, 3000)).toMatchObject({ hostPort: 41_001 })
+  })
+
+  test('publishing after an external stop does not wake the guest and restart clears old mappings', async () => {
+    const { made, sbx, base, store } = provider()
+    const context = await made.prepare(request(base))
+    const name = sandboxName(context.sessionId)
+    await made.publishPort(context, 3000)
+    await sbx.run(['stop', name], {})
+
+    const before = sbx.calls.length
+    await expect(made.publishPort(context, 3001)).rejects.toMatchObject({
+      code: 'context_unavailable',
+    })
+    expect(sbx.calls.slice(before).map(([verb]) => verb)).toEqual(['ls'])
+    const stopped = await made.resume(context)
+    await made.restart(stopped, stopped.generation)
+    expect([...sbx.sandboxes.get(name)!.ports]).toEqual([])
+    expect(store.get(context.sessionId)?.ports).toEqual([])
+  })
 })
 
 describe('sbx output and names', () => {
