@@ -188,11 +188,10 @@ async function machine(fill: number, host?: PeerDevHost, servingAccount = false)
   return { dataDir, seen, grants, started, log, pairApp, piRequests: () => piRequests }
 }
 
-const ask = (operation: PeerDevRequest['operation'], body: Record<string, unknown> = {}) => ({
-  method: 'POST' as const,
-  path: PEER_DEV_REQUEST_PATH,
-  body: { v: 1, operation, body },
-})
+const ask = (
+  operation: PeerDevRequest['operation'],
+  body: Record<string, unknown> = {}
+): PeerDevRequest => ({ v: 1, operation, body })
 
 async function refusal(promise: Promise<unknown>) {
   try {
@@ -360,9 +359,10 @@ describe('Dev work on a directly paired machine', () => {
       { v: 1, operation: 'dev.session.create', body: {}, scope: SCOPE_A },
       { v: 1, operation: 'peer.hello', body: { pad: 'x'.repeat(70 * 1024) } },
     ])
-      expect(
-        await refusal(otherSession.dev({ method: 'POST', path: PEER_DEV_REQUEST_PATH, body }))
-      ).toMatchObject({ status: 400, code: 'PEER_DEV_INVALID' })
+      expect(await refusal(otherSession.dev(body as PeerDevRequest))).toMatchObject({
+        status: 400,
+        code: 'PEER_DEV_INVALID',
+      })
     expect(c.seen).toHaveLength(0)
   })
 
@@ -560,7 +560,7 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
           JSON.stringify({
             method: 'POST',
             path: PEER_DEV_REQUEST_PATH,
-            body: ask('peer.hello').body,
+            body: ask('peer.hello'),
           })
         ),
         returnKey: await generateRelayEncryptionKeyPair(),
@@ -1635,6 +1635,71 @@ describe('this app’s view of the machines it controls', () => {
       held.resolve()
       await Promise.all(polls)
     }
+  })
+
+  test('drops cached Dev availability when a reachable Direct host has no Dev endpoint', async () => {
+    const host = await machine(51, async (request, caller) =>
+      request.operation === 'peer.hello'
+        ? { status: 200, body: { scope: SCOPE_B, label: 'server', access: caller.access } }
+        : { status: 404, body: { code: 'not_found' } }
+    )
+    const paired = await host.pairApp()
+    let devEnabled = true
+    const direct = createDirectMachines({
+      path: join(host.dataDir, 'fixture-paired-machines.json'),
+      key: () => Buffer.alloc(32, 7),
+      pair: async () => paired,
+      dialable: loopback,
+      fetchImpl: (async (input, init) => {
+        if (!devEnabled && new URL(String(input)).pathname === PEER_DEV_PATH)
+          return Response.json({ code: 'NOT_FOUND' }, { status: 404 })
+        return fetch(input, init)
+      }) as typeof fetch,
+    })
+    const pairedHost = await direct.pair({
+      invite: { addresses: paired.record.addresses, code: 'JKFHH-PZ6VS' },
+      name: 'server',
+    })
+    const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
+    const runtime = registerPeerRuntime({
+      authority: {
+        registerCommandProvider: (operation, handler) =>
+          void providers.set(operation, handler as (command: DevCommand) => Promise<unknown>),
+      },
+      scope: SCOPE_A,
+      direct,
+    })
+    cleanups.push(() => runtime.dispose())
+    const run = (operation: string, body: Record<string, unknown>) =>
+      providers.get(operation)!({ scope: SCOPE_A, body } as DevCommand)
+    await expect(run('dev.peer.list', {})).resolves.toMatchObject({
+      items: [{ machineId: pairedHost.id, grant: 'live', scope: SCOPE_B }],
+    })
+    await expect(run('dev.peer.projects', { machineId: pairedHost.id })).rejects.toMatchObject({
+      code: 'not_found',
+    })
+
+    devEnabled = false
+    await expect(run('dev.peer.projects', { machineId: pairedHost.id })).rejects.toMatchObject({
+      code: 'capability_unavailable',
+      retryable: false,
+      message: 'Enable Dev Runtime on server or update Adea there.',
+    })
+    const { items } = (await run('dev.peer.list', { refresh: true })) as {
+      items: Array<Record<string, unknown>>
+    }
+    expect(items[0]).toMatchObject({ machineId: pairedHost.id, grant: 'unknown' })
+    expect(items[0]?.scope).toBeUndefined()
+    expect(await direct.check(pairedHost.id)).toMatchObject({ state: 'reachable' })
+    expect(host.seen.map(({ request }) => request.operation)).toEqual([
+      'peer.hello',
+      'dev.project.list',
+    ])
+
+    devEnabled = true
+    await expect(run('dev.peer.list', { refresh: true })).resolves.toMatchObject({
+      items: [{ machineId: pairedHost.id, grant: 'live', scope: SCOPE_B }],
+    })
   })
 
   test('lists a machine by the scope it answered with, refuses one that claims this one’s', async () => {

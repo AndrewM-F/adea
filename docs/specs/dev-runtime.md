@@ -5571,6 +5571,11 @@ own scope, `channel_unauthorized` otherwise).
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests
   open to one machine; the machine's listener holds eight per address.
+- When a reachable Direct host has no Dev endpoint, the controller reports
+  `capability_unavailable` with guidance to enable Dev Runtime or update Adea.
+  The pairing remains reachable and the Dev list clears the cached capabilities
+  when its refresh confirms the endpoint is unavailable. A sealed resource
+  `not_found` reply still refers to the requested resource.
 - On the machine, each admitted request is built into a fresh `DevCommand` in that machine's own
   scope (new request id and nonce, 30-second expiry, the registry's capabilities, a resource only
   for an operation that binds one) and dispatched through the authority's in-process lane, so scope

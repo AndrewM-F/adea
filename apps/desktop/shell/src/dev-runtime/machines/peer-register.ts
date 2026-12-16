@@ -151,6 +151,7 @@ export function registerPeerRuntime(input: {
     if (answer.kind === 'refused') {
       if (answer.reason === 'revoked' || answer.reason === 'no_grant')
         return { at: now(), grant: 'revoked' }
+      if (answer.reason === 'outdated') return { at: now(), grant: 'unknown' }
       const last = seen.get(machineId)
       // Unreachable now: keep what it said last time, but ask again on the next list.
       return {
