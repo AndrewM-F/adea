@@ -13,6 +13,7 @@ import { and, asc, desc, eq, isNotNull, isNull, max, inArray, or, sql } from 'dr
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { mintControlPlaneIdentifier } from './control-plane-identifiers'
+import { revokeWorkspaceGuestShares } from './guest-share-revocation'
 import { withdrawSimAccess } from './sim-allowlist'
 import { appendWorkspaceEvent } from './transactions'
 import {
@@ -532,6 +533,9 @@ export async function removeWorkspaceMembership(
           eq(projectMembers.userId, principal.userId)
         )
       )
+    // A former member no longer shows this workspace's conversations to guests (#409).
+    if (removed.length === 1)
+      await revokeWorkspaceGuestShares(transaction, workspaceId, principal.userId)
     return removed.length === 1
   })
 }
@@ -745,6 +749,7 @@ export async function beginWorkspaceDeletion(
         .set({ deletionRequestedAt: new Date() })
         .where(eq(workspaces.id, workspaceId))
       await withdrawSimAccess(transaction, workspaceId)
+      await revokeWorkspaceGuestShares(transaction, workspaceId)
     }
   })
 }
@@ -913,6 +918,8 @@ export async function archiveWorkspace(
     // the earlier read while this update waits for the workspace row.
     if (!archived) throw new Error('Workspace unavailable')
     await withdrawSimAccess(transaction, workspaceId)
+    // Archive ends the workspace's guest links (#409); reopening does not bring them back.
+    await revokeWorkspaceGuestShares(transaction, workspaceId, undefined, now)
     await appendWorkspaceEvent(transaction, {
       eventType: 'workspace.archived',
       payload: { actorUserId: principal.userId },

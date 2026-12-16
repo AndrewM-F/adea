@@ -17,7 +17,9 @@ import {
   guestShareListResponse,
   guestShareOpenResponse,
   guestShareRevokeResponse,
+  guestAddressBucket,
   guestSharesEnabled,
+  guestShareWriteRefusal,
 } from '../src/server/guest-share-request'
 import type { WorkspacePrincipalResolution } from '../src/server/workspace-principal'
 
@@ -99,9 +101,10 @@ function memoryStore(clock: { now: Date }) {
     async open(input) {
       const row = rows.find((item) => item.id === input.shareId)
       if (!row || row.tokenDigest !== input.tokenDigest || !live(row)) return { status: 'missing' }
+      if (input.recheck && row.binding === null) return { status: 'missing' }
       row.binding ??= input.bindingDigest
       if (row.binding !== input.bindingDigest) return { status: 'missing' }
-      row.openCount += 1
+      if (!input.recheck) row.openCount += 1
       return {
         status: 'open',
         sealed: row.sealed!,
@@ -153,6 +156,19 @@ async function share(store: GuestShareStore, clock: { now: Date }, allowFeedback
 
 const open = (store: GuestShareStore, body: Record<string, unknown>) =>
   guestShareOpenResponse(json(body), store)
+
+const refusing = (limit: string): GuestShareStore =>
+  ({
+    async create() {
+      throw Object.assign(new Error('limit'), { name: 'GuestShareLimitError', limit })
+    },
+  }) as unknown as GuestShareStore
+
+const routeRequest = (method: string, headers: Record<string, string>) =>
+  new Request('https://octy.test/api/v1/workspaces/w/channels/c/guest-shares', {
+    method,
+    headers,
+  })
 
 describe('guest share routes', () => {
   test('are off unless the deployment turns them on', () => {
@@ -301,5 +317,123 @@ describe('guest share routes', () => {
     const link = await share(store, clock)
     expect(rows[0]!.tokenDigest).toBe(await guestSha256Hex(link.token))
     expect(JSON.stringify(rows)).not.toContain(link.token)
+  })
+
+  test('a recheck is passed on as one, never binds, and must be a boolean', async () => {
+    const clock = { now: new Date('2026-12-15T10:00:00Z') }
+    const { store, rows } = memoryStore(clock)
+    const link = await share(store, clock)
+    const binding = newGuestShareSecret()
+    const credentials = { shareId: link.shareId, token: link.token, binding }
+    expect((await open(store, { ...credentials, recheck: true })).status).toBe(404)
+    expect(rows[0]!.binding).toBeNull()
+    expect((await open(store, credentials)).status).toBe(200)
+    expect((await open(store, { ...credentials, recheck: true })).status).toBe(200)
+    expect(rows[0]!.openCount).toBe(1)
+    expect((await open(store, { ...credentials, recheck: 'yes' })).status).toBe(404)
+  })
+
+  test('a temporary session cannot make a link', async () => {
+    const clock = { now: new Date('2026-12-15T10:00:00Z') }
+    const { store, rows } = memoryStore(clock)
+    const sealed = await sealGuestText(newGuestShareSecret(), 'snapshot', '{"v":1}')
+    const refused = await guestShareCreateResponse(
+      json({ sealed, lifetime: '1h' }),
+      store,
+      { ...owner, temporary: true },
+      WORKSPACE,
+      CHANNEL,
+      newGuestShareSecret(),
+      clock.now
+    )
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ code: 'guest_share_account_required' })
+    expect(rows).toHaveLength(0)
+  })
+
+  test('the live caps answer 409, each with its own code; the day’s counts answer 429', async () => {
+    const sealed = await sealGuestText(newGuestShareSecret(), 'snapshot', '{"v":1}')
+    const create = (limit: string) =>
+      guestShareCreateResponse(
+        json({ sealed, lifetime: '1h' }),
+        refusing(limit),
+        owner,
+        WORKSPACE,
+        CHANNEL,
+        newGuestShareSecret()
+      )
+    const here = await create('shares')
+    expect(here.status).toBe(409)
+    expect(await here.json()).toMatchObject({ code: 'guest_share_limit' })
+    const live = await create('owner_live')
+    expect(live.status).toBe(409)
+    expect(await live.json()).toMatchObject({ code: 'guest_share_live_limit' })
+    for (const limit of ['owner', 'workspace']) {
+      const recent = await create(limit)
+      expect(recent.status).toBe(429)
+      expect(await recent.json()).toMatchObject({ code: 'guest_share_rate_limit' })
+    }
+  })
+
+  test('the owner’s writes come from this origin or a trusted desktop, as JSON', () => {
+    const trusted = ['http://127.0.0.1:4789']
+    const asJson = { 'content-type': 'application/json' }
+    expect(
+      guestShareWriteRefusal(routeRequest('GET', { origin: 'https://evil.test' }), trusted)
+    ).toBe(null)
+    expect(
+      guestShareWriteRefusal(
+        routeRequest('POST', { ...asJson, origin: 'https://octy.test' }),
+        trusted
+      )
+    ).toBe(null)
+    // A non-browser client sends neither header.
+    expect(guestShareWriteRefusal(routeRequest('POST', asJson), trusted)).toBe(null)
+    expect(
+      guestShareWriteRefusal(
+        routeRequest('POST', {
+          ...asJson,
+          origin: 'http://127.0.0.1:4789',
+          'x-adea-client': 'desktop',
+        }),
+        trusted
+      )
+    ).toBe(null)
+    expect(
+      guestShareWriteRefusal(
+        routeRequest('POST', { ...asJson, origin: 'https://evil.test' }),
+        trusted
+      )?.status
+    ).toBe(403)
+    expect(
+      guestShareWriteRefusal(routeRequest('DELETE', { 'sec-fetch-site': 'cross-site' }), trusted)
+        ?.status
+    ).toBe(403)
+    expect(
+      guestShareWriteRefusal(
+        routeRequest('POST', { 'content-type': 'text/plain', origin: 'https://octy.test' }),
+        trusted
+      )?.status
+    ).toBe(415)
+    expect(guestShareWriteRefusal(routeRequest('DELETE', {}), trusted)).toBe(null)
+  })
+
+  test('the guest budget counts an IPv4 address whole and an IPv6 address by its /64', () => {
+    expect(guestAddressBucket('203.0.113.7')).toBe('203.0.113.7')
+    expect(guestAddressBucket('203.0.113.8')).toBe('203.0.113.8')
+    const prefix = '2001:db8:1:2::/64'
+    for (const address of [
+      '2001:db8:1:2::1',
+      '2001:0DB8:0001:0002:ffff:ffff:ffff:ffff',
+      '2001:db8:1:2:3:4:5:6',
+      '2001:db8:1:2::1%eth0',
+    ])
+      expect(guestAddressBucket(address)).toBe(prefix)
+    expect(guestAddressBucket('2001:db8:1:3::1')).not.toBe(prefix)
+    expect(guestAddressBucket('2001:db8::')).toBe('2001:db8:0:0::/64')
+    expect(guestAddressBucket('::ffff:198.51.100.9')).toBe('198.51.100.9')
+    // Unreadable input is its own bucket, never a shared one.
+    expect(guestAddressBucket('1::2::3')).toBe('1::2::3')
+    expect(guestAddressBucket('unknown')).toBe('unknown')
   })
 })

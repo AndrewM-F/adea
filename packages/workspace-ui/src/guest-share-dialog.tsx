@@ -28,6 +28,8 @@ import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 's
 import {
   createGuestShare,
   decideGuestSuggestion,
+  GuestShareRefused,
+  type GuestShareRefusal,
   guestShareKeys,
   guestShareState,
   guestSnapshot,
@@ -46,6 +48,16 @@ const LIFETIMES: readonly Readonly<{ value: GuestShareLifetime; label: string }>
 ]
 /** How many of the latest messages start chosen. */
 const CHOSEN_AT_START = 10
+
+/** What the owner can do when a link is refused for a reason that is theirs to act on. */
+const REFUSALS: Readonly<Record<GuestShareRefusal, string>> = {
+  too_large: 'These messages are too long for one link. Pick fewer or shorter messages.',
+  too_many_here:
+    'This conversation already has 5 live guest links. Revoke one before making another.',
+  too_many_live: 'You have too many live guest links. Revoke one first.',
+  too_many_recently: 'You’ve made a lot of guest links recently. Try again later.',
+  account: 'Sign in to an ADEA account to share with a guest.',
+}
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const at = (iso: string) => when.format(new Date(iso))
@@ -83,8 +95,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
   const load = async () => {
     try {
       const read = await listGuestShares(props.client, props.workspaceId, props.channelId)
-      if (read !== 'off')
-        keys.keepOnly(read.filter((share) => isLiveGuestShare(share)).map(({ id }) => id))
+      if (read !== 'off') keys.prune(props.channelId, read)
       setShares(read)
     } catch {
       setShares('failed')
@@ -126,8 +137,13 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
       setLink(created.link)
       setStep('created')
       void load()
-    } catch {
-      toast.error('The guest link could not be made. Try again.', { persistent: false })
+    } catch (error) {
+      toast.error(
+        error instanceof GuestShareRefused
+          ? REFUSALS[error.reason]
+          : 'The guest link could not be made. Try again.',
+        { persistent: false }
+      )
     } finally {
       setBusy(false)
     }
@@ -305,8 +321,8 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
             </Text>
             <Input readonly aria-label="Guest link" value={link()} />
             <Text tone="muted">
-              The link opens in the first browser that uses it and nowhere else. Revoke it any time
-              from Guest links. What the guest already read or copied can’t be taken back.
+              The guest opens it with a click, and it then works in that browser only. Revoke it any
+              time from Guest links. What the guest already read or copied can’t be taken back.
             </Text>
           </div>
         </Match>
@@ -434,7 +450,10 @@ function GuestShareRow(props: {
         {props.share.revokedAt
           ? `Revoked ${at(props.share.revokedAt)}`
           : `${live() ? 'Works until' : 'Ended'} ${at(props.share.expiresAt)}`}
-        {props.share.lastOpenedAt ? ` · Last opened ${at(props.share.lastOpenedAt)}` : ''}
+        {props.share.firstOpenedAt ? ` · First opened ${at(props.share.firstOpenedAt)}` : ''}
+        {props.share.lastOpenedAt && props.share.openCount > 1
+          ? ` · Last opened ${at(props.share.lastOpenedAt)}`
+          : ''}
       </ItemDescription>
       <Show when={failed()}>
         <Text variant="caption" tone="muted">

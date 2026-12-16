@@ -34,7 +34,19 @@ export function takeGuestLink(win: Window = window): GuestLink | undefined {
   }
 }
 
-/** This browser's binding secret for a share, made the first time it opens. */
+/** This browser's binding secret for a share, if it opened the share before. */
+export function keptGuestBinding(
+  shareId: string,
+  storage: Storage = localStorage
+): string | undefined {
+  const kept = storage.getItem(BINDING + shareId)
+  return isGuestShareSecret(kept) ? kept : undefined
+}
+
+/**
+ * This browser's binding secret for a share, made the first time the guest chooses to open it. It
+ * is never made on load, so a link scanner that fetches the page binds nothing.
+ */
 export function guestBinding(shareId: string, storage: Storage = localStorage): string {
   const kept = storage.getItem(BINDING + shareId)
   if (isGuestShareSecret(kept)) return kept
@@ -66,10 +78,15 @@ const post = (fetcher: Fetch, path: string, body: unknown) =>
     body: JSON.stringify(body),
   })
 
+/**
+ * Opens the share in this browser. `recheck` is the open page asking again while it shows: the
+ * relay neither binds nor counts it.
+ */
 export async function openGuestShare(
   link: GuestLink,
   binding: string,
-  fetcher: Fetch = fetch
+  fetcher: Fetch = fetch,
+  options: Readonly<{ recheck?: boolean }> = {}
 ): Promise<GuestOpenOutcome> {
   let response: Response
   try {
@@ -77,6 +94,7 @@ export async function openGuestShare(
       shareId: link.shareId,
       token: link.token,
       binding,
+      ...(options.recheck ? { recheck: true } : {}),
     })
   } catch {
     return { status: 'unreachable' }
@@ -121,7 +139,11 @@ export async function suggestToOwner(
       sealed: await sealGuestText(link.key, 'feedback', trimmed),
     })
     if (response.status === 202) return 'sent'
-    if (response.status === 429) return 'too_many'
+    if (response.status === 429) {
+      // The share's waiting suggestions are full; anything else is this address asking too often.
+      const body = (await response.json().catch(() => ({}))) as { code?: unknown }
+      return body.code === 'guest_feedback_limit' ? 'too_many' : 'unreachable'
+    }
     if (response.status === 404) return 'gone'
     return 'unreachable'
   } catch {

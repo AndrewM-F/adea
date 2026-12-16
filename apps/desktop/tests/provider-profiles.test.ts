@@ -226,6 +226,17 @@ describe('isolated provider profiles', () => {
     expect(new Set(seen)).toEqual(new Set([claudeKeychainService(join(root, work.id))]))
     expect(seen[0]).toMatch(/^Claude Code-credentials-[0-9a-f]{8}$/)
   })
+
+  test('macOS: a Claude profile is still signed in when its Keychain item has another name', async () => {
+    const { profiles, root } = harness({ platform: 'darwin', keychainHas: async () => false })
+    const work = await profiles.add({ family: 'claude-code', label: 'Work' })
+    expect((await profiles.list())[0]!.signedIn).toBe(false)
+    writeFileSync(
+      join(root, work.id, '.claude.json'),
+      JSON.stringify({ oauthAccount: { accountUuid: 'acct-1', organizationUuid: 'org-1' } })
+    )
+    expect((await profiles.list())[0]!.signedIn).toBe(true)
+  })
 })
 
 describe('usage limits per account', () => {

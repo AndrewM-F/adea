@@ -26,7 +26,8 @@ export const Route = createFileRoute(
         runWriteRequest(
           guestShareOwnerProgram(
             request,
-            guestShareHandlers.create(params.workspaceId, params.channelId)
+            guestShareHandlers.create(params.workspaceId, params.channelId),
+            { workspaceId: params.workspaceId, channelId: params.channelId }
           ),
           { request, mapping: guestShareRouteMapping(request) }
         ),

@@ -6,6 +6,7 @@ import {
   type ApiGuestFeedback,
   type ApiGuestShare,
   GUEST_SNAPSHOT_MAX_MESSAGES,
+  GUEST_SNAPSHOT_MAX_SEALED,
   GUEST_SNAPSHOT_MAX_TEXT,
   type GuestShareLifetime,
   type GuestSnapshot,
@@ -79,13 +80,32 @@ export function guestSnapshot(
 
 const KEYS = 'adea.guest-share-keys.v1'
 
-function readKeys(storage: Storage | undefined): Record<string, string> {
+/**
+ * A kept key, with the conversation and expiry of its share so pruning never needs another
+ * conversation's list. A bare string is a key kept before those were recorded.
+ */
+type KeptKey = Readonly<{ key: string; channelId?: string; expiresAt?: string }>
+
+function readKeys(storage: Storage | undefined): Record<string, KeptKey> {
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(KEYS) ?? '{}')
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {}
     return Object.fromEntries(
-      Object.entries(parsed).filter((entry): entry is [string, string] => {
-        return typeof entry[1] === 'string'
+      Object.entries(parsed).flatMap(([id, value]): [string, KeptKey][] => {
+        if (typeof value === 'string') return [[id, { key: value }]]
+        if (typeof value !== 'object' || value === null) return []
+        const { key, channelId, expiresAt } = value as Record<string, unknown>
+        if (typeof key !== 'string') return []
+        return [
+          [
+            id,
+            {
+              key,
+              ...(typeof channelId === 'string' ? { channelId } : {}),
+              ...(typeof expiresAt === 'string' ? { expiresAt } : {}),
+            },
+          ],
+        ]
       })
     )
   } catch {
@@ -95,14 +115,28 @@ function readKeys(storage: Storage | undefined): Record<string, string> {
 
 /** The sealing keys this device kept, by share. Only live shares keep theirs. */
 export function guestShareKeys(storage: Storage | undefined = globalThis.localStorage) {
+  const write = (keys: Record<string, KeptKey>) => storage?.setItem(KEYS, JSON.stringify(keys))
   return {
-    get: (shareId: string): string | undefined => readKeys(storage)[shareId],
-    set(shareId: string, key: string) {
-      storage?.setItem(KEYS, JSON.stringify({ ...readKeys(storage), [shareId]: key }))
+    get: (shareId: string): string | undefined => readKeys(storage)[shareId]?.key,
+    set(shareId: string, key: string, share: Readonly<{ channelId: string; expiresAt: string }>) {
+      write({ ...readKeys(storage), [shareId]: { key, ...share } })
     },
-    keepOnly(shareIds: readonly string[]) {
-      const kept = Object.entries(readKeys(storage)).filter(([id]) => shareIds.includes(id))
-      storage?.setItem(KEYS, JSON.stringify(Object.fromEntries(kept)))
+    /**
+     * Drops the keys of shares that ended: any share past its expiry, and, of this conversation's
+     * shares, the ones its list shows revoked or gone. Another conversation's live keys stay.
+     */
+    prune(channelId: string, listed: readonly ApiGuestShare[], now = Date.now()) {
+      const live = new Set(
+        listed.filter((share) => isLiveGuestShare(share, now)).map(({ id }) => id)
+      )
+      const shown = new Set(listed.map(({ id }) => id))
+      const kept = Object.entries(readKeys(storage)).filter(([id, entry]) => {
+        if (entry.expiresAt !== undefined && Date.parse(entry.expiresAt) <= now) return false
+        // A key kept before its conversation was recorded is judged by the one list it appears in.
+        if (entry.channelId === undefined) return !shown.has(id) || live.has(id)
+        return entry.channelId !== channelId || live.has(id)
+      })
+      write(Object.fromEntries(kept))
     },
   }
 }
@@ -128,7 +162,25 @@ export async function listGuestShares(
   }
 }
 
-/** Seals the snapshot, creates the share and answers the link: shown once, never stored. */
+/** Why a link could not be made, when the reason is the owner's to act on. */
+export type GuestShareRefusal =
+  | 'too_large'
+  | 'too_many_here'
+  | 'too_many_live'
+  | 'too_many_recently'
+  | 'account'
+
+export class GuestShareRefused extends Error {
+  constructor(readonly reason: GuestShareRefusal) {
+    super(`Guest share refused: ${reason}`)
+    this.name = 'GuestShareRefused'
+  }
+}
+
+/**
+ * Seals the snapshot, creates the share and answers the link: shown once, never stored. A snapshot
+ * that seals past the relay's bound is refused here, before anything is sent.
+ */
 export async function createGuestShare(
   client: Relay,
   input: Readonly<{
@@ -143,19 +195,38 @@ export async function createGuestShare(
 ): Promise<Readonly<{ share: ApiGuestShare; link: string }>> {
   const key = newGuestShareSecret()
   const sealed = await sealGuestText(key, 'snapshot', JSON.stringify(input.snapshot))
-  const { share, token } = await client.relayJson<{ share: ApiGuestShare; token: string }>(
-    sharesPath(input.workspaceId, input.channelId),
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        sealed,
-        lifetime: input.lifetime,
-        allowFeedback: input.allowFeedback,
-      }),
+  if (sealed.length > GUEST_SNAPSHOT_MAX_SEALED) throw new GuestShareRefused('too_large')
+  let created: { share: ApiGuestShare; token: string }
+  try {
+    created = await client.relayJson<{ share: ApiGuestShare; token: string }>(
+      sharesPath(input.workspaceId, input.channelId),
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          sealed,
+          lifetime: input.lifetime,
+          allowFeedback: input.allowFeedback,
+        }),
+      }
+    )
+  } catch (error) {
+    if (error instanceof ApiClientError) {
+      if (error.status === 409)
+        throw new GuestShareRefused(
+          error.code === 'guest_share_live_limit' ? 'too_many_live' : 'too_many_here'
+        )
+      if (error.status === 429) throw new GuestShareRefused('too_many_recently')
+      if (error.status === 403 && error.code === 'guest_share_account_required')
+        throw new GuestShareRefused('account')
     }
-  )
-  ;(input.keys ?? guestShareKeys()).set(share.id, key)
+    throw error
+  }
+  const { share, token } = created
+  ;(input.keys ?? guestShareKeys()).set(share.id, key, {
+    channelId: input.channelId,
+    expiresAt: share.expiresAt,
+  })
   return { share, link: guestLinkUrl(input.origin, { shareId: share.id, token, key }) }
 }
 

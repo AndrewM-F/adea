@@ -26,6 +26,7 @@ import {
   documentGate,
   failure,
   finalizeDynamicResponse,
+  guestDocumentPolicy,
   OCTY_HOME,
   remoteDocumentPolicy,
   rootDocumentPolicy,
@@ -144,7 +145,8 @@ export default createServerEntry({
         forwarded = withEntryAccess(stripped, gate.result)
       }
 
-      const rendered = await handler.fetch(forwarded, opts)
+      // The guest link page (#409) gets its own strict CSP and is never framed.
+      const rendered = guestDocumentPolicy(await handler.fetch(forwarded, opts), stripped)
       if (gateCookies.length) {
         // A rotated provider session must still reach the browser: append the
         // gate's cookies alongside whatever the document render set.
