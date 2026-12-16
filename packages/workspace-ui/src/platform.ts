@@ -245,6 +245,8 @@ export type WorkspacePreferences = Readonly<{
    * did, so nothing changes for anyone who never opens the new settings.
    */
   executionMode: ExecutionMode | null
+  /** Desktop launch preference, read once when the native shell starts. */
+  desktopClientOnly?: boolean
   /**
    * The legacy Worktrees switch. 'auto' follows GitButler: OFF when it is installed (all work
    * stays in the main checkout, on GitButler branches), ON otherwise (so on Windows, which
