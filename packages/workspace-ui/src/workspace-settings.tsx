@@ -782,7 +782,13 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   onAddMachine={() => props.onSelectSection('machines')}
                 />
               )}
-              localConnections={() => <MachineConnectionsBody services={props.services} />}
+              localConnections={() => (
+                <MachineConnectionsBody
+                  client={props.client}
+                  services={props.services}
+                  workspace={props.workspace}
+                />
+              )}
               pairedMachines={(parts) => (
                 <PairedMachinesBody
                   accountInventory={

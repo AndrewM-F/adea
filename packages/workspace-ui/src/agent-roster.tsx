@@ -1,4 +1,4 @@
-import type { ApiExternalAgentLink, MessagingConnectionsService } from '@adea-ai/api-client'
+import type { ApiExternalAgentLink } from '@adea-ai/api-client'
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 import { Bot, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
@@ -13,7 +13,6 @@ import {
   type Accessor,
 } from 'solid-js'
 
-import { AgentMessagingConnections } from './agent-messaging-connections'
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
@@ -106,7 +105,6 @@ type Props = Readonly<{
   memory?: AgentMemoryService
   /** Agents that live with a provider, linked from this machine (#387); left out elsewhere. */
   externalAgents?: ExternalAgentService
-  messaging?: MessagingConnectionsService
   /** A linked agent was made or changed: the roster reads the agents again. */
   onExternalAgentsChanged?: () => void
 }>
@@ -411,7 +409,6 @@ export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
   const [connecting, setConnecting] = createSignal(false)
   const [connectProvider, setConnectProvider] = createSignal<ExternalProvider | undefined>()
-  const [messagingOpen, setMessagingOpen] = createSignal(false)
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
   const [error, setError] = createSignal<string | null>(null)
@@ -473,27 +470,7 @@ export function AgentRoster(props: Props) {
           <Plus aria-hidden="true" />
           New Agent
         </Button>
-        <Show when={props.externalAgents}>
-          <Button type="button" variant="outline" onClick={() => openConnect()}>
-            <Link2 aria-hidden="true" />
-            Connect agent
-          </Button>
-        </Show>
-        <Show when={props.messaging && props.agents.some((agent) => !agent.external)}>
-          <Button type="button" variant="outline" onClick={() => setMessagingOpen(true)}>
-            Messaging connections
-          </Button>
-        </Show>
       </header>
-      <Show when={messagingOpen() && props.messaging}>
-        {(service) => (
-          <AgentMessagingConnections
-            agents={props.agents.filter((agent) => !agent.external)}
-            service={service()}
-            onClose={() => setMessagingOpen(false)}
-          />
-        )}
-      </Show>
       <Show when={connecting() ? props.externalAgents : undefined}>
         {(service) => (
           <Loading fallback={null}>

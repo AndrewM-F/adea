@@ -16,6 +16,7 @@ import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { type JSX } from '@solidjs/web'
 import type { RuntimeNodeRows } from './runtime-nodes-pane'
 import { WorkspaceMachineLink } from './workspace-machine-link'
+import { MessagingSettingsSection } from './messaging-settings'
 
 // The panes load when their section opens, never with the dialog chrome — the
 // same lazy boundaries the app Settings dialog used for them.
@@ -327,12 +328,20 @@ export function MachineHarnessesBody(props: { services?: WorkspacePlatformServic
 }
 
 /**
- * Settings › Machines › Connections on This computer: the command-line tools found here and the
- * design tools' MCP servers agents get.
+ * Settings › Machines › Connections on This computer: the chat apps the workspace's Agents can be
+ * reached from, the command-line tools found here, and the design tools' MCP servers agents get.
  */
-export function MachineConnectionsBody(props: { services?: WorkspacePlatformServices }) {
+export function MachineConnectionsBody(props: {
+  client?: AgentHqApiClient
+  services?: WorkspacePlatformServices
+  workspace: WorkspaceSummary
+}) {
   return (
     <>
+      <MessagingSettingsSection
+        client={props.client ?? props.services?.client}
+        workspaceId={props.workspace.id}
+      />
       <Show
         when={props.services?.serviceClis}
         fallback={

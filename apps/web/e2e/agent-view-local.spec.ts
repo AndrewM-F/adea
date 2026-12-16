@@ -97,28 +97,40 @@ test('no account: add a provider from the list, and its models are ready to choo
 
 test('private messaging setup follows the local host capability', async ({ page }) => {
   const errors = await openAgentViewLocal(page)
+  // Chat apps are set up in Settings › Connections, not from the Agents page.
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  await page.getByRole('button', { name: 'Messaging connections' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Messaging connections' })
-  await expect(dialog).toContainText('Slack and Discord are unavailable.')
-  const connect = dialog.getByRole('button', { name: 'Connect Telegram' })
-  const unavailable = dialog.getByText('Telegram needs a compatible Pi host running on this Mac.')
-  await expect(connect.or(unavailable)).toBeVisible()
-  if (await connect.isVisible()) {
-    const token = dialog.getByLabel('BotFather API token')
-    await expect(token).toHaveAttribute('type', 'password')
-    await token.fill(['123456789', 'z'.repeat(35)].join(':'))
-    await connect.click()
-    await expect(dialog.getByRole('link', { name: 'Pair in Telegram' })).toHaveAttribute(
-      'href',
-      /^https:\/\/t\.me\/adea_fixture_bot\?start=/
-    )
-    await expect(dialog).toContainText('Waiting for you to open the pairing link in Telegram.')
-    await dialog.getByRole('button', { name: 'Disconnect Telegram' }).click()
-    await expect(connect).toBeVisible()
-  } else {
-    await expect(unavailable).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Messaging connections' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'User settings' }).click()
+  await page.getByRole('menuitem', { name: /^Settings/ }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('tab', { name: 'Connections', exact: true }).click()
+  const panel = settings.getByRole('tabpanel', { name: 'Connections', exact: true })
+  await expect(panel.getByRole('heading', { name: 'Messaging' })).toBeVisible()
+  await expect(panel).toContainText('Slack')
+  await expect(panel).toContainText('Discord')
+  const open = panel.getByRole('button', { name: 'Connect', exact: true })
+  const unavailable = panel.getByText('Needs Octy’s Pi host running on this computer.')
+  await expect(open.and(page.locator(':enabled')).or(unavailable)).toBeVisible()
+  if (await unavailable.isVisible()) {
+    await expect(open).toBeDisabled()
+    expect(errors).toEqual([])
+    return
   }
+  await open.click()
+  const dialog = page.getByRole('dialog', { name: 'Connect Telegram' })
+  await expect(dialog).toContainText('/newbot')
+  const token = dialog.getByLabel('BotFather API token')
+  await expect(token).toHaveAttribute('type', 'password')
+  await token.fill(['123456789', 'z'.repeat(35)].join(':'))
+  const connect = dialog.getByRole('button', { name: 'Connect Telegram' })
+  await connect.click()
+  await expect(dialog.getByRole('link', { name: 'Pair in Telegram' })).toHaveAttribute(
+    'href',
+    /^https:\/\/t\.me\/adea_fixture_bot\?start=/
+  )
+  await expect(dialog).toContainText('Waiting for you to open the pairing link in Telegram.')
+  await dialog.getByRole('button', { name: 'Disconnect Telegram' }).click()
+  await expect(connect).toBeVisible()
   expect(errors).toEqual([])
 })
 

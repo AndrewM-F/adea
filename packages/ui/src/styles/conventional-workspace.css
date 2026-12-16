@@ -789,17 +789,17 @@
 }
 .conventional-agent-grid [data-agent-corner] {
   position: absolute;
-  top: 0.75rem;
+  top: calc(var(--spacing) * 4);
   z-index: 1;
 }
 .conventional-agent-grid [data-agent-corner='start'] {
-  left: 0.75rem;
+  left: calc(var(--spacing) * 4);
 }
 .conventional-agent-grid [data-agent-corner='end'] {
-  right: 0.75rem;
+  right: calc(var(--spacing) * 4);
 }
 .conventional-agent-grid [data-agent-logo] {
-  margin-top: 0.5rem;
+  margin-top: calc(var(--spacing) * 6);
 }
 .conventional-agent-grid [data-agent-logo]::before {
   position: absolute;

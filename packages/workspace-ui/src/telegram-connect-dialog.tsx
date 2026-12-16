@@ -4,7 +4,7 @@ import type {
   MessagingConnectionsService,
 } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -12,6 +12,8 @@ import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+
+import { ServiceMark } from './service-mark'
 
 const activityLabels: Record<MessagingActivity, string> = {
   waiting_for_pairing: 'Waiting for you to open the pairing link in Telegram.',
@@ -40,26 +42,32 @@ function problem(cause: unknown) {
     case 'binding_conflict':
       return 'This agent or bot is already paired, or all connection slots are in use.'
     case 'messaging_host_unsupported':
-      return 'This machine’s Pi host does not support Telegram messaging.'
+      return 'Octy’s Pi host on this computer does not support Telegram yet.'
     default:
       return 'The messaging connection could not be updated.'
   }
 }
 
-export function AgentMessagingConnections(
+/**
+ * Settings › Connections › Messaging › Telegram: links one of the workspace's own Agents to a
+ * Telegram bot the person makes in BotFather, so they can message that Agent from a private chat.
+ * The Agent choice shows only when there is more than one; the lead comes first and is the default.
+ */
+export function TelegramConnectDialog(
   props: Readonly<{
     agents: readonly AgentSummary[]
     service: MessagingConnectionsService
     onClose: () => void
   }>
 ) {
-  const [agentId, setAgentId] = createSignal(props.agents[0]?.id ?? '')
+  // The first Agent (the lead) is only the starting choice; the picker owns it after that.
+  const [agentId, setAgentId] = createSignal(untrack(() => props.agents[0]?.id ?? ''))
   const [pairingLink, setPairingLink] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [state, setState] = createSignal<MessagingConnections>()
   const [loadFailed, setLoadFailed] = createSignal(false)
-  createNoticeToast(() => loadFailed() && 'Messaging connections could not be loaded.', {
+  createNoticeToast(() => loadFailed() && 'Telegram connections could not be loaded.', {
     key: 'messaging-connections-load',
   })
   createNoticeToast(error, { key: 'messaging-connections-error' })
@@ -99,31 +107,34 @@ export function AgentMessagingConnections(
     }
   }
 
+  const agentName = () => props.agents.find((agent) => agent.id === agentId())?.name ?? 'your Agent'
+
   return (
     <ModalDialog
       open
       onClose={props.onClose}
-      title="Messaging connections"
-      description="Connect an agent to a private Telegram chat."
+      title="Connect Telegram"
+      description={`Message ${agentName()} from a private Telegram chat.`}
       class="max-w-lg"
       size="fit"
     >
       <div class="flex flex-col gap-4">
-        <FormField label="Agent">
-          <NativeSelect
-            value={agentId()}
-            disabled={busy()}
-            onChange={(event) => {
-              setPairingLink(undefined)
-              setError(undefined)
-              setState(undefined)
-              setAgentId(event.currentTarget.value)
-              void refetch()
-            }}
-            options={props.agents.map((agent) => ({ value: agent.id, label: agent.name }))}
-          />
-        </FormField>
-        <p>Slack and Discord are unavailable.</p>
+        <Show when={props.agents.length > 1}>
+          <FormField label="Agent">
+            <NativeSelect
+              value={agentId()}
+              disabled={busy()}
+              onChange={(event) => {
+                setPairingLink(undefined)
+                setError(undefined)
+                setState(undefined)
+                setAgentId(event.currentTarget.value)
+                void refetch()
+              }}
+              options={props.agents.map((agent) => ({ value: agent.id, label: agent.name }))}
+            />
+          </FormField>
+        </Show>
         <Show when={!loadFailed() && state()} keyed>
           {(latest) => (
             <Show
@@ -131,10 +142,15 @@ export function AgentMessagingConnections(
               fallback={
                 <Show
                   when={latest.telegramAvailable}
-                  fallback={<p>Telegram needs a compatible Pi host running on this Mac.</p>}
+                  fallback={
+                    <p role="status" class="text-sm text-muted-foreground">
+                      Telegram needs Octy’s Pi host running on this computer. Turn it on in Machines
+                      › Octy, then come back here.
+                    </p>
+                  }
                 >
                   <form
-                    class="flex flex-col gap-3"
+                    class="flex flex-col gap-4"
                     onSubmit={(event) => {
                       event.preventDefault()
                       const form = event.currentTarget
@@ -147,24 +163,36 @@ export function AgentMessagingConnections(
                         )
                     }}
                   >
-                    <p>
-                      Create a bot in BotFather and disable group joining. Telegram receives your
-                      private messages and the agent’s plain-text replies. This connection keeps its
-                      own conversation and omits private Adea history. Keep Adea running on this Mac
-                      for replies. Attachments are ignored.
-                    </p>
+                    <ol data-telegram-steps class="flex list-decimal flex-col gap-2 ps-5 text-sm">
+                      <li>
+                        In Telegram, open <strong>@BotFather</strong> and send <code>/newbot</code>.
+                        Pick a name and a username for the bot.
+                      </li>
+                      <li>
+                        Send <code>/setjoingroups</code>, choose the bot, then choose{' '}
+                        <strong>Disable</strong> so it stays private.
+                      </li>
+                      <li>Paste the token BotFather sent you here.</li>
+                    </ol>
                     <FormField label="BotFather API token">
                       <Input
                         type="password"
                         name="token"
                         autocomplete="off"
+                        placeholder="123456789:AA…"
                         required
                         maxlength={100}
                       />
                     </FormField>
-                    <Button type="submit" disabled={busy()}>
-                      Connect Telegram
-                    </Button>
+                    <p class="text-sm text-muted-foreground">
+                      Telegram sees your messages and the Agent’s plain-text replies, nothing else
+                      from Adea. Keep Adea running on this computer for replies.
+                    </p>
+                    <div class="flex justify-end">
+                      <Button type="submit" disabled={busy()}>
+                        Connect Telegram
+                      </Button>
+                    </div>
                   </form>
                 </Show>
               }
@@ -172,16 +200,19 @@ export function AgentMessagingConnections(
               <For each={latest.bindings}>
                 {(row) => (
                   <section class="flex flex-col gap-3">
-                    <p>Telegram @{row.username}</p>
-                    <p aria-live="polite">
+                    <div class="flex items-center gap-3">
+                      <ServiceMark serviceId="telegram" name="Telegram" />
+                      <span class="text-sm font-medium">@{row.username}</span>
+                    </div>
+                    <p aria-live="polite" class="text-sm text-muted-foreground">
                       {row.activity ? activityLabels[row.activity] : 'Checking the connection…'}
                     </p>
                     <Show when={!row.paired && pairingLink()}>
                       {(link) => (
                         <div class="flex flex-col gap-2">
-                          <p>
-                            Open the link with the Telegram account you want to authorize, then tap
-                            Start. The link expires in 10 minutes.
+                          <p class="text-sm">
+                            Open the link with the Telegram account you want to use, then tap Start.
+                            The link expires in 10 minutes.
                           </p>
                           <Button as="a" href={link()} target="_blank" rel="noopener noreferrer">
                             Pair in Telegram
@@ -189,7 +220,7 @@ export function AgentMessagingConnections(
                         </div>
                       )}
                     </Show>
-                    <div class="flex flex-wrap gap-2">
+                    <div class="flex flex-wrap justify-end gap-2">
                       <Button
                         type="button"
                         variant="outline"
