@@ -131,8 +131,9 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
     ])
   return projection(
     'compose',
-    'Start a conversation',
-    'Tell your agent what you would like to do.',
+    // Agent view's new conversation: one question over the composer, no explainer under it.
+    'What should we work on?',
+    '',
     [action('start', 'Start conversation')]
   )
 }

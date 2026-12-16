@@ -30,7 +30,7 @@ test('ignores a deferred onboarding callback after the rendered scope is dispose
     )
     .toBe(true)
   expect(pageErrors).toEqual([])
-  await expect(page.getByRole('heading', { name: 'Start a conversation' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
   await page.getByLabel('Your first message').fill('old scope prompt')
   await page.getByRole('button', { name: 'Start conversation' }).click()
 
@@ -38,7 +38,7 @@ test('ignores a deferred onboarding callback after the rendered scope is dispose
   await expect(page.getByTestId('disposed-fallback')).toBeVisible()
   expect(await page.evaluate(() => window.desktopFirstRunChatHarness.resolveOldCreate())).toBe(true)
   await page.evaluate(() => window.desktopFirstRunChatHarness.restoreNextScope())
-  await expect(page.getByRole('heading', { name: 'Start a conversation' })).toBeVisible({
+  await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible({
     timeout: 30_000,
   })
 

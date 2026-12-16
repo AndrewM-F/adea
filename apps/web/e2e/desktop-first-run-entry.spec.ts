@@ -34,7 +34,7 @@ test('direct first-run composer opens while the lead route is broken and never c
   page,
 }) => {
   const errors = await mount(page, 'ready')
-  await expect(page.getByRole('heading', { name: 'Start a conversation' })).toBeVisible({
+  await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible({
     timeout: 30_000,
   })
   await page.getByLabel('Your first message').fill('a direct session')
