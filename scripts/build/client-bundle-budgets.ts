@@ -642,18 +642,34 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // shared table, collapsible and code-block chunks they reach load only when a dialog opens; Chat
 // grows 434 raw / 775 gzip and startup 469 / 167, inside their caps. The total caps grow by
 // exactly those deltas, so the headroom stays what it was.
+//
+// Re-measured Dec 16 2026 for session sleep and groups (adea#394, #397), Source Control review
+// notes and change attribution (adea#395, #405), and repository project actions and
+// multi-repository task folders (adea#396, #401), merged together onto main a0a0bef with a plain
+// `vite build --config vite.desktop.config.ts`:
+//   total      8,488,471 raw / 2,869,294 gzip / 689 files (+116,463 / +39,792 over the caps)
+//   Dev View shell 510,941 / 188,254 (+1,741 / +2,054); Dev utility panes 613,400 / 217,642
+//   (+100,600 / +36,742, raw re-measured onto main 90b0f96); Dev terminal gzip 356,129 (+1,129);
+//   Dev editor gzip 313,946 (+646)
+// The session-groups model and sleep preference ride in the Dev shell; the wake notice, sleep
+// actions, review send dialog and attribution evidence (the strict session-history and event
+// decoders) load lazily with the utility panes; the Project actions palette and Task folders
+// dialog are lazy chunks of their own. The figures include main's own growth since the caps were
+// last set (paired sandbox restart, file save and Git index in the Dev shell; the external agent
+// connections on the Agents page). Startup and every
+// other view stay inside their caps. These caps are set to exactly the measured values.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_372_008, gzipBytes: 2_829_502, fileCount: 692 },
+  total: { rawBytes: 8_488_471, gzipBytes: 2_869_294, fileCount: 692 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
-    devShell: { rawBytes: 509_200, gzipBytes: 186_200 },
-    devUtilityPanes: { rawBytes: 512_800, gzipBytes: 180_900 },
+    devShell: { rawBytes: 510_941, gzipBytes: 188_254 },
+    devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_127_000, gzipBytes: 355_000 },
-    devEditor: { rawBytes: 897_000, gzipBytes: 313_300 },
+    devTerminal: { rawBytes: 1_127_000, gzipBytes: 356_129 },
+    devEditor: { rawBytes: 897_000, gzipBytes: 313_946 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }
@@ -1170,8 +1186,20 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
   const editorStatic = staticClosure([codeEditor, editorMirror, fileStream], chunksByFile)
   if (editorGrammarRoots.some(({ file }) => editorStatic.has(file) || startupFiles.has(file)))
     throw new Error('Editor language grammars must not load with startup or initial editor code')
+  // A save records device-local change-attribution evidence (#405). The attribution model loads
+  // only when a save lands, so it is one expected on-demand edge of the editor deck.
+  const saveAttribution = dynamicChunkTargets([codeEditor.file], chunksByFile).filter(
+    ({ renderedModules }) =>
+      renderedModules?.some((id) => id.endsWith('/source-control/attribution-model.ts'))
+  )
+  if (saveAttribution.length > 1) throw new Error('Expected one on-demand save attribution chunk')
+  if (saveAttribution.some(({ file }) => editorStatic.has(file) || startupFiles.has(file)))
+    throw new Error('Save attribution must not load with startup or initial editor code')
   const editorExpected = new Map([
-    [codeEditor.file, [editorMirror.file, fileStream.file]],
+    [
+      codeEditor.file,
+      [editorMirror.file, fileStream.file, ...saveAttribution.map(({ file }) => file)],
+    ],
     [editorMirror.file, editorGrammarRoots.map(({ file }) => file)],
   ])
   expectFileIconRenderer(editorStatic, editorExpected, chunksByFile)

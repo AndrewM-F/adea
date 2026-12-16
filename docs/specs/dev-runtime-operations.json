@@ -36,6 +36,42 @@
     }
   },
   "operations": {
+    "dev.action.approve": {
+      "capabilities": ["dev.worktree.manage"],
+      "resource": "worktree:required",
+      "body": "{ worktreeId: string; manifestDigest: sha256; actionIds: string[]<=32; worktreeSetup?: boolean }",
+      "reply": "ProjectActionSet"
+    },
+    "dev.action.cancel": {
+      "capabilities": ["dev.worktree.manage"],
+      "resource": "worktree:required",
+      "body": "{ worktreeId: string; runId: string(1..256) }",
+      "reply": "ProjectActionRun"
+    },
+    "dev.action.configure": {
+      "capabilities": ["dev.worktree.manage"],
+      "resource": "worktree:required",
+      "body": "{ worktreeId: string; defaultActionIds: string[]<=5; disabledActionIds: string[]<=32; worktreeSetup: 'repository'|'off' }",
+      "reply": "ProjectActionSet"
+    },
+    "dev.action.list": {
+      "capabilities": ["dev.worktree.read"],
+      "resource": "worktree:required",
+      "body": "{ worktreeId: string }",
+      "reply": "ProjectActionSet"
+    },
+    "dev.action.run": {
+      "capabilities": ["dev.worktree.manage"],
+      "resource": "worktree:required",
+      "body": "{ worktreeId: string; actionId: string(1..64); actionDigest: sha256 }",
+      "reply": "ProjectActionRun"
+    },
+    "dev.action.runs": {
+      "capabilities": ["dev.worktree.read"],
+      "resource": "worktree:required",
+      "body": "{ worktreeId: string }",
+      "reply": "ProjectActionRun[]<=20"
+    },
     "dev.browser.annotate": {
       "capabilities": ["dev.browser.control"],
       "resource": "browser_lane:required",
@@ -1813,6 +1849,12 @@
       "body": "{ runtimeSessionId: string(1..256); expectedGeneration: integer(0..9007199254740990); checkpointEventId: string(1..256) }",
       "reply": "CheckpointRestoreOutcome"
     },
+    "dev.session.sleep": {
+      "capabilities": ["dev.session.manage"],
+      "resource": "runtime_session:required",
+      "body": "{ runtimeSessionId: string; expectedGeneration: integer; harnessRunId: string(1..256); expectedRunVersion: integer; reason: 'idle'|'manual'; idleAfterMs?: integer(60000..86400000) }",
+      "reply": "RuntimeSession"
+    },
     "dev.session.resumeHarness": {
       "capabilities": ["dev.session.manage"],
       "resource": "runtime_session:required",
@@ -1830,6 +1872,30 @@
       "resource": "runtime_session:required",
       "body": "{ runtimeSessionId: string; expectedGeneration: integer }",
       "reply": "ArchiveRecord"
+    },
+    "dev.session.wake": {
+      "capabilities": ["dev.session.manage"],
+      "resource": "runtime_session:required",
+      "body": "{ runtimeSessionId: string; expectedGeneration: integer; fresh?: boolean }",
+      "reply": "HarnessRun"
+    },
+    "dev.sessionGroup.list": {
+      "capabilities": ["dev.session.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "Page<SessionGroup>"
+    },
+    "dev.sessionGroup.put": {
+      "capabilities": ["dev.session.manage"],
+      "resource": null,
+      "body": "{ groupId?: string(1..64); expectedVersion?: integer; name: string(1..80); objective?: string(0..500); taskId?: string(1..256); pinned: boolean; order: integer(0..10000); members: SessionGroupMember[]<=200 }",
+      "reply": "SessionGroup"
+    },
+    "dev.sessionGroup.delete": {
+      "capabilities": ["dev.session.manage"],
+      "resource": null,
+      "body": "{ groupId: string(1..64); expectedVersion: integer }",
+      "reply": "SessionGroup"
     },
     "dev.skills.installed": {
       "capabilities": ["dev.harness.read"],
@@ -1896,6 +1962,48 @@
       "resource": null,
       "body": "{ pairId?: string(1..64); projectId?: string(1..64); machineId?: string(1..64); remoteProjectId?: string(1..64); mode: 'off'|'git'|'files' }",
       "reply": "FolderSyncPair"
+    },
+    "dev.taskFolder.archive": {
+      "capabilities": ["dev.worktree.manage"],
+      "resource": null,
+      "body": "{ taskFolderId: string; expectedVersion: integer }",
+      "reply": "TaskFolder"
+    },
+    "dev.taskFolder.create": {
+      "capabilities": ["dev.repo.read", "dev.worktree.manage"],
+      "resource": null,
+      "body": "{ projectId: string; taskName: string(1..80); branchName?: string(1..200); members: TaskFolderMemberRequest[]<=16; planDigest: sha256 }",
+      "reply": "TaskFolder"
+    },
+    "dev.taskFolder.list": {
+      "capabilities": ["dev.worktree.read"],
+      "resource": null,
+      "body": "{ projectId?: string }",
+      "reply": "TaskFolderList"
+    },
+    "dev.taskFolder.plan": {
+      "capabilities": ["dev.repo.read", "dev.worktree.read"],
+      "resource": null,
+      "body": "{ projectId: string; taskName: string(1..80); branchName?: string(1..200); members: TaskFolderMemberRequest[]<=16 }",
+      "reply": "TaskFolderPlan"
+    },
+    "dev.taskFolder.remove": {
+      "capabilities": ["dev.cleanup.approve", "dev.worktree.manage"],
+      "resource": null,
+      "body": "{ taskFolderId: string; planDigest: sha256 }",
+      "reply": "TaskFolder"
+    },
+    "dev.taskFolder.removePreview": {
+      "capabilities": ["dev.cleanup.approve", "dev.worktree.manage"],
+      "resource": null,
+      "body": "{ taskFolderId: string; expectedVersion: integer }",
+      "reply": "TaskFolderRemovePlan"
+    },
+    "dev.taskFolder.review": {
+      "capabilities": ["dev.git.read", "dev.worktree.read"],
+      "resource": null,
+      "body": "{ taskFolderId: string }",
+      "reply": "TaskFolderReview"
     },
     "dev.terminal.attach": {
       "capabilities": ["dev.terminal.attach"],

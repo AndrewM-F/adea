@@ -63,6 +63,8 @@ export type DevShortcutActions = {
   renameSession(): void
   /** Opens the sidebar's Files section, or minimizes it to its bar. */
   toggleFiles?(): void
+  /** The selected worktree's repository-defined actions (adea#396). */
+  projectActions?(): void
   /** Opens the sidebar's Files section on Git. */
   showGit?(): void
 }
@@ -257,6 +259,7 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
     ]),
     bind('dev.files-toggle', () => actions.toggleFiles?.()),
     bind('dev.git-show', () => actions.showGit?.()),
+    bind('dev.project-actions', () => actions.projectActions?.()),
     move('dev.pane-move-right', 1, 'row'),
     move('dev.pane-move-left', -1, 'row'),
     move('dev.pane-move-down', 1, 'column'),

@@ -226,6 +226,9 @@ const DevNameDialog = lazy(() =>
   import('./sidebar/dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
 )
 // Shown only when this computer's keyring cannot be used (Linux), so its copy loads then (adea#364).
+const SessionWakeNotice = lazy(() =>
+  import('./sleep/session-wake-notice').then((module) => ({ default: module.SessionWakeNotice }))
+)
 const KeyringNotice = lazy(() =>
   import('./keyring-notice').then((module) => ({ default: module.KeyringNotice }))
 )
@@ -1131,6 +1134,90 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const selectedSessionWorktreeId = createMemo(
     () => selectedSessionRecord()?.worktreeId || undefined
   )
+
+  // ─── Session sleep (adea#394) ─────────────────────────────────────────────
+  // Opening a sleeping session wakes it: its agent reopens the same conversation in a new
+  // terminal, shown in the agent's pane. Only a selection does that, once: a session put to sleep
+  // while on screen, and one whose last wake failed, wait for the person (the notice's buttons).
+  const findSessionRecord = (sessionId: string) => {
+    for (const project of projects())
+      for (const session of project.sessions) if (session.id === sessionId) return session
+    return undefined
+  }
+  const [wakingSession, setWakingSession] = createCurrentSignal<string | undefined>(undefined)
+  const [wakeError, setWakeError] = createCurrentSignal<
+    Readonly<{ sessionId: string; message: string }> | undefined
+  >(undefined)
+  const wakeSessionNow = async (runtimeSessionId: string, fresh = false) => {
+    const scope = activeScope()
+    const record = findSessionRecord(runtimeSessionId)
+    if (!scope || !record?.sleep || wakingSession() === runtimeSessionId) return
+    setWakingSession(runtimeSessionId)
+    setWakeError(undefined)
+    const { wakeSession } = await import('./sleep/sleep-actions')
+    const result = await wakeSession(
+      props.runtime,
+      scope,
+      {
+        id: runtimeSessionId,
+        ...(record.generation !== undefined ? { generation: record.generation } : {}),
+      },
+      fresh
+    )
+    await loadProjection()
+    setWakingSession(undefined)
+    if (!result.ok) {
+      setWakeError({ sessionId: runtimeSessionId, message: result.message })
+      setAnnouncement(`The agent could not reopen its conversation: ${result.message}`)
+      return
+    }
+    if (result.value.terminalId) showAgentTerminal(runtimeSessionId, result.value.terminalId)
+    setAnnouncement(fresh ? 'New conversation started' : 'Agent resumed')
+  }
+  /** The selected session's sleep, as its notice shows it. */
+  const selectedWakeState = createMemo(() => {
+    const sessionId = selectedSession()
+    if (!sessionId) return undefined
+    if (wakingSession() === sessionId) return { kind: 'waking' as const }
+    const record = findSessionRecord(sessionId)
+    if (!record?.sleep) return undefined
+    const error = wakeError()
+    if (error?.sessionId === sessionId) return { kind: 'failed' as const, message: error.message }
+    if (record.sleep.wakeFailure)
+      return { kind: 'failed' as const, message: record.sleep.wakeFailure.message }
+    return { kind: 'asleep' as const }
+  })
+  let wakeOnShow: string | undefined
+  createEffect(selectedSession, (sessionId) => {
+    wakeOnShow = sessionId || undefined
+  })
+  createEffect(
+    () => {
+      const sessionId = selectedSession()
+      const record = sessionId ? findSessionRecord(sessionId) : undefined
+      return record
+        ? `${record.id}|${record.sleep ? 'asleep' : 'awake'}|${record.sleep?.wakeFailure ? 'failed' : ''}`
+        : undefined
+    },
+    (key) => {
+      if (!key) return
+      const [sessionId, sleep, failed] = key.split('|')
+      if (wakeOnShow !== sessionId) return
+      wakeOnShow = undefined
+      if (sleep === 'asleep' && !failed && !fixtureMode()) void wakeSessionNow(sessionId!)
+    }
+  )
+  /** Wake from the sidebar's menu: the session is opened, and opening it wakes it. */
+  const wakeFromSidebar = (runtimeSessionId: string) => {
+    if (selectedSession() === runtimeSessionId) {
+      void wakeSessionNow(runtimeSessionId)
+      return
+    }
+    const project = projects().find((candidate) =>
+      candidate.sessions.some((session) => session.id === runtimeSessionId)
+    )
+    if (project) selectSession(project.id, runtimeSessionId)
+  }
   // Re-read the selected session's context whenever its binding, the runtime or the scope
   // changes; a switch aborts the read in flight and clears the previous session's context first.
   let contextBinding: string | undefined
@@ -1287,6 +1374,36 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       previous?.projectName === next?.projectName &&
       previous?.branch === next?.branch,
   })
+  // The selected project's sessions: Source Control keeps those on its worktree
+  // as the sessions a review of that worktree's diff can go to (#395).
+  const reviewSessions = createMemo(
+    () => {
+      const current = selection()
+      const projectId = current.status === 'empty' ? undefined : current.projectId
+      const project = projectId ? projects().find((entry) => entry.id === projectId) : undefined
+      return (project?.sessions ?? []).map((session) => ({
+        id: session.id,
+        title: session.title,
+        state: session.state,
+        ...(session.generation !== undefined ? { generation: session.generation } : {}),
+        ...(session.worktreeId ? { worktreeId: session.worktreeId } : {}),
+      }))
+    },
+    {
+      equals: (previous, next) =>
+        previous.length === next.length &&
+        previous.every((entry, index) => {
+          const other = next[index]!
+          return (
+            entry.id === other.id &&
+            entry.title === other.title &&
+            entry.state === other.state &&
+            entry.generation === other.generation &&
+            entry.worktreeId === other.worktreeId
+          )
+        }),
+    }
+  )
   const selectedCanonicalBinding = (): CanonicalRuntimeBinding | undefined => {
     const current = selection()
     const scope = activeScope()
@@ -2310,6 +2427,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           setAnnouncement('Pane moved')
         },
         newWorktree: () => openNewWorktree?.(),
+        projectActions: () => openProjectActions?.(),
         // ⌘T (`dev.new-terminal`) is the tab bar's +: a new session tab with the default harness
         // running in its first terminal, as ⌘N (New session) also does. ⌘D is the split.
         newTerminal: () => {
@@ -2526,6 +2644,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   let openAddProjectPanel: ((machine?: string) => void) | undefined
   /** Registered by the sidebar: ⌘⇧N opens its New worktree popover (no-op with worktrees off). */
   let openNewWorktree: (() => void) | undefined
+  /** Registered by the sidebar: the selected worktree's Project actions palette (adea#396). */
+  let openProjectActions: (() => void) | undefined
   const addProjectFromEmptyState = () => openAddProjectPanel?.()
   let openNewSessionPanel: ((projectId: string) => void) | undefined
   /** The horizontal layout's session tabs, registered by the sidebar that owns them. */
@@ -3507,6 +3627,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       recentPaths={recentFiles().get(filesWorktreeId() ?? '') ?? []}
                       registerQuickOpen={registerQuickOpen}
                       onAddToAgent={addPathToAgent}
+                      reviewSessions={browseCheckoutId() ? undefined : reviewSessions()}
+                      onOpenSession={(sessionId) => {
+                        const current = selection()
+                        if (current.status !== 'empty') selectSession(current.projectId, sessionId)
+                      }}
                     />
                   }
                 >
@@ -3805,6 +3930,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             })
           }}
           onBindingsChanged={() => loadProjection()}
+          {...(fixtureMode() ? {} : { onWakeSession: wakeFromSidebar })}
           onSelectedLeafChange={setSelectedBreadcrumb}
           announce={setAnnouncement}
           registerAddProject={(open) => {
@@ -3812,6 +3938,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           }}
           registerNewWorktree={(open) => {
             openNewWorktree = open
+          }}
+          registerProjectActions={(open) => {
+            openProjectActions = open
           }}
           registerNewSession={(open) => {
             openNewSessionPanel = open
@@ -3846,6 +3975,17 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               {(problem) => (
                 <Loading fallback={null}>
                   <KeyringNotice problem={problem} />
+                </Loading>
+              )}
+            </Show>
+            <Show when={selectedWakeState()}>
+              {(state) => (
+                <Loading fallback={null}>
+                  <SessionWakeNotice
+                    state={state()}
+                    onWake={() => void wakeSessionNow(selectedSession())}
+                    onStartFresh={() => void wakeSessionNow(selectedSession(), true)}
+                  />
                 </Loading>
               )}
             </Show>

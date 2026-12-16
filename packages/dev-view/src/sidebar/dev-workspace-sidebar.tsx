@@ -126,6 +126,21 @@ import type { TaskLifecycleState, WorkspaceAccent } from '@adea-ai/types'
 import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
 import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
+import { isSleepCandidate, planIdleSleep, sleepCandidateFor } from '../sleep/sleep-planner'
+import { sessionSleepMinutes } from '../sleep/sleep-preference'
+import type { SessionGroup, SessionGroupMember } from '@adea-ai/types/dev-runtime'
+import type { SessionGroupFields } from '../groups/session-groups-client'
+import {
+  memberFor,
+  memberKey,
+  memberPeerMachine,
+  reorderedGroups,
+  sessionGroupViews,
+  withMember,
+  withoutMember,
+  type GroupMemberRow,
+  type GroupMemberView,
+} from '../groups/session-groups-model'
 import { DevSessionTabs, type DevSessionTab, type DevSessionTabPane } from './session-tabs'
 import { createTabOrder } from './tab-order'
 import { ExecutionModeMark, type ExecutionModeDescription } from '../execution-mode'
@@ -193,10 +208,29 @@ const DevProjectSettingsDialog = lazy(() =>
 const AddFolderDialog = lazy(() =>
   import('./add-folder-dialog').then((module) => ({ default: module.AddFolderDialog }))
 )
+const ProjectActionsDialog = lazy(() =>
+  import('../project-actions/project-actions-dialog').then((module) => ({
+    default: module.ProjectActionsDialog,
+  }))
+)
+const TaskFoldersDialog = lazy(() =>
+  import('../task-folders/task-folders-dialog').then((module) => ({
+    default: module.TaskFoldersDialog,
+  }))
+)
 const GitButlerConsentCard = lazy(() =>
   import('../gitbutler/consent-card').then((module) => ({ default: module.GitButlerConsentCard }))
 )
 const loadActions = () => import('./dev-nav-actions')
+const loadSleepActions = () => import('../sleep/sleep-actions')
+const loadGroupsClient = () => import('../groups/session-groups-client')
+const SessionGroupsSection = lazy(() =>
+  import('../groups/session-groups-section').then((module) => ({
+    default: module.SessionGroupsSection,
+  }))
+)
+/** The Add to group submenu's last entry: a new group named in a dialog, holding the session. */
+const NEW_GROUP_CHOICE = 'new-group'
 const loadSelectedTerminal = () => import('../terminal/selected-terminal')
 /** How long a project's worktree preparation ask stands before selecting it asks again. */
 const PREPARE_AGAIN_MS = 60_000
@@ -368,6 +402,11 @@ export type DevWorkspaceSidebarProps = Readonly<{
   onSelectPeer?: (target: DevNavPeerTarget | undefined) => void
   /** The register changed (import, unbind, new session): reload the projection. */
   onBindingsChanged: () => void | Promise<void>
+  /**
+   * Wakes a sleeping session (adea#394): the session's agent reopens its conversation, and the
+   * session is shown. Absent where sessions cannot sleep.
+   */
+  onWakeSession?: (runtimeSessionId: string) => void
   /** The selected leaf's project and checked-out branch, for the top bar. */
   onSelectedLeafChange?: (
     leaf: Readonly<{ projectId: string; projectName: string; branch?: string }> | undefined
@@ -388,6 +427,9 @@ export type DevWorkspaceSidebarProps = Readonly<{
    * project while worktrees are on, and does nothing while they are off.
    */
   registerNewWorktree?: (open: () => void) => void
+  /** Registers the Project actions shortcut: the selected worktree's (or project checkout's)
+   *  repository-defined actions (adea#396). */
+  registerProjectActions?: (open: () => void) => void
   /** Registers an opener so a project's empty center can start its "New session". */
   registerNewSession?: (open: (projectId: string) => void) => void
   /**
@@ -425,6 +467,9 @@ export type DevSessionTabsApi = Readonly<{
 }>
 
 type DialogState =
+  /** Name a new session group (with the session it was made from), or rename one (adea#397). */
+  | Readonly<{ kind: 'group-name'; group?: SessionGroup; member?: SessionGroupMember }>
+  | Readonly<{ kind: 'group-delete'; group: SessionGroup }>
   | Readonly<{
       kind: 'new-worktree'
       project: NavProject
@@ -1092,23 +1137,269 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     })
   )
 
+  // ─── Session groups (adea#397) ───────────────────────────────────────────
+  const [sessionGroups, setSessionGroups] = createSignal<readonly SessionGroup[]>([])
+  const [collapsedGroups, setCollapsedGroups] = createSignal<ReadonlySet<string>>(new Set())
+  /** Every row the tree lists now, by id, with its project: what a group member resolves to. */
+  const listedLeaves = createMemo(() => {
+    const rows = new Map<string, { leaf: NavLeaf; project: NavProject }>()
+    for (const workspace of navTree().workspaces)
+      for (const project of workspace.projects ?? [])
+        for (const leaf of project.leaves) rows.set(leaf.id, { leaf, project })
+    return rows
+  })
+  /** The member a row stands for: its one session, here or on a paired machine. */
+  const memberOfLeaf = (leafId: string): SessionGroupMember | undefined => {
+    const peer = source().peerTargets.get(leafId)
+    if (peer) return memberFor(peer.session.id, peer.machineId)
+    const sessions = source().targets.get(leafId)?.sessions ?? []
+    return sessions.length === 1 ? memberFor(sessions[0]!.id) : undefined
+  }
+  const memberRow = (member: SessionGroupMember): GroupMemberRow | undefined => {
+    const machine = memberPeerMachine(member)
+    const leafId =
+      machine !== undefined
+        ? peerSessionLeafId(machine, member.runtimeSessionId)
+        : member.hostId === undefined
+          ? leafIdForSession(source(), member.runtimeSessionId)
+          : undefined
+    const row = leafId ? listedLeaves().get(leafId) : undefined
+    if (!row) return undefined
+    return {
+      leafId: row.leaf.id,
+      projectId: row.project.id,
+      label: leafLabel(row.leaf, row.project),
+      projectName: row.project.name,
+      status: row.leaf.status,
+      ...(row.leaf.needsYouSeen ? { needsYouSeen: true } : {}),
+    }
+  }
+  const groupViews = createMemo(() => sessionGroupViews(sessionGroups(), memberRow))
+  /** Add to group: the groups a row's session is not in yet, then New group. */
+  const groupItems = (leafId: string): NavMenuItem[] => {
+    if (!production()) return []
+    const member = memberOfLeaf(leafId)
+    if (!member) return []
+    const key = memberKey(member)
+    const open = sessionGroups().filter(
+      (group) => !group.members.some((entry) => memberKey(entry) === key)
+    )
+    return [
+      {
+        id: 'add-to-group',
+        label: 'Add to group',
+        choices: [
+          ...open.map((group) => ({ value: group.id, label: group.name })),
+          { value: NEW_GROUP_CHOICE, label: 'New group…' },
+        ],
+      },
+    ]
+  }
+  /** Saves a group's new fields over the version this window read; a conflict reads them again. */
+  const saveGroup = async (
+    group: SessionGroup | undefined,
+    change: (fields: SessionGroupFields) => SessionGroupFields,
+    done?: string
+  ): Promise<string | undefined> => {
+    const scope = props.scope
+    if (!scope) return 'Dev Runtime is unavailable.'
+    const client = await loadGroupsClient()
+    const base = group
+      ? client.fieldsOf(group)
+      : { name: '', pinned: false, order: sessionGroups().length, members: [] }
+    const result = await client.saveSessionGroup(props.runtime, scope, change(base), group)
+    const fresh = await client.listSessionGroups(props.runtime, scope)
+    if (fresh) setSessionGroups(fresh)
+    if (!result.ok)
+      return result.code === 'stale_version'
+        ? 'The group changed in another window. Its latest version is shown; try again.'
+        : result.message
+    if (done) props.announce(done)
+    return undefined
+  }
+  const addLeafToGroup = (leaf: NavLeaf, choice: string | undefined) => {
+    const member = memberOfLeaf(leaf.id)
+    if (!member || !choice) return
+    if (choice === NEW_GROUP_CHOICE) {
+      setDialog({ kind: 'group-name', member })
+      return
+    }
+    const group = sessionGroups().find((candidate) => candidate.id === choice)
+    if (!group) return
+    void saveGroup(
+      group,
+      (fields) => ({ ...fields, members: withMember(fields.members, member) }),
+      `Added to ${group.name}.`
+    ).then((error) => error && fail(error))
+  }
+  const moveGroup = (group: SessionGroup, direction: -1 | 1) => {
+    const changes = reorderedGroups(sessionGroups(), group.id, direction)
+    if (changes.size === 0) return
+    void (async () => {
+      for (const [groupId, order] of changes) {
+        const current = sessionGroups().find((candidate) => candidate.id === groupId)
+        if (!current) continue
+        const error = await saveGroup(current, (fields) => ({ ...fields, order }))
+        if (error) {
+          fail(error)
+          return
+        }
+      }
+      props.announce(`${group.name} moved ${direction < 0 ? 'up' : 'down'}.`)
+    })()
+  }
+  const selectGroupMember = (member: GroupMemberView, closeSheet: () => void) => {
+    const row = listedLeaves().get(member.leafId)
+    if (row) selectLeaf(row.leaf, row.project, closeSheet)
+  }
+  const groupsSection = (tooltips: boolean, closeSheet: () => void) => (
+    <Loading fallback={null}>
+      <SessionGroupsSection
+        views={groupViews()}
+        selectedLeafId={selectedLeafId()}
+        collapsedIds={collapsedGroups()}
+        tooltips={tooltips}
+        onToggle={(groupId) =>
+          setCollapsedGroups((current) => {
+            const next = new Set(current)
+            if (!next.delete(groupId)) next.add(groupId)
+            return next
+          })
+        }
+        onSelectMember={(member) => selectGroupMember(member, closeSheet)}
+        onNewGroup={() => setDialog({ kind: 'group-name' })}
+        onRename={(group) => setDialog({ kind: 'group-name', group })}
+        onTogglePin={(group) =>
+          void saveGroup(
+            group,
+            (fields) => ({ ...fields, pinned: !group.pinned }),
+            `${group.name} ${group.pinned ? 'unpinned' : 'pinned'}.`
+          ).then((error) => error && fail(error))
+        }
+        onMove={moveGroup}
+        onDelete={(group) => setDialog({ kind: 'group-delete', group })}
+        onRemoveMember={(group, member) =>
+          void saveGroup(
+            group,
+            (fields) => ({ ...fields, members: withoutMember(fields.members, member.member) }),
+            `${member.label} removed from ${group.name}. The session is unchanged.`
+          ).then((error) => error && fail(error))
+        }
+      />
+    </Loading>
+  )
+
+  /**
+   * Idle sleep (adea#394), off unless the person chose a timeout in Settings: on each run read,
+   * the sessions not on screen whose agent finished in a terminal are asked to sleep, a few at a
+   * time. The host rechecks each one (the idle time, typing, viewers elsewhere, a turn that started
+   * since) and refuses anything that moved, so a refusal here is expected and said nowhere.
+   */
+  const sleepRequests = new Set<string>()
+  const sleepIdleSessions = async (scope: Scope, current: readonly DevNavRun[]) => {
+    const minutes = sessionSleepMinutes()
+    if (minutes === 0) return
+    const planned = planIdleSleep({
+      sessions: props.bindings.flatMap((binding) =>
+        binding.sessions.map((session) => ({
+          id: session.id,
+          state: session.state,
+          ...(session.generation !== undefined ? { generation: session.generation } : {}),
+          ...(session.hasActivity !== undefined ? { hasActivity: session.hasActivity } : {}),
+          sleeping: session.sleep !== undefined,
+        }))
+      ),
+      runs: current,
+      shownSessionIds: new Set(props.selectedSessionId ? [props.selectedSessionId] : []),
+      inFlight: sleepRequests,
+    })
+    if (planned.length === 0) return
+    const actions = await loadSleepActions()
+    let slept = 0
+    for (const candidate of planned) {
+      sleepRequests.add(candidate.runtimeSessionId)
+      const result = await actions
+        .sleepSession(props.runtime, scope, candidate, {
+          reason: 'idle',
+          idleAfterMs: minutes * 60_000,
+        })
+        .finally(() => sleepRequests.delete(candidate.runtimeSessionId))
+      if (result.ok) slept += 1
+    }
+    if (slept > 0) await props.onBindingsChanged()
+  }
+
+  /** The candidate a session row or tab offers Sleep for, when its one session can sleep now. */
+  const sleepCandidateOf = (leafId: string) => {
+    if (!production()) return undefined
+    const sessions = source().targets.get(leafId)?.sessions ?? []
+    if (sessions.length !== 1) return undefined
+    const session = sessions[0]!
+    const candidate = sleepCandidateFor(
+      {
+        id: session.id,
+        state: session.state,
+        ...(session.generation !== undefined ? { generation: session.generation } : {}),
+        ...(session.hasActivity !== undefined ? { hasActivity: session.hasActivity } : {}),
+        sleeping: session.sleep !== undefined,
+      },
+      runs()
+    )
+    return isSleepCandidate(candidate) ? candidate : undefined
+  }
+  /** The one sleeping session of a row or tab, for its Wake. */
+  const sleepingSessionOf = (leafId: string) => {
+    const sessions = source().targets.get(leafId)?.sessions ?? []
+    return sessions.length === 1 && sessions[0]!.sleep ? sessions[0] : undefined
+  }
+  /** Sleep from a row's or tab's menu: the person's own choice, so no idle time is asked for. */
+  const sleepLeaf = async (leafId: string, label: string) => {
+    const scope = props.scope
+    const candidate = sleepCandidateOf(leafId)
+    if (!scope || !candidate) {
+      fail(`${label} cannot sleep right now.`)
+      return
+    }
+    const actions = await loadSleepActions()
+    const result = await actions.sleepSession(props.runtime, scope, candidate, {
+      reason: 'manual',
+    })
+    if (!result.ok) {
+      fail(`${label} did not sleep: ${result.message}`)
+      return
+    }
+    props.announce(`${label} is asleep. Open it to wake its agent.`)
+    await props.onBindingsChanged()
+    void refresh()
+  }
+  const wakeLeaf = (leafId: string) => {
+    const session = sleepingSessionOf(leafId)
+    if (session) props.onWakeSession?.(session.id)
+  }
+
   const refreshRead = createLatest()
   const refresh = async () => {
     const scope = props.scope
     if (!production() || !scope) return
     void readGitButler()
     const current = refreshRead.begin()
-    const [nextWorktrees, nextRuns, nextLocations, nextFolders, nextPeers] = await Promise.all([
-      listDevWorktrees(props.runtime, scope),
-      listDevHarnessRuns(props.runtime, scope),
-      listDevLocations(props.runtime, scope),
-      listDevProjectFolders(props.runtime, scope),
-      listDevPeers(props.runtime, scope),
-    ])
+    const [nextWorktrees, nextRuns, nextLocations, nextFolders, nextPeers, nextGroups] =
+      await Promise.all([
+        listDevWorktrees(props.runtime, scope),
+        listDevHarnessRuns(props.runtime, scope),
+        listDevLocations(props.runtime, scope),
+        listDevProjectFolders(props.runtime, scope),
+        listDevPeers(props.runtime, scope),
+        loadGroupsClient().then((client) => client.listSessionGroups(props.runtime, scope)),
+      ])
     if (!current()) return
+    if (nextGroups) setSessionGroups(nextGroups)
     if (nextPeers) setPeers(nextPeers)
     if (nextWorktrees) setWorktrees(nextWorktrees)
-    if (nextRuns) setRuns(nextRuns)
+    if (nextRuns) {
+      setRuns(nextRuns)
+      void sleepIdleSessions(scope, nextRuns)
+    }
     if (nextLocations) setLocations(nextLocations)
     if (nextFolders) setProjectFolders(nextFolders)
     setDiffTick((tick) => tick + 1)
@@ -1267,12 +1558,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       ...(terminal
         ? [{ id: 'open-in-terminal' as const, label: `Open in ${terminal.label}` }]
         : []),
+      ...projectActionsItem(),
     ]
   }
+  /** The repository's own actions; only where a runtime can read and run them. */
+  const projectActionsItem = (): readonly NavMenuItem[] =>
+    production() ? [{ id: 'project-actions', label: 'Project actions' }] : []
   /** Whether a session row is a Sandbox session whose sandbox is known to be stopped. */
   const sandboxStoppedOn = (leafId: string) => {
     const session = source().targets.get(leafId)?.sessions[0]
     return session?.executionMode === 'sandbox' && Boolean(props.sandboxStopped?.(session.id))
+  }
+  /** Sleep for a row whose agent may sleep now, Wake for a sleeping one (adea#394). */
+  const sleepItems = (leafId: string): NavMenuItem[] => {
+    if (!props.onWakeSession) return []
+    if (sleepingSessionOf(leafId)) return [{ id: 'wake', label: 'Wake' }]
+    return sleepCandidateOf(leafId) ? [{ id: 'sleep', label: 'Sleep' }] : []
   }
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
     // A project's folder on another machine: its path, and taking it out of the project.
@@ -1292,6 +1593,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         { id: 'rename', label: 'Rename' },
         pinItem(leaf.pinned),
         unreadItem(leaf),
+        ...sleepItems(leaf.id),
+        ...groupItems(leaf.id),
         soon('move', 'Project'),
         soon('fork', 'Fork'),
         soon('share', 'Share'),
@@ -1316,6 +1619,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               ...(terminal
                 ? [{ id: 'open-in-terminal' as const, label: `Open in ${terminal.label}` }]
                 : []),
+              ...projectActionsItem(),
             ]
           : [item]
       )
@@ -1327,9 +1631,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return extraLocalFolder(leaf)
         ? [...items, { id: 'remove-folder', label: 'Remove from project', separatorBefore: true }]
         : items
-    // Rename leads, as on a session row; the device marks follow it.
+    // Rename leads, as on a session row; the device marks follow it, then sleep and groups.
     return items.flatMap((item, index) =>
-      index === 0 ? [item, pinItem(leaf.pinned), unreadItem(leaf)] : [item]
+      index === 0
+        ? [
+            item,
+            pinItem(leaf.pinned),
+            unreadItem(leaf),
+            ...sleepItems(leaf.id),
+            ...groupItems(leaf.id),
+          ]
+        : [item]
     )
   }
   /**
@@ -1354,6 +1666,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       pinItem(project.pinned),
       ...newWindowItem(),
       { id: 'settings', label: 'Project settings' },
+      // One branch across several of the project's repositories, side by side (adea#401).
+      ...(production() && hasFolder && !project.machine
+        ? [{ id: 'task-folders' as const, label: 'Task folders' }]
+        : []),
       ...(production() && !project.machine
         ? [{ id: 'add-folder' as const, label: 'Add on another machine' }]
         : []),
@@ -1544,7 +1860,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
   }
 
-  const leafAction = (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => {
+  const leafAction = (id: NavMenuItemId, leaf: NavLeaf, project: NavProject, choice?: string) => {
     if (id === 'open-in-new-window') {
       const target = source().targets.get(leaf.id)
       const sessionId = target ? sessionForLeaf(target) : undefined
@@ -1593,6 +1909,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       updateMarks((current) =>
         setDevNavMark(current, 'unreadLeaves', leaf.id, id === 'mark-unread')
       )
+      return
+    }
+    if (id === 'sleep') {
+      void sleepLeaf(leaf.id, label)
+      return
+    }
+    if (id === 'wake') {
+      wakeLeaf(leaf.id)
+      return
+    }
+    if (id === 'add-to-group') {
+      addLeafToGroup(leaf, choice)
       return
     }
     if (isSessionLeafId(leaf.id)) {
@@ -1888,6 +2216,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       updateMarks((current) => setDevNavMark(current, 'pinnedProjects', project.id, id === 'pin'))
       props.announce(`${project.name} ${id === 'pin' ? 'pinned' : 'unpinned'}.`)
     } else if (id === 'settings') openProjectSettings(project)
+    else if (id === 'task-folders') openTaskFolders(project)
     else if (id === 'add-folder')
       setDialog({ kind: 'add-folder', projectId: project.id, name: project.name })
     else if (id === 'mark-all-read')
@@ -1921,7 +2250,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       fail(`${label} is not listed by the runtime yet.`)
       return
     }
-    if (id === 'rename') setDialog({ kind: 'rename-worktree', record, label })
+    if (id === 'project-actions') openProjectActions(record, label)
+    else if (id === 'rename') setDialog({ kind: 'rename-worktree', record, label })
     else if (id === 'archive') setDialog({ kind: 'archive-worktree', record, label })
     else if (id === 'open-in-finder')
       void runAction(async (actions, scope) => {
@@ -2548,6 +2878,37 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     setWorktreeNeedsRoot(false)
     setWorktreePopover({ anchor, projectId: project.id })
   }
+
+  /** The project whose Task folders dialog is open (adea#401). */
+  const [taskFolders, setTaskFolders] = createSignal<Readonly<{ id: string; name: string }>>()
+  const openTaskFolders = (project: NavProject) => {
+    if (!production() || !props.scope) return
+    setTaskFolders({ id: project.id, name: project.name })
+  }
+
+  /** The worktree whose Project actions palette is open (adea#396). */
+  const [projectActions, setProjectActions] =
+    createSignal<Readonly<{ record: DevNavWorktreeRecord; label: string }>>()
+  const openProjectActions = (record: DevNavWorktreeRecord, label: string) => {
+    if (!production() || !props.scope) return
+    setProjectActions({ record, label })
+  }
+  /** The shortcut: the selected session's worktree, else the selected project's checkout. */
+  const openProjectActionsFromShortcut = () => {
+    if (!production()) return
+    const leafId = selectedLeafId()
+    const record = leafId ? source().targets.get(leafId)?.worktree : undefined
+    const project = selectedNavProject()
+    if (record) {
+      const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
+      openProjectActions(record, leaf && project ? leafLabel(leaf, project) : 'Worktree')
+      return
+    }
+    const checkout = project ? primaryCheckout(project.id) : undefined
+    if (project && checkout) openProjectActions(checkout, project.name)
+    else fail('Select a project with a folder on this computer to see its actions.')
+  }
+  onSettled(() => props.registerProjectActions?.(() => openProjectActionsFromShortcut()))
 
   // GitButler mode (worktrees off) keeps New worktree: it is a folder of its own beside the
   // checkout GitButler manages, so nothing there blocks it.
@@ -3278,6 +3639,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           : {}),
         ...(leaf.statusDetail ? { detail: leaf.statusDetail } : {}),
         ...(agent ? { agent } : {}),
+        ...(props.onWakeSession && sleepCandidateOf(leaf.id) ? { sleepable: true } : {}),
         panes,
       }
     })
@@ -3613,9 +3975,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                       ) : undefined
                     }}
                     projectsLeading={
-                      production() && worktreesOn() && activeProjects().length > 0
-                        ? newWorktreeRow()
-                        : undefined
+                      production() ? (
+                        <>
+                          {groupsSection(!context.mobile, closeSheet)}
+                          {worktreesOn() && activeProjects().length > 0
+                            ? newWorktreeRow()
+                            : undefined}
+                        </>
+                      ) : undefined
                     }
                     projectCreateIcon={(project) =>
                       modeMenuFor(project)?.defaultMode === 'worktree' ? GitBranchPlus : undefined
@@ -3675,6 +4042,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               {...(production()
                 ? { onRename: renameTab, onDeleteWorktree: deleteClosedWorktree }
                 : {})}
+              {...(production() && props.onWakeSession
+                ? {
+                    onSleep: (leafId: string) => {
+                      const leaf = selectedNavProject()?.leaves.find(
+                        (candidate) => candidate.id === leafId
+                      )
+                      const project = selectedNavProject()
+                      void sleepLeaf(leafId, leaf && project ? leafLabel(leaf, project) : 'Session')
+                    },
+                    onWake: wakeLeaf,
+                  }
+                : {})}
               {...(production() && selectedNavProject()
                 ? {
                     onNew: () => newSession(selectedNavProject()!),
@@ -3689,6 +4068,43 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           </Portal>
         )}
       </Show>
+      <Loading fallback={null}>
+        <Show when={taskFolders()} keyed>
+          {(project) => (
+            <Show when={props.scope}>
+              {(scope) => (
+                <TaskFoldersDialog
+                  runtime={props.runtime}
+                  scope={scope()}
+                  projectId={project.id}
+                  projectName={project.name}
+                  onClose={() => setTaskFolders(undefined)}
+                />
+              )}
+            </Show>
+          )}
+        </Show>
+      </Loading>
+      <Loading fallback={null}>
+        <Show when={projectActions()} keyed>
+          {(state) => (
+            <Show when={props.scope}>
+              {(scope) => (
+                <ProjectActionsDialog
+                  runtime={props.runtime}
+                  scope={scope()}
+                  target={{
+                    worktreeId: state.record.id,
+                    generation: state.record.generation ?? 1,
+                  }}
+                  label={state.label}
+                  onClose={() => setProjectActions(undefined)}
+                />
+              )}
+            </Show>
+          )}
+        </Show>
+      </Loading>
       <Loading fallback={null}>
         <Show when={consentCard()} keyed>
           {(state) => (
@@ -3813,6 +4229,59 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     )
                     if (!result.ok) return result.message
                     await afterWorktreeChange()
+                    return undefined
+                  }}
+                  onClose={close}
+                />
+              )
+            if (state.kind === 'group-name')
+              return (
+                <DevNameDialog
+                  title={state.group ? `Rename ${state.group.name}` : 'New group'}
+                  description="A group links related sessions across projects and machines. Sessions stay where they are."
+                  label="Group name"
+                  initialValue={state.group?.name ?? ''}
+                  confirmLabel={state.group ? 'Rename' : 'Create group'}
+                  maxLength={80}
+                  onSubmit={(name) =>
+                    saveGroup(
+                      state.group,
+                      (fields) => ({
+                        ...fields,
+                        name,
+                        ...(state.member
+                          ? { members: withMember(fields.members, state.member) }
+                          : {}),
+                      }),
+                      state.group ? `Group renamed to ${name}.` : `Group ${name} created.`
+                    )
+                  }
+                  onClose={close}
+                />
+              )
+            if (state.kind === 'group-delete')
+              return (
+                <DevConfirmDialog
+                  title={`Delete ${state.group.name}?`}
+                  description="Only the group goes. Its sessions keep running and stay in their projects."
+                  confirmLabel="Delete group"
+                  destructive
+                  onConfirm={async () => {
+                    const scope = props.scope
+                    if (!scope) return 'Dev Runtime is unavailable.'
+                    const client = await loadGroupsClient()
+                    const result = await client.deleteSessionGroup(
+                      props.runtime,
+                      scope,
+                      state.group
+                    )
+                    const fresh = await client.listSessionGroups(props.runtime, scope)
+                    if (fresh) setSessionGroups(fresh)
+                    if (!result.ok)
+                      return result.code === 'stale_version'
+                        ? 'The group changed in another window. Check it and try again.'
+                        : result.message
+                    props.announce(`${state.group.name} deleted. Its sessions are unchanged.`)
                     return undefined
                   }}
                   onClose={close}

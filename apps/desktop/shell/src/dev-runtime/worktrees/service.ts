@@ -237,6 +237,8 @@ export type WorktreeServiceOptions = {
   audit?: AuthorityAudit
   clock?: () => Date
   fetchTimeoutMs?: number
+  /** The home folder whose `~/.adea/worktrees` is ADEA's own; the user's unless a test names one. */
+  home?: string
   /** Workspace connections (ADR 0012): env for the base-update fetch child,
    *  resolved through the active workspace's git hosting binding. Absent or
    *  resolving undefined keeps the device's own git credentials. */
@@ -257,6 +259,15 @@ export type WorktreeServiceOptions = {
   /** Prepared worktree pool (latency hedge for New session): how many ready
    *  checkouts to keep per repository. Absent or 0 keeps the pool off. */
   preparedWorktrees?: Readonly<{ size: number; indexSettleMs?: number }>
+  /** The repository's own approved worktree setup (adea#396 `.adea/actions.json`), read from the
+   *  new checkout after its identity proof. Used only when the create names no workflow; absent,
+   *  unapproved or turned off resolves `undefined` and nothing runs. */
+  resolveBootstrap?: (input: {
+    scope: DevScope
+    projectId: string
+    repo: Readonly<{ id: string; canonicalRoot: string; rootIdentity: FileIdentityValue }>
+    worktreeRoot: string
+  }) => { workflow: BootstrapWorkflow; approval: BootstrapApproval } | undefined
 }
 
 const FETCH_DEFAULT_TIMEOUT_MS = 60_000
@@ -1004,7 +1015,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
    *  app-owned base, so the repository's grant covers it. */
   function inHomeWorktrees(baseDir: string): boolean {
     try {
-      return isPathInside(realpathSync(homeWorktreesRoot()), baseDir)
+      return isPathInside(realpathSync(homeWorktreesRoot(options.home)), baseDir)
     } catch {
       return false
     }
@@ -1198,6 +1209,26 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       )
     }
     const created = directoryIdentity(canonicalWorktree)
+    // An explicit workflow wins; otherwise the repository's own approved worktree setup, read
+    // from this checkout (the base it was made from), never from the primary checkout.
+    let resolvedBootstrap: { workflow: BootstrapWorkflow; approval: BootstrapApproval } | undefined
+    if (!input.bootstrapWorkflow && options.resolveBootstrap) {
+      try {
+        resolvedBootstrap = options.resolveBootstrap({
+          scope: input.scope,
+          projectId: input.projectId,
+          repo: { id: repo.id, canonicalRoot: repo.canonicalRoot, rootIdentity: repo.rootIdentity },
+          worktreeRoot: created.path,
+        })
+      } catch {
+        // An unreadable manifest or approval store runs nothing; the worktree is still made.
+        resolvedBootstrap = undefined
+      }
+    }
+    const bootstrapWorkflow = input.bootstrapWorkflow ?? resolvedBootstrap?.workflow
+    const bootstrapApproval = input.bootstrapWorkflow
+      ? input.bootstrapApproval
+      : resolvedBootstrap?.approval
 
     // Persist the lifecycle fact before any subsequent side effect.
     const record: WorktreeRecord = {
@@ -1215,12 +1246,12 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       baseSha,
       headRef: branchRef,
       headSha: baseSha,
-      lifecycle: input.bootstrapWorkflow ? 'bootstrapping' : 'ready',
-      bootstrap: input.bootstrapWorkflow
+      lifecycle: bootstrapWorkflow ? 'bootstrapping' : 'ready',
+      bootstrap: bootstrapWorkflow
         ? {
             state: 'running',
-            workflowId: input.bootstrapWorkflow.id,
-            workflowDigest: workflowDigest(input.bootstrapWorkflow),
+            workflowId: bootstrapWorkflow.id,
+            workflowDigest: workflowDigest(bootstrapWorkflow),
           }
         : { state: 'not_started' },
       archived: false,
@@ -1230,9 +1261,9 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       updatedAt: nowIso(clock),
     }
     putWorktree(record)
-    if (input.bootstrapWorkflow && input.bootstrapApproval) {
-      pendingWorkflows.set(record.id, input.bootstrapWorkflow)
-      pendingApprovals.set(record.id, input.bootstrapApproval)
+    if (bootstrapWorkflow && bootstrapApproval) {
+      pendingWorkflows.set(record.id, bootstrapWorkflow)
+      pendingApprovals.set(record.id, bootstrapApproval)
     }
 
     // 6. Approved include copy (CoW clones; approved items only). A managed
@@ -1276,13 +1307,13 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
 
     // 7. Approved bootstrap (argv-only), bound to the canonical root.
     let bootstrapOutcomes: StepOutcome[] | undefined
-    if (input.bootstrapWorkflow) {
+    if (bootstrapWorkflow) {
       try {
         bootstrapOutcomes = await bootstrapRunner.run({
           worktreeRoot: created.path,
           worktreeIdentity: created.identity,
-          workflow: input.bootstrapWorkflow,
-          approval: input.bootstrapApproval,
+          workflow: bootstrapWorkflow,
+          approval: bootstrapApproval,
           scope: input.scope,
           canonicalRepoRoot: repo.canonicalRoot,
           signal: input.signal,
@@ -1293,8 +1324,8 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
           lifecycle: 'failed',
           bootstrap: {
             state: 'failed',
-            workflowId: input.bootstrapWorkflow.id,
-            workflowDigest: workflowDigest(input.bootstrapWorkflow),
+            workflowId: bootstrapWorkflow.id,
+            workflowDigest: workflowDigest(bootstrapWorkflow),
           },
           failure: `bootstrap failed: ${(error as Error).message}`,
           version: record.version + 1,

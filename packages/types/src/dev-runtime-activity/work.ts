@@ -12,6 +12,11 @@ import {
   optionalText,
   uniqueActivityId,
 } from './validation'
+import {
+  ATTRIBUTION_FILE_LINES_MAX,
+  ATTRIBUTION_PAYLOAD_LINES_MAX,
+  splitLineDigests,
+} from './attribution'
 
 export const runtimeWorkStatuses = [
   'unknown',
@@ -69,6 +74,11 @@ export type RuntimeFileChange = Readonly<{
   previousPath?: string
   additions?: number
   deletions?: number
+  /**
+   * Attribution evidence (#405): the concatenated 16-hex-digit SHA-256 prefixes of
+   * the attributable lines this change introduced (see `attribution.ts`).
+   */
+  addedLineDigests?: string
 }>
 export type RuntimeChangedFilesPayload = Readonly<{
   schemaVersion: 1
@@ -132,13 +142,14 @@ export function validateChangedFilesPayload(value: unknown, path: string): void 
   activityId(item.changeSetId, `${path}.changeSetId`)
   optionalComplete(item, path)
   const seen = new Set<string>()
+  let lineDigests = 0
   for (const [index, entry] of activityArray(item.files, `${path}.files`, 256).entries()) {
     const location = `${path}.files[${index}]`
     const file = activityRecord(
       entry,
       location,
       ['path', 'change'],
-      ['previousPath', 'additions', 'deletions']
+      ['previousPath', 'additions', 'deletions', 'addedLineDigests']
     )
     const filePath = activityPath(file.path, `${location}.path`)
     if (seen.has(filePath)) fail(`${location}.path`, 'duplicate changed path')
@@ -151,6 +162,17 @@ export function validateChangedFilesPayload(value: unknown, path: string): void 
       fail(`${location}.previousPath`, 'requires renamed or copied change')
     for (const key of ['additions', 'deletions'] as const)
       if (file[key] !== undefined) activityCount(file[key], `${location}.${key}`)
+    if (file.addedLineDigests !== undefined) {
+      const digests =
+        typeof file.addedLineDigests === 'string'
+          ? splitLineDigests(file.addedLineDigests)
+          : undefined
+      if (!digests || digests.length > ATTRIBUTION_FILE_LINES_MAX)
+        fail(`${location}.addedLineDigests`, 'expected bounded line digests')
+      lineDigests += digests.length
+      if (lineDigests > ATTRIBUTION_PAYLOAD_LINES_MAX)
+        fail(`${location}.addedLineDigests`, 'too many line digests in one change set')
+    }
   }
   if (item.summary !== undefined) {
     const keys = ['files', 'additions', 'deletions']

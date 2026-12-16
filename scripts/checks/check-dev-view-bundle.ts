@@ -18,7 +18,12 @@ const DEV_LAYOUT_MARKER = 'Developer center panes'
 // The entry/layout pair remains a small, separately lazy shell. The route-aware
 // client gate measures transitive view dependencies and the heavier panes.
 const DEV_CHUNK_BUDGET_BYTES = 112 * 1024
-const DEV_CHUNK_GZIP_BUDGET_BYTES = 34 * 1024
+// Grown 2026-12-16 to the measured 36,641 gzip bytes (+1,825, plain desktop vite build) with session
+// sleep (adea#394), review notes (adea#395) and project actions and task folders (adea#396,
+// adea#401) merged onto main 145b594: opening a sleeping session wakes its agent from the entry,
+// whose notice loads lazily, and the entry now also keeps the review's session list, the Project
+// actions shortcut and main's paired sandbox restart, file save and Git index wiring.
+const DEV_CHUNK_GZIP_BUDGET_BYTES = 34 * 1024 + 1825
 
 /** One emitted client chunk: its name, its text, and both of its measured sizes. */
 export interface DevViewChunk {

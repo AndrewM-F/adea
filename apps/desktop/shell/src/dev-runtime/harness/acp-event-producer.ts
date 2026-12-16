@@ -47,6 +47,10 @@ import {
   type RuntimeAvailableCommand,
 } from '../../../../../../packages/types/src/dev-runtime-commands'
 import {
+  ATTRIBUTION_DIGEST_HEX,
+  ATTRIBUTION_FILE_LINES_MAX,
+  ATTRIBUTION_PAYLOAD_LINES_MAX,
+  attributableAddedLines,
   decodeRuntimeActivityPayload,
   type RuntimeFileChange,
   type RuntimeWorkItem,
@@ -289,6 +293,10 @@ export function createAcpEventProducer(input: {
     const changeSetId = `acp-diff-${toolCallId}`
     if (changeSetId.length > 256) return
     const changed: RuntimeFileChange[] = []
+    // Attribution evidence (#405): per path, the digests of the attributable lines the
+    // call's own diffs introduced, bounded per file and per change set.
+    const introduced = new Map<string, Set<string>>()
+    let digestBudget = ATTRIBUTION_PAYLOAD_LINES_MAX
     let leftOut = false
     for (const diff of diffs as Record<string, unknown>[]) {
       const local = worktreePath(diff['path'])
@@ -298,10 +306,39 @@ export function createAcpEventProducer(input: {
       }
       const change: RuntimeFileChange['change'] =
         typeof diff['oldText'] === 'string' ? 'modified' : 'added'
+      const digests = introduced.get(local) ?? new Set<string>()
+      const room = Math.min(digestBudget, ATTRIBUTION_FILE_LINES_MAX - digests.size)
+      if (typeof diff['newText'] === 'string' && room > 0) {
+        const lines = attributableAddedLines(
+          typeof diff['oldText'] === 'string' ? diff['oldText'] : undefined,
+          diff['newText'],
+          room
+        )
+        for (const line of lines) {
+          const digest = createHash('sha256')
+            .update(line, 'utf8')
+            .digest('hex')
+            .slice(0, ATTRIBUTION_DIGEST_HEX)
+          if (
+            !digests.has(digest) &&
+            digestBudget > 0 &&
+            digests.size < ATTRIBUTION_FILE_LINES_MAX
+          ) {
+            digests.add(digest)
+            digestBudget -= 1
+          }
+        }
+        if (digests.size > 0) introduced.set(local, digests)
+      }
       const prior = changed.findIndex((file) => file.path === local)
       // A path the call changed twice keeps one row; an addition stays an addition.
       if (prior >= 0) continue
       changed.push({ path: local, change })
+    }
+    for (const [index, file] of changed.entries()) {
+      const digests = introduced.get(file.path)
+      if (digests && digests.size > 0)
+        changed[index] = { ...file, addedLineDigests: [...digests].join('') }
     }
     if (changed.length === 0 && !leftOut) return
     const payload = {

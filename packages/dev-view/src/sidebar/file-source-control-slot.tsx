@@ -16,6 +16,7 @@ import { createCurrentSignal } from '../current-signal'
 import type { FilesExternalOpen, FilesOpenRequest, FilesPane } from '../files/files-pane'
 import type { LocationChangesPane, LocationFilesPane } from '../locations/folder-panel'
 import type { SourceControlPane } from '../source-control/source-control-pane'
+import type { ReviewSessionCandidate } from '../source-control/review-notes-model'
 import { resolveWorktreeContext } from '../files/worktree-context'
 import { locationFolderLabel } from '../locations/location-label'
 import type { DevRuntimeService } from '../platform'
@@ -149,6 +150,10 @@ export function FileSourceControlSlot(props: {
   recentPaths?: readonly string[]
   registerQuickOpen?(open: () => void): () => void
   onAddToAgent?(relativePath: string): boolean
+  /** The sessions a Source Control review may be sent to (#395). */
+  reviewSessions?: readonly ReviewSessionCandidate[]
+  /** Opens a session the Source Control diff attributes lines to (#405). */
+  onOpenSession?(runtimeSessionId: string): void
 }) {
   const visibleItem = () =>
     props.visiblePane ? utilityPaneById.get(props.visiblePane.pane) : undefined
@@ -282,6 +287,8 @@ export function FileSourceControlSlot(props: {
           indexOnly={props.indexOnly}
           allowStagedCommit={props.allowStagedCommit}
           stageFiles={props.stageFiles}
+          reviewSessions={props.reviewSessions}
+          onOpenSession={props.onOpenSession}
           changeGuestIndex={props.changeGuestIndex}
         />
       ) : (

@@ -587,6 +587,151 @@
   gap: 0.375rem;
 }
 
+/* Review notes (#395): the lines a note covers, the inline composer and note
+ * cards under them, the pending-review tray and the send preview. */
+.dev-sc__diff-line--marked {
+  background: var(--accent);
+}
+
+.dev-sc__review-composer,
+.dev-sc__review-note {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 1);
+  margin-block: calc(var(--spacing) * 1);
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  font-family: var(--font-content, var(--font-sans));
+  font-size: var(--text-xs);
+  white-space: normal;
+}
+
+.dev-sc__review-note[data-review-state='stale'] {
+  border-color: var(--warning);
+}
+
+.dev-sc__review-composer-head,
+.dev-sc__review-note-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+}
+
+.dev-sc__review-where {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-sc__review-note-tools {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.dev-sc__review-body {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.dev-sc__review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: calc(var(--spacing) * 1);
+}
+
+.dev-sc__review {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 1);
+  padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2);
+}
+
+.dev-sc__review-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dev-sc__review-send {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: calc(var(--spacing) * 1.5);
+}
+
+.dev-sc__review-target {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-sc__review-notice,
+.dev-sc__review-caption {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+  margin: 0;
+  padding-inline: calc(var(--spacing) * 0.5);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.dev-sc__review-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 2);
+}
+
+.dev-sc__review-preview {
+  max-height: 20rem;
+  margin: 0;
+  overflow: auto;
+  padding: calc(var(--spacing) * 2);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  font-family: var(--font-code, var(--font-mono));
+  font-size: var(--text-code);
+  white-space: pre-wrap;
+}
+
+/* Line origin (#405): an added line's recorded author as an edge mark; unknown
+ * lines carry none. The words are in a visually hidden prefix. */
+.dev-sc__diff [data-attribution='agent'] {
+  box-shadow: inset 2px 0 0 var(--info);
+}
+
+.dev-sc__diff [data-attribution='human'] {
+  box-shadow: inset 2px 0 0 var(--success);
+}
+
+.dev-sc__attribution {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2.5) calc(var(--spacing) * 1);
+  font-size: var(--text-xs);
+}
+
+.dev-sc__attribution-session {
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+}
+
 /* Editor surface (central leaf) */
 
 .dev-editor {

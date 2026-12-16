@@ -82,6 +82,7 @@ export type {
   FollowUpQueueSnapshot,
   FollowUpQueueEventPayload,
 } from './dev-runtime-follow-ups'
+import { decodeFollowUpQueueSnapshot, type FollowUpQueueSnapshot } from './dev-runtime-follow-ups'
 import { isMacPermissionId, type MacPermissionId } from './desktop-permissions'
 import {
   decodeScope,
@@ -181,6 +182,20 @@ import { decodeDevStreamGrant } from './dev-runtime-stream'
 import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-report'
 export * from './dev-runtime-usage-report'
 import { decodeGitButlerState } from './dev-runtime-gitbutler'
+import {
+  decodeProjectActionRun,
+  decodeProjectActionRuns,
+  decodeProjectActionSet,
+} from './dev-runtime-project-actions'
+export * from './dev-runtime-project-actions'
+import {
+  decodeTaskFolder,
+  decodeTaskFolderList,
+  decodeTaskFolderPlan,
+  decodeTaskFolderRemovePlan,
+  decodeTaskFolderReview,
+} from './task-folder-layout'
+export * from './task-folder-layout'
 import { decodeHostPrerequisiteReport } from './dev-runtime-prerequisites'
 import {
   decodeSandboxFileWindow,
@@ -1113,9 +1128,62 @@ export type LocalRuntimeSession = Readonly<{
    * a delete would take out of the sandbox, named in its confirmation (#336 Q18).
    */
   work?: RuntimeSessionWork
+  /**
+   * The session is asleep (adea#394): its idle agent's terminal was ended to free the machine and
+   * its conversation reopens in a new terminal when the person comes back (`dev.session.wake`).
+   * The worktree, transcript, other terminals and launch settings are kept. Absent: awake.
+   */
+  sleep?: RuntimeSessionSleep
   projection: 'structured' | 'authenticated_hook' | 'terminal_fallback'
   generation: number
   version: number
+}>
+
+/** The most session groups one workspace keeps on a runtime node (adea#397). */
+export const SESSION_GROUPS_MAX = 64
+/** The most sessions one group lists. */
+export const SESSION_GROUP_MEMBERS_MAX = 200
+
+/**
+ * One session a group lists: a link to an existing session, never a copy of it. `hostId` names
+ * the machine the session runs on when that is not this runtime node (a paired or SSH machine);
+ * the session keeps its own id, transcript, project and runtime owner.
+ */
+export type SessionGroupMember = Readonly<{
+  runtimeSessionId: string
+  hostId?: FolderHostId
+}>
+
+/**
+ * A named collection of related Dev sessions across projects and machines (adea#397). Grouping is
+ * navigation metadata: renaming, reordering or deleting a group never stops, archives or deletes a
+ * member session.
+ */
+export type SessionGroup = Readonly<{
+  id: string
+  name: string
+  /** What the sessions work toward, in the person's words. */
+  objective?: string
+  /** The workspace task the group works on. */
+  taskId?: string
+  pinned: boolean
+  /** Position among the workspace's groups, pinned groups first; ties keep creation order. */
+  order: number
+  members: readonly SessionGroupMember[]
+  createdAt: string
+  updatedAt: string
+  version: number
+}>
+
+/** Why and when a session went to sleep, and what the last wake attempt said (adea#394). */
+export type RuntimeSessionSleep = Readonly<{
+  /** The ended run whose conversation a wake reopens. */
+  harnessRunId: string
+  sleptAt: string
+  /** `idle`: the idle timeout put it to sleep; `manual`: the person chose Sleep. */
+  reason: 'idle' | 'manual'
+  /** The last wake that could not reopen the conversation; the session stays asleep. */
+  wakeFailure?: Readonly<{ at: string; code: string; message: string }>
 }>
 
 /** A view of one existing CP-owned child; no local worktree or HarnessRun exists. */
@@ -4484,6 +4552,16 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.body !== undefined) stringValue(item.body, `${path}.body`, 0, 65_536)
     return value
   }
+  if (name === 'SessionGroupMember') return decodeSessionGroupMember(value, path)
+  if (name === 'SessionGroup') return decodeSessionGroup(value, path)
+  if (name === 'TaskFolderMemberRequest') {
+    // A task folder member as the preview names it; the host checks it against its registry.
+    const item = record(value, path)
+    exactKeys(item, ['repoId', 'baseRef'], [], path)
+    stringValue(item.repoId, `${path}.repoId`, 1, 256)
+    stringValue(item.baseRef, `${path}.baseRef`, 1, 256)
+    return value
+  }
   if (name === 'DesignCanvas') return decodeDesignCanvas(value, path)
   if (name === 'DesignConnection') return decodeDesignConnection(value, path)
   if (name === 'DiffHunk') {
@@ -6314,6 +6392,7 @@ export function decodeRuntimeSession(
       'executionMode',
       'branch',
       'work',
+      'sleep',
     ],
     path
   )
@@ -6359,7 +6438,55 @@ export function decodeRuntimeSession(
     literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
   if (item.branch !== undefined) stringValue(item.branch, `${path}.branch`, 1, 256)
   if (item.work !== undefined) decodeRuntimeSessionWork(item.work, `${path}.work`)
+  if (item.sleep !== undefined) decodeRuntimeSessionSleep(item.sleep, `${path}.sleep`)
   return value as RuntimeSession
+}
+
+function decodeSessionGroupMember(value: unknown, path: string): SessionGroupMember {
+  const member = record(value, path)
+  exactKeys(member, ['runtimeSessionId'], ['hostId'], path)
+  stringValue(member.runtimeSessionId, `${path}.runtimeSessionId`, 1, 256)
+  if (member.hostId !== undefined) folderHostIdValue(member.hostId, `${path}.hostId`)
+  return value as SessionGroupMember
+}
+
+function decodeSessionGroup(value: unknown, path: string): SessionGroup {
+  const group = record(value, path)
+  exactKeys(
+    group,
+    ['id', 'name', 'pinned', 'order', 'members', 'createdAt', 'updatedAt', 'version'],
+    ['objective', 'taskId'],
+    path
+  )
+  stringValue(group.id, `${path}.id`, 1, 64)
+  stringValue(group.name, `${path}.name`, 1, 80)
+  if (group.objective !== undefined) stringValue(group.objective, `${path}.objective`, 0, 500)
+  if (group.taskId !== undefined) stringValue(group.taskId, `${path}.taskId`, 1, 256)
+  if (typeof group.pinned !== 'boolean') fail(`${path}.pinned`, 'expected boolean')
+  integerValue(group.order, `${path}.order`, 0)
+  if (!Array.isArray(group.members) || group.members.length > SESSION_GROUP_MEMBERS_MAX)
+    fail(`${path}.members`, `expected at most ${SESSION_GROUP_MEMBERS_MAX} members`)
+  group.members.forEach((member, index) =>
+    decodeSessionGroupMember(member, `${path}.members[${index}]`)
+  )
+  timestamp(group.createdAt, `${path}.createdAt`)
+  timestamp(group.updatedAt, `${path}.updatedAt`)
+  integerValue(group.version, `${path}.version`, 1)
+  return value as SessionGroup
+}
+
+function decodeRuntimeSessionSleep(value: unknown, path: string): void {
+  const sleep = record(value, path)
+  exactKeys(sleep, ['harnessRunId', 'sleptAt', 'reason'], ['wakeFailure'], path)
+  stringValue(sleep.harnessRunId, `${path}.harnessRunId`, 1, 256)
+  timestamp(sleep.sleptAt, `${path}.sleptAt`)
+  literal(sleep.reason, ['idle', 'manual'], `${path}.reason`)
+  if (sleep.wakeFailure === undefined) return
+  const failure = record(sleep.wakeFailure, `${path}.wakeFailure`)
+  exactKeys(failure, ['at', 'code', 'message'], [], `${path}.wakeFailure`)
+  timestamp(failure.at, `${path}.wakeFailure.at`)
+  stringValue(failure.code, `${path}.wakeFailure.code`, 1, 64)
+  stringValue(failure.message, `${path}.wakeFailure.message`, 1, 1024)
 }
 
 function decodeRuntimeSessionWork(value: unknown, path: string): void {
@@ -6812,6 +6939,22 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.gitbutler.cancelInstall': (value) => decodeGitButlerState(value),
   'dev.gitbutler.setPreferences': (value) => decodeGitButlerState(value),
   'dev.gitbutler.openApp': (value) => decodeGitButlerState(value),
+  // Repository-defined project actions (adea#396): the resolved set, and runs in a worktree.
+  'dev.action.list': (value) => decodeProjectActionSet(value),
+  'dev.action.approve': (value) => decodeProjectActionSet(value),
+  'dev.action.configure': (value) => decodeProjectActionSet(value),
+  'dev.action.run': (value) => decodeProjectActionRun(value),
+  'dev.action.cancel': (value) => decodeProjectActionRun(value),
+  'dev.action.runs': (value) => decodeProjectActionRuns(value),
+  // Coordinated multi-repository task folders (adea#401): the layout preview, the worktree set
+  // with its rollback, the combined review, and archive or a remove that keeps uncommitted work.
+  'dev.taskFolder.plan': (value) => decodeTaskFolderPlan(value),
+  'dev.taskFolder.create': (value) => decodeTaskFolder(value),
+  'dev.taskFolder.list': (value) => decodeTaskFolderList(value),
+  'dev.taskFolder.review': (value) => decodeTaskFolderReview(value),
+  'dev.taskFolder.archive': (value) => decodeTaskFolder(value),
+  'dev.taskFolder.removePreview': (value) => decodeTaskFolderRemovePlan(value),
+  'dev.taskFolder.remove': (value) => decodeTaskFolder(value),
   // Per-machine execution prerequisites (#330): Git, GitButler and Docker Sandboxes.
   'dev.prerequisites.status': (value) => decodeHostPrerequisiteReport(value),
   'dev.prerequisites.install': (value) => decodeHostPrerequisiteReport(value),
@@ -6911,6 +7054,14 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.session.answerHarnessApproval': (value) => decodeHarnessRun(value),
   'dev.session.launchHarness': (value) => decodeHarnessRun(value),
   'dev.session.resumeHarness': (value) => decodeHarnessRun(value),
+  // Session sleep (adea#394): the session as it went to sleep, and the run that woke it.
+  'dev.session.sleep': (value) => decodeRuntimeSession(value, 'reply.value'),
+  'dev.session.wake': (value) => decodeHarnessRun(value),
+  // Session groups (adea#397).
+  'dev.sessionGroup.list': (value) =>
+    decodeDevRuntimePage((item, path) => decodeSessionGroup(item, path), value, 'reply.value'),
+  'dev.sessionGroup.put': (value) => decodeSessionGroup(value, 'reply.value'),
+  'dev.sessionGroup.delete': (value) => decodeSessionGroup(value, 'reply.value'),
   'dev.session.restoreCheckpoint': (value) => decodeCheckpointRestoreOutcome(value),
   // #400 harness launch orchestration: preferences read/update/reset, the
   // observed run-status transition, the default-harness launch, and the
@@ -7059,6 +7210,25 @@ export function decodeDevReply(
     decodeError(item.error)
   } else fail('reply.ok', 'expected boolean')
   return value as DevReply
+}
+
+/**
+ * Strict `dev.session.followUps` reply decoder. It lives in the complete entry, not the focused
+ * `dev-runtime-follow-ups` one, so loading the focused queue contract never pulls in this module.
+ */
+export function decodeFollowUpQueueReply(
+  value: unknown
+): DevReply<'dev.session.followUps', FollowUpQueueSnapshot> {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('operation' in value) ||
+    value.operation !== 'dev.session.followUps'
+  )
+    throw new TypeError('reply.operation: expected dev.session.followUps')
+  return decodeDevReply(value, {
+    'dev.session.followUps': decodeFollowUpQueueSnapshot,
+  }) as DevReply<'dev.session.followUps', FollowUpQueueSnapshot>
 }
 
 // GitLab mirrors the GitHub collaboration contract operation for operation:

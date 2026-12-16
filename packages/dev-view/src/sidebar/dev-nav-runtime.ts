@@ -175,6 +175,15 @@ export async function listDevHarnessRuns(
             runtimeSessionId: item.runtimeSessionId,
             state: item.state as DevNavRun['state'],
             ...(typeof item.startedAt === 'string' ? { startedAt: item.startedAt } : {}),
+            // What session sleep plans on (adea#394); the host rechecks each of them.
+            ...(typeof item.id === 'string' ? { id: item.id } : {}),
+            ...(typeof item.version === 'number' ? { version: item.version } : {}),
+            ...(typeof item.terminalId === 'string' ? { terminalId: item.terminalId } : {}),
+            ...(item.alongside === true ? { alongside: true as const } : {}),
+            ...(typeof item.nativeConversationId === 'string' ? { resumable: true } : {}),
+            ...(Array.isArray(item.pendingApprovals) && item.pendingApprovals.length > 0
+              ? { pendingApprovals: item.pendingApprovals.length }
+              : {}),
           },
         ]
       : []

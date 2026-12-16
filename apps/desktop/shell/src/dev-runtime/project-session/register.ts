@@ -16,6 +16,7 @@ import type {
   RemoteRuntimeSession,
   AnyRuntimeSession,
   Scope,
+  SessionGroup,
   Worktree,
 } from '../../../../../../packages/types/src/dev-runtime'
 import {
@@ -46,6 +47,13 @@ import {
 import type { NewProjectFolder } from '../projects/create-new'
 import type { ProjectRootRefs } from '../project-roots'
 import { worthArchiving } from './archive-policy'
+import {
+  deleteSessionGroup,
+  orderedSessionGroups,
+  putSessionGroup,
+  storedSessionGroupsValid,
+  type SessionGroupPut,
+} from './session-groups'
 
 type ProjectRepoBindingView = Readonly<{
   repoId: string
@@ -188,6 +196,8 @@ type AuthorityRecord = Readonly<{
   checkpointRestoreCommits?: ReadonlyArray<SessionRestoreCommit>
   /** Prior observed owner incarnations prevent an old owner from being reattached. */
   remoteOwnerHistory?: ReadonlyArray<{ sessionId: string; ownerInstanceIds: readonly string[] }>
+  /** Session groups (adea#397): links to sessions, kept beside them in the same record. */
+  sessionGroups?: readonly SessionGroup[]
   /** One canonical session per create key within the protocol retention window. */
   sessionCreates?: ReadonlyArray<{
     keyHash: string
@@ -334,6 +344,8 @@ function validateStoredRecord(record: AuthorityRecord): void {
       restoreIds.add(commit.restoreId)
     }
   }
+  if (record.sessionGroups !== undefined && !storedSessionGroupsValid(record.sessionGroups))
+    throw fail()
   if (record.sessionCreates !== undefined) {
     if (!Array.isArray(record.sessionCreates)) throw fail()
     for (const created of record.sessionCreates) {
@@ -1679,6 +1691,40 @@ export function registerProjectSessionRuntime(input: {
             () => archived
           )
         : archived
+    },
+    // Session groups (adea#397): navigation metadata beside the sessions. A put or delete never
+    // touches a member session; a member that is gone or on a machine not reachable stays listed.
+    'dev.sessionGroup.list': (command) => {
+      requireScope(command, input.scope)
+      devOperationDecoders['dev.sessionGroup.list'].request(command.body)
+      return page(orderedSessionGroups(record.sessionGroups ?? []))
+    },
+    'dev.sessionGroup.put': (command) => {
+      requireScope(command, input.scope)
+      const body = devOperationDecoders['dev.sessionGroup.put'].request(
+        command.body
+      ) as unknown as SessionGroupPut
+      const { groups, group } = putSessionGroup(
+        record.sessionGroups ?? [],
+        body,
+        new Date().toISOString(),
+        randomUUID
+      )
+      record = { ...record, sessionGroups: groups }
+      save()
+      return group
+    },
+    'dev.sessionGroup.delete': (command) => {
+      requireScope(command, input.scope)
+      const body = devOperationDecoders['dev.sessionGroup.delete'].request(command.body)
+      const { groups, group } = deleteSessionGroup(
+        record.sessionGroups ?? [],
+        body.groupId as string,
+        body.expectedVersion as number
+      )
+      record = { ...record, sessionGroups: groups }
+      save()
+      return group
     },
     'dev.session.rename': (command) => {
       requireScope(command, input.scope)

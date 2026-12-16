@@ -175,6 +175,9 @@ import type {
   Scope,
 } from '../../../../../packages/types/src/dev-runtime'
 import { registerWorktreeRuntime } from './worktrees/register'
+import { createProjectActionsHost } from './project-actions/host'
+import { registerProjectActionsRuntime } from './project-actions/register'
+import { registerTaskFolderRuntime } from './task-folders/register'
 import { createNewProjectFolder } from './projects/create-new'
 import {
   createWorktreeService,
@@ -622,6 +625,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // `dev.repo.*` registry, so a repository adopted through the registry is
   // immediately a source for worktree creation and its primary checkout is a
   // worktree record sessions can bind to.
+  // Repository-defined project actions (adea#396): `.adea/actions.json`, owner approvals and runs.
+  // The worktree service reads its approved worktree setup through the same host.
+  const projectActions = input.scope
+    ? createProjectActionsHost({ dataDir: input.dataDir })
+    : undefined
   const worktreeService: WorktreeService | undefined =
     input.worktreeService ??
     (input.scope
@@ -629,6 +637,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           dataDir: input.dataDir,
           runtimeNodeId: input.scope.runtimeNodeId,
           roots,
+          ...(projectActions ? { resolveBootstrap: projectActions.resolveWorktreeSetup } : {}),
           ...(input.audit ? { audit: input.audit } : {}),
           ...(preparedWorktreesFor(input)
             ? { preparedWorktrees: { size: preparedWorktreesFor(input) } }
@@ -1343,12 +1352,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     await terminal.endTerminals(ending, SESSION_ARCHIVED)
   }
 
+  /** When a line was last typed into each session's terminals (epoch ms; this run of the app). */
+  const sessionInputAt = new Map<string, number>()
   const terminal =
     input.core && input.scope && input.gateway
       ? registerTerminalRuntime({
           resolveSessionGeneration: (id) => projectSession?.getSession(id)?.generation,
           // Only a line to an agent running in that terminal is a prompt (archive-policy.ts).
           onSessionInput: (id, terminalId) => {
+            // Session sleep (adea#394) reads this: a session typed into recently stays awake.
+            sessionInputAt.set(id, Date.now())
             if (terminalHostsAgent(harness?.history.list() ?? [], id, terminalId))
               projectSession?.markSessionActive(id)
             // A raw shell or TUI agent in a checkout GitButler manages: other sessions' turns there
@@ -1604,6 +1617,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               terminalAlive: terminal.terminalAlive,
               // Waits for Herdr Core, then settles the runs whose terminal did not outlive the app.
               terminalCensus: terminal.census,
+              // Session sleep (adea#394): only the agent's own terminal ends; shells stay.
+              endHarnessTerminals: terminal.endTerminals,
+              lastSessionInputAt: (runtimeSessionId: string) =>
+                sessionInputAt.get(runtimeSessionId),
+              externalSessionViewers: terminal.peerViewers,
             }
           : {}),
       })
@@ -1673,6 +1691,20 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       })
     : undefined
   worktreeRuntime = worktrees
+  if (input.scope && worktreeService && projectActions)
+    registerProjectActionsRuntime({
+      authority: input.authority,
+      scope: input.scope,
+      worktrees: worktreeService,
+      host: projectActions,
+    })
+  if (input.scope && worktreeService)
+    registerTaskFolderRuntime({
+      authority: input.authority,
+      scope: input.scope,
+      dataDir: input.dataDir,
+      worktrees: worktreeService,
+    })
   // Locked prepared registrations a failed or aborted prepare left behind (folder gone) are swept
   // on start, one repository after another, not only on the next refill (#336).
   if (worktrees)
@@ -2304,6 +2336,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     }),
     dispose: () => {
       stopRevokingOnRebind()
+      projectActions?.dispose()
       git?.statusWatchers.stopAll()
       directPeerDev?.detach()
       peerBridge?.stop()

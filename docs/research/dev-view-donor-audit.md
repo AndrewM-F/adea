@@ -946,3 +946,18 @@ shared membership ordering never changes another member's list. Historical
 seed markers are migrated without deleting Work or custom data; ambiguous claims
 are preserved and receive a separate root on bootstrap. This is Adea-owned
 lifecycle behavior, not donor integration or a new account authorization flow.
+
+### Local review notes and change attribution reference review (2026-12-15)
+
+Local diff review notes (#395, Dev Runtime spec "Local review notes") and
+evidence-based change attribution (#405, "Change attribution") reviewed Orca at
+[`b0b4b139335be1bc59772489a8d8a05f66baca5d`](https://github.com/stablyai/orca/tree/b0b4b139335be1bc59772489a8d8a05f66baca5d)
+(MIT): the annotate-AI-diff and attribution documentation pages and
+`src/renderer/src/components/diff-comments/diff-comment-line-range.ts` were
+read as design references for ordering an anchor/focus drag into one line
+range and for the review-then-send and AI/human gutter-marker workflows.
+Orca's range has no diff side and its attribution has no unknown state; Adea
+adds both. No source file was copied or translated, so no
+ledger row applies; the anchor digest, revalidation, follow-up-queue delivery
+and evidence ledger are independent Adea implementations on Adea's own
+contracts.

@@ -2022,6 +2022,77 @@ fails, it is archived. A harness run awaiting input in a session with
 shows as idle, not "Needs you"; a run awaiting approval always needs the
 person, and each leaf that needs the person names what it waits for on hover.
 
+#### Session sleep and wake (adea#394)
+
+A session whose terminal agent finished its turn may **sleep**: its agent's
+terminal is ended to free memory, and opening the session reopens the agent's
+conversation in a new terminal. Sleep touches nothing else: other shells, dev
+servers, the worktree, the transcript and the session's place in every list
+stay as they are, and a sleeping session is never archived or deleted by it.
+
+The client plans, the host decides. The renderer (which knows what is on
+screen) proposes sessions that are not shown and whose own agent is
+`awaiting_input` in a terminal; the host enforces the idle time. The setting "Sleep idle
+agents" (Settings › Agents › Sessions: Off, 15 minutes, 30 minutes, 1 hour,
+4 hours; default Off, stored on the device) bounds it, and Sleep in a session's
+tab or row menu asks for a `manual` sleep. At most four sessions are proposed
+per run poll. `dev.session.sleep` (`dev.session.manage`, `runtime_session`
+resource) names the exact `expectedGeneration`, `harnessRunId` and
+`expectedRunVersion` it planned on, `reason` (`idle` | `manual`) and, for
+`idle`, `idleAfterMs` (60 000..86 400 000). The host rechecks on its own
+records and refuses, changing nothing, when: the session is archived or already
+asleep; the generation moved (`stale_generation`); the run is not the session's
+(`not_found`) or its id or version moved (`stale_version`); the run is an
+alongside agent, is not `awaiting_input`, or has pending approvals; the session
+has no activity yet; another run of the session is active; the run has no
+terminal or its harness cannot reopen its conversation natively (a recorded
+`nativeConversationId` its family resumes; Codex records none)
+(`capability_unavailable`); the terminal cannot be confirmed running or its
+program last reported `working` or `blocked`; a structured lane of the session
+is open; a viewer on another machine has one of its terminals open; or, for
+`idle`, the newest of the run's last status change and the last line typed into
+the session is younger than `idleAfterMs`. Otherwise, with no await since the
+recheck, it ends the run as `cancelled` (detail: the session went to sleep),
+records `RuntimeSession.sleep = { harnessRunId, sleptAt, reason }` with the
+version bumped (generation unchanged), publishes `session.sleep`, and only then
+ends the agent's terminal through the terminal runtime. The reply is the
+session.
+
+`dev.session.wake` (`dev.session.manage`, exact `expectedGeneration`, optional
+`fresh`) launches the slept run's installation, agent profile, model and effort
+in a new terminal with `resumeFromHarnessRunId` set to the slept run (`fresh:
+true` starts a new conversation instead) and clears `sleep`; the reply is the
+new run. Concurrent wakes of one session share one launch. A failed wake keeps
+the session asleep and records `sleep.wakeFailure = { at, code, message }`;
+the client then offers "Try again" and "Start a new conversation", and never
+shows an empty thread as if the conversation were restored. Selecting a
+sleeping session wakes it; its leaf and tab show a moon and "Sleeping". Sleep
+is driven by the open Dev sidebar's run poll: with no Dev window, nothing
+sleeps.
+
+#### Session groups (adea#397)
+
+A session group is a person-made, named set of sessions across projects and
+machines: `SessionGroup { id, name, objective?, taskId?, pinned, order, members,
+createdAt, updatedAt, version }` with `SessionGroupMember { runtimeSessionId,
+hostId? }`, where `hostId` names the directly paired machine a peer's session
+lives on (absent: this runtime node). Groups are stored in the scope's
+authority record (`sessionGroups`, at most 64 groups and 200 members each) and
+reference sessions by id only: they never move, copy, archive or stop a
+session, and deleting a group leaves its sessions as they are. `dev.sessionGroup.list`
+(`dev.session.read`) returns the scope's groups pinned first, then by `order`,
+creation time and id. `dev.sessionGroup.put` (`dev.session.manage`, no resource)
+creates a group (id `grp_<uuid>`) or, with `groupId` and `expectedVersion`,
+replaces one (`stale_version` when it moved, `not_found` when gone); the name is
+1..80 characters after whitespace is collapsed, members are deduplicated, and
+going past a limit is refused `limit_exceeded`. `dev.sessionGroup.delete` takes
+`groupId` and `expectedVersion`. The Dev sidebar shows a "Groups" section above
+the projects: each group lists its members with their status and project, the
+group's status is its members' combined status, and a member the client cannot
+see now (archived, deleted, or on a machine that is offline) is counted, not
+named. Groups are local to the runtime node that stores them; they are not
+synced through the cloud and are not tied to Octy tasks yet.
+
 ### Historical CP Pi child references
 
 The existing authorized lead-turn child-target read may project an optional
@@ -2410,13 +2481,14 @@ operation is introduced by this consumer.
 The desktop shell's project/session register is the host-side canonical
 authority for local project bindings, runtime sessions, and the archive
 journal — not a projection of other state. Its v2 authority record is
-`{ scope, projects: ProjectBinding[], sessions, archiveRecords, sessionCreates? }`
+`{ scope, projects: ProjectBinding[], sessions, archiveRecords, sessionCreates?, sessionGroups? }`
 with `ProjectBinding { projectId, repoIds, repos?, preferredRuntimeNodeId?,
 defaultBaseRef?, bootstrapWorkflowId?, defaultHarnessId?, executionMode?, lifecycle, version }`.
 A binding is keyed by the **cloud project id** (an opaque lowercase UUID the
 client supplies) and holds only local facts; the cloud project record owns the
 name, order, and grouping, so the register stores none of them and has no
-groups. The wire `Project` is the binding projected with `id = projectId` and
+project groups; it does hold person-made session groups (`sessionGroups`, see
+"Session groups"). The wire `Project` is the binding projected with `id = projectId` and
 the scope. One versioned snapshot payload commits bindings, sessions, and
 `ArchiveRecord`s together in the WAL-backed per-scope
 `dev-runtime/project-session/authority-v2-<sha256(scope)>.sqlite3` store
@@ -3391,8 +3463,11 @@ audit classification, and deny-by-default tests in the same change.
 | `dev.repo`                   | `list`, `inspect`, `refresh`, `authorize`, `adopt`, `remove`, `credentialRefs`                                                                                                                                                                                                                                         |
 | `dev.connections`            | `get`, `setGitHosting`, `setHarnessAccount`                                                                                                                                                                                                                                                                            |
 | `dev.worktree`               | `list`, `create`, `retryBootstrap`, `lease`, `releaseLease`, `mergePlan`, `mergeCommit`, `archive`, `unarchive`, `rename`, `diffSummary`, `cleanupPlan`, `cleanupCommit`, `cleanupResume`, `cleanupJobs`                                                                                                               |
+| `dev.action`                 | `list`, `approve`, `configure`, `run`, `cancel`, `runs`                                                                                                                                                                                                                                                                |
+| `dev.taskFolder`             | `plan`, `create`, `list`, `review`, `archive`, `removePreview`, `remove` (adea#401)                                                                                                                                                                                                                                    |
 | `dev.terminal`               | `create`, `attach`, `detach`, `input`, `resize`, `signal`, `terminate`, `search`, `list`, `shellProfiles`                                                                                                                                                                                                              |
-| `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `answerHarnessApproval`, `events`, `transferInput`, `archive`, `unarchive`                                                                                      |
+| `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `answerHarnessApproval`, `events`, `transferInput`, `archive`, `unarchive`, `sleep`, `wake`                                                                     |
+| `dev.sessionGroup`           | `list`, `put`, `delete`                                                                                                                                                                                                                                                                                                |
 | `dev.summary`                | `workspaces`                                                                                                                                                                                                                                                                                                           |
 | `dev.harness`                | `install`, `installStatus`, `acpConnect`, `acpConnections`, `acpClose`, `preferences`, `preferenceUpdate`, `preferenceReset`, `runStatus`, `runs`, `accountProfiles.list`, `accountProfiles.create`, `accountProfiles.delete`                                                                                          |
 | `dev.memory`                 | `propose`                                                                                                                                                                                                                                                                                                              |
@@ -3573,7 +3648,9 @@ The ACP producer maps the harness's own `plan` session update to `plan.observed`
   appended with ownership of that kind, `acp`, `authoritative`, `workspace_private`.
   Each absolute path is made relative to the session's worktree root, which the host
   supplies from `resolveWorktreeRoot`. A diff with no old text is `added`, otherwise
-  `modified`. Line counts are never computed.
+  `modified`. Line counts are never computed. Each file also carries
+  `addedLineDigests` (#405, "Change attribution") when the call's diffs introduced
+  attributable lines.
 - A path outside the worktree, a relative path, or one the contract refuses (such as
   under `.git`) is left out, and the set is then `complete: false`. Without a
   worktree root, diffs record nothing. An identical set is recorded once.
@@ -3843,14 +3920,14 @@ supplied by the mapped donor lifecycle/write-gate units; no donor code is
 copied. The wire entry's `decodeRuntimeActivityEvent` validates the envelope,
 schema and producer ownership before returning typed activity facts.
 
-| Kind                | Required observed data                                                 | Optional observed data                                                               |
-| ------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `test_run.observed` | `testRunId`, explicit status                                           | Summary counts/duration, suites, test cases, failures, collection completeness       |
-| `terminal.output`   | Terminal/command IDs, canonical uint64 sequence, phase, status, stream | Exact text, command label, worktree-relative cwd, exit code, observed duration       |
-| `failure.observed`  | Failure ID and message                                                 | Error name, test reference, raw stack and structured frames                          |
-| `files.changed`     | Change-set ID and files with explicit change kinds                     | Rename/copy origin, line-count claims, summary counts, collection completeness       |
-| `plan.observed`     | Plan ID, explicit status and ordered items with IDs/titles/statuses    | Plan title, item descriptions, summary counts, collection completeness               |
-| `task.observed`     | Task ID, title and explicit status                                     | Parent/plan references, description, todos with IDs/titles/statuses, inert HTTPS URL |
+| Kind                | Required observed data                                                 | Optional observed data                                                                                   |
+| ------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `test_run.observed` | `testRunId`, explicit status                                           | Summary counts/duration, suites, test cases, failures, collection completeness                           |
+| `terminal.output`   | Terminal/command IDs, canonical uint64 sequence, phase, status, stream | Exact text, command label, worktree-relative cwd, exit code, observed duration                           |
+| `failure.observed`  | Failure ID and message                                                 | Error name, test reference, raw stack and structured frames                                              |
+| `files.changed`     | Change-set ID and files with explicit change kinds                     | Rename/copy origin, line-count claims, summary counts, collection completeness, attribution line digests |
+| `plan.observed`     | Plan ID, explicit status and ordered items with IDs/titles/statuses    | Plan title, item descriptions, summary counts, collection completeness                                   |
+| `task.observed`     | Task ID, title and explicit status                                     | Parent/plan references, description, todos with IDs/titles/statuses, inert HTTPS URL                     |
 
 Every payload requires `schemaVersion: 1` and rejects unknown keys, versions,
 non-JSON values, duplicate record identities and malformed records. IDs are
@@ -4727,14 +4804,14 @@ supplied by the mapped donor lifecycle/write-gate units; no donor code is
 copied. The wire entry's `decodeRuntimeActivityEvent` validates the envelope,
 schema and producer ownership before returning typed activity facts.
 
-| Kind                | Required observed data                                                 | Optional observed data                                                               |
-| ------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `test_run.observed` | `testRunId`, explicit status                                           | Summary counts/duration, suites, test cases, failures, collection completeness       |
-| `terminal.output`   | Terminal/command IDs, canonical uint64 sequence, phase, status, stream | Exact text, command label, worktree-relative cwd, exit code, observed duration       |
-| `failure.observed`  | Failure ID and message                                                 | Error name, test reference, raw stack and structured frames                          |
-| `files.changed`     | Change-set ID and files with explicit change kinds                     | Rename/copy origin, line-count claims, summary counts, collection completeness       |
-| `plan.observed`     | Plan ID, explicit status and ordered items with IDs/titles/statuses    | Plan title, item descriptions, summary counts, collection completeness               |
-| `task.observed`     | Task ID, title and explicit status                                     | Parent/plan references, description, todos with IDs/titles/statuses, inert HTTPS URL |
+| Kind                | Required observed data                                                 | Optional observed data                                                                                   |
+| ------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `test_run.observed` | `testRunId`, explicit status                                           | Summary counts/duration, suites, test cases, failures, collection completeness                           |
+| `terminal.output`   | Terminal/command IDs, canonical uint64 sequence, phase, status, stream | Exact text, command label, worktree-relative cwd, exit code, observed duration                           |
+| `failure.observed`  | Failure ID and message                                                 | Error name, test reference, raw stack and structured frames                                              |
+| `files.changed`     | Change-set ID and files with explicit change kinds                     | Rename/copy origin, line-count claims, summary counts, collection completeness, attribution line digests |
+| `plan.observed`     | Plan ID, explicit status and ordered items with IDs/titles/statuses    | Plan title, item descriptions, summary counts, collection completeness                                   |
+| `task.observed`     | Task ID, title and explicit status                                     | Parent/plan references, description, todos with IDs/titles/statuses, inert HTTPS URL                     |
 
 Every payload requires `schemaVersion: 1` and rejects unknown keys, versions,
 non-JSON values, duplicate record identities and malformed records. IDs are
@@ -6670,6 +6747,208 @@ and gitdir backlink immediately before every command. No `shell -c` or command
 string. Default step timeout is 15 minutes, output cap 10 MiB, and cancellation
 terminates only the step's owned process group.
 
+### Repository project actions (adea#396)
+
+A repository shares its setup, dev, build, test and cleanup actions in its
+versioned `.adea/actions.json`, beside the other `.adea/*.json` repository
+configuration; there is no second configuration owner. Version 1:
+
+```json
+{
+  "version": 1,
+  "actions": [
+    {
+      "id": "install",
+      "label": "Install dependencies",
+      "kind": "setup",
+      "argv": ["bun", "install"]
+    },
+    {
+      "id": "dev",
+      "label": "Dev server",
+      "kind": "dev",
+      "argv": ["bun", "run", "dev"],
+      "cwd": "apps/web",
+      "env": ["PORT"]
+    }
+  ],
+  "defaults": { "dev": "dev" },
+  "worktree": { "setup": ["install"] }
+}
+```
+
+- `id` is 1–64 of `[a-z0-9-]`, unique; `label` 1–80 characters; `kind` one of
+  `setup`, `dev`, `build`, `test`, `cleanup`; `argv` 1–64 strings; `cwd` an
+  optional checkout-relative folder; `env` optional variable **names** (at most 32) whose values come from the running machine; `timeoutSeconds` optional
+  (non-dev 1–3,600, dev 1–86,400). `defaults` names at most one action per kind
+  of that kind; `worktree.setup` names up to 8 setup actions run, in order, when
+  ADEA creates a worktree. Unknown keys refuse the whole manifest.
+- Refused, with every problem reported (at most 50): a shell or interpreter
+  given inline command text (`sh -c`, any POSIX shell flag cluster containing
+  `c` or `s`, `cmd /c`, `pwsh -Command`/`-EncodedCommand`, `node`/`bun -e`/`-p`/`--eval`,
+  `python -c`, `ruby`/`perl -e`, `php -r`, `osascript -e`, `env -S`); a program
+  path that is absolute, uses `\`, or contains `..` (a program is a bare name on
+  PATH or a path inside the checkout); a `cwd` that is absolute, `~`-rooted or
+  leaves the checkout; an environment entry with a value (`NAME=value` or an
+  object); an argument that looks like a credential (private-key blocks, GitHub,
+  GitLab, Slack, OpenAI/Anthropic-style, AWS access keys, JWTs, URL passwords, or
+  a secret-named `--option=value`/`NAME=value`); a manifest over 64 KiB, a
+  `.adea` that is a link, or a manifest that is a link or not a regular file
+  (it is opened `O_NOFOLLOW` and proven to be the file that was checked).
+- The digest of an action is sha256 over canonical JSON of its id, label, kind,
+  argv, cwd, environment names and timeout; the worktree setup's digest is the
+  bootstrap `workflowDigest` of the workflow it stands for. Formatting and key
+  order never move a digest.
+- Approval is per action (and for the worktree setup) and binds scope,
+  repository id, canonical repository root, the root's directory identity and
+  the digest. `dev.action.list { worktreeId }` returns each action's state:
+  `approved`, `required` (never approved) or `changed` (approved, but not this
+  digest or not this repository identity). A changed action, a replaced
+  checkout or another repository never runs on an old approval. Up to 8
+  approved digests are kept per action, so branches with different versions
+  can each stay approved. `dev.action.approve { worktreeId, manifestDigest,
+  actionIds, worktreeSetup? }` refuses `stale_version` when the manifest moved
+  since it was shown.
+- Precedence is one-way: the manifest declares actions and defaults; this
+  machine's per-project overrides (`dev.action.configure { worktreeId,
+  defaultActionIds, disabledActionIds, worktreeSetup: 'repository'|'off' }`)
+  may pick another default per kind, turn actions off or turn the worktree
+  setup off. An override never adds or edits a command; an override naming an
+  action the manifest no longer has is ignored.
+- `dev.action.run { worktreeId, actionId, actionDigest }` re-reads the manifest
+  from the worktree, refuses `stale_version` on a digest the caller did not see,
+  `bootstrap_denied` when not approved, `invalid_state` when the action is off,
+  already running in that worktree, or the worktree is archived or not ready,
+  and `limit_exceeded` past 8 runs at once. It re-proves the checkout's
+  canonical path and directory identity (and, for a linked worktree, its gitdir
+  backlink), resolves `cwd` and a path program through links and refuses
+  `path_escape` outside the checkout, then spawns the argv (never a shell) in
+  its own process group with the bootstrap environment (`PATH`, `HOME`,
+  `TMPDIR`, `LANG`, `SHELL`, `USER` plus the approved names). Stop
+  (`dev.action.cancel { worktreeId, runId }`) sends the group `SIGTERM`, then
+  `SIGKILL` after 5 seconds; when the program exits, anything it left in its
+  group is killed. Non-dev runs stop after their timeout (default 15 minutes)
+  or past 10 MiB of output; dev runs have no default timeout and keep only the
+  newest output. `dev.action.runs { worktreeId }` returns the newest 20 runs
+  with their state, exit code, failure and the last 64 KiB of output. Runs are
+  host memory: a restart forgets them, and host shutdown stops every run.
+- Actions run on the host that owns the worktree: the operations are bound to
+  the worktree's resource at its live generation, so a machine's worktree runs
+  its actions on that machine and never falls back to this computer. Opening or
+  cloning a repository runs nothing.
+- Worktree setup: `dev.worktree.create` without an explicit workflow reads
+  `.adea/actions.json` from the **new** checkout after its identity proof and,
+  when its setup is approved for this exact digest and repository and not
+  turned off, runs it as the approved bootstrap workflow
+  (`adea-actions.worktree-setup`, approval method `owner_setting`) after
+  `.worktreeinclude`. A missing, invalid, unapproved or turned-off setup runs
+  nothing and the worktree is still created; `retryBootstrap` reruns the bound
+  workflow.
+- Worktree location › In the project excludes `/.adea/worktrees/` (older
+  projects keep their `/.adea/` line, which is never rewritten), so the
+  repository's own `.adea/` files stay visible to git; the status watcher asks
+  git about `.adea/worktrees` rather than the whole `.adea` folder. Where an
+  older `/.adea/` line is present, a new `.adea/actions.json` is added with
+  `git add -f`.
+- UI: the sidebar's worktree and project menus and the `dev.project-actions`
+  shortcut (⌘⇧J, Alt+Shift+O) open the Project actions palette: actions grouped
+  by kind with their status, the exact command, folder and environment names,
+  approval, Run, Stop, Run again and the newest run's output. Design reference:
+  T3 Code project scripts and Orca `orca.yaml` setup hooks; no donor code is used.
+
+### Multi-repository task folders (adea#401)
+
+A task folder groups one isolated worktree per member repository under one
+directory, so a change that spans repositories (for example the app, the UI
+package and a framework library) is worked, built and reviewed together. Every
+member is on the same host; remote hosts and scoping agent sessions (Octy) to
+the set are not part of this feature.
+
+- Layout › Each member keeps its path relative to the deepest common parent
+  folder of the members' primary checkouts (`sharedHierarchyPaths`), so sibling
+  references such as `../ui` keep working inside the task folder. Paths use `/`,
+  have at most 4 segments of at most 64 characters and 200 characters in all,
+  and refuse empty, `.`, `..`, absolute, drive, `~`, backslash, Windows device
+  names, `"*:<>?|`, a trailing dot or space and the reserved `.git` and `.adea`
+  segments. Members are sorted by path.
+- Planner (`planTaskFolderLayout`, `@adea-ai/types`) is pure and portable. It
+  refuses: an invalid task name, no members, more than 16 members, the same
+  repository twice, members on different hosts, an invalid path, two paths
+  equal after Unicode NFC and case folding, one member nested inside another,
+  an invalid base ref and a branch name git refuses. The task slug is
+  lower-case ASCII; every member gets the same branch, `adea/<slug>` unless the
+  user names one.
+- Root › `~/.adea/worktrees/.task-folders/<projectId>/<slug>`: ADEA's own home
+  worktree folder, which each member repository's grant covers (Worktree
+  location › In your home folder). The project id must be a valid folder name.
+- `dev.taskFolder.plan` (`dev.repo.read` + `dev.worktree.read`, no resource
+  binding) takes `projectId`, `taskName`, an optional `branchName` and up to 16
+  `{ repoId, baseRef }` members of that project. The host refuses a repository
+  outside the project (`not_found`), a non-git repository (`not_git_repo`),
+  planner problems (`invalid_state`), a root that exists or belongs to another
+  task folder (`path_collision`), a base ref that does not resolve to a commit
+  (`base_not_found`; refs are passed after `--end-of-options`) and an existing
+  task branch in any member (`name_collision`). The reply is the root, each
+  member's path, branch and resolved base commit, and a sha256 digest over the
+  plan. Nothing is written.
+- `dev.taskFolder.create` (`dev.repo.read` + `dev.worktree.manage`) takes the
+  plan's input and its `planDigest`, plans again and refuses any difference
+  (`plan_stale`). One create per root runs at a time. The task folder record
+  (`<data>/dev-runtime/task-folders/task-folders.json`, owner-only) is written
+  as `creating` before anything is made and after every member. Each member is
+  made by the worktree service at `<root>/<relativePath>` from the planned base
+  commit (no fetch), on the task branch, with its locks, authorization,
+  `.worktreeinclude` copy and bootstrap; a folder name the service could not
+  use is a failure. The startup terminal lease each new worktree gets is
+  released, since a task folder opens no terminal. The reply is the `ready`
+  task folder.
+- Rollback › When any member fails, every member already made is undone in
+  reverse: its startup lease released, then quarantined, unregistered and
+  deleted through the cleanup executor (its own preflight; the worktree is
+  seconds old, so uncommitted state is waived and the branch is kept by that
+  plan), then its task branch is deleted with `update-ref -d <branch>
+  <baseSha>`, which only deletes a branch that still points at the planned base.
+  Empty folders the create made are removed; anything else stays. When all of
+  that succeeds the record is dropped and the error ends "Nothing was left
+  behind."; otherwise the record stays `failed` with what is left, and the
+  error is `rollback_failed`.
+- `dev.taskFolder.list` (`dev.worktree.read`, optional `projectId`) returns the
+  task folders newest first, each member with its worktree id and generation
+  and a live `lifecycle` (`creating`, `ready`, `archived`, `failed`, `removed`,
+  `missing`, `other`) read from the worktree registry.
+- `dev.taskFolder.review` (`dev.git.read` + `dev.worktree.read`) is the combined
+  review: each member's lines added and removed and files changed against its
+  base commit (`dev.worktree.diffSummary`), in layout order; a member whose
+  worktree is gone is `available: false`.
+- `dev.taskFolder.archive` (`dev.worktree.manage`, `expectedVersion`) archives
+  every ready member worktree (lossless, reversible per worktree) and marks the
+  task folder `archived`. A stale version is `stale_version`.
+- `dev.taskFolder.removePreview` (`dev.cleanup.approve` +
+  `dev.worktree.manage`, `expectedVersion`) plans each live member's cleanup
+  (quarantine, unregister, delete; never the branch) and reports its blockers:
+  the cleanup executor's own, plus `dirty` for uncommitted changes and for
+  untracked files. Push state never blocks, because the branch stays with every
+  commit on it. The preview is kept for 10 minutes under its digest.
+- `dev.taskFolder.remove` (same capabilities, `planDigest`) refuses an unknown,
+  expired or out-of-date preview (`plan_stale`) and any blocked preview
+  (`cleanup_blocked`). Each member's cleanup re-observes its worktree and refuses
+  any change since the preview, so work that appears after the preview is never
+  removed; a member that is refused leaves the record in place with
+  `cleanup_partial`. When every member is removed, the empty folders are removed
+  and the record is dropped.
+- UI › The project row's menu has Task folders (production runtime, a local
+  folder). The dialog lists the project's task folders as one row each with its
+  branch, root, state and every repository's state; Review changes adds each
+  repository's diff and the task's totals; Open draft MR/PR (a second press
+  confirms the push) runs Source control's own flow for that repository: forge
+  detection, reuse of an open request for the branch, push plan and commit, and
+  a draft against the member's base branch. New task folder chooses
+  repositories, their base branches and an optional branch name, previews the
+  plan, and creates exactly what was previewed. Archive and Remove (with its
+  preview) act on the whole set.
+- Not shipped: members on remote hosts and scoping agent sessions (Octy) to the
+  set.
+
 ### Locks and leases
 
 One sidecar is the preferred repository mutation owner. If a filesystem lock is
@@ -7408,6 +7687,121 @@ Pinned by `packages/dev-view/tests/diff-render-model.test.ts` (the boundary
 contract, injected duck-typed workers), `diff-navigation.test.ts`, and
 `save-conflict.test.ts` (the concurrent-edit flow).
 
+### Local review notes (#395)
+
+The Source Control pane's diff dock (local, uncommitted changes; not the
+hosted pull/merge request review of the source control app, whose comment and
+stage behaviour is unchanged) lets a person anchor review notes and send them
+to the agent that owns the worktree as ONE follow-up. The model is
+`packages/dev-view/src/source-control/review-notes-model.ts`; delivery is
+`review-send.ts`; no host operation is added.
+
+- **Anchors.** A note covers one line, a run of up to 200 lines of ONE hunk
+  (selected with the mouse, or the hunk's changed lines from the hunk's
+  note button and narrowed with the composer's first/last line fields), or a
+  whole file. It records the diff mode (`worktree`|`staged`), path, a rename's
+  old path, the side (`new` whenever any selected line exists there, `old` for
+  deletions only) and line range, the HEAD and index SHAs the last status read
+  reported, the run's line count, first line and an FNV-1a digest of the
+  prefixed run, and an excerpt of at most 8 lines of 200 characters with
+  controls (tab aside) replaced.
+- **Revalidation.** Whenever status is re-read the pane reads the whole
+  working-tree and staged diffs (first page, `limit` 2000) and checks every
+  note: its exact run at its own range in its own mode is `current`; exactly
+  one occurrence elsewhere (moved lines, the hunk staged or unstaged, the file
+  renamed) is `reanchored` and the note says where it moved; none, or more than
+  one, is `stale` (`lines_changed`, `ambiguous`, `file_gone`). A file missing
+  from a partial page is `unchecked`, not gone. A stale note is never drawn
+  under, or sent against, another line: the person edits it, keeps it as a
+  file note, or removes it.
+- **Drafts.** Up to 50 notes per worktree, each at most 4,000 characters, are
+  written through on every change to this device's `localStorage` under
+  `adea.dev-review-notes.v1:<account>:<workspace>:<node>:<worktree>` (at most
+  256 KiB); entries untouched for 14 days, damaged entries and unreadable
+  stores are dropped on load. Nothing is uploaded. A worktree switch lets the
+  pane's copy go; stage, unstage and diff navigation keep every note.
+- **Target.** The candidates are the selected project's sessions bound to the
+  pane's worktree that are not completed, failed, cancelled or archived and have
+  a canonical generation. The only one owns the review by identity; with
+  several the person must choose, and a choice resolves only while that exact
+  session id and generation are still live. With none, Send is disabled.
+- **Message and delivery.** Send review re-reads both diffs, composes the
+  message (a header naming branch and HEAD, then each current or re-anchored
+  note with path, rename, side, range, diff mode, excerpt and text; stale and
+  unchecked notes stay behind) within `FOLLOW_UP_TEXT_MAX_BYTES`, dropping
+  excerpts from the last note backwards and refusing (`too_long`) rather than
+  cutting a note, and shows it for confirmation. Confirming re-checks that the
+  resolved target is still the composed one, then performs one
+  `dev.session.followUps` `read` and `enqueue` for that session generation
+  and, only when the snapshot says `delivery: 'ready'` and the review is the
+  queued head, one explicit `deliver`. An enqueue refused with a definite code
+  sends nothing; an unknown outcome counts only when a fresh `read` lists the
+  review's message id. There is no PTY fallback and no other session.
+- **Acknowledgement.** The host's enqueue acknowledgement clears exactly the
+  sent note ids at the revisions that were sent; notes added or edited while the
+  send was in flight stay. A queued review that was not handed over stays in
+  the session's follow-ups, where Chat shows it to send or remove.
+
+Pinned by `packages/dev-view/tests/source-control-review-notes.test.ts`
+(anchors, revalidation, renames, deletions, stage moves, storage, bounds,
+targets, delivery outcomes) and `source-control-review-pane.test.tsx` (the
+pane flow: compose, reload recovery, refused and accepted sends, explicit
+choice among several sessions).
+
+### Change attribution (#405)
+
+The Source Control diff marks each ADDED line with its recorded origin, from
+evidence only; it never classifies text by style and is not git blame (which
+stays separate and unchanged).
+
+- **Agent evidence.** When an ACP tool call's `diff` content records a
+  `files.changed` set, each file may carry `addedLineDigests`: the concatenated
+  first 16 hex digits of the SHA-256 of each attributable line the call's diffs
+  introduced for that file (lines of `newText` not matched by an equal line of
+  `oldText`, counted as a multiset; trailing whitespace dropped; a line is
+  attributable when it has at least four non-space characters and a letter or
+  digit). At most 512 digests per file and 2,048 per set; the decoder refuses
+  anything else (`packages/types/src/dev-runtime-activity/attribution.ts`). No
+  line text, count or range is recorded, and nothing leaves the device beyond
+  the existing event's `workspace_private` classification. A harness that sends
+  no diff content, PTY or terminal-fallback runs, and plain shell writes
+  produce no evidence.
+- **Your edits.** A save from Adea's editor records the digests of the lines it
+  added against the text the editor last loaded or saved, in this device's
+  `localStorage` under `adea.dev-attribution-saves.v1:<account>:<workspace>:<node>:<worktree>`
+  (at most 200 files, 20 saves per file, 512 KiB; 30-day expiry). A save in
+  another pane of the same document is recorded once, by the pane that saved.
+- **Reading.** Opening a file's diff reads `dev.session.history` (the
+  existing `dev.session.read` path, newest first, up to 4 pages of 500 events)
+  for at most 8 sessions of the selected project bound to the pane's worktree
+  and not archived, at their current generation, and keeps only
+  `files.changed` events with `source: 'acp'` and `confidence:
+  'authoritative'`. A session that cannot be read contributes nothing and the
+  dock says some history was not read. The read is cached for 15 seconds per
+  worktree and session set.
+- **Matching.** An added line is `agent` when its digest is in agent evidence
+  for the same file (or a rename's old path), `human` when it is in editor-save
+  evidence, and `unknown` otherwise or when the line is not attributable. When
+  several records match, the most recently observed wins (event `occurredAt`
+  against the save time); agent records tied at that moment name every
+  session. Deleted and context lines are not attributed. Consequences: a moved
+  line keeps its origin; an edited line, a rebase or an external rewrite that
+  changes the text loses it; identical text written outside Adea after a
+  recorded edit still matches that edit (the evidence is the text, not the
+  write), which is why trivial lines are excluded. Older session generations
+  and history beyond the pages read are not consulted.
+- **Surface.** An agent line has an info-coloured leading edge, your edit a
+  success-coloured one, and the words (`Agent (<session>): `, `Your edit: `,
+  `Origin unknown: `) are a visually hidden prefix. A filter (All lines, Agent
+  lines, Your edits, Unknown origin) hides hunks with no added line of that
+  origin, and each attributed session is listed with its line count as a link
+  that opens it.
+
+Pinned by `packages/types/tests/dev-runtime-activity.test.ts` (the digest
+contract), `apps/desktop/tests/dev-runtime-acp-event-producer.test.ts` (the
+producer) and `packages/dev-view/tests/source-control-attribution.test.tsx`
+(the rules, the bounded read, the pane).
+
 ### Canonical byte encoding in proofs
 
 The command-proof canonical JSON encodes a `Uint8Array` body field (the
@@ -7898,10 +8292,11 @@ where state is `queued | dispatching | ambiguous`. `delivery` is
 `unavailable | busy | ready`, derived from the actual bound run/transport,
 never a process name, terminal idle appearance, or a guessed capability.
 `lastDelivery`, when known, is `{ messageId, status: 'accepted'|'ambiguous' }`.
-The complete Dev Runtime entry exports the queue types. Strict
-request/snapshot/reply/event-payload decoders are exported from the focused
-`dev-runtime-follow-ups` entry; consumers that validate a queue reply use
-`decodeFollowUpQueueReply`. Browser stream and replay use
+The complete Dev Runtime entry exports the queue types and the strict reply
+decoder `decodeFollowUpQueueReply`. Strict request/snapshot/event-payload
+decoders are exported from the focused `dev-runtime-follow-ups` entry, which
+does not load the complete entry, so a surface that only reads or edits the
+queue (Chat, Source Control review notes) does not download it. Browser stream and replay use
 `decodeRuntimeBrowserEnvelope` to strictly decode authoritative-host provenance,
 envelope identity, and the complete prompt-free `queue.updated` payload. The
 general wire decoder checks authoritative-host provenance, envelope identity,
@@ -10564,6 +10959,7 @@ never truncates silently or allocates an unbounded fallback.
 | watcher/status        | 500 ms coalesce into one invalidation naming at most 64 changed directories, else `all` (the lane runs no git beyond bounded ignore answers); degraded fingerprint no faster than 60 seconds                                                                                   |
 | include copy          | 1,000 regular files; 100 MiB total; 16 MiB/file                                                                                                                                                                                                                                |
 | bootstrap/teardown    | 15 minutes/step; 10 MiB output; one owned process group                                                                                                                                                                                                                        |
+| project actions       | manifest 64 KiB, 32 actions; non-dev runs 15 min default/60 max and 10 MiB output; dev runs no default timeout (24 h max) and a 64 KiB output tail; 8 runs per host; 20 runs per worktree and 8 approved digests per action kept                                               |
 | files                 | directory page 500; inline read/write 256 KiB on the control path; bulk via `file-bytes-v1` stream (64 MiB, 64 KiB frames, 1 MiB read credit); editable 8 MiB; preview 64 MiB; 30-second operation; tree plans: depth 64, 5,000 items, 256 MiB copy volume, 10-minute plan TTL |
 | editor/diff           | reduced tokenization after 10,000 lines or 5 MiB; 10,000 hunks/20 MiB rendered diff before metadata fallback                                                                                                                                                                   |
 | search                | 10,000 matches; 1,000 matched files; 50 MiB scan-result budget; 1 MiB emitted; 30 seconds                                                                                                                                                                                      |
@@ -10753,6 +11149,18 @@ can distinguish intentional spec evolution from drift:
   `packages/dev-view/tests/chat-agent-switch.test.ts`,
   `packages/dev-view/tests/chat-comparison.test.ts` and
   `packages/dev-view/tests/chat-agent-actions.test.tsx`.
+- **2026-12-15 — Session sleep and session groups (adea#394, adea#397).**
+  `dev.session.sleep` and `dev.session.wake` let an idle terminal agent's
+  terminal be ended and its conversation reopened on open, with the host
+  rechecking the exact generation, run id and run version in the same tick as
+  the commit; `RuntimeSession.sleep` records it. `dev.sessionGroup.list`,
+  `put` and `delete` keep person-made groups of sessions across projects and
+  paired machines in the authority record (`sessionGroups`). See "Session sleep
+  and wake" and "Session groups". Pinned by
+  `apps/desktop/tests/session-sleep.test.ts`,
+  `apps/desktop/tests/session-groups.test.ts`,
+  `packages/dev-view/tests/sleep-planner.test.ts` and
+  `packages/dev-view/tests/session-groups-model.test.ts`.
 - **2026-11-18 — Harnesses install with their own installers; no managed Pi.**
   `dev.harness.managedPiStatus` and `dev.harness.managedPiInstall` are removed
   with the bundled, pinned Pi CLI and its packaged manifest component. Pi is an
@@ -11628,6 +12036,15 @@ can distinguish intentional spec evolution from drift:
 As implementation lands, each row MUST be replaced or augmented with exact test
 files in the same commit:
 
+- session sleep and groups (adea#394, adea#397):
+  `apps/desktop/tests/session-sleep.test.ts` (every host refusal and the
+  idle floor), `apps/desktop/tests/session-groups.test.ts` (create, rename,
+  dedupe, limits, stale versions, delete, ordering),
+  `packages/dev-view/tests/sleep-planner.test.ts` (shown, busy, alongside,
+  approval-waiting, unresumable and recent sessions are never proposed; the
+  batch bound) and `packages/dev-view/tests/session-groups-model.test.ts`
+  (members across projects and machines, unavailable members counted not
+  named, combined status, reorder);
 - `apps/desktop/tests/dev-runtime-roots.test.ts` — the root-bookmark
   authority: `authorize` mints a `RootBookmark` from an absolute host path
   with a host-recorded single-use issuance (kind observed from `.git`,

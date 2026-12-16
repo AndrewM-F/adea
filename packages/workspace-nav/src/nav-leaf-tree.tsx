@@ -51,7 +51,13 @@ export type NavLeafTreeProps = {
   /** An item of the project row's ⋯ (and right-click) menu, from `adapter.projectRowMenu`. */
   /** `choice` is the submenu entry picked, for an item with choices ("New session in"). */
   onProjectMenuAction?: (id: NavMenuItemId, project: NavProject, choice?: string) => void
-  onLeafMenuAction?: (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => void
+  /** `choice` is the value of the submenu entry picked, for an item with choices. */
+  onLeafMenuAction?: (
+    id: NavMenuItemId,
+    leaf: NavLeaf,
+    project: NavProject,
+    choice?: string
+  ) => void
   /** Hover or focus on a leaf: the host may prefetch what selecting it shows. */
   onLeafIntent?: (leaf: NavLeaf) => void
   /** Controlled collapsed projects; omit to let the tree keep its own. */
@@ -389,7 +395,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
               portalMount={props.portalMount}
               tooltips={props.tooltips}
               rowActions={actions}
-              onSelect={(id) => props.onLeafMenuAction?.(id, leaf(), project())}
+              onSelect={(id, choice) => props.onLeafMenuAction?.(id, leaf(), project(), choice)}
             />
             <Show when={canArchive()}>
               <Show
@@ -437,7 +443,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           rowContextMenu(
             event,
             menuItems(),
-            (id) => props.onLeafMenuAction?.(id, leaf(), project()),
+            (id, choice) => props.onLeafMenuAction?.(id, leaf(), project(), choice),
             () => {
               actions.mount()
               setMenuOpen(true)

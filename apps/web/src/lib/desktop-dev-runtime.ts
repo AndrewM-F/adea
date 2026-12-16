@@ -1141,6 +1141,26 @@ function localProjectName(raw: Record<string, unknown>): string | undefined {
   return name && name.length <= 120 ? name : undefined
 }
 
+type ProjectedSleep = NonNullable<
+  DevWorkspaceProjection['projects'][number]['sessions'][number]['sleep']
+>
+
+/** A session's sleep record as the sidebar reads it (adea#394); anything malformed is awake. */
+function projectedSleep(raw: unknown): ProjectedSleep | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const sleep = raw as Record<string, unknown>
+  if (sleep.reason !== 'idle' && sleep.reason !== 'manual') return undefined
+  if (typeof sleep.sleptAt !== 'string') return undefined
+  const failure = sleep.wakeFailure as Record<string, unknown> | undefined
+  return {
+    reason: sleep.reason,
+    sleptAt: sleep.sleptAt,
+    ...(failure && typeof failure.code === 'string' && typeof failure.message === 'string'
+      ? { wakeFailure: { code: failure.code, message: failure.message } }
+      : {}),
+  }
+}
+
 export function toProjection(
   projectsReply: { items: readonly Record<string, unknown>[] },
   sessionsReply: { items: readonly Record<string, unknown>[] }
@@ -1185,6 +1205,7 @@ export function toProjection(
         : {}),
       ...(typeof raw.hasActivity === 'boolean' ? { hasActivity: raw.hasActivity } : {}),
       ...(isExecutionMode(raw.executionMode) ? { executionMode: raw.executionMode } : {}),
+      ...(projectedSleep(raw.sleep) ? { sleep: projectedSleep(raw.sleep)! } : {}),
     })
     sessionsByProject.set(projectId, sessions)
   }

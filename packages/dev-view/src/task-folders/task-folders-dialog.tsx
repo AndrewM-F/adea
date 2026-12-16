@@ -1,0 +1,611 @@
+/*
+ * Task folders (adea#401): a project's multi-repository tasks. Each task folder is one worktree
+ * per chosen repository, all on one task branch, under one folder. The list shows every task as
+ * one row with each repository's state; Review adds each repository's change against its base;
+ * Open draft MR/PR pushes one repository's branch and opens its request the way Source control
+ * does. New task folder previews the exact layout before anything is made. Archive keeps
+ * everything; Remove previews first and refuses while any repository has work that is not
+ * committed. Loaded on first use.
+ */
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import type {
+  Repo,
+  Scope,
+  TaskFolder,
+  TaskFolderPlan,
+  TaskFolderRemovePlan,
+  TaskFolderReview,
+} from '@adea-ai/types/dev-runtime'
+import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { FormField } from '@adea-ai/ui/components/ui/field'
+import { Input } from '@adea-ai/ui/components/ui/input'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
+import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
+
+import type { Execute } from '../sidebar/runtime-actions'
+import {
+  blockerSentence,
+  diffLabel,
+  folderChip,
+  formProblem,
+  memberChip,
+  memberChoices,
+  reviewTotals,
+  type MemberChoice,
+} from './task-folders-model'
+import {
+  archiveTaskFolder,
+  createTaskFolder,
+  listProjectRepos,
+  listTaskFolders,
+  openMemberPullRequest,
+  openedSentence,
+  planTaskFolder,
+  previewTaskFolderRemoval,
+  removeTaskFolder,
+  reviewTaskFolder,
+  type TaskFolderRequest,
+} from './task-folders-runtime'
+
+export type TaskFoldersDialogProps = Readonly<{
+  runtime: Execute
+  scope: Scope
+  projectId: string
+  projectName: string
+  onClose: () => void
+}>
+
+const shortSha = (sha: string) => sha.slice(0, 8)
+const memberKey = (folder: TaskFolder, relativePath: string) => `${folder.id}\u0000${relativePath}`
+
+export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
+  const [view, setView] = createSignal<'list' | 'new'>('list')
+  const [folders, setFolders] = createSignal<readonly TaskFolder[]>([])
+  const [loaded, setLoaded] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  const [notice, setNotice] = createSignal<string>()
+  const [busy, setBusy] = createSignal(false)
+  const [reviews, setReviews] = createSignal<ReadonlyMap<string, TaskFolderReview>>(new Map())
+  const [removal, setRemoval] = createSignal<TaskFolderRemovePlan>()
+  /** A member whose Open draft request awaits its confirming second press (it pushes). */
+  const [armed, setArmed] = createSignal<string>()
+  const [memberNotes, setMemberNotes] = createSignal<ReadonlyMap<string, string>>(new Map())
+
+  // The New task folder form.
+  const [repos, setRepos] = createSignal<readonly Repo[]>()
+  const [taskName, setTaskName] = createSignal('')
+  const [branchName, setBranchName] = createSignal('')
+  const [choices, setChoices] = createSignal<readonly MemberChoice[]>([])
+  const [plan, setPlan] = createSignal<TaskFolderPlan>()
+
+  const request = (): TaskFolderRequest => ({
+    projectId: props.projectId,
+    taskName: taskName().trim(),
+    ...(branchName().trim() ? { branchName: branchName().trim() } : {}),
+    members: choices()
+      .filter((choice) => choice.chosen)
+      .map((choice) => ({
+        repoId: choice.repoId,
+        baseRef: choice.baseRef.trim(),
+      })),
+  })
+  const problem = createMemo(() => formProblem(taskName(), choices()))
+
+  const load = async () => {
+    const result = await listTaskFolders(props.runtime, props.scope, props.projectId)
+    if (result.ok) {
+      setFolders(result.value)
+      setError(undefined)
+    } else setError(result.message)
+    setLoaded(true)
+  }
+  onSettled(() => void load())
+
+  const act = async (work: () => Promise<string | undefined>) => {
+    if (busy()) return
+    setBusy(true)
+    try {
+      setError(await work())
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openNew = () =>
+    act(async () => {
+      setView('new')
+      setPlan(undefined)
+      setNotice(undefined)
+      if (repos()) return undefined
+      const result = await listProjectRepos(props.runtime, props.scope, props.projectId)
+      if (!result.ok) return result.message
+      setRepos(result.value)
+      setChoices(memberChoices(result.value))
+      return undefined
+    })
+
+  // Any change to the form retires its preview: Create only ever makes what was previewed.
+  const edit = (change: () => void) => {
+    change()
+    setPlan(undefined)
+  }
+  const updateChoice = (repoId: string, patch: Partial<MemberChoice>) =>
+    edit(() =>
+      setChoices((current) =>
+        current.map((choice) => (choice.repoId === repoId ? { ...choice, ...patch } : choice))
+      )
+    )
+
+  const preview = () =>
+    act(async () => {
+      const result = await planTaskFolder(props.runtime, props.scope, request())
+      if (!result.ok) return result.message
+      setPlan(result.value)
+      return undefined
+    })
+
+  const create = (planned: TaskFolderPlan) =>
+    act(async () => {
+      const result = await createTaskFolder(props.runtime, props.scope, request(), planned.digest)
+      if (!result.ok) {
+        setPlan(undefined)
+        return result.message
+      }
+      setNotice(`${result.value.taskName} is ready: ${result.value.members.length} worktrees.`)
+      setTaskName('')
+      setBranchName('')
+      setPlan(undefined)
+      setRepos(undefined)
+      setView('list')
+      await load()
+      return undefined
+    })
+
+  const review = (folder: TaskFolder) =>
+    act(async () => {
+      const result = await reviewTaskFolder(props.runtime, props.scope, folder)
+      if (!result.ok) return result.message
+      setReviews((current) => new Map(current).set(folder.id, result.value))
+      return undefined
+    })
+
+  const archive = (folder: TaskFolder) =>
+    act(async () => {
+      const result = await archiveTaskFolder(props.runtime, props.scope, folder)
+      await load()
+      if (!result.ok) return result.message
+      setNotice(`${folder.taskName} is archived. Its worktrees and branches stay as they are.`)
+      return undefined
+    })
+
+  const previewRemoval = (folder: TaskFolder) =>
+    act(async () => {
+      const result = await previewTaskFolderRemoval(props.runtime, props.scope, folder)
+      if (!result.ok) return result.message
+      setRemoval(result.value)
+      return undefined
+    })
+
+  const remove = (planned: TaskFolderRemovePlan) =>
+    act(async () => {
+      const result = await removeTaskFolder(props.runtime, props.scope, planned)
+      setRemoval(undefined)
+      await load()
+      if (!result.ok) return result.message
+      setNotice(`${result.value.taskName} was removed. Its branches stay, with every commit.`)
+      return undefined
+    })
+
+  const openRequest = (folder: TaskFolder, member: TaskFolder['members'][number]) => {
+    const key = memberKey(folder, member.relativePath)
+    if (armed() !== key) {
+      setArmed(key)
+      return
+    }
+    setArmed(undefined)
+    if (member.worktreeId === undefined || member.generation === undefined) return
+    const target = {
+      repoId: member.repoId,
+      relativePath: member.relativePath,
+      baseRef: member.baseRef,
+      worktreeId: member.worktreeId,
+      generation: member.generation,
+    }
+    void act(async () => {
+      const result = await openMemberPullRequest(props.runtime, props.scope, folder, target)
+      const note = result.ok
+        ? [openedSentence(result.value), result.value.url].filter(Boolean).join(' ')
+        : result.message
+      setMemberNotes((current) => new Map(current).set(key, note))
+      return undefined
+    })
+  }
+
+  const memberRows = (folder: TaskFolder) => {
+    const reviewed = reviews().get(folder.id)
+    return folder.members.map((member) => ({
+      member,
+      diff: reviewed?.members.find((entry) => entry.relativePath === member.relativePath),
+    }))
+  }
+
+  return (
+    <ModalDialog
+      open
+      onClose={props.onClose}
+      title="Task folders"
+      description={`${props.projectName} · one branch across several repositories`}
+      size="settings"
+    >
+      {/* The settings-size shell pads only its header band; the body takes the shared
+          settings-panel padding and scrolls inside the dialog. */}
+      <div class="conventional-settings-panel flex flex-col gap-4" data-dev-task-folders="">
+        <Show when={error()}>
+          {(message) => (
+            <Alert variant="destructive">
+              <AlertDescription>{message()}</AlertDescription>
+            </Alert>
+          )}
+        </Show>
+        <Show when={notice()}>
+          {(message) => (
+            <Text as="p" variant="caption" role="status">
+              {message()}
+            </Text>
+          )}
+        </Show>
+        <Show
+          when={view() === 'new'}
+          fallback={
+            <Show when={loaded()} fallback={<LoadingIndicator label="Reading task folders" />}>
+              <div class="flex flex-wrap items-center gap-3">
+                <Text as="p" tone="muted" class="min-w-0 flex-1">
+                  A task folder makes one worktree per repository, all on one branch, side by side
+                  in one folder, so a change that spans repositories is worked on and reviewed as
+                  one task.
+                </Text>
+                <Button size="sm" disabled={busy()} onClick={() => void openNew()}>
+                  New task folder
+                </Button>
+              </div>
+              <Show
+                when={folders().length > 0}
+                fallback={
+                  <Text as="p" variant="caption" tone="muted">
+                    No task folders in {props.projectName} yet.
+                  </Text>
+                }
+              >
+                <ul class="flex flex-col gap-4" aria-label="Task folders">
+                  <For each={folders()}>
+                    {(folder) => {
+                      const chip = folderChip(folder.state)
+                      const totals = () => {
+                        const reviewed = reviews().get(folder.id)
+                        return reviewed ? reviewTotals(reviewed) : undefined
+                      }
+                      return (
+                        <li
+                          class="flex flex-col gap-3 rounded-lg border p-4"
+                          data-dev-task-folder=""
+                        >
+                          <div class="flex flex-wrap items-start gap-3">
+                            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <Heading as="h3" size="subsection">
+                                {folder.taskName}
+                              </Heading>
+                              <span class="truncate">
+                                <Text as="span" variant="caption" tone="muted">
+                                  {folder.branchName} · {folder.root}
+                                </Text>
+                              </span>
+                            </div>
+                            <StatusChip tone={chip.tone} label={chip.label} />
+                          </div>
+                          <Show when={folder.failure}>
+                            {(failure) => (
+                              <Alert variant="destructive">
+                                <AlertDescription>{failure()}</AlertDescription>
+                              </Alert>
+                            )}
+                          </Show>
+                          <ul
+                            class="flex flex-col divide-y"
+                            aria-label={`${folder.taskName} repositories`}
+                          >
+                            <For each={memberRows(folder)}>
+                              {(row) => {
+                                const status = memberChip(row.member.lifecycle)
+                                const key = memberKey(folder, row.member.relativePath)
+                                return (
+                                  <li class="flex flex-wrap items-center gap-3 py-2">
+                                    <span class="flex min-w-0 flex-1 flex-col">
+                                      <span class="truncate font-mono text-sm">
+                                        {row.member.relativePath}
+                                      </span>
+                                      <Text as="span" variant="caption" tone="muted">
+                                        from {row.member.baseRef} at {shortSha(row.member.baseSha)}
+                                        {row.diff ? ` · ${diffLabel(row.diff)}` : ''}
+                                      </Text>
+                                      <Show when={memberNotes().get(key)}>
+                                        {(note) => (
+                                          <Text
+                                            as="span"
+                                            variant="caption"
+                                            role="status"
+                                            class="break-all"
+                                          >
+                                            {note()}
+                                          </Text>
+                                        )}
+                                      </Show>
+                                    </span>
+                                    <StatusChip tone={status.tone} label={status.label} />
+                                    <Show
+                                      when={
+                                        row.member.lifecycle === 'ready' && folder.state === 'ready'
+                                      }
+                                    >
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy()}
+                                        onClick={() => openRequest(folder, row.member)}
+                                      >
+                                        {armed() === key ? 'Confirm push' : 'Open draft MR/PR'}
+                                      </Button>
+                                    </Show>
+                                  </li>
+                                )
+                              }}
+                            </For>
+                          </ul>
+                          <Show when={totals()}>
+                            {(sum) => (
+                              <Text as="p" variant="caption" tone="muted">
+                                {sum().filesChanged === 0
+                                  ? 'No changes in any repository yet.'
+                                  : `+${sum().added} −${sum().removed} across ${sum().filesChanged} files in ${sum().changedMembers} of ${folder.members.length} repositories.`}
+                              </Text>
+                            )}
+                          </Show>
+                          <Show
+                            when={removal()?.taskFolderId === folder.id ? removal() : undefined}
+                          >
+                            {(planned) => (
+                              <Alert variant={planned().blocked ? 'destructive' : 'default'}>
+                                <AlertTitle>
+                                  {planned().blocked
+                                    ? 'This task folder cannot be removed yet'
+                                    : `Remove ${planned().members.length} worktrees and the task folder?`}
+                                </AlertTitle>
+                                <AlertDescription>
+                                  <div class="flex flex-col gap-2">
+                                    <ul class="flex flex-col gap-1">
+                                      <For each={planned().members}>
+                                        {(member) => (
+                                          <li>
+                                            <span class="font-mono">{member.relativePath}</span>:{' '}
+                                            {member.blockers.length === 0
+                                              ? 'clean, removed.'
+                                              : member.blockers.map(blockerSentence).join(' ')}
+                                          </li>
+                                        )}
+                                      </For>
+                                    </ul>
+                                    <span>
+                                      {planned().blocked
+                                        ? 'Nothing was removed. Commit or stash that work, then preview again.'
+                                        : 'Branches stay, with every commit on them, pushed or not.'}
+                                    </span>
+                                    <div class="flex flex-wrap gap-2">
+                                      <Show when={!planned().blocked}>
+                                        <Button
+                                          size="sm"
+                                          variant="destructive"
+                                          disabled={busy()}
+                                          onClick={() => void remove(planned())}
+                                        >
+                                          Remove task folder
+                                        </Button>
+                                      </Show>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy()}
+                                        onClick={() => setRemoval(undefined)}
+                                      >
+                                        {planned().blocked ? 'Close' : 'Cancel'}
+                                      </Button>
+                                    </div>
+                                  </div>
+                                </AlertDescription>
+                              </Alert>
+                            )}
+                          </Show>
+                          <div class="flex flex-wrap gap-2">
+                            <Show when={folder.state === 'ready' || folder.state === 'archived'}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy()}
+                                onClick={() => void review(folder)}
+                              >
+                                {reviews().has(folder.id) ? 'Refresh review' : 'Review changes'}
+                              </Button>
+                            </Show>
+                            <Show when={folder.state === 'ready'}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy()}
+                                onClick={() => void archive(folder)}
+                              >
+                                Archive
+                              </Button>
+                            </Show>
+                            <Show when={folder.state !== 'creating'}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy()}
+                                onClick={() => void previewRemoval(folder)}
+                              >
+                                Remove…
+                              </Button>
+                            </Show>
+                          </div>
+                        </li>
+                      )
+                    }}
+                  </For>
+                </ul>
+              </Show>
+            </Show>
+          }
+        >
+          <Show
+            when={repos()}
+            fallback={<LoadingIndicator label="Reading the project's repositories" />}
+          >
+            <div class="flex flex-col gap-4" data-dev-task-folder-form="">
+              <FormField label="Task name" controlId="dev-task-folder-name">
+                <Input
+                  id="dev-task-folder-name"
+                  value={taskName()}
+                  maxlength={80}
+                  placeholder="Shared toolbar"
+                  onInput={(event) => edit(() => setTaskName(event.currentTarget.value))}
+                />
+              </FormField>
+              <FormField
+                label="Branch"
+                controlId="dev-task-folder-branch"
+                hint="Every repository gets this branch. Leave it empty for adea/ and the task name."
+              >
+                <Input
+                  id="dev-task-folder-branch"
+                  value={branchName()}
+                  maxlength={200}
+                  placeholder="adea/shared-toolbar"
+                  onInput={(event) => edit(() => setBranchName(event.currentTarget.value))}
+                />
+              </FormField>
+              <FormField label="Repositories" group>
+                <Show
+                  when={choices().length > 0}
+                  fallback={
+                    <Text as="p" variant="caption" tone="muted">
+                      {props.projectName} has no git repository on this computer.
+                    </Text>
+                  }
+                >
+                  <ul class="flex flex-col gap-2">
+                    <For each={choices()}>
+                      {(choice) => (
+                        <li class="flex flex-wrap items-center gap-3">
+                          <Checkbox
+                            class="min-w-0 flex-1"
+                            checked={choice.chosen}
+                            onChange={(on: boolean) => updateChoice(choice.repoId, { chosen: on })}
+                            label={choice.name}
+                          />
+                          <Input
+                            class="w-56"
+                            value={choice.baseRef}
+                            maxlength={256}
+                            disabled={!choice.chosen}
+                            aria-label={`${choice.name} base branch`}
+                            onInput={(event) =>
+                              updateChoice(choice.repoId, {
+                                baseRef: event.currentTarget.value,
+                              })
+                            }
+                          />
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+              </FormField>
+              <Show when={plan()}>
+                {(planned) => (
+                  <section
+                    aria-label="Preview"
+                    class="flex flex-col gap-2 rounded-lg border p-4"
+                    data-dev-task-folder-preview=""
+                  >
+                    <Heading as="h3" size="subsection">
+                      Preview
+                    </Heading>
+                    <Text as="p" variant="caption" tone="muted" class="break-all">
+                      In {planned().root}, on {planned().members[0]?.branchName}
+                    </Text>
+                    <ul class="flex flex-col gap-1">
+                      <For each={planned().members}>
+                        {(member) => (
+                          <li class="flex flex-wrap gap-2 text-sm">
+                            <span class="font-mono">{member.relativePath}</span>
+                            <Text as="span" variant="caption" tone="muted">
+                              from {member.baseRef} at {shortSha(member.baseSha)}
+                            </Text>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                    <Text as="p" variant="caption" tone="muted">
+                      If one repository fails, ADEA removes the worktrees it made and leaves nothing
+                      behind.
+                    </Text>
+                  </section>
+                )}
+              </Show>
+              <div class="flex flex-wrap gap-2">
+                <Show
+                  when={plan()}
+                  fallback={
+                    <Button
+                      size="sm"
+                      disabled={busy() || problem() !== undefined}
+                      onClick={() => void preview()}
+                    >
+                      Preview
+                    </Button>
+                  }
+                >
+                  {(planned) => (
+                    <Button size="sm" disabled={busy()} onClick={() => void create(planned())}>
+                      Create task folder
+                    </Button>
+                  )}
+                </Show>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy()}
+                  onClick={() => {
+                    setView('list')
+                    setPlan(undefined)
+                  }}
+                >
+                  Back
+                </Button>
+              </div>
+              <Show when={problem()}>
+                {(message) => (
+                  <Text as="p" variant="caption" tone="muted">
+                    {message()}
+                  </Text>
+                )}
+              </Show>
+            </div>
+          </Show>
+        </Show>
+      </div>
+    </ModalDialog>
+  )
+}

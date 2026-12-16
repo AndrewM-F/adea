@@ -1,7 +1,8 @@
 // Where new worktrees go on this computer (Settings › Machines › Execution › Worktree location):
 // - project (default): `<project>/.adea/worktrees`, next to the code, the way Claude Code keeps
-//   `.claude/worktrees`. ADEA lists `/.adea/` in the repository's own `info/exclude`, so the
-//   checkout's status stays clean without touching the project's `.gitignore`.
+//   `.claude/worktrees`. ADEA lists `/.adea/worktrees/` in the repository's own `info/exclude`, so
+//   the checkout's status stays clean without touching the project's `.gitignore`, while the
+//   repository's own versioned `.adea/` files (`.adea/actions.json`, adea#396) stay visible to git.
 // - home: `~/.adea/worktrees/<project>`, every project's worktrees in one place to find and prune,
 //   beside ADEA's other per-user files (`~/.adea/shell`, `~/.adea/ssh`).
 // - custom: `<folder>/<project>`, a folder the person picked and the runtime authorized.
@@ -78,8 +79,9 @@ function commonGitDir(repoRoot: string): string | undefined {
 }
 
 /**
- * Lists `/.adea/` in the repository's `info/exclude` once, so worktrees inside the project never
- * show as untracked. Best effort: a project whose git folder cannot be written still works, its
+ * Lists `/.adea/worktrees/` in the repository's `info/exclude` once, so worktrees inside the
+ * project never show as untracked. An older whole-folder `/.adea/` entry already covers them and is
+ * left as it is: the owner's file is never rewritten. Best effort: a project whose git folder cannot be written still works, its
  * status only shows the folder.
  */
 export function excludeProjectWorktrees(repoRoot: string): void {
@@ -95,10 +97,20 @@ export function excludeProjectWorktrees(repoRoot: string): void {
     }
     const listed = current
       .split(/\r?\n/)
-      .some((line) => ['/.adea/', '/.adea', '.adea/', '.adea'].includes(line.trim()))
+      .some((line) =>
+        [
+          '/.adea/',
+          '/.adea',
+          '.adea/',
+          '.adea',
+          '/.adea/worktrees/',
+          '/.adea/worktrees',
+          '.adea/worktrees/',
+        ].includes(line.trim())
+      )
     if (listed) return
     const lead = current === '' || current.endsWith('\n') ? '' : '\n'
-    appendFileSync(exclude, `${lead}# ADEA worktrees and other ADEA files\n/.adea/\n`)
+    appendFileSync(exclude, `${lead}# ADEA worktrees\n/.adea/worktrees/\n`)
   } catch {
     // Best effort, see above.
   }

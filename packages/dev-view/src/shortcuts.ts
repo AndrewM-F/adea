@@ -281,6 +281,12 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
   },
   { id: 'dev.git-show', label: 'Show Git', scope: 'dev', keys: 'ctrl+shift+g', terminal: 'never' },
   {
+    id: 'dev.project-actions',
+    label: 'Project actions',
+    scope: 'dev',
+    keys: mac('cmd+shift+j', 'alt+shift+o'),
+  },
+  {
     id: 'dev.terminal-search',
     label: 'Find in the terminal',
     scope: 'dev',
