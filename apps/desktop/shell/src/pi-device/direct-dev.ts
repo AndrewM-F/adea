@@ -33,6 +33,7 @@ import {
   PEER_DEV_IN_FLIGHT_PER_PEER,
   PEER_DEV_MAX_ENVELOPE,
   PEER_DEV_REQUEST_PATH,
+  directPeerUsesHarnessTimeout,
   parsePeerDevRequest,
   peerAccessAllows,
   peerDevTier,
@@ -87,7 +88,10 @@ function forGrantCheck(keyring: AuthorizedSenderKeyring, senderKeyId: string) {
   } as AuthorizedSenderKeyring
 }
 
-export type DirectDevHandler = (envelope: string) => Promise<DirectDevAnswer>
+export type DirectDevHandler = (
+  envelope: string,
+  extendHarnessDeadline?: () => void
+) => Promise<DirectDevAnswer>
 
 /**
  * The handler for one machine's direct keyring. Every input is read when a request arrives, so a
@@ -141,7 +145,7 @@ export function createDirectDevHandler(
   ])
   keys.catch(() => undefined)
 
-  return async (text) => {
+  return async (text, extendHarnessDeadline) => {
     if (text.length > PEER_DEV_MAX_ENVELOPE) return refused(413, 'PEER_DEV_TOO_LARGE')
     let envelope: unknown
     try {
@@ -253,6 +257,7 @@ export function createDirectDevHandler(
     inFlight.set(peerId, held + 1)
     let answer: DirectDevAnswer
     try {
+      if (directPeerUsesHarnessTimeout(request)) extendHarnessDeadline?.()
       answer = await input.host(request, caller)
     } catch {
       answer = refused(503, 'PEER_DEV_HOST_OFFLINE')
