@@ -1066,14 +1066,13 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     },
     `chat-transcript-${noticeKey}`
   )
-  // The conversation's standing conditions are toasts; their remedies stay in the header.
-  createConditionToast(
-    () =>
-      streamError() || needsReconnect()
-        ? { title: streamError() ?? 'Transcript needs a fresh runtime event window.' }
-        : undefined,
-    { key: `chat-transcript-reconnect-${noticeKey}`, tone: 'warning', persistent: true }
-  )
+  // Keep persistent reconnect notices next to their action, not on top of the composer.
+  const transcriptGap = () => transcript()?.availability.status === 'resync_required'
+  const reconnectWarning = () =>
+    streamError() ??
+    (needsReconnect() && !transcriptGap()
+      ? 'Transcript needs a fresh runtime event window.'
+      : undefined)
   createConditionToast(
     () => {
       const run = endedRun()
@@ -1190,6 +1189,14 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               </>
             }
           />
+          <Show when={transcriptGap() || reconnectWarning()}>
+            <div role="status" data-chat-reconnect-notice="" class="px-4 pb-2 text-sm">
+              <Show when={transcriptGap()}>
+                <p>Transcript has a gap. Reconnect to recover it.</p>
+              </Show>
+              <Show when={reconnectWarning()}>{(warning) => <p>{warning()}</p>}</Show>
+            </div>
+          </Show>
           {/* The handoff controls are a panel of the conversation, under its header. */}
           <Show when={suppliedHandoffView()}>
             {(view) => (
@@ -1383,7 +1390,7 @@ type ConditionNotice = Readonly<{ title: string; description?: string | undefine
 /** Toasts `notice` each time its words change and takes the toast down when it clears. */
 function createConditionToast(
   notice: () => ConditionNotice | undefined,
-  options: Readonly<{ key: string; tone: NotifyTone; persistent?: boolean }>
+  options: Readonly<{ key: string; tone: NotifyTone }>
 ): void {
   const words = createMemo(() => {
     const current = notice()
@@ -1395,7 +1402,6 @@ function createConditionToast(
     notify(options.tone, title, {
       key: options.key,
       ...(description ? { description } : {}),
-      ...(options.persistent ? { persistent: true } : {}),
     })
   })
 }

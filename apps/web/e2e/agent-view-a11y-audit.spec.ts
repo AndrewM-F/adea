@@ -488,3 +488,20 @@ for (const state of ['code-stream', 'grounded-stream'] as const) {
     })
   })
 }
+
+for (const width of [375, 640]) {
+  test(`reconnect leaves the composer reachable at ${width}px`, async ({ page, baseURL }) => {
+    baseUrl = baseURL ?? ''
+    await openTranscript(page, 'reconnect', 'light', width)
+    const notice = page.locator('[data-chat-reconnect-notice]')
+    await expect(notice).toHaveAttribute('role', 'status')
+    await expect(notice).toContainText('Transcript has a gap. Reconnect to recover it.')
+    await markControls(page, '[data-dev-chat]')
+    const stops = await traverse(page)
+    const checks = {
+      ...keyboardChecks(stops, ['Conversation transcript']),
+      reachability: assessReachability(await reachedControls(page)),
+    }
+    record({ surface: `transcript/reconnect/light/${width}`, axe: await runAxe(page), checks })
+  })
+}
