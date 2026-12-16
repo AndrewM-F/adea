@@ -255,8 +255,14 @@ Remote is a location, not a mode. The shared contract is
 - The plan uses the existing encrypted Direct route. The SDK evaluates and
   ranks a local-to-each-host connection projection without starting a Control
   Plane connection. The plan does not change host preferences or create a
-  session. Dispatch must recheck the selected checkout. A guest harness is
-  excluded when its readiness cannot be proven.
+  session. A selected plan returns a single-use approval valid for 30 seconds.
+  Confirmation rechecks the same host’s checkout, grant, mode and capacity
+  immediately before dispatch. Local and Sandbox sessions keep the proved
+  checkout. Worktree mode pins the proved commit and creates a worktree locally
+  without a fetch or environment-file copy. Automatic Sandbox placement
+  requires folder source to keep repository creation outside placement.
+  A guest harness is excluded when its readiness cannot be proven. An uncertain
+  start is not retried or redirected to another machine.
 
 ### Sandbox sessions (adea#329)
 

@@ -295,6 +295,7 @@ export const devOperationMetadata = {
   'dev.peer.exec': { capabilities: capabilities25, resource: null },
   'dev.peer.list': { capabilities: capabilities26, resource: null },
   'dev.peer.placementPlan': { capabilities: capabilities25, resource: null },
+  'dev.peer.placementStart': { capabilities: capabilities25, resource: null },
   'dev.peer.previewOpen': { capabilities: capabilities25, resource: null },
   'dev.peer.previewClose': { capabilities: capabilities25, resource: null },
   'dev.peer.projects': { capabilities: capabilities26, resource: null },

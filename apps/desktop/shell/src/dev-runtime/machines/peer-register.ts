@@ -32,7 +32,7 @@ import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
 import { randomUUID } from 'node:crypto'
 import { startDirectPreview } from '../peer/preview-controller'
-import { parsePlacementPlan, planDirectPlacement } from './placement-plan'
+import { parsePlacementPlan, planDirectPlacement, type PlacementProof } from './placement-plan'
 
 /** How long one machine's `peer.hello` answer stands before the list asks again. */
 const HELLO_TTL_MS = 30_000
@@ -74,6 +74,7 @@ export function registerPeerRuntime(input: {
   const previews = new Map<string, Awaited<ReturnType<typeof startDirectPreview>>>()
   let pendingPreviews = 0
   let pendingPlans = 0
+  const placementApprovals = new Map<string, { proof: PlacementProof; expiresAt: number }>()
   let disposed = false
 
   const requireScope = (command: DevCommand) => {
@@ -235,7 +236,7 @@ export function registerPeerRuntime(input: {
         throw devError('limit_exceeded', 'Too many placement plans in progress.', true)
       pendingPlans += 1
       try {
-        return await planDirectPlacement(
+        const planned = await planDirectPlacement(
           plan,
           (target) =>
             call(target.machineId, {
@@ -245,8 +246,66 @@ export function registerPeerRuntime(input: {
             }),
           now
         )
+        if (disposed) throw devError('remote_unavailable', 'The Direct client has closed.')
+        if (!planned.proof) return planned.visible
+        for (const [key, value] of placementApprovals)
+          if (value.expiresAt <= now()) placementApprovals.delete(key)
+        if (placementApprovals.size >= 32)
+          placementApprovals.delete(placementApprovals.keys().next().value!)
+        const placementId = randomUUID()
+        placementApprovals.set(placementId, { proof: planned.proof, expiresAt: now() + 30_000 })
+        return { ...planned.visible, placementId }
       } finally {
         pendingPlans -= 1
+      }
+    },
+    'dev.peer.placementStart': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.peer.placementStart'].request(command.body)
+      const placementId = body.placementId as string
+      const approval = placementApprovals.get(placementId)
+      placementApprovals.delete(placementId)
+      if (disposed || !approval || approval.expiresAt <= now())
+        throw devError('invalid_state', 'Refresh the placement plan before starting a session.')
+      const { machineId, ...proof } = approval.proof
+      const answer = await call(machineId, {
+        v: 1,
+        operation: 'peer.placement.start',
+        body: { ...proof, operationId: placementId },
+      })
+      const created = answer as {
+        sessionId: string
+        projectId: string
+        worktreeId: string
+        generation: number
+        mode: string
+      }
+      if (
+        !created ||
+        typeof created.sessionId !== 'string' ||
+        !created.sessionId ||
+        typeof created.projectId !== 'string' ||
+        !created.projectId ||
+        typeof created.worktreeId !== 'string' ||
+        !created.worktreeId ||
+        !Number.isSafeInteger(created.generation) ||
+        created.generation < 1 ||
+        created.mode !== proof.mode ||
+        (proof.mode === 'worktree'
+          ? created.worktreeId === proof.worktreeId
+          : created.worktreeId !== proof.worktreeId)
+      )
+        throw devError(
+          'corrupt_state',
+          'Check the selected machine. It returned an invalid session.'
+        )
+      return {
+        machineId,
+        sessionId: created.sessionId,
+        projectId: created.projectId,
+        worktreeId: created.worktreeId,
+        generation: created.generation,
+        mode: created.mode,
       }
     },
     'dev.peer.previewOpen': async (command) => {
@@ -318,7 +377,8 @@ export function registerPeerRuntime(input: {
         !isPeerDevOperation(operation) ||
         operation === 'peer.hello' ||
         operation.startsWith('peer.sync.') ||
-        operation.startsWith('peer.preview.')
+        operation.startsWith('peer.preview.') ||
+        operation === 'peer.placement.start'
       )
         throw devError('unsupported_capability', 'that operation cannot run on another machine')
       const resource = body.binding === undefined ? undefined : parsePeerResource(body.binding)
@@ -347,6 +407,7 @@ export function registerPeerRuntime(input: {
       disposed = true
       for (const preview of previews.values()) preview.close()
       previews.clear()
+      placementApprovals.clear()
     },
   }
 }

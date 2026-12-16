@@ -3,12 +3,15 @@ import { clearTimeout, setTimeout } from 'node:timers'
 
 import { evaluateRuntimeEligibility, routeRuntimeConnections } from '@adea-ai/runtime-sdk'
 
+import {
+  PEER_PLACEMENT_MAX_PRESSURE as MAX_PRESSURE,
+  PEER_PLACEMENT_MAX_QUEUE as MAX_QUEUE,
+} from '../../../../../../packages/types/src/peer-dev'
+
 const MAX_TARGETS = 8
 const PROBE_TIMEOUT_MS = 3000
 const FRESH_MS = 10_000
 const CLOCK_SKEW_MS = 2000
-const MAX_PRESSURE = 950
-const MAX_QUEUE = 32
 const FAMILY = 'adea'
 const CONTRACT_VERSION = '1.0.0'
 
@@ -379,14 +382,31 @@ export async function planDirectPlacement(
       reason: entry.eligibilityReasons.join(','),
     })
   }
-  const selected = ranked[0]
+  const first = ranked[0]
+  const selected =
+    first && (!plan.chosenMachineId || first.machineId === plan.chosenMachineId) ? first : undefined
   return {
-    evaluatedAt,
-    decisionDigest: decision.audit.decisionDigest,
-    ...(selected && (!plan.chosenMachineId || selected.machineId === plan.chosenMachineId)
-      ? { selected }
-      : {}),
-    ranked,
-    excluded: excluded.toSorted((a, b) => a.machineId.localeCompare(b.machineId)),
+    visible: {
+      evaluatedAt,
+      decisionDigest: decision.audit.decisionDigest,
+      ...(selected ? { selected } : {}),
+      ranked,
+      excluded: excluded.toSorted((a, b) => a.machineId.localeCompare(b.machineId)),
+    },
+    proof:
+      selected && reference
+        ? {
+            machineId: selected.machineId,
+            worktreeId: selected.worktreeId,
+            generation: selected.generation,
+            fingerprint: reference.fingerprint,
+            mode: plan.mode,
+            ...(plan.harness ? { harness: plan.harness } : {}),
+            ...(plan.platform ? { platform: plan.platform } : {}),
+            ...(plan.arch ? { arch: plan.arch } : {}),
+          }
+        : undefined,
   }
 }
+
+export type PlacementProof = NonNullable<Awaited<ReturnType<typeof planDirectPlacement>>['proof']>

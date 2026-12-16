@@ -4,6 +4,10 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { canonicalGitRemoteKey } from '../../../../../../packages/types/src/project-folders'
+import {
+  PEER_PLACEMENT_MAX_PRESSURE,
+  PEER_PLACEMENT_MAX_QUEUE,
+} from '../../../../../../packages/types/src/peer-dev'
 import { readMachineStats, type MachineStats } from '../resources/machine-inventory'
 import { runGit } from '../worktrees/git-run'
 import { identityOfPath, sameIdentity } from '../worktrees/identity'
@@ -20,6 +24,76 @@ type PlacementInput = {
   readyHarnesses(): readonly string[]
   activity(): Readonly<{ active: number; preparing: number }>
   machineStats?: (root: string) => MachineStats
+  start?(
+    worktreeId: string,
+    mode: PlacementMode,
+    commit: string,
+    operationId: string,
+    granted: () => boolean
+  ): Promise<Answer>
+}
+
+type PlacementMode = Awaited<ReturnType<PlacementInput['modes']>>[number]
+
+type StartProof = Readonly<{
+  generation: number
+  fingerprint: string
+  mode: PlacementMode
+  harness?: string
+  platform?: string
+  arch?: string
+  operationId: string
+}>
+
+type Answer = Readonly<{ status: number; body: unknown }>
+
+export function parsePlacementStart(body: Record<string, unknown>) {
+  if (
+    Object.keys(body).some(
+      (key) =>
+        ![
+          'worktreeId',
+          'generation',
+          'fingerprint',
+          'mode',
+          'harness',
+          'platform',
+          'arch',
+          'operationId',
+        ].includes(key)
+    )
+  )
+    return undefined
+  const { worktreeId, generation, fingerprint, mode, harness, platform, arch, operationId } = body
+  const optionalToken = (value: unknown) =>
+    value === undefined || (typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(value))
+  if (
+    typeof worktreeId !== 'string' ||
+    worktreeId.length < 1 ||
+    worktreeId.length > 256 ||
+    typeof generation !== 'number' ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1 ||
+    typeof fingerprint !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(fingerprint) ||
+    (mode !== 'local' && mode !== 'worktree' && mode !== 'sandbox') ||
+    !optionalToken(harness) ||
+    !optionalToken(platform) ||
+    !optionalToken(arch) ||
+    typeof operationId !== 'string' ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(operationId)
+  )
+    return undefined
+  return {
+    worktreeId,
+    generation,
+    fingerprint,
+    mode,
+    operationId,
+    ...(typeof harness === 'string' ? { harness } : {}),
+    ...(typeof platform === 'string' ? { platform } : {}),
+    ...(typeof arch === 'string' ? { arch } : {}),
+  } satisfies StartProof & { worktreeId: string }
 }
 
 const GIT_OPTIONS = { timeoutMs: 2_000, maxOutputBytes: 8192 }
@@ -68,7 +142,11 @@ function usedPermille(total: number | undefined, free: number | undefined): numb
 export function createPlacementObserver(input: PlacementInput) {
   const readStats = input.machineStats ?? readMachineStats
   let pending = 0
-  return async (worktreeId: string, granted: () => boolean) => {
+  return async (
+    worktreeId: string,
+    granted: () => boolean,
+    proof?: StartProof
+  ): Promise<Answer> => {
     if (pending >= 4) return { status: 429, body: { code: 'busy' } }
     pending += 1
     try {
@@ -141,30 +219,53 @@ export function createPlacementObserver(input: PlacementInput) {
       const stats = readStats(cwd)
       const before = statsBefore.cpuTimes
       const after = stats.cpuTimes
-      return {
-        status: 200,
-        body: {
-          observedAt,
-          checkout: {
-            id: worktreeId,
-            generation: checkout.generation,
-            fingerprint: digest([remote, head, oid]),
-          },
-          platform: process.platform,
-          arch: process.arch,
-          modes,
-          readyHarnesses: input.readyHarnesses().slice(0, 64),
-          activity: input.activity(),
-          pressure: {
-            cpu:
-              before && after
-                ? usedPermille(after.total - before.total, after.idle - before.idle)
-                : undefined,
-            memory: usedPermille(stats.memoryTotalBytes, stats.memoryFreeBytes),
-            disk: usedPermille(stats.disk?.totalBytes, stats.disk?.freeBytes),
-          },
+      const body = {
+        observedAt,
+        checkout: {
+          id: worktreeId,
+          generation: checkout.generation,
+          fingerprint: digest([remote, head, oid]),
+        },
+        platform: process.platform,
+        arch: process.arch,
+        modes,
+        readyHarnesses: input.readyHarnesses().slice(0, 64),
+        activity: input.activity(),
+        pressure: {
+          cpu:
+            before && after
+              ? usedPermille(after.total - before.total, after.idle - before.idle)
+              : undefined,
+          memory: usedPermille(stats.memoryTotalBytes, stats.memoryFreeBytes),
+          disk: usedPermille(stats.disk?.totalBytes, stats.disk?.freeBytes),
         },
       }
+      if (!proof) return { status: 200, body }
+
+      if (!input.start) return { status: 503, body: { code: 'placement_unavailable' } }
+      if (
+        proof.generation !== body.checkout.generation ||
+        proof.fingerprint !== body.checkout.fingerprint
+      )
+        return { status: 409, body: { code: 'checkout_changed' } }
+      if (
+        !body.modes.includes(proof.mode) ||
+        (proof.platform && proof.platform !== body.platform) ||
+        (proof.arch && proof.arch !== body.arch) ||
+        (proof.harness &&
+          (proof.mode === 'sandbox' || !body.readyHarnesses.includes(proof.harness)))
+      )
+        return { status: 409, body: { code: 'placement_capability_changed' } }
+      const { cpu, memory, disk } = body.pressure
+      if (
+        cpu === undefined ||
+        memory === undefined ||
+        disk === undefined ||
+        Math.max(cpu, memory, disk) >= PEER_PLACEMENT_MAX_PRESSURE ||
+        body.activity.active + body.activity.preparing * 2 >= PEER_PLACEMENT_MAX_QUEUE
+      )
+        return { status: 429, body: { code: 'busy' } }
+      return await input.start(worktreeId, proof.mode, oid, proof.operationId, granted)
     } catch {
       return { status: 503, body: { code: 'placement_unavailable' } }
     } finally {

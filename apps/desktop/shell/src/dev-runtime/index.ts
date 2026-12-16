@@ -104,7 +104,7 @@ import {
   createFolderSyncPairStore,
   folderSyncDir,
 } from './folder-sync/store'
-import { createPeerDevRuntimeHost } from './peer/peer-host'
+import { createPeerDevRuntimeHost, peerCommand } from './peer/peer-host'
 import type { PeerDevHost } from '../pi-device/direct-dev'
 import { startPeerDevBridge, type PeerDevBridge } from '../pi-device/peer-dev-bridge'
 import { directPairLabel } from '../pi-device/direct-machines'
@@ -1499,7 +1499,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             if (input.core?.state().status !== 'ready') return []
             const modes: ('local' | 'worktree' | 'sandbox')[] = ['local']
             if (worktreeRuntime) modes.push('worktree')
-            if ((await sandboxSessions?.readiness())?.state === 'ready') modes.push('sandbox')
+            if (
+              readSandboxSource(input.dataDir) === 'folder' &&
+              (await sandboxSessions?.readiness())?.state === 'ready'
+            )
+              modes.push('sandbox')
             return modes
           },
           readyHarnesses: () =>
@@ -1517,6 +1521,65 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               if (entry.lifecycle === 'active' || entry.lifecycle === 'ready') active += 1
             }
             return { active, preparing }
+          },
+          async start(worktreeId, mode, commit, operationId, granted) {
+            const scope = input.scope!
+            const checkout = lookupWorktree(worktreeId)
+            if (!checkout || !granted())
+              return { status: 403, body: { code: 'placement_grant_required' } }
+            if (input.core?.state().status !== 'ready')
+              return { status: 503, body: { code: 'placement_unavailable' } }
+            input.identity.assertCommandScope(scope)
+            let selected = checkout
+            if (mode === 'worktree') {
+              const repo = scopedRepos().find((record) => record.id === checkout.repoId)
+              if (!worktreeRuntime || !repo)
+                return { status: 409, body: { code: 'placement_capability_changed' } }
+              gitButler.gitWriteGuard('checkout', checkout.canonicalRoot)
+              const created = await worktreeService.createWorktree({
+                scope,
+                repoId: checkout.repoId,
+                projectId: checkout.projectId,
+                baseRef: commit,
+                branchName: `adea/session-${operationId}`,
+                worktreeBaseDir: worktreeRuntime.baseDirFor(repo),
+                idempotencyKey: `placement:${operationId}`,
+                updateBase: false,
+                copyEnvFiles: false,
+              })
+              if (created.worktree.headSha !== commit || created.worktree.lifecycle !== 'ready')
+                return { status: 409, body: { code: 'checkout_changed' } }
+              selected = created.worktree
+            }
+            if (mode === 'sandbox' && readSandboxSource(input.dataDir) !== 'folder')
+              return { status: 409, body: { code: 'placement_capability_changed' } }
+            if (!granted()) return { status: 403, body: { code: 'placement_grant_required' } }
+            const command = peerCommand(scope, {
+              v: 1,
+              operation: 'dev.session.create',
+              body: {
+                projectId: selected.projectId,
+                repoId: selected.repoId,
+                worktreeId: selected.id,
+                executionMode: mode,
+              },
+            })
+            const result = await input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, {
+              ...command,
+              idempotencyKey: `placement:${operationId}`,
+            })
+            if (!result.ok) return { status: 409, body: { code: result.error.code } }
+            const session = result.value as RuntimeSession
+            return {
+              status: 200,
+              body: {
+                sessionId: session.id,
+                projectId: session.projectId,
+                worktreeId: session.worktreeId,
+                generation: session.generation,
+                mode: session.executionMode,
+              },
+            }
           },
           ...(input.machineStats ? { machineStats: input.machineStats } : {}),
         })

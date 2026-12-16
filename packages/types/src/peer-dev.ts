@@ -52,6 +52,8 @@ export const PEER_TERMINAL_MAX_WAIT_MS = 1_500
 export const PEER_DEV_COMMAND_LIFETIME_MS = 2 * 60_000
 /** Dev requests one paired machine may have open at once, from all its addresses together. */
 export const PEER_DEV_IN_FLIGHT_PER_PEER = 6
+export const PEER_PLACEMENT_MAX_PRESSURE = 950
+export const PEER_PLACEMENT_MAX_QUEUE = 32
 
 /** What a request needs: `read` lists and reads, `operate` starts or changes work. */
 export type PeerAccessTier = 'read' | 'operate'
@@ -97,6 +99,7 @@ export const PEER_DEV_OPERATIONS = {
   ...PEER_SESSION_RESOURCE_READ_OPERATIONS,
   'peer.hello': 'read',
   'peer.placement.inspect': 'operate',
+  'peer.placement.start': 'operate',
   'peer.terminal.read': 'read',
   'peer.terminal.write': 'operate',
   'peer.preview.open': 'operate',
