@@ -37,6 +37,7 @@ import { dirname, join } from 'node:path'
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { DESKTOP_DATA_DIR_ENV, isolatedDesktopDataDir } from '../desktop-profile'
 import { buildComponentEnv } from '../supervision/process-adapter'
+import { windowsOwnerAcl } from '../windows-owner-acl'
 import { piHostAssertionIssuer } from './assertion'
 import {
   confirmLegacyPiHosts,
@@ -1049,7 +1050,18 @@ export function startPiHost(
       report('unverified')
       return
     }
-    mkdirSync(input.dataDir, { recursive: true, mode: 0o700 })
+    if (process.platform === 'win32') {
+      try {
+        // The pinned Pi host checks the owner as well as the access list. An elevated
+        // service can create directories whose default owner is Administrators.
+        windowsOwnerAcl().ensureDirectory(input.dataDir, { setOwnerOnCreate: true })
+      } catch (error) {
+        holdOrRetry(`PI_HOST_DATA_DIRECTORY_NOT_PRIVATE: ${(error as Error).message}`)
+        return
+      }
+    } else {
+      mkdirSync(input.dataDir, { recursive: true, mode: 0o700 })
+    }
     try {
       writeFileSync(guardPath, PI_HOST_PARENT_GUARD_SOURCE, { mode: 0o600 })
     } catch {

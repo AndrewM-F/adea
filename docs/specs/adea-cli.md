@@ -68,7 +68,10 @@ Administrators, inherited by everything inside it). A data directory that alread
 nobody else anything: one that does (for example a folder under `C:\` that inherits
 `BUILTIN\Users` read or `Authenticated Users` modify) stops every command with the `icacls`
 command that makes it owner-only. The list is read as SDDL through `icacls /save`, so the check
-does not depend on the display language.
+does not depend on the display language. When Adea creates a Pi store on Windows, it assigns
+ownership to the account running the host. The pinned Pi host verifies the owner and access list
+before opening the store. If an existing store fails those checks, the status reports the refusal
+so the operator can correct its permissions.
 
 From a checkout, run it with `bun run --cwd apps/desktop cli -- <command>`.
 
