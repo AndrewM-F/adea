@@ -64,7 +64,8 @@ export function initRepo(
 ): string {
   mkdirSync(dir, { recursive: true })
   const branch = options.initialBranch ?? 'main'
-  git(dir, ['init', ...(options.bare ? ['--bare'] : ['-b', branch])])
+  git(dir, ['init', ...(options.bare ? ['--bare'] : [])])
+  if (!options.bare) git(dir, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`])
   git(dir, ['config', 'user.email', 'adea@example.com'])
   git(dir, ['config', 'user.name', 'Adea Tests'])
   // Fixtures must never run host hooks (git-lfs etc.) — deterministic and offline.

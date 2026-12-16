@@ -289,11 +289,11 @@ describe('local git provider', () => {
     expect(git(checkout, ['rev-parse', 'HEAD']).stdout.trim()).toBe(head)
     expect(existsSync(lock)).toBe(false)
 
-    expect(git(checkout, ['config', 'core.hooksPath', join(checkout, '.git', 'hooks')]).code).toBe(
-      0
-    )
+    const hooks = join(checkout, '.git', 'hooks')
+    mkdirSync(hooks, { recursive: true })
+    expect(git(checkout, ['config', 'core.hooksPath', hooks]).code).toBe(0)
     writeFileSync(
-      join(checkout, '.git', 'hooks', 'pre-commit'),
+      join(hooks, 'pre-commit'),
       '#!/bin/sh\n' +
         'test "$(git diff --cached --name-only)" = kept.txt || exit 1\n' +
         'if (unset GIT_INDEX_FILE; git add -- other.txt) 2>/dev/null; then exit 1; fi\n' +

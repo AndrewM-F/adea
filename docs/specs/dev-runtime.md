@@ -5414,8 +5414,9 @@ own scope, `channel_unauthorized` otherwise).
   replies include up to six status entries and the updated index fingerprint. Controllers can
   request a fresh status page to refresh their view. The paired Source Control pane shows
   status, diffs, history and whole-file staging controls. Full access can commit staged
-  changes on that checkout. The host pins the observed index and branch state, holds Git's
-  index lock during the commit, and runs the checkout's normal Git hooks. If the index or
+  changes on that checkout. The host resolves Git's index path from the checkout,
+  pins the observed index and branch state, holds Git's index lock during the
+  commit, and runs the checkout's normal Git hooks. If the index or
   branch changed, refresh Source Control before committing again.
 - A full grant can inspect a named Local or Worktree session's processes and metrics. On macOS
   and Linux, the provider includes the session's live Herdr terminal processes. It checks the
