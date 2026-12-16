@@ -9792,11 +9792,13 @@ Inventory (one bounded pull per snapshot read):
   `ps -axww -o pid=,args=` listing supplies command lines for attribution and
   the redacted preview.
 - `lsof -nP -iTCP -sTCP:LISTEN -F pcn` lists listeners, filtered to loopback or
-  wildcard binds inside `portRange`. It runs at most once per visible sample
-  interval and never faster than every 2 seconds. `lsof` exiting 1 with no
-  output is an empty answer; any other failure leaves `listeningPorts` absent
-  for that pull. One `lsof -a -d cwd -nP -F pn -p <pids>` call reads the
-  working directory of rows not seen before; it is cached per row.
+  wildcard binds inside `portRange`. On Linux, when `lsof` is unavailable,
+  listener discovery falls back to `/proc/net/tcp`, `/proc/net/tcp6`, and
+  `/proc/<pid>/fd` with the same loopback/wildcard filter. It runs at most once
+  per visible sample interval and never faster than every 2 seconds. `lsof`
+  exiting 1 with no output is an empty answer; any other failure leaves
+  `listeningPorts` absent for that pull. One `lsof -a -d cwd -nP -F pn -p <pids>`
+  call reads the working directory of rows not seen before; it is cached per row.
 - The Adea tree is the shell, its descendants, and every proven launch with
   its descendants. Inside it, a process below an interactive shell (`zsh`,
   `bash`, `fish`, …) was started by the user in an Adea terminal and is

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { PortRecord } from '../../../../../../packages/types/src/dev-runtime'
 import { parseLsofOutput } from '../browser/port-inventory'
 import { completed, type CappedCommandRunner } from './capped-command'
+import { readLinuxProcListeningServices } from './linux-proc-ports'
 import { normalizeStartIdentity, parseProcessListing } from './machine-inventory'
 import type { TerminalProcessObservation } from './terminal-processes'
 
@@ -16,8 +17,11 @@ export async function observeSessionPorts(
   const before = await run(PROCESS_LIST)
   if (!completed(before)) return []
   const listening = await run(LISTENERS)
-  if (!completed(listening)) return []
-  const candidates = parseLsofOutput(listening.stdout, { distinguishProcesses: true })
+  const candidates = completed(listening)
+    ? parseLsofOutput(listening.stdout, { distinguishProcesses: true })
+    : process.platform === 'linux' && listening.spawnFailed
+      ? (readLinuxProcListeningServices({ ipv4Only: true, distinguishProcesses: true }) ?? [])
+      : []
   if (candidates.length === 0) return []
   const terminals = await observeTerminals()
   if (terminals.length === 0) return []
