@@ -256,8 +256,15 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     },
     sameKey
   )
+  // The running client-only host refuses SSH roots and account peers. Read its mode
+  // before scheduling them so neither request can block the Direct pairing controls.
+  const fullModeRefetchKey = () => {
+    const request = refetchKey()
+    const listed = machines.latest
+    return request && listed?.contextKey === request.key && !listed.clientOnly ? request : undefined
+  }
   const [roots] = createShownResource(
-    refetchKey,
+    fullModeRefetchKey,
     async ({ key }) => {
       const fence = fenceFor(key)
       if (!fence) return { contextKey: undefined, items: [] as readonly MachineRoot[] }
@@ -297,7 +304,7 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
 
   // The person's account machines, for the directory (adea#331); direct ones come from directList.
   const [peers] = createShownResource(
-    refetchKey,
+    fullModeRefetchKey,
     async ({ key }) => {
       const fence = fenceFor(key)
       if (!fence) return { contextKey: undefined, items: [] as readonly PeerMachine[] }
