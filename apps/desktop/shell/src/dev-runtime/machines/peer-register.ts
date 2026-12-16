@@ -14,6 +14,7 @@ import type {
   DevError,
   DevOperation,
   PeerMachine,
+  PortRecord,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
@@ -29,6 +30,8 @@ import {
 import type { DirectMachines } from '../../pi-device/direct-machines'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
+import { randomUUID } from 'node:crypto'
+import { startDirectPreview } from '../peer/preview-controller'
 
 /** How long one machine's `peer.hello` answer stands before the list asks again. */
 const HELLO_TTL_MS = 30_000
@@ -55,6 +58,7 @@ export type PeerRuntime = Readonly<{
   operations: readonly DevOperation[]
   /** Forgets what each machine said, so the next list asks again. */
   forget(machineId?: string): void
+  dispose(): void
 }>
 
 export function registerPeerRuntime(input: {
@@ -66,6 +70,9 @@ export function registerPeerRuntime(input: {
 }): PeerRuntime {
   const now = input.now ?? Date.now
   const seen = new Map<string, Seen>()
+  const previews = new Map<string, Awaited<ReturnType<typeof startDirectPreview>>>()
+  let pendingPreviews = 0
+  let disposed = false
 
   const requireScope = (command: DevCommand) => {
     if (!sameScope(command.scope, input.scope))
@@ -215,6 +222,66 @@ export function registerPeerRuntime(input: {
         },
       })
     },
+    'dev.peer.previewOpen': async (command) => {
+      requireScope(command)
+      if (disposed || previews.size + pendingPreviews >= 4)
+        throw devError('limit_exceeded', 'Close an existing remote preview first.')
+      const body = devOperationDecoders['dev.peer.previewOpen'].request(command.body)
+      const machineId = body.machineId as string
+      const runtimeSessionId = body.runtimeSessionId as string
+      const worktreeId = body.worktreeId as string
+      const listenerId = body.listenerId as string
+      machine(machineId)
+      pendingPreviews += 1
+      try {
+        const bound = await hello(machineId)
+        if (!bound.hello || bound.hello.access !== 'full' || bound.grant !== 'live')
+          throw devError('permission_denied', 'Full Direct access is required for preview.')
+        const scope = bound.hello.scope
+        const page = (await call(machineId, {
+          v: 1,
+          operation: 'dev.resources.ports',
+          body: { runtimeSessionId, worktreeId, limit: 500 },
+        })) as { items?: PortRecord[] } | null
+        const port = Array.isArray(page?.items)
+          ? page.items.find(
+              (entry) =>
+                entry.id === listenerId &&
+                entry.runtimeSessionId === runtimeSessionId &&
+                entry.scope &&
+                sameScope(entry.scope, scope) &&
+                entry.owner === 'adea' &&
+                entry.state === 'observed' &&
+                entry.protocol === 'tcp' &&
+                entry.host === '127.0.0.1'
+            )
+          : undefined
+        if (!port)
+          throw devError('not_found', 'Refresh the session ports before opening a preview.')
+        const preview = await startDirectPreview({
+          guestPort: port.port,
+          selection: { runtimeSessionId, worktreeId, listenerId },
+          call: (request) => call(machineId, request),
+        })
+        if (disposed) {
+          preview.close()
+          throw devError('invalid_state', 'The preview context closed.')
+        }
+        const id = randomUUID()
+        previews.set(id, preview)
+        return { id, url: preview.url }
+      } finally {
+        pendingPreviews -= 1
+      }
+    },
+    'dev.peer.previewClose': async (command) => {
+      requireScope(command)
+      const { previewId } = devOperationDecoders['dev.peer.previewClose'].request(command.body)
+      const id = previewId as string
+      previews.get(id)?.close()
+      previews.delete(id)
+      return { closed: true }
+    },
     'dev.peer.exec': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.peer.exec'].request(command.body)
@@ -224,7 +291,8 @@ export function registerPeerRuntime(input: {
       if (
         !isPeerDevOperation(operation) ||
         operation === 'peer.hello' ||
-        operation.startsWith('peer.sync.')
+        operation.startsWith('peer.sync.') ||
+        operation.startsWith('peer.preview.')
       )
         throw devError('unsupported_capability', 'that operation cannot run on another machine')
       const resource = body.binding === undefined ? undefined : parsePeerResource(body.binding)
@@ -249,5 +317,10 @@ export function registerPeerRuntime(input: {
   return {
     operations: Object.keys(handlers) as DevOperation[],
     forget: (machineId) => (machineId === undefined ? seen.clear() : seen.delete(machineId)),
+    dispose() {
+      disposed = true
+      for (const preview of previews.values()) preview.close()
+      previews.clear()
+    },
   }
 }

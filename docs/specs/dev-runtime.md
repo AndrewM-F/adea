@@ -278,6 +278,17 @@ Remote is a location, not a mode. The shared contract is
   release the socket. An uncertain exchange is never replayed. Account relay,
   forwarded SSH sessions and Sandbox connections have no preview transport
   through this handler.
+- A controlling desktop can expose one such listener through its own IPv4
+  loopback HTTP endpoint with a unique, unguessable `.localhost` host name.
+  The endpoint checks the host and browser origin, forwards HTTP and WebSocket
+  traffic through its authenticated byte connections, and closes its browser
+  sockets when the preview closes. An upstream loopback redirect to the same
+  service is translated to the preview origin. Redirects to another local
+  service are refused.
+- In a directly paired session, Find dev servers queries the selected checkout.
+  Preview port opens a verified listener in the system browser through the
+  controlling desktop. Closing the preview or leaving the session releases the
+  local endpoint.
 - A terminal launch of Pi in a guest that lacks it downloads Pi's standalone
   Linux release. The download must finish successfully before extraction, and
   extraction must finish successfully before Pi starts. A failed installation

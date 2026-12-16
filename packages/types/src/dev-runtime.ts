@@ -6815,6 +6815,22 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.nearby': (value) => decodeNearbyMachines(value),
   'dev.machine.linkList': (value) => decodeDevRuntimePage(decodeMachineControlLink, value),
   'dev.peer.list': (value) => decodeDevRuntimePage(decodePeerMachine, value),
+  'dev.peer.previewOpen': (value) => {
+    const item = record(value, 'reply.value')
+    exactKeys(item, ['id', 'url'], [], 'reply.value')
+    if (!uuidPattern.test(stringValue(item.id, 'reply.value.id')))
+      fail('reply.value.id', 'expected lowercase UUID')
+    const url = stringValue(item.url, 'reply.value.url', 1, 256)
+    if (!/^http:\/\/[a-f0-9]{32}\.localhost:[1-9]\d{0,4}\/$/.test(url))
+      fail('reply.value.url', 'expected a loopback preview URL')
+    return value
+  },
+  'dev.peer.previewClose': (value) => {
+    const item = record(value, 'reply.value')
+    exactKeys(item, ['closed'], [], 'reply.value')
+    if (item.closed !== true) fail('reply.value.closed', 'expected true')
+    return value
+  },
   'dev.machine.trustKnownHost': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
   'dev.terminal.attach': (value) => decodeDevStreamGrant(value),
   'dev.terminal.input': (value) => decodeDevStreamGrant(value),
